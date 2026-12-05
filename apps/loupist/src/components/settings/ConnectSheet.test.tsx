@@ -220,7 +220,28 @@ it("checks for native client files without treating installation as a connected 
   expect(discover).not.toHaveBeenCalled();
   await user.click(check);
   expect(await within(sheet).findByText(/Claude Code was not found.*Found the Antigravity executable/)).toBeVisible();
+  const probe = vi.spyOn(bridge, "providerCheckClient").mockResolvedValue("verified_version");
+  await user.click(within(sheet).getByRole("button", { name: "Verify Google Antigravity version" }));
+  expect(probe).toHaveBeenCalledWith({ client: "agy" });
+  expect(await within(sheet).findByText(/This file matches the official version/)).toBeVisible();
   expect(onConnected).not.toHaveBeenCalled();
   await user.click(check);
   expect(await within(sheet).findByRole("alert")).toHaveTextContent("Could not check the install locations.");
+});
+
+it("ships Google help and both API-key entries even when both subscription clients are installed", async () => {
+  vi.stubEnv("DEV", false);
+  try {
+    const { bridge, user, sheet } = await open({ kind: "picker" });
+    vi.spyOn(bridge, "providerRuntimeFiles").mockResolvedValue(["claude", "agy"]);
+    await user.click(within(sheet).getByRole("button", { name: "Using a Google subscription" }));
+    await user.click(within(sheet).getByRole("button", { name: "Check standard install locations" }));
+    expect(await within(sheet).findByRole("button", { name: "Verify Google Antigravity version" })).toBeVisible();
+    expect(sheet).not.toHaveTextContent(/claude code|claude subscription/i);
+    expect(within(sheet).getByRole("button", { name: "Google Gemini" })).toBeVisible();
+    await user.click(within(sheet).getByRole("button", { name: "Anthropic" }));
+    expect(within(sheet).getByLabelText(/API key/)).toBeVisible();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

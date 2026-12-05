@@ -42,6 +42,7 @@ function panelProps(): ComponentProps<typeof ModelSettingsPanel> {
       providerPresetSave: vi.fn().mockResolvedValue(catalog), providerLocalDiscover: vi.fn().mockResolvedValue({ engines: [] }),
       providerCustomTest: vi.fn().mockResolvedValue({ outcome: "ok", models: [] }), providerOpenConsole: vi.fn().mockResolvedValue(undefined),
       providerRuntimeFiles: vi.fn().mockResolvedValue([]),
+      providerCheckClient: vi.fn().mockResolvedValue("missing"),
       openExternalUrl: vi.fn().mockResolvedValue(undefined),
       providerOpenUsage: vi.fn().mockResolvedValue(undefined),
       usageSummary: vi.fn(async request => mockUsageSummary(request)),

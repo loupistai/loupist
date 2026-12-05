@@ -34,7 +34,7 @@ export type ConnectSheetTarget =
 export type ConnectSheetBridge = Pick<LoupistBridge,
   | "providerConnect" | "providerConnectCancel" | "providerConnectOpenBrowser" | "providerConnectSubmitCode"
   | "providerConfigure" | "providerCustomSave" | "providerPresetSave" | "providerLocalDiscover"
-  | "providerCustomTest" | "providerOpenConsole" | "openExternalUrl" | "providerRuntimeFiles">;
+  | "providerCustomTest" | "providerOpenConsole" | "openExternalUrl" | "providerRuntimeFiles" | "providerCheckClient">;
 
 export type ConnectSheetProps = {
   target: ConnectSheetTarget | null;
@@ -113,6 +113,7 @@ export function ConnectSheet({ target, catalog, bridge, onCatalogChange, onConne
       <DialogBody className="connect-sheet-body">
         {view?.kind === "picker" ? <ProviderWays catalog={catalog} includeMore actions={{
           runtimeFiles: () => bridge.providerRuntimeFiles(),
+        checkClient: client => bridge.providerCheckClient({ client }),
           openExternalUrl: url => bridge.openExternalUrl(url),
           onSignIn: provider => { setView({ kind: "provider", provider, method: "sign_in" }); if (provider !== "anthropic") void flow.start(provider); },
           onKey: provider => setView({ kind: "provider", provider, method: "api_key" }),

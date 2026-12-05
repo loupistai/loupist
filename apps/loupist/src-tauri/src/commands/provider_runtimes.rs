@@ -1,5 +1,36 @@
 //! Locate native subscription clients without launching them or accessing accounts.
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+pub(crate) mod control;
+#[cfg(test)]
+mod isolated_test;
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum OfficialClient {
+    Claude,
+    Agy,
+}
+
+impl OfficialClient {
+    fn available(self, development: bool) -> bool {
+        match self {
+            Self::Claude => development,
+            Self::Agy => true,
+        }
+    }
+}
+
+fn client_location(client: OfficialClient, home: &Path, windows_local: Option<&Path>) -> PathBuf {
+    let bin = home.join(".local/bin");
+    match (client, windows_local) {
+        (OfficialClient::Claude, Some(_)) => bin.join("claude.exe"),
+        (OfficialClient::Claude, None) => bin.join("claude"),
+        (OfficialClient::Agy, Some(local)) => local.join("agy/bin/agy.exe"),
+        (OfficialClient::Agy, None) => bin.join("agy"),
+    }
+}
 
 use crate::app::CommandError;
 use tauri::Manager;
@@ -23,27 +54,25 @@ pub(crate) async fn provider_runtime_files(
     );
     #[cfg(not(windows))]
     let local: Option<std::path::PathBuf> = None;
-    tauri::async_runtime::spawn_blocking(move || installed_clients(&home, local.as_deref()))
-        .await
-        .map_err(super::map_internal)
+    tauri::async_runtime::spawn_blocking(move || {
+        installed_clients(&home, local.as_deref(), cfg!(debug_assertions))
+    })
+    .await
+    .map_err(super::map_internal)
 }
 
 // Only the vendors' standard native install locations. A match indicates a
 // file exists, never that it is signed, authenticated or authorized to run.
-fn installed_clients(home: &Path, windows_local: Option<&Path>) -> Vec<String> {
-    let bin = home.join(".local").join("bin");
-    let clients = match windows_local {
-        Some(local) => [
-            ("claude", bin.join("claude.exe")),
-            ("agy", local.join("agy/bin/agy.exe")),
-        ],
-        None => [("claude", bin.join("claude")), ("agy", bin.join("agy"))],
-    };
-    clients
-        .into_iter()
-        .filter(|(_, file)| file.is_file())
-        .map(|(name, _)| name.to_owned())
-        .collect()
+fn installed_clients(home: &Path, windows_local: Option<&Path>, development: bool) -> Vec<String> {
+    [
+        ("claude", OfficialClient::Claude),
+        ("agy", OfficialClient::Agy),
+    ]
+    .into_iter()
+    .filter(|(_, client)| client.available(development))
+    .filter(|(_, client)| client_location(*client, home, windows_local).is_file())
+    .map(|(name, _)| name.to_owned())
+    .collect()
 }
 
 #[cfg(test)]
@@ -56,12 +85,19 @@ mod tests {
         let local = dir.path().join("local");
         std::fs::create_dir_all(home.join(".local/bin")).unwrap();
         std::fs::create_dir_all(local.join("agy/bin")).unwrap();
-        assert!(installed_clients(&home, Some(&local)).is_empty());
+        assert!(installed_clients(&home, Some(&local), true).is_empty());
         std::fs::write(home.join(".local/bin/claude.exe"), []).unwrap();
         std::fs::create_dir(local.join("agy/bin/agy.exe")).unwrap();
-        assert_eq!(installed_clients(&home, Some(&local)), ["claude"]);
-        assert!(installed_clients(&home, None).is_empty());
+        assert_eq!(installed_clients(&home, Some(&local), true), ["claude"]);
+        assert!(installed_clients(&home, None, true).is_empty());
         std::fs::write(home.join(".local/bin/agy"), []).unwrap();
-        assert_eq!(installed_clients(&home, None), ["agy"]);
+        assert_eq!(installed_clients(&home, None, true), ["agy"]);
+        std::fs::write(home.join(".local/bin/claude"), []).unwrap();
+        std::fs::remove_dir(local.join("agy/bin/agy.exe")).unwrap();
+        std::fs::write(local.join("agy/bin/agy.exe"), []).unwrap();
+        for location in [None, Some(local.as_path())] {
+            assert_eq!(installed_clients(&home, location, false), ["agy"]);
+            assert_eq!(installed_clients(&home, location, true), ["claude", "agy"]);
+        }
     }
 }

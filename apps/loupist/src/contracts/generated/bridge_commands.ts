@@ -45,6 +45,7 @@ import type { WorldStorageHealth, WorldStorageHealthRequest } from "./commands/k
 import type { LegacyHoldingsStatus } from "./commands/legacy_holdings";
 import type { WorldKeepAwakeRequest } from "./commands/power";
 import type { ProviderQuotaRequest } from "./commands/provider_quota";
+import type { ClientCheck, ClientCheckRequest } from "./commands/provider_runtimes/control";
 import type { QuestionAnswerRequest } from "./commands/questions";
 import type { DeliveryRequest, LearningProgramUndoAllRequest, LearningProgramUpdateRequest, PresetCommand, ProposalDeclineRequest, ProposalVisitRequest, RevisionRequest, RunNowRequest, RunRequest, ScheduledTasksLoupistRequest, StatusRequest, TaskRequest, TriggerGetRequest, TriggerRevertRequest, TriggerReviewRequest, TriggerView } from "./commands/scheduled_tasks";
 import type { PythonReplay, PythonStepReplayRequest, ScriptGetRequest, ScriptSaveRequest, ScriptTestRequest, ScriptsListRequest } from "./commands/scripts";
@@ -170,6 +171,7 @@ export type BridgeCommands = {
   config_update: { request: ConfigUpdateRequest, response: ConfigSnapshot },
   pick_file: { request: PickFileRequest, response: string | null },
   provider_runtime_files: { request: never, response: Array<string> },
+  provider_check_client: { request: ClientCheckRequest, response: ClientCheck },
   clipboard_read_image: { request: never, response: ClipboardImage },
   export_save: { request: ExportRequest, response: string | null },
   scripts_list: { request: ScriptsListRequest, response: Array<ScriptSummary> },

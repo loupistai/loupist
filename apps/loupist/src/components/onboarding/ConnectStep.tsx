@@ -72,6 +72,7 @@ export function ConnectStep({ bridge, catalog, onCatalogChange, connected, onCon
     <Disclosure className="onboarding-other" title={t("wizard.other")} open={otherOpen || Boolean(sheet)} onOpenChange={setOtherOpen} onFocus={revealFocused} bodyTabIndex={0}>
       <ProviderWays catalog={catalog} omitSignIn={SIGN_IN_PROVIDERS} includeMore={false} disabled={locked} actions={{
         runtimeFiles: () => bridge.providerRuntimeFiles(),
+        checkClient: client => bridge.providerCheckClient({ client }),
         openExternalUrl: url => bridge.openExternalUrl(url),
         onSignIn: signIn,
         onKey: provider => setSheet({ kind: "provider", provider, method: "api_key" }),

@@ -60,6 +60,8 @@ export type * from "./commands/knowledge/world_storage";
 export type * from "./commands/legacy_holdings";
 export type * from "./commands/power";
 export type * from "./commands/provider_quota";
+export type * from "./commands/provider_runtimes";
+export type * from "./commands/provider_runtimes/control";
 export type * from "./commands/questions";
 export type * from "./commands/scheduled_tasks";
 export type * from "./commands/scripts";

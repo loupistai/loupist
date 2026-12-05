@@ -115,6 +115,8 @@ impl From<io::Error> for ProcessLeaseError {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProcessKind {
+    #[cfg(test)]
+    OfficialClient,
     Pi,
     Mcp,
     Graph,

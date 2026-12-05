@@ -6,6 +6,7 @@ import { ExternalLinkError, useExternalLink } from "@/components/navigation/Exte
 import { Disclosure } from "@/components/ui/disclosure";
 import { FEATURED_KEY_ROWS, SIGN_IN_PROVIDERS, isUpstageEndpoint } from "@/chat/providerManifest";
 import { providerKeyName } from "@/chat/providerNames";
+import type { ClientCheck, OfficialClient } from "@/contracts/generated";
 import type { ModelCatalog, ModelProviderOption, ProviderStatusView } from "@/types";
 import "@/styles/connect.css";
 
@@ -22,6 +23,7 @@ const KEY_NOTE: Partial<Record<string, "wizard.upstageNote" | "wizard.openrouter
 
 export type ProviderWaysActions = {
   runtimeFiles: () => Promise<string[]>;
+  checkClient: (client: OfficialClient) => Promise<ClientCheck>;
   openExternalUrl: (url: string) => Promise<void>;
   onSignIn: (provider: string) => void;
   onKey: (provider: string) => void;
@@ -29,6 +31,14 @@ export type ProviderWaysActions = {
   onLocal: () => void;
   onCustom: () => void;
 };
+
+const clientCheckLabels = {
+  missing: "wizard.clientMissing",
+  unsupported_version: "wizard.clientVersionUnsupported",
+  verified_version: "wizard.clientProtocolAvailable",
+  failed: "wizard.clientProtocolFailed",
+  busy: "wizard.clientCheckBusy",
+} as const satisfies Record<ClientCheck, string>;
 
 const connectedStatus = (option: ModelProviderOption | undefined): ProviderStatusView | null =>
   option && (option.credential_source !== "missing" || option.status.state === "needs_reconnect") ? option.status : null;
@@ -67,15 +77,28 @@ export function ProviderWays({ catalog, omitSignIn = [], includeMore, disabled, 
 }) {
   const { t } = useTranslation("onboarding");
   const { t: ts } = useTranslation("settings");
+  const claudeDevelopment = import.meta.env.DEV;
   const browser = useExternalLink(actions.openExternalUrl);
   const [showTerms, setShowTerms] = useState(false);
   const termsId = useId();
   const [runtimeFiles, setRuntimeFiles] = useState<string[] | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkFailed, setCheckFailed] = useState(false);
+  const [running, setRunning] = useState<OfficialClient | null>(null);
+  const [results, setResults] = useState<Partial<Record<OfficialClient, ClientCheck>>>({});
+  const runCheck = async (client: OfficialClient) => {
+    setRunning(client);
+    try {
+      const result = await actions.checkClient(client);
+      setResults(previous => ({ ...previous, [client]: result }));
+    } catch {
+      setResults(previous => ({ ...previous, [client]: "failed" }));
+    } finally { setRunning(null); }
+  };
   const checkFiles = async () => {
     setChecking(true);
     setCheckFailed(false);
+    setResults({});
     try { setRuntimeFiles(await actions.runtimeFiles()); }
     catch { setCheckFailed(true); setRuntimeFiles(null); }
     finally { setChecking(false); }
@@ -97,17 +120,26 @@ export function ProviderWays({ catalog, omitSignIn = [], includeMore, disabled, 
     {signIn.length ? <><GroupLabel>{t("wizard.groupSignIn")}</GroupLabel>
       {signIn.map(id => { const note = SIGN_IN_NOTE[id]; return <Row key={id} id={`sign-in-${id}`} label={signInLabel(id)} note={note ? t(note) : undefined}
         trailing={trailing(find(id), true)} disabled={disabled} onClick={() => actions.onSignIn(id)} />; })}</> : null}
-    <button type="button" className="connect-link" aria-expanded={showTerms} aria-controls={termsId} onClick={() => setShowTerms(open => !open)}>{t("wizard.subscriptionHelp")}</button>
+    <button type="button" className="connect-link" aria-expanded={showTerms} aria-controls={termsId} onClick={() => setShowTerms(open => !open)}>{t(claudeDevelopment ? "wizard.subscriptionHelp" : "wizard.googleSubscriptionTitle")}</button>
     <div id={termsId} hidden={!showTerms}>
-      <p className="connect-meta">{t("wizard.claudeSubscriptionHelp")}</p>
-      <a className="connect-link" href="https://code.claude.com/docs/en/legal-and-compliance" onClick={event => { event.preventDefault(); void browser.open(event.currentTarget.href); }}>{t("wizard.claudeTerms")}</a>
+      {claudeDevelopment ? <><p className="connect-meta">{t("wizard.claudeSubscriptionHelp")}</p>
+      <a className="connect-link" href="https://code.claude.com/docs/en/legal-and-compliance" onClick={event => { event.preventDefault(); void browser.open(event.currentTarget.href); }}>{t("wizard.claudeTerms")}</a></> : null}
       <p className="connect-meta">{t("wizard.googleSubscriptionHelp")}</p>
       <a className="connect-link" href="https://antigravity.google/docs/faq?authuser=1" onClick={event => { event.preventDefault(); void browser.open(event.currentTarget.href); }}>{t("wizard.googleAccountHelp")}</a>
-      <button className="connect-link" type="button" disabled={checking} onClick={() => void checkFiles()}>{t("wizard.checkClients")}</button>
+      <button className="connect-link" type="button" disabled={disabled || checking || running !== null} onClick={() => void checkFiles()}>{t("wizard.checkClients")}</button>
       {runtimeFiles !== null ? <p role="status">
-        {t(runtimeFiles.includes("claude") ? "wizard.claudeFileFound" : "wizard.claudeFileMissing")}{" "}
+        {claudeDevelopment && <>{t(runtimeFiles.includes("claude") ? "wizard.claudeFileFound" : "wizard.claudeFileMissing")}{" "}</>}
         {t(runtimeFiles.includes("agy") ? "wizard.agyFileFound" : "wizard.agyFileMissing")}
       </p> : null}
+      {(["claude", "agy"] as const).filter(client => (client !== "claude" || claudeDevelopment) && runtimeFiles?.includes(client)).map(client => {
+        const result = results[client];
+        return <div key={client}>
+          <button type="button" className="connect-link" disabled={disabled || checking || running !== null} onClick={() => void runCheck(client)}>
+            {t(client === "claude" ? "wizard.checkClaudeProtocol" : "wizard.checkGoogleProtocol")}
+          </button>
+          {running === client ? <span role="status">{t("wizard.checkingClient")}</span> : result ? <p role="status">{t(clientCheckLabels[result])}</p> : null}
+        </div>;
+      })}
       {checkFailed ? <p role="alert">{t("wizard.clientCheckFailed")}</p> : null}
       <ExternalLinkError url={browser.failedUrl} />
     </div>
