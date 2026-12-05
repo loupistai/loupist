@@ -180,13 +180,10 @@ impl RuntimeProtection {
         let mut protection = Self::default();
         for path in paths {
             let path = path.as_ref();
-            let canonical = resolve_links(path)
-                .ok_or_else(|| PythonError::failed("Python runtime is untrusted"))?;
-            if protection.paths.contains(&canonical) {
-                continue;
-            }
             let guards = fs::open_absolute(path)
                 .map_err(|_| PythonError::failed("Python runtime is untrusted"))?;
+            let canonical = resolve_links(path)
+                .ok_or_else(|| PythonError::failed("Python runtime is untrusted"))?;
             let identity = fs::info(guards.last().expect("runtime directory handle"))
                 .map_err(|_| PythonError::failed("Python runtime is untrusted"))?
                 .identity;

@@ -425,3 +425,27 @@ fn overlapping_workspace_skips_current_and_stale_private_staging() {
         .iter()
         .any(|name| name == &current));
 }
+
+#[test]
+fn an_import_binding_cannot_be_replaced_by_a_newly_canonicalized_workspace() {
+    let fixture = Fixture::new();
+    let declared = fixture.roots.workspace.clone();
+    let imported = fixture.roots.python_workspace.identity.clone();
+    disk::rename(&declared, fixture._temp.path().join("former workspace")).unwrap();
+    disk::create_dir(&declared).unwrap();
+    disk::write(declared.join("foreign.txt"), b"new directory").unwrap();
+    let roots = NativeRoots::new(
+        &declared,
+        &fixture.roots.global,
+        &fixture.roots.app_data,
+        &fixture.roots.loupist_data,
+        &fixture.roots.scratch,
+        &fixture.roots.attachments,
+        None,
+    )
+    .with_python_workspace(&declared, imported);
+    assert!(prepare(&roots)
+        .unwrap_err()
+        .message
+        .contains("workspace changed"));
+}

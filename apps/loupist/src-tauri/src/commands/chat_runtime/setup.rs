@@ -873,28 +873,6 @@ fn prepare_chat_turn(
     )?;
     let memory_revision = host_memory.as_ref().map(|memory| memory.revision.clone());
     let turn_resources = ChatTurnResources::new(run_lease, run_scratch, execution_session);
-    let native_roots = crate::agent_harness::native_policy::NativeRoots::new(
-        &instruction_roots.0,
-        &instruction_roots.1,
-        &state.artifacts.app_data_dir,
-        &state
-            .store
-            .loupist_data_dir(&profile.id)
-            .map_err(map_store)?,
-        &turn_resources
-            .pi_session()
-            .runtime_working_directory()
-            .join("temp"),
-        &chat_attachments.join(&chat.id),
-        host_home().as_deref(),
-    )
-    .with_agent_skills(
-        &pi_artifacts
-            .system_prompt
-            .parent()
-            .ok_or_else(|| CommandError::internal("Pi agent resource is invalid"))?
-            .join("skills"),
-    );
     let timestamp = now_ms().max(chat.updated_at_ms + 1);
     let user_message_id = new_id("message");
     let current_prompt = attachment_prompt(
@@ -949,6 +927,33 @@ fn prepare_chat_turn(
         &user_message_id,
         &prepared_attachments,
     )?;
+    // The first attachment creates the Chat's attachment directory. Bind its
+    // identity only after persistence has established the directory.
+    let native_roots = crate::agent_harness::native_policy::NativeRoots::new(
+        &instruction_roots.0,
+        &instruction_roots.1,
+        &state.artifacts.app_data_dir,
+        &state
+            .store
+            .loupist_data_dir(&profile.id)
+            .map_err(map_store)?,
+        &turn_resources
+            .pi_session()
+            .runtime_working_directory()
+            .join("temp"),
+        &chat_attachments.join(&chat.id),
+        host_home().as_deref(),
+    )
+    .with_agent_skills(
+        &pi_artifacts
+            .system_prompt
+            .parent()
+            .ok_or_else(|| CommandError::internal("Pi agent resource is invalid"))?
+            .join("skills"),
+    );
+    #[cfg(windows)]
+    let native_roots =
+        native_roots.with_python_workspace(bound_workspace.path(), bound_workspace.identity());
     chat.messages.push(ChatMessage {
         deep: None,
         tool_refusals: Vec::new(),

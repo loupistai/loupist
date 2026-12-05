@@ -158,6 +158,19 @@ impl NativeRoots {
             agent_skills: None,
         }
     }
+    #[cfg(windows)]
+    pub(crate) fn with_python_workspace(
+        mut self,
+        declared: &Path,
+        identity: Option<crate::domain::RootFilesystemIdentity>,
+    ) -> Self {
+        self.python_workspace = WindowsPythonGrant {
+            declared: declared.to_path_buf(),
+            identity,
+        };
+        self
+    }
+
     pub fn with_agent_skills(mut self, root: &Path) -> Self {
         self.agent_skills = Some(root.to_path_buf());
         self

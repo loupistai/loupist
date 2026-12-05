@@ -458,6 +458,8 @@ mod tests {
             ChatExecutionSession::prepare(deletion_root(temporary.path()), &chat()).unwrap();
         fs::write(first.session_directory().join("session.jsonl"), b"cached").unwrap();
         let runtime_directory = first.runtime_working_directory().to_owned();
+        #[cfg(windows)]
+        assert!(runtime_directory.join("temp").is_dir());
         fs::create_dir_all(runtime_directory.join(".pi")).unwrap();
         fs::write(
             runtime_directory.join(".pi/settings.json"),

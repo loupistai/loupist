@@ -64,6 +64,13 @@ static WORKERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 pub(crate) static PYTHON_WORKER_TEST_LOCK: tokio::sync::Mutex<()> =
     tokio::sync::Mutex::const_new(());
 
+#[cfg(all(test, windows))]
+pub(crate) fn staged_attachment_for_test(roots: &NativeRoots, relative: &Path) -> Vec<u8> {
+    let executable = crate::fs::artifact_trust::app_executable().unwrap();
+    let snapshot = snapshot::prepare(roots, executable.parent().unwrap(), &executable).unwrap();
+    std::fs::read(snapshot.snapshot_dir().join("attachments").join(relative)).unwrap()
+}
+
 /// One process-wide Wasmtime compiled-module cache for disposable test
 /// profiles, so only the first Python call in a test binary pays the cold
 /// Cranelift compilation cost. Tests that measure cold compilation create
