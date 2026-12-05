@@ -93,45 +93,55 @@ fn open_and_select(name: &[u16]) -> io::Result<()> {
             ));
         }
         let child = ILFindLastID(item.ptr());
-        // Open only the parent. Selecting through the global Shell call can
-        // also change an older window showing the same directory.
-        let mut open = SHELLEXECUTEINFOW {
-            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_IDLIST | SEE_MASK_FLAG_NO_UI,
-            lpVerb: w!("open"),
-            lpIDList: parent.0.as_ptr().cast(),
-            nShow: SW_SHOWNORMAL.0,
-            ..Default::default()
-        };
-        ShellExecuteExW(&mut open)?;
         let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
-        // A newly opened Explorer window can discard its initial selection
-        // while populating the view. Select in the actual parent once ready.
+        let mut previous = select_in_foreground(&windows, &parent, child)?;
+        if previous.is_none() {
+            // Opening a folder can activate an older window even when another
+            // window already shows it. Reuse the ready foreground view first.
+            let mut open = SHELLEXECUTEINFOW {
+                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                fMask: SEE_MASK_IDLIST | SEE_MASK_FLAG_NO_UI,
+                lpVerb: w!("open"),
+                lpIDList: parent.0.as_ptr().cast(),
+                nShow: SW_SHOWNORMAL.0,
+                ..Default::default()
+            };
+            ShellExecuteExW(&mut open)?;
+        }
+        // Explorer can discard its initial selection while populating the
+        // view. Confirm the same visible view across two distinct observations.
         let deadline = Instant::now() + Duration::from_secs(5);
-        let mut previous = None;
-        loop {
-            let mut selected = None;
-            for index in 0..windows.Count()? {
-                if let Ok(window) = windows.Item(&index.into()) {
-                    if let Ok(Some(hwnd)) = select_in_parent(&window, &parent, child) {
-                        selected = Some(hwnd);
-                        break;
-                    }
-                }
-            }
+        while Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+            let selected = select_in_foreground(&windows, &parent, child)?;
             if selected.is_some() && selected == previous {
                 return Ok(());
             }
             previous = selected;
-            if Instant::now() >= deadline {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "Explorer did not select the item",
-                ));
+        }
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Explorer did not select the item",
+        ))
+    }
+}
+
+fn select_in_foreground(
+    windows: &IShellWindows,
+    parent: &ShellId,
+    child: *const ITEMIDLIST,
+) -> windows::core::Result<Option<HWND>> {
+    // Explorer may replace a shell window between enumeration and inspection.
+    unsafe {
+        for index in 0..windows.Count()? {
+            if let Ok(window) = windows.Item(&index.into()) {
+                if let Ok(Some(hwnd)) = select_in_parent(&window, parent, child) {
+                    return Ok(Some(hwnd));
+                }
             }
-            std::thread::sleep(Duration::from_millis(100));
         }
     }
+    Ok(None)
 }
 
 fn select_in_parent(
