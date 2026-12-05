@@ -23,7 +23,7 @@ jobs:
           $root = 'apps/loupist/scripts/windows-ready-view-probe'
           $source = Join-Path $root 'src/windows_reveal.rs'
           $actual = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -cne 'a6d6e2afc8f016523916cbd53158abbb448ba7454e53765fb089e0cf0f466224') {
+          if ($actual -cne '2dad836de508cd666c3fcf3ba9bae03a810e9dbba53499e15ea7b78b7a03f534') {
             throw 'The Rust adapter does not match the reviewed module.'
           }
           $target = Join-Path $env:RUNNER_TEMP 'shell-ready-view-target'

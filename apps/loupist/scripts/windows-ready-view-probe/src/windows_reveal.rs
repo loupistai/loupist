@@ -9,7 +9,7 @@ use std::{
 use windows::{
     core::{Interface, PCWSTR},
     Win32::{
-        Foundation::{E_UNEXPECTED, RPC_E_CHANGED_MODE},
+        Foundation::{E_UNEXPECTED, HWND, RPC_E_CHANGED_MODE},
         System::Com::{
             CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IDispatch,
             IServiceProvider, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED,
@@ -21,6 +21,7 @@ use windows::{
             SHParseDisplayName, SID_STopLevelBrowser, ShellWindows, SVSI_DESELECTOTHERS,
             SVSI_ENSUREVISIBLE, SVSI_FOCUSED, SVSI_SELECT,
         },
+        UI::WindowsAndMessaging::{GetAncestor, GetForegroundWindow, IsWindowVisible, GA_ROOT},
     },
 };
 
@@ -94,14 +95,21 @@ fn open_and_select(name: &[u16]) -> io::Result<()> {
         // A newly opened Explorer window can discard its initial selection
         // while populating the view. Select in the actual parent once ready.
         let deadline = Instant::now() + Duration::from_secs(5);
+        let mut previous = None;
         loop {
+            let mut selected = None;
             for index in 0..windows.Count()? {
                 if let Ok(window) = windows.Item(&index.into()) {
-                    if select_in_parent(&window, &parent, child).unwrap_or(false) {
-                        return Ok(());
+                    if let Ok(Some(hwnd)) = select_in_parent(&window, &parent, child) {
+                        selected = Some(hwnd);
+                        break;
                     }
                 }
             }
+            if selected.is_some() && selected == previous {
+                return Ok(());
+            }
+            previous = selected;
             if Instant::now() >= deadline {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
@@ -117,18 +125,22 @@ fn select_in_parent(
     window: &IDispatch,
     parent: &ShellId,
     child: *const ITEMIDLIST,
-) -> windows::core::Result<bool> {
+) -> windows::core::Result<Option<HWND>> {
     // SAFETY: the caller retains the child PIDL for this call. An unrelated
     // shell view is skipped before we inspect or change its selection.
     unsafe {
         let site: IServiceProvider = window.cast()?;
         let browser: IShellBrowser = site.QueryService(&SID_STopLevelBrowser)?;
         let view: IShellView = browser.QueryActiveShellView()?;
+        let hwnd = view.GetWindow()?;
+        if !IsWindowVisible(hwnd).as_bool() || GetAncestor(hwnd, GA_ROOT) != GetForegroundWindow() {
+            return Ok(None);
+        }
         let folder: IFolderView2 = view.cast()?;
         let location: IPersistFolder2 = folder.GetFolder()?;
         let current = ShellId::owned(location.GetCurFolder()?)?;
         if !ILIsEqual(current.ptr(), parent.ptr()).as_bool() {
-            return Ok(false);
+            return Ok(None);
         }
         let selected = SVSI_SELECT.0 as u32;
         if folder.GetSelectionState(child)? & selected == 0 {
@@ -136,7 +148,7 @@ fn select_in_parent(
                 SVSI_SELECT.0 | SVSI_DESELECTOTHERS.0 | SVSI_ENSUREVISIBLE.0 | SVSI_FOCUSED.0;
             view.SelectItem(child, flags as u32)?;
         }
-        Ok(folder.GetSelectionState(child)? & selected != 0)
+        Ok((folder.GetSelectionState(child)? & selected != 0).then_some(hwnd))
     }
 }
 
