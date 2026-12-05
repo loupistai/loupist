@@ -50,6 +50,7 @@ it("preserves capability search, filter and confirmation through configuration a
 });
 
 it("searches the selected Loupist’s capabilities and reveals that Loupist’s own workspace", async () => {
+  const navigatorPlatform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const agents = await bridge.loupistList();
   const selectedAgent = agents[0];
@@ -69,9 +70,10 @@ it("searches the selected Loupist’s capabilities and reveals that Loupist’s 
   await user.click(workspace.querySelector("summary")!);
   // The disclosure's title is the block's only heading.
   expect(within(workspace).queryByRole("heading")).toBeNull();
-  await user.click(within(workspace).getByRole("button", { name: "Reveal in Finder" }));
+  await user.click(within(workspace).getByRole("button", { name: "Show in File Explorer" }));
   await waitFor(() => expect(reveal).toHaveBeenCalledExactlyOnceWith({ loupist_id: selectedAgent.id }));
   expect(screen.getByLabelText("Workspace folder")).toHaveTextContent(selectedAgent.workspace_path);
+  navigatorPlatform.mockRestore();
 });
 
 it("lists Skill Creator last under Advanced, as Settings › Skills does", async () => {

@@ -1,6 +1,6 @@
 import { formatNumber } from "@/i18n/format";
 import { useWorkspaceFileWriteVersion } from "../../chat/deliveredFiles";
-import i18n, { useTranslation } from "@/i18n";
+import i18n, { fileRevealLabel, useTranslation } from "@/i18n";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { ArrowLeftIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, FileIcon, FileSpreadsheetIcon, FolderIcon, FolderOpenIcon, MessageSquareIcon, MoreHorizontalIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
@@ -8,7 +8,6 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { SafeMessageResponse } from "../chat/SafeMessageResponse";
 import { OpenProvider, useOpenLayer, type OpenLayer } from "../navigation/Open";
 import { errorMessage } from "../../lib/errors";
-import { isMacPlatform } from "../../lib/platform";
 import { useCopyFeedback } from "../../hooks/useCopyFeedback";
 import type { LoupistBridge, WorkspaceDirectory, WorkspaceFile } from "../../types";
 import { delimitedPreview, PREVIEW_COLUMNS, PREVIEW_ROWS } from "./delimitedPreview";
@@ -162,7 +161,7 @@ export function WorkspaceFiles({
     </div>
   ) : null;
   const workTitle = workFile ? humanFileTitle(file, filePath) : "";
-  const revealLabel = isMacPlatform() ? t("chatMessageCard.showInFinder") : t("workspaceFiles.showInFileManager");
+  const revealLabel = fileRevealLabel("chat:chatMessageCard.showInFinder");
 
   return <section className={`workspace-files reader-files${workFile ? " workspace-work-file-reader" : ""}`} aria-label={workFile ? workTitle : t("workspaceFiles.workspaceFiles")}>
     {workFile ? (
@@ -220,7 +219,7 @@ export function WorkspaceFiles({
         {file ? <span className="workspace-file-meta">{fileType(file)} · {bytes(file.size_bytes)}{file.truncated && !workbook ? t("workspaceFiles.previewTruncated") : ""}</span> : null}
         <Button type="button" variant="ghost" size="icon-sm" aria-label={t("workspaceFiles.refreshFiles")} title={t("workspaceFiles.refreshFiles")} disabled={loading} onClick={() => setRevision((current) => current + 1)}><RefreshCwIcon className={loading ? "reader-refreshing" : undefined} /></Button>
         {/* The workspace folder's path is in the reveal button's tooltip rather than its own row. */}
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={t("workspaceFiles.showInFileManager")} title={rootPath ? `${t("workspaceFiles.showInFileManager")} · ${rootPath}` : t("workspaceFiles.showInFileManager")} onClick={() => void reveal()}><FolderOpenIcon /></Button>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={revealLabel} title={rootPath ? `${revealLabel} · ${rootPath}` : revealLabel} onClick={() => void reveal()}><FolderOpenIcon /></Button>
       </div>
     )}
     {loading ? <p className={`workspace-file-state reader-loading${value ? " is-refresh" : ""}`} role="status">{value ? t("workspaceFiles.refreshing") : t("workspaceFiles.opening")}</p> : null}

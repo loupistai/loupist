@@ -1,3 +1,4 @@
+import { isWindowsPlatform } from "@/lib/platform";
 import type { LoupistBridge } from "../../../types";
 import { ConnectionAuth } from "./ConnectionAuth";
 import { useRef, useState } from "react";
@@ -36,7 +37,7 @@ export function ConnectionDetail({ bridge, connection, loupistId, focusTool, sou
       <section className="custom-stack"><h3>{t("custom.memory")}</h3><label className="custom-switch">{t("custom.saveToMemory")}<Switch aria-label={t("custom.saveToMemory")} checked={!connection.dont_save_to_memory} disabled={busy} onCheckedChange={save => void update(async () => { await bridge.customConnectionSetMemory({ connection_id: connection.id, dont_save_to_memory: !save }); const records = await bridge.customConnectionList({ loupist_id: loupistId }); const next = records.find(record => record.id === connection.id); if (next) onChanged(next); })} /></label><p className="custom-meta">{t("custom.memoryCaption")}</p></section>
       <section className="custom-stack"><h3>{t("custom.connection")}</h3><pre className="custom-command">{connection.transport.kind === "http" ? connection.transport.url : connection.command_line}</pre>
         {keyAccessBlocked ? <>
-          <p className="custom-meta">{t("connections:marketplaceCard.lockedExplanation")}</p>
+          <p className="custom-meta">{t(isWindowsPlatform() ? "connections:marketplaceCard.lockedExplanationWindows" : "connections:marketplaceCard.lockedExplanation")}</p>
           <Button disabled={busy} onClick={() => void update(async () => onChanged(await bridge.customConnectionConfirm({ connection_id: connection.id })))}>{t("connections:marketplaceCard.checkSavedKey")}</Button>
         </> : null}
         {connection.transport.kind === "http" ? <ConnectionAuth bridge={bridge} connection={connection} reauthenticate onChanged={onChanged} /> : null}

@@ -3499,7 +3499,7 @@ int main(void) {
             let saved = notices
                 .iter()
                 .filter_map(Value::as_str)
-                .filter(|notice| notice.contains("macOS did not release the saved key"))
+                .filter(|notice| notice.contains(&BrokerError::KeychainUnavailable.to_string()))
                 .collect::<Vec<_>>();
             assert_eq!(saved.len(), 1);
             assert!(saved[0].contains(fred));

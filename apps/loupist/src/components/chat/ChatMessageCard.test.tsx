@@ -375,7 +375,8 @@ describe("response details", () => {
   });
 });
 
-it("shows only explicitly delivered, successfully written files as file chips, which open and show the file in Finder", async () => {
+it.each([["MacIntel", "Show in Finder"], ["Win32", "Show in File Explorer"]])("opens and reveals only explicitly delivered, successfully written files on %s", async (platform, revealLabel) => {
+  const navigatorPlatform = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
   const progress = { startedAtMs: 1, finishedAtMs: 20, items: [
     { id: "script", kind: "tool", toolName: "write", category: "files", operation: "write", action: "Wrote a file", filePath: "analysis.py", status: "succeeded", target: null, href: null, startedAtMs: 0, finishedAtMs: null },
     { id: "report", kind: "tool", toolName: "write", category: "files", operation: "write", action: "Wrote a file", filePath: "reports/summary.csv", status: "succeeded", target: null, href: null, startedAtMs: 0, finishedAtMs: null },
@@ -394,13 +395,14 @@ it("shows only explicitly delivered, successfully written files as file chips, w
   expect(destinations(open)).toEqual([{ kind: "file", path: "reports/summary.csv" }]);
   // The ⋯ menu reveals the file through the workspace command, scoped to this Loupist.
   await user().click(within(files).getByRole("button", { name: "More for summary.csv" }));
-  await user().click(await screen.findByRole("menuitem", { name: "Show in Finder" }));
+  await user().click(await screen.findByRole("menuitem", { name: revealLabel }));
   expect(reveal).toHaveBeenCalledExactlyOnceWith({ loupist_id: "loupist-a", path: "reports/summary.csv" });
   expect(within(files).queryByRole("status")).toBeNull();
   // A file that moved since the answer says so instead of failing silently.
   await user().click(within(files).getByRole("button", { name: "More for summary.csv" }));
-  await user().click(await screen.findByRole("menuitem", { name: "Show in Finder" }));
+  await user().click(await screen.findByRole("menuitem", { name: revealLabel }));
   expect(await within(files).findByRole("status")).toHaveTextContent("Could not show summary.csv.");
+  navigatorPlatform.mockRestore();
 });
 
 it("keeps documents as output cards and adds no file row when the answer delivered no file", () => {

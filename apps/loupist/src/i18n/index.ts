@@ -1,5 +1,6 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
+import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { pseudoResources } from "./pseudo";
 import { koreanParticles } from "./koreanParticles";
 import enCommon from "./locales/en/common.json";
@@ -47,3 +48,8 @@ void i18n.use(initReactI18next).use(koreanParticles).init({
   react: { useSuspense: false },
 });
 export default i18n;
+
+export function fileRevealLabel(finderKey: string) {
+  if (isMacPlatform()) return i18n.t(finderKey);
+  return i18n.t(isWindowsPlatform() ? "chat:workspaceFiles.showInFileExplorer" : "chat:workspaceFiles.showInFileManager");
+}

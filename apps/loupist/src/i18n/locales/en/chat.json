@@ -669,6 +669,7 @@
     "files": "Files",
     "refreshFiles": "Refresh files",
     "showInFileManager": "Show in file manager",
+    "showInFileExplorer": "Show in File Explorer",
     "refreshing": "Refreshing…",
     "opening": "Opening…",
     "theLastLoadedPreviewIsStillAvailableBelow": "The last loaded preview is still available below.",

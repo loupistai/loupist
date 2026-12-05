@@ -635,6 +635,7 @@
     "files": "파일",
     "refreshFiles": "파일 새로고침",
     "showInFileManager": "파일 관리자에서 보기",
+    "showInFileExplorer": "파일 탐색기에서 보기",
     "refreshing": "새로고침 중…",
     "opening": "여는 중…",
     "theLastLoadedPreviewIsStillAvailableBelow": "마지막으로 불러온 미리보기는 아래에서 볼 수 있습니다.",

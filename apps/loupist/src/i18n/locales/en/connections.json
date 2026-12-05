@@ -25,13 +25,16 @@
     "setupEntry": "Set up {{name}}",
     "contactEmailOnly": "Contact email only",
     "lockedExplanation": "macOS has not allowed Loupist to use this saved key yet. Choose Always Allow when macOS asks, then check again.",
+    "lockedExplanationWindows": "Loupist could not read the saved key from Windows Credential Manager. Try again in a moment.",
     "checkSavedKey": "Check saved key",
     "checkSavedKeyEntry": "Check the saved key for {{name}}",
     "checkSavedKeyDetail": "This connection has a saved key. macOS may ask for permission.",
     "checkSavedKeyUnknownDetail": "Check whether this connection has a saved key.",
     "couldNotCheckSavedKey": "Could not check whether this connection has a saved key.",
     "keychainBusy": "A saved-key operation is still waiting for macOS. Try again in a moment.",
+    "keychainBusyWindows": "A saved-key operation is still in progress. Try again in a moment.",
     "keychainUnavailable": "The Keychain did not respond in time. Try again once macOS is ready.",
+    "keychainUnavailableWindows": "Windows Credential Manager did not respond in time. Try again in a moment.",
     "tryAgain": "Try again",
     "tryAgainEntry": "Try again for {{name}}",
     "offFor": "Off for {{loupist}}",
@@ -302,6 +305,7 @@
     "notConnected": "Not connected",
     "needsAttention": "Needs attention",
     "unavailable": "Connection unavailable",
-    "locked": "Locked until you allow access in macOS"
+    "locked": "Locked until you allow access in macOS",
+    "lockedWindows": "Saved key unavailable"
   }
 }

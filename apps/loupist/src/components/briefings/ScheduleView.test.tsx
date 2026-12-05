@@ -379,8 +379,19 @@ it("says a run's session was removed when Continue in Chat finds it gone with it
 });
 
 describe("Schedule's login hint", () => {
+  beforeEach(() => { vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel"); });
+  afterEach(() => { vi.restoreAllMocks(); });
   const visit = (bridge: MockLoupistBridge) => render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
   const hint = "Keep scheduled work running.";
+  it("leaves launch at login controls out of Windows schedules", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    bridge.resident = { ...bridge.resident, keepRunning: false, loginItem: "off" };
+    installTasks(bridge, [task(running)]);
+    visit(bridge);
+    await screen.findByRole("heading", { name: "Scheduled work" });
+    expect(screen.queryByRole("button", { name: "Open at login" })).toBeNull();
+  });
   it.each(["dismiss", "enable"])("remembers %s across visits and only confirms for the enabling visit", async action => {
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     bridge.resident = { ...bridge.resident, keepRunning: false, loginItem: "off" };

@@ -1,4 +1,5 @@
 import i18n from "@/i18n";
+import { isWindowsPlatform } from "@/lib/platform";
 import type { MarketplaceConnectorStatus, MarketplaceEntry } from "./types";
 
 export type ConnectionState = "ready" | "not_connected" | "needs_attention" | "locked" | "unavailable";
@@ -12,7 +13,7 @@ export const CONNECTION_STATES: Record<
   ready: { get label() { return i18n.t("connections:state.ready"); }, tone: "positive", needsAttention: false },
   not_connected: { get label() { return i18n.t("connections:state.notConnected"); }, tone: "neutral", needsAttention: false },
   needs_attention: { get label() { return i18n.t("connections:state.needsAttention"); }, tone: "warning", needsAttention: true },
-  locked: { get label() { return i18n.t("connections:state.locked"); }, tone: "warning", needsAttention: true },
+  locked: { get label() { return i18n.t(isWindowsPlatform() ? "connections:state.lockedWindows" : "connections:state.locked"); }, tone: "warning", needsAttention: true },
   unavailable: { get label() { return i18n.t("connections:state.unavailable"); }, tone: "negative", needsAttention: false },
 };
 

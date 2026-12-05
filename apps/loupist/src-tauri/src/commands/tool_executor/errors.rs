@@ -168,9 +168,17 @@ mod tests {
         });
         let unavailable = json!({
             "code": "keychain_unavailable",
-            "message": "macOS did not release the saved key for this connection. It may be showing the user a permission prompt, or the keychain is locked.",
+            "message": if cfg!(windows) {
+                "Loupist could not read the saved key for this connection from Windows Credential Manager."
+            } else {
+                "macOS did not release the saved key for this connection. It may be showing the user a permission prompt, or the keychain is locked."
+            },
             "retryable": false,
-            "next": "Tell the user to answer the macOS prompt with Always Allow, or unlock the keychain, and then ask again. Continue this reply without this connection.",
+            "next": if cfg!(windows) {
+                "Tell the user that Loupist could not read the saved key and to try again in a moment. Continue this reply without this connection."
+            } else {
+                "Tell the user to answer the macOS prompt with Always Allow, or unlock the keychain, and then ask again. Continue this reply without this connection."
+            },
         });
         assert_eq!(
             error_body(&credential_read_error(FinanceCredentialError::Busy)),

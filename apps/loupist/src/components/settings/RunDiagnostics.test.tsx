@@ -4,7 +4,10 @@ import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { RunDiagnostics } from "./RunDiagnostics";
 
 describe("Run diagnostics", () => {
-  it("reveals the selected Loupist logs and copies the host-provided last failed line", async () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it.each([["MacIntel", "Reveal in Finder"], ["Win32", "Show in File Explorer"]])("reveals the selected Loupist logs on %s and copies the host-provided last failed line", async (platform, revealLabel) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
     const user = userEvent.setup();
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     const reveal = vi.spyOn(bridge, "runLogsReveal").mockResolvedValue();
@@ -15,7 +18,7 @@ describe("Run diagnostics", () => {
     // A Loupist's page speaks of its own runs, not of app sign-ins elsewhere.
     expect(screen.getByText("This Loupist's run details, kept on this computer.")).toBeVisible();
     expect(screen.queryByText(/app sign-ins/u)).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Reveal in Finder" }));
+    await user.click(screen.getByRole("button", { name: revealLabel }));
     expect(reveal).toHaveBeenCalledWith({ loupist_id: "loupist-quality" });
     await user.click(screen.getByRole("button", { name: "Copy last error details" }));
     expect(lastError).toHaveBeenCalledWith({ loupist_id: "loupist-quality" });

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useGo } from "../navigation/Open";
 import { EllipsisIcon, FileIcon } from "lucide-react";
-import i18n, { useTranslation } from "@/i18n";
+import i18n, { fileRevealLabel, useTranslation } from "@/i18n";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 const t = i18n.getFixedT(null, "chat");
@@ -9,7 +9,7 @@ const t = i18n.getFixedT(null, "chat");
 /**
  * Files an answer delivered (side-panel.md X13): one chip per workspace file the
  * answer wrote and linked. The chip opens the file's preview in the panel; its ⋯
- * menu shows the file in Finder through the workspace reveal command.
+ * menu shows the file through the workspace reveal command.
  */
 export function DeliveredFiles({ paths, onReveal }: {
   paths: readonly string[];
@@ -36,7 +36,7 @@ export function DeliveredFiles({ paths, onReveal }: {
             <button type="button" className="message-file-chip-more" aria-label={t("chatMessageCard.fileActions", { name })}><EllipsisIcon aria-hidden="true" /></button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="message-file-menu">
-            <DropdownMenuItem onSelect={() => reveal(path)}>{t("chatMessageCard.showInFinder")}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => reveal(path)}>{fileRevealLabel("chat:chatMessageCard.showInFinder")}</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu> : null}
       </span>;

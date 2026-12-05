@@ -1,5 +1,5 @@
 import { SKILL_TOOLING_IDS, skillBlurb, skillPresentation, visibleSkill } from "../../lib/agentSkills";
-import i18n, { useTranslation } from "../../i18n";
+import i18n, { fileRevealLabel, useTranslation } from "../../i18n";
 import { useExtensionAvailability } from "../../app/extensionAvailability";
 import { CONFIG_CHANGED_EVENT, notifyConfigurationChanged } from "../../app/useConfiguration";
 import { Disclosure } from "../ui/disclosure";
@@ -447,7 +447,7 @@ export function LoupistSettings({
               <div className="agent-section-heading"><p className="agent-config-description">{i18n.t("settings:loupistSettings.workspaceCaption")}</p><span className="agent-workspace-state">{available ? i18n.t("settings:loupistSettings.connected") : i18n.t("settings:loupistSettings.needsAttention")}</span></div>
               <p className="workspace-path agent-workspace-path" aria-label={i18n.t("settings:loupistSettings.workspaceFolder")}>{selectedAgent.workspace_path}</p>
               {available ? <>
-                <div className="agent-workspace-actions"><Button variant="outline" size="sm" disabled={openingFolder} onClick={() => void revealWorkspace()}><FolderOpenIcon />{openingFolder ? i18n.t("settings:loupistSettings.opening") : i18n.t("settings:runDiagnostics.reveal")}</Button>{onReconnect ? <Button variant="ghost" size="sm" disabled={mutationBusy} onClick={onReconnect}>{i18n.t("settings:loupistSettings.reconnectFolder")}</Button> : null}</div>
+                <div className="agent-workspace-actions"><Button variant="outline" size="sm" disabled={openingFolder} onClick={() => void revealWorkspace()}><FolderOpenIcon />{openingFolder ? i18n.t("settings:loupistSettings.opening") : fileRevealLabel("settings:runDiagnostics.reveal")}</Button>{onReconnect ? <Button variant="ghost" size="sm" disabled={mutationBusy} onClick={onReconnect}>{i18n.t("settings:loupistSettings.reconnectFolder")}</Button> : null}</div>
               </> : null}
             </div>
             </Disclosure>

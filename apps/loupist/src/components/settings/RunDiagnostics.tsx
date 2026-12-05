@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CopyIcon, FolderOpenIcon } from "lucide-react";
 import type { LoupistBridge } from "../../types";
-import { useTranslation } from "../../i18n";
+import { fileRevealLabel, useTranslation } from "../../i18n";
 import { Button } from "../ui/button";
 
 export function RunDiagnostics({ bridge, loupistId }: { bridge: LoupistBridge; loupistId: string | null }) {
@@ -36,7 +36,7 @@ export function RunDiagnostics({ bridge, loupistId }: { bridge: LoupistBridge; l
     <div className="agent-config-field">
       <div className="agent-config-label">{t("runDiagnostics.runLogs")}</div>
       <div className="agent-config-control">
-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void act(false)}><FolderOpenIcon aria-hidden="true" />{t("runDiagnostics.reveal")}</Button>
+        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void act(false)}><FolderOpenIcon aria-hidden="true" />{fileRevealLabel("settings:runDiagnostics.reveal")}</Button>
         <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void act(true)}><CopyIcon aria-hidden="true" />{t("runDiagnostics.copy")}</Button>
       </div>
     </div>
