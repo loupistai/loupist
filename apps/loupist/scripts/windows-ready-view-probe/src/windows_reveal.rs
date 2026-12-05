@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::{
-    core::{Interface, PCWSTR},
+    core::{w, Interface, PCWSTR},
     Win32::{
         Foundation::{E_UNEXPECTED, HWND, RPC_E_CHANGED_MODE},
         System::Com::{
@@ -17,11 +17,14 @@ use windows::{
         },
         UI::Shell::{
             Common::ITEMIDLIST, IFolderView2, ILClone, ILFindLastID, ILIsEqual, ILRemoveLastID,
-            IPersistFolder2, IShellBrowser, IShellView, IShellWindows, SHOpenFolderAndSelectItems,
-            SHParseDisplayName, SID_STopLevelBrowser, ShellWindows, SVSI_DESELECTOTHERS,
-            SVSI_ENSUREVISIBLE, SVSI_FOCUSED, SVSI_SELECT,
+            IPersistFolder2, IShellBrowser, IShellView, IShellWindows, SHParseDisplayName,
+            SID_STopLevelBrowser, ShellExecuteExW, ShellWindows, SEE_MASK_FLAG_NO_UI,
+            SEE_MASK_IDLIST, SHELLEXECUTEINFOW, SVSI_DESELECTOTHERS, SVSI_ENSUREVISIBLE,
+            SVSI_FOCUSED, SVSI_SELECT,
         },
-        UI::WindowsAndMessaging::{GetAncestor, GetForegroundWindow, IsWindowVisible, GA_ROOT},
+        UI::WindowsAndMessaging::{
+            GetAncestor, GetForegroundWindow, IsWindowVisible, GA_ROOT, SW_SHOWNORMAL,
+        },
     },
 };
 
@@ -90,7 +93,17 @@ fn open_and_select(name: &[u16]) -> io::Result<()> {
             ));
         }
         let child = ILFindLastID(item.ptr());
-        SHOpenFolderAndSelectItems(item.ptr(), None, 0)?;
+        // Open only the parent. Selecting through the global Shell call can
+        // also change an older window showing the same directory.
+        let mut open = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_IDLIST | SEE_MASK_FLAG_NO_UI,
+            lpVerb: w!("open"),
+            lpIDList: parent.0.as_ptr().cast(),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        ShellExecuteExW(&mut open)?;
         let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
         // A newly opened Explorer window can discard its initial selection
         // while populating the view. Select in the actual parent once ready.
