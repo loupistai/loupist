@@ -21,8 +21,8 @@ it("warns that an OpenAI key replaces the ChatGPT sign-in and saves the key once
   const { bridge, user, sheet, onConnected, onClose } = await open({ kind: "provider", provider: "openai", method: "api_key" });
   const configure = vi.spyOn(bridge, "providerConfigure");
   const consolePage = vi.spyOn(bridge, "providerOpenConsole");
-  expect(within(sheet).getByText("This replaces your ChatGPT sign-in on this Mac. You can switch back any time.")).toBeVisible();
-  expect(within(sheet).getByText("Your key stays on this Mac. Requests go straight to OpenAI.")).toBeVisible();
+  expect(within(sheet).getByText("This replaces your ChatGPT sign-in on this computer. You can switch back any time.")).toBeVisible();
+  expect(within(sheet).getByText("Your key stays on this computer. Requests go straight to OpenAI.")).toBeVisible();
   await user.click(within(sheet).getByRole("button", { name: "Get a key from OpenAI" }));
   expect(consolePage).toHaveBeenCalledWith({ provider: "openai" });
   const field = within(sheet).getByLabelText("API key");

@@ -111,7 +111,7 @@ it("opens the sheet another surface asked for once, and dismisses a disconnected
   const sheet = await screen.findByRole("dialog", { name: "OpenAI" });
   expect(consumed).toHaveBeenCalledTimes(1);
   // An API key replaces the ChatGPT sign-in in the one OpenAI slot.
-  expect(within(sheet).getByText(/This replaces your ChatGPT sign-in on this Mac/u)).toBeInTheDocument();
+  expect(within(sheet).getByText(/This replaces your ChatGPT sign-in on this computer/u)).toBeInTheDocument();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   const disconnected = screen.getByRole("article", { name: "Anthropic" });
@@ -128,7 +128,7 @@ it("edits and removes a custom endpoint from its card", async () => {
   props.catalog = { ...catalog, custom_providers: [custom] };
   render(<ModelSettingsPanel {...props} />);
   const card = screen.getByRole("article", { name: "My Ollama" });
-  expect(card).toHaveTextContent("Running on this Mac · localhost:11434");
+  expect(card).toHaveTextContent("Running on this computer · localhost:11434");
   await user.click(within(card).getByRole("button", { name: "More actions for My Ollama" }));
   await user.click(await screen.findByRole("menuitem", { name: "Reconnect…" }));
   expect(await screen.findByRole("dialog", { name: "Edit custom endpoint" })).toBeInTheDocument();

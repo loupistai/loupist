@@ -5,7 +5,7 @@ import type { LegacyHoldingsStatus } from "../../contracts/legacyHoldings";
 import i18n from "../../i18n";
 import { ApplicationSettings } from "./ApplicationSettings";
 
-it("keeps Loupist in the menu bar through the host setting and lists what leaves this Mac", async () => {
+it("keeps Loupist in the menu bar through the host setting and lists what leaves this computer", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const set = vi.spyOn(bridge, "briefingResidentSettingsSet");
   render(<ApplicationSettings bridge={bridge} />);
@@ -20,7 +20,7 @@ it("keeps Loupist in the menu bar through the host setting and lists what leaves
   expect(screen.queryByText("Enabled with scheduled work.")).toBeNull();
   expect(screen.getByRole("heading", { name: "About & privacy" })).toBeVisible();
   // One sentence says what matters; where each kind of data goes opens on request.
-  expect(screen.getByText(/^Your research stays on this Mac\./u)).toBeVisible();
+  expect(screen.getByText(/^Your research stays on this computer\./u)).toBeVisible();
   expect(screen.getByText("Loupist's makers receive nothing")).not.toBeVisible();
   await userEvent.setup().click(screen.getByText("Where each kind of data goes"));
   expect(screen.getByText("Loupist's makers receive nothing")).toBeVisible();

@@ -13,7 +13,7 @@ describe("Run diagnostics", () => {
     const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     render(<RunDiagnostics bridge={bridge} loupistId="loupist-quality" />);
     // A Loupist's page speaks of its own runs, not of app sign-ins elsewhere.
-    expect(screen.getByText("This Loupist's run details, kept on this Mac.")).toBeVisible();
+    expect(screen.getByText("This Loupist's run details, kept on this computer.")).toBeVisible();
     expect(screen.queryByText(/app sign-ins/u)).toBeNull();
     await user.click(screen.getByRole("button", { name: "Reveal in Finder" }));
     expect(reveal).toHaveBeenCalledWith({ loupist_id: "loupist-quality" });

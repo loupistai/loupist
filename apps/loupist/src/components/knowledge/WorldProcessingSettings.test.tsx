@@ -378,7 +378,7 @@ it("keeps an over-limit relationship draft and saves the full list at the limit"
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-const keepAwakeLabel = "Keep this Mac awake while World is being built";
+const keepAwakeLabel = "Keep this computer awake while World is being built";
 const keepAwake = (overrides: Partial<KeepAwakeStatus> = {}): KeepAwakeStatus => ({ supported: true, enabled: false, active: false, onBattery: false, remaining: 0, ...overrides });
 
 it("hides keep-awake where the host cannot prevent sleep", async () => {
@@ -400,14 +400,14 @@ it("saves keep-awake at once for every Loupist without touching the processing f
   const user = userEvent.setup();
   const toggle = await screen.findByRole("checkbox", { name: keepAwakeLabel });
   expect(toggle).not.toBeChecked();
-  expect(screen.getByText(/Applies to every Loupist, and only while plugged in/)).toHaveTextContent("closing the lid still puts the Mac to sleep");
+  expect(screen.getByText(/Applies to every Loupist, and only while plugged in/)).toHaveTextContent("closing the lid still puts the computer to sleep");
   await user.click(toggle);
   expect(set).toHaveBeenCalledExactlyOnceWith({ enabled: true });
   expect(toggle).toBeDisabled();
   await act(async () => resolveSet(keepAwake({ enabled: true, active: true, remaining: 1 })));
   expect(toggle).toBeChecked();
   expect(toggle).toBeEnabled();
-  expect(screen.getByRole("status")).toHaveTextContent("Keeping this Mac awake · 1 source left");
+  expect(screen.getByRole("status")).toHaveTextContent("Keeping this computer awake · 1 source left");
   expect(screen.queryByText(/Unsaved changes/)).toBeNull();
   expect(screen.getByRole("button", { name: "Save processing settings" })).toBeDisabled();
   expect(save).not.toHaveBeenCalled();
@@ -417,7 +417,7 @@ it("saves keep-awake at once for every Loupist without touching the processing f
   expect(autoProcess()).not.toBeChecked();
 });
 
-it("shows how many sources keep the Mac awake and when battery power lets it sleep", async () => {
+it("shows how many sources keep the computer awake and when battery power lets it sleep", async () => {
   const props = setup();
   const get = vi.spyOn(props.bridge, "worldKeepAwakeGet").mockResolvedValueOnce(keepAwake({ enabled: true, active: true, remaining: 1234 })).mockResolvedValue(keepAwake({ enabled: true, onBattery: true, remaining: 1234 }));
   vi.useFakeTimers();
@@ -427,11 +427,11 @@ it("shows how many sources keep the Mac awake and when battery power lets it sle
     await act(async () => {});
     await act(async () => {});
     expect(get).toHaveBeenCalledOnce();
-    expect(screen.getByRole("status")).toHaveTextContent("Keeping this Mac awake · 1,234 sources left");
+    expect(screen.getByRole("status")).toHaveTextContent("Keeping this computer awake · 1,234 sources left");
     await act(async () => vi.advanceTimersByTimeAsync(5_000));
     expect(get).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText(/Keeping this Mac awake/)).toBeNull();
-    expect(screen.getByText("On battery power, so this Mac can sleep as usual.")).toBeVisible();
+    expect(screen.queryByText(/Keeping this computer awake/)).toBeNull();
+    expect(screen.getByText("On battery power, so this computer can sleep as usual.")).toBeVisible();
   } finally { vi.useRealTimers(); }
 });
 

@@ -104,9 +104,9 @@ it("warns before adding a pasted local command but not an online server", async 
   expect(local).not.toBeNull();
   expect(remote).not.toBeNull();
   expect(within(local!).getByText("npx @example/research-archive@1.2.3")).toBeVisible();
-  const warning = within(local!).getByText(/This runs a program on this Mac with your user permissions/);
+  const warning = within(local!).getByText(/This runs a program on this computer with your user permissions/);
   expect(warning.nextElementSibling).toHaveAccessibleName("Add");
-  expect(within(remote!).queryByText(/This runs a program on this Mac/)).toBeNull();
+  expect(within(remote!).queryByText(/This runs a program on this computer/)).toBeNull();
 });
 it("masks command environment values and clears them after staging", async () => {
   const bridge = setup(); const confirm = vi.spyOn(bridge, "customConnectionConfirm");

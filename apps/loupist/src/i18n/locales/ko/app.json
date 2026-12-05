@@ -100,7 +100,7 @@
   },
   "viewBoundary": {
     "couldNotDisplay": "{{name}} 화면을 표시하지 못했습니다",
-    "reloadTheAppToTryAgainYourSaved": "앱을 새로고침한 뒤 다시 시도하십시오. 저장된 리서치는 이 Mac에 그대로 남아 있습니다.",
+    "reloadTheAppToTryAgainYourSaved": "앱을 새로고침한 뒤 다시 시도하십시오. 저장된 리서치는 이 컴퓨터에 그대로 남아 있습니다.",
     "tryAgainOrUseTheSidebarToOpen": "다시 시도하거나 사이드바에서 다른 화면을 여십시오.",
     "reloadApp": "앱 새로고침",
     "tryAgain": "다시 시도",
@@ -148,7 +148,7 @@
     "thisLoupistSFolderWasMovedOrIs": "이 Loupist의 폴더가 이동되었거나 사용할 수 없습니다. 원래 폴더나 복사본을 다시 연결하면 대화, 월드, 렌즈를 열 수 있습니다.",
     "reconnectFolder": "폴더 다시 연결",
     "earlierVersion": "이전 버전에서 만든 Loupist",
-    "earlierVersionBody": "이 Loupist는 이전 버전에서 만들어져 열 수 없습니다. 앱에서 제거한 뒤 새 Loupist를 만드십시오. 폴더는 이 Mac에 그대로 남습니다.",
+    "earlierVersionBody": "이 Loupist는 이전 버전에서 만들어져 열 수 없습니다. 앱에서 제거한 뒤 새 Loupist를 만드십시오. 폴더는 이 컴퓨터에 그대로 남습니다.",
     "newerVersion": "새 버전에서 저장한 Loupist",
     "newerVersionBody": "이 Loupist는 더 새로운 버전의 Loupist에서 저장되어 여기서 열 수 없습니다. Loupist를 업데이트하면 열 수 있습니다. 폴더는 바뀌지 않았습니다.",
     "removeLoupist": "Loupist 제거"

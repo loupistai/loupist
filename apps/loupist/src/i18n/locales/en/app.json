@@ -99,7 +99,7 @@
   },
   "viewBoundary": {
     "couldNotDisplay": "Could not display {{name}}",
-    "reloadTheAppToTryAgainYourSaved": "Reload the app to try again. Your saved research stays on this Mac.",
+    "reloadTheAppToTryAgainYourSaved": "Reload the app to try again. Your saved research stays on this computer.",
     "tryAgainOrUseTheSidebarToOpen": "Try again, or use the sidebar to open another view.",
     "reloadApp": "Reload app",
     "tryAgain": "Try again",
@@ -147,7 +147,7 @@
     "thisLoupistSFolderWasMovedOrIs": "This Loupist’s folder was moved or is unavailable. Reconnect the original or copied folder to open its chats, World and Lens.",
     "reconnectFolder": "Reconnect folder",
     "earlierVersion": "Made by an earlier version",
-    "earlierVersionBody": "This Loupist was made by an earlier version and can't be opened. Remove it from the app, then create a new Loupist; its folder stays on this Mac.",
+    "earlierVersionBody": "This Loupist was made by an earlier version and can't be opened. Remove it from the app, then create a new Loupist; its folder stays on this computer.",
     "newerVersion": "Saved by a newer version",
     "newerVersionBody": "This Loupist was saved by a newer version of Loupist and can’t be opened here. Update Loupist to open it; its folder is unchanged.",
     "removeLoupist": "Remove Loupist"

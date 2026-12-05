@@ -120,7 +120,7 @@ it("refuses a Loupist an earlier version made and offers only removing it", asyn
   vi.spyOn(bridge, "loupistSelect").mockResolvedValue({ loupist: earlier, threads: [] });
   render(<App bridge={bridge} />);
   const refusal = await screen.findByRole("alert", { name: "Made by an earlier version" });
-  expect(within(refusal).getByText("This Loupist was made by an earlier version and can't be opened. Remove it from the app, then create a new Loupist; its folder stays on this Mac.")).toBeVisible();
+  expect(within(refusal).getByText("This Loupist was made by an earlier version and can't be opened. Remove it from the app, then create a new Loupist; its folder stays on this computer.")).toBeVisible();
   expect(screen.queryByRole("textbox", { name: "Message Loupist" })).toBeNull();
   await user.click(within(refusal).getByRole("button", { name: "Remove Loupist" }));
   expect(await screen.findByRole("dialog", { name: "Remove Loupist?" })).toBeVisible();

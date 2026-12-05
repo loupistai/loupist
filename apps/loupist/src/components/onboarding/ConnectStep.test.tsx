@@ -233,7 +233,7 @@ it("cancels a waiting sign-in with Cancel or Escape and shows no error", async (
 it("lists every other way and opens key, local and custom rows in the connect sheet", async () => {
   const { user } = await setup();
   await user.click(screen.getByText("Other ways to connect"));
-  for (const name of ["Anthropic", "OpenAI", "Google Gemini", "xAI", /Upstage Solar/, /OpenRouter/, /Use a model on this Mac/, "Custom endpoint"]) {
+  for (const name of ["Anthropic", "OpenAI", "Google Gemini", "xAI", /Upstage Solar/, /OpenRouter/, /Use a model on this computer/, "Custom endpoint"]) {
     expect(screen.getByRole("button", { name })).toBeVisible();
   }
   // ChatGPT and SuperGrok sign-in are the buttons above the list, not rows in it.
