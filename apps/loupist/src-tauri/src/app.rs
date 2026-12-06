@@ -283,6 +283,9 @@ pub struct AppState {
     pub(crate) fx_reference: Arc<crate::finance_data::fx::FxService>,
     pub run_coordinator: RunCoordinator,
     pub(crate) pending_saves: crate::commands::chat_runtime::saves::Scheduler,
+    #[cfg(test)]
+    pub(crate) exit_shutdown: Arc<tokio::sync::OnceCell<Result<(), CommandError>>>,
+    #[cfg(not(test))]
     exit_shutdown: Arc<tokio::sync::OnceCell<Result<(), CommandError>>>,
     pub(crate) instance_id: Arc<str>,
     pub(crate) attention: Arc<crate::commands::attention::AttentionRuntime>,
@@ -826,7 +829,8 @@ impl AppState {
     }
 
     pub(crate) async fn shutdown(&self) -> Result<(), CommandError> {
-        self.exit_shutdown
+        let drain_result = self
+            .exit_shutdown
             .get_or_init(|| async {
                 self.shutdown_with_budget(
                     #[cfg(all(unix, not(test)))]
@@ -839,7 +843,13 @@ impl AppState {
                 .await
             })
             .await
-            .clone()?;
+            .clone();
+        if let Err(error) = drain_result {
+            // Drained workers stay stopped; still close folder stores best-effort
+            // so locks are released before restart or exit.
+            let _ = self.store.close_folders();
+            return Err(error);
+        }
         // Drained workers stay stopped. A subsequent shutdown call can retry
         // a failed checkpoint or mode switch after an external reader closes.
         self.store.close_folders().map_err(|error| {
@@ -1073,7 +1083,7 @@ impl AppState {
         let credential_environment = store.initialize_host_environment().unwrap();
         let store = Arc::new(store);
         let maintenance = MaintenanceCoordinator::default();
-        let updates = UpdateCoordinator::new(store.clone()).unwrap();
+        let updates = UpdateCoordinator::new_in(store.clone(), app_data_dir.clone()).unwrap();
         let quarantined_loupists = deletion_recovery
             .quarantined_loupists
             .into_iter()

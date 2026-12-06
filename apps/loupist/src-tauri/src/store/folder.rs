@@ -220,6 +220,11 @@ impl SqliteStore {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn folders_closed(&self) -> bool {
+        *self.folder_shutdown.read()
+    }
+
     fn folder_slot(&self, owner: &str) -> StoreResult<Arc<FolderSlot>> {
         self.bind_folder_slot(owner, true)
     }

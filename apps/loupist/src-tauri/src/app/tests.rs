@@ -150,6 +150,21 @@ mod shutdown {
         result.unwrap();
         assert_eq!(lease_count(&state), 0);
     }
+
+    #[tokio::test]
+    async fn shutdown_closes_folders_even_when_drain_fails() {
+        let temporary = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(temporary.path().join("app-data"));
+        assert!(!state.store.folders_closed());
+        state
+            .exit_shutdown
+            .set(Err(CommandError::internal("synthetic drain failure")))
+            .unwrap();
+
+        let err = state.shutdown().await.unwrap_err();
+        assert_eq!(err.code, "internal");
+        assert!(state.store.folders_closed());
+    }
 }
 
 #[test]

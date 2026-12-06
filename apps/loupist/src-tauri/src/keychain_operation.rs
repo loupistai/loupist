@@ -316,6 +316,7 @@ pub(crate) mod blob_store {
     const GC_KEY_PREFIX: &str = "__loupist_blob_v3__:gc:";
     const CHUNK_KEY_PREFIX: &str = "__loupist_blob_v3__:chunk:";
     const MAX_GC_GENERATIONS: usize = 32;
+    const MAX_GC_RECORD_BYTES: usize = 8 * 1024;
     // Keep headroom below Windows CRED_MAX_CREDENTIAL_BLOB_SIZE (2,560 bytes).
     const MAX_CHUNK_PAYLOAD: usize = 2500;
     const MAX_CHUNKS: usize = 64;
@@ -500,19 +501,41 @@ pub(crate) mod blob_store {
         Ok(Manifest::Legacy(raw))
     }
 
+    fn validate_gc(gc: &GcRecord) -> Result<(), ()> {
+        if gc.pending_v2_chunks > MAX_CHUNKS || gc.pending_v3.len() > MAX_GC_GENERATIONS {
+            return Err(());
+        }
+        if gc
+            .pending_v3
+            .iter()
+            .any(|item| item.g == 0 || item.c == 0 || item.c > MAX_CHUNKS)
+        {
+            return Err(());
+        }
+        Ok(())
+    }
+
     fn read_gc(store: &impl RawSecretStore, account: &str) -> Result<GcRecord, ()> {
         match store.read_raw(&gc_account(account)) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| ()),
+            Ok(bytes) => {
+                if bytes.len() > MAX_GC_RECORD_BYTES {
+                    return Err(());
+                }
+                let gc: GcRecord = serde_json::from_slice(&bytes).map_err(|_| ())?;
+                validate_gc(&gc)?;
+                Ok(gc)
+            }
             Err(StoreReadError::Missing) => Ok(GcRecord::default()),
             Err(StoreReadError::Failed) => Err(()),
         }
     }
 
     fn write_gc(store: &mut impl RawSecretStore, account: &str, gc: &GcRecord) -> Result<(), ()> {
-        if gc.pending_v3.len() > MAX_GC_GENERATIONS {
+        validate_gc(gc)?;
+        let encoded = serde_json::to_vec(gc).map_err(|_| ())?;
+        if encoded.len() > MAX_GC_RECORD_BYTES {
             return Err(());
         }
-        let encoded = serde_json::to_vec(gc).map_err(|_| ())?;
         store.write_raw(&gc_account(account), &encoded)
     }
 
@@ -608,19 +631,44 @@ pub(crate) mod blob_store {
         valid_utf8_no_nul.ok_or(())
     }
 
+    fn sweep_pending_gc_on_load(
+        store: &mut impl RawSecretStore,
+        account: &str,
+        keep_v2: bool,
+        keep_gen: Option<u64>,
+    ) {
+        let Ok(mut gc) = read_gc(store, account) else {
+            return;
+        };
+        if gc.is_empty_cleanup() {
+            return;
+        }
+        sweep_gc_except(store, account, &mut gc, keep_v2, keep_gen);
+        if let Some(gen_id) = keep_gen {
+            gc.remove_v3(gen_id);
+        }
+        if keep_v2 {
+            gc.pending_v2_chunks = 0;
+        }
+        let _ = sync_gc_storage(store, account, &gc, true);
+    }
+
     pub(crate) fn load_with(
-        store: &impl RawSecretStore,
+        store: &mut impl RawSecretStore,
         account: &str,
     ) -> Result<Option<String>, ()> {
         let lock = account_lock(account);
         let _guard = lock.lock().unwrap_or_else(|poison| poison.into_inner());
         let raw = match store.read_raw(account) {
             Ok(raw) => raw,
-            Err(StoreReadError::Missing) => return Ok(None),
+            Err(StoreReadError::Missing) => {
+                sweep_pending_gc_on_load(store, account, false, None);
+                return Ok(None);
+            }
             Err(StoreReadError::Failed) => return Err(()),
         };
-        match parse_manifest(raw)? {
-            Manifest::Single(rest) => String::from_utf8(rest).map(Some).map_err(|_| ()),
+        let (secret, keep_v2, keep_gen) = match parse_manifest(raw)? {
+            Manifest::Single(rest) => (String::from_utf8(rest).map_err(|_| ())?, false, None),
             Manifest::V2Chunked { count, digest } => {
                 let mut assembled = Vec::with_capacity(count * MAX_CHUNK_PAYLOAD);
                 for index in 0..count {
@@ -632,7 +680,7 @@ pub(crate) mod blob_store {
                 if Sha256::digest(&assembled).as_slice() != digest {
                     return Err(());
                 }
-                String::from_utf8(assembled).map(Some).map_err(|_| ())
+                (String::from_utf8(assembled).map_err(|_| ())?, true, None)
             }
             Manifest::V3Chunked {
                 generation,
@@ -649,10 +697,16 @@ pub(crate) mod blob_store {
                 if Sha256::digest(&assembled).as_slice() != digest {
                     return Err(());
                 }
-                String::from_utf8(assembled).map(Some).map_err(|_| ())
+                (
+                    String::from_utf8(assembled).map_err(|_| ())?,
+                    false,
+                    Some(generation),
+                )
             }
-            Manifest::Legacy(raw) => decode_legacy_utf16_or_utf8(&raw).map(Some),
-        }
+            Manifest::Legacy(raw) => (decode_legacy_utf16_or_utf8(&raw)?, false, None),
+        };
+        sweep_pending_gc_on_load(store, account, keep_v2, keep_gen);
+        Ok(Some(secret))
     }
 
     pub(crate) fn save_with(
@@ -712,6 +766,7 @@ pub(crate) mod blob_store {
                 gc.record_v2(old_v2);
             }
             if let Some(prev) = old_v3 {
+                gc.next_generation = gc.next_generation.max(prev.g);
                 gc.record_v3(prev);
             }
             let tentative = GenerationRef {
@@ -744,6 +799,7 @@ pub(crate) mod blob_store {
                 gc.record_v2(old_v2);
             }
             if let Some(prev) = old_v3 {
+                gc.next_generation = gc.next_generation.max(prev.g);
                 gc.record_v3(prev);
             }
             if !gc.is_empty_cleanup() {
@@ -796,10 +852,13 @@ pub(crate) mod blob_store {
             Some(Manifest::V2Chunked { count, .. }) => gc.record_v2(count),
             Some(Manifest::V3Chunked {
                 generation, count, ..
-            }) => gc.record_v3(GenerationRef {
-                g: generation,
-                c: count,
-            }),
+            }) => {
+                gc.next_generation = gc.next_generation.max(generation);
+                gc.record_v3(GenerationRef {
+                    g: generation,
+                    c: count,
+                });
+            }
             _ => {}
         }
         if !gc.is_empty_cleanup() {
@@ -818,7 +877,7 @@ pub(crate) mod blob_store {
 
     #[cfg(all(windows, not(any(debug_assertions, test, feature = "webdriver"))))]
     pub(crate) fn load_text(service: &'static str, account: &str) -> Result<Option<String>, ()> {
-        load_with(&KeyringStore { service }, account)
+        load_with(&mut KeyringStore { service }, account)
     }
 
     #[cfg(all(windows, not(any(debug_assertions, test, feature = "webdriver"))))]
@@ -1030,7 +1089,7 @@ mod tests {
         blob_store::save_with(&mut store, account, small).unwrap();
         assert_eq!(store.entries.len(), 1);
         assert_eq!(
-            blob_store::load_with(&store, account).unwrap().as_deref(),
+            blob_store::load_with(&mut store, account).unwrap().as_deref(),
             Some(small)
         );
 
@@ -1040,7 +1099,7 @@ mod tests {
         assert!(store.entries.len() > 2);
         assert!(store.entries.values().all(|v| v.len() <= 2560));
         assert_eq!(
-            blob_store::load_with(&store, account).unwrap().as_deref(),
+            blob_store::load_with(&mut store, account).unwrap().as_deref(),
             Some(large_10k.as_str())
         );
 
@@ -1048,7 +1107,7 @@ mod tests {
         let large_20k = "x".repeat(20_000);
         blob_store::save_with(&mut store, account, &large_20k).unwrap();
         assert_eq!(
-            blob_store::load_with(&store, account).unwrap().as_deref(),
+            blob_store::load_with(&mut store, account).unwrap().as_deref(),
             Some(large_20k.as_str())
         );
 
@@ -1056,7 +1115,7 @@ mod tests {
         blob_store::save_with(&mut store, account, small).unwrap();
         assert_eq!(store.entries.len(), 1);
         assert_eq!(
-            blob_store::load_with(&store, account).unwrap().as_deref(),
+            blob_store::load_with(&mut store, account).unwrap().as_deref(),
             Some(small)
         );
 
@@ -1065,7 +1124,7 @@ mod tests {
         assert!(store.entries.len() > 1);
         blob_store::delete_with(&mut store, account).unwrap();
         assert!(store.entries.is_empty());
-        assert_eq!(blob_store::load_with(&store, account).unwrap(), None);
+        assert_eq!(blob_store::load_with(&mut store, account).unwrap(), None);
 
         // Legacy UTF-16LE `set_password` blobs from v0.2.0 decode cleanly without corrupting even-length UTF-8.
         let legacy_json = r#"{"apiKey":"abc-한글"}"#;
@@ -1075,7 +1134,7 @@ mod tests {
             .collect();
         store.entries.insert(account.to_owned(), legacy_utf16_bytes);
         assert_eq!(
-            blob_store::load_with(&store, account).unwrap().as_deref(),
+            blob_store::load_with(&mut store, account).unwrap().as_deref(),
             Some(legacy_json)
         );
         let plain_even_utf8 = "abcd";
@@ -1083,7 +1142,7 @@ mod tests {
             .entries
             .insert(account.to_owned(), plain_even_utf8.as_bytes().to_vec());
         assert_eq!(
-            blob_store::load_with(&store, account).unwrap().as_deref(),
+            blob_store::load_with(&mut store, account).unwrap().as_deref(),
             Some(plain_even_utf8)
         );
 
@@ -1096,7 +1155,7 @@ mod tests {
             .cloned()
             .unwrap();
         store.entries.get_mut(&chunk_key).unwrap()[0] ^= 0xFF;
-        assert!(blob_store::load_with(&store, account).is_err());
+        assert!(blob_store::load_with(&mut store, account).is_err());
 
         // Oversized (> 160 KiB) payloads are rejected before mutating existing entries.
         let oversized = "z".repeat(200_000);
@@ -1104,7 +1163,7 @@ mod tests {
 
         // Backend read failures propagate cleanly instead of masking missing state.
         store.fail_reads = true;
-        assert!(blob_store::load_with(&store, account).is_err());
+        assert!(blob_store::load_with(&mut store, account).is_err());
         assert!(blob_store::save_with(&mut store, account, small).is_err());
         assert!(blob_store::delete_with(&mut store, account).is_err());
     }
@@ -1136,14 +1195,14 @@ mod tests {
                 "expected injected write failure at step {fail_step}"
             );
             assert_eq!(
-                blob_store::load_with(&store, account).unwrap().as_deref(),
+                blob_store::load_with(&mut store, account).unwrap().as_deref(),
                 Some(initial.as_str()),
                 "previous credential must stay intact on write failure step {fail_step}"
             );
             store.fail_write_after = None;
             blob_store::save_with(&mut store, account, &updated).unwrap();
             assert_eq!(
-                blob_store::load_with(&store, account).unwrap().as_deref(),
+                blob_store::load_with(&mut store, account).unwrap().as_deref(),
                 Some(updated.as_str())
             );
             blob_store::delete_with(&mut store, account).unwrap();
@@ -1157,13 +1216,14 @@ mod tests {
         shrink_store.delete_calls = 0;
         shrink_store.fail_delete_after = Some(1);
         blob_store::save_with(&mut shrink_store, account, shrunk).unwrap();
+        assert!(shrink_store.entries.len() > 1);
         assert_eq!(
-            blob_store::load_with(&shrink_store, account)
+            blob_store::load_with(&mut shrink_store, account)
                 .unwrap()
                 .as_deref(),
             Some(shrunk)
         );
-        assert!(shrink_store.entries.len() > 1);
+        assert_eq!(shrink_store.entries.len(), 1);
         shrink_store.fail_delete_after = None;
         blob_store::save_with(&mut shrink_store, account, shrunk).unwrap();
         assert_eq!(shrink_store.entries.len(), 1);
@@ -1195,7 +1255,104 @@ mod tests {
                 "retry delete after step {fail_step} leaked keys: {:?}",
                 store.entries.keys().collect::<Vec<_>>()
             );
-            assert_eq!(blob_store::load_with(&store, account).unwrap(), None);
+            assert_eq!(blob_store::load_with(&mut store, account).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn windows_blob_store_load_cleans_stale_generations_and_rejects_corrupt_gc_bounds() {
+        let account = "env:conn-load-sweep";
+        let gc_key = format!("__loupist_blob_v3__:gc:{account}");
+        let v1 = "a".repeat(6_000);
+        let v2 = "b".repeat(6_000);
+
+        // 1. Committed rotation where post-publish cleanup fails leaves stale v1 chunks + GC.
+        // Next ordinary read (simulate restart + login load_with) sweeps v1 and deletes GC.
+        let mut store = MemoryRawStore::new();
+        blob_store::save_with(&mut store, account, &v1).unwrap();
+        store.delete_calls = 0;
+        store.fail_delete_after = Some(0);
+        blob_store::save_with(&mut store, account, &v2).unwrap();
+        assert!(store.entries.contains_key(&gc_key));
+        let v1_chunk0 = format!("__loupist_blob_v3__:chunk:{account}:g1:c0");
+        assert!(store.entries.contains_key(&v1_chunk0));
+
+        store.fail_delete_after = None;
+        assert_eq!(
+            blob_store::load_with(&mut store, account)
+                .unwrap()
+                .as_deref(),
+            Some(v2.as_str())
+        );
+        assert!(!store.entries.contains_key(&v1_chunk0));
+        assert!(!store.entries.contains_key(&gc_key));
+        assert_eq!(
+            blob_store::load_with(&mut store, account)
+                .unwrap()
+                .as_deref(),
+            Some(v2.as_str())
+        );
+
+        // 2. Missing primary manifest with stranded GC chunks still cleans up on load.
+        let mut orphan_store = MemoryRawStore::new();
+        blob_store::save_with(&mut orphan_store, account, &v1).unwrap();
+        orphan_store.delete_calls = 0;
+        orphan_store.fail_delete_after = Some(1);
+        assert!(blob_store::delete_with(&mut orphan_store, account).is_err());
+        assert!(orphan_store.entries.contains_key(&gc_key));
+        orphan_store.fail_delete_after = None;
+        assert_eq!(
+            blob_store::load_with(&mut orphan_store, account).unwrap(),
+            None
+        );
+        assert!(orphan_store.entries.is_empty());
+
+        // 3. Corrupt or oversized GC records fail validation without unbounded delete loops.
+        let malformed_payloads = [
+            serde_json::json!({
+                "next_generation": 1,
+                "pending_v2_chunks": 999,
+                "pending_v3": []
+            })
+            .to_string()
+            .into_bytes(),
+            serde_json::json!({
+                "next_generation": 1,
+                "pending_v2_chunks": 0,
+                "pending_v3": [{"g": 0, "c": 1}]
+            })
+            .to_string()
+            .into_bytes(),
+            serde_json::json!({
+                "next_generation": 1,
+                "pending_v2_chunks": 0,
+                "pending_v3": [{"g": 1, "c": 999}]
+            })
+            .to_string()
+            .into_bytes(),
+            serde_json::json!({
+                "next_generation": 40,
+                "pending_v2_chunks": 0,
+                "pending_v3": (1..=33).map(|g| serde_json::json!({"g": g, "c": 1})).collect::<Vec<_>>()
+            })
+            .to_string()
+            .into_bytes(),
+            vec![b' '; 8 * 1024 + 1],
+        ];
+        for bad_gc in malformed_payloads {
+            let mut bad_store = MemoryRawStore::new();
+            blob_store::save_with(&mut bad_store, account, "small").unwrap();
+            bad_store.entries.insert(gc_key.clone(), bad_gc);
+            assert!(blob_store::save_with(&mut bad_store, account, "next").is_err());
+            assert!(blob_store::delete_with(&mut bad_store, account).is_err());
+            bad_store.delete_calls = 0;
+            assert_eq!(
+                blob_store::load_with(&mut bad_store, account)
+                    .unwrap()
+                    .as_deref(),
+                Some("small")
+            );
+            assert_eq!(bad_store.delete_calls, 0);
         }
     }
 }

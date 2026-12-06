@@ -14,9 +14,10 @@ use std::{
 use windows_sys::Win32::{
     Foundation::INVALID_HANDLE_VALUE,
     Storage::FileSystem::{
-        FileAttributeTagInfo, FindClose, FindFirstFileW, GetFileInformationByHandleEx, GetFileType,
-        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_TAG_INFO, FILE_LIST_DIRECTORY, FILE_TRAVERSE,
-        FILE_TYPE_DISK, WIN32_FIND_DATAW,
+        FileAttributeTagInfo, FileDispositionInfo, FindClose, FindFirstFileW,
+        GetFileInformationByHandleEx, GetFileType, SetFileInformationByHandle,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_TAG_INFO, FILE_DISPOSITION_INFO,
+        FILE_LIST_DIRECTORY, FILE_TRAVERSE, FILE_TYPE_DISK, WIN32_FIND_DATAW,
     },
 };
 
@@ -429,6 +430,24 @@ pub(crate) fn open_directory_no_reparse(path: &Path) -> io::Result<File> {
 
 pub(crate) fn open_directory_no_reparse_with_access(path: &Path, access: u32) -> io::Result<File> {
     open_directory(path, access, WindowsEntryPolicy::StrictNoReparse)
+}
+
+pub(crate) fn mark_delete_on_close(file: &File) -> io::Result<()> {
+    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY: `file` owns a live Windows handle opened with DELETE access.
+    if unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle().cast(),
+            FileDispositionInfo,
+            (&info as *const FILE_DISPOSITION_INFO).cast(),
+            std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    } == 0
+    {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
 
 pub(crate) fn open_workspace_directory_for_list(path: &Path) -> io::Result<File> {
