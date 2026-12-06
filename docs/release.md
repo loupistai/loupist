@@ -184,6 +184,23 @@ returning. Check a saved GitHub sharing token as well. AI sign-ins are files.
 
 ## Candidate update qualification
 
+For the joint 0.2.0 release, the signed 0.1.13 updater only accepts the public
+GitHub Latest feed. Before promotion, install the verified, signed build 36
+updater payload over build 35 on a populated disposable Apple Silicon VM.
+Check the installed identity, saved research, queued Source bindings and an
+ordinary reopen. Record this as `staged-signed-migration` with
+`public_native_update: pending`. The normal clean Mac, Windows installed-app,
+signature, provenance and protected reviewer checks still apply.
+
+Dispatch the reviewed verifier from the immutable operations tag
+`v0.2.0-qualification.1`. It accepts only the original product tag, source,
+producer, draft and sealed asset set. This operations tag creates no packages.
+After publication, use a separate disposable guest with the signed predecessor
+and saved data to check the native offer, confirmation, installation, installed
+build and persistence against GitHub Latest. Hold the website cutover and
+release completion until that receipt passes. On failure, preserve the evidence
+and follow the published-release recovery procedure without editing immutable assets.
+
 Run an in-app update qualification only on disposable, isolated macOS Apple Silicon
 test machines, including a disposable macOS virtual machine on Apple Silicon
 with its own hosts file and keychain. Record the method used. Do not redirect `github.com` or trust a test certificate on a
@@ -223,7 +240,8 @@ developer's daily-use machine or on a production network.
    credential-free HTTPS evidence for the macOS candidate.
 6. Copy `release_run_id` and `candidate_release_id` from the publish job summary
    on the successful Loupist Release run that staged the draft. Dispatch
-   `release-qualification.yml` from the draft tag with those IDs, the installed
+   `release-qualification.yml` from the draft tag, or from
+   `v0.2.0-qualification.1` for the staged 0.2.0 migration, with those IDs, the installed
    predecessor, and the macOS evidence, digest, methods and disclosure. macOS
    preflight uses the assembled artifact retained by that staging run. Review
    its same-attempt receipt in the summary before approving `stable-release`.
@@ -235,13 +253,13 @@ developer's daily-use machine or on a production network.
    earlier attempt, rerun all jobs or dispatch the same immutable tag again.
 
 Qualification schema 3 binds the installed Windows x64 acceptance URL and its measured installer SHA-256 to the release metadata. The macOS update and product acceptance records apply to the full candidate set. The receipt records the channel and signing mode, method and result
-(`passed` or `not_performed`) for each check, evidence URLs, the sealed candidate
+(`passed`, `not_performed`, or `staged_migration_passed`) for each check, evidence URLs, the sealed candidate
 digest, and one plain-text `unperformed_checks` line. It never labels a substitute
 RC update as a test of the candidate. The workflow prints the receipt in its summary.
 
 | Input | Allowed values |
 | --- | --- |
-| `update_check` | `candidate-on-isolated-machine`, `candidate-in-virtual-machine`, `not-performed-on-candidate` |
+| `update_check` | `candidate-on-isolated-machine`, `candidate-in-virtual-machine`, `staged-signed-migration` (0.2.0 only), `not-performed-on-candidate` |
 | `product_acceptance` | `clean-isolated-machine`, `clean-virtual-machine`, `separate-user-account`, `not-performed` |
 
 `channel: stable` requires the first value of each choice. Beta requires product
@@ -281,15 +299,19 @@ from steps 2 and 5. Use `None.` for `unperformed_checks` only if no checks were
 omitted, and put that same line in the Beta draft notes.
 
 ```sh
-gh workflow run release-qualification.yml --repo "$repo" --ref "$tag" \
+qualification_ref="$tag"
+if [ "$update_check" = staged-signed-migration ]; then qualification_ref=v0.2.0-qualification.1; fi
+gh workflow run release-qualification.yml --repo "$repo" --ref "$qualification_ref" \
   -f "candidate_tag=$tag" -f "predecessor_tag=$predecessor" \
   -f "release_run_id=$release_run_id" -f "candidate_release_id=$candidate_release_id" \
   -f "macos_candidate_set_sha256=$digest" \
-  -f update_check=candidate-in-virtual-machine \
+  -f "update_check=$update_check" \
   -f "macos_update_evidence_url=$update_evidence_url" \
   -f product_acceptance=clean-virtual-machine \
   -f "macos_product_acceptance_evidence_url=$product_evidence_url" \
-  -f 'unperformed_checks=None.'
+  -f "windows_installer_sha256=$windows_digest" \
+  -f "windows_product_acceptance_evidence_url=$windows_evidence_url" \
+  -f "unperformed_checks=$unperformed_checks"
 ```
 
 When the preflight passes, the same run waits for the stable approval. Its

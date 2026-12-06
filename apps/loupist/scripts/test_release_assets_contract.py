@@ -341,11 +341,14 @@ class ReleaseAssetsContractTest(unittest.TestCase):
         write_json(receipt, sealed)
         self.refused("product acceptance candidate-set digest", *verify)
 
-    def test_promotion_requires_the_candidate_tag_workflow_ref(self) -> None:
+    def test_promotion_verifies_qualification_and_live_product_refs(self) -> None:
         text = QUALIFICATION.split("\n  promote:\n", 1)[1]
-        self.assertIn('test "$GITHUB_REF_TYPE" = tag', text)
-        self.assertIn('test "$GITHUB_REF_NAME" = "$CANDIDATE_TAG"', text)
-        self.assertIn('git rev-parse "$GITHUB_SHA^{commit}"', text)
+        self.assertIn(
+            'test "$(bash apps/loupist/scripts/qualification-source.sh)" = "$SOURCE_COMMIT"',
+            text,
+        )
+        self.assertIn('PRODUCT_REF="refs/tags/$CANDIDATE_TAG"', text)
+        self.assertIn('test "$PINNED_SHA" = "$SOURCE_COMMIT"', text)
 
     @unittest.skipUnless(shutil.which("jq"), "jq is installed on Actions runners")
     def test_promotion_publishes_only_the_verified_live_draft(self) -> None:

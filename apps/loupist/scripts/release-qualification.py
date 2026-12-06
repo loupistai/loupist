@@ -207,6 +207,7 @@ def validate_identity(
 UPDATE_METHODS = {
     "candidate-on-isolated-machine",
     "candidate-in-virtual-machine",
+    "staged-signed-migration",
     "not-performed-on-candidate",
 }
 PRODUCT_METHODS = {
@@ -244,6 +245,17 @@ def validate_methods(
         raise RuntimeError("unperformed checks must be one line of plain text")
     full_update = update == "candidate-on-isolated-machine"
     full_product = product == "clean-isolated-machine"
+    if update == "staged-signed-migration":
+        if (
+            channel != "stable"
+            or not allow_stable_vm
+            or product != "clean-virtual-machine"
+            or not unperformed.strip()
+        ):
+            raise RuntimeError(
+                "staged migration requires the approved stable VM pair and disclosure"
+            )
+        return
     if channel == "stable" and allow_stable_vm:
         full_update |= update == "candidate-in-virtual-machine"
         full_product |= product == "clean-virtual-machine"
@@ -265,7 +277,7 @@ def validate_methods(
 
 def check_result(method: str, url: str, digest: str, *, product: bool = False) -> dict:
     absent = method == ("not-performed" if product else "not-performed-on-candidate")
-    return {
+    result = {
         "method": method,
         "result": "not_performed" if absent else "passed",
         "evidence_url": evidence_url(
@@ -275,6 +287,10 @@ def check_result(method: str, url: str, digest: str, *, product: bool = False) -
         else "",
         "candidate_set_sha256": digest,
     }
+    if not product and method == "staged-signed-migration":
+        result["result"] = "staged_migration_passed"
+        result["public_native_update"] = "pending"
+    return result
 
 
 def windows_acceptance(metadata: dict, measured_sha256: str, url: str) -> dict:
@@ -436,12 +452,12 @@ def verify_receipt(arguments: argparse.Namespace) -> int:
                     "Windows product acceptance differs from the tested installer"
                 )
         result = results["macos-aarch64"]
-        if not isinstance(result, dict) or set(result) != {
+        if not isinstance(result, dict) or not {
             "method",
             "result",
             "evidence_url",
             "candidate_set_sha256",
-        }:
+        }.issubset(result):
             raise RuntimeError("qualification result is malformed")
         methods.append(result["method"])
         required_candidate_digest(

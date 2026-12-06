@@ -20,6 +20,12 @@ TAG = "v1.2.3"
 REPO = "loupistai/loupist"
 
 
+def install_qualification_helper(root):
+    script = Path("apps/loupist/scripts/qualification-source.sh")
+    (root / script).parent.mkdir(parents=True)
+    (root / script).write_bytes((WORKFLOWS.parents[1] / script).read_bytes())
+
+
 def shell_step(workflow, name):
     block = workflow.split(f"        name: {name}\n", 1)
     if len(block) == 1:
@@ -169,6 +175,7 @@ echo "\\`code\\`"
         script = shell_step(QUALIFICATION, "Resolve verified release run and artifact")
         stub = """
         git() { printf '%s\\n' "$GITHUB_SHA"; }
+        export -f git
         gh() {
           case "$*" in
             *'/actions/runs/131/artifacts?per_page=100') cat "$RUNNER_TEMP/artifacts.fixture" ;;
@@ -207,6 +214,7 @@ echo "\\`code\\`"
         }
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            install_qualification_helper(root)
             output = root / "outputs"
             environment = {
                 **os.environ,
@@ -220,6 +228,7 @@ echo "\\`code\\`"
                 "GITHUB_SHA": SHA,
                 "RELEASE_RUN_ID": "131",
                 "RELEASE_ID": "222",
+                "UPDATE_METHOD": "candidate-in-virtual-machine",
             }
 
             def resolve(run_fields, pages, expected, **env):
@@ -309,6 +318,7 @@ echo "\\`code\\`"
             *) return 1 ;;
           esac
         }
+        export -f git gh
         """
         binding = {
             "id": 131,
@@ -344,6 +354,7 @@ echo "\\`code\\`"
                 tempfile.TemporaryDirectory() as directory,
             ):
                 root = Path(directory)
+                install_qualification_helper(root)
                 archive = root / "archive.fixture"
                 with ZipFile(archive, "w") as file:
                     file.writestr(member, "{}")
@@ -379,6 +390,7 @@ echo "\\`code\\`"
                         "SOURCE_COMMIT": SHA,
                         "RECEIPT_ID": "441",
                         "RECEIPT_DIGEST": digest,
+                        "UPDATE_METHOD": "candidate-in-virtual-machine",
                         **env,
                     },
                     text=True,
