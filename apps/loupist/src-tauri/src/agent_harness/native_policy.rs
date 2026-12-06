@@ -672,7 +672,10 @@ pub fn resolve_links(path: &Path) -> Option<PathBuf> {
                 .symlink_metadata()
                 .is_ok_and(|metadata| metadata.file_type().is_symlink())
             {
+                #[cfg(windows)]
                 let target = normalize_windows_link_target(std::fs::read_link(existing).ok()?);
+                #[cfg(not(windows))]
+                let target = std::fs::read_link(existing).ok()?;
                 let parent = existing.parent()?.canonicalize().ok()?;
                 // `..` inside the link's target stays for the fold above, which
                 // applies it after the symlinks before it are resolved.
@@ -722,24 +725,17 @@ fn plain_path(path: PathBuf) -> PathBuf {
             return PathBuf::from(rest);
         }
     }
-    #[cfg(not(windows))]
-    {
-        let _ = normalize_windows_link_target(PathBuf::new());
-    }
     path
 }
 
 #[cfg(any(windows, test))]
 fn normalize_windows_link_target(target: PathBuf) -> PathBuf {
-    #[cfg(any(windows, test))]
-    {
-        let text = target.to_string_lossy();
-        if let Some(rest) = text.strip_prefix(r"\??\UNC\") {
-            return PathBuf::from(format!(r"\\{rest}"));
-        }
-        if let Some(rest) = text.strip_prefix(r"\??\") {
-            return PathBuf::from(rest);
-        }
+    let text = target.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\??\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\??\") {
+        return PathBuf::from(rest);
     }
     target
 }

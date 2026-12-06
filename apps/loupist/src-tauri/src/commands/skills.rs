@@ -172,7 +172,7 @@ pub fn skills_reveal(
         } else {
             skill_dir
         };
-        return crate::util::windows_reveal::reveal(target).map_err(super::map_internal);
+        crate::util::windows_reveal::reveal(target).map_err(super::map_internal)
     }
     #[cfg(target_os = "macos")]
     {
@@ -191,7 +191,7 @@ pub fn skills_reveal(
                 "open -R exited with {status}"
             ))));
         }
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
