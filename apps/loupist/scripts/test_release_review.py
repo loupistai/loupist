@@ -369,6 +369,99 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 validate("stable", *pair, "Absent coverage.", allow_stable_vm=True)
 
+    def test_staged_migration_records_the_outstanding_public_upgrade(self):
+        module = runpy.run_path(str(SCRIPTS / "release-qualification.py"))
+        method = "staged-signed-migration"
+        validate = module["validate_methods"]
+        validate(
+            "stable",
+            method,
+            "clean-virtual-machine",
+            "Public update pending.",
+            allow_stable_vm=True,
+        )
+        for channel, product, disclosure, approved in [
+            ("stable", "clean-virtual-machine", "", True),
+            ("stable", "clean-virtual-machine", "Pending.", False),
+            ("stable", "not-performed", "Pending.", True),
+            ("beta", "clean-virtual-machine", "Pending.", True),
+        ]:
+            with self.assertRaises(RuntimeError):
+                validate(channel, method, product, disclosure, allow_stable_vm=approved)
+        result = module["check_result"](
+            method, "https://example.org/migration", "a" * 64
+        )
+        self.assertEqual(result["result"], "staged_migration_passed")
+        self.assertEqual(result["public_native_update"], "pending")
+
+    def test_qualification_ref_resolves_only_one_sealed_product(self):
+        head = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+        ).strip()
+        control = "v0.2.0-qualification.1"
+        source = "8494aabd7d5b4364ab2d4521a934de12823a7478"
+        tag_object = "10707f905b4b43196c9414639632029a1819ccb4"
+        with tempfile.TemporaryDirectory() as directory:
+            client = Path(directory) / "gh"
+            client.write_text(
+                '#!/bin/sh\ncase "$2" in\n'
+                f"repos/loupistai/loupist/git/ref/tags/v0.2.0) echo 'tag {tag_object}';;\n"
+                f'repos/loupistai/loupist/git/tags/{tag_object}) echo "$TEST_PRODUCT_SHA";;\n'
+                "*) exit 1;;\nesac\n"
+            )
+            client.chmod(0o755)
+            env = dict(
+                os.environ,
+                PATH=directory + os.pathsep + os.environ["PATH"],
+                GITHUB_REPOSITORY="loupistai/loupist",
+                GITHUB_REF_TYPE="tag",
+                GITHUB_REF_NAME=control,
+                GITHUB_REF="refs/tags/" + control,
+                GITHUB_SHA=head,
+                CANDIDATE_TAG="v0.2.0",
+                PREDECESSOR_TAG="v0.1.13",
+                RELEASE_RUN_ID="47577152752",
+                RELEASE_ID="470734010",
+                UPDATE_METHOD="staged-signed-migration",
+                PRODUCT_METHOD="clean-virtual-machine",
+                CANDIDATE_SEAL="5864fa275e9d2ef1a38a04bbdfad98787da4abf10abcf07276bdb15bbf3ced03",
+                TEST_PRODUCT_SHA=source,
+            )
+
+            def resolve(**changes):
+                return subprocess.run(
+                    ["bash", str(SCRIPTS / "qualification-source.sh")],
+                    cwd=ROOT,
+                    env={**env, **changes},
+                    text=True,
+                    capture_output=True,
+                )
+
+            self.assertEqual(resolve().stdout.strip(), source)
+            for key in (
+                "CANDIDATE_TAG",
+                "PREDECESSOR_TAG",
+                "RELEASE_RUN_ID",
+                "RELEASE_ID",
+                "CANDIDATE_SEAL",
+                "PRODUCT_METHOD",
+                "UPDATE_METHOD",
+                "TEST_PRODUCT_SHA",
+                "GITHUB_REF",
+                "GITHUB_REF_TYPE",
+                "GITHUB_REPOSITORY",
+            ):
+                with self.subTest(key=key):
+                    self.assertNotEqual(resolve(**{key: "wrong"}).returncode, 0)
+            regular = {"GITHUB_REF_NAME": "v0.2.0", "GITHUB_REF": "refs/tags/v0.2.0"}
+            self.assertNotEqual(resolve(**regular).returncode, 0)
+            self.assertEqual(
+                resolve(
+                    **regular, UPDATE_METHOD="candidate-in-virtual-machine"
+                ).stdout.strip(),
+                head,
+            )
+
     def test_beta_omissions_require_whole_disclosure_line_and_cannot_be_empty(self):
         module = runpy.run_path(str(SCRIPTS / "release-qualification.py"))
         validate = module["validate_methods"]

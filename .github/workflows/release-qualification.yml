@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       candidate_tag:
-        description: Stable draft tag (vMAJOR.MINOR.PATCH); select this same tag as the workflow ref
+        description: Stable product tag. Select its matching ref, or the approved v0.2.0 qualification ref for staged migration.
         required: true
         type: string
       release_run_id:
@@ -40,12 +40,13 @@ on:
         required: true
         type: string
       update_check:
-        description: How the in-app update to this exact candidate was checked
+        description: How the migration or in-app upgrade to the exact candidate was checked
         required: true
         type: choice
         options:
           - candidate-on-isolated-machine
           - candidate-in-virtual-machine
+          - staged-signed-migration
           - not-performed-on-candidate
       product_acceptance:
         description: Where clean product acceptance was performed
@@ -69,6 +70,9 @@ env:
   PREDECESSOR_TAG: ${{ inputs.predecessor_tag }}
   RELEASE_RUN_ID: ${{ inputs.release_run_id }}
   RELEASE_ID: ${{ inputs.candidate_release_id }}
+  UPDATE_METHOD: ${{ inputs.update_check }}
+  PRODUCT_METHOD: ${{ inputs.product_acceptance }}
+  CANDIDATE_SEAL: ${{ inputs.macos_candidate_set_sha256 }}
 
 concurrency:
   group: loupist-qualification-${{ inputs.candidate_tag }}
@@ -90,10 +94,11 @@ jobs:
       artifact_id: ${{ steps.producer.outputs.artifact_id }}
       artifact_digest: ${{ steps.producer.outputs.artifact_digest }}
     steps:
-      - name: Check out the candidate tag
+      - name: Check out the immutable qualification ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Install Python 3.12
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -109,13 +114,23 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = loupistai/loupist
           [[ "$CANDIDATE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
-          test "$GITHUB_REF_TYPE" = tag
-          test "$GITHUB_REF_NAME" = "$CANDIDATE_TAG"
-          test "$GITHUB_REF" = "refs/tags/$CANDIDATE_TAG"
           [[ "$RELEASE_RUN_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
           [[ "$RELEASE_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
-          SOURCE_COMMIT="$(git rev-parse HEAD)"
-          test "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$SOURCE_COMMIT"
+          SOURCE_COMMIT="$(bash apps/loupist/scripts/qualification-source.sh)"
+          if [[ "$SOURCE_COMMIT" != "$(git rev-parse HEAD)" ]]; then
+            git merge-base --is-ancestor HEAD origin/main
+            git merge-base --is-ancestor "$SOURCE_COMMIT" HEAD
+            # The signed app, its release profile and its asset verification code stay tag-bound.
+            git diff --exit-code "$SOURCE_COMMIT" HEAD -- . \
+              ':(exclude).github/workflows/release.yml' \
+              ':(exclude).github/workflows/release-qualification.yml' \
+              ':(exclude)apps/loupist/scripts/qualification-source.sh' \
+              ':(exclude)apps/loupist/scripts/release-qualification.py' \
+              ':(exclude)apps/loupist/scripts/test_release_review.py' \
+              ':(exclude)apps/loupist/scripts/test_release_assets_contract.py' \
+              ':(exclude)apps/loupist/scripts/test_release_workflow_shell.py' \
+              ':(exclude)docs/release.md'
+          fi
           gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID" > "$RUNNER_TEMP/producer.json"
           gh api --paginate --slurp \
             "/repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID/artifacts?per_page=100" \
@@ -186,6 +201,19 @@ jobs:
           print(f"version={tag[1:]}")
           print(f"recovery={str(recovery).lower()}")
           PY
+
+      - name: Verify the signed migration guest
+        if: github.ref == 'refs/tags/v0.2.0-qualification.1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGED_JOB_URL: ${{ inputs.macos_update_evidence_url }}
+        run: |
+          set -euo pipefail
+          test "$STAGED_JOB_URL" = 'https://github.com/loupistai/loupist/actions/runs/47588762600/job/145889936644'
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/145889936644" |
+            jq -e '.run_id == 47588762600 and .status == "completed" and .conclusion == "success" and
+              .head_sha == "5d16e47f004c9a6b3f82e06f82d71efae5b72db4" and
+              .name == "Signed archive staged migration v0.1.13 to v0.2.0"' >/dev/null
 
       - name: Verify the published predecessor
         shell: bash
@@ -274,7 +302,7 @@ jobs:
           SOURCE_COMMIT: ${{ needs.identify.outputs.source_commit }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(bash apps/loupist/scripts/qualification-source.sh)" = "$SOURCE_COMMIT"
           gh api --paginate --slurp "/repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             > "$RUNNER_TEMP/recovery-draft.json"
           jq -e --arg tag "$CANDIDATE_TAG" --argjson id "$RELEASE_ID" '
@@ -343,7 +371,7 @@ jobs:
           SOURCE_COMMIT: ${{ needs.identify.outputs.source_commit }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(bash apps/loupist/scripts/qualification-source.sh)" = "$SOURCE_COMMIT"
           if [[ "$RECOVERY" == true ]]; then
             test "$RECOVERY_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
           fi
@@ -550,14 +578,11 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = loupistai/loupist
           [[ "$CANDIDATE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
-          test "$GITHUB_REF_TYPE" = tag
-          test "$GITHUB_REF_NAME" = "$CANDIDATE_TAG"
-          test "$GITHUB_REF" = "refs/tags/$CANDIDATE_TAG"
           test "$EVIDENCE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
-          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
-          test "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$SOURCE_COMMIT"
-          git ls-remote --exit-code origin "$GITHUB_REF" "$GITHUB_REF^{}" > "$RUNNER_TEMP/candidate-tag"
-          PINNED_SHA="$(awk -v ref="$GITHUB_REF" '
+          test "$(bash apps/loupist/scripts/qualification-source.sh)" = "$SOURCE_COMMIT"
+          PRODUCT_REF="refs/tags/$CANDIDATE_TAG"
+          git ls-remote --exit-code origin "$PRODUCT_REF" "$PRODUCT_REF^{}" > "$RUNNER_TEMP/candidate-tag"
+          PINNED_SHA="$(awk -v ref="$PRODUCT_REF" '
             $2 == ref { tag=$1; tags++ }
             $2 == ref "^{}" { peeled=$1; peels++ }
             END { if (tags != 1 || peels > 1) exit 1; print (peels ? peeled : tag) }
@@ -585,8 +610,8 @@ jobs:
               "digest": f"sha256:{env['RECEIPT_DIGEST']}",
           }
           binding = {
-              "id": int(env["GITHUB_RUN_ID"]), "head_sha": env["SOURCE_COMMIT"],
-              "head_branch": env["CANDIDATE_TAG"],
+              "id": int(env["GITHUB_RUN_ID"]), "head_sha": env["GITHUB_SHA"],
+              "head_branch": env["GITHUB_REF_NAME"],
               "repository_id": int(env["GITHUB_REPOSITORY_ID"]),
               "head_repository_id": int(env["GITHUB_REPOSITORY_ID"]),
           }
@@ -699,7 +724,7 @@ jobs:
                   or asset["digest"] != f"sha256:{digest}"):
                   raise SystemExit(f"live draft bytes changed: {path.name}")
           PY
-          gh api --method PATCH "$DRAFT_API" -F draft=false -f make_latest=true > "$RUNNER_TEMP/published.json"
+          gh api --method PATCH "$DRAFT_API" -f tag_name="$CANDIDATE_TAG" -F draft=false -f make_latest=true > "$RUNNER_TEMP/published.json"
           jq -e --arg tag "$CANDIDATE_TAG" --argjson id "$RELEASE_ID" '
             .id == $id and .tag_name == $tag and .draft == false and .prerelease == false and .published_at != null
           ' "$RUNNER_TEMP/published.json" >/dev/null
