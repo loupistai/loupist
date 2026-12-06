@@ -1,0 +1,50 @@
+{
+  "assets": {
+    "Loupist-0.2.0-aarch64-apple-darwin.dmg": {
+      "digest": "sha256:d406ed1e5542498199534c2aa5c913668d603af79ca464bdaf2b138d61a723ec",
+      "size": 423001758
+    },
+    "Loupist-0.2.0-darwin-aarch64.app.tar.gz": {
+      "digest": "sha256:f1b3a339ab3199a42373167bc87abf4b4428c404ee5a5017ce0878fe4f913c10",
+      "size": 396848482
+    },
+    "Loupist-0.2.0-darwin-aarch64.app.tar.gz.sig": {
+      "digest": "sha256:3a8c9a4f35f5c08515a6f21357c9372d51c69d7c5b09de8f31e14a071c94979e",
+      "size": 424
+    },
+    "Loupist-0.2.0-x86_64-pc-windows-msvc-setup.exe": {
+      "digest": "sha256:a8c70796c8b8dd311ec041010b9f178de7b0b8019ecb3b87e82b132d55865b50",
+      "size": 330262793
+    },
+    "Loupist-0.2.0.spdx.json": {
+      "digest": "sha256:af02aaee18fc3639263493d4ae212048ae3a92eab94e01c1ca88f58637606859",
+      "size": 4678172
+    },
+    "Loupist-Windows-x64-setup.exe": {
+      "digest": "sha256:a8c70796c8b8dd311ec041010b9f178de7b0b8019ecb3b87e82b132d55865b50",
+      "size": 330262793
+    },
+    "Loupist-macOS-arm64.dmg": {
+      "digest": "sha256:d406ed1e5542498199534c2aa5c913668d603af79ca464bdaf2b138d61a723ec",
+      "size": 423001758
+    },
+    "RELEASE-METADATA.json": {
+      "digest": "sha256:c88de1ff1231a1775dca6f2c1a714c392f0fa48b2ab7c7fc44b44a42d4b90a9f",
+      "size": 1975
+    },
+    "SHA256SUMS": {
+      "digest": "sha256:5864fa275e9d2ef1a38a04bbdfad98787da4abf10abcf07276bdb15bbf3ced03",
+      "size": 876
+    },
+    "latest.json": {
+      "digest": "sha256:033daebccc7a5fe31de90129266947cd60827c6a524b5888d1e4cf31e012d4b2",
+      "size": 1447
+    }
+  },
+  "build": "36",
+  "draft_id": "470734010",
+  "producer_run_id": "47577152752",
+  "seal": "5864fa275e9d2ef1a38a04bbdfad98787da4abf10abcf07276bdb15bbf3ced03",
+  "source": "8494aabd7d5b4364ab2d4521a934de12823a7478",
+  "tag": "v0.2.0"
+}

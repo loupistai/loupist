@@ -509,7 +509,11 @@ class SignedRun:
             ip_address(record[4][0])
             for record in socket.getaddrinfo("github.com", 443, type=socket.SOCK_STREAM)
         }
-        ensure(addresses and all(address.is_loopback == expected_loopback for address in addresses),
+        if expected_loopback:
+            route_matches = all(address.is_loopback for address in addresses)
+        else:
+            route_matches = all(address.is_global for address in addresses)
+        ensure(addresses and route_matches,
                "The guest DNS does not match the declared fixture or public feed.")
         feed = self.evidence / "checked-latest.json"
         result = cmd(
@@ -534,10 +538,11 @@ class SignedRun:
             capture=True,
         )
         try:
-            loopback = ip_address(result.stdout.strip()).is_loopback
+            remote = ip_address(result.stdout.strip())
         except ValueError as error:
             raise RuntimeError("The checked feed did not report a remote address.") from error
-        ensure(loopback == expected_loopback,
+        route_matches = remote.is_loopback if expected_loopback else remote.is_global
+        ensure(route_matches,
                "The canonical URL did not use the declared fixture or public route.")
         feed_digest = digest(feed)
         ensure(
@@ -547,7 +552,8 @@ class SignedRun:
         self.local_receipt("feed-route", {
             "kind": self.feed_kind,
             "canonical_url": PUBLIC_FEED,
-            "loopback": loopback,
+            "loopback": remote.is_loopback,
+            "remote_ip": str(remote),
             "sha256": feed_digest,
         })
 

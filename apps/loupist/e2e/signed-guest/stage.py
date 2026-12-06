@@ -140,7 +140,8 @@ def main():
         ensure(live == pins["assets"], "Immutable public assets differ from pinned draft assets.")
         feed = root / "public-latest.json"
         cmd("/usr/bin/curl", "--fail", "--silent", "--show-error", "--location", "--max-time", 60,
-            "--proto", "=https", "--proto-redir", "=https", CANONICAL_FEED, "--output", feed)
+            "--proto", "=https", "--proto-redir", "=https", "--noproxy", "*",
+            CANONICAL_FEED, "--output", feed)
         ensure("sha256:" + digest(feed) == live["latest.json"]["digest"],
                "Ordinary canonical HTTPS feed has not switched to the sealed published release.")
     else:
