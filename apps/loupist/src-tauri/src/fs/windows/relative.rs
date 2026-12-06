@@ -13,13 +13,13 @@ use std::{
 
 use windows_sys::Win32::{
     Foundation::{
-        RtlNtStatusToDosError, ERROR_CANT_ACCESS_FILE, INVALID_HANDLE_VALUE, STATUS_NO_MORE_FILES,
-        STATUS_NO_SUCH_FILE, STATUS_REPARSE_POINT_ENCOUNTERED,
+        RtlNtStatusToDosError, ERROR_CANT_ACCESS_FILE, STATUS_NO_MORE_FILES, STATUS_NO_SUCH_FILE,
+        STATUS_REPARSE_POINT_ENCOUNTERED,
     },
     Storage::FileSystem::{
-        ReOpenFile, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_ID_BOTH_DIR_INFO,
-        FILE_LIST_DIRECTORY, FILE_RENAME_INFO, FILE_TRAVERSE, SYNCHRONIZE,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY,
+        FILE_RENAME_INFO, FILE_TRAVERSE, SYNCHRONIZE,
     },
 };
 
@@ -432,22 +432,27 @@ pub(crate) struct WindowsDirEntry {
 }
 
 fn reopen_directory_for_enumeration(directory: &File) -> io::Result<File> {
-    // ReOpenFile allocates a separate file object / enumeration cursor for the
-    // same opened directory without relaxing its share mode (omitting DELETE).
-    // SAFETY: `directory` owns a valid Windows directory handle.
-    let raw = unsafe {
-        ReOpenFile(
-            directory.as_raw_handle(),
-            FILE_LIST_DIRECTORY | SYNCHRONIZE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-        )
+    // ReOpenFile can fail with ACCESS_DENIED on these directory handles.
+    // An empty name reopens the pinned object with an explicit directory type.
+    let empty = UnicodeString {
+        length: 0,
+        maximum_length: 0,
+        buffer: ptr::null(),
     };
-    if raw.is_null() || raw == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
+    // SAFETY: no descriptor or child pathname is supplied. NtCreateFile
+    // returns an independent synchronous enumeration cursor on the pinned dir.
+    unsafe {
+        open_child_raw_unicode(
+            directory,
+            &empty,
+            FILE_LIST_DIRECTORY,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            FILE_OPEN,
+            FILE_DIRECTORY_FILE,
+            None,
+            false,
+        )
     }
-    // SAFETY: `ReOpenFile` succeeded and transferred handle ownership.
-    Ok(unsafe { File::from_raw_handle(raw) })
 }
 
 pub(crate) enum DirectoryWalkError<E> {

@@ -421,9 +421,10 @@ pub(crate) fn ensure_path_policy(path: &Path, leaf_policy: WindowsEntryPolicy) -
 }
 
 pub(crate) fn open_directory_no_reparse(path: &Path) -> io::Result<File> {
+    // Attribute-only opens do not participate in NT share-access checks.
     open_directory(
         path,
-        FILE_READ_ATTRIBUTES,
+        FILE_READ_ATTRIBUTES | FILE_TRAVERSE,
         WindowsEntryPolicy::StrictNoReparse,
     )
 }
@@ -869,19 +870,24 @@ mod tests {
 
     #[test]
     fn activity_snapshot_allows_atomic_publish_without_changing_open_bytes() {
-        use std::io::{Read, Write};
+        use crate::fs::secure_delete::SecureDeletionRoot;
+        use std::io::Read;
 
         let temporary = tempfile::tempdir().unwrap();
-        let directory = open_directory_no_reparse(temporary.path()).unwrap();
-        let path = temporary.path().join("activity.json");
-        std::fs::write(&path, b"old").unwrap();
+        let root = SecureDeletionRoot::open(&temporary.path().canonicalize().unwrap()).unwrap();
+        let relative = Path::new("activities");
+        let directory = root.ensure_private_subdirectory(relative).unwrap();
+        let parent = root.absolute_path(relative).unwrap();
+        let path = parent.join("activity.json");
+        directory
+            .write_atomic(&parent, "activity.json", b"old", false)
+            .unwrap();
         let mut snapshot = open_atomic_snapshot_no_reparse(&path).unwrap();
         assert!(OpenOptions::new().write(true).open(&path).is_err());
 
-        let mut replacement = tempfile::NamedTempFile::new_in(temporary.path()).unwrap();
-        replacement.write_all(b"new").unwrap();
-        let published = replacement.persist(&path).unwrap();
-        drop(published);
+        directory
+            .write_atomic(&parent, "activity.json", b"new", true)
+            .unwrap();
         let mut retained = String::new();
         snapshot.read_to_string(&mut retained).unwrap();
         assert_eq!(retained, "old");
@@ -891,7 +897,6 @@ mod tests {
             .read_to_string(&mut reopened)
             .unwrap();
         assert_eq!(reopened, "new");
-        drop(directory);
     }
 
     #[test]
@@ -938,12 +943,17 @@ mod tests {
         std::fs::create_dir(&root).unwrap();
         let handle = open_directory_no_reparse(&root).unwrap();
         let identity = filesystem_identity(&handle).unwrap();
-        assert!(std::fs::rename(&root, &moved).is_err());
+        assert_eq!(
+            std::fs::rename(&root, &moved).unwrap_err().raw_os_error(),
+            Some(32)
+        );
         assert_eq!(filesystem_identity(&handle).unwrap(), identity);
         assert_eq!(
             filesystem_identity(&open_directory_no_reparse(&root).unwrap()).unwrap(),
             identity
         );
+        drop(handle);
+        std::fs::rename(&root, &moved).unwrap();
     }
 
     #[test]
@@ -1012,19 +1022,28 @@ mod tests {
         std::fs::create_dir(root.join("beta")).unwrap();
         std::fs::write(root.join("note.txt"), b"hello").unwrap();
 
+        // Fill more than one NT directory-query buffer so that a nested name
+        // lookup must preserve the outer cursor across subsequent queries.
+        let mut expected = vec!["alpha".to_owned(), "beta".to_owned(), "note.txt".to_owned()];
+        for number in 0..100 {
+            let name = format!("entry-{number:03}.txt");
+            std::fs::write(root.join(&name), b"").unwrap();
+            expected.push(name);
+        }
         let dir = open_workspace_directory_for_list(root).unwrap();
-        let alpha = open_child_directory_for_list(&dir, std::ffi::OsStr::new("alpha")).unwrap();
-        drop(alpha);
         let mut listed = Vec::new();
         let completed = for_each_directory_entry(&dir, |entry| -> Result<_, ()> {
+            if listed.is_empty() {
+                open_child_directory_for_list(&dir, std::ffi::OsStr::new("alpha")).unwrap();
+            }
             listed.push(entry.name.to_string_lossy().into_owned());
             Ok(std::ops::ControlFlow::Continue(()))
         })
         .unwrap_or_else(|_| panic!("streaming enumeration failed"));
         assert!(completed);
-        assert!(listed.contains(&"alpha".to_owned()), "{listed:?}");
-        assert!(listed.contains(&"beta".to_owned()), "{listed:?}");
-        assert!(listed.contains(&"note.txt".to_owned()), "{listed:?}");
+        listed.sort();
+        expected.sort();
+        assert_eq!(listed, expected);
 
         let mut bounded = Vec::new();
         let early = for_each_directory_entry(&dir, |entry| -> Result<_, ()> {

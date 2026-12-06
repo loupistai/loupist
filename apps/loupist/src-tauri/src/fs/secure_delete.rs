@@ -124,7 +124,47 @@ impl PrivateDirectoryGuard {
             let _ = path;
             result
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            use crate::fs::windows::{
+                mark_delete_on_close, open_child_no_reparse, rename_child_replace,
+            };
+            use std::ffi::OsStr;
+            use windows_sys::Win32::Storage::FileSystem::{
+                DELETE, FILE_GENERIC_WRITE, FILE_SHARE_READ,
+            };
+            const FILE_CREATE: u32 = 2;
+            const FILE_NON_DIRECTORY_FILE: u32 = 0x40;
+
+            let _ = path;
+            let temporary = format!(".{}.tmp", uuid::Uuid::new_v4().simple());
+            // SAFETY: create one new ordinary file beneath the held directory.
+            // DELETE permits publication or cleanup through this exact handle.
+            let mut file = unsafe {
+                open_child_no_reparse(
+                    self.file(),
+                    OsStr::new(&temporary),
+                    FILE_GENERIC_WRITE | DELETE,
+                    FILE_SHARE_READ,
+                    FILE_CREATE,
+                    FILE_NON_DIRECTORY_FILE,
+                    None,
+                )
+            }
+            .map_err(map_io)?;
+            let result = (|| {
+                file.write_all(bytes)?;
+                if durable {
+                    file.sync_all()?;
+                }
+                rename_child_replace(&file, self.file(), OsStr::new(name))
+            })();
+            if result.is_err() {
+                let _ = mark_delete_on_close(&file);
+            }
+            result.map_err(map_io)
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             let mut file = tempfile::NamedTempFile::new_in(path).map_err(map_io)?;
             file.write_all(bytes).map_err(map_io)?;

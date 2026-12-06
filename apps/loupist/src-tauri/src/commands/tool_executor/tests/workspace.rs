@@ -36,6 +36,14 @@ async fn workspace_ls_distinguishes_a_missing_subdirectory_from_other_errors() {
             "Workspace file or directory not found.",
         ),
         (
+            "outputs/future-research/nested/child",
+            "Workspace file or directory not found.",
+        ),
+        (
+            "outputs/notes.txt/nested/child",
+            "Workspace search is unavailable. Check the selected file or directory.",
+        ),
+        (
             "outputs/notes.txt/child",
             "Workspace search is unavailable. Check the selected file or directory.",
         ),

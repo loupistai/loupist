@@ -227,10 +227,21 @@ fn rejects_windows_name_aliases_and_rebound_workspace() {
         assert!(!fs::safe_name(name));
     }
     assert!(fs::safe_name("한글 research.txt"));
-    let fixture = Fixture::new();
-    let prepared = prepare(&fixture.roots).unwrap();
+    let mut fixture = Fixture::new();
+    let moved = fixture._temp.path().join("moved");
+    let mut prepared = prepare(&fixture.roots).unwrap();
     disk::write(guest(&prepared, "outputs/result.txt"), b"generated").unwrap();
-    disk::rename(&fixture.roots.workspace, fixture._temp.path().join("moved")).unwrap();
+    assert_eq!(
+        disk::rename(&fixture.roots.workspace, &moved)
+            .unwrap_err()
+            .raw_os_error(),
+        Some(32)
+    );
+    // Release the native leases to exercise the independent Python writeback
+    // identity check across an actual directory replacement.
+    fixture.roots.workspace_anchor = None;
+    prepared.source.as_mut().unwrap().roots.workspace_anchor = None;
+    disk::rename(&fixture.roots.workspace, &moved).unwrap();
     disk::create_dir(&fixture.roots.workspace).unwrap();
     let report = prepared.writeback().unwrap();
     assert!(report.changed.is_empty());
@@ -327,11 +338,15 @@ fn publishing_a_new_file_does_not_clobber_a_late_destination() {
 
 #[test]
 fn rejects_junction_grants_before_binding_and_replaced_grants_after_binding() {
-    let fixture = Fixture::new();
+    let mut fixture = Fixture::new();
     let outside = fixture._temp.path().join("outside");
     disk::create_dir(&outside).unwrap();
     disk::write(outside.join("secret.txt"), b"foreign").unwrap();
     let (scratch, attachments) = (&fixture.roots.scratch, &fixture.roots.attachments);
+    // End the native grants before replacing their directories. Keep the
+    // captured Python identities so the next snapshot must reject both.
+    assert!(fixture.roots.scratch_anchor.take().is_some());
+    assert!(fixture.roots.attachments_anchor.take().is_some());
     disk::remove_dir(scratch).unwrap();
     junction(scratch, &outside);
     disk::rename(attachments, fixture._temp.path().join("old-attachments")).unwrap();
@@ -358,9 +373,12 @@ fn rejects_junction_grants_before_binding_and_replaced_grants_after_binding() {
         attachments,
         None,
     );
-    // Canonical native paths resolve to the other folder. The Windows Python
-    // path must use and reject the two originally declared junctions.
-    assert_eq!(roots.scratch, roots.attachments);
+    assert_eq!(
+        scratch.canonicalize().unwrap(),
+        attachments.canonicalize().unwrap()
+    );
+    assert!(roots.scratch_anchor.is_none());
+    assert!(roots.attachments_anchor.is_none());
     assert!(roots.python_scratch.identity.is_none());
     assert!(roots.python_attachments.identity.is_none());
     let prepared = prepare(&roots).unwrap();
@@ -436,9 +454,16 @@ fn overlapping_workspace_skips_current_and_stale_private_staging() {
 
 #[test]
 fn an_import_binding_cannot_be_replaced_by_a_newly_canonicalized_workspace() {
-    let fixture = Fixture::new();
+    let mut fixture = Fixture::new();
     let declared = fixture.roots.workspace.clone();
-    let imported = fixture.roots.python_workspace.identity.clone();
+    let imported = fixture
+        .roots
+        .python_workspace
+        .identity
+        .clone()
+        .expect("original import identity");
+    // A new run reopens the stored import after the previous run releases its pin.
+    assert!(fixture.roots.workspace_anchor.take().is_some());
     disk::rename(&declared, fixture._temp.path().join("former workspace")).unwrap();
     disk::create_dir(&declared).unwrap();
     disk::write(declared.join("foreign.txt"), b"new directory").unwrap();
@@ -451,7 +476,7 @@ fn an_import_binding_cannot_be_replaced_by_a_newly_canonicalized_workspace() {
         &fixture.roots.attachments,
         None,
     )
-    .with_python_workspace(&declared, imported);
+    .with_python_workspace(&declared, Some(imported));
     assert!(prepare(&roots)
         .unwrap_err()
         .message

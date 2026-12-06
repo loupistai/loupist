@@ -1398,6 +1398,10 @@ mod tests {
     }
 
     fn fixture() -> Fixture {
+        workspace_fixture(false)
+    }
+
+    fn workspace_fixture(managed: bool) -> Fixture {
         let temporary = tempfile::tempdir().unwrap();
         let folder = |path: PathBuf| {
             std::fs::create_dir_all(&path).unwrap();
@@ -1405,7 +1409,11 @@ mod tests {
         };
         let home = folder(temporary.path().join("home"));
         let app_data = folder(home.join("Library/Application Support/Loupist"));
-        let workspace = folder(home.join("Research"));
+        let workspace = folder(if managed {
+            app_data.join("loupists/portfolio-012345678abc")
+        } else {
+            home.join("Research")
+        });
         let loupist_data = folder(workspace.join(".loupist"));
         let runtime = app_data.join("loupists/loupist-a/pi-runtime");
         let scratch = folder(runtime.join("chat-a/temp"));
@@ -1558,20 +1566,8 @@ mod tests {
 
     #[test]
     fn managed_workspace_admits_content_but_keeps_app_state_private() {
-        let mut f = fixture();
-        let managed = f.roots.app_data.join("loupists/portfolio-012345678abc");
-        std::fs::rename(&f.roots.workspace, &managed).unwrap();
-        let managed_data = managed.join(".loupist");
-        let managed_attachments = managed_data.join("loupists/loupist-a/attachments/chat-a");
-        f.roots = NativeRoots::new(
-            &managed,
-            &f.roots.app_data,
-            &f.roots.app_data,
-            &managed_data,
-            &f.roots.scratch,
-            &managed_attachments,
-            f.roots.home.as_deref(),
-        );
+        let mut f = workspace_fixture(true);
+        let managed = f.roots.workspace.clone();
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(

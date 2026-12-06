@@ -455,10 +455,18 @@ fn snapshot_root(
     let metadata = match fs::symlink_metadata(root) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "Workspace file or directory not found",
-            ));
+            // Win32 reports PATH_NOT_FOUND for both absent ancestors and a
+            // child of a regular file. Classify the failure without admitting
+            // any entry into the search manifest.
+            for ancestor in root.ancestors().skip(1) {
+                match fs::symlink_metadata(ancestor) {
+                    Ok(meta) if !meta.is_dir() => return Err(io::ErrorKind::NotADirectory.into()),
+                    Ok(_) => break,
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                    Err(err) => return Err(err),
+                }
+            }
+            return Err(error);
         }
         Err(_) => {
             return Err(io::Error::other(

@@ -138,7 +138,9 @@ without following links or non-cloud reparse points (`O_NOFOLLOW | O_DIRECTORY` 
 Unix, `WorkspaceLocalAccess` on Windows) and reading ignore files from opened
 handles rather than pathnames. Private subtrees, git metadata, links and special
 files never enter that list; on Windows, directories or entries requiring cloud
-hydration are skipped without triggering downloads and reported as truncated. Local
+hydration are skipped without triggering downloads and reported as truncated. Each Windows
+directory walk opens a separate enumeration cursor relative to the held directory, so a
+child admission check cannot advance an active listing. Local
 ignore rules come only from admitted regular `.gitignore` and `.ignore` files; host
 git configuration and `.git/info/exclude` are not read. `node_modules` is omitted.
 Traversal stops at 10,000 visited entries, 2 MiB of metadata, depth 64 or five seconds
