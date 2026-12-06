@@ -907,7 +907,7 @@ fn runtime_tree_cache_detects_unexpected_files_added_after_initial_verification(
     std::fs::write(sub.join("helper.js"), b"export const ok = true;").unwrap();
 
     let cache = PinnedRuntimeTreeCache::default();
-    let (expected_digest, _, _) = pi_runtime_tree_digest(&cache, dir.path()).unwrap();
+    let expected_digest = pi_runtime_tree_digest(&cache, dir.path()).unwrap().digest;
 
     // First and second launches succeed cleanly with unchanged runtime directory.
     assert!(verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest).is_ok());
