@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
@@ -396,9 +396,7 @@ test("required identity fails closed on atomic save swaps, missing identity, par
     const perm = localPermission("read", { path: target });
     const replacement = join(workspace, "report.txt.tmp");
     writeFileSync(replacement, "replaced via atomic rename\n");
-    rmSync(target);
-    writeFileSync(target, "replaced via atomic rename\n");
-    rmSync(replacement);
+    renameSync(replacement, target);
     return { ...perm, require_identity: true };
   });
   await assert.rejects(
@@ -440,7 +438,8 @@ test("required identity fails closed on atomic save swaps, missing identity, par
   mkdirSync(subdir);
   const changedParent = toolsAuthorizedBy(workspace, async () => {
     const parentStat = statSync(subdir, { bigint: true });
-    rmSync(subdir, { recursive: true, force: true });
+    // Keep the original directory allocated while creating its replacement.
+    renameSync(subdir, join(workspace, "sub-original"));
     mkdirSync(subdir);
     return {
       allowed: true,
