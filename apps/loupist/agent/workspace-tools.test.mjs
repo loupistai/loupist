@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 
@@ -467,6 +467,8 @@ test("brokered_io performs read, write, edit, and grep through broker calls with
   const entry = join(workspace, "searchable.txt");
   const store = new Map();
   let nextIno = 100n;
+  let nextGrant = 1;
+  const grants = new Map();
   const ioCalls = [];
 
   const bundledTools = join(process.env.LOUPIST_EVAL_PI_RUNTIME ?? resolve(import.meta.dirname, "../src-tauri/resources/pi-runtime"), "workspace-tools");
@@ -478,11 +480,14 @@ test("brokered_io performs read, write, edit, and grep through broker calls with
     const resolved = canonicalTargetPath(request.path);
     const io = request.io;
     if (!io) {
+      const grant_id = `grant-${name}-${nextGrant++}`;
       if (name === "grep") {
+        grants.set(grant_id, { name, grepEntries: new Map([[entry, { dev: "1", ino: "200" }]]) });
         return {
           allowed: true,
           resolved: workspace,
           brokered_io: true,
+          grant_id,
           search: {
             directory: true,
             require_identity: true,
@@ -496,16 +501,25 @@ test("brokered_io performs read, write, edit, and grep through broker calls with
         };
       }
       const existing = store.get(resolved);
+      const parent = { path: dirname(resolved), identity: { dev: "1", ino: "1" } };
+      grants.set(grant_id, { name, resolved, identity: existing ? existing.identity : null, parent });
       return {
         allowed: true,
         brokered_io: true,
         require_identity: true,
+        grant_id,
         resolved,
         identity: existing ? existing.identity : null,
+        ...(name === "write" || name === "edit" ? { parent } : {}),
       };
     }
 
-    ioCalls.push({ name, op: io.op, path: request.path, offset: io.offset, create_parents: io.create_parents });
+    // P2 #8 & P1 #2: I/O calls never resend plaintext input alongside io.content_base64.
+    assert.equal(request.input, undefined);
+    const grant = grants.get(io.grant_id);
+    assert.ok(grant, `expected grant_id for ${name}/${io.op}`);
+    assert.equal(grant.name, name);
+    ioCalls.push({ name, op: io.op, path: request.path, offset: io.offset, create_parents: io.create_parents, grant_id: io.grant_id });
     if (io.op === "read") {
       if (request.path === entry) {
         assert.deepEqual(io.expected_identity, { dev: "1", ino: "200" });
@@ -542,6 +556,7 @@ test("brokered_io performs read, write, edit, and grep through broker calls with
       return { allowed: true, brokered_io: true, io: { ok: true, identity: existing.identity } };
     }
     if (io.op === "write") {
+      assert.deepEqual(io.expected_parent, grant.parent);
       const existing = store.get(resolved);
       if (io.expected_identity === null) {
         assert.equal(existing, undefined);
@@ -575,4 +590,184 @@ test("brokered_io performs read, write, edit, and grep through broker calls with
   assert.ok(ioCalls.some((c) => c.name === "edit" && c.op === "access"));
   assert.ok(ioCalls.some((c) => c.name === "edit" && c.op === "write" && c.create_parents === false));
   assert.ok(ioCalls.some((c) => c.name === "grep" && c.op === "read" && c.path === entry));
+});
+
+test("brokered reads and grep consume untrusted_text from I/O chunks and report complete delivered text", async (t) => {
+  const { workspace, privateRuntime } = workspaceFixture(t);
+  const bundledTools = join(process.env.LOUPIST_EVAL_PI_RUNTIME ?? resolve(import.meta.dirname, "../src-tauri/resources/pi-runtime"), "workspace-tools");
+  const origPath = process.env.PATH;
+  process.env.PATH = bundledTools;
+  t.after(() => { process.env.PATH = origPath; });
+
+  const boundary = { prefix: "<<UNTRUSTED>>\n", suffix: "\n<</UNTRUSTED>>" };
+  const filePath = join(workspace, "notes.txt");
+  const grepClean = join(workspace, "a-clean.txt");
+  const grepTainted = join(workspace, "b-tainted.txt");
+  const readBytes = Buffer.from("clean prefix then tainted tail\n");
+  const cleanBytes = Buffer.from("needle in clean file\n");
+  const taintedBytes = Buffer.from("needle in tainted file\n");
+
+  const tools = new Map();
+  const hooks = new Map();
+  const reported = [];
+
+  registerWorkspaceTools(
+    {
+      registerTool: (tool) => tools.set(tool.name, tool),
+      on: (event, fn) => {
+        const list = hooks.get(event) ?? [];
+        list.push(fn);
+        hooks.set(event, list);
+      },
+    },
+    workspace,
+    async (name, request) => {
+      const io = request.io;
+      if (!io) {
+        if (name === "grep") {
+          return {
+            allowed: true,
+            resolved: workspace,
+            brokered_io: true,
+            grant_id: "grant-grep-trust",
+            search: {
+              directory: true,
+              require_identity: true,
+              truncated: false,
+              entries: [
+                { path: grepClean, directory: false, identity: { dev: "1", ino: "301" } },
+                { path: grepTainted, directory: false, identity: { dev: "1", ino: "302" } },
+              ],
+            },
+          };
+        }
+        return {
+          allowed: true,
+          brokered_io: true,
+          require_identity: true,
+          grant_id: "grant-read-trust",
+          resolved: filePath,
+          identity: { dev: "1", ino: "300" },
+        };
+      }
+      if (name === "read") {
+        // Force a 2-chunk read where Call 1 and chunk 1 are clean, and chunk 2 returns untrusted_text.
+        const offset = io.offset ?? 0;
+        const limit = Math.min(io.max_bytes, 12);
+        const slice = readBytes.subarray(offset, offset + limit);
+        const secondChunk = offset > 0;
+        return {
+          allowed: true,
+          brokered_io: true,
+          ...(secondChunk ? { untrusted_text: boundary } : {}),
+          io: {
+            content_base64: slice.toString("base64"),
+            bytes_read: slice.length,
+            total_bytes: readBytes.length,
+            eof: offset + slice.length >= readBytes.length,
+            identity: { dev: "1", ino: "300" },
+          },
+        };
+      }
+      if (name === "grep") {
+        const isTainted = request.path === grepTainted;
+        const body = isTainted ? taintedBytes : cleanBytes;
+        return {
+          allowed: true,
+          brokered_io: true,
+          ...(isTainted ? { untrusted_text: boundary } : {}),
+          io: {
+            content_base64: body.toString("base64"),
+            bytes_read: body.length,
+            total_bytes: body.length,
+            eof: true,
+            identity: { dev: "1", ino: isTainted ? "302" : "301" },
+          },
+        };
+      }
+      throw new Error(`unexpected ${name}`);
+    },
+    async (parts, _signal, toolCallId) => {
+      reported.push({ toolCallId, parts });
+    },
+  );
+
+  const readRes = await tools.get("read").execute("call-read-late", { path: "notes.txt" }, undefined, undefined, { cwd: privateRuntime });
+  const wrappedRead = resultText(readRes);
+  assert.ok(wrappedRead.startsWith(boundary.prefix), wrappedRead);
+  assert.ok(wrappedRead.endsWith(boundary.suffix), wrappedRead);
+  assert.match(wrappedRead, /clean prefix then tainted tail/);
+  for (const fn of hooks.get("message_end") ?? []) {
+    await fn({ message: { role: "toolResult", toolCallId: "call-read-late", isError: false, content: readRes.content } });
+  }
+  assert.equal(reported.length, 1);
+  assert.equal(reported[0].toolCallId, "call-read-late");
+  assert.match(reported[0].parts[0], /clean prefix then tainted tail/);
+
+  const grepRes = await tools.get("grep").execute("call-grep-late", { pattern: "needle", literal: true }, undefined, undefined, { cwd: privateRuntime });
+  const wrappedGrep = resultText(grepRes);
+  assert.ok(wrappedGrep.startsWith(boundary.prefix), wrappedGrep);
+  assert.ok(wrappedGrep.endsWith(boundary.suffix), wrappedGrep);
+  assert.match(wrappedGrep, /a-clean\.txt:1: needle in clean file/);
+  assert.match(wrappedGrep, /b-tainted\.txt:1: needle in tainted file/);
+  for (const fn of hooks.get("message_end") ?? []) {
+    await fn({ message: { role: "toolResult", toolCallId: "call-grep-late", isError: false, content: grepRes.content } });
+  }
+  assert.equal(reported.length, 2);
+  assert.equal(reported[1].toolCallId, "call-grep-late");
+  assert.match(reported[1].parts[0], /b-tainted\.txt:1: needle in tainted file/);
+});
+
+test("brokered 3 MiB write sends payload once without exceeding the 5 MiB broker frame", async (t) => {
+  const { workspace, privateRuntime } = workspaceFixture(t);
+  const target = join(workspace, "large.txt");
+  const payload = "X".repeat(3 * 1024 * 1024);
+  const MAX_BROKER_FRAME_BYTES = 5 * 1024 * 1024;
+  const serializedFrames = [];
+  let wroteBytes = 0;
+
+  const tools = toolsAuthorizedBy(workspace, async (name, request) => {
+    const wireBytes = Buffer.byteLength(JSON.stringify({
+      protocol: "loupist-tool/1",
+      id: "frame-check",
+      token: "t".repeat(64),
+      method: "native.authorize",
+      params: { name, ...request },
+      call_id: "call-3mib",
+    }));
+    serializedFrames.push({ hasIo: Boolean(request.io), wireBytes, request });
+    assert.ok(
+      wireBytes < MAX_BROKER_FRAME_BYTES,
+      `expected frame below 5 MiB, got ${wireBytes} bytes`,
+    );
+    if (!request.io) {
+      return {
+        allowed: true,
+        brokered_io: true,
+        require_identity: true,
+        grant_id: "grant-3mib",
+        resolved: target,
+        identity: null,
+        parent: { path: workspace, identity: { dev: "1", ino: "1" } },
+      };
+    }
+    assert.equal(request.input, undefined);
+    assert.equal(request.io.grant_id, "grant-3mib");
+    assert.deepEqual(request.io.expected_parent, { path: workspace, identity: { dev: "1", ino: "1" } });
+    const decoded = Buffer.from(request.io.content_base64, "base64").toString("utf8");
+    assert.equal(decoded.length, payload.length);
+    assert.equal(decoded, payload);
+    wroteBytes = Buffer.byteLength(decoded);
+    return {
+      allowed: true,
+      brokered_io: true,
+      io: { bytes_written: wroteBytes, identity: { dev: "1", ino: "999" } },
+    };
+  });
+
+  await tools.get("write").execute("call-3mib", { path: "large.txt", content: payload }, undefined, undefined, { cwd: privateRuntime });
+  assert.equal(serializedFrames.length, 2);
+  assert.equal(serializedFrames[0].hasIo, false);
+  assert.equal(serializedFrames[1].hasIo, true);
+  assert.equal(wroteBytes, 3 * 1024 * 1024);
 });

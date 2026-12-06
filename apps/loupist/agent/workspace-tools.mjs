@@ -292,12 +292,16 @@ async function readViaBroker(
   authorize,
   toolName,
   path,
-  input,
   expectedIdentity,
+  grantId,
+  noteUntrusted,
   signal,
   id,
   maxTotalBytes = Infinity,
 ) {
+  if (typeof grantId !== "string" || !grantId) {
+    throw new Error("Native brokered I/O grant is unavailable");
+  }
   const chunks = [];
   let offset = 0;
   let totalRead = 0;
@@ -311,9 +315,9 @@ async function readViaBroker(
       toolName,
       {
         path,
-        input,
         io: {
           op: "read",
+          grant_id: grantId,
           offset,
           max_bytes: remaining,
           expected_identity: expectedIdentity,
@@ -322,6 +326,7 @@ async function readViaBroker(
       signal,
       id,
     );
+    noteUntrusted?.(response?.untrusted_text);
     const io = response?.io;
     if (!io || typeof io.content_base64 !== "string") {
       throw new Error("Native brokered read failed");
@@ -337,49 +342,66 @@ async function readViaBroker(
   return Buffer.concat(chunks);
 }
 
-function brokeredReadOperations(expected, identity, authorize, input, signal, id) {
+function brokeredReadOperations(expected, identity, grantId, authorize, noteUntrusted, signal, id) {
   const ensureIdentity = () => {
+    if (typeof grantId !== "string" || !grantId) {
+      throw new Error("Native brokered I/O grant is unavailable");
+    }
     if (identity === undefined) throw new Error("Native file identity is unavailable");
     if (identity === null) throw missingTargetError(expected);
   };
   return {
     access: async () => {
       ensureIdentity();
-      await readViaBroker(authorize, "read", expected, input, identity, signal, id, 1);
+      await readViaBroker(authorize, "read", expected, identity, grantId, noteUntrusted, signal, id, 1);
     },
     detectImageMimeType: async () => {
       ensureIdentity();
-      const header = await readViaBroker(authorize, "read", expected, input, identity, signal, id, 4100);
+      const header = await readViaBroker(authorize, "read", expected, identity, grantId, noteUntrusted, signal, id, 4100);
       return detectImageMimeTypeFromBuffer(header.subarray(0, 4100));
     },
     readFile: async () => {
       ensureIdentity();
-      return await readViaBroker(authorize, "read", expected, input, identity, signal, id);
+      return await readViaBroker(authorize, "read", expected, identity, grantId, noteUntrusted, signal, id);
     },
   };
 }
 
-function brokeredFileOperations(name, expected, identity, authorize, input, signal, id) {
-  const ensureWritableIdentity = () => {
+function brokeredFileOperations(name, expected, identity, parent, grantId, authorize, noteUntrusted, signal, id) {
+  const ensureWritableGrant = () => {
+    if (typeof grantId !== "string" || !grantId) {
+      throw new Error("Native brokered I/O grant is unavailable");
+    }
     if (identity === undefined) throw new Error("Native file identity is unavailable");
   };
   const write = async (path, content) => {
     if (!sameTarget(canonicalTargetPath(path), expected)) {
       throw new Error("Native file target changed after authorization");
     }
-    ensureWritableIdentity();
+    ensureWritableGrant();
+    if (
+      identity === null &&
+      (!parent ||
+        typeof parent.path !== "string" ||
+        parent.identity == null ||
+        typeof parent.identity !== "object")
+    ) {
+      throw new Error("Native parent directory identity is unavailable");
+    }
     const contentBase64 = Buffer.from(content, "utf-8").toString("base64");
+    const io = {
+      op: "write",
+      grant_id: grantId,
+      expected_identity: identity,
+      ...(parent != null ? { expected_parent: parent } : {}),
+      content_base64: contentBase64,
+      create_parents: name === "write",
+    };
     await authorize(
       name,
       {
         path: expected,
-        input,
-        io: {
-          op: "write",
-          expected_identity: identity,
-          content_base64: contentBase64,
-          create_parents: name === "write",
-        },
+        io,
       },
       signal,
       id,
@@ -397,24 +419,24 @@ function brokeredFileOperations(name, expected, identity, authorize, input, sign
       }
     : {
         readFile: async () => {
-          ensureWritableIdentity();
+          ensureWritableGrant();
           if (identity === null) throw missingTargetError(expected);
-          return await readViaBroker(authorize, "edit", expected, input, identity, signal, id);
+          return await readViaBroker(authorize, "edit", expected, identity, grantId, noteUntrusted, signal, id);
         },
         writeFile: write,
         access: async (path) => {
           if (!sameTarget(canonicalTargetPath(path), expected)) {
             throw new Error("Native file target changed after authorization");
           }
-          ensureWritableIdentity();
+          ensureWritableGrant();
           if (identity === null) throw missingTargetError(expected);
           await authorize(
             "edit",
             {
               path: expected,
-              input,
               io: {
                 op: "access",
+                grant_id: grantId,
                 expected_identity: identity,
               },
             },
@@ -428,7 +450,7 @@ function brokeredFileOperations(name, expected, identity, authorize, input, sign
 /** Rust admits every entry, including ignore files, before any content search.
  * rg receives either an identity-checked descriptor or broker-read stream on
  * stdin, never a host path to walk. A stale or missing manifest fails closed. */
-async function searchWorkspace(name, input, permission, signal, authorize, id) {
+async function searchWorkspace(name, input, permission, signal, authorize, id, noteUntrusted) {
   const scope = permission?.search;
   if (!scope || !Array.isArray(scope.entries) || typeof permission.resolved !== "string") {
     throw new Error("Native search scope is unavailable");
@@ -445,6 +467,9 @@ async function searchWorkspace(name, input, permission, signal, authorize, id) {
   const matches = (path) => !glob || matchesGlob(glob.includes("/") ? relative(root, path) : basename(path), glob);
   const requireIdentity = scope.require_identity === true;
   const useBrokeredGrep = permission?.brokered_io === true && typeof authorize === "function";
+  if (name === "grep" && useBrokeredGrep && (typeof permission?.grant_id !== "string" || !permission.grant_id)) {
+    throw new Error("Native brokered I/O grant is unavailable");
+  }
   for (const entry of scope.entries) {
     if (signal?.aborted) throw new Error("Operation aborted");
     if (count >= limit || bytes >= MAX_SEARCH_BYTES) { truncated = true; break; }
@@ -475,9 +500,9 @@ async function searchWorkspace(name, input, permission, signal, authorize, id) {
             "grep",
             {
               path: entry.path,
-              input,
               io: {
                 op: "read",
+                grant_id: permission.grant_id,
                 offset,
                 max_bytes: MAX_BROKERED_READ_BYTES,
                 expected_identity: entry.identity,
@@ -486,6 +511,7 @@ async function searchWorkspace(name, input, permission, signal, authorize, id) {
             signal,
             id,
           );
+          noteUntrusted?.(response?.untrusted_text);
           const io = response?.io;
           if (!io || typeof io.content_base64 !== "string") {
             throw new Error("Native brokered read failed");
@@ -648,7 +674,17 @@ export function registerWorkspaceTools(pi, workspaceRoot, authorize, reportUntru
         const writer = FILE_WRITERS[definition.name];
         const request = nativeRequest(workspaceRoot, definition.name, input);
         const permission = authorize ? await authorize(definition.name, { ...request, input }, signal, id) : undefined;
-        const boundary = permission?.untrusted_text;
+        let boundary = permission?.untrusted_text;
+        const noteUntrusted = (candidate) => {
+          if (
+            !boundary &&
+            candidate &&
+            typeof candidate.prefix === "string" &&
+            typeof candidate.suffix === "string"
+          ) {
+            boundary = candidate;
+          }
+        };
         const wrapResult = (result) => boundary ? {
           ...result,
           content: result.content.map((part) => part.type === "text"
@@ -665,7 +701,7 @@ export function registerWorkspaceTools(pi, workspaceRoot, authorize, reportUntru
           ? permission.resolved : request.path === undefined ? undefined : canonicalTargetPath(request.path);
         const requireIdentity = permission?.require_identity === true;
         if (SEARCHERS.has(definition.name)) {
-          return finish(await searchWorkspace(definition.name, input, permission, signal, authorize, id));
+          return finish(await searchWorkspace(definition.name, input, permission, signal, authorize, id, noteUntrusted));
         }
         if (requireIdentity && (permission?.identity === undefined || typeof permission?.resolved !== "string")) {
           throw new Error("Native file identity is unavailable");
@@ -677,16 +713,19 @@ export function registerWorkspaceTools(pi, workspaceRoot, authorize, reportUntru
           throw new Error("Native file target changed after authorization");
         }
         const useBrokeredIo = permission?.brokered_io === true && typeof authorize === "function";
+        if (useBrokeredIo && (writer || definition.name === "read") && (typeof permission?.grant_id !== "string" || !permission.grant_id)) {
+          throw new Error("Native brokered I/O grant is unavailable");
+        }
         const run = writer && expected !== undefined
           ? writer(workspaceRoot, {
               operations: useBrokeredIo
-                ? brokeredFileOperations(definition.name, expected, permission?.identity, authorize, input, signal, id)
+                ? brokeredFileOperations(definition.name, expected, permission?.identity, permission?.parent, permission?.grant_id, authorize, noteUntrusted, signal, id)
                 : authorizedFileOperations(definition.name, expected, permission?.identity, permission?.parent, requireIdentity),
             })
           : definition.name === "read" && expected !== undefined && (useBrokeredIo || permission?.identity !== undefined || requireIdentity)
             ? createReadToolDefinition(workspaceRoot, {
                 operations: useBrokeredIo
-                  ? brokeredReadOperations(expected, permission?.identity, authorize, input, signal, id)
+                  ? brokeredReadOperations(expected, permission?.identity, permission?.grant_id, authorize, noteUntrusted, signal, id)
                   : pinnedReadOperations(expected, permission.identity, requireIdentity),
               })
             : definition;

@@ -1,14 +1,23 @@
+use std::{
+    collections::{HashMap, VecDeque},
+    path::Path,
+};
+
+use sha2::{Digest, Sha256};
+
 use super::arguments::bounded_text;
 use super::*;
 use crate::agent_harness::native_policy::{
     self,
     anchored_io::{
         anchor_probe, anchored_access, anchored_read, anchored_write, AnchoredIoError,
-        NativeIoRequest,
+        DirectoryIdentity, NativeIoRequest,
     },
     Exposure, NativeDecision, NativeRefusal, NativeRequest, NativeRoots, NativeTool, TargetProbe,
 };
 use crate::custom_connections::taint::{instruction_write_refusal, HARD_LINK_WRITE_REFUSAL};
+
+const MAX_PENDING_NATIVE_GRANTS: usize = 256;
 
 const INACCESSIBLE_NEXT: &str = "This file or folder could not be verified or accessed, so it was not touched. Check permissions and retry with an ordinary file path.";
 const SEARCH_COVERS_APP_DATA_NEXT: &str = "This search root contains the app's private data folder, so it is not searched. Search a narrower folder, such as the workspace or one of its subfolders.";
@@ -18,20 +27,157 @@ const GIT_DIR_NEXT: &str = "Git metadata is not read or written. Work with resea
 const ORDINARY_FILE_NEXT: &str = "This tool works on ordinary research files. Dot-folders and dotfiles (such as `.loupist` or `.git`) and instruction files are not reached through it; choose a visible path in the workspace.";
 const HARD_LINK_NEXT: &str = "This file has another name on disk and is not touched. Ask the user for an ordinary copy; do not retry this alias.";
 
+#[derive(Clone, Debug)]
+struct AdmittedNativeGrant {
+    tool: NativeTool,
+    resolved: PathBuf,
+    expected_identity: Option<(u64, u64)>,
+    expected_parent: Option<DirectoryIdentity>,
+    admitted_write_sha256: Option<[u8; 32]>,
+    grep_entries: Option<HashMap<PathBuf, (u64, u64)>>,
+    consumed: bool,
+}
+
+#[derive(Default)]
+struct NativeGrantStore {
+    order: VecDeque<String>,
+    entries: HashMap<String, AdmittedNativeGrant>,
+}
+
+impl NativeGrantStore {
+    fn insert(&mut self, grant_id: String, grant: AdmittedNativeGrant) {
+        if !self.entries.contains_key(&grant_id) {
+            while self.order.len() >= MAX_PENDING_NATIVE_GRANTS {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.entries.remove(&oldest);
+                }
+            }
+            self.order.push_back(grant_id.clone());
+        }
+        self.entries.insert(grant_id, grant);
+    }
+}
+
 /// The native policy's roots for one turn. Each decision reads the current
 /// third-party exposure from the turn's taint.
 #[derive(Default)]
 pub(in crate::commands) struct NativeGate {
     roots: Option<NativeRoots>,
+    grants: std::sync::Mutex<NativeGrantStore>,
 }
 
 impl NativeGate {
     pub(in crate::commands) fn for_turn(roots: NativeRoots) -> Self {
-        Self { roots: Some(roots) }
+        Self {
+            roots: Some(roots),
+            grants: std::sync::Mutex::new(NativeGrantStore::default()),
+        }
     }
 
     pub(in crate::commands) fn roots(&self) -> Option<&NativeRoots> {
         self.roots.as_ref()
+    }
+
+    fn insert_grant(&self, grant: AdmittedNativeGrant) -> String {
+        let grant_id = format!("ng_{}", uuid::Uuid::new_v4().simple());
+        self.grants
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(grant_id.clone(), grant);
+        grant_id
+    }
+
+    fn check_read_grant(
+        &self,
+        grant_id: &str,
+        tool: NativeTool,
+        resolved: &Path,
+        expected_identity: Option<(u64, u64)>,
+    ) -> Result<(), AnchoredIoError> {
+        let store = self.grants.lock().unwrap_or_else(|e| e.into_inner());
+        let grant = store
+            .entries
+            .get(grant_id)
+            .ok_or(AnchoredIoError::TargetChanged)?;
+        if grant.consumed || grant.tool != tool {
+            return Err(AnchoredIoError::TargetChanged);
+        }
+        if tool == NativeTool::Grep {
+            let id = expected_identity.ok_or(AnchoredIoError::TargetChanged)?;
+            let valid = grant
+                .grep_entries
+                .as_ref()
+                .and_then(|entries| entries.get(resolved))
+                .is_some_and(|&pinned| pinned == id);
+            if !valid {
+                return Err(AnchoredIoError::TargetChanged);
+            }
+        } else if grant.resolved != resolved
+            || grant.expected_identity != expected_identity
+            || expected_identity.is_none()
+        {
+            return Err(AnchoredIoError::TargetChanged);
+        }
+        Ok(())
+    }
+
+    fn check_access_grant(
+        &self,
+        grant_id: &str,
+        resolved: &Path,
+        expected_identity: (u64, u64),
+    ) -> Result<(), AnchoredIoError> {
+        let store = self.grants.lock().unwrap_or_else(|e| e.into_inner());
+        let grant = store
+            .entries
+            .get(grant_id)
+            .ok_or(AnchoredIoError::TargetChanged)?;
+        if grant.consumed
+            || grant.tool != NativeTool::Edit
+            || grant.resolved != resolved
+            || grant.expected_identity != Some(expected_identity)
+        {
+            return Err(AnchoredIoError::TargetChanged);
+        }
+        Ok(())
+    }
+
+    fn consume_write_grant(
+        &self,
+        grant_id: &str,
+        tool: NativeTool,
+        resolved: &Path,
+        expected_identity: Option<(u64, u64)>,
+        expected_parent: Option<&DirectoryIdentity>,
+        content: &[u8],
+    ) -> Result<Option<DirectoryIdentity>, AnchoredIoError> {
+        let mut store = self.grants.lock().unwrap_or_else(|e| e.into_inner());
+        let grant = store
+            .entries
+            .get_mut(grant_id)
+            .ok_or(AnchoredIoError::TargetChanged)?;
+        if grant.consumed
+            || grant.tool != tool
+            || grant.resolved != resolved
+            || grant.expected_identity != expected_identity
+        {
+            return Err(AnchoredIoError::TargetChanged);
+        }
+        if let Some(expected_hash) = grant.admitted_write_sha256 {
+            if Sha256::digest(content).as_slice() != expected_hash.as_slice() {
+                return Err(AnchoredIoError::TargetChanged);
+            }
+        }
+        if let Some(client_parent) = expected_parent {
+            if grant.expected_parent.as_ref() != Some(client_parent) {
+                return Err(AnchoredIoError::TargetChanged);
+            }
+        }
+        if expected_identity.is_none() && grant.expected_parent.is_none() {
+            return Err(AnchoredIoError::TargetChanged);
+        }
+        grant.consumed = true;
+        Ok(grant.expected_parent.clone())
     }
 
     fn decide(
@@ -165,32 +311,110 @@ impl AppToolExecutor {
                     .as_ref()
                     .ok_or(BrokerError::ProtectedPath)?;
                 if let Some(io_op) = io_request {
-                    let io_output = match io_op {
+                    match io_op {
                         NativeIoRequest::Read {
+                            grant_id,
                             expected_identity,
                             offset,
                             max_bytes,
-                        } => anchored_read(&resolved, roots, expected_identity, offset, max_bytes)
-                            .map_err(|err| map_anchored_io_error(err, false, exposure))?,
-                        NativeIoRequest::Access { expected_identity } => {
-                            anchored_access(&resolved, roots, expected_identity)
-                                .map_err(|err| map_anchored_io_error(err, false, exposure))?
+                        } => {
+                            self.capture
+                                .native
+                                .check_read_grant(
+                                    &grant_id,
+                                    request.tool,
+                                    &resolved,
+                                    expected_identity,
+                                )
+                                .map_err(|err| map_anchored_io_error(err, false, exposure))?;
+                            if matches!(request.tool, NativeTool::Read | NativeTool::Grep)
+                                && native_policy::classify(&resolved, roots).class
+                                    != native_policy::PathClass::BundledSkill
+                            {
+                                self.capture.turn_taint.mark_approval_tainted();
+                            }
+                            let state = self.state.clone();
+                            let cancel = self.capture.search_cancel.clone();
+                            let resolved_owned = resolved.clone();
+                            let roots_owned = roots.clone();
+                            let read_out = tokio::task::spawn_blocking(move || {
+                                anchored_read(
+                                    &resolved_owned,
+                                    &roots_owned,
+                                    expected_identity,
+                                    offset,
+                                    max_bytes,
+                                    move |file, read_offset, read_bytes, total_bytes| {
+                                        crate::commands::export_trust::tagged_opened_file(
+                                            &state,
+                                            file,
+                                            read_offset,
+                                            read_bytes,
+                                            total_bytes,
+                                            &cancel,
+                                        )
+                                        .map_err(|_| AnchoredIoError::Inaccessible)
+                                    },
+                                )
+                            })
+                            .await
+                            .map_err(|_| {
+                                BrokerError::Execution("File read could not be checked.".into())
+                            })?
+                            .map_err(|err| map_anchored_io_error(err, false, exposure))?;
+                            result["io"] = read_out.payload;
+                            result["brokered_io"] = json!(true);
+                            if read_out.untrusted {
+                                self.capture.turn_taint.mark_untrusted_text();
+                                result["untrusted_text"] =
+                                    crate::custom_connections::taint::native_read_delimiters();
+                            }
+                        }
+                        NativeIoRequest::Access {
+                            grant_id,
+                            expected_identity,
+                        } => {
+                            self.capture
+                                .native
+                                .check_access_grant(&grant_id, &resolved, expected_identity)
+                                .map_err(|err| map_anchored_io_error(err, false, exposure))?;
+                            let io_output = anchored_access(&resolved, roots, expected_identity)
+                                .map_err(|err| map_anchored_io_error(err, false, exposure))?;
+                            result["io"] = io_output;
+                            result["brokered_io"] = json!(true);
                         }
                         NativeIoRequest::Write {
+                            grant_id,
                             expected_identity,
+                            expected_parent,
                             content,
                             create_parents,
-                        } => anchored_write(
-                            &resolved,
-                            roots,
-                            expected_identity,
-                            &content,
-                            create_parents,
-                        )
-                        .map_err(|err| map_anchored_io_error(err, true, exposure))?,
-                    };
-                    result["io"] = io_output;
-                    result["brokered_io"] = json!(true);
+                        } => {
+                            let grant_parent = self
+                                .capture
+                                .native
+                                .consume_write_grant(
+                                    &grant_id,
+                                    request.tool,
+                                    &resolved,
+                                    expected_identity,
+                                    expected_parent.as_ref(),
+                                    &content,
+                                )
+                                .map_err(|err| map_anchored_io_error(err, true, exposure))?;
+                            let io_output = anchored_write(
+                                &resolved,
+                                roots,
+                                expected_identity,
+                                grant_parent.as_ref(),
+                                &content,
+                                create_parents,
+                            )
+                            .map_err(|err| map_anchored_io_error(err, true, exposure))?;
+                            result["io"] = io_output;
+                            result["brokered_io"] = json!(true);
+                        }
+                    }
                 } else {
                     if matches!(
                         request.tool,
@@ -198,11 +422,24 @@ impl AppToolExecutor {
                     ) {
                         let write = matches!(request.tool, NativeTool::Write | NativeTool::Edit);
                         let probe = anchor_probe(&resolved, roots);
+                        let expected_identity = match probe.target {
+                            TargetProbe::RegularFile { dev, ino, .. }
+                            | TargetProbe::Directory { dev, ino } => Some((dev, ino)),
+                            _ => None,
+                        };
+                        let admitted_write_sha256 = (request.tool == NativeTool::Write)
+                            .then(|| {
+                                params
+                                    .pointer("/input/content")
+                                    .and_then(Value::as_str)
+                                    .map(|text| Sha256::digest(text.as_bytes()).into())
+                            })
+                            .flatten();
                         result["brokered_io"] = json!(true);
                         result["require_identity"] = json!(true);
                         result["identity"] = identity_value(probe.target, write, exposure)?;
                         if write {
-                            if let Some(parent) = probe.parent {
+                            if let Some(parent) = &probe.parent {
                                 result["parent"] = json!({
                                     "path": parent.path,
                                     "identity": {
@@ -212,6 +449,16 @@ impl AppToolExecutor {
                                 });
                             }
                         }
+                        let grant_id = self.capture.native.insert_grant(AdmittedNativeGrant {
+                            tool: request.tool,
+                            resolved: resolved.clone(),
+                            expected_identity,
+                            expected_parent: probe.parent,
+                            admitted_write_sha256,
+                            grep_entries: None,
+                            consumed: false,
+                        });
+                        result["grant_id"] = json!(grant_id);
                     }
                     if matches!(
                         request.tool,
@@ -232,6 +479,38 @@ impl AppToolExecutor {
                             BrokerError::Execution(message.into())
                         })?;
                         if request.tool == NativeTool::Grep {
+                            let mut grep_entries = HashMap::new();
+                            for entry in result
+                                .pointer("/search/entries")
+                                .and_then(Value::as_array)
+                                .into_iter()
+                                .flatten()
+                                .filter(|entry| entry["directory"] != true)
+                            {
+                                if let (Some(path), Some(dev), Some(ino)) = (
+                                    entry.get("path").and_then(Value::as_str),
+                                    entry
+                                        .pointer("/identity/dev")
+                                        .and_then(Value::as_str)
+                                        .and_then(|s| s.parse::<u64>().ok()),
+                                    entry
+                                        .pointer("/identity/ino")
+                                        .and_then(Value::as_str)
+                                        .and_then(|s| s.parse::<u64>().ok()),
+                                ) {
+                                    grep_entries.insert(PathBuf::from(path), (dev, ino));
+                                }
+                            }
+                            let grant_id = self.capture.native.insert_grant(AdmittedNativeGrant {
+                                tool: NativeTool::Grep,
+                                resolved: resolved.clone(),
+                                expected_identity: None,
+                                expected_parent: None,
+                                admitted_write_sha256: None,
+                                grep_entries: Some(grep_entries),
+                                consumed: false,
+                            });
+                            result["grant_id"] = json!(grant_id);
                             result["brokered_io"] = json!(true);
                         }
                     }
@@ -240,42 +519,47 @@ impl AppToolExecutor {
             }
             NativeDecision::Refuse(refusal) => return Err(refusal_error(refusal)),
         }
-        let paths: Vec<PathBuf> = match request.tool {
-            NativeTool::Read => result["resolved"]
-                .as_str()
-                .map(PathBuf::from)
-                .into_iter()
-                .collect(),
-            // Rust admits the candidates before the extension performs grep;
-            // check every admitted file so any matching export is delimited.
-            NativeTool::Grep if has_io => result["resolved"]
-                .as_str()
-                .map(PathBuf::from)
-                .into_iter()
-                .collect(),
-            NativeTool::Grep => result
-                .pointer("/search/entries")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter(|entry| entry["directory"] != true)
-                .filter_map(|entry| entry["path"].as_str().map(PathBuf::from))
-                .collect(),
-            _ => Vec::new(),
+        let paths: Vec<PathBuf> = if has_io {
+            Vec::new()
+        } else {
+            match request.tool {
+                NativeTool::Read => result["resolved"]
+                    .as_str()
+                    .map(PathBuf::from)
+                    .into_iter()
+                    .collect(),
+                // Rust admits the candidates before the extension performs grep;
+                // check every admitted file so any matching export is delimited.
+                NativeTool::Grep => result
+                    .pointer("/search/entries")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|entry| entry["directory"] != true)
+                    .filter_map(|entry| entry["path"].as_str().map(PathBuf::from))
+                    .collect(),
+                _ => Vec::new(),
+            }
         };
         if !paths.is_empty() {
-            if self.capture.native.roots().is_some_and(|roots| {
-                paths.iter().any(|path| {
-                    native_policy::classify(path, roots).class
-                        != native_policy::PathClass::BundledSkill
-                })
+            let roots = self
+                .capture
+                .native
+                .roots()
+                .ok_or(BrokerError::ProtectedPath)?
+                .clone();
+            if paths.iter().any(|path| {
+                native_policy::classify(path, &roots).class
+                    != native_policy::PathClass::BundledSkill
             }) {
                 self.capture.turn_taint.mark_approval_tainted();
             }
             let state = self.state.clone();
             let cancel = self.capture.search_cancel.clone();
             let untrusted = tokio::task::spawn_blocking(move || {
-                crate::commands::export_trust::tagged_files(&state, &paths, &cancel)
+                crate::commands::export_trust::tagged_anchored_files(
+                    &state, &roots, &paths, &cancel,
+                )
             })
             .await
             .map_err(|_| BrokerError::Execution("File trust could not be checked.".into()))?

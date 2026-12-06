@@ -4,7 +4,7 @@
 use crate::app::{AppState, CommandError};
 use sha2::{Digest, Sha256};
 use std::{
-    io::Read,
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -64,6 +64,7 @@ pub(crate) fn contains_at(app_data: &Path, digest: &str) -> Result<bool, Command
     }
 }
 
+#[cfg(test)]
 /// Check all admitted candidates under one cumulative budget. An incomplete
 /// check is untrusted, never evidence that the file is ordinary user text.
 pub(crate) fn tagged_files(
@@ -82,6 +83,7 @@ pub(crate) fn tagged_files(
     )
 }
 
+#[cfg(test)]
 fn tagged_files_with_budget(
     state: &AppState,
     paths: &[PathBuf],
@@ -127,13 +129,159 @@ fn tagged_files_with_budget(
     Ok(budget.stopped())
 }
 
+/// Check all admitted candidates under one cumulative budget via anchored,
+/// non-reparse regular-file handles. An incomplete or failed check is untrusted.
+pub(crate) fn tagged_anchored_files(
+    state: &AppState,
+    roots: &crate::agent_harness::native_policy::NativeRoots,
+    paths: &[PathBuf],
+    cancel: &crate::web::SearchCancel,
+) -> Result<bool, CommandError> {
+    let mut budget = HashBudget {
+        remaining: MAX_HASH_BYTES,
+        deadline: Instant::now() + HASH_DEADLINE,
+        cancel,
+    };
+    if budget.stopped() {
+        return Ok(true);
+    }
+    if !state.artifacts.app_data_dir.join("export-trust").exists() {
+        return Ok(false);
+    }
+    for path in paths {
+        if budget.stopped() {
+            return Ok(true);
+        }
+        let Ok(opened) =
+            crate::agent_harness::native_policy::anchored_io::open_anchored_regular_for_trust_check(
+                path, roots,
+            )
+        else {
+            return Ok(true);
+        };
+        let Some(mut file) = opened else {
+            continue;
+        };
+        let metadata = file
+            .metadata()
+            .map_err(|e| CommandError::internal(e.to_string()))?;
+        if !metadata.is_file() {
+            continue;
+        }
+        if metadata.len() > budget.remaining {
+            return Ok(true);
+        }
+        let Some(digest) = hash_reader(&mut file, &mut budget)? else {
+            return Ok(true);
+        };
+        if contains(state, &digest)? {
+            return Ok(true);
+        }
+    }
+    Ok(budget.stopped())
+}
+
+/// Derive export-trust provenance directly from an already-opened, verified
+/// handle and the bytes read from it (without reopening any pathname).
+pub(crate) fn tagged_opened_file(
+    state: &AppState,
+    file: &mut std::fs::File,
+    read_offset: u64,
+    read_bytes: &[u8],
+    total_bytes: u64,
+    cancel: &crate::web::SearchCancel,
+) -> Result<bool, CommandError> {
+    let mut budget = HashBudget {
+        remaining: MAX_HASH_BYTES,
+        deadline: Instant::now() + HASH_DEADLINE,
+        cancel,
+    };
+    if budget.stopped() {
+        return Ok(true);
+    }
+    if !state.artifacts.app_data_dir.join("export-trust").exists() {
+        return Ok(false);
+    }
+    let read_len = read_bytes.len() as u64;
+    if total_bytes > budget.remaining
+        || read_len > budget.remaining
+        || read_offset.saturating_add(read_len) > total_bytes
+    {
+        return Ok(true);
+    }
+    if read_offset == 0 && read_len == total_bytes {
+        let digest = hex::encode(Sha256::digest(read_bytes));
+        if budget.stopped() {
+            return Ok(true);
+        }
+        return contains(state, &digest);
+    }
+    let mut hash = Sha256::new();
+    if read_offset > 0 {
+        file.seek(SeekFrom::Start(0))
+            .map_err(|e| CommandError::internal(e.to_string()))?;
+        if !hash_exact_bytes(file, read_offset, &mut hash, &mut budget)? {
+            return Ok(true);
+        }
+    }
+    if budget.stopped() || read_len > budget.remaining {
+        return Ok(true);
+    }
+    budget.remaining -= read_len;
+    hash.update(read_bytes);
+    file.seek(SeekFrom::Start(read_offset + read_len))
+        .map_err(|e| CommandError::internal(e.to_string()))?;
+    let Some(digest) = hash_reader_into(file, hash, &mut budget)? else {
+        return Ok(true);
+    };
+    if budget.stopped() {
+        return Ok(true);
+    }
+    contains(state, &digest)
+}
+
+fn hash_exact_bytes(
+    reader: &mut impl Read,
+    mut needed: u64,
+    hash: &mut Sha256,
+    budget: &mut HashBudget<'_>,
+) -> Result<bool, CommandError> {
+    let mut buffer = [0; 64 * 1024];
+    while needed > 0 {
+        if budget.stopped() {
+            return Ok(false);
+        }
+        let limit = (buffer.len() as u64).min(needed).min(budget.remaining) as usize;
+        if limit == 0 {
+            return Ok(false);
+        }
+        let count = reader
+            .read(&mut buffer[..limit])
+            .map_err(|e| CommandError::internal(e.to_string()))?;
+        if count == 0 {
+            return Ok(false);
+        }
+        budget.remaining -= count as u64;
+        needed -= count as u64;
+        hash.update(&buffer[..count]);
+    }
+    Ok(true)
+}
+
 /// Check cancellation/deadline between bounded reads, including a file growing
 /// after metadata. None means the scan could not establish clean bytes.
 fn hash_reader(
     reader: &mut impl Read,
     budget: &mut HashBudget<'_>,
 ) -> Result<Option<String>, CommandError> {
-    let mut hash = Sha256::new();
+    hash_reader_into(reader, Sha256::new(), budget)
+}
+
+fn hash_reader_into(
+    reader: &mut impl Read,
+    mut hash: Sha256,
+    budget: &mut HashBudget<'_>,
+) -> Result<Option<String>, CommandError> {
     let mut buffer = [0; 64 * 1024];
     loop {
         if budget.stopped() {
@@ -250,5 +398,81 @@ mod tests {
             5,
             "read at most one extra byte to find overflow"
         );
+    }
+
+    #[test]
+    fn tagged_opened_file_hashes_opened_descriptor_across_full_and_partial_reads() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(temp.path().join("app"));
+        let exported = b"header\nexported body line\ntrailer\n";
+        let clean = b"header\nclean body line\ntrailer\n";
+        record(&state, exported).unwrap();
+
+        let target = temp.path().join("note.txt");
+        std::fs::write(&target, exported).unwrap();
+        let cancel = SearchCancel::never();
+
+        // Full read fast path.
+        let mut f_full = std::fs::File::open(&target).unwrap();
+        assert!(tagged_opened_file(
+            &state,
+            &mut f_full,
+            0,
+            exported,
+            exported.len() as u64,
+            &cancel
+        )
+        .unwrap());
+
+        // Partial prefix read (offset = 0, read_len < total_bytes).
+        let mut f_prefix = std::fs::File::open(&target).unwrap();
+        assert!(tagged_opened_file(
+            &state,
+            &mut f_prefix,
+            0,
+            &exported[..7],
+            exported.len() as u64,
+            &cancel
+        )
+        .unwrap());
+
+        // Middle chunk read (offset > 0).
+        let mut f_mid = std::fs::File::open(&target).unwrap();
+        assert!(tagged_opened_file(
+            &state,
+            &mut f_mid,
+            7,
+            &exported[7..25],
+            exported.len() as u64,
+            &cancel
+        )
+        .unwrap());
+
+        // Replace path with a new file containing clean bytes while `f_mid` remains
+        // open: the opened handle STILL hashes the original exported bytes rather
+        // than reopening the pathname.
+        let swapped = temp.path().join("note-clean-swap.txt");
+        std::fs::write(&swapped, clean).unwrap();
+        std::fs::rename(&swapped, &target).unwrap();
+        assert!(tagged_opened_file(
+            &state,
+            &mut f_mid,
+            7,
+            &exported[7..25],
+            exported.len() as u64,
+            &cancel
+        )
+        .unwrap());
+
+        let mut f_clean = std::fs::File::open(&target).unwrap();
+        assert!(!tagged_opened_file(
+            &state,
+            &mut f_clean,
+            0,
+            &clean[..6],
+            clean.len() as u64,
+            &cancel
+        )
+        .unwrap());
     }
 }

@@ -1253,11 +1253,12 @@ where
                     .then(|| request.params.get("server_id").and_then(Value::as_str))
                     .flatten()
             });
+            let sanitized_params = trace_params_for_method(&request.method, &request.params);
             capture.begin(
                 request.call_id.as_deref(),
                 name,
                 component,
-                Some(&request.params),
+                Some(sanitized_params.as_ref()),
             )
         })
     } else {
@@ -1960,6 +1961,52 @@ fn secret_key(key: &str) -> bool {
     .any(|part| key.contains(part))
 }
 
+fn redacted_trace_key(key: &str) -> bool {
+    secret_key(key) || key.eq_ignore_ascii_case("content_base64")
+}
+
+fn decoded_base64_byte_len(encoded: &str) -> u64 {
+    let len = encoded.len();
+    if len == 0 {
+        return 0;
+    }
+    let padding = encoded.bytes().rev().take(2).filter(|&b| b == b'=').count();
+    ((len / 4).saturating_mul(3).saturating_sub(padding)) as u64
+}
+
+fn trace_params_for_method<'a>(method: &str, params: &'a Value) -> std::borrow::Cow<'a, Value> {
+    if method != "native.authorize" {
+        return std::borrow::Cow::Borrowed(params);
+    }
+    let mut sanitized = serde_json::Map::new();
+    if let Some(name) = params.get("name").and_then(Value::as_str) {
+        sanitized.insert("name".into(), json!(trace_text(name, 64)));
+    }
+    if let Some(io) = params.get("io").and_then(Value::as_object) {
+        let mut io_summary = serde_json::Map::new();
+        if let Some(op) = io.get("op").and_then(Value::as_str) {
+            io_summary.insert("op".into(), json!(trace_text(op, 64)));
+        }
+        if let Some(offset) = io.get("offset").and_then(Value::as_u64) {
+            io_summary.insert("offset".into(), json!(offset));
+        }
+        if let Some(max_bytes) = io.get("max_bytes").and_then(Value::as_u64) {
+            io_summary.insert("max_bytes".into(), json!(max_bytes));
+        }
+        if let Some(create_parents) = io.get("create_parents").and_then(Value::as_bool) {
+            io_summary.insert("create_parents".into(), json!(create_parents));
+        }
+        if let Some(encoded) = io.get("content_base64").and_then(Value::as_str) {
+            io_summary.insert(
+                "content_bytes".into(),
+                json!(decoded_base64_byte_len(encoded)),
+            );
+        }
+        sanitized.insert("io".into(), Value::Object(io_summary));
+    }
+    std::borrow::Cow::Owned(Value::Object(sanitized))
+}
+
 fn trace_redact(value: &Value, depth: usize) -> Value {
     if depth > 16 {
         return json!({"_truncated": true});
@@ -1973,7 +2020,7 @@ fn trace_redact(value: &Value, depth: usize) -> Value {
                 .map(|(key, value)| {
                     (
                         trace_text(key, 256),
-                        if secret_key(key) {
+                        if redacted_trace_key(key) {
                             json!("[REDACTED]")
                         } else {
                             trace_redact(value, depth + 1)

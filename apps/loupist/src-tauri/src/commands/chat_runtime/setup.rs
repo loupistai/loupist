@@ -961,7 +961,8 @@ fn prepare_chat_turn(
             .parent()
             .ok_or_else(|| CommandError::internal("Pi agent resource is invalid"))?
             .join("skills"),
-    );
+    )
+    .with_workspace_identity(bound_workspace.identity());
     #[cfg(windows)]
     let native_roots =
         native_roots.with_python_workspace(bound_workspace.path(), bound_workspace.identity());
