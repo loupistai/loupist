@@ -65,6 +65,11 @@ Enable immutable GitHub Releases.
 
 ## Windows x64 QA
 
+Pull requests that change the Tauri host, agent, scripts, or compatibility
+workflow run the filtered Rust host regressions on `windows-latest`. The job
+checks every filter against the Windows test binary and exercises clipboard
+image handling with a disposable runner fixture.
+
 Pushes to `codex/windows-x64-qa` in the public repository run the Windows
 compatibility workflow on a standard `windows-latest` runner. It builds a
 current-user NSIS installer from that exact commit using the shared package
@@ -84,12 +89,14 @@ workflow.
 ## Windows x64 distribution
 
 The joint release calls `windows-distribution.yml` at the same commit as the
-macOS build. Candidate branch pushes also run this workflow on a standard
-public Windows x64 runner. It builds the production identity with
+macOS build. Candidate branch pushes and pull requests that change the Tauri
+host or configuration, agent, scripts, or distribution workflow also run
+qualification on `windows-latest`. It builds the production identity with
 `windows-distribution` and pins the bundled Pi, OpenBB, Python worker and
-runtime manifests. The job verifies the unsigned NSIS installer, records its
-SHA-256 in the job log, and uploads the installed and tested bytes to the
-release assembly job. Windows updates use a manual download.
+runtime manifests. The job verifies the unsigned NSIS installer and installed
+PE import closure, records the installer SHA-256 in the job log, and uploads
+the tested bytes as a workflow artifact. The joint release uses that artifact
+for assembly. Windows updates use a manual download.
 
 The package check installs into a disposable directory, restarts the app with
 its production profile, and runs the installed host against offline Pi, OpenBB,

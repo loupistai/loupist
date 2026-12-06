@@ -302,7 +302,12 @@ class PythonRuntimeTests(unittest.TestCase):
             cargo_calls: list[list[str]] = []
 
             def fake_win_run(
-                command, check=False, capture_output=False, text=False, env=None, **_kwargs
+                command,
+                check=False,
+                capture_output=False,
+                text=False,
+                env=None,
+                **_kwargs,
             ):
                 command = [str(part) for part in command]
                 if command[0] == "cargo":
@@ -344,7 +349,12 @@ class PythonRuntimeTests(unittest.TestCase):
                     patch.object(
                         stage.sys,
                         "argv",
-                        ["stage_python_runtime.py", "--runtime", str(destination), "--ensure"],
+                        [
+                            "stage_python_runtime.py",
+                            "--runtime",
+                            str(destination),
+                            "--ensure",
+                        ],
                     ),
                 ):
                     stage.main()
@@ -364,7 +374,12 @@ class PythonRuntimeTests(unittest.TestCase):
                     patch.object(
                         stage.sys,
                         "argv",
-                        ["stage_python_runtime.py", "--runtime", str(destination), "--ensure"],
+                        [
+                            "stage_python_runtime.py",
+                            "--runtime",
+                            str(destination),
+                            "--ensure",
+                        ],
                     ),
                 ):
                     stage.main()
@@ -379,7 +394,12 @@ class PythonRuntimeTests(unittest.TestCase):
                     patch.object(
                         stage.sys,
                         "argv",
-                        ["stage_python_runtime.py", "--runtime", str(destination), "--ensure"],
+                        [
+                            "stage_python_runtime.py",
+                            "--runtime",
+                            str(destination),
+                            "--ensure",
+                        ],
                     ),
                 ):
                     stage.main()
@@ -400,7 +420,12 @@ class PythonRuntimeTests(unittest.TestCase):
                     patch.object(
                         stage.sys,
                         "argv",
-                        ["stage_python_runtime.py", "--runtime", str(destination), "--ensure"],
+                        [
+                            "stage_python_runtime.py",
+                            "--runtime",
+                            str(destination),
+                            "--ensure",
+                        ],
                     ),
                     self.assertRaises(subprocess.CalledProcessError),
                 ):
@@ -417,12 +442,14 @@ class PythonRuntimeTests(unittest.TestCase):
         cargo_cfg.write_text('rustflags = ["-C", "target-feature=+crt-static"]\n')
         with patch.object(stage.sys, "platform", "win32"):
             digest_a = stage.source_digest()
-            cargo_cfg.write_text('rustflags = []\n')
+            cargo_cfg.write_text("rustflags = []\n")
             digest_b = stage.source_digest()
         self.assertNotEqual(digest_a, digest_b)
         real_cfg = (stage.APP / "python-worker/.cargo/config.toml").read_text()
         self.assertIn("target-feature=+crt-static", real_cfg)
-        installer_check = (stage.APP / "scripts/check-windows-installer.ps1").read_text()
+        installer_check = (
+            stage.APP / "scripts/check-windows-installer.ps1"
+        ).read_text()
         self.assertIn("check_windows_pe_imports.py", installer_check)
 
     def test_second_stage_replaces_a_partial_tree(self):

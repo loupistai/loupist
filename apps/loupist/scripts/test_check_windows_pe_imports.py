@@ -24,7 +24,6 @@ def build_synthetic_pe64(
     section_raw_offset = 0x200
 
     rdata = bytearray()
-    strings: list[tuple[int, int]] = []  # (descriptor_offset, field_offset) is patched inline
 
     def append_cstr(text: str) -> int:
         rva = section_rva + len(rdata)
@@ -58,7 +57,11 @@ def build_synthetic_pe64(
             name_rva = append_cstr(name)
             name_field = name_rva if delay_uses_rva else image_base + name_rva
             struct.pack_into(
-                "<II", rdata, delay_table_off + index * 32, gr_attrs, name_field & 0xFFFFFFFF
+                "<II",
+                rdata,
+                delay_table_off + index * 32,
+                gr_attrs,
+                name_field & 0xFFFFFFFF,
             )
 
     while len(rdata) % 512 != 0:
@@ -75,7 +78,9 @@ def build_synthetic_pe64(
     coff_off = pe_off + 4
     num_sections = 1
     opt_size = 240  # Standard PE32+ optional header with 16 data directories
-    struct.pack_into("<HHIIIHH", headers, coff_off, machine, num_sections, 0, 0, 0, opt_size, 0x22)
+    struct.pack_into(
+        "<HHIIIHH", headers, coff_off, machine, num_sections, 0, 0, 0, opt_size, 0x22
+    )
 
     opt_off = coff_off + 20
     struct.pack_into("<H", headers, opt_off, 0x20B)
@@ -83,13 +88,23 @@ def build_synthetic_pe64(
     struct.pack_into("<I", headers, opt_off + 108, 16)
 
     data_dirs_off = opt_off + 112
-    struct.pack_into("<II", headers, data_dirs_off + 1 * 8, import_dir_rva, import_dir_size)
-    struct.pack_into("<II", headers, data_dirs_off + 13 * 8, delay_dir_rva, delay_dir_size)
+    struct.pack_into(
+        "<II", headers, data_dirs_off + 1 * 8, import_dir_rva, import_dir_size
+    )
+    struct.pack_into(
+        "<II", headers, data_dirs_off + 13 * 8, delay_dir_rva, delay_dir_size
+    )
 
     sec_off = opt_off + opt_size
     headers[sec_off : sec_off + 6] = b".rdata"
     struct.pack_into(
-        "<IIII", headers, sec_off + 8, len(rdata), section_rva, len(rdata), section_raw_offset
+        "<IIII",
+        headers,
+        sec_off + 8,
+        len(rdata),
+        section_rva,
+        len(rdata),
+        section_raw_offset,
     )
 
     return bytes(headers) + bytes(rdata)
@@ -102,7 +117,11 @@ class CheckWindowsPeImportsTest(unittest.TestCase):
             exe = root / "loupist.exe"
             exe.write_bytes(
                 build_synthetic_pe64(
-                    normal_imports=["KERNEL32.dll", "bcrypt.dll", "api-ms-win-crt-runtime-l1-1-0.dll"],
+                    normal_imports=[
+                        "KERNEL32.dll",
+                        "bcrypt.dll",
+                        "api-ms-win-crt-runtime-l1-1-0.dll",
+                    ],
                     delay_imports=["CRYPT32.dll"],
                 )
             )
@@ -124,7 +143,9 @@ class CheckWindowsPeImportsTest(unittest.TestCase):
                 [("import", "VCRUNTIME140.dll"), ("delay-load", "MSVCP140.dll")],
             )
 
-    def test_bundled_dll_closure_succeeds_when_present_and_fails_on_transitive_gap(self):
+    def test_bundled_dll_closure_succeeds_when_present_and_fails_on_transitive_gap(
+        self,
+    ):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             deps = root / "deps"
@@ -144,7 +165,11 @@ class CheckWindowsPeImportsTest(unittest.TestCase):
             missing = pe_check.check_pe_import_closure([exe], [deps])
             self.assertEqual(
                 missing,
-                [pe_check.MissingImport(helper.resolve(), "delay-load", "VCRUNTIME140_1.dll")],
+                [
+                    pe_check.MissingImport(
+                        helper.resolve(), "delay-load", "VCRUNTIME140_1.dll"
+                    )
+                ],
             )
 
             (deps / "vcruntime140_1.dll").write_bytes(
@@ -179,9 +204,15 @@ class CheckWindowsPeImportsTest(unittest.TestCase):
             gui = install_root / "loupist.exe"
             gui_helper = install_root / "helper.dll"
             worker = worker_dir / "loupist-python-worker.exe"
-            gui.write_bytes(build_synthetic_pe64(normal_imports=["KERNEL32.dll", "helper.dll"]))
-            gui_helper.write_bytes(build_synthetic_pe64(normal_imports=["KERNEL32.dll"]))
-            worker.write_bytes(build_synthetic_pe64(normal_imports=["KERNEL32.dll", "helper.dll"]))
+            gui.write_bytes(
+                build_synthetic_pe64(normal_imports=["KERNEL32.dll", "helper.dll"])
+            )
+            gui_helper.write_bytes(
+                build_synthetic_pe64(normal_imports=["KERNEL32.dll"])
+            )
+            worker.write_bytes(
+                build_synthetic_pe64(normal_imports=["KERNEL32.dll", "helper.dll"])
+            )
 
             self.assertEqual(
                 pe_check.audit_pe_import_closure(

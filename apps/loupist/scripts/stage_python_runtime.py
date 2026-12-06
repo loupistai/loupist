@@ -418,7 +418,9 @@ def windows_authenticode_thumbprint(executable: Path) -> str | None:
     )
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
-        raise ValueError(detail or f"Could not inspect Authenticode signature for {executable}")
+        raise ValueError(
+            detail or f"Could not inspect Authenticode signature for {executable}"
+        )
     return normalize_windows_thumbprint(result.stdout)
 
 
@@ -476,7 +478,9 @@ def apply_windows_distribution_signature(root: Path) -> None:
     recorded = normalize_windows_thumbprint(record.get("windows_signer_thumbprint"))
     if actual == expected and recorded == expected:
         return
-    with tempfile.TemporaryDirectory(prefix="python-resign-", dir=root.parent) as temporary:
+    with tempfile.TemporaryDirectory(
+        prefix="python-resign-", dir=root.parent
+    ) as temporary:
         temp_dir = Path(temporary)
         staged_exe = temp_dir / BINARY
         shutil.copy2(executable, staged_exe)
@@ -631,7 +635,9 @@ def stage(root: Path, archive: Path | None, source: str) -> None:
         }
         if sys.platform == "win32" and expected_win_thumbprint:
             marker_record["windows_signer_thumbprint"] = expected_win_thumbprint
-        (stage_root / MARKER).write_text(json.dumps(marker_record, sort_keys=True) + "\n")
+        (stage_root / MARKER).write_text(
+            json.dumps(marker_record, sort_keys=True) + "\n"
+        )
         verify(stage_root, source)
         if sys.platform == "darwin":
             require_worker_signature(executable)

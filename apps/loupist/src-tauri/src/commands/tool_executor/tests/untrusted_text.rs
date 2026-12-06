@@ -740,7 +740,7 @@ async fn files_outside_the_loupist_folder_are_refused_with_a_way_forward() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "x").unwrap();
     }
-    let workspace = temporary.path().join("loupist").canonicalize().unwrap();
+    let workspace = native_roots(&temporary).workspace;
     std::fs::create_dir_all(workspace.join(".git/hooks")).unwrap();
     let authorize = |socket: &Path, token: &str, name: &str, path: &Path| {
         let mut params = json!({"name":name,"path":path});
@@ -814,7 +814,7 @@ async fn files_outside_the_loupist_folder_are_refused_with_a_way_forward() {
         .await;
         assert_eq!(
             written["result"]["resolved"],
-            json!(workspace.join("notes/plan.md")),
+            json!(workspace.join("notes").join("plan.md")),
             "{written}"
         );
         broker.shutdown().await.unwrap();

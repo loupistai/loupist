@@ -4,6 +4,13 @@ on:
   workflow_call:
   push:
     branches: [codex/joint-v0.2.0]
+  pull_request:
+    paths:
+      - 'apps/loupist/src-tauri/**'
+      - 'apps/loupist/scripts/**'
+      - 'apps/loupist/agent/**'
+      - 'apps/loupist/tauri*.json'
+      - '.github/workflows/windows-distribution.yml'
 
 permissions:
   contents: read

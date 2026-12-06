@@ -769,7 +769,9 @@ def parse_pe_info(path: Path) -> PeInfo:
     if import_rva and import_size:
         offset = _rva_to_offset(sections, import_rva)
         if offset is None:
-            raise ValueError(f"{path} import directory RVA 0x{import_rva:x} is unmapped")
+            raise ValueError(
+                f"{path} import directory RVA 0x{import_rva:x} is unmapped"
+            )
         while offset + 20 <= len(data):
             fields = struct.unpack_from("<IIIII", data, offset)
             if not any(fields):
@@ -943,7 +945,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     roots = _collect_roots(args.binaries, args.scan_dirs)
     if not roots:
-        parser.error("provide at least one PE binary or --scan-dir containing PE binaries")
+        parser.error(
+            "provide at least one PE binary or --scan-dir containing PE binaries"
+        )
     expected_machine = (
         MACHINE_NAMES[args.expected_machine] if args.expected_machine else None
     )
