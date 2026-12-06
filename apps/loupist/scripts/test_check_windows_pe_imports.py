@@ -321,6 +321,46 @@ class CheckWindowsPeImportsTest(unittest.TestCase):
                 ],
             )
 
+    def test_inbox_desktop_dlls_pass_while_fabricated_apiset_contracts_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            desktop_app = root / "desktop-app.exe"
+            desktop_app.write_bytes(
+                build_synthetic_pe64(
+                    normal_imports=[
+                        "dcomp.dll",
+                        "oleacc.dll",
+                        "uiautomationcore.dll",
+                        "winspool.drv",
+                        "KERNEL32.dll",
+                    ]
+                )
+            )
+            self.assertEqual(pe_check.check_pe_import_closure([desktop_app], []), [])
+
+            fake_contract_app = root / "fake-apiset.exe"
+            fake_contract_app.write_bytes(
+                build_synthetic_pe64(
+                    normal_imports=[
+                        "dcomp.dll",
+                        "api-ms-win-core-reviewfixture-l99-0-0.dll",
+                    ],
+                    delay_imports=[
+                        "api-ms-win-core-reviewfixture-l99-0-0.dll",
+                        "ext-ms-win-core-reviewfixture-l99-0-0.dll",
+                    ],
+                )
+            )
+            missing = pe_check.check_pe_import_closure([fake_contract_app], [])
+            self.assertEqual(
+                [(item.kind, item.dll_name) for item in missing],
+                [
+                    ("import", "api-ms-win-core-reviewfixture-l99-0-0.dll"),
+                    ("delay-load", "api-ms-win-core-reviewfixture-l99-0-0.dll"),
+                    ("delay-load", "ext-ms-win-core-reviewfixture-l99-0-0.dll"),
+                ],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -146,13 +146,23 @@ and reports truncation. Narrow the search root when the list is truncated.
 
 An allowed file call returns the canonical target as `resolved`. Reads, writes
 and edits also carry the file's `identity` (`{dev, ino}` as strings, `null` when
-no file exists). When `brokered_io` is active, Rust holds a verified root/parent
-directory handle and executes probe, read, access checks, missing parent
-creation, exclusive create, and atomic replacement directly relative to that
-anchored handle rather than reopening pathnames in the Node extension. In legacy
-non-brokered test fixtures, the extension verifies the opened descriptor's
-identity, regular file type and link count before reading or truncating and refuses
-a last-component symlink. `ls` and `find` use the admitted handle-enumerated list.
+no file exists), plus `parent` (nearest existing parent directory and its
+identity) for writes and a single-use `grant_id`. When `brokered_io` is active,
+Rust binds the run's root identities (`workspace`, `scratch`, `attachments`, and
+bundled `Skills`), revalidates the root and admitted `parent` identity before
+creating any missing parent directories, and executes probe, read, access
+checks, exclusive create (`O_CREAT | O_EXCL` / `FILE_CREATE` for new files), and
+identity-verified in-place truncate-and-write through the opened regular-file
+descriptor rather than reopening pathnames in the Node extension. Write content
+is transmitted once in the broker I/O write frame and stripped from persisted
+chat traces, and brokered `read` and `grep` I/O responses propagate export-trust
+`untrusted_text` delimiters derived directly from the opened file bytes. Because
+edits overwrite an existing handle in place after verifying its identity,
+concurrent readers can observe partial contents and a mid-write I/O error can
+leave the existing file truncated or partially written. In legacy non-brokered
+test fixtures, the extension verifies the opened descriptor's identity, regular
+file type and link count before reading or truncating and refuses a
+last-component symlink. `ls` and `find` use the admitted handle-enumerated list.
 `grep` opens only listed files through anchored directory descriptors, checks each
 descriptor, and passes it to `rg` as stdin with no filesystem search arguments or
 ambient configuration. Its output is capped at 50 KiB.
@@ -223,7 +233,7 @@ Windows separates filesystem admission into five explicit contexts:
 2. **Local enumeration (`WorkspaceLocalAccess`)**: Files panel listings, native `ls`/`find`/`grep` walks, and Python snapshot input walks require locally available entries verified on opened/reopened handles (`CF_PLACEHOLDER_STATE` failing closed on API errors) and skip `OFFLINE`, `RECALL_ON_OPEN`, `RECALL_ON_DATA_ACCESS`, and unhydrated placeholders without triggering cloud downloads.
 3. **Reads**: Admitted regular files (including eligible hydrated Cloud Files items) open relative to verified directory handles without following symlinks or non-cloud reparse points, checking file type and link count.
 4. **Python staging and writeback**: Private snapshot staging uses an inheritable DACL for the app user and SYSTEM and creates guest directories matching the source directory's case-sensitivity setting (or explicitly refuses unrepresentable colliding trees prior to publication). Workspace walks exclude private snapshot directories, hidden/system files, ambiguous Win32 names, the installation root, and worker/runtime trees. Existing files with alternate data streams (`Zone.Identifier`), reparse points, readonly, hidden, system, offline, or recall attributes are protected from edits and deletions, while benign `ARCHIVE`, `NOT_CONTENT_INDEXED`, `NO_SCRUB_DATA`, and `PINNED` flags (alongside owner, group, DACL, and creation time) are preserved across supported writeback replacements.
-5. **Strict private & runtime paths (`StrictNoReparse`)**: App data, `<workspace>/.loupist`, scratch and attachment roots (which bind to their original directory identities before Pi starts), the compiled Python cache, the updater install-error marker, and staged/frozen Pi and Python runtime trees reject all reparse points unconditionally.
+5. **Strict private & runtime paths (`StrictNoReparse`)**: App data, `<workspace>/.loupist`, scratch and attachment roots (which bind to their original directory identities before Pi starts), the compiled Python cache, the updater install-error marker, and verified Pi and Python runtime trees reject all reparse points unconditionally.
 
 The host excludes app private roots, worker/runtime trees, and `.loupist` from snapshot inputs and copy-back. A missing, replaced, or reparse-point scratch or attachment root contributes no files.
 
@@ -279,3 +289,4 @@ and record the reason in this table.
 - Hard-link checks on file tools run at authorization. Another local actor can change link topology afterwards. Descriptor checks also refuse a newly multiply-linked file.
 - A Python snapshot containing exact bytes tagged as third-party exports raises the untrusted-text tier when its result is delivered, and its stdout/stderr are delimited. Without guest read tracing this conservatively applies even if the program did not read that file. Derived copied-back files receive content-addressed tags before publication, so later reads preserve the boundary. Ordinary calculation output and unclassified local files do not raise the tier. A new reply starts clean unless admitted history or retained results raise it. The user's next message does not erase injected text from conversation history.
 - The web-fetch boundary limits direct `web_fetch` targets. It is not a general exfiltration firewall. See [Untrusted text](untrusted-text.md).
+- Pi and Python runtime verification checks build-time digests and retains non-mutating, non-reparse file and directory handles without changing installed directory permissions or DACLs, so an abnormal exit cannot leave an installation unreadable or mis-permissioned. Blocking additions by the same OS user inside an already-writable per-user installation directory relies on a deployment-protected installation root rather than runtime ACL mutation.
