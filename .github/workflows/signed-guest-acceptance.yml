@@ -1,12 +1,10 @@
-name: Loupist v0.2.0 signed draft Mac acceptance
+name: Loupist v0.2.0 signed-archive staged Mac migration
 
 on:
   push:
     branches: [codex/v020-mac-draft-qa]
     paths:
-      - apps/loupist/e2e/signed-guest/candidate-pins.json
-      - apps/loupist/e2e/signed-guest/stage.py
-      - apps/loupist/e2e/signed-guest/fixture_feed.py
+      - apps/loupist/e2e/signed-guest/staged_archive.py
 
 permissions:
   contents: read
@@ -14,15 +12,11 @@ permissions:
   attestations: read
 
 jobs:
-  signed:
+  staged:
     if: github.repository == 'loupistai/loupist'
-    name: Signed Mac ${{ matrix.mode }}
+    name: Signed archive staged migration v0.1.13 to v0.2.0
     runs-on: macos-15
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [fixture-update]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -30,24 +24,27 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.12"
-      - name: Verify and exercise the exact draft in a fresh graphical guest
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Replace the closed predecessor with the verified signed archive in a fresh guest
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          QA_MODE: ${{ matrix.mode }}
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT:$RUNNER_OS:$RUNNER_ARCH" = github-hosted:macOS:ARM64
           test "$(stat -f %u /dev/console)" = "$(id -u)"
           qa_root="$(mktemp -d "$RUNNER_TEMP/loupist-signed-qa-XXXXXX")"
           echo "QA_ROOT=$qa_root" >> "$GITHUB_ENV"
-          python3 apps/loupist/e2e/signed-guest/stage.py --mode "$QA_MODE" --root "$qa_root" \
+          python3 apps/loupist/e2e/signed-guest/stage.py --mode staged-migration --root "$qa_root" \
             --pins apps/loupist/e2e/signed-guest/candidate-pins.json
-      - name: Retain synthetic Mac draft evidence
+      - name: Retain staged migration evidence
         if: always() && env.QA_ROOT != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: macos-v020-${{ matrix.mode }}
+          name: macos-v020-staged-migration
           path: |
             ${{ env.QA_ROOT }}/release-pins.json
             ${{ env.QA_ROOT }}/evidence/

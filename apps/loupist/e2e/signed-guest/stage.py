@@ -16,7 +16,7 @@ from signed_qa import (
 PREDECESSOR_ID = 469733644
 CANONICAL_FEED = f"https://github.com/{REPO}/releases/latest/download/latest.json"
 POSITIVE = r"[1-9][0-9]*"
-MODES = ("clean", "fixture-update", "public-update")
+MODES = ("clean", "fixture-update", "staged-migration", "public-update")
 
 
 def load_pins(path):

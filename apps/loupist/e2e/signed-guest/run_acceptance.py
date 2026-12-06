@@ -50,6 +50,8 @@ from signed_qa import (
     wait_active,
 )
 
+from staged_archive import verify_staged_archive, replace_closed_app
+
 TITLE = "Signed QA Source"
 WORLD_FOLLOWUP_TITLE = "Signed QA World Follow-up"
 PUBLIC_FEED = (
@@ -490,6 +492,32 @@ class SignedRun:
         self.observe("keyless-data-connections")
         self.press("Back", role="AXButton")
 
+    def stage_application_migration(self, before):
+        source, verified = self.verified_release(self.assets, TAG)
+        archive, archive_receipt = verify_staged_archive(
+            source, self.assets, self.source_commit, self.producer_run, self.environment,
+        )
+        self.local_receipt("staged-archive-signature", archive_receipt)
+        verified["app"] = mounted(source, self.assets, self.root, TAG)
+        ensure(verified["app"]["bundle_version"] == self.candidate_build,
+               "Mounted app differs from the pinned staged build.")
+        self.local_receipt("expected-candidate", verified)
+        predecessor_pid = self.pid
+        self.quit()
+        closed = self.state("before-staged-replacement")
+        expected = {"catalog": [15, 17], "library": [15, 17]}
+        self.preserve(before, closed, expected)
+        replace_closed_app(self.root, self.app, archive, verified["app"], self.evidence)
+        cmd(self.executable, "--check-bundled-helpers", env=self.environment)
+        self.launch()
+        ensure(self.pid != predecessor_pid, "The predecessor process is still active.")
+        self.await_reopened_research()
+        self.open_world()
+        self.observe("after-staged-install")
+        after = self.state("after-staged-install")
+        self.preserve(closed, after, expected)
+        return after
+
     def update_from_feed(self, before):
         source, verified = self.verified_release(self.assets, TAG)
         verified["app"] = mounted(source, self.assets, self.root, TAG)
@@ -626,7 +654,7 @@ class SignedRun:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--mode", choices=("clean", "fixture-update", "public-update"), required=True
+        "--mode", choices=("clean", "fixture-update", "staged-migration", "public-update"), required=True
     )
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--source", type=Path, required=True)
@@ -658,7 +686,8 @@ def main():
             else:
                 runner.install(args.predecessor_assets.resolve(strict=True), PREDECESSOR)
             native_update = runner.feed_kind is not None
-            queue_world = native_update
+            staged_migration = args.mode == "staged-migration"
+            queue_world = native_update or staged_migration
             runner.seed_and_read(endpoint, queue_world=queue_world)
             if args.mode == "clean":
                 runner.inspect_data_connections()
@@ -686,7 +715,10 @@ def main():
                 runner.open_world()
                 reopened = runner.state("predecessor-world-after-reopen")
                 runner.preserve(before, reopened, expected)
-                before = runner.update_from_feed(reopened)
+                if staged_migration:
+                    before = runner.stage_application_migration(reopened)
+                else:
+                    before = runner.update_from_feed(reopened)
             runner.quit()
             runner.launch()
             runner.await_reopened_research()
@@ -751,6 +783,7 @@ def main():
                 "restart_verified": True,
                 "populated_world_queue_preserved": queue_world,
                 "native_predecessor_update": native_update,
+                "staged_archive_migration": staged_migration,
                 "feed_kind": runner.feed_kind,
                 "production_public_feed_verified": runner.feed_kind == "production-public",
             },
