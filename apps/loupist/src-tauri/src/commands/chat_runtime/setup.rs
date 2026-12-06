@@ -938,8 +938,25 @@ fn prepare_chat_turn(
         &user_message_id,
         &prepared_attachments,
     )?;
-    // The first attachment creates the Chat's attachment directory. Bind its
-    // identity only after persistence has established the directory.
+    let chat_attachments_relative = PathBuf::from("loupists")
+        .join(&profile.id)
+        .join("attachments")
+        .join(&chat.id);
+    // Validate and pin the Chat's attachment folder strictly via component-relative
+    // no-follow opens from the private storage handle. When absent, the attachment
+    // root stays disabled for the entire turn rather than admitting late creates or links.
+    let attachments_guard = match state
+        .loupist_files_root(&profile.id)?
+        .pin_existing_directory(&chat_attachments_relative)
+    {
+        Ok(guard) => guard,
+        Err(error) => {
+            if let Some(pending) = pending_attachments {
+                let _ = pending.rollback();
+            }
+            return Err(error);
+        }
+    };
     let native_roots = crate::agent_harness::native_policy::NativeRoots::new(
         &instruction_roots.0,
         &instruction_roots.1,
@@ -962,10 +979,15 @@ fn prepare_chat_turn(
             .ok_or_else(|| CommandError::internal("Pi agent resource is invalid"))?
             .join("skills"),
     )
-    .with_workspace_identity(bound_workspace.identity());
-    #[cfg(windows)]
-    let native_roots =
-        native_roots.with_python_workspace(bound_workspace.path(), bound_workspace.identity());
+    .with_bound_workspace(&bound_workspace)
+    .with_bound_scratch(
+        &turn_resources
+            .pi_session()
+            .runtime_working_directory()
+            .join("temp"),
+        turn_resources.pi_session().scratch_directory_guard(),
+    )
+    .with_bound_attachments(&chat_attachments.join(&chat.id), attachments_guard.as_ref());
     chat.messages.push(ChatMessage {
         deep: None,
         tool_refusals: Vec::new(),

@@ -1,3 +1,4 @@
+import hashlib
 import json
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -215,7 +216,15 @@ def native_plan_file(call_id, operation, path, content=None):
     if content is not None:
         args["content"] = content
     emit({"type": "tool_execution_start", "toolCallId": call_id, "toolName": operation, "args": args})
-    reply = broker_call(call_id, "native.authorize", {"name": operation, "path": path})
+    payload = {"name": operation, "path": path}
+    if operation == "write" and content is not None:
+        encoded = content.encode("utf-8")
+        payload["input"] = {
+            "path": path,
+            "content_bytes": len(encoded),
+            "content_sha256": hashlib.sha256(encoded).hexdigest(),
+        }
+    reply = broker_call(call_id, "native.authorize", payload)
     assert reply["ok"], reply
     resolved = pathlib.Path(reply["result"]["resolved"])
     if content is None:

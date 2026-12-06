@@ -1,5 +1,13 @@
 use super::*;
 use crate::agent_harness::native_policy::NativeRoots;
+use sha2::{Digest, Sha256};
+
+fn write_commitment(bytes: &[u8]) -> Value {
+    json!({
+        "content_bytes": bytes.len(),
+        "content_sha256": hex::encode(Sha256::digest(bytes)),
+    })
+}
 
 #[tokio::test]
 async fn workspace_ls_distinguishes_a_missing_subdirectory_from_other_errors() {
@@ -294,11 +302,12 @@ async fn native_authorize_brokers_anchored_read_write_and_edit_and_rejects_swaps
 
     // 1. Write admission sees missing target and nested parent anchor, then
     // anchored write creates missing parent directory and file atomically.
+    let initial_bytes = b"metric,value\nrev,100\n";
     let admit_write = executor
         .execute(
             &policy(false, false),
             ToolMethod::NativeAuthorize,
-            json!({"name": "write", "path": &target}),
+            json!({"name": "write", "path": &target, "input": write_commitment(initial_bytes)}),
         )
         .await
         .unwrap();
@@ -308,7 +317,6 @@ async fn native_authorize_brokers_anchored_read_write_and_edit_and_rejects_swaps
     let write_parent = admit_write["parent"].clone();
     assert!(write_parent["identity"]["dev"].is_string());
 
-    let initial_bytes = b"metric,value\nrev,100\n";
     let wrote = executor
         .execute(
             &policy(false, false),
@@ -361,7 +369,7 @@ async fn native_authorize_brokers_anchored_read_write_and_edit_and_rejects_swaps
         .execute(
             &policy(false, false),
             ToolMethod::NativeAuthorize,
-            json!({"name": "write", "path": &target}),
+            json!({"name": "write", "path": &target, "input": write_commitment(b"overwrite")}),
         )
         .await
         .unwrap();
@@ -572,7 +580,7 @@ async fn native_authorize_rejects_replaced_root_and_replaced_parent_before_creat
             .execute(
                 &policy(false, false),
                 ToolMethod::NativeAuthorize,
-                json!({"name": "write", "path": &target}),
+                json!({"name": "write", "path": &target, "input": write_commitment(b"must-not-write")}),
             )
             .await
             .unwrap();
@@ -629,7 +637,7 @@ async fn native_authorize_rejects_replaced_root_and_replaced_parent_before_creat
             .execute(
                 &policy(false, false),
                 ToolMethod::NativeAuthorize,
-                json!({"name": "write", "path": &target}),
+                json!({"name": "write", "path": &target, "input": write_commitment(b"must-not-write")}),
             )
             .await
             .unwrap();
@@ -697,7 +705,7 @@ async fn native_authorize_rejects_replaced_root_and_replaced_parent_before_creat
             .execute(
                 &policy(false, false),
                 ToolMethod::NativeAuthorize,
-                json!({"name": "write", "path": &target}),
+                json!({"name": "write", "path": &target, "input": write_commitment(b"must-not-write")}),
             )
             .await
             .unwrap();
@@ -770,7 +778,7 @@ async fn native_authorize_rejects_replaced_root_and_replaced_parent_before_creat
             .execute(
                 &policy(false, false),
                 ToolMethod::NativeAuthorize,
-                json!({"name": "write", "path": &target}),
+                json!({"name": "write", "path": &target, "input": write_commitment(b"must-not-follow-symlink")}),
             )
             .await
             .unwrap();
@@ -1124,10 +1132,7 @@ async fn brokered_write_at_3mib_host_limit_fits_within_5mib_broker_frame() {
         json!({
             "name": "write",
             "path": &target,
-            "input": {
-                "path": "outputs/three-mib.txt",
-                "content": &payload,
-            }
+            "input": write_commitment(payload.as_bytes()),
         }),
     )
     .await;
@@ -1222,5 +1227,436 @@ async fn brokered_write_at_3mib_host_limit_fits_within_5mib_broker_frame() {
     .await;
     assert_eq!(reused["ok"], false, "{reused}");
 
+    // 3 MiB of JSON-escaped newlines ("\n") fits under 5 MiB frame because Call 1 sends only a fixed-size commitment.
+    let newline_payload = "\n".repeat(payload_len);
+    let newline_target = workspace.join("outputs/three-mib-newlines.txt");
+    let nl_admit = broker_request(
+        &socket,
+        broker.token(),
+        "native.authorize",
+        json!({
+            "name": "write",
+            "path": &newline_target,
+            "input": write_commitment(newline_payload.as_bytes()),
+        }),
+    )
+    .await;
+    assert_eq!(nl_admit["ok"], true, "{nl_admit}");
+    let nl_grant = nl_admit["result"]["grant_id"].as_str().unwrap().to_owned();
+    let nl_wrote = broker_request(
+        &socket,
+        broker.token(),
+        "native.authorize",
+        json!({
+            "name": "write",
+            "path": &newline_target,
+            "io": {
+                "op": "write",
+                "grant_id": &nl_grant,
+                "expected_identity": Value::Null,
+                "expected_parent": &nl_admit["result"]["parent"],
+                "content_base64": BASE64_STANDARD.encode(newline_payload.as_bytes()),
+                "create_parents": true,
+            }
+        }),
+    )
+    .await;
+    assert_eq!(nl_wrote["ok"], true, "{nl_wrote}");
+    assert_eq!(fs::read(&newline_target).unwrap().len(), payload_len);
+
     broker.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn partial_brokered_read_serves_consistent_snapshot_and_provenance_after_in_place_save() {
+    use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine};
+    use std::io::Write;
+
+    let temporary = tempfile::tempdir().unwrap();
+    let state = seeded_state(&temporary);
+    let workspace = temporary.path().join("loupist").canonicalize().unwrap();
+    let app = temporary.path().join("app").canonicalize().unwrap();
+    fs::create_dir_all(app.join("scratch")).unwrap();
+    fs::create_dir_all(workspace.join(".loupist/attachments")).unwrap();
+
+    let exported = b"EXPORTED_HEAD|EXPORTED_TAIL_0123456789";
+    let clean_replacement = b"CLEAN___HEAD|CLEAN___TAIL_0123456789";
+    let target = workspace.join("report.txt");
+    fs::write(&target, exported).unwrap();
+    crate::commands::export_trust::record(&state, exported).unwrap();
+
+    let capture = Arc::new(ToolCapture {
+        native: NativeGate::for_turn(NativeRoots::new(
+            &workspace,
+            &app,
+            &app,
+            &workspace.join(".loupist"),
+            &app.join("scratch"),
+            &workspace.join(".loupist/attachments"),
+            None,
+        )),
+        ..ToolCapture::default()
+    });
+    let executor = executor_for(&state, capture);
+
+    let admit = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({"name": "read", "path": &target}),
+        )
+        .await
+        .unwrap();
+    let grant_id = admit["grant_id"].as_str().unwrap().to_owned();
+    let identity = admit["identity"].clone();
+
+    let chunk1 = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({
+                "name": "read",
+                "path": &target,
+                "io": {
+                    "op": "read",
+                    "grant_id": &grant_id,
+                    "offset": 0,
+                    "max_bytes": 14,
+                    "expected_identity": &identity,
+                }
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(chunk1["io"]["eof"], false);
+    assert!(chunk1["untrusted_text"].is_object());
+    let part1 = BASE64_STANDARD
+        .decode(chunk1["io"]["content_base64"].as_str().unwrap())
+        .unwrap();
+
+    // Overwrite the SAME inode in place before chunk 2 is requested.
+    let mut handle = fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(&target)
+        .unwrap();
+    handle.write_all(clean_replacement).unwrap();
+    handle.sync_all().unwrap();
+    drop(handle);
+
+    let chunk2 = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({
+                "name": "read",
+                "path": &target,
+                "io": {
+                    "op": "read",
+                    "grant_id": &grant_id,
+                    "offset": 14,
+                    "max_bytes": 64,
+                    "expected_identity": &identity,
+                }
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(chunk2["io"]["eof"], true);
+    assert!(chunk2["untrusted_text"].is_object());
+    let part2 = BASE64_STANDARD
+        .decode(chunk2["io"]["content_base64"].as_str().unwrap())
+        .unwrap();
+    let combined = [part1, part2].concat();
+    assert_eq!(combined.as_slice(), exported);
+}
+
+#[tokio::test]
+async fn write_requires_commitment_and_validates_decoded_bytes_in_rust() {
+    use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine};
+
+    let temporary = tempfile::tempdir().unwrap();
+    let state = seeded_state(&temporary);
+    let workspace = temporary.path().join("loupist").canonicalize().unwrap();
+    let app = temporary.path().join("app").canonicalize().unwrap();
+    fs::create_dir_all(app.join("scratch")).unwrap();
+    fs::create_dir_all(workspace.join(".loupist/attachments")).unwrap();
+
+    let capture = Arc::new(ToolCapture {
+        native: NativeGate::for_turn(NativeRoots::new(
+            &workspace,
+            &app,
+            &app,
+            &workspace.join(".loupist"),
+            &app.join("scratch"),
+            &workspace.join(".loupist/attachments"),
+            None,
+        )),
+        ..ToolCapture::default()
+    });
+    let executor = executor_for(&state, capture);
+    let target = workspace.join("outputs/validated.txt");
+
+    // 1. Call 1 without valid commitment (missing input, missing fields, legacy raw content, or oversized) is malformed.
+    for bad_admit in [
+        json!({"name": "write", "path": &target}),
+        json!({"name": "write", "path": &target, "input": {"path": "outputs/validated.txt"}}),
+        json!({"name": "write", "path": &target, "input": {"content": "legacy-raw"}}),
+        json!({
+            "name": "write",
+            "path": &target,
+            "input": {
+                "content_bytes": crate::agent_harness::native_policy::anchored_io::MAX_BROKERED_WRITE_BYTES + 1,
+                "content_sha256": "0".repeat(64),
+            }
+        }),
+    ] {
+        let err = executor
+            .execute(
+                &policy(false, false),
+                ToolMethod::NativeAuthorize,
+                bad_admit,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, BrokerError::Malformed), "{err:?}");
+    }
+
+    // 2. Call 2 rejects forbidden control characters and invalid UTF-8 in Rust even if committed.
+    for bad_bytes in [b"bad\x06text".as_slice(), [0xff_u8, 0xfe].as_slice()] {
+        let admit = executor
+            .execute(
+                &policy(false, false),
+                ToolMethod::NativeAuthorize,
+                json!({
+                    "name": "write",
+                    "path": &target,
+                    "input": write_commitment(bad_bytes),
+                }),
+            )
+            .await
+            .unwrap();
+        let err = executor
+            .execute(
+                &policy(false, false),
+                ToolMethod::NativeAuthorize,
+                json!({
+                    "name": "write",
+                    "path": &target,
+                    "io": {
+                        "op": "write",
+                        "grant_id": admit["grant_id"],
+                        "expected_identity": Value::Null,
+                        "expected_parent": admit["parent"],
+                        "content_base64": BASE64_STANDARD.encode(bad_bytes),
+                        "create_parents": true,
+                    }
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                BrokerError::WithNext { source, .. }
+                    if matches!(source.as_ref(), BrokerError::InvalidArguments { .. })
+            ),
+            "expected InvalidArguments rejection, got {err:?}"
+        );
+        assert!(!target.exists());
+    }
+
+    // 3. Call 2 for `edit` also validates decoded UTF-8 and control characters before modifying disk.
+    let existing = workspace.join("existing.txt");
+    fs::write(&existing, "clean line\n").unwrap();
+    let edit_admit = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({"name": "edit", "path": &existing}),
+        )
+        .await
+        .unwrap();
+    let edit_err = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({
+                "name": "edit",
+                "path": &existing,
+                "io": {
+                    "op": "write",
+                    "grant_id": edit_admit["grant_id"],
+                    "expected_identity": edit_admit["identity"],
+                    "expected_parent": edit_admit["parent"],
+                    "content_base64": BASE64_STANDARD.encode(b"bad\x06edit"),
+                    "create_parents": false,
+                }
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            &edit_err,
+            BrokerError::WithNext { source, .. }
+                if matches!(source.as_ref(), BrokerError::InvalidArguments { .. })
+        ),
+        "{edit_err:?}"
+    );
+    assert_eq!(fs::read_to_string(&existing).unwrap(), "clean line\n");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn posix_workspace_under_search_only_ancestor_supports_brokered_native_tools() {
+    use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine};
+    use std::os::unix::fs::PermissionsExt;
+
+    struct ModeGuard(PathBuf, u32);
+    impl Drop for ModeGuard {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(self.1));
+        }
+    }
+
+    // SAFETY: geteuid takes no pointers and always succeeds on POSIX.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+
+    let temporary = tempfile::tempdir().unwrap();
+    let state = seeded_state(&temporary);
+    let base = temporary.path().canonicalize().unwrap();
+    let gate = base.join("gate");
+    let ws = gate.join("ws");
+    let app = base.join("app-isolated");
+    fs::create_dir_all(ws.join("notes")).unwrap();
+    fs::create_dir_all(app.join("scratch")).unwrap();
+    fs::create_dir_all(ws.join(".loupist/attachments")).unwrap();
+    let note = ws.join("notes/plan.md");
+    fs::write(&note, "initial\n").unwrap();
+
+    let bound = crate::fs::loupist_root::BoundLoupistRoot::open_unbound(ws.clone()).unwrap();
+    let _guard = ModeGuard(gate.clone(), 0o755);
+    fs::set_permissions(&gate, fs::Permissions::from_mode(0o111)).unwrap();
+
+    // Test both with retained descriptor (`with_bound_workspace`) and O_SEARCH/O_PATH walk (`NativeRoots::new`).
+    for (idx, use_retained) in [true, false].iter().enumerate() {
+        let mut roots = NativeRoots::new(
+            &ws,
+            &app,
+            &app,
+            &ws.join(".loupist"),
+            &app.join("scratch"),
+            &ws.join(".loupist/attachments"),
+            None,
+        );
+        if *use_retained {
+            roots = roots.with_bound_workspace(&bound);
+        }
+        let capture = Arc::new(ToolCapture {
+            native: NativeGate::for_turn(roots),
+            ..ToolCapture::default()
+        });
+        let executor = executor_for(&state, capture);
+
+        // Read existing file.
+        let read_admit = executor
+            .execute(
+                &policy(false, false),
+                ToolMethod::NativeAuthorize,
+                json!({"name": "read", "path": &note}),
+            )
+            .await
+            .unwrap();
+        let read_out = executor
+            .execute(
+                &policy(false, false),
+                ToolMethod::NativeAuthorize,
+                json!({
+                    "name": "read",
+                    "path": &note,
+                    "io": {
+                        "op": "read",
+                        "grant_id": read_admit["grant_id"],
+                        "offset": 0,
+                        "max_bytes": 1024,
+                        "expected_identity": read_admit["identity"],
+                    }
+                }),
+            )
+            .await
+            .unwrap();
+        let got = BASE64_STANDARD
+            .decode(read_out["io"]["content_base64"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(got, b"initial\n");
+
+        // Write new file under missing parent directory.
+        let out_file = ws.join(format!("outputs/run-{idx}/summary.md"));
+        let out_body = b"search-only ancestor ok\n";
+        let write_admit = executor
+            .execute(
+                &policy(false, false),
+                ToolMethod::NativeAuthorize,
+                json!({
+                    "name": "write",
+                    "path": &out_file,
+                    "input": write_commitment(out_body),
+                }),
+            )
+            .await
+            .unwrap();
+        let write_out = executor
+            .execute(
+                &policy(false, false),
+                ToolMethod::NativeAuthorize,
+                json!({
+                    "name": "write",
+                    "path": &out_file,
+                    "io": {
+                        "op": "write",
+                        "grant_id": write_admit["grant_id"],
+                        "expected_identity": Value::Null,
+                        "expected_parent": write_admit["parent"],
+                        "content_base64": BASE64_STANDARD.encode(out_body),
+                        "create_parents": true,
+                    }
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(write_out["io"]["bytes_written"], out_body.len());
+
+        // Edit newly created file.
+        let edit_admit = executor
+            .execute(
+                &policy(false, false),
+                ToolMethod::NativeAuthorize,
+                json!({"name": "edit", "path": &out_file}),
+            )
+            .await
+            .unwrap();
+        executor
+            .execute(
+                &policy(false, false),
+                ToolMethod::NativeAuthorize,
+                json!({
+                    "name": "edit",
+                    "path": &out_file,
+                    "io": {
+                        "op": "write",
+                        "grant_id": edit_admit["grant_id"],
+                        "expected_identity": edit_admit["identity"],
+                        "expected_parent": edit_admit["parent"],
+                        "content_base64": BASE64_STANDARD.encode(b"updated\n"),
+                        "create_parents": false,
+                    }
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fs::read_to_string(&out_file).unwrap(), "updated\n");
+    }
 }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
@@ -370,7 +371,17 @@ test("native tools forward complete arguments to Rust before any execution", asy
     ["grep", { path: ".", pattern: "bad\u0006text" }],
   ]) {
     await assert.rejects(tools.get(name).execute(name, input, undefined, undefined, { cwd: privateRuntime }), /control character refused/);
-    assert.deepEqual(seen.at(-1).request.input, input);
+    if (name === "write") {
+      const bytes = Buffer.from(input.content, "utf8");
+      assert.deepEqual(seen.at(-1).request.input, {
+        path: input.path,
+        content_bytes: bytes.length,
+        content_sha256: createHash("sha256").update(bytes).digest("hex"),
+      });
+      assert.equal("content" in seen.at(-1).request.input, false);
+    } else {
+      assert.deepEqual(seen.at(-1).request.input, input);
+    }
   }
   assert.equal(existsSync(join(workspace, "bad.txt")), false);
 });
@@ -721,53 +732,62 @@ test("brokered reads and grep consume untrusted_text from I/O chunks and report 
 test("brokered 3 MiB write sends payload once without exceeding the 5 MiB broker frame", async (t) => {
   const { workspace, privateRuntime } = workspaceFixture(t);
   const target = join(workspace, "large.txt");
-  const payload = "X".repeat(3 * 1024 * 1024);
   const MAX_BROKER_FRAME_BYTES = 5 * 1024 * 1024;
-  const serializedFrames = [];
-  let wroteBytes = 0;
 
-  const tools = toolsAuthorizedBy(workspace, async (name, request) => {
-    const wireBytes = Buffer.byteLength(JSON.stringify({
-      protocol: "loupist-tool/1",
-      id: "frame-check",
-      token: "t".repeat(64),
-      method: "native.authorize",
-      params: { name, ...request },
-      call_id: "call-3mib",
-    }));
-    serializedFrames.push({ hasIo: Boolean(request.io), wireBytes, request });
-    assert.ok(
-      wireBytes < MAX_BROKER_FRAME_BYTES,
-      `expected frame below 5 MiB, got ${wireBytes} bytes`,
-    );
-    if (!request.io) {
+  for (const ch of ["X", "\n"]) {
+    const payload = ch.repeat(3 * 1024 * 1024);
+    const expectedBytes = Buffer.from(payload, "utf8");
+    const expectedSha = createHash("sha256").update(expectedBytes).digest("hex");
+    const serializedFrames = [];
+    let wroteBytes = 0;
+
+    const tools = toolsAuthorizedBy(workspace, async (name, request) => {
+      const wireBytes = Buffer.byteLength(JSON.stringify({
+        protocol: "loupist-tool/1",
+        id: "frame-check",
+        token: "t".repeat(64),
+        method: "native.authorize",
+        params: { name, ...request },
+        call_id: "call-3mib",
+      }));
+      serializedFrames.push({ hasIo: Boolean(request.io), wireBytes, request });
+      assert.ok(
+        wireBytes < MAX_BROKER_FRAME_BYTES,
+        `expected frame below 5 MiB, got ${wireBytes} bytes`,
+      );
+      if (!request.io) {
+        assert.ok(wireBytes < 1024, `expected compact admission frame, got ${wireBytes}`);
+        assert.equal(request.input.content, undefined);
+        assert.equal(request.input.content_bytes, expectedBytes.length);
+        assert.equal(request.input.content_sha256, expectedSha);
+        return {
+          allowed: true,
+          brokered_io: true,
+          require_identity: true,
+          grant_id: "grant-3mib",
+          resolved: target,
+          identity: null,
+          parent: { path: workspace, identity: { dev: "1", ino: "1" } },
+        };
+      }
+      assert.equal(request.input, undefined);
+      assert.equal(request.io.grant_id, "grant-3mib");
+      assert.deepEqual(request.io.expected_parent, { path: workspace, identity: { dev: "1", ino: "1" } });
+      const decoded = Buffer.from(request.io.content_base64, "base64").toString("utf8");
+      assert.equal(decoded.length, payload.length);
+      assert.equal(decoded, payload);
+      wroteBytes = Buffer.byteLength(decoded);
       return {
         allowed: true,
         brokered_io: true,
-        require_identity: true,
-        grant_id: "grant-3mib",
-        resolved: target,
-        identity: null,
-        parent: { path: workspace, identity: { dev: "1", ino: "1" } },
+        io: { bytes_written: wroteBytes, identity: { dev: "1", ino: "999" } },
       };
-    }
-    assert.equal(request.input, undefined);
-    assert.equal(request.io.grant_id, "grant-3mib");
-    assert.deepEqual(request.io.expected_parent, { path: workspace, identity: { dev: "1", ino: "1" } });
-    const decoded = Buffer.from(request.io.content_base64, "base64").toString("utf8");
-    assert.equal(decoded.length, payload.length);
-    assert.equal(decoded, payload);
-    wroteBytes = Buffer.byteLength(decoded);
-    return {
-      allowed: true,
-      brokered_io: true,
-      io: { bytes_written: wroteBytes, identity: { dev: "1", ino: "999" } },
-    };
-  });
+    });
 
-  await tools.get("write").execute("call-3mib", { path: "large.txt", content: payload }, undefined, undefined, { cwd: privateRuntime });
-  assert.equal(serializedFrames.length, 2);
-  assert.equal(serializedFrames[0].hasIo, false);
-  assert.equal(serializedFrames[1].hasIo, true);
-  assert.equal(wroteBytes, 3 * 1024 * 1024);
+    await tools.get("write").execute("call-3mib", { path: "large.txt", content: payload }, undefined, undefined, { cwd: privateRuntime });
+    assert.equal(serializedFrames.length, 2);
+    assert.equal(serializedFrames[0].hasIo, false);
+    assert.equal(serializedFrames[1].hasIo, true);
+    assert.equal(wroteBytes, 3 * 1024 * 1024);
+  }
 });

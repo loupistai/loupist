@@ -114,6 +114,10 @@ impl ChatExecutionSession {
         &self.runtime_directory
     }
 
+    pub(crate) fn scratch_directory_guard(&self) -> &PrivateDirectoryGuard {
+        &self._runtime_scratch_guard
+    }
+
     /// Builds the Pi session binding for an effective derived-session ID.
     /// `ChatSession::pi_session_id` names the canonical local Chat identity;
     /// cold cache rebuilds deliberately use a fresh provider-facing ID.

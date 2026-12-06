@@ -8,6 +8,8 @@ use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Component, Path, PathBuf},
+    sync::Arc,
+    time::Instant,
 };
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine};
@@ -34,6 +36,13 @@ pub(crate) struct AnchorProbe {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AnchoredReadResult {
     pub(crate) payload: Value,
+    pub(crate) untrusted: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct AnchoredReadSnapshot {
+    pub(crate) identity: (u64, u64),
+    pub(crate) bytes: Arc<Vec<u8>>,
     pub(crate) untrusted: bool,
 }
 
@@ -240,6 +249,7 @@ pub(crate) fn bind_root_anchor(
                 existing_dir: path.to_path_buf(),
                 identity,
                 pending_tail: Vec::new(),
+                retained_dir: Some(Arc::new(dir)),
             })
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound && allow_ancestor_fallback => {
@@ -257,6 +267,127 @@ pub(crate) fn bind_root_anchor(
                             existing_dir: cur.to_path_buf(),
                             identity,
                             pending_tail,
+                            retained_dir: Some(Arc::new(dir)),
+                        });
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                    Err(_) => return None,
+                }
+            }
+        }
+        Err(_) => None,
+    }
+}
+
+/// Bind a private subdirectory (`scratch` or `attachments`) strictly without
+/// pre-canonicalizing symlinks/junctions along the declared tail.
+pub(crate) fn bind_private_root_anchor(
+    declared: &Path,
+    bases: &[(&Path, &Path)],
+    allow_ancestor_fallback: bool,
+) -> Option<BoundRootAnchor> {
+    let declared_lex = super::plain_path(super::lexical(declared));
+    for (base_raw, base_resolved) in bases {
+        let base_lex = super::plain_path(super::lexical(base_raw));
+        let rel_parts = strip_lexical_prefix(&declared_lex, &base_lex)
+            .or_else(|| strip_lexical_prefix(&declared_lex, base_resolved));
+        let Some(rel_parts) = rel_parts else {
+            continue;
+        };
+        if rel_parts.is_empty() {
+            return bind_root_anchor(base_resolved, false);
+        }
+        let mut current = open_existing_anchor_dir(base_resolved).ok()?;
+        let mut current_path = (*base_resolved).to_path_buf();
+        for (idx, part) in rel_parts.iter().enumerate() {
+            let next = if idx + 1 < rel_parts.len() {
+                open_child_dir_traverse(&current, part)
+            } else {
+                open_child_dir(&current, part)
+            };
+            match next {
+                Ok(dir) => {
+                    current_path = current_path.join(part);
+                    current = dir;
+                }
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound && allow_ancestor_fallback =>
+                {
+                    let dir = if idx == 0 {
+                        current
+                    } else {
+                        open_existing_anchor_dir(&current_path).ok()?
+                    };
+                    let identity = dir_identity(&dir).ok()?;
+                    return Some(BoundRootAnchor {
+                        existing_dir: current_path,
+                        identity,
+                        pending_tail: rel_parts[idx..].to_vec(),
+                        retained_dir: Some(Arc::new(dir)),
+                    });
+                }
+                Err(_) => return None,
+            }
+        }
+        let identity = dir_identity(&current).ok()?;
+        return Some(BoundRootAnchor {
+            existing_dir: current_path,
+            identity,
+            pending_tail: Vec::new(),
+            retained_dir: Some(Arc::new(current)),
+        });
+    }
+
+    match std::fs::symlink_metadata(&declared_lex) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return None;
+            }
+            #[cfg(windows)]
+            if crate::fs::windows::metadata_is_reparse(&meta) {
+                return None;
+            }
+            let target_path = match (declared_lex.parent(), declared_lex.file_name()) {
+                (Some(parent), Some(name)) => {
+                    let pmeta = std::fs::symlink_metadata(parent).ok()?;
+                    if pmeta.file_type().is_symlink() || !pmeta.is_dir() {
+                        return None;
+                    }
+                    #[cfg(windows)]
+                    if crate::fs::windows::metadata_is_reparse(&pmeta) {
+                        return None;
+                    }
+                    super::plain_path(parent.canonicalize().ok()?).join(name)
+                }
+                _ => declared_lex.clone(),
+            };
+            bind_root_anchor(&target_path, false)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound && allow_ancestor_fallback => {
+            let mut pending_tail = Vec::new();
+            let mut cur = declared_lex.as_path();
+            loop {
+                let name = cur.file_name()?;
+                pending_tail.push(name.to_os_string());
+                cur = cur.parent()?;
+                match std::fs::symlink_metadata(cur) {
+                    Ok(meta) => {
+                        if meta.file_type().is_symlink() || !meta.is_dir() {
+                            return None;
+                        }
+                        #[cfg(windows)]
+                        if crate::fs::windows::metadata_is_reparse(&meta) {
+                            return None;
+                        }
+                        let canonical_cur = super::plain_path(cur.canonicalize().ok()?);
+                        let dir = open_existing_anchor_dir(&canonical_cur).ok()?;
+                        let identity = dir_identity(&dir).ok()?;
+                        pending_tail.reverse();
+                        return Some(BoundRootAnchor {
+                            existing_dir: canonical_cur,
+                            identity,
+                            pending_tail,
+                            retained_dir: Some(Arc::new(dir)),
                         });
                     }
                     Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
@@ -284,43 +415,71 @@ fn strip_lexical_prefix(target: &Path, root: &Path) -> Option<Vec<OsString>> {
 fn anchor_for_resolved(
     resolved: &Path,
     roots: &NativeRoots,
-) -> Option<(BoundRootAnchor, Vec<OsString>)> {
+) -> Result<(BoundRootAnchor, Vec<OsString>), AnchoredIoError> {
     let classified = classify(resolved, roots);
     match classified.class {
         PathClass::BundledSkill => {
-            let root = roots.agent_skills.as_ref()?;
-            let id = roots.agent_skills_identity?;
-            let parts = relative_components(resolved, root)?;
-            Some((
+            let root = roots
+                .agent_skills
+                .as_ref()
+                .ok_or(AnchoredIoError::Inaccessible)?;
+            let id = roots
+                .agent_skills_identity
+                .ok_or(AnchoredIoError::Inaccessible)?;
+            let parts = relative_components(resolved, root).ok_or(AnchoredIoError::Inaccessible)?;
+            Ok((
                 BoundRootAnchor {
                     existing_dir: root.clone(),
                     identity: id,
                     pending_tail: Vec::new(),
+                    retained_dir: None,
                 },
                 parts,
             ))
         }
         PathClass::Attachments => {
-            let anchor = roots.attachments_anchor.clone()?;
-            Some((anchor, relative_components(resolved, &roots.attachments)?))
+            let anchor = roots
+                .attachments_anchor
+                .clone()
+                .ok_or(AnchoredIoError::Inaccessible)?;
+            let parts = relative_components(resolved, &roots.attachments)
+                .ok_or(AnchoredIoError::Inaccessible)?;
+            Ok((anchor, parts))
         }
         PathClass::Scratch => {
-            let anchor = roots.scratch_anchor.clone()?;
-            Some((anchor, relative_components(resolved, &roots.scratch)?))
+            let anchor = roots
+                .scratch_anchor
+                .clone()
+                .ok_or(AnchoredIoError::Inaccessible)?;
+            let parts = relative_components(resolved, &roots.scratch)
+                .ok_or(AnchoredIoError::Inaccessible)?;
+            Ok((anchor, parts))
         }
         PathClass::Instructions => {
             if let Some(parts) = relative_components(resolved, &roots.workspace) {
-                Some((roots.workspace_anchor.clone()?, parts))
+                let anchor = roots
+                    .workspace_anchor
+                    .clone()
+                    .ok_or(AnchoredIoError::Inaccessible)?;
+                Ok((anchor, parts))
             } else {
-                Some((
-                    roots.global_anchor.clone()?,
-                    relative_components(resolved, &roots.global)?,
-                ))
+                let anchor = roots
+                    .global_anchor
+                    .clone()
+                    .ok_or(AnchoredIoError::Inaccessible)?;
+                let parts = relative_components(resolved, &roots.global)
+                    .ok_or(AnchoredIoError::Inaccessible)?;
+                Ok((anchor, parts))
             }
         }
         PathClass::Workspace => {
-            let anchor = roots.workspace_anchor.clone()?;
-            Some((anchor, relative_components(resolved, &roots.workspace)?))
+            let anchor = roots
+                .workspace_anchor
+                .clone()
+                .ok_or(AnchoredIoError::Inaccessible)?;
+            let parts = relative_components(resolved, &roots.workspace)
+                .ok_or(AnchoredIoError::Inaccessible)?;
+            Ok((anchor, parts))
         }
         PathClass::Outside => {
             for (anchor, root) in [
@@ -329,14 +488,34 @@ fn anchor_for_resolved(
                 (roots.global_anchor.as_ref(), &roots.global),
                 (roots.workspace_anchor.as_ref(), &roots.workspace),
             ] {
-                if let (Some(anchor), Some(parts)) = (anchor, strip_lexical_prefix(resolved, root))
-                {
-                    return Some((anchor.clone(), parts));
+                if anchor.is_some() && strip_lexical_prefix(resolved, root).is_some() {
+                    return Err(AnchoredIoError::TargetChanged);
                 }
             }
-            None
+            Err(AnchoredIoError::Inaccessible)
         }
-        _ => None,
+        _ => Err(AnchoredIoError::Inaccessible),
+    }
+}
+
+#[cfg(unix)]
+fn search_dir_flags_unix() -> rustix::fs::OFlags {
+    use rustix::fs::OFlags;
+
+    #[cfg(target_os = "macos")]
+    {
+        OFlags::from_bits_retain(libc::O_SEARCH as u32)
+            | OFlags::DIRECTORY
+            | OFlags::NOFOLLOW
+            | OFlags::CLOEXEC
+    }
+    #[cfg(target_os = "linux")]
+    {
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
     }
 }
 
@@ -350,19 +529,11 @@ fn open_dir_nofollow_unix(path: &Path) -> io::Result<File> {
             "anchor root must be absolute",
         ));
     }
-    let root_fd = open(
-        "/",
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(io::Error::from)?;
-    let mut current = File::from(root_fd);
+    let mut parts = Vec::new();
     for component in path.components() {
         match component {
             Component::RootDir | Component::CurDir => {}
-            Component::Normal(part) => {
-                current = open_child_dir_nofollow_unix(&current, part)?;
-            }
+            Component::Normal(part) => parts.push(part),
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -371,19 +542,43 @@ fn open_dir_nofollow_unix(path: &Path) -> io::Result<File> {
             }
         }
     }
+    let final_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    if parts.is_empty() {
+        let root_fd = open(
+            "/",
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(io::Error::from)?;
+        return Ok(File::from(root_fd));
+    }
+    let root_fd = open(
+        "/",
+        search_dir_flags_unix() & !OFlags::NOFOLLOW,
+        Mode::empty(),
+    )
+    .map_err(io::Error::from)?;
+    let mut current = File::from(root_fd);
+    for (idx, part) in parts.iter().enumerate() {
+        let flags = if idx + 1 == parts.len() {
+            final_flags
+        } else {
+            search_dir_flags_unix()
+        };
+        current = open_child_dir_with_flags_unix(&current, part, flags)?;
+    }
     Ok(current)
 }
 
 #[cfg(unix)]
-fn open_child_dir_nofollow_unix(parent: &File, name: &OsStr) -> io::Result<File> {
-    use rustix::fs::{openat, statat, AtFlags, FileType, Mode, OFlags};
+fn open_child_dir_with_flags_unix(
+    parent: &File,
+    name: &OsStr,
+    flags: rustix::fs::OFlags,
+) -> io::Result<File> {
+    use rustix::fs::{openat, statat, AtFlags, FileType, Mode};
 
-    match openat(
-        parent,
-        name,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
+    match openat(parent, name, flags, Mode::empty()) {
         Ok(fd) => Ok(File::from(fd)),
         Err(err) if err == rustix::io::Errno::NOTDIR => {
             // macOS returns ENOTDIR rather than ELOOP when O_DIRECTORY | O_NOFOLLOW
@@ -397,6 +592,17 @@ fn open_child_dir_nofollow_unix(parent: &File, name: &OsStr) -> io::Result<File>
         }
         Err(err) => Err(io::Error::from(err)),
     }
+}
+
+#[cfg(unix)]
+fn open_child_dir_nofollow_unix(parent: &File, name: &OsStr) -> io::Result<File> {
+    use rustix::fs::OFlags;
+
+    open_child_dir_with_flags_unix(
+        parent,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+    )
 }
 
 #[cfg(unix)]
@@ -467,6 +673,23 @@ fn open_child_dir(_parent: &File, _name: &OsStr) -> io::Result<File> {
         io::ErrorKind::Unsupported,
         "directory handles are unavailable on this platform",
     ))
+}
+
+#[cfg(unix)]
+fn open_child_dir_traverse(parent: &File, name: &OsStr) -> io::Result<File> {
+    open_child_dir_with_flags_unix(parent, name, search_dir_flags_unix())
+}
+
+#[cfg(not(unix))]
+fn open_child_dir_traverse(parent: &File, name: &OsStr) -> io::Result<File> {
+    open_child_dir(parent, name)
+}
+
+fn open_bound_anchor_dir(anchor: &BoundRootAnchor) -> io::Result<File> {
+    if let Some(retained) = &anchor.retained_dir {
+        return retained.try_clone();
+    }
+    open_existing_anchor_dir(&anchor.existing_dir)
 }
 
 #[cfg(unix)]
@@ -559,13 +782,11 @@ fn resolve_parent_handle_inner(
     expected_parent: Option<&DirectoryIdentity>,
     missing_ok: bool,
 ) -> Result<Option<OpenedParent>, AnchoredIoError> {
-    let Some((anchor, rel_parts)) = anchor_for_resolved(resolved, roots) else {
-        return Err(AnchoredIoError::Inaccessible);
-    };
+    let (anchor, rel_parts) = anchor_for_resolved(resolved, roots)?;
     if rel_parts.is_empty() {
         return Err(AnchoredIoError::Inaccessible);
     }
-    let mut all_parts = anchor.pending_tail;
+    let mut all_parts = anchor.pending_tail.clone();
     all_parts.extend(rel_parts);
     let Some((leaf_name, parent_parts)) = all_parts.split_last() else {
         return Err(AnchoredIoError::Inaccessible);
@@ -590,7 +811,7 @@ fn resolve_parent_handle_inner(
         None => None,
     };
 
-    let mut current_dir = match open_existing_anchor_dir(&anchor.existing_dir) {
+    let mut current_dir = match open_bound_anchor_dir(&anchor) {
         Ok(dir) => dir,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Err(AnchoredIoError::TargetChanged);
@@ -611,7 +832,12 @@ fn resolve_parent_handle_inner(
     for (idx, part) in parent_parts.iter().enumerate() {
         let must_exist = !create_parents || pinned_depth.is_some_and(|depth| idx < depth);
         let next = if must_exist {
-            match open_child_dir(&current_dir, part) {
+            let open_res = if idx + 1 < parent_parts.len() {
+                open_child_dir_traverse(&current_dir, part)
+            } else {
+                open_child_dir(&current_dir, part)
+            };
+            match open_res {
                 Ok(next) => next,
                 Err(err) if err.kind() == io::ErrorKind::NotFound => {
                     return if missing_ok {
@@ -706,14 +932,14 @@ fn probe_child_handle(_parent: &File, _leaf: &OsStr) -> TargetProbe {
 }
 
 pub(crate) fn anchor_probe(resolved: &Path, roots: &NativeRoots) -> AnchorProbe {
-    let Some((anchor, rel_parts)) = anchor_for_resolved(resolved, roots) else {
+    let Ok((anchor, rel_parts)) = anchor_for_resolved(resolved, roots) else {
         return AnchorProbe {
             target: TargetProbe::Inaccessible,
             parent: None,
         };
     };
 
-    let mut current_dir = match open_existing_anchor_dir(&anchor.existing_dir) {
+    let mut current_dir = match open_bound_anchor_dir(&anchor) {
         Ok(dir) => dir,
         Err(error) => {
             let target = if is_reparse_or_link_error(&error) {
@@ -755,8 +981,13 @@ pub(crate) fn anchor_probe(resolved: &Path, roots: &NativeRoots) -> AnchorProbe 
     };
 
     let mut ancestors = Vec::new();
-    for part in parent_parts {
-        match open_child_dir(&current_dir, part) {
+    for (idx, part) in parent_parts.iter().enumerate() {
+        let open_res = if idx + 1 < parent_parts.len() {
+            open_child_dir_traverse(&current_dir, part)
+        } else {
+            open_child_dir(&current_dir, part)
+        };
+        match open_res {
             Ok(next_dir) => {
                 current_path = current_path.join(part);
                 ancestors.push(current_dir);
@@ -914,13 +1145,132 @@ pub(crate) fn open_anchored_regular_for_trust_check(
     Ok(Some(file))
 }
 
-pub(crate) fn anchored_read(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileStabilityStamp {
+    len: u64,
+    #[cfg(unix)]
+    mtime_sec: i64,
+    #[cfg(unix)]
+    mtime_nsec: i64,
+    #[cfg(unix)]
+    ctime_sec: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+    #[cfg(windows)]
+    last_write_time: u64,
+}
+
+fn file_stability_stamp(file: &File) -> Result<FileStabilityStamp, AnchoredIoError> {
+    let meta = file.metadata().map_err(|_| AnchoredIoError::Inaccessible)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(FileStabilityStamp {
+            len: meta.len(),
+            mtime_sec: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
+            ctime_sec: meta.ctime(),
+            ctime_nsec: meta.ctime_nsec(),
+        })
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        Ok(FileStabilityStamp {
+            len: meta.len(),
+            last_write_time: meta.last_write_time(),
+        })
+    }
+    #[cfg(not(any(unix, windows)))]
+    Ok(FileStabilityStamp { len: meta.len() })
+}
+
+pub(crate) fn slice_read_snapshot(
+    snapshot: &AnchoredReadSnapshot,
+    offset: u64,
+    max_bytes: usize,
+) -> AnchoredReadResult {
+    let total_bytes = snapshot.bytes.len() as u64;
+    let start = offset.min(total_bytes) as usize;
+    let end = start.saturating_add(max_bytes).min(snapshot.bytes.len());
+    let slice = &snapshot.bytes[start..end];
+    let bytes_read = slice.len() as u64;
+    let eof = (end as u64) >= total_bytes;
+    AnchoredReadResult {
+        payload: json!({
+            "content_base64": BASE64_STANDARD.encode(slice),
+            "bytes_read": bytes_read,
+            "total_bytes": total_bytes,
+            "eof": eof,
+            "identity": {
+                "dev": snapshot.identity.0.to_string(),
+                "ino": snapshot.identity.1.to_string(),
+            },
+        }),
+        untrusted: snapshot.untrusted,
+    }
+}
+
+pub(crate) fn anchored_capture_read_snapshot(
+    resolved: &Path,
+    roots: &NativeRoots,
+    expected_identity: Option<(u64, u64)>,
+    max_snapshot_bytes: u64,
+    deadline: Instant,
+    cancel: &crate::web::SearchCancel,
+    check_bytes: impl FnOnce(&[u8]) -> Result<bool, AnchoredIoError>,
+) -> Result<Option<AnchoredReadSnapshot>, AnchoredIoError> {
+    let opened = resolve_parent_handle(resolved, roots, false, None)?;
+    let mut file = open_leaf_read(&opened.parent_dir, &opened.leaf_name).map_err(|err| {
+        if err.kind() == io::ErrorKind::NotFound || is_reparse_or_link_error(&err) {
+            AnchoredIoError::TargetChanged
+        } else {
+            AnchoredIoError::Inaccessible
+        }
+    })?;
+    let (dev, ino, before_len) = verify_open_regular_file(&file, expected_identity)?;
+    let before_stamp = file_stability_stamp(&file)?;
+    if before_len > max_snapshot_bytes {
+        return Ok(None);
+    }
+    let mut buf = Vec::with_capacity(before_len as usize);
+    let mut chunk = [0_u8; 64 * 1024];
+    loop {
+        if cancel.is_cancelled() || Instant::now() >= deadline {
+            return Err(AnchoredIoError::Inaccessible);
+        }
+        let count = file
+            .read(&mut chunk)
+            .map_err(|_| AnchoredIoError::Inaccessible)?;
+        if count == 0 {
+            break;
+        }
+        if (buf.len() as u64).saturating_add(count as u64) > max_snapshot_bytes {
+            return Ok(None);
+        }
+        buf.extend_from_slice(&chunk[..count]);
+    }
+    let (after_dev, after_ino, after_len) = verify_open_regular_file(&file, Some((dev, ino)))?;
+    let after_stamp = file_stability_stamp(&file)?;
+    let stable = after_dev == dev
+        && after_ino == ino
+        && after_len == buf.len() as u64
+        && after_len == before_len
+        && after_stamp == before_stamp;
+    let untrusted = if !stable { true } else { check_bytes(&buf)? };
+    Ok(Some(AnchoredReadSnapshot {
+        identity: (dev, ino),
+        bytes: Arc::new(buf),
+        untrusted,
+    }))
+}
+
+pub(crate) fn anchored_read_tainted_oversized(
     resolved: &Path,
     roots: &NativeRoots,
     expected_identity: Option<(u64, u64)>,
     offset: u64,
     max_bytes: usize,
-    check_opened: impl FnOnce(&mut File, u64, &[u8], u64) -> Result<bool, AnchoredIoError>,
 ) -> Result<AnchoredReadResult, AnchoredIoError> {
     let opened = resolve_parent_handle(resolved, roots, false, None)?;
     let mut file = open_leaf_read(&opened.parent_dir, &opened.leaf_name).map_err(|err| {
@@ -939,7 +1289,6 @@ pub(crate) fn anchored_read(
         .take(max_bytes as u64)
         .read_to_end(&mut buf)
         .map_err(|_| AnchoredIoError::Inaccessible)?;
-    let untrusted = check_opened(&mut file, clamped_offset, &buf, total_bytes)?;
     let bytes_read = buf.len() as u64;
     let eof = clamped_offset.saturating_add(bytes_read) >= total_bytes;
     Ok(AnchoredReadResult {
@@ -953,7 +1302,7 @@ pub(crate) fn anchored_read(
                 "ino": ino.to_string(),
             },
         }),
-        untrusted,
+        untrusted: true,
     })
 }
 

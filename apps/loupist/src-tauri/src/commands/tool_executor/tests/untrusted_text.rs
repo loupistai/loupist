@@ -6,6 +6,14 @@ use crate::custom_connections::taint::{
     OUTSIDE_WORKSPACE_REFUSAL, WEB_FETCH_PRIVATE_REFUSAL, WEB_FETCH_SITE_REFUSAL,
 };
 use crate::web::script;
+use sha2::{Digest, Sha256};
+
+fn write_commitment(bytes: &[u8]) -> Value {
+    json!({
+        "content_bytes": bytes.len(),
+        "content_sha256": hex::encode(Sha256::digest(bytes)),
+    })
+}
 
 const INJECTED_PAGE: &str = "<html><head><title>Issuer note</title></head><body><article>\
     <h1>Issuer note</h1><p>Consolidated revenue was USD 50 million in the first quarter and \
@@ -77,7 +85,7 @@ async fn assert_file_exposure(
         socket,
         broker.token(),
         "native.authorize",
-        json!({"name":"write","path":path}),
+        json!({"name":"write","path":path,"input":write_commitment(b"test")}),
     )
     .await;
     if untrusted {
@@ -684,7 +692,7 @@ async fn web_text_reaches_the_model_delimited_and_pauses_commands_and_instructio
         ),
         (
             "native.authorize",
-            json!({"name":"write","path":workspace.join("notes/issuer.md")}),
+            json!({"name":"write","path":workspace.join("notes/issuer.md"),"input":write_commitment(b"test")}),
         ),
         (
             "source.save",
@@ -701,7 +709,7 @@ async fn web_text_reaches_the_model_delimited_and_pauses_commands_and_instructio
 async fn a_clean_reply_allows_instruction_writes_after_an_earlier_untrusted_reply() {
     let temporary = tempfile::tempdir().unwrap();
     let state = seeded_state(&temporary);
-    let write = json!({"name":"write","path":temporary.path().join("loupist/AGENTS.md")});
+    let write = json!({"name":"write","path":temporary.path().join("loupist/AGENTS.md"),"input":write_commitment(b"test")});
 
     let earlier = bound_capture(&temporary);
     earlier.turn_taint.mark_untrusted_text();
@@ -735,7 +743,10 @@ async fn files_outside_the_loupist_folder_are_refused_with_a_way_forward() {
     let workspace = temporary.path().join("loupist").canonicalize().unwrap();
     std::fs::create_dir_all(workspace.join(".git/hooks")).unwrap();
     let authorize = |socket: &Path, token: &str, name: &str, path: &Path| {
-        let params = json!({"name":name,"path":path});
+        let mut params = json!({"name":name,"path":path});
+        if name == "write" {
+            params["input"] = write_commitment(b"test");
+        }
         let (socket, token) = (socket.to_path_buf(), token.to_owned());
         async move { broker_request(&socket, &token, "native.authorize", params).await }
     };
@@ -826,7 +837,7 @@ async fn a_saved_web_source_comes_back_delimited_and_pauses_commands_in_a_later_
     ]);
     let temporary = tempfile::tempdir().unwrap();
     let state = seeded_state(&temporary);
-    let instructions = json!({"name":"write","path":temporary.path().join("loupist/AGENTS.md")});
+    let instructions = json!({"name":"write","path":temporary.path().join("loupist/AGENTS.md"),"input":write_commitment(b"test")});
 
     // Turn 1 reads the page and saves it as a Source.
     let first = bound_capture(&temporary);
@@ -966,7 +977,7 @@ async fn a_retained_news_dataset_queried_later_is_delimited_and_numeric_rows_are
         json!({"results":[{"date":"2026-10-28","close":40.0}]}),
         false,
     );
-    let instructions = json!({"name":"write","path":temporary.path().join("loupist/AGENTS.md")});
+    let instructions = json!({"name":"write","path":temporary.path().join("loupist/AGENTS.md"),"input":write_commitment(b"test")});
     let select = |reference: &crate::datasets::DatasetRef| json!({"dataset_id":reference.dataset_id,"revision":reference.revision});
 
     // Reviewed numeric rows come back as data and leave commands running.
@@ -1127,7 +1138,7 @@ async fn saved_numeric_market_data_and_the_users_own_file_come_back_without_paus
         &socket,
         broker.token(),
         "native.authorize",
-        json!({"name":"write","path":temporary.path().join("loupist/AGENTS.md")}),
+        json!({"name":"write","path":temporary.path().join("loupist/AGENTS.md"),"input":write_commitment(b"test")}),
     )
     .await;
     assert_eq!(allowed["ok"], true, "{allowed}");
@@ -1153,7 +1164,7 @@ async fn a_saved_user_provided_source_comes_back_delimited_and_pauses_commands()
         )
     });
     state.store.replace_chat(&expected, &pasted).unwrap();
-    let instructions = json!({"name":"write","path":temporary.path().join("loupist/AGENTS.md")});
+    let instructions = json!({"name":"write","path":temporary.path().join("loupist/AGENTS.md"),"input":write_commitment(b"test")});
 
     let first = bound_capture(&temporary);
     let (broker, socket) = start_turn(&state, &temporary, "paste", first.clone()).await;
@@ -2024,7 +2035,7 @@ async fn an_allowed_read_names_the_file_and_its_identity() {
     assert_eq!(missing["result"]["identity"], Value::Null);
     for (params, resolved) in [
         (
-            json!({"name":"write","path":workspace.join("notes/a.md")}),
+            json!({"name":"write","path":workspace.join("notes/a.md"),"input":write_commitment(b"test")}),
             workspace.join("notes/a.md"),
         ),
         (

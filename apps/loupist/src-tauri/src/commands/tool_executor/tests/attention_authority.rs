@@ -28,6 +28,7 @@ impl Turn {
         let app = temporary.path().join("app");
         let agent_skills = temporary.path().join("bundled/skills");
         std::fs::create_dir_all(&agent_skills).unwrap();
+        std::fs::create_dir_all(app.join("attachments")).unwrap();
         let mut home = chat(HOME, "loupist-a", 1);
         let ask = cards::prepare_ask(cards::AskInput {
             question: "Which measure?".into(),

@@ -4,7 +4,7 @@
 use crate::app::{AppState, CommandError};
 use sha2::{Digest, Sha256};
 use std::{
-    io::{Read, Seek, SeekFrom},
+    io::Read,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -26,6 +26,17 @@ impl HashBudget<'_> {
 
 fn marker(app_data: &Path, digest: &str) -> std::path::PathBuf {
     app_data.join("export-trust").join(digest)
+}
+
+fn export_trust_store_present(app_data: &Path) -> Result<bool, CommandError> {
+    match std::fs::symlink_metadata(app_data.join("export-trust")) {
+        Ok(metadata) if metadata.is_dir() => Ok(true),
+        Ok(_) => Err(CommandError::internal(
+            "export trust store is not a directory",
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(CommandError::internal(error.to_string())),
+    }
 }
 
 /// Record before publishing bytes so a failed tag cannot leave an unmarked export.
@@ -92,7 +103,7 @@ fn tagged_files_with_budget(
     if budget.stopped() {
         return Ok(true);
     }
-    if !state.artifacts.app_data_dir.join("export-trust").exists() {
+    if !export_trust_store_present(&state.artifacts.app_data_dir)? {
         return Ok(false);
     }
     for path in paths {
@@ -145,7 +156,7 @@ pub(crate) fn tagged_anchored_files(
     if budget.stopped() {
         return Ok(true);
     }
-    if !state.artifacts.app_data_dir.join("export-trust").exists() {
+    if !export_trust_store_present(&state.artifacts.app_data_dir)? {
         return Ok(false);
     }
     for path in paths {
@@ -181,91 +192,24 @@ pub(crate) fn tagged_anchored_files(
     Ok(budget.stopped())
 }
 
-/// Derive export-trust provenance directly from an already-opened, verified
-/// handle and the bytes read from it (without reopening any pathname).
-pub(crate) fn tagged_opened_file(
+/// Derive export-trust provenance directly from one bounded in-memory snapshot
+/// without reopening any pathname or mixing chunks from different versions.
+pub(crate) fn tagged_snapshot_bytes(
     state: &AppState,
-    file: &mut std::fs::File,
-    read_offset: u64,
-    read_bytes: &[u8],
-    total_bytes: u64,
+    bytes: &[u8],
     cancel: &crate::web::SearchCancel,
 ) -> Result<bool, CommandError> {
-    let mut budget = HashBudget {
-        remaining: MAX_HASH_BYTES,
-        deadline: Instant::now() + HASH_DEADLINE,
-        cancel,
-    };
-    if budget.stopped() {
+    if cancel.is_cancelled() || bytes.len() as u64 > MAX_HASH_BYTES {
         return Ok(true);
     }
-    if !state.artifacts.app_data_dir.join("export-trust").exists() {
+    if !export_trust_store_present(&state.artifacts.app_data_dir)? {
         return Ok(false);
     }
-    let read_len = read_bytes.len() as u64;
-    if total_bytes > budget.remaining
-        || read_len > budget.remaining
-        || read_offset.saturating_add(read_len) > total_bytes
-    {
-        return Ok(true);
-    }
-    if read_offset == 0 && read_len == total_bytes {
-        let digest = hex::encode(Sha256::digest(read_bytes));
-        if budget.stopped() {
-            return Ok(true);
-        }
-        return contains(state, &digest);
-    }
-    let mut hash = Sha256::new();
-    if read_offset > 0 {
-        file.seek(SeekFrom::Start(0))
-            .map_err(|e| CommandError::internal(e.to_string()))?;
-        if !hash_exact_bytes(file, read_offset, &mut hash, &mut budget)? {
-            return Ok(true);
-        }
-    }
-    if budget.stopped() || read_len > budget.remaining {
-        return Ok(true);
-    }
-    budget.remaining -= read_len;
-    hash.update(read_bytes);
-    file.seek(SeekFrom::Start(read_offset + read_len))
-        .map_err(|e| CommandError::internal(e.to_string()))?;
-    let Some(digest) = hash_reader_into(file, hash, &mut budget)? else {
-        return Ok(true);
-    };
-    if budget.stopped() {
+    let digest = hex::encode(Sha256::digest(bytes));
+    if cancel.is_cancelled() {
         return Ok(true);
     }
     contains(state, &digest)
-}
-
-fn hash_exact_bytes(
-    reader: &mut impl Read,
-    mut needed: u64,
-    hash: &mut Sha256,
-    budget: &mut HashBudget<'_>,
-) -> Result<bool, CommandError> {
-    let mut buffer = [0; 64 * 1024];
-    while needed > 0 {
-        if budget.stopped() {
-            return Ok(false);
-        }
-        let limit = (buffer.len() as u64).min(needed).min(budget.remaining) as usize;
-        if limit == 0 {
-            return Ok(false);
-        }
-        let count = reader
-            .read(&mut buffer[..limit])
-            .map_err(|e| CommandError::internal(e.to_string()))?;
-        if count == 0 {
-            return Ok(false);
-        }
-        budget.remaining -= count as u64;
-        needed -= count as u64;
-        hash.update(&buffer[..count]);
-    }
-    Ok(true)
 }
 
 /// Check cancellation/deadline between bounded reads, including a file growing
@@ -401,78 +345,75 @@ mod tests {
     }
 
     #[test]
-    fn tagged_opened_file_hashes_opened_descriptor_across_full_and_partial_reads() {
+    fn tagged_snapshot_bytes_and_store_errors_fail_closed() {
         let temp = tempfile::tempdir().unwrap();
-        let state = AppState::for_test(temp.path().join("app"));
+        let app_dir = temp.path().join("app");
+        let state = AppState::for_test(app_dir.clone());
         let exported = b"header\nexported body line\ntrailer\n";
         let clean = b"header\nclean body line\ntrailer\n";
-        record(&state, exported).unwrap();
-
-        let target = temp.path().join("note.txt");
-        std::fs::write(&target, exported).unwrap();
         let cancel = SearchCancel::never();
 
-        // Full read fast path.
-        let mut f_full = std::fs::File::open(&target).unwrap();
-        assert!(tagged_opened_file(
-            &state,
-            &mut f_full,
-            0,
-            exported,
-            exported.len() as u64,
-            &cancel
-        )
-        .unwrap());
+        // Missing store directory is clean when established via fallible metadata.
+        assert!(!tagged_snapshot_bytes(&state, exported, &cancel).unwrap());
 
-        // Partial prefix read (offset = 0, read_len < total_bytes).
-        let mut f_prefix = std::fs::File::open(&target).unwrap();
-        assert!(tagged_opened_file(
-            &state,
-            &mut f_prefix,
-            0,
-            &exported[..7],
-            exported.len() as u64,
-            &cancel
-        )
-        .unwrap());
+        record(&state, exported).unwrap();
+        assert!(tagged_snapshot_bytes(&state, exported, &cancel).unwrap());
+        assert!(!tagged_snapshot_bytes(&state, clean, &cancel).unwrap());
 
-        // Middle chunk read (offset > 0).
-        let mut f_mid = std::fs::File::open(&target).unwrap();
-        assert!(tagged_opened_file(
-            &state,
-            &mut f_mid,
-            7,
-            &exported[7..25],
-            exported.len() as u64,
-            &cancel
-        )
-        .unwrap());
+        // Non-directory export-trust path fails closed as Err across all callers.
+        let bad_app = temp.path().join("bad-app");
+        std::fs::create_dir_all(&bad_app).unwrap();
+        std::fs::write(bad_app.join("export-trust"), b"not-a-directory").unwrap();
+        let bad_state = AppState::for_test(bad_app);
+        let ws = temp.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let file = ws.join("note.txt");
+        std::fs::write(&file, clean).unwrap();
+        let roots = crate::agent_harness::native_policy::NativeRoots::new(
+            &ws,
+            temp.path(),
+            &bad_state.artifacts.app_data_dir,
+            &ws.join(".loupist"),
+            &temp.path().join("scratch"),
+            &temp.path().join("attachments"),
+            None,
+        );
+        assert!(tagged_files(&bad_state, std::slice::from_ref(&file), &cancel).is_err());
+        assert!(
+            tagged_anchored_files(&bad_state, &roots, std::slice::from_ref(&file), &cancel)
+                .is_err()
+        );
+        assert!(tagged_snapshot_bytes(&bad_state, clean, &cancel).is_err());
 
-        // Replace path with a new file containing clean bytes while `f_mid` remains
-        // open: the opened handle STILL hashes the original exported bytes rather
-        // than reopening the pathname.
-        let swapped = temp.path().join("note-clean-swap.txt");
-        std::fs::write(&swapped, clean).unwrap();
-        std::fs::rename(&swapped, &target).unwrap();
-        assert!(tagged_opened_file(
-            &state,
-            &mut f_mid,
-            7,
-            &exported[7..25],
-            exported.len() as u64,
-            &cancel
-        )
-        .unwrap());
-
-        let mut f_clean = std::fs::File::open(&target).unwrap();
-        assert!(!tagged_opened_file(
-            &state,
-            &mut f_clean,
-            0,
-            &clean[..6],
-            clean.len() as u64,
-            &cancel
-        )
-        .unwrap());
+        // Unreadable parent directory causing PermissionDenied on symlink_metadata fails closed.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            struct ModeGuard(PathBuf, u32);
+            impl Drop for ModeGuard {
+                fn drop(&mut self) {
+                    let _ =
+                        std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(self.1));
+                }
+            }
+            // SAFETY: geteuid takes no pointers and always succeeds on POSIX.
+            if unsafe { libc::geteuid() } != 0 {
+                let locked_app = temp.path().join("locked-app");
+                std::fs::create_dir_all(locked_app.join("export-trust")).unwrap();
+                let locked_state = AppState::for_test(locked_app.clone());
+                let _guard = ModeGuard(locked_app.clone(), 0o700);
+                std::fs::set_permissions(&locked_app, std::fs::Permissions::from_mode(0o000))
+                    .unwrap();
+                assert!(tagged_files(&locked_state, std::slice::from_ref(&file), &cancel).is_err());
+                assert!(tagged_anchored_files(
+                    &locked_state,
+                    &roots,
+                    std::slice::from_ref(&file),
+                    &cancel
+                )
+                .is_err());
+                assert!(tagged_snapshot_bytes(&locked_state, clean, &cancel).is_err());
+            }
+        }
     }
 }

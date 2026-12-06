@@ -6,6 +6,7 @@ import {
   createReadToolDefinition,
   createWriteToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import { createHash } from "node:crypto";
 import { constants, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { access, mkdir, open, stat } from "node:fs/promises";
@@ -632,6 +633,22 @@ export function nativeRequest(workspaceRoot, name, input) {
   return {};
 }
 
+function admissionInput(name, input) {
+  if (name !== "write" || !input || typeof input !== "object") {
+    return input;
+  }
+  const { content, ...rest } = input;
+  if (typeof content !== "string") {
+    return rest;
+  }
+  const bytes = Buffer.from(content, "utf8");
+  return {
+    ...rest,
+    content_bytes: bytes.length,
+    content_sha256: createHash("sha256").update(bytes).digest("hex"),
+  };
+}
+
 /** Native Pi file tools operate on the selected workspace while Pi itself keeps a private runtime CWD.
  * `authorize(name, request, signal, id)` asks Rust before every execution with the
  * `nativeRequest` above plus the complete `input` for argument-text validation;
@@ -673,7 +690,7 @@ export function registerWorkspaceTools(pi, workspaceRoot, authorize, reportUntru
       async execute(id, input, signal, onUpdate, ctx) {
         const writer = FILE_WRITERS[definition.name];
         const request = nativeRequest(workspaceRoot, definition.name, input);
-        const permission = authorize ? await authorize(definition.name, { ...request, input }, signal, id) : undefined;
+        const permission = authorize ? await authorize(definition.name, { ...request, input: admissionInput(definition.name, input) }, signal, id) : undefined;
         let boundary = permission?.untrusted_text;
         const noteUntrusted = (candidate) => {
           if (

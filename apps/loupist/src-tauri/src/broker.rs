@@ -1460,6 +1460,26 @@ fn new_broker_token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
+pub(crate) fn has_forbidden_control_bytes(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .any(|&byte| matches!(byte, 0..=8 | 11 | 12 | 14..=31 | 127))
+}
+
+pub(crate) fn validate_plain_text_bytes(field: &str, bytes: &[u8]) -> Result<(), BrokerError> {
+    if std::str::from_utf8(bytes).is_err() {
+        return Err(BrokerError::invalid(field, "Text must be valid UTF-8.")
+            .with_next("Encode the text as plain UTF-8 and retry."));
+    }
+    if has_forbidden_control_bytes(bytes) {
+        return Err(
+            BrokerError::invalid(field, "Text contains a disallowed control character.")
+                .with_next("Remove control characters and write the text again as plain UTF-8."),
+        );
+    }
+    Ok(())
+}
+
 /// Scan the bounded broker arguments once, before authority reservation or any
 /// executor side effect. Keep paths as borrowed segments and format only on error.
 fn validate_argument_text(arguments: &Value) -> Result<(), BrokerError> {
@@ -1468,8 +1488,7 @@ fn validate_argument_text(arguments: &Value) -> Result<(), BrokerError> {
         Index(usize),
     }
     fn forbidden(text: &str) -> bool {
-        text.bytes()
-            .any(|byte| matches!(byte, 0..=8 | 11 | 12 | 14..=31 | 127))
+        has_forbidden_control_bytes(text.as_bytes())
     }
     fn refusal(parts: &[Part<'_>], key: bool) -> BrokerError {
         let mut field = String::new();

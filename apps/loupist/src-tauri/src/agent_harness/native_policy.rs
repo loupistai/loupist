@@ -86,12 +86,23 @@ impl NativeRequest {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct BoundRootAnchor {
     pub(crate) existing_dir: PathBuf,
     pub(crate) identity: (u64, u64),
     pub(crate) pending_tail: Vec<OsString>,
+    pub(crate) retained_dir: Option<std::sync::Arc<std::fs::File>>,
 }
+
+impl PartialEq for BoundRootAnchor {
+    fn eq(&self, other: &Self) -> bool {
+        self.existing_dir == other.existing_dir
+            && self.identity == other.identity
+            && self.pending_tail == other.pending_tail
+    }
+}
+
+impl Eq for BoundRootAnchor {}
 
 /// The folders one turn's policy is decided against, each with its existing
 /// part canonicalized. `home` is absent when the host has no home directory.
@@ -166,25 +177,57 @@ impl NativeRoots {
         let global_resolved = resolved(global);
         let app_data_resolved = resolved(app_data);
         let loupist_data_resolved = resolved(loupist_data);
-        let scratch_resolved = resolved(scratch);
-        let attachments_resolved = resolved(attachments);
+        // Never pre-canonicalize private scratch or attachment roots before
+        // binding; that would erase a symlink/junction before no-follow checks.
+        let scratch_anchor =
+            anchored_io::bind_private_root_anchor(scratch, &[(app_data, &app_data_resolved)], true);
+        let attachments_anchor = anchored_io::bind_private_root_anchor(
+            attachments,
+            &[
+                (loupist_data, &loupist_data_resolved),
+                (app_data, &app_data_resolved),
+            ],
+            false,
+        );
+        let scratch_path = scratch_anchor
+            .as_ref()
+            .map(anchor_target_path)
+            .unwrap_or_else(|| plain_path(lexical(scratch)));
+        let attachments_path = attachments_anchor
+            .as_ref()
+            .map(|anchor| anchor.existing_dir.clone())
+            .unwrap_or_else(|| plain_path(lexical(attachments)));
         Self {
             #[cfg(windows)]
             python_workspace: WindowsPythonGrant::bind(workspace),
             #[cfg(windows)]
-            python_scratch: WindowsPythonGrant::bind(scratch),
+            python_scratch: if scratch_anchor.is_some() {
+                WindowsPythonGrant::bind(scratch)
+            } else {
+                WindowsPythonGrant {
+                    declared: scratch.to_path_buf(),
+                    identity: None,
+                }
+            },
             #[cfg(windows)]
-            python_attachments: WindowsPythonGrant::bind(attachments),
+            python_attachments: if attachments_anchor.is_some() {
+                WindowsPythonGrant::bind(attachments)
+            } else {
+                WindowsPythonGrant {
+                    declared: attachments.to_path_buf(),
+                    identity: None,
+                }
+            },
             workspace_anchor: anchored_io::bind_root_anchor(&workspace_resolved, false),
-            scratch_anchor: anchored_io::bind_root_anchor(&scratch_resolved, true),
-            attachments_anchor: anchored_io::bind_root_anchor(&attachments_resolved, true),
+            scratch_anchor,
+            attachments_anchor,
             global_anchor: anchored_io::bind_root_anchor(&global_resolved, true),
             workspace: workspace_resolved,
             global: global_resolved,
             app_data: app_data_resolved,
             loupist_data: loupist_data_resolved,
-            scratch: scratch_resolved,
-            attachments: attachments_resolved,
+            scratch: scratch_path,
+            attachments: attachments_path,
             home: home.map(resolved),
             agent_skills: None,
             agent_skills_declared: None,
@@ -193,15 +236,81 @@ impl NativeRoots {
         }
     }
 
-    pub(crate) fn with_workspace_identity(
+    pub(crate) fn with_bound_workspace(
         mut self,
-        identity: Option<crate::domain::RootFilesystemIdentity>,
+        bound: &crate::fs::loupist_root::BoundLoupistRoot,
     ) -> Self {
-        self.workspace_anchor = identity.map(|id| BoundRootAnchor {
+        let identity = bound.identity();
+        let retained = bound.clone_directory_file().ok().map(std::sync::Arc::new);
+        self.workspace_anchor = identity.as_ref().map(|id| BoundRootAnchor {
             existing_dir: self.workspace.clone(),
             identity: (id.device, id.inode),
             pending_tail: Vec::new(),
+            retained_dir: retained,
         });
+        #[cfg(windows)]
+        {
+            self.python_workspace = WindowsPythonGrant {
+                declared: bound.path().to_path_buf(),
+                identity,
+            };
+        }
+        self
+    }
+
+    pub(crate) fn with_bound_scratch(
+        mut self,
+        declared: &Path,
+        guard: &crate::fs::secure_delete::PrivateDirectoryGuard,
+    ) -> Self {
+        let binding = bind_guard_root(declared, guard);
+        let id = binding.as_ref().map(|(id, _, _)| id.clone());
+        self.scratch = binding
+            .as_ref()
+            .map(|(_, canonical, _)| canonical.clone())
+            .unwrap_or_else(|| plain_path(lexical(declared)));
+        self.scratch_anchor = binding.map(|(id, canonical, file)| BoundRootAnchor {
+            existing_dir: canonical,
+            identity: (id.device, id.inode),
+            pending_tail: Vec::new(),
+            retained_dir: Some(file),
+        });
+        #[cfg(windows)]
+        {
+            self.python_scratch = WindowsPythonGrant {
+                declared: declared.to_path_buf(),
+                identity: id,
+            };
+        }
+        let _ = id;
+        self
+    }
+
+    pub(crate) fn with_bound_attachments(
+        mut self,
+        declared: &Path,
+        guard: Option<&crate::fs::secure_delete::PrivateDirectoryGuard>,
+    ) -> Self {
+        let binding = guard.and_then(|g| bind_guard_root(declared, g));
+        let id = binding.as_ref().map(|(id, _, _)| id.clone());
+        self.attachments = binding
+            .as_ref()
+            .map(|(_, canonical, _)| canonical.clone())
+            .unwrap_or_else(|| plain_path(lexical(declared)));
+        self.attachments_anchor = binding.map(|(id, canonical, file)| BoundRootAnchor {
+            existing_dir: canonical,
+            identity: (id.device, id.inode),
+            pending_tail: Vec::new(),
+            retained_dir: Some(file),
+        });
+        #[cfg(windows)]
+        {
+            self.python_attachments = WindowsPythonGrant {
+                declared: declared.to_path_buf(),
+                identity: id,
+            };
+        }
+        let _ = id;
         self
     }
 
@@ -235,6 +344,39 @@ impl NativeRoots {
         self.agent_skills = Some(canonical);
         self
     }
+}
+
+fn anchor_target_path(anchor: &BoundRootAnchor) -> PathBuf {
+    anchor
+        .pending_tail
+        .iter()
+        .fold(anchor.existing_dir.clone(), |path, part| path.join(part))
+}
+
+fn bind_guard_root(
+    declared: &Path,
+    guard: &crate::fs::secure_delete::PrivateDirectoryGuard,
+) -> Option<(
+    crate::domain::RootFilesystemIdentity,
+    PathBuf,
+    std::sync::Arc<std::fs::File>,
+)> {
+    let id = guard.identity().ok()?;
+    let file = guard.try_clone_file().ok()?;
+    let declared_lex = plain_path(lexical(declared));
+    let meta = std::fs::symlink_metadata(&declared_lex).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return None;
+    }
+    #[cfg(windows)]
+    if crate::fs::windows::metadata_is_reparse(&meta) {
+        return None;
+    }
+    let canonical = resolved(&declared_lex);
+    if existing_identity(&canonical) != PathIdentity::Found((id.device, id.inode)) {
+        return None;
+    }
+    Some((id, canonical, std::sync::Arc::new(file)))
 }
 
 /// First match wins, in this order.
@@ -2468,6 +2610,119 @@ mod tests {
                     "refuse app_private"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn private_attachment_and_scratch_roots_stay_disabled_when_absent_and_refuse_symlinks() {
+        let temporary = tempfile::tempdir().unwrap();
+        let base = temporary
+            .path()
+            .canonicalize()
+            .unwrap_or_else(|_| temporary.path().to_path_buf());
+        let workspace = base.join("ws");
+        let app_data = base.join("app");
+        let loupist_data = base.join("loupist-data");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(app_data.join("loupists/l1/pi-runtime/chat-1")).unwrap();
+        std::fs::create_dir_all(loupist_data.join("loupists/l1/attachments")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret.txt"), "outside-secret").unwrap();
+
+        // 1. Absent attachment directory stays disabled for the entire turn even if created later.
+        let absent_attachments = loupist_data.join("loupists/l1/attachments/chat-none");
+        let scratch = app_data.join("loupists/l1/pi-runtime/chat-1/temp");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let roots_absent = NativeRoots::new(
+            &workspace,
+            &app_data,
+            &app_data,
+            &loupist_data,
+            &scratch,
+            &absent_attachments,
+            None,
+        );
+        assert!(roots_absent.attachments_anchor.is_none());
+        std::fs::create_dir_all(&absent_attachments).unwrap();
+        let late_file = absent_attachments.join("late.txt");
+        std::fs::write(&late_file, "late").unwrap();
+        assert_eq!(
+            classify(&late_file, &roots_absent).class,
+            PathClass::AppPrivate
+        );
+        assert_eq!(
+            decided(&request("read", &late_file), &roots_absent, Exposure::Clean),
+            "refuse app_private"
+        );
+
+        // 2. Valid pinned attachment directory admits reads and refuses writes.
+        let deletion_root =
+            crate::fs::secure_delete::SecureDeletionRoot::open(&loupist_data).unwrap();
+        let att_guard = deletion_root
+            .pin_existing_directory(Path::new("loupists/l1/attachments/chat-none"))
+            .unwrap()
+            .expect("created attachment dir must pin");
+        let roots_pinned = roots_absent
+            .clone()
+            .with_bound_attachments(&absent_attachments, Some(&att_guard));
+        assert_eq!(
+            classify(&late_file, &roots_pinned).class,
+            PathClass::Attachments
+        );
+        assert_eq!(
+            decided(&request("read", &late_file), &roots_pinned, Exposure::Clean),
+            "allow"
+        );
+        assert_eq!(
+            decided(
+                &request("write", &late_file),
+                &roots_pinned,
+                Exposure::Clean
+            ),
+            "refuse app_private"
+        );
+
+        // 3. Symlinked attachment or scratch directory never binds to the symlink destination.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let sym_attachments = loupist_data.join("loupists/l1/attachments/chat-sym");
+            let sym_scratch = app_data.join("loupists/l1/pi-runtime/chat-sym/temp");
+            std::fs::create_dir_all(sym_scratch.parent().unwrap()).unwrap();
+            symlink(&outside, &sym_attachments).unwrap();
+            symlink(&outside, &sym_scratch).unwrap();
+            let roots_sym = NativeRoots::new(
+                &workspace,
+                &app_data,
+                &app_data,
+                &loupist_data,
+                &sym_scratch,
+                &sym_attachments,
+                None,
+            );
+            assert!(roots_sym.attachments_anchor.is_none());
+            assert!(roots_sym.scratch_anchor.is_none());
+            assert_eq!(
+                classify(&outside.join("secret.txt"), &roots_sym).class,
+                PathClass::Outside
+            );
+            assert_eq!(
+                decided(
+                    &request("read", sym_attachments.join("secret.txt")),
+                    &roots_sym,
+                    Exposure::Clean
+                ),
+                "refuse outside"
+            );
+            assert_eq!(
+                decided(
+                    &request("write", sym_scratch.join("secret.txt")),
+                    &roots_sym,
+                    Exposure::Clean
+                ),
+                "refuse outside"
+            );
         }
     }
 }

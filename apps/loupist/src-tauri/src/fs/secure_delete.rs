@@ -47,6 +47,25 @@ impl PrivateDirectoryGuard {
         &self.file
     }
 
+    pub fn try_clone_file(&self) -> Result<fs::File, CommandError> {
+        self.file.try_clone().map_err(map_io)
+    }
+
+    pub fn identity(&self) -> Result<RootFilesystemIdentity, CommandError> {
+        #[cfg(unix)]
+        {
+            crate::fs::filesystem_identity::of_file(&self.file).map_err(map_io)
+        }
+        #[cfg(windows)]
+        {
+            crate::fs::windows::filesystem_identity(&self.file).map_err(map_io)
+        }
+        #[cfg(not(any(unix, windows)))]
+        Err(CommandError::internal(
+            "private directory identity is unsupported on this platform",
+        ))
+    }
+
     /// Publish one complete private file without following an existing leaf.
     /// The retained directory anchors Unix I/O and prevents Windows renames.
     pub(crate) fn write_atomic(
@@ -408,25 +427,57 @@ impl SecureDeletionRoot {
 
     /// Retain a read-only runtime directory capability without creating it or
     /// changing its permissions. Recovery keeps this generation alive to commit.
-    #[cfg(unix)]
     pub(crate) fn pin_existing_directory(
         &self,
         relative: &Path,
     ) -> Result<Option<PrivateDirectoryGuard>, CommandError> {
         validate_relative_path(relative)?;
-        let name = relative
-            .file_name()
-            .ok_or_else(|| CommandError::internal("private directory has no name"))?;
-        let Some(parent) = self.open_parent_unix(relative)? else {
-            return Ok(None);
-        };
-        Ok(
-            open_directory_unix(&parent, name, self.device)?.map(|directory| {
-                PrivateDirectoryGuard {
-                    file: fs::File::from(directory),
+        #[cfg(unix)]
+        {
+            let name = relative
+                .file_name()
+                .ok_or_else(|| CommandError::internal("private directory has no name"))?;
+            let Some(parent) = self.open_parent_unix(relative)? else {
+                return Ok(None);
+            };
+            Ok(
+                open_directory_unix(&parent, name, self.device)?.map(|directory| {
+                    PrivateDirectoryGuard {
+                        file: fs::File::from(directory),
+                    }
+                }),
+            )
+        }
+        #[cfg(windows)]
+        {
+            let mut current = self._handle.try_clone().map_err(map_io)?;
+            let mut ancestors = Vec::new();
+            for component in relative.components() {
+                let Component::Normal(name) = component else {
+                    return Err(CommandError::internal(
+                        "private directory contains a non-ordinary component",
+                    ));
+                };
+                match crate::fs::windows::open_child_directory(&current, name) {
+                    Ok(next) => {
+                        ancestors.push(current);
+                        current = next;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        return Ok(None);
+                    }
+                    Err(error) => return Err(map_io(error)),
                 }
-            }),
-        )
+            }
+            Ok(Some(PrivateDirectoryGuard {
+                file: current,
+                _ancestors: ancestors,
+            }))
+        }
+        #[cfg(not(any(unix, windows)))]
+        Err(CommandError::internal(
+            "private directory pinning is unsupported on this platform",
+        ))
     }
 
     pub fn directory_identity(
@@ -1047,5 +1098,55 @@ mod tests {
                 0
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pin_existing_directory_returns_none_when_missing_and_rejects_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let root_path = temporary
+            .path()
+            .join("app")
+            .canonicalize()
+            .unwrap_or_else(|_| {
+                fs::create_dir_all(temporary.path().join("app")).unwrap();
+                temporary.path().join("app").canonicalize().unwrap()
+            });
+        let root = SecureDeletionRoot::open(&root_path).unwrap();
+
+        let rel_absent = Path::new("loupists/l1/attachments/chat-absent");
+        assert!(root.pin_existing_directory(rel_absent).unwrap().is_none());
+
+        let rel_present = Path::new("loupists/l1/attachments/chat-present");
+        let created = root.ensure_private_subdirectory(rel_present).unwrap();
+        let pinned = root
+            .pin_existing_directory(rel_present)
+            .unwrap()
+            .expect("existing directory must pin");
+        assert_eq!(
+            pinned.identity().unwrap(),
+            created.identity().unwrap(),
+            "pinned identity must match the real directory"
+        );
+        drop((created, pinned));
+
+        let outside = temporary.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.txt"), b"outside").unwrap();
+        let sym_path = root_path.join("loupists/l1/attachments/chat-sym");
+        symlink(&outside, &sym_path).unwrap();
+        assert!(root
+            .pin_existing_directory(Path::new("loupists/l1/attachments/chat-sym"))
+            .is_err());
+
+        // Intermediate symlink along the private attachment path also fails closed.
+        let sym_parent_rel = Path::new("loupists/l2");
+        fs::create_dir_all(root_path.join("loupists")).unwrap();
+        symlink(&outside, root_path.join(sym_parent_rel)).unwrap();
+        assert!(root
+            .pin_existing_directory(Path::new("loupists/l2/attachments/chat-1"))
+            .is_err());
     }
 }

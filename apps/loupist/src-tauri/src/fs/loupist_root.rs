@@ -109,6 +109,27 @@ impl BoundLoupistRoot {
         &self.pinned.handle
     }
 
+    pub(crate) fn clone_directory_file(&self) -> std::io::Result<std::fs::File> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsFd;
+            rustix::io::fcntl_dupfd_cloexec(self.as_fd(), 3)
+                .map(std::fs::File::from)
+                .map_err(std::io::Error::from)
+        }
+        #[cfg(windows)]
+        {
+            self.pinned.handle.try_clone()
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "directory handles are unavailable on this platform",
+            ))
+        }
+    }
+
     pub(crate) fn identity(&self) -> Option<RootFilesystemIdentity> {
         #[cfg(unix)]
         {
