@@ -23,10 +23,11 @@ use windows_sys::Win32::{
         OWNER_SECURITY_INFORMATION,
     },
     Storage::FileSystem::{
-        FileDispositionInfo, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo,
-        FileStreamInfo, GetDriveTypeW, GetFileInformationByHandle, GetFileInformationByHandleEx,
-        GetFileType, GetVolumeInformationByHandleW, SetFileInformationByHandle, SetFileTime,
-        BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_DISPOSITION_INFO,
+        FileCaseSensitiveInfo, FileDispositionInfo, FileIdBothDirectoryInfo,
+        FileIdBothDirectoryRestartInfo, FileStreamInfo, GetDriveTypeW, GetFileInformationByHandle,
+        GetFileInformationByHandleEx, GetFileType, GetVolumeInformationByHandleW,
+        SetFileInformationByHandle, SetFileTime, BY_HANDLE_FILE_INFORMATION, DELETE,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_CASE_SENSITIVE_INFO, FILE_DISPOSITION_INFO,
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO,
         FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_READ,
         FILE_SHARE_WRITE, FILE_STREAM_INFO, FILE_TRAVERSE, FILE_TYPE_DISK, READ_CONTROL,
@@ -170,6 +171,24 @@ pub(super) fn safe_name(name: &str) -> bool {
             )
         })
     })
+}
+
+pub(super) fn directory_is_case_sensitive(directory: &File) -> io::Result<bool> {
+    const FILE_CS_FLAG_CASE_SENSITIVE_DIR: u32 = 0x0000_0001;
+    let mut info = FILE_CASE_SENSITIVE_INFO::default();
+    // SAFETY: `directory` owns a valid Windows handle and `info` is writable storage.
+    if unsafe {
+        GetFileInformationByHandleEx(
+            directory.as_raw_handle().cast(),
+            FileCaseSensitiveInfo,
+            (&mut info as *mut FILE_CASE_SENSITIVE_INFO).cast(),
+            size_of::<FILE_CASE_SENSITIVE_INFO>() as u32,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((info.Flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR) != 0)
 }
 
 pub(super) fn directory(parent: &File, name: &OsStr) -> io::Result<File> {

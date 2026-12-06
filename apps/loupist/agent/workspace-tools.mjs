@@ -5,11 +5,10 @@ import {
   createLsToolDefinition,
   createReadToolDefinition,
   createWriteToolDefinition,
-  detectSupportedImageMimeTypeFromFile,
 } from "@earendil-works/pi-coding-agent";
 import { constants, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { access, mkdir, open } from "node:fs/promises";
+import { access, mkdir, open, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -92,20 +91,44 @@ export function canonicalTargetPath(path) {
   throw new Error("Native file target cannot be resolved");
 }
 
-const sameTarget = (left, right) => process.platform === "win32"
-  ? left.toLowerCase() === right.toLowerCase() : left === right;
+const sameTarget = (left, right) => left === right;
+
+async function verifyDirectoryIdentity(parent) {
+  if (
+    !parent ||
+    typeof parent.path !== "string" ||
+    parent.identity == null ||
+    typeof parent.identity !== "object"
+  ) {
+    throw new Error("Native parent directory identity is unavailable");
+  }
+  const info = await stat(parent.path, { bigint: true });
+  if (
+    !info.isDirectory() ||
+    info.dev !== BigInt(parent.identity.dev) ||
+    info.ino !== BigInt(parent.identity.ino)
+  ) {
+    throw new Error("Native file target changed after authorization");
+  }
+}
 
 /** File operations that write only the target Rust authorized, re-resolved at write time. */
-function authorizedFileOperations(name, expected, identity) {
+function authorizedFileOperations(name, expected, identity, parent, requireIdentity = false) {
   const write = async (path, content) => {
-    if (!sameTarget(canonicalTargetPath(path), expected)) {
+    if (!sameTarget(canonicalTargetPath(path), expected) || !sameTarget(canonicalTargetPath(expected), expected)) {
       throw new Error("Native file target changed after authorization");
+    }
+    if (requireIdentity && identity === undefined) {
+      throw new Error("Native file identity is unavailable");
+    }
+    if (parent != null || (requireIdentity && identity === null)) {
+      await verifyDirectoryIdentity(parent);
     }
     const flags = identity === null ? constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL
       : constants.O_WRONLY | (identity === undefined ? constants.O_CREAT : 0);
     const handle = await open(expected, flags | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
-      await verifyHandle(handle, identity);
+      await verifyHandle(handle, identity, requireIdentity && identity !== null);
       await handle.truncate(0);
       await handle.writeFile(content, "utf-8");
     } finally { await handle.close(); }
@@ -115,13 +138,33 @@ function authorizedFileOperations(name, expected, identity) {
       if (!sameTarget(canonicalTargetPath(directory), dirname(expected))) {
         throw new Error("Native file target changed after authorization");
       }
+      if (parent != null || requireIdentity) {
+        await verifyDirectoryIdentity(parent);
+      }
       await mkdir(dirname(expected), { recursive: true });
+      if (!sameTarget(canonicalTargetPath(expected), expected)) {
+        throw new Error("Native file target changed after authorization");
+      }
     } }
-    : { readFile: () => pinnedReadOperations(expected, identity).readFile(), writeFile: write,
-      access: (path) => access(path, constants.R_OK | constants.W_OK) };
+    : {
+      readFile: () => pinnedReadOperations(expected, identity, requireIdentity).readFile(),
+      writeFile: write,
+      access: async (path) => {
+        if (!sameTarget(canonicalTargetPath(path), expected)) {
+          throw new Error("Native file target changed after authorization");
+        }
+        if (requireIdentity && identity === undefined) {
+          throw new Error("Native file identity is unavailable");
+        }
+        await access(expected, constants.R_OK | constants.W_OK);
+      },
+    };
 }
 
-async function verifyHandle(handle, identity) {
+async function verifyHandle(handle, identity, requireIdentity = false) {
+  if (requireIdentity && (identity == null || typeof identity !== "object")) {
+    throw new Error("Native file identity is unavailable");
+  }
   const stat = await handle.stat({ bigint: true });
   if (!stat.isFile() || stat.nlink > 1n || (identity != null &&
     (stat.dev !== BigInt(identity.dev) || stat.ino !== BigInt(identity.ino)))) {
@@ -129,30 +172,102 @@ async function verifyHandle(handle, identity) {
   }
 }
 
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+function startsWithBytes(buffer, offset, expected) {
+  if (buffer.length < offset + expected.length) return false;
+  return expected.every((byte, index) => buffer[offset + index] === byte);
+}
+
+function startsWithAscii(buffer, offset, text) {
+  if (buffer.length < offset + text.length) return false;
+  for (let index = 0; index < text.length; index++) {
+    if (buffer[offset + index] !== text.charCodeAt(index)) return false;
+  }
+  return true;
+}
+
+function detectImageMimeTypeFromBuffer(buffer) {
+  if (startsWithBytes(buffer, 0, [0xff, 0xd8, 0xff])) {
+    return buffer[3] === 0xf7 ? null : "image/jpeg";
+  }
+  if (startsWithBytes(buffer, 0, PNG_SIGNATURE)) {
+    if (buffer.length < 16 || buffer.readUInt32BE(8) !== 13 || !startsWithAscii(buffer, 12, "IHDR")) {
+      return null;
+    }
+    let offset = PNG_SIGNATURE.length;
+    while (offset + 8 <= buffer.length) {
+      const length = buffer.readUInt32BE(offset);
+      const chunkType = buffer.subarray(offset + 4, offset + 8).toString("ascii");
+      if (chunkType === "acTL") return null;
+      if (chunkType === "IDAT") break;
+      const next = offset + 8 + length + 4;
+      if (next <= offset || next > buffer.length) break;
+      offset = next;
+    }
+    return "image/png";
+  }
+  if (startsWithAscii(buffer, 0, "GIF87a") || startsWithAscii(buffer, 0, "GIF89a")) {
+    return "image/gif";
+  }
+  if (startsWithAscii(buffer, 0, "RIFF") && startsWithAscii(buffer, 8, "WEBP")) {
+    return "image/webp";
+  }
+  if (startsWithAscii(buffer, 0, "BM") && buffer.length >= 26) {
+    const declaredFileSize = buffer.readUInt32LE(2);
+    const pixelDataOffset = buffer.readUInt32LE(10);
+    const dibHeaderSize = buffer.readUInt32LE(14);
+    if (declaredFileSize !== 0 && declaredFileSize < 26) return null;
+    if (pixelDataOffset < 14 + dibHeaderSize) return null;
+    if (declaredFileSize !== 0 && pixelDataOffset >= declaredFileSize) return null;
+    if (dibHeaderSize === 12) {
+      const planes = buffer.readUInt16LE(22);
+      const bpp = buffer.readUInt16LE(24);
+      return planes === 1 && [1, 4, 8, 16, 24, 32].includes(bpp) ? "image/bmp" : null;
+    }
+    if (dibHeaderSize >= 40 && dibHeaderSize <= 124 && buffer.length >= 30) {
+      const planes = buffer.readUInt16LE(26);
+      const bpp = buffer.readUInt16LE(28);
+      return planes === 1 && [1, 4, 8, 16, 24, 32].includes(bpp) ? "image/bmp" : null;
+    }
+  }
+  return null;
+}
+
 /** Read operations pinned to the file Rust authorized: the canonical path is
  * opened, the open descriptor's `(dev, ino)` must match what Rust saw, and the
  * bytes come through that descriptor, so a link swapped in after
  * authorization cannot redirect the read. `identity` is null when no file was
  * at the path when Rust decided, so nothing that appears later is read. */
-function pinnedReadOperations(expected, identity) {
+function pinnedReadOperations(expected, identity, requireIdentity = false) {
   const missing = () => Object.assign(new Error(`ENOENT: no such file or directory, open '${expected}'`), { code: "ENOENT" });
+  const ensureIdentityKnown = () => {
+    if (requireIdentity && identity === undefined) {
+      throw new Error("Native file identity is unavailable");
+    }
+  };
   return {
-    access: async () => { if (identity === null) throw missing(); },
+    access: async () => {
+      ensureIdentityKnown();
+      if (identity === null) throw missing();
+    },
     detectImageMimeType: async () => {
+      ensureIdentityKnown();
       if (identity === null) throw missing();
       const handle = await open(expected, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
       try {
-        await verifyHandle(handle, identity);
-        // Pi's detector opens its argument. On the supported Unix hosts this
-        // reopens the verified descriptor, so sniffing cannot follow a swap.
-        return await detectSupportedImageMimeTypeFromFile(process.platform === "win32" ? expected : `/dev/fd/${handle.fd}`);
+        await verifyHandle(handle, identity, requireIdentity);
+        const header = Buffer.alloc(4100);
+        const { bytesRead } = await handle.read(header, 0, header.length, 0);
+        return detectImageMimeTypeFromBuffer(header.subarray(0, bytesRead));
       } finally { await handle.close(); }
     },
     readFile: async () => {
+      ensureIdentityKnown();
       if (identity === null) throw missing();
       const handle = await open(expected, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
       try {
-        await verifyHandle(handle, identity);
+        await verifyHandle(handle, identity, requireIdentity);
         return await handle.readFile();
       } finally {
         await handle.close();
@@ -184,6 +299,7 @@ async function searchWorkspace(name, input, permission, signal) {
   let truncated = scope.truncated === true;
   const glob = name === "find" ? input.pattern : input.glob;
   const matches = (path) => !glob || matchesGlob(glob.includes("/") ? relative(root, path) : basename(path), glob);
+  const requireIdentity = scope.require_identity === true;
   for (const entry of scope.entries) {
     if (signal?.aborted) throw new Error("Operation aborted");
     if (count >= limit || bytes >= MAX_SEARCH_BYTES) { truncated = true; break; }
@@ -197,7 +313,7 @@ async function searchWorkspace(name, input, permission, signal) {
     if (entry.directory) continue;
     const handle = await open(entry.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
-      await verifyHandle(handle, entry.identity);
+      await verifyHandle(handle, entry.identity, requireIdentity);
       const args = ["--no-config", "--json", "--color=never", "--max-count", String(limit - count)];
       if (input.ignoreCase) args.push("--ignore-case");
       if (input.literal) args.push("--fixed-strings");
@@ -325,8 +441,12 @@ export function registerWorkspaceTools(pi, workspaceRoot, authorize, reportUntru
         };
         const expected = typeof permission?.resolved === "string"
           ? permission.resolved : request.path === undefined ? undefined : canonicalTargetPath(request.path);
+        const requireIdentity = permission?.require_identity === true;
         if (SEARCHERS.has(definition.name)) {
           return finish(await searchWorkspace(definition.name, input, permission, signal));
+        }
+        if (requireIdentity && (permission?.identity === undefined || typeof permission?.resolved !== "string")) {
+          throw new Error("Native file identity is unavailable");
         }
         // A search runs on the canonical root Rust decided about, and a
         // read opens the file Rust decided about, by identity when the
@@ -335,9 +455,9 @@ export function registerWorkspaceTools(pi, workspaceRoot, authorize, reportUntru
           throw new Error("Native file target changed after authorization");
         }
         const run = writer && expected !== undefined
-          ? writer(workspaceRoot, { operations: authorizedFileOperations(definition.name, expected, permission?.identity) })
-          : definition.name === "read" && expected !== undefined && permission?.identity !== undefined
-            ? createReadToolDefinition(workspaceRoot, { operations: pinnedReadOperations(expected, permission.identity) })
+          ? writer(workspaceRoot, { operations: authorizedFileOperations(definition.name, expected, permission?.identity, permission?.parent, requireIdentity) })
+          : definition.name === "read" && expected !== undefined && (permission?.identity !== undefined || requireIdentity)
+            ? createReadToolDefinition(workspaceRoot, { operations: pinnedReadOperations(expected, permission.identity, requireIdentity) })
             : definition;
         const target = writer && expected !== undefined ? { ...input, path: expected } : input;
         const result = await run.execute(id, target, signal,

@@ -5,6 +5,7 @@ use crate::agent_harness::native_policy::{
 };
 use crate::custom_connections::taint::{instruction_write_refusal, HARD_LINK_WRITE_REFUSAL};
 
+const INACCESSIBLE_NEXT: &str = "This file or folder could not be verified or accessed, so it was not touched. Check permissions and retry with an ordinary file path.";
 const SEARCH_COVERS_APP_DATA_NEXT: &str = "This search root contains the app's private data folder, so it is not searched. Search a narrower folder, such as the workspace or one of its subfolders.";
 const UNRESOLVABLE_NEXT: &str = "This path goes through a symbolic link that loops or cannot be read, so it is not touched. Use the real file's path.";
 const CREDENTIALS_NEXT: &str = "Credential stores, container runtime folders and shell startup files are not read or written. Do not retry this path.";
@@ -58,6 +59,7 @@ fn refusal_error(refusal: NativeRefusal) -> BrokerError {
         NativeRefusal::SearchCoversAppData => {
             BrokerError::ProtectedPath.with_next(SEARCH_COVERS_APP_DATA_NEXT)
         }
+        NativeRefusal::Inaccessible => BrokerError::ProtectedPath.with_next(INACCESSIBLE_NEXT),
         NativeRefusal::Unresolvable => BrokerError::ProtectedPath.with_next(UNRESOLVABLE_NEXT),
         NativeRefusal::Outside => BrokerError::OutsideWorkspace,
         NativeRefusal::InstructionsAfterUntrustedText => {
@@ -69,25 +71,52 @@ fn refusal_error(refusal: NativeRefusal) -> BrokerError {
     }
 }
 
-/// The `(dev, ino)` of the file a read was allowed on, as strings so that no
-/// JSON number loses precision: the extension opens the file, compares the
-/// descriptor's identity and refuses another file. Null when no file is at
-/// the path yet, so nothing that appears later is read.
-#[cfg(unix)]
-fn read_identity(path: &std::path::Path) -> Option<Value> {
-    use std::os::unix::fs::MetadataExt;
-    Some(match std::fs::metadata(path) {
-        Ok(metadata) => json!({
-            "dev": metadata.dev().to_string(),
-            "ino": metadata.ino().to_string(),
-        }),
-        Err(_) => Value::Null,
-    })
+/// The `(dev, ino)` of the target a native file operation was allowed on, as
+/// strings so that no JSON number loses precision: the extension opens the
+/// file, compares the descriptor's identity and refuses another file. Null when
+/// no file is at the path yet, so nothing that appears later is read. Refuses
+/// inaccessible or non-regular targets before returning an allowance.
+fn probe_identity(path: &std::path::Path) -> Result<Value, BrokerError> {
+    match native_policy::probe_target(path) {
+        native_policy::TargetProbe::RegularFile { dev, ino, .. }
+        | native_policy::TargetProbe::Directory { dev, ino } => Ok(json!({
+            "dev": dev.to_string(),
+            "ino": ino.to_string(),
+        })),
+        native_policy::TargetProbe::Missing => Ok(Value::Null),
+        native_policy::TargetProbe::Inaccessible | native_policy::TargetProbe::Other => {
+            Err(BrokerError::ProtectedPath.with_next(INACCESSIBLE_NEXT))
+        }
+    }
 }
 
-#[cfg(not(unix))]
-fn read_identity(_path: &std::path::Path) -> Option<Value> {
-    None
+fn probe_parent_identity(resolved: &std::path::Path) -> Result<Option<Value>, BrokerError> {
+    let Some(parent) = resolved.parent() else {
+        return Ok(None);
+    };
+    for ancestor in parent.ancestors() {
+        if ancestor.as_os_str().is_empty() {
+            break;
+        }
+        match native_policy::probe_target(ancestor) {
+            native_policy::TargetProbe::Directory { dev, ino } => {
+                return Ok(Some(json!({
+                    "path": ancestor,
+                    "identity": {
+                        "dev": dev.to_string(),
+                        "ino": ino.to_string(),
+                    },
+                })));
+            }
+            native_policy::TargetProbe::Missing => continue,
+            native_policy::TargetProbe::RegularFile { .. }
+            | native_policy::TargetProbe::Inaccessible
+            | native_policy::TargetProbe::Other => {
+                return Err(BrokerError::ProtectedPath.with_next(INACCESSIBLE_NEXT));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Which host tool names a workspace-relative file (`host_file_gate`).
@@ -126,8 +155,12 @@ impl AppToolExecutor {
                     request.tool,
                     NativeTool::Read | NativeTool::Write | NativeTool::Edit
                 ) {
-                    if let Some(identity) = read_identity(&resolved) {
-                        result["identity"] = identity;
+                    result["require_identity"] = json!(true);
+                    result["identity"] = probe_identity(&resolved)?;
+                    if matches!(request.tool, NativeTool::Write | NativeTool::Edit) {
+                        if let Some(parent) = probe_parent_identity(&resolved)? {
+                            result["parent"] = parent;
+                        }
                     }
                 }
                 if matches!(

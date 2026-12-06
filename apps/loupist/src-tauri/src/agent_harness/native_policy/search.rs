@@ -11,22 +11,79 @@ use std::{
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use serde_json::{json, Value};
 
-use super::{decide, Exposure, NativeDecision, NativeRequest, NativeRoots, NativeTool};
+use super::{
+    decide, probe_target, Exposure, NativeDecision, NativeRequest, NativeRoots, NativeTool,
+    TargetProbe,
+};
 
 const MAX_ENTRIES: usize = 10_000;
 const MAX_MANIFEST_BYTES: usize = 2 * 1024 * 1024;
 const MAX_IGNORE_BYTES: u64 = 64 * 1024;
 const MAX_DEPTH: usize = 64;
 
-#[cfg(unix)]
-pub fn identity(metadata: &fs::Metadata) -> Value {
-    use std::os::unix::fs::MetadataExt;
-    json!({"dev": metadata.dev().to_string(), "ino": metadata.ino().to_string()})
+fn identity_json(dev: u64, ino: u64) -> Value {
+    json!({"dev": dev.to_string(), "ino": ino.to_string()})
 }
 
-#[cfg(not(unix))]
-pub fn identity(_metadata: &fs::Metadata) -> Value {
-    Value::Null
+fn open_verified_ignore_file(
+    path: &Path,
+    expected_dev: u64,
+    expected_ino: u64,
+) -> Option<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        let file = options.open(path).ok()?;
+        let after = file.metadata().ok()?;
+        if !after.is_file()
+            || after.nlink() != 1
+            || after.len() > MAX_IGNORE_BYTES
+            || after.dev() != expected_dev
+            || after.ino() != expected_ino
+        {
+            return None;
+        }
+        Some(file)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
+        const FILE_SHARE_READ: u32 = 0x0000_0001;
+        options
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        let file = options.open(path).ok()?;
+        if !crate::fs::windows::handle_is_allowed(
+            &file,
+            crate::fs::WindowsEntryPolicy::WorkspaceLocalAccess,
+        )
+        .ok()?
+            || !crate::fs::windows::file_is_regular_disk(&file)
+        {
+            return None;
+        }
+        let (after_id, links, attrs) = crate::fs::windows::file_information(&file).ok()?;
+        let len = file.metadata().ok()?.len();
+        if (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0
+            || links != 1
+            || len > MAX_IGNORE_BYTES
+            || after_id.device != expected_dev
+            || after_id.inode != expected_ino
+        {
+            return None;
+        }
+        Some(file)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (path, expected_dev, expected_ino);
+        None
+    }
 }
 
 fn allowed(path: &Path, roots: &NativeRoots, exposure: Exposure) -> bool {
@@ -52,26 +109,12 @@ fn ignore_rules(directory: &Path, roots: &NativeRoots, exposure: Exposure) -> Gi
         if !allowed(&path, roots, exposure) {
             continue;
         }
-        let Ok(before) = fs::symlink_metadata(&path) else {
+        let TargetProbe::RegularFile { dev, ino, nlink: 1 } = probe_target(&path) else {
             continue;
         };
-        if !before.is_file() || before.len() > MAX_IGNORE_BYTES {
-            continue;
-        }
-        let mut options = fs::OpenOptions::new();
-        options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-        }
-        let Ok(file) = options.open(&path) else {
+        let Some(file) = open_verified_ignore_file(&path, dev, ino) else {
             continue;
         };
-        let Ok(after) = file.metadata() else { continue };
-        if !after.is_file() || identity(&before) != identity(&after) {
-            continue;
-        }
         let mut text = String::new();
         if file
             .take(MAX_IGNORE_BYTES + 1)
@@ -111,9 +154,8 @@ impl Scan<'_> {
         true
     }
 
-    fn add(&mut self, path: &Path, metadata: &fs::Metadata) {
-        let entry =
-            json!({"path": path, "directory": metadata.is_dir(), "identity": identity(metadata)});
+    fn add(&mut self, path: &Path, is_dir: bool, identity: Value) {
+        let entry = json!({"path": path, "directory": is_dir, "identity": identity});
         self.bytes += entry.to_string().len();
         self.entries.push(entry);
     }
@@ -165,6 +207,19 @@ impl Scan<'_> {
             if !(metadata.is_file() || metadata.is_dir()) {
                 continue;
             }
+            let entry_identity = match probe_target(&path) {
+                TargetProbe::Directory { dev, ino } if metadata.is_dir() => identity_json(dev, ino),
+                TargetProbe::RegularFile { dev, ino, nlink: 1 } if metadata.is_file() => {
+                    identity_json(dev, ino)
+                }
+                TargetProbe::Directory { .. }
+                | TargetProbe::RegularFile { .. }
+                | TargetProbe::Other => continue,
+                TargetProbe::Missing | TargetProbe::Inaccessible => {
+                    self.truncated = true;
+                    continue;
+                }
+            };
             if recursive {
                 let ignored = rules
                     .iter()
@@ -178,7 +233,7 @@ impl Scan<'_> {
                     continue;
                 }
             }
-            self.add(&path, &metadata);
+            self.add(&path, metadata.is_dir(), entry_identity);
             if recursive && metadata.is_dir() {
                 self.walk(&path, true, &rules, depth + 1)?;
             }
@@ -193,7 +248,6 @@ pub fn snapshot(
     exposure: Exposure,
     recursive: bool,
 ) -> io::Result<Value> {
-    let metadata = fs::metadata(root)?;
     let mut scan = Scan {
         roots,
         exposure,
@@ -203,18 +257,33 @@ pub fn snapshot(
         started: Instant::now(),
         truncated: false,
     };
-    if metadata.is_dir() {
-        scan.walk(root, recursive, &[], 0)?;
-    } else if metadata.is_file() && allowed(root, roots, exposure) {
-        scan.add(root, &metadata);
-    } else {
-        return Err(io::Error::other(
-            "Search target is not a regular file or directory",
-        ));
-    }
+    let directory = match probe_target(root) {
+        TargetProbe::Directory { .. } => {
+            scan.walk(root, recursive, &[], 0)?;
+            true
+        }
+        TargetProbe::RegularFile { dev, ino, nlink: 1 } if allowed(root, roots, exposure) => {
+            scan.add(root, false, identity_json(dev, ino));
+            false
+        }
+        TargetProbe::Missing => {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "Workspace file or directory not found",
+            ));
+        }
+        TargetProbe::RegularFile { .. } | TargetProbe::Inaccessible | TargetProbe::Other => {
+            return Err(io::Error::other(
+                "Search target is not a regular file or directory",
+            ));
+        }
+    };
     scan.entries
         .sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
-    Ok(
-        json!({"directory": metadata.is_dir(), "entries": scan.entries, "truncated": scan.truncated}),
-    )
+    Ok(json!({
+        "directory": directory,
+        "entries": scan.entries,
+        "truncated": scan.truncated,
+        "require_identity": true,
+    }))
 }

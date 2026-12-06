@@ -64,6 +64,7 @@ struct Source {
     output_name: String,
     files: BTreeMap<String, FileStamp>,
     dirs: BTreeMap<String, Identity>,
+    case_sensitive_dirs: BTreeMap<String, bool>,
 }
 
 #[derive(Debug)]
@@ -268,6 +269,9 @@ fn prepare_snapshot(
     }
     let host = workspace_handles.last().expect("workspace handle");
     let root = fs::info(host).map_err(snapshot_error)?.identity;
+    let root_case_sensitive = fs::directory_is_case_sensitive(host).map_err(snapshot_error)?;
+    let mut case_sensitive_dirs = BTreeMap::new();
+    case_sensitive_dirs.insert(String::new(), root_case_sensitive);
     let mut source = Source {
         roots: roots.clone(),
         root,
@@ -277,6 +281,7 @@ fn prepare_snapshot(
         output_name: RESERVED_OUTPUTS.into(),
         files: BTreeMap::new(),
         dirs: BTreeMap::new(),
+        case_sensitive_dirs,
     };
     let attachment_handles = open_grant(&roots.python_attachments, &roots.attachments);
     let scratch_handles = open_grant(&roots.python_scratch, &roots.scratch);
@@ -429,6 +434,7 @@ impl Prepared {
             };
             source.sync_directory(
                 name,
+                "",
                 &source.roots.workspace.join(actual),
                 name.as_ref(),
                 actual.as_ref(),
@@ -456,6 +462,11 @@ impl Scan {
         prepared: &mut Prepared,
     ) -> Result<(), PythonError> {
         let workspace_top = tree.kind == Root::Workspace && depth == 0;
+        let root_case_sensitive = source
+            .case_sensitive_dirs
+            .get("")
+            .copied()
+            .unwrap_or(true);
         let remaining = MAX_TREE_ENTRIES.saturating_sub(self.visited);
         let mut selected = BTreeMap::new();
         let mut outputs_file = false;
@@ -463,7 +474,12 @@ impl Scan {
             let Some(name) = entry.name.to_str().filter(|name| fs::safe_name(name)) else {
                 return true;
             };
-            let outputs = workspace_top && name.eq_ignore_ascii_case(RESERVED_OUTPUTS);
+            let outputs = workspace_top
+                && if root_case_sensitive {
+                    name == RESERVED_OUTPUTS
+                } else {
+                    name.eq_ignore_ascii_case(RESERVED_OUTPUTS)
+                };
             if outputs && entry.attrs & FILE_ATTRIBUTE_REPARSE_POINT == 0 && !entry.directory() {
                 outputs_file = true;
                 return false;
@@ -491,7 +507,12 @@ impl Scan {
             return Err(PythonError::failed("workspace outputs must be a directory; rename the outputs file before running Python"));
         }
         for ((_, _, name), entry) in selected {
-            let outputs = workspace_top && name.eq_ignore_ascii_case(RESERVED_OUTPUTS);
+            let outputs = workspace_top
+                && if root_case_sensitive {
+                    name == RESERVED_OUTPUTS
+                } else {
+                    name.eq_ignore_ascii_case(RESERVED_OUTPUTS)
+                };
             let guest_name = if outputs { RESERVED_OUTPUTS } else { &name };
             let actual = join(actual_parent, &name);
             let guest_path = join(guest_parent, guest_name);
@@ -556,13 +577,22 @@ impl Scan {
                     {
                         fs::directory(guest, guest_name.as_ref()).map_err(snapshot_error)?
                     }
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                        prepared.omit(omission(tree.kind, &guest_path, true), true);
+                        continue;
+                    }
                     Err(error) => return Err(snapshot_error(error)),
                 };
                 if workspace_top {
                     prepared.writable.push(guest_name.to_owned());
                 }
                 if tree.kind == Root::Workspace {
+                    let dir_case_sensitive =
+                        fs::directory_is_case_sensitive(&opened).map_err(snapshot_error)?;
                     source.dirs.insert(guest_path.clone(), info.identity);
+                    source
+                        .case_sensitive_dirs
+                        .insert(guest_path.clone(), dir_case_sensitive);
                 }
                 tree.directories.insert(actual.clone(), info.identity);
                 self.tree(
@@ -705,25 +735,59 @@ fn checked_entry(parent: &File, name: &str, access: u32, share: u32) -> io::Resu
 }
 
 impl Source {
-    fn dir_entry<'a>(&'a self, path: &str) -> Option<(&'a str, &'a Identity)> {
-        if let Some((key, identity)) = self.dirs.get_key_value(path) {
+    fn parent_is_case_sensitive(&self, parent_source_path: &str) -> bool {
+        // Fail closed: treat any unknown parent directory as case-sensitive.
+        self.case_sensitive_dirs
+            .get(parent_source_path)
+            .copied()
+            .unwrap_or(true)
+    }
+
+    fn dir_entry<'a>(&'a self, parent_source_path: &str, name: &str) -> Option<(&'a str, &'a Identity)> {
+        let exact = join(parent_source_path, name);
+        if let Some((key, identity)) = self.dirs.get_key_value(&exact) {
             return Some((key.as_str(), identity));
         }
-        let lower = path.to_lowercase();
+        if self.parent_is_case_sensitive(parent_source_path) {
+            return None;
+        }
+        let prefix = if parent_source_path.is_empty() {
+            String::new()
+        } else {
+            format!("{parent_source_path}/")
+        };
+        let lower = name.to_lowercase();
         self.dirs
-            .iter()
-            .find(|(key, _)| key.to_lowercase() == lower)
+            .range(prefix.clone()..)
+            .take_while(|(key, _)| key.starts_with(&prefix))
+            .find(|(key, _)| {
+                let rest = &key[prefix.len()..];
+                !rest.contains('/') && rest.to_lowercase() == lower
+            })
             .map(|(key, identity)| (key.as_str(), identity))
     }
 
-    fn file_stamp(&self, path: &str) -> Option<&FileStamp> {
-        if let Some(stamp) = self.files.get(path) {
+    fn file_stamp(&self, parent_source_path: &str, name: &str) -> Option<&FileStamp> {
+        let exact = join(parent_source_path, name);
+        if let Some(stamp) = self.files.get(&exact) {
             return Some(stamp);
         }
-        let lower = path.to_lowercase();
+        if self.parent_is_case_sensitive(parent_source_path) {
+            return None;
+        }
+        let prefix = if parent_source_path.is_empty() {
+            String::new()
+        } else {
+            format!("{parent_source_path}/")
+        };
+        let lower = name.to_lowercase();
         self.files
-            .iter()
-            .find(|(key, _)| key.to_lowercase() == lower)
+            .range(prefix.clone()..)
+            .take_while(|(key, _)| key.starts_with(&prefix))
+            .find(|(key, _)| {
+                let rest = &key[prefix.len()..];
+                !rest.contains('/') && rest.to_lowercase() == lower
+            })
             .map(|(_, stamp)| stamp)
     }
 
@@ -735,6 +799,7 @@ impl Source {
     fn sync_directory(
         &self,
         path: &str,
+        source_parent: &str,
         target: &Path,
         guest_name: &OsStr,
         host_name: &OsStr,
@@ -760,7 +825,8 @@ impl Source {
                 return Ok(());
             }
         };
-        let expected_entry = self.dir_entry(path);
+        let expected_entry = name_from_os(guest_name)
+            .and_then(|name| self.dir_entry(source_parent, name));
         let expected = expected_entry.map(|(_, identity)| identity);
         let source_path = expected_entry.map(|(key, _)| key).unwrap_or(path);
         let host = match fs::open_entry(
@@ -844,6 +910,7 @@ impl Source {
             if entry.directory() {
                 self.sync_directory(
                     &child_path,
+                    source_path,
                     &target,
                     name.as_ref(),
                     name.as_ref(),
@@ -852,9 +919,19 @@ impl Source {
                     report,
                 )?;
             } else {
-                self.sync_file(&child_path, name, &target, &host, &guest, entry, report)?;
+                self.sync_file(
+                    &child_path,
+                    source_path,
+                    name,
+                    &target,
+                    &host,
+                    &guest,
+                    entry,
+                    report,
+                )?;
             }
         }
+        let dir_case_sensitive = self.parent_is_case_sensitive(source_path);
         let prefix = format!("{source_path}/");
         for (child, _) in self
             .dirs
@@ -862,11 +939,14 @@ impl Source {
             .take_while(|(child, _)| child.starts_with(&prefix))
         {
             let rest = &child[prefix.len()..];
-            if !rest.contains('/')
-                && !entries
+            let still_present = if dir_case_sensitive {
+                entries.contains_key(rest)
+            } else {
+                entries
                     .keys()
                     .any(|entry_name| entry_name.to_lowercase() == rest.to_lowercase())
-            {
+            };
+            if !rest.contains('/') && !still_present {
                 report.conflict(child, "directory_removed");
             }
         }
@@ -882,10 +962,11 @@ impl Source {
             if rest.contains('/') || entries.contains_key(rest) {
                 continue;
             }
-            // A case-only rename or short-name alias must never appear to be a
-            // deletion. Only absence confirmed by Windows lookup permits one.
-            if !fs::open_entry(&guest, rest.as_ref(), fs::HOST_READ, FILE_SHARE_READ)
-                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+            if !dir_case_sensitive
+                // A case-only rename or short-name alias in a case-insensitive folder
+                // must never appear to be a deletion. Only confirmed absence permits one.
+                && !fs::open_entry(&guest, rest.as_ref(), fs::HOST_READ, FILE_SHARE_READ)
+                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
             {
                 continue;
             }
@@ -898,6 +979,7 @@ impl Source {
     fn sync_file(
         &self,
         path: &str,
+        source_parent: &str,
         name: &str,
         target: &Path,
         host: &File,
@@ -941,7 +1023,7 @@ impl Source {
             return Ok(());
         }
         let digest = hash(&bytes);
-        let stamp = self.file_stamp(path);
+        let stamp = self.file_stamp(source_parent, name);
         if stamp.is_some_and(|stamp| stamp.digest == digest) {
             return Ok(());
         }
@@ -1304,6 +1386,10 @@ fn omission(root: Root, path: &str, directory: bool) -> String {
         root.prefix(),
         if directory { "/" } else { "" }
     )
+}
+
+fn name_from_os(name: &OsStr) -> Option<&str> {
+    name.to_str()
 }
 
 fn parent_and_name(path: &str) -> (&str, &str) {

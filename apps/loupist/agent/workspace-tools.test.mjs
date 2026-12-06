@@ -374,3 +374,89 @@ test("native tools forward complete arguments to Rust before any execution", asy
   }
   assert.equal(existsSync(join(workspace, "bad.txt")), false);
 });
+
+test("required identity fails closed on atomic save swaps, missing identity, parent swaps, and case mismatches", async (t) => {
+  const { workspace, privateRuntime } = workspaceFixture(t);
+  const target = join(workspace, "report.txt");
+  writeFileSync(target, "original version\n");
+
+  // 1. Atomic save replacement between grant and read rejects instead of falling back.
+  const swappedRead = toolsAuthorizedBy(workspace, async () => {
+    const perm = localPermission("read", { path: target });
+    const replacement = join(workspace, "report.txt.tmp");
+    writeFileSync(replacement, "replaced via atomic rename\n");
+    rmSync(target);
+    writeFileSync(target, "replaced via atomic rename\n");
+    rmSync(replacement);
+    return { ...perm, require_identity: true };
+  });
+  await assert.rejects(
+    swappedRead.get("read").execute("atomic-read", { path: "report.txt" }, undefined, undefined, { cwd: privateRuntime }),
+    /target changed after authorization/,
+  );
+
+  // 2. Host flagging require_identity without identity fails closed for read, write, and grep.
+  const missingRead = toolsAuthorizedBy(workspace, async () => ({
+    allowed: true,
+    resolved: canonicalTargetPath(target),
+    require_identity: true,
+  }));
+  await assert.rejects(
+    missingRead.get("read").execute("no-id-read", { path: "report.txt" }, undefined, undefined, { cwd: privateRuntime }),
+    /identity is unavailable/,
+  );
+  await assert.rejects(
+    missingRead.get("write").execute("no-id-write", { path: "report.txt", content: "x\n" }, undefined, undefined, { cwd: privateRuntime }),
+    /identity is unavailable/,
+  );
+  const nullSearch = toolsAuthorizedBy(workspace, async () => ({
+    allowed: true,
+    resolved: workspace,
+    search: {
+      directory: true,
+      require_identity: true,
+      entries: [{ path: target, directory: false, identity: null }],
+      truncated: false,
+    },
+  }));
+  await assert.rejects(
+    nullSearch.get("grep").execute("null-grep", { pattern: "replaced" }, undefined, undefined, { cwd: privateRuntime }),
+    /identity is unavailable/,
+  );
+
+  // 3. Parent directory replaced between grant and missing-leaf write prevents mkdir and O_CREAT.
+  const subdir = join(workspace, "sub");
+  mkdirSync(subdir);
+  const changedParent = toolsAuthorizedBy(workspace, async () => {
+    const parentStat = statSync(subdir, { bigint: true });
+    rmSync(subdir, { recursive: true, force: true });
+    mkdirSync(subdir);
+    return {
+      allowed: true,
+      resolved: join(subdir, "nested/new.txt"),
+      require_identity: true,
+      identity: null,
+      parent: {
+        path: subdir,
+        identity: { dev: String(parentStat.dev), ino: String(parentStat.ino) },
+      },
+    };
+  });
+  await assert.rejects(
+    changedParent.get("write").execute("parent-swap", { path: "sub/nested/new.txt", content: "x\n" }, undefined, undefined, { cwd: privateRuntime }),
+    /target changed after authorization/,
+  );
+  assert.equal(existsSync(join(subdir, "nested")), false);
+
+  // 4. Case-mismatched resolved path is rejected by exact sameTarget verification.
+  const mismatchedCase = toolsAuthorizedBy(workspace, async () => ({
+    allowed: true,
+    resolved: join(workspace, "REPORT.TXT"),
+    require_identity: true,
+    identity: manifestEntry(target).identity,
+  }));
+  await assert.rejects(
+    mismatchedCase.get("write").execute("case-mismatch", { path: "report.txt", content: "x\n" }, undefined, undefined, { cwd: privateRuntime }),
+    /target changed after authorization/,
+  );
+});

@@ -15,8 +15,12 @@ use windows_sys::Win32::{
 };
 
 use super::{
-    handle_has_disallowed_reparse, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-    FILE_SHARE_READ, FILE_SHARE_WRITE,
+    handle_is_allowed, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+    FILE_SHARE_WRITE,
+};
+use crate::fs::WindowsEntryPolicy;
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY,
 };
 
 const FILE_OPEN: u32 = 1;
@@ -64,10 +68,54 @@ extern "system" {
         ea_buffer: *const c_void,
         ea_length: u32,
     ) -> i32;
+    fn NtQueryDirectoryFile(
+        file_handle: *mut c_void,
+        event: *mut c_void,
+        apc_routine: *mut c_void,
+        apc_context: *const c_void,
+        io_status_block: *mut IoStatusBlock,
+        file_information: *mut c_void,
+        length: u32,
+        file_information_class: i32,
+        return_single_entry: u8,
+        file_name: *const UnicodeString,
+        restart_scan: u8,
+    ) -> i32;
 }
 
-/// Uses the parent handle and a single name, with no reparse processing. The
-/// handle is checked before callers can read it or traverse through it.
+fn directory_entry_allows_local(parent: &File, object_name: &UnicodeString) -> io::Result<bool> {
+    const FILE_ID_BOTH_DIRECTORY_INFORMATION: i32 = 37;
+    const LOCAL_UNAVAILABLE: u32 = 0x0000_1000 | 0x0004_0000 | 0x0040_0000;
+    let mut storage = [0u64; 128];
+    let mut status_block = std::mem::MaybeUninit::uninit();
+    // SAFETY: `parent` is a live directory handle, `object_name` points to a
+    // valid UTF-16 slice, and `storage` is 1024-byte aligned writable storage.
+    let status = unsafe {
+        NtQueryDirectoryFile(
+            parent.as_raw_handle(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null(),
+            status_block.as_mut_ptr(),
+            storage.as_mut_ptr().cast(),
+            std::mem::size_of_val(&storage) as u32,
+            FILE_ID_BOTH_DIRECTORY_INFORMATION,
+            1,
+            object_name,
+            1,
+        )
+    };
+    if status < 0 {
+        // SAFETY: `RtlNtStatusToDosError` converts any NTSTATUS code.
+        let code = unsafe { RtlNtStatusToDosError(status) };
+        return Err(io::Error::from_raw_os_error(code as i32));
+    }
+    // SAFETY: successful `NtQueryDirectoryFile` initialized the leading record.
+    let record = unsafe { storage.as_ptr().cast::<FILE_ID_BOTH_DIR_INFO>().read_unaligned() };
+    Ok((record.FileAttributes & LOCAL_UNAVAILABLE) == 0)
+}
+
+/// Uses the parent handle and a single name, enforcing `WindowsEntryPolicy::StrictNoReparse`.
 ///
 /// # Safety
 /// A supplied descriptor must be a complete self-relative Windows security
@@ -80,6 +128,36 @@ pub(crate) unsafe fn open_child_no_reparse(
     disposition: u32,
     options: u32,
     security_descriptor: Option<&[usize]>,
+) -> io::Result<File> {
+    unsafe {
+        open_child_with_policy(
+            parent,
+            name,
+            access,
+            share,
+            disposition,
+            options,
+            security_descriptor,
+            WindowsEntryPolicy::StrictNoReparse,
+        )
+    }
+}
+
+/// Uses the parent handle and a single name, enforcing `policy` on the opened handle.
+///
+/// # Safety
+/// A supplied descriptor must be a complete self-relative Windows security
+/// descriptor with every referenced field contained in the aligned slice.
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn open_child_with_policy(
+    parent: &File,
+    name: &OsStr,
+    access: u32,
+    share: u32,
+    disposition: u32,
+    options: u32,
+    security_descriptor: Option<&[usize]>,
+    policy: WindowsEntryPolicy,
 ) -> io::Result<File> {
     let invalid_name = || io::Error::new(io::ErrorKind::InvalidInput, "invalid relative name");
     let wide = name.encode_wide().collect::<Vec<_>>();
@@ -138,7 +216,14 @@ pub(crate) unsafe fn open_child_no_reparse(
     }
     // SAFETY: NtCreateFile succeeded and transferred ownership of the handle.
     let file = unsafe { File::from_raw_handle(raw) };
-    if handle_has_disallowed_reparse(&file)? {
+    if !handle_is_allowed(&file, policy)? {
+        return Err(io::Error::from_raw_os_error(ERROR_CANT_ACCESS_FILE as i32));
+    }
+    if policy == WindowsEntryPolicy::WorkspaceLocalAccess
+        && disposition == FILE_OPEN
+        && (options & FILE_DIRECTORY_FILE) != 0
+        && !directory_entry_allows_local(parent, &object_name)?
+    {
         return Err(io::Error::from_raw_os_error(ERROR_CANT_ACCESS_FILE as i32));
     }
     Ok(file)
@@ -148,23 +233,40 @@ pub(crate) fn open_child_directory(parent: &File, name: &OsStr) -> io::Result<Fi
     // SAFETY: no security descriptor is passed. Omit delete sharing so this
     // directory cannot be moved out of its parent during its use.
     unsafe {
-        open_child_no_reparse(
+        open_child_with_policy(
             parent,
             name,
-            FILE_TRAVERSE,
+            FILE_TRAVERSE | FILE_LIST_DIRECTORY,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             FILE_OPEN,
             FILE_DIRECTORY_FILE,
             None,
+            WindowsEntryPolicy::WorkspaceTraverseDirectory,
+        )
+    }
+}
+
+pub(crate) fn open_child_directory_for_list(parent: &File, name: &OsStr) -> io::Result<File> {
+    // SAFETY: no security descriptor is passed. Requires full local availability.
+    unsafe {
+        open_child_with_policy(
+            parent,
+            name,
+            FILE_TRAVERSE | FILE_LIST_DIRECTORY,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            FILE_OPEN,
+            FILE_DIRECTORY_FILE,
+            None,
+            WindowsEntryPolicy::WorkspaceLocalAccess,
         )
     }
 }
 
 pub(crate) fn open_child_regular(parent: &File, name: &OsStr) -> io::Result<File> {
     // SAFETY: no security descriptor is passed. Deny in-place writes and
-    // pathname replacement while the read handle is alive.
+    // pathname replacement while the read handle is alive, and require local availability.
     unsafe {
-        open_child_no_reparse(
+        open_child_with_policy(
             parent,
             name,
             FILE_GENERIC_READ,
@@ -172,15 +274,16 @@ pub(crate) fn open_child_regular(parent: &File, name: &OsStr) -> io::Result<File
             FILE_OPEN,
             FILE_NON_DIRECTORY_FILE,
             None,
+            WindowsEntryPolicy::WorkspaceLocalAccess,
         )
     }
 }
 
 /// Inspect an entry for Explorer without opening its contents or excluding its writer.
 pub(crate) fn open_child_for_reveal(parent: &File, name: &OsStr) -> io::Result<File> {
-    // SAFETY: the parent is pinned and the single named entry cannot be reparsed.
+    // SAFETY: the parent is pinned and non-cloud reparse targets are refused.
     unsafe {
-        open_child_no_reparse(
+        open_child_with_policy(
             parent,
             name,
             FILE_READ_ATTRIBUTES,
@@ -188,6 +291,7 @@ pub(crate) fn open_child_for_reveal(parent: &File, name: &OsStr) -> io::Result<F
             FILE_OPEN,
             0,
             None,
+            WindowsEntryPolicy::WorkspaceLocalAccess,
         )
     }
 }

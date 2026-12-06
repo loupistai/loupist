@@ -497,3 +497,126 @@ fn allows_non_content_indexed_and_case_only_replaced_files_without_blocking_open
         b"new,2"
     );
 }
+
+#[test]
+fn source_reconciliation_respects_parent_case_sensitivity_for_distinct_siblings_and_aliases() {
+    let fixture = Fixture::new();
+    let root_id = fs::info(fs::open_absolute(&fixture.roots.workspace).unwrap().last().unwrap())
+        .unwrap()
+        .identity;
+    let id_a = Identity {
+        volume: 1,
+        index: 101,
+        created: 1,
+    };
+    let id_b = Identity {
+        volume: 1,
+        index: 202,
+        created: 2,
+    };
+    let mut dirs = BTreeMap::new();
+    dirs.insert("Research".into(), id_a);
+    dirs.insert("RESEARCH".into(), id_b);
+    let mut files = BTreeMap::new();
+    files.insert(
+        "Research/Note.md".into(),
+        FileStamp {
+            identity: id_a,
+            digest: hash(b"upper"),
+        },
+    );
+    files.insert(
+        "RESEARCH/Note.md".into(),
+        FileStamp {
+            identity: id_b,
+            digest: hash(b"caps"),
+        },
+    );
+
+    // Case-sensitive parent keeps `Research` and `RESEARCH` distinct and never folds missing files.
+    let mut cs_dirs = BTreeMap::new();
+    cs_dirs.insert(String::new(), true);
+    cs_dirs.insert("Research".into(), true);
+    cs_dirs.insert("RESEARCH".into(), true);
+    let cs_source = Source {
+        roots: fixture.roots.clone(),
+        root: root_id,
+        protected: BTreeSet::new(),
+        runtime: RuntimeProtection::default(),
+        private_staging: root_id,
+        output_name: RESERVED_OUTPUTS.into(),
+        files: files.clone(),
+        dirs: dirs.clone(),
+        case_sensitive_dirs: cs_dirs,
+    };
+    assert_eq!(cs_source.dir_entry("", "Research"), Some(("Research", &id_a)));
+    assert_eq!(cs_source.dir_entry("", "RESEARCH"), Some(("RESEARCH", &id_b)));
+    assert!(cs_source.dir_entry("", "research").is_none());
+    assert!(cs_source.file_stamp("Research", "note.md").is_none());
+    assert_eq!(
+        cs_source.file_stamp("Research", "Note.md").map(|s| s.digest),
+        Some(hash(b"upper"))
+    );
+
+    // Case-insensitive parent folds `research` -> `Research` and `note.md` -> `Note.md`.
+    let mut ci_dirs = BTreeMap::new();
+    ci_dirs.insert("notes".into(), id_a);
+    let mut ci_files = BTreeMap::new();
+    ci_files.insert(
+        "notes/Note.md".into(),
+        FileStamp {
+            identity: id_a,
+            digest: hash(b"lower"),
+        },
+    );
+    let mut ci_flags = BTreeMap::new();
+    ci_flags.insert(String::new(), false);
+    ci_flags.insert("notes".into(), false);
+    let ci_source = Source {
+        roots: fixture.roots.clone(),
+        root: root_id,
+        protected: BTreeSet::new(),
+        runtime: RuntimeProtection::default(),
+        private_staging: root_id,
+        output_name: RESERVED_OUTPUTS.into(),
+        files: ci_files,
+        dirs: ci_dirs,
+        case_sensitive_dirs: ci_flags,
+    };
+    assert_eq!(ci_source.dir_entry("", "NOTES"), Some(("notes", &id_a)));
+    assert_eq!(
+        ci_source.file_stamp("notes", "note.md").map(|s| s.digest),
+        Some(hash(b"lower"))
+    );
+
+    assert!(cs_source.parent_is_case_sensitive("unrecorded_parent"));
+
+    // Real NTFS case-insensitive alias test: workspace root case variant still resolves and edits cleanly.
+    let alias_path = fixture
+        .roots
+        .workspace
+        .to_string_lossy()
+        .replace("research", "RESEARCH");
+    disk::write(fixture.host("notes/alias.txt"), b"initial").unwrap();
+    let _ = fs::directory_is_case_sensitive(
+        fs::open_absolute(&fixture.roots.workspace)
+            .unwrap()
+            .last()
+            .unwrap(),
+    )
+    .unwrap();
+    let alias_roots = NativeRoots::new(
+        Path::new(&alias_path),
+        &fixture.roots.global,
+        &fixture.roots.app_data,
+        &fixture.roots.loupist_data,
+        &fixture.roots.scratch,
+        &fixture.roots.attachments,
+        None,
+    );
+    let prepared = prepare(&alias_roots).unwrap();
+    assert_eq!(
+        disk::read(guest(&prepared, "notes/alias.txt")).unwrap(),
+        b"initial"
+    );
+}
