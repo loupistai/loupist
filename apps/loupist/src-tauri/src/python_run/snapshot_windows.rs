@@ -149,7 +149,13 @@ struct Scan {
 }
 
 pub(crate) fn prepare_sealed() -> Result<Prepared, PythonError> {
-    let prepared = Prepared::new()?;
+    let prepared = Prepared::new(None)?;
+    prepared.guest_roots()?;
+    Ok(prepared)
+}
+
+pub(crate) fn prepare_sealed_with_fallback(fallback: &Path) -> Result<Prepared, PythonError> {
+    let prepared = Prepared::new(Some(fallback))?;
     prepared.guest_roots()?;
     Ok(prepared)
 }
@@ -159,13 +165,45 @@ pub(crate) fn prepare(
     runtime: &Path,
     worker: &Path,
 ) -> Result<Prepared, PythonError> {
+    prepare_inner(roots, runtime, worker, None)
+}
+
+pub(crate) fn prepare_with_fallback(
+    roots: &NativeRoots,
+    runtime: &Path,
+    worker: &Path,
+    fallback: &Path,
+) -> Result<Prepared, PythonError> {
+    prepare_inner(roots, runtime, worker, Some(fallback))
+}
+
+fn prepare_inner(
+    roots: &NativeRoots,
+    runtime: &Path,
+    worker: &Path,
+    fallback: Option<&Path>,
+) -> Result<Prepared, PythonError> {
     let app = app_executable().map_err(snapshot_error)?;
     let (Some(install), Some(worker_directory)) = (app.parent(), worker.parent()) else {
         return Err(PythonError::failed("Python runtime is untrusted"));
     };
     let runtime = RuntimeProtection::new([install, runtime, worker_directory])?;
-    let staging = Staging::new().map_err(snapshot_error)?;
+    let staging = staging_with_fallback(fallback).map_err(snapshot_error)?;
     prepare_snapshot(roots, runtime, staging)
+}
+
+fn staging_with_fallback(fallback: Option<&Path>) -> io::Result<Staging> {
+    match Staging::new() {
+        Ok(staging) => Ok(staging),
+        Err(primary) => {
+            let Some(fallback) = fallback else {
+                return Err(primary);
+            };
+            let staging_root = fallback.join("staging");
+            std::fs::create_dir_all(&staging_root)?;
+            Staging::new_in(&staging_root)
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -317,8 +355,8 @@ fn open_grant(grant: &WindowsPythonGrant, logical: &Path) -> Option<Vec<File>> {
 }
 
 impl Prepared {
-    fn new() -> Result<Self, PythonError> {
-        let staging = Staging::new().map_err(snapshot_error)?;
+    fn new(fallback: Option<&Path>) -> Result<Self, PythonError> {
+        let staging = staging_with_fallback(fallback).map_err(snapshot_error)?;
         Ok(Self::with_staging(staging))
     }
 
@@ -667,6 +705,28 @@ fn checked_entry(parent: &File, name: &str, access: u32, share: u32) -> io::Resu
 }
 
 impl Source {
+    fn dir_entry<'a>(&'a self, path: &str) -> Option<(&'a str, &'a Identity)> {
+        if let Some((key, identity)) = self.dirs.get_key_value(path) {
+            return Some((key.as_str(), identity));
+        }
+        let lower = path.to_lowercase();
+        self.dirs
+            .iter()
+            .find(|(key, _)| key.to_lowercase() == lower)
+            .map(|(key, identity)| (key.as_str(), identity))
+    }
+
+    fn file_stamp(&self, path: &str) -> Option<&FileStamp> {
+        if let Some(stamp) = self.files.get(path) {
+            return Some(stamp);
+        }
+        let lower = path.to_lowercase();
+        self.files
+            .iter()
+            .find(|(key, _)| key.to_lowercase() == lower)
+            .map(|(_, stamp)| stamp)
+    }
+
     fn writable_path(&self, target: &Path) -> bool {
         !self.runtime.includes_path(target) && Root::Workspace.admits(target, &self.roots)
     }
@@ -700,7 +760,9 @@ impl Source {
                 return Ok(());
             }
         };
-        let expected = self.dirs.get(path);
+        let expected_entry = self.dir_entry(path);
+        let expected = expected_entry.map(|(_, identity)| identity);
+        let source_path = expected_entry.map(|(key, _)| key).unwrap_or(path);
         let host = match fs::open_entry(
             host_parent,
             host_name,
@@ -793,14 +855,18 @@ impl Source {
                 self.sync_file(&child_path, name, &target, &host, &guest, entry, report)?;
             }
         }
-        let prefix = format!("{path}/");
+        let prefix = format!("{source_path}/");
         for (child, _) in self
             .dirs
             .range(prefix.clone()..)
             .take_while(|(child, _)| child.starts_with(&prefix))
         {
             let rest = &child[prefix.len()..];
-            if !rest.contains('/') && !entries.contains_key(rest) {
+            if !rest.contains('/')
+                && !entries
+                    .keys()
+                    .any(|entry_name| entry_name.to_lowercase() == rest.to_lowercase())
+            {
                 report.conflict(child, "directory_removed");
             }
         }
@@ -875,14 +941,14 @@ impl Source {
             return Ok(());
         }
         let digest = hash(&bytes);
-        let stamp = self.files.get(path);
+        let stamp = self.file_stamp(path);
+        if stamp.is_some_and(|stamp| stamp.digest == digest) {
+            return Ok(());
+        }
         let existing = match checked_entry(host, name, fs::HOST_READ, FILE_SHARE_READ) {
             Ok((file, info)) => {
                 if let Err(reason) = validate_host(&file, &info, stamp, false) {
                     report.conflict(path, reason);
-                    return Ok(());
-                }
-                if stamp.is_some_and(|stamp| stamp.digest == digest) {
                     return Ok(());
                 }
                 // Acquire a DELETE-capable guard and verify identity and bytes
@@ -1002,8 +1068,19 @@ fn validate_host(
 }
 
 fn ordinary_metadata(file: &File, info: &Info) -> bool {
-    info.attrs & !(FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_NORMAL) == 0
-        && fs::only_primary_stream(file)
+    // Allow benign NTFS flags inherited on non-indexed drives and OneDrive
+    // hydrated files while rejecting readonly, hidden, system, reparse,
+    // compressed, encrypted, sparse, or dehydrated cloud stubs.
+    const FILE_ATTRIBUTE_NOT_CONTENT_INDEXED: u32 = 0x0000_2000;
+    const FILE_ATTRIBUTE_NO_SCRUB_DATA: u32 = 0x0002_0000;
+    const FILE_ATTRIBUTE_PINNED: u32 = 0x0008_0000;
+    const BENIGN_ATTRIBUTES: u32 = FILE_ATTRIBUTE_ARCHIVE
+        | FILE_ATTRIBUTE_NORMAL
+        | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED
+        | FILE_ATTRIBUTE_NO_SCRUB_DATA
+        | FILE_ATTRIBUTE_PINNED;
+
+    info.attrs & !BENIGN_ATTRIBUTES == 0 && fs::only_primary_stream(file)
 }
 
 #[derive(Debug, PartialEq, Eq)]

@@ -287,10 +287,20 @@ async fn project(
     let (Some(worker), Some(runtime)) = (super::worker_path(), super::runtime_dir()) else {
         return WorkbookRead::WorkerUnavailable;
     };
-    let Ok(cache) = PythonCache::prepare(cache_root) else {
+    let cache_dir = cache_root.to_path_buf();
+    let worker_path = worker.clone();
+    let runtime_path = runtime.clone();
+    let Ok((cache, identity)) = tokio::task::spawn_blocking(move || {
+        PythonCache::prepare(&cache_dir).map(|cache| {
+            let identity = compiled_identity(&worker_path, &runtime_path);
+            (cache, identity)
+        })
+    })
+    .await
+    .map_err(|_| ())
+    .and_then(|res| res.map_err(|_| ())) else {
         return WorkbookRead::WorkerUnavailable;
     };
-    let identity = compiled_identity(&worker, &runtime);
     let timeout_seconds = 60;
     let wall = cache.wall_clock(identity.as_deref(), timeout_seconds);
     let index = index.map_or_else(|| "None".into(), |i| i.to_string());

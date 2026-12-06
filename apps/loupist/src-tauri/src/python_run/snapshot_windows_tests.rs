@@ -457,3 +457,43 @@ fn an_import_binding_cannot_be_replaced_by_a_newly_canonicalized_workspace() {
         .message
         .contains("workspace changed"));
 }
+
+#[test]
+fn allows_non_content_indexed_and_case_only_replaced_files_without_blocking_open_untouched_files() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        SetFileAttributesW, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED,
+    };
+    let fixture = Fixture::new();
+    let report_path = fixture.host("notes/Report.csv");
+    let untouched_path = fixture.host("notes/Untouched.xlsx");
+    disk::write(&report_path, b"old,1").unwrap();
+    disk::write(&untouched_path, b"keep").unwrap();
+    let wide: Vec<u16> = report_path
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    assert_ne!(
+        unsafe { SetFileAttributesW(wide.as_ptr(), FILE_ATTRIBUTE_NOT_CONTENT_INDEXED) },
+        0
+    );
+
+    let prepared = prepare(&fixture.roots).unwrap();
+    // Untouched file held open without FILE_SHARE_WRITE does not produce a false conflict.
+    let _open_untouched = disk::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&untouched_path)
+        .unwrap();
+    // Case-only replacement (`Report.csv` -> `report.csv`) matches original FileStamp.
+    disk::remove_file(guest(&prepared, "notes/Report.csv")).unwrap();
+    disk::write(guest(&prepared, "notes/report.csv"), b"new,2").unwrap();
+    let report = prepared.writeback().unwrap();
+    assert!(conflicts(&report).is_empty(), "{:?}", conflicts(&report));
+    assert_eq!(report.changed, ["notes/report.csv"]);
+    assert_eq!(
+        disk::read(fixture.host("notes/report.csv")).unwrap(),
+        b"new,2"
+    );
+}

@@ -344,9 +344,16 @@ impl Staging {
 impl Drop for Staging {
     fn drop(&mut self) {
         // The retained root cannot be moved or rebound while cleaning the
-        // three WASI roots. Windows std removal does not follow reparse points.
-        for name in ["workspace", "attachments", "scratch"] {
-            let _ = std::fs::remove_dir_all(self.path.join(name));
+        // WASI roots and any child working directory (such as private_cwd).
+        if let Ok(entries) = std::fs::read_dir(&self.path) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    let _ = std::fs::remove_dir_all(path);
+                } else {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
         }
         if let (Some(parent), Some(name), Some(root)) =
             (self.parents.last(), self.path.file_name(), self.root.take())

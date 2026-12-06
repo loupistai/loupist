@@ -172,7 +172,7 @@ impl NativeRoots {
     }
 
     pub fn with_agent_skills(mut self, root: &Path) -> Self {
-        self.agent_skills = Some(root.to_path_buf());
+        self.agent_skills = Some(resolved(root));
         self
     }
 }
@@ -384,7 +384,15 @@ fn hard_linked(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.nlink() > 1)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn hard_linked(path: &Path) -> bool {
+    let Ok(file) = crate::fs::windows::reopen_regular_no_reparse_for_identity(path) else {
+        return false;
+    };
+    crate::fs::windows::number_of_links(&file).is_ok_and(|links| links > 1)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn hard_linked(_path: &Path) -> bool {
     false
 }
@@ -570,13 +578,29 @@ pub(crate) fn below(target: &Path, root: &Path) -> Option<Vec<String>> {
     let root_identity = identity(root);
     for (depth, ancestor) in target.ancestors().enumerate() {
         let rest = target_parts.len().checked_sub(depth)?;
-        if target_parts[..rest] == root_parts[..]
+        if parts_match(&target_parts[..rest], &root_parts[..])
             || (root_identity.is_some() && identity(ancestor) == root_identity)
         {
             return Some(target_parts[rest..].to_vec());
         }
     }
     None
+}
+
+fn parts_match(left: &[String], right: &[String]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        left.iter()
+            .zip(right.iter())
+            .all(|(a, b)| a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase())
+    }
+    #[cfg(not(windows))]
+    {
+        left == right
+    }
 }
 
 fn parts(path: &Path) -> Vec<String> {
@@ -593,7 +617,27 @@ fn identity(path: &Path) -> Option<(u64, u64)> {
         .map(|metadata| (metadata.dev(), metadata.ino()))
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
+    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+    const FILE_SHARE_DELETE: u32 = 0x0000_0004;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let file = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()?;
+    crate::fs::windows::filesystem_identity(&file)
+        .ok()
+        .map(|id| (id.device, id.inode))
+}
+
+#[cfg(not(any(unix, windows)))]
 fn identity(_path: &Path) -> Option<(u64, u64)> {
     None
 }
@@ -628,7 +672,7 @@ pub fn resolve_links(path: &Path) -> Option<PathBuf> {
                 .symlink_metadata()
                 .is_ok_and(|metadata| metadata.file_type().is_symlink())
             {
-                let target = std::fs::read_link(existing).ok()?;
+                let target = normalize_windows_link_target(std::fs::read_link(existing).ok()?);
                 let parent = existing.parent()?.canonicalize().ok()?;
                 // `..` inside the link's target stays for the fold above, which
                 // applies it after the symlinks before it are resolved.
@@ -678,7 +722,26 @@ fn plain_path(path: PathBuf) -> PathBuf {
             return PathBuf::from(rest);
         }
     }
+    #[cfg(not(windows))]
+    {
+        let _ = normalize_windows_link_target(PathBuf::new());
+    }
     path
+}
+
+#[cfg(any(windows, test))]
+fn normalize_windows_link_target(target: PathBuf) -> PathBuf {
+    #[cfg(any(windows, test))]
+    {
+        let text = target.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\??\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = text.strip_prefix(r"\??\") {
+            return PathBuf::from(rest);
+        }
+    }
+    target
 }
 
 #[cfg(test)]
@@ -1587,5 +1650,26 @@ mod tests {
         ] {
             assert_eq!(NativeRequest::parse(&malformed), None, "{malformed}");
         }
+    }
+
+    #[test]
+    fn windows_link_target_and_agent_skills_normalization() {
+        assert_eq!(
+            normalize_windows_link_target(PathBuf::from(r"\??\C:\Users\junho\secret.txt")),
+            PathBuf::from(r"C:\Users\junho\secret.txt")
+        );
+        assert_eq!(
+            normalize_windows_link_target(PathBuf::from(r"\??\UNC\server\share\file.txt")),
+            PathBuf::from(r"\\server\share\file.txt")
+        );
+        assert_eq!(
+            normalize_windows_link_target(PathBuf::from("relative/target.txt")),
+            PathBuf::from("relative/target.txt")
+        );
+        let f = fixture();
+        let bundled = f.roots.app_data.join("bundle/skills");
+        std::fs::create_dir_all(&bundled).unwrap();
+        let roots = f.roots.clone().with_agent_skills(&bundled);
+        assert_eq!(roots.agent_skills, Some(resolved(&bundled)));
     }
 }

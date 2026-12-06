@@ -376,15 +376,26 @@ async fn drive(
         .ok_or_else(|| BrokerError::Execution("Python runtime is unavailable".into()))?;
     let roots = roots.clone();
     let mut prepared = if sealed {
-        snapshot::prepare_sealed().map_err(BrokerError::from)?
+        #[cfg(unix)]
+        {
+            snapshot::prepare_sealed().map_err(BrokerError::from)?
+        }
+        #[cfg(windows)]
+        {
+            let fallback = cache_root.to_path_buf();
+            tokio::task::spawn_blocking(move || snapshot::prepare_sealed_with_fallback(&fallback))
+                .await
+                .map_err(|_| BrokerError::Execution("Python execution failed".into()))??
+        }
     } else {
         #[cfg(windows)]
-        let (runtime_dir, worker_path) = (runtime.clone(), worker.clone());
+        let (runtime_dir, worker_path, fallback) =
+            (runtime.clone(), worker.clone(), cache_root.to_path_buf());
         tokio::task::spawn_blocking(move || {
             #[cfg(unix)]
             return snapshot::prepare(&roots);
             #[cfg(windows)]
-            return snapshot::prepare(&roots, &runtime_dir, &worker_path);
+            return snapshot::prepare_with_fallback(&roots, &runtime_dir, &worker_path, &fallback);
         })
         .await
         .map_err(|_| BrokerError::Execution("Python execution failed".into()))??
