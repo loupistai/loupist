@@ -850,3 +850,47 @@ pub(crate) fn worker_path() -> Option<PathBuf> {
         staged.is_file().then_some(staged)
     })
 }
+
+/// Returns the set of distinct entry names that share a case-folded form with
+/// another distinct name in the same directory.
+#[cfg(any(windows, test))]
+pub(in crate::python_run) fn detect_case_collisions<'a, I>(
+    names: I,
+) -> std::collections::BTreeSet<String>
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let mut by_folded: std::collections::BTreeMap<String, Vec<&'a str>> =
+        std::collections::BTreeMap::new();
+    for name in names {
+        by_folded.entry(name.to_lowercase()).or_default().push(name);
+    }
+    let mut collisions = std::collections::BTreeSet::new();
+    for group in by_folded.into_values() {
+        let unique: std::collections::BTreeSet<&str> = group.into_iter().collect();
+        if unique.len() > 1 {
+            collisions.extend(unique.into_iter().map(str::to_owned));
+        }
+    }
+    collisions
+}
+
+#[cfg(test)]
+mod case_collision_tests {
+    use super::detect_case_collisions;
+
+    #[test]
+    fn case_collision_detector_flags_only_distinct_case_siblings() {
+        assert!(detect_case_collisions(["report.csv", "summary.md", "report.csv"]).is_empty());
+        let collisions = detect_case_collisions([
+            "report.csv",
+            "Report.csv",
+            "SUMMARY.md",
+            "notes.txt",
+        ]);
+        assert_eq!(collisions.len(), 2);
+        assert!(collisions.contains("report.csv"));
+        assert!(collisions.contains("Report.csv"));
+        assert!(!collisions.contains("SUMMARY.md"));
+    }
+}

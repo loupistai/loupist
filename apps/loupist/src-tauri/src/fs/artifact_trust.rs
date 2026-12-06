@@ -76,7 +76,7 @@ pub struct VerifiedExecutable {
     #[cfg(windows)]
     _parent_directories: Vec<File>,
     #[cfg(all(windows, feature = "windows-distribution"))]
-    _bundle_files: Option<Vec<std::sync::Arc<File>>>,
+    _bundle_files: Option<crate::pi::VerifiedRuntimeTreeGuard>,
 }
 
 /// Creates temporary storage with no group or other access, even under a permissive umask.
@@ -441,7 +441,7 @@ pub fn verify_executable(path: &Path) -> Result<VerifiedExecutable, ArtifactTrus
 fn verify_windows_distribution_bundle(
     path: &Path,
     opened: &File,
-) -> Result<Option<Vec<std::sync::Arc<File>>>, ArtifactTrustError> {
+) -> Result<Option<crate::pi::VerifiedRuntimeTreeGuard>, ArtifactTrustError> {
     let app = app_executable()?;
     let resources = app.parent().ok_or(ArtifactTrustError::Untrusted)?;
     let path = path.canonicalize()?;
@@ -451,12 +451,12 @@ fn verify_windows_distribution_bundle(
     if location == Path::new("pi-runtime/loupist-pi.exe")
         || location == Path::new("pi-runtime/openbb/loupist-openbb.exe")
     {
-        let handles = crate::pi::verify_pinned_runtime_tree(
+        let guard = crate::pi::verify_pinned_runtime_tree(
             &resources.join("pi-runtime"),
             env!("LOUPIST_PI_RUNTIME_TREE_SHA256"),
         )
         .map_err(|_| ArtifactTrustError::Untrusted)?;
-        return Ok(Some(handles));
+        return Ok(Some(guard));
     }
     if location == Path::new("python-runtime/loupist-python-worker.exe") {
         const MAX_WORKER_BYTES: u64 = 256 * 1024 * 1024;

@@ -197,6 +197,7 @@ while True:
             next_id: AtomicU64::new(1),
             host_context_file: None,
             broker_token: None,
+            _runtime: None,
         };
         timeout(Duration::from_secs(3), async {
             while !ready.is_file() {
@@ -927,4 +928,48 @@ fn runtime_tree_cache_detects_unexpected_files_added_after_initial_verification(
             .contains_key(&dir.path().join("unexpected-benign.txt")),
         "cache must not retain entries from a rejected verification walk"
     );
+}
+
+#[test]
+fn verified_runtime_tree_guard_freezes_directories_with_refcounted_overlap_and_restores_on_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let sub = dir.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::write(dir.path().join("entry.js"), b"console.log('ok');").unwrap();
+    std::fs::write(sub.join("helper.js"), b"export const ok = true;").unwrap();
+
+    let cache = PinnedRuntimeTreeCache::default();
+    let expected_digest = pi_runtime_tree_digest(&cache, dir.path()).unwrap().digest;
+
+    // Hold two overlapping freeze leases simultaneously.
+    let guard_a = verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest).unwrap();
+    let guard_b = verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest).unwrap();
+
+    // Neither the runtime root nor its child directory accepts new files while frozen.
+    assert_eq!(
+        std::fs::write(dir.path().join("dropin.txt"), b"evil")
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(
+        std::fs::write(sub.join("dropin-child.txt"), b"evil")
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+
+    // Dropping the first guard leaves the directories frozen until the last overlapping lease drops.
+    drop(guard_a);
+    assert_eq!(
+        std::fs::write(dir.path().join("dropin-after-a.txt"), b"still frozen")
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+
+    // After the final guard drops, original permissions are restored cleanly.
+    drop(guard_b);
+    std::fs::write(dir.path().join("restored.txt"), b"ok").unwrap();
+    std::fs::write(sub.join("restored-child.txt"), b"ok").unwrap();
 }

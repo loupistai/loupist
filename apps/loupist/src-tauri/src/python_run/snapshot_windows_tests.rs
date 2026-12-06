@@ -664,4 +664,40 @@ fn source_reconciliation_respects_parent_case_sensitivity_for_distinct_siblings_
         disk::read(guest(&prepared, "notes/alias.txt")).unwrap(),
         b"initial"
     );
+
+    // Case-sensitive guest staging & writeback case-collision check: if the host folder is
+    // case-insensitive and the guest creates distinct case siblings (e.g. `cs/Note.csv` and
+    // `cs/note.csv` when per-directory case sensitivity succeeds on guest), writeback refuses both.
+    let outputs_host = fixture.host("outputs");
+    disk::create_dir_all(&outputs_host).unwrap();
+    let prepared_cs = prepare(&fixture.roots).unwrap();
+    let guest_ws = fs::open_absolute(&prepared_cs.snapshot_dir().join("workspace")).unwrap();
+    let guest_ws_dir = guest_ws.last().unwrap();
+    if let Ok((guest_cs_dir, true)) =
+        fs::make_directory_with_case(guest_ws_dir, "outputs".as_ref(), true, false)
+    {
+        fs::create_file_with_case(&guest_cs_dir, "Case.csv".as_ref(), None, true)
+            .unwrap()
+            .write_all(b"upper")
+            .unwrap();
+        fs::create_file_with_case(&guest_cs_dir, "case.csv".as_ref(), None, true)
+            .unwrap()
+            .write_all(b"lower")
+            .unwrap();
+        let report = prepared_cs.writeback().unwrap();
+        assert!(
+            report
+                .conflicts
+                .iter()
+                .any(|c| c.reason == "case_collision"),
+            "{:?}",
+            report
+                .conflicts
+                .iter()
+                .map(|c| (&c.path, c.reason))
+                .collect::<Vec<_>>()
+        );
+        assert!(!outputs_host.join("Case.csv").exists());
+        assert!(!outputs_host.join("case.csv").exists());
+    }
 }

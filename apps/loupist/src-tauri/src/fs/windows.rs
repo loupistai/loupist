@@ -30,7 +30,7 @@ pub(crate) use relative::{
     open_child_directory_for_list, open_child_for_probe, open_child_for_reveal,
     open_child_for_search_metadata, open_child_no_reparse, open_child_regular,
     open_child_regular_for_access, open_child_regular_for_write, open_child_with_policy,
-    WindowsDirEntry,
+    open_child_with_policy_case, WindowsDirEntry,
 };
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
@@ -425,6 +425,10 @@ pub(crate) fn open_directory_no_reparse(path: &Path) -> io::Result<File> {
         FILE_READ_ATTRIBUTES,
         WindowsEntryPolicy::StrictNoReparse,
     )
+}
+
+pub(crate) fn open_directory_no_reparse_with_access(path: &Path, access: u32) -> io::Result<File> {
+    open_directory(path, access, WindowsEntryPolicy::StrictNoReparse)
 }
 
 pub(crate) fn open_workspace_directory_for_list(path: &Path) -> io::Result<File> {
@@ -971,5 +975,28 @@ mod tests {
 
         assert!(ensure_no_reparse_points(&link).is_err());
         assert!(reopen_regular_no_reparse_for_identity(&link).is_err());
+    }
+
+    #[test]
+    fn list_directory_handle_and_open_child_directory_for_list_do_not_clobber_cursors() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        std::fs::create_dir(root.join("alpha")).unwrap();
+        std::fs::create_dir(root.join("beta")).unwrap();
+        std::fs::write(root.join("note.txt"), b"hello").unwrap();
+
+        let dir = open_workspace_directory_for_list(root).unwrap();
+        let alpha = open_child_directory_for_list(&dir, std::ffi::OsStr::new("alpha")).unwrap();
+        drop(alpha);
+        let listed: Vec<_> = list_directory_handle(&dir)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name.to_string_lossy().into_owned())
+            .collect();
+        assert!(listed.contains(&"alpha".to_owned()), "{listed:?}");
+        assert!(listed.contains(&"beta".to_owned()), "{listed:?}");
+        assert!(listed.contains(&"note.txt".to_owned()), "{listed:?}");
+        let beta = open_child_directory_for_list(&dir, std::ffi::OsStr::new("beta")).unwrap();
+        assert!(filesystem_identity(&beta).is_ok());
     }
 }

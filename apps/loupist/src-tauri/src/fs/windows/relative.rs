@@ -22,10 +22,10 @@ use windows_sys::Win32::{
 };
 
 use super::{
-    file_information, handle_is_allowed, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-    FILE_SHARE_READ, FILE_SHARE_WRITE,
+    file_information, filesystem_identity, handle_is_allowed, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
-use crate::fs::WindowsEntryPolicy;
+use crate::fs::{parse_file_id_both_dir_entry, verify_windows_dir_entry_allows_local, WindowsEntryPolicy};
 
 const FILE_OPEN: u32 = 1;
 const FILE_CREATE: u32 = 2;
@@ -88,41 +88,71 @@ extern "system" {
     ) -> i32;
 }
 
-fn directory_entry_allows_local(parent: &File, object_name: &UnicodeString) -> io::Result<bool> {
+fn directory_entry_allows_local(
+    parent: &File,
+    opened_child: &File,
+    object_name: &UnicodeString,
+    expected_wide: &[u16],
+    case_sensitive: bool,
+) -> io::Result<bool> {
     const FILE_ID_BOTH_DIRECTORY_INFORMATION: i32 = 37;
-    const LOCAL_UNAVAILABLE: u32 = 0x0000_1000 | 0x0004_0000 | 0x0040_0000;
-    let mut storage = [0u64; 128];
-    let mut status_block = std::mem::MaybeUninit::uninit();
-    // SAFETY: `parent` is a live directory handle, `object_name` points to a
-    // valid UTF-16 slice, and `storage` is 1024-byte aligned writable storage.
-    let status = unsafe {
-        NtQueryDirectoryFile(
-            parent.as_raw_handle(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null(),
-            status_block.as_mut_ptr(),
-            storage.as_mut_ptr().cast(),
-            std::mem::size_of_val(&storage) as u32,
-            FILE_ID_BOTH_DIRECTORY_INFORMATION,
-            1,
-            object_name,
-            1,
-        )
-    };
-    if status < 0 {
-        // SAFETY: `RtlNtStatusToDosError` converts any NTSTATUS code.
-        let code = unsafe { RtlNtStatusToDosError(status) };
-        return Err(io::Error::from_raw_os_error(code as i32));
+
+    let expected_file_id = filesystem_identity(opened_child)?.inode;
+    let enum_handle = reopen_directory_for_enumeration(parent)?;
+    let mut storage = [0u64; 1024];
+    let mut restart_scan = 1u8;
+
+    loop {
+        let mut status_block = std::mem::MaybeUninit::<IoStatusBlock>::uninit();
+        // SAFETY: `enum_handle` is a separate synchronous directory cursor on
+        // `parent`, `object_name` points to a valid UTF-16 slice, and `storage`
+        // is 8-byte aligned writable storage.
+        let status = unsafe {
+            NtQueryDirectoryFile(
+                enum_handle.as_raw_handle(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null(),
+                status_block.as_mut_ptr(),
+                storage.as_mut_ptr().cast(),
+                std::mem::size_of_val(&storage) as u32,
+                FILE_ID_BOTH_DIRECTORY_INFORMATION,
+                0,
+                object_name,
+                restart_scan,
+            )
+        };
+        restart_scan = 0;
+        if status == STATUS_NO_MORE_FILES || status == STATUS_NO_SUCH_FILE {
+            return Ok(false);
+        }
+        if status < 0 {
+            // SAFETY: `RtlNtStatusToDosError` converts any NTSTATUS code.
+            let code = unsafe { RtlNtStatusToDosError(status) };
+            return Err(io::Error::from_raw_os_error(code as i32));
+        }
+        // SAFETY: successful `NtQueryDirectoryFile` initialized `status_block`.
+        let written = unsafe { status_block.assume_init().information };
+        let capacity = std::mem::size_of_val(&storage);
+        if written == 0 || written > capacity {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "directory query returned invalid byte count",
+            ));
+        }
+        // SAFETY: `written <= capacity` bytes in `storage` were populated by `NtQueryDirectoryFile`.
+        let bytes =
+            unsafe { std::slice::from_raw_parts(storage.as_ptr().cast::<u8>(), written) };
+        if let Some(allowed) = verify_windows_dir_entry_allows_local(
+            bytes,
+            written,
+            expected_file_id,
+            expected_wide,
+            case_sensitive,
+        )? {
+            return Ok(allowed);
+        }
     }
-    // SAFETY: successful `NtQueryDirectoryFile` initialized the leading record.
-    let record = unsafe {
-        storage
-            .as_ptr()
-            .cast::<FILE_ID_BOTH_DIR_INFO>()
-            .read_unaligned()
-    };
-    Ok((record.FileAttributes & LOCAL_UNAVAILABLE) == 0)
 }
 
 /// Uses the parent handle and a single name, enforcing `WindowsEntryPolicy::StrictNoReparse`.
@@ -162,12 +192,17 @@ unsafe fn open_child_raw_unicode(
     disposition: u32,
     options: u32,
     security_descriptor: Option<&[usize]>,
+    case_sensitive: bool,
 ) -> io::Result<File> {
     let attributes = ObjectAttributes {
         length: std::mem::size_of::<ObjectAttributes>() as u32,
         root_directory: parent.as_raw_handle(),
         object_name,
-        attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
+        attributes: if case_sensitive {
+            OBJ_DONT_REPARSE
+        } else {
+            OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE
+        },
         security_descriptor: security_descriptor.map_or(ptr::null(), |sd| sd.as_ptr().cast()),
         security_quality_of_service: ptr::null(),
     };
@@ -237,6 +272,39 @@ pub(crate) unsafe fn open_child_with_policy(
     security_descriptor: Option<&[usize]>,
     policy: WindowsEntryPolicy,
 ) -> io::Result<File> {
+    unsafe {
+        open_child_with_policy_case(
+            parent,
+            name,
+            access,
+            share,
+            disposition,
+            options,
+            security_descriptor,
+            policy,
+            false,
+        )
+    }
+}
+
+/// Uses the parent handle and a single name, enforcing `policy` and explicit
+/// case sensitivity on the opened handle.
+///
+/// # Safety
+/// A supplied descriptor must be a complete self-relative Windows security
+/// descriptor with every referenced field contained in the aligned slice.
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn open_child_with_policy_case(
+    parent: &File,
+    name: &OsStr,
+    access: u32,
+    share: u32,
+    disposition: u32,
+    options: u32,
+    security_descriptor: Option<&[usize]>,
+    policy: WindowsEntryPolicy,
+    case_sensitive: bool,
+) -> io::Result<File> {
     let wide = encode_validated_child_name(name)?;
     let length = (wide.len() * 2) as u16;
     let object_name = UnicodeString {
@@ -253,6 +321,7 @@ pub(crate) unsafe fn open_child_with_policy(
             disposition,
             options,
             security_descriptor,
+            case_sensitive,
         )
     }?;
     if !handle_is_allowed(&file, policy)? {
@@ -261,7 +330,7 @@ pub(crate) unsafe fn open_child_with_policy(
     if policy == WindowsEntryPolicy::WorkspaceLocalAccess
         && disposition == FILE_OPEN
         && (options & FILE_DIRECTORY_FILE) != 0
-        && !directory_entry_allows_local(parent, &object_name)?
+        && !directory_entry_allows_local(parent, &file, &object_name, &wide, case_sensitive)?
     {
         return Err(io::Error::from_raw_os_error(ERROR_CANT_ACCESS_FILE as i32));
     }
@@ -335,14 +404,6 @@ pub(crate) struct WindowsDirEntry {
     pub(crate) file_id: u64,
 }
 
-fn read_le_u32(slice: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(slice[offset..offset + 4].try_into().unwrap())
-}
-
-fn read_le_i64(slice: &[u8], offset: usize) -> i64 {
-    i64::from_le_bytes(slice[offset..offset + 8].try_into().unwrap())
-}
-
 fn reopen_directory_for_enumeration(directory: &File) -> io::Result<File> {
     // ReOpenFile allocates a separate file object / enumeration cursor for the
     // same opened directory without relaxing its share mode (omitting DELETE).
@@ -364,7 +425,6 @@ fn reopen_directory_for_enumeration(directory: &File) -> io::Result<File> {
 
 pub(crate) fn list_directory_handle(directory: &File) -> io::Result<Vec<WindowsDirEntry>> {
     const FILE_ID_BOTH_DIRECTORY_INFORMATION: i32 = 37;
-    const HEADER_LEN: usize = 104;
 
     let enum_handle = reopen_directory_for_enumeration(directory)?;
     let mut storage = [0u64; 1024];
@@ -400,83 +460,42 @@ pub(crate) fn list_directory_handle(directory: &File) -> io::Result<Vec<WindowsD
             return Err(io::Error::from_raw_os_error(code as i32));
         }
         // SAFETY: successful `NtQueryDirectoryFile` initialized `status_block`.
-        let written = unsafe { status_block.assume_init().information }
-            .min(std::mem::size_of_val(&storage));
+        let written = unsafe { status_block.assume_init().information };
+        let capacity = std::mem::size_of_val(&storage);
         if written == 0 {
             break;
         }
+        if written > capacity {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "directory query returned invalid byte count",
+            ));
+        }
+        // SAFETY: `written <= capacity` bytes in `storage` were populated by `NtQueryDirectoryFile`.
         let bytes =
             unsafe { std::slice::from_raw_parts(storage.as_ptr().cast::<u8>(), written) };
         let mut offset = 0usize;
         loop {
-            let Some(record_end) = offset.checked_add(HEADER_LEN) else {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "directory entry header overflows buffer",
-                ));
-            };
-            if record_end > written {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "truncated directory entry header",
-                ));
-            }
-            let header = &bytes[offset..record_end];
-            let next_entry_offset = read_le_u32(header, 0);
-            let file_attributes = read_le_u32(header, 56);
-            let name_bytes = read_le_u32(header, 60) as usize;
-            let ea_size = read_le_u32(header, 64);
-            let file_id = read_le_i64(header, 96) as u64;
-            if name_bytes % 2 != 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "directory entry name has odd byte length",
-                ));
-            }
-            let Some(name_end) = record_end.checked_add(name_bytes) else {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "directory entry name overflows buffer",
-                ));
-            };
-            if name_end > written {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "truncated directory entry name",
-                ));
-            }
-            let mut wide = Vec::with_capacity(name_bytes / 2);
-            for chunk in bytes[record_end..name_end].chunks_exact(2) {
+            let parsed = parse_file_id_both_dir_entry(bytes, offset, written)?;
+            let mut wide = Vec::with_capacity(parsed.name_utf16_bytes.len() / 2);
+            for chunk in parsed.name_utf16_bytes.chunks_exact(2) {
                 wide.push(u16::from_le_bytes([chunk[0], chunk[1]]));
             }
             let name = OsString::from_wide(&wide);
             if name != OsStr::new(".") && name != OsStr::new("..") {
-                let reparse_tag =
-                    ((file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0).then_some(ea_size);
+                let reparse_tag = ((parsed.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+                    .then_some(parsed.ea_size);
                 entries.push(WindowsDirEntry {
                     name,
-                    attributes: file_attributes,
+                    attributes: parsed.file_attributes,
                     reparse_tag,
-                    file_id,
+                    file_id: parsed.file_id,
                 });
             }
-            if next_entry_offset == 0 {
+            if parsed.next_entry_offset == 0 {
                 break;
             }
-            let step = next_entry_offset as usize;
-            let Some(next) = offset.checked_add(step) else {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "directory entry next offset overflows buffer",
-                ));
-            };
-            if step < HEADER_LEN || next > written {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "directory entry next offset out of bounds",
-                ));
-            }
-            offset = next;
+            offset += parsed.next_entry_offset as usize;
         }
     }
 
@@ -517,6 +536,7 @@ pub(crate) fn open_child_for_probe(parent: &File, name: &OsStr) -> io::Result<Fi
             FILE_OPEN,
             0,
             None,
+            false,
         )
     }?;
     let (_, _, attrs) = file_information(&file)?;

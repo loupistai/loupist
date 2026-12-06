@@ -105,9 +105,156 @@ pub(crate) fn is_allowed_windows_entry(
     }
 }
 
+#[cfg(any(windows, test))]
+pub(crate) const WINDOWS_DIR_INFO_HEADER_LEN: usize = 104;
+#[cfg(any(windows, test))]
+pub(crate) const WINDOWS_DIR_LOCAL_UNAVAILABLE_ATTRS: u32 =
+    0x0000_1000 | 0x0004_0000 | 0x0040_0000;
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ParsedWindowsDirEntry<'a> {
+    pub(crate) next_entry_offset: u32,
+    pub(crate) file_attributes: u32,
+    pub(crate) ea_size: u32,
+    pub(crate) file_id: u64,
+    pub(crate) name_utf16_bytes: &'a [u8],
+}
+
+#[cfg(any(windows, test))]
+fn read_le_u32(slice: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(slice[offset..offset + 4].try_into().unwrap())
+}
+
+#[cfg(any(windows, test))]
+fn read_le_i64(slice: &[u8], offset: usize) -> i64 {
+    i64::from_le_bytes(slice[offset..offset + 8].try_into().unwrap())
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn parse_file_id_both_dir_entry(
+    bytes: &[u8],
+    offset: usize,
+    written: usize,
+) -> std::io::Result<ParsedWindowsDirEntry<'_>> {
+    use std::io;
+
+    if written > bytes.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "directory entry length exceeds backing buffer",
+        ));
+    }
+    let Some(record_end) = offset.checked_add(WINDOWS_DIR_INFO_HEADER_LEN) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "directory entry header overflows buffer",
+        ));
+    };
+    if record_end > written {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "truncated directory entry header",
+        ));
+    }
+    let header = &bytes[offset..record_end];
+    let next_entry_offset = read_le_u32(header, 0);
+    let file_attributes = read_le_u32(header, 56);
+    let name_bytes = read_le_u32(header, 60) as usize;
+    let ea_size = read_le_u32(header, 64);
+    let file_id = read_le_i64(header, 96) as u64;
+    if name_bytes % 2 != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "directory entry name has odd byte length",
+        ));
+    }
+    let Some(name_end) = record_end.checked_add(name_bytes) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "directory entry name overflows buffer",
+        ));
+    };
+    if name_end > written {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "truncated directory entry name",
+        ));
+    }
+    if next_entry_offset != 0 {
+        let step = next_entry_offset as usize;
+        let Some(next) = offset.checked_add(step) else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "directory entry next offset overflows buffer",
+            ));
+        };
+        if step < WINDOWS_DIR_INFO_HEADER_LEN || next > written {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "directory entry next offset out of bounds",
+            ));
+        }
+    }
+    Ok(ParsedWindowsDirEntry {
+        next_entry_offset,
+        file_attributes,
+        ea_size,
+        file_id,
+        name_utf16_bytes: &bytes[record_end..name_end],
+    })
+}
+
+#[cfg(any(windows, test))]
+fn utf16_name_matches(raw_le_bytes: &[u8], expected: &[u16], case_sensitive: bool) -> bool {
+    let units = raw_le_bytes
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+    if case_sensitive {
+        return units.eq(expected.iter().copied());
+    }
+    let fold = |iter: Box<dyn Iterator<Item = u16> + '_>| -> Vec<Result<char, u16>> {
+        std::char::decode_utf16(iter)
+            .flat_map(|res| match res {
+                Ok(ch) => ch.to_lowercase().map(Ok).collect::<Vec<_>>(),
+                Err(err) => vec![Err(err.unpaired_surrogate())],
+            })
+            .collect()
+    };
+    fold(Box::new(units)) == fold(Box::new(expected.iter().copied()))
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn verify_windows_dir_entry_allows_local(
+    bytes: &[u8],
+    written: usize,
+    expected_file_id: u64,
+    expected_name_utf16: &[u16],
+    case_sensitive: bool,
+) -> std::io::Result<Option<bool>> {
+    let mut offset = 0usize;
+    loop {
+        let entry = parse_file_id_both_dir_entry(bytes, offset, written)?;
+        if entry.file_id == expected_file_id
+            && utf16_name_matches(entry.name_utf16_bytes, expected_name_utf16, case_sensitive)
+        {
+            return Ok(Some(
+                (entry.file_attributes & WINDOWS_DIR_LOCAL_UNAVAILABLE_ATTRS) == 0,
+            ));
+        }
+        if entry.next_entry_offset == 0 {
+            return Ok(None);
+        }
+        offset += entry.next_entry_offset as usize;
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{is_allowed_windows_entry, is_cloud_reparse_tag, WindowsEntryPolicy};
+    use super::{
+        is_allowed_windows_entry, is_cloud_reparse_tag, verify_windows_dir_entry_allows_local,
+        WindowsEntryPolicy, WINDOWS_DIR_INFO_HEADER_LEN,
+    };
 
     #[test]
     fn cloud_reparse_policy_separates_traversal_local_access_and_strict_no_reparse() {
@@ -237,5 +384,94 @@ mod tests {
                 Some(bad_state),
             ));
         }
+    }
+
+    #[test]
+    fn windows_dir_entry_verifier_validates_bounds_identity_utf16_name_and_siblings() {
+        fn build_record(
+            next_entry_offset: u32,
+            attrs: u32,
+            file_id: u64,
+            name: &[u16],
+        ) -> Vec<u8> {
+            let name_bytes = (name.len() * 2) as u32;
+            let raw_len = WINDOWS_DIR_INFO_HEADER_LEN + name_bytes as usize;
+            let total_len = if next_entry_offset == 0 {
+                raw_len
+            } else {
+                next_entry_offset as usize
+            };
+            let mut buf = vec![0u8; total_len];
+            buf[0..4].copy_from_slice(&next_entry_offset.to_le_bytes());
+            buf[56..60].copy_from_slice(&attrs.to_le_bytes());
+            buf[60..64].copy_from_slice(&name_bytes.to_le_bytes());
+            buf[96..104].copy_from_slice(&(file_id as i64).to_le_bytes());
+            for (i, unit) in name.iter().enumerate() {
+                buf[WINDOWS_DIR_INFO_HEADER_LEN + i * 2..WINDOWS_DIR_INFO_HEADER_LEN + i * 2 + 2]
+                    .copy_from_slice(&unit.to_le_bytes());
+            }
+            buf
+        }
+
+        let name: Vec<u16> = "Reports".encode_utf16().collect();
+        let lower: Vec<u16> = "reports".encode_utf16().collect();
+        let other: Vec<u16> = "Other".encode_utf16().collect();
+        let rec = build_record(0, 0x10, 42, &name);
+
+        // Truncated header or truncated name must fail closed with InvalidData.
+        assert!(verify_windows_dir_entry_allows_local(&rec, 64, 42, &name, false).is_err());
+        assert!(verify_windows_dir_entry_allows_local(
+            &rec,
+            WINDOWS_DIR_INFO_HEADER_LEN + 4,
+            42,
+            &name,
+            false
+        )
+        .is_err());
+
+        // Mismatched FileId or mismatched UTF-16 name must not accept the entry.
+        assert_eq!(
+            verify_windows_dir_entry_allows_local(&rec, rec.len(), 99, &name, false).unwrap(),
+            None
+        );
+        assert_eq!(
+            verify_windows_dir_entry_allows_local(&rec, rec.len(), 42, &other, false).unwrap(),
+            None
+        );
+
+        // Case-insensitive matches `reports` while case-sensitive rejects it.
+        assert_eq!(
+            verify_windows_dir_entry_allows_local(&rec, rec.len(), 42, &lower, false).unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            verify_windows_dir_entry_allows_local(&rec, rec.len(), 42, &lower, true).unwrap(),
+            None
+        );
+
+        // Bidirectional consecutive sibling records: `[blocked, allowed]` and `[allowed, blocked]`.
+        const OFFLINE: u32 = 0x0000_1000;
+        let stride = 128u32;
+        let mut seq1 = build_record(stride, 0x10 | OFFLINE, 10, &other);
+        seq1.extend(build_record(0, 0x10, 42, &name));
+        assert_eq!(
+            verify_windows_dir_entry_allows_local(&seq1, seq1.len(), 42, &name, false).unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            verify_windows_dir_entry_allows_local(&seq1, seq1.len(), 10, &other, false).unwrap(),
+            Some(false)
+        );
+
+        let mut seq2 = build_record(stride, 0x10, 42, &name);
+        seq2.extend(build_record(0, 0x10 | OFFLINE, 10, &other));
+        assert_eq!(
+            verify_windows_dir_entry_allows_local(&seq2, seq2.len(), 42, &name, false).unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            verify_windows_dir_entry_allows_local(&seq2, seq2.len(), 10, &other, false).unwrap(),
+            Some(false)
+        );
     }
 }

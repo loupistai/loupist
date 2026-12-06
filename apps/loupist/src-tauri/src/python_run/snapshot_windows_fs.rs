@@ -31,13 +31,13 @@ use windows_sys::Win32::{
         FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
         FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO,
         FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STREAM_INFO, FILE_TRAVERSE, FILE_TYPE_DISK,
-        READ_CONTROL,
+        FILE_WRITE_ATTRIBUTES, READ_CONTROL,
     },
 };
 
 use crate::fs::{
     windows::{
-        handle_is_allowed, open_child_no_reparse, open_child_with_policy,
+        handle_is_allowed, open_child_no_reparse, open_child_with_policy_case,
         private_directory_security,
     },
     WindowsEntryPolicy,
@@ -173,7 +173,7 @@ fn open_absolute_with_policy(
         };
         // SAFETY: no security descriptor is supplied.
         let child = unsafe {
-            open_child_with_policy(
+            open_child_with_policy_case(
                 handles.last().expect("volume handle"),
                 name,
                 DIR_READ,
@@ -182,6 +182,7 @@ fn open_absolute_with_policy(
                 FILE_DIRECTORY_FILE,
                 None,
                 policy,
+                false,
             )?
         };
         handles.push(child);
@@ -241,10 +242,57 @@ pub(super) fn directory_is_case_sensitive(directory: &File) -> io::Result<bool> 
     Ok((info.Flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR) != 0)
 }
 
+pub(super) fn set_directory_case_sensitive(directory: &File) -> io::Result<bool> {
+    const FILE_CS_FLAG_CASE_SENSITIVE_DIR: u32 = 0x0000_0001;
+    const ERROR_NOT_SUPPORTED: i32 = 50;
+    const ERROR_INVALID_FUNCTION: i32 = 1;
+    const ERROR_INVALID_PARAMETER: i32 = 87;
+    const ERROR_DIR_NOT_EMPTY: i32 = 145;
+
+    let mut info = FILE_CASE_SENSITIVE_INFO {
+        Flags: FILE_CS_FLAG_CASE_SENSITIVE_DIR,
+    };
+    // SAFETY: `directory` owns a valid Windows handle and `info` matches `FILE_CASE_SENSITIVE_INFO`.
+    if unsafe {
+        SetFileInformationByHandle(
+            directory.as_raw_handle().cast(),
+            FileCaseSensitiveInfo,
+            (&mut info as *mut FILE_CASE_SENSITIVE_INFO).cast(),
+            size_of::<FILE_CASE_SENSITIVE_INFO>() as u32,
+        )
+    } == 0
+    {
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::PermissionDenied
+            || matches!(
+                err.raw_os_error(),
+                Some(
+                    ERROR_NOT_SUPPORTED
+                        | ERROR_INVALID_FUNCTION
+                        | ERROR_INVALID_PARAMETER
+                        | ERROR_DIR_NOT_EMPTY
+                )
+            )
+        {
+            return Ok(false);
+        }
+        return Err(err);
+    }
+    directory_is_case_sensitive(directory)
+}
+
 pub(super) fn directory(parent: &File, name: &OsStr) -> io::Result<File> {
+    directory_with_case(parent, name, false)
+}
+
+pub(super) fn directory_with_case(
+    parent: &File,
+    name: &OsStr,
+    case_sensitive: bool,
+) -> io::Result<File> {
     // SAFETY: no security descriptor is supplied.
     unsafe {
-        open_child_no_reparse(
+        open_child_with_policy_case(
             parent,
             name,
             DIR_READ,
@@ -252,29 +300,75 @@ pub(super) fn directory(parent: &File, name: &OsStr) -> io::Result<File> {
             FILE_OPEN,
             FILE_DIRECTORY_FILE,
             None,
+            WindowsEntryPolicy::StrictNoReparse,
+            case_sensitive,
         )
     }
 }
 
 pub(super) fn make_directory(parent: &File, name: &OsStr) -> io::Result<File> {
+    make_directory_with_case(parent, name, false, false).map(|(dir, _)| dir)
+}
+
+pub(super) fn make_directory_with_case(
+    parent: &File,
+    name: &OsStr,
+    enable_case_sensitive: bool,
+    parent_case_sensitive: bool,
+) -> io::Result<(File, bool)> {
+    let access = if enable_case_sensitive {
+        DIR_READ | FILE_WRITE_ATTRIBUTES
+    } else {
+        DIR_READ
+    };
     // SAFETY: no security descriptor is supplied.
-    unsafe {
-        open_child_no_reparse(
+    let dir = unsafe {
+        open_child_with_policy_case(
             parent,
             name,
-            DIR_READ,
+            access,
             DIR_SHARE,
             FILE_CREATE,
             FILE_DIRECTORY_FILE,
             None,
-        )
-    }
+            WindowsEntryPolicy::StrictNoReparse,
+            parent_case_sensitive,
+        )?
+    };
+    let case_sensitive = if enable_case_sensitive {
+        set_directory_case_sensitive(&dir)?
+    } else {
+        directory_is_case_sensitive(&dir).unwrap_or(false)
+    };
+    Ok((dir, case_sensitive))
 }
 
 pub(super) fn open_entry(parent: &File, name: &OsStr, access: u32, share: u32) -> io::Result<File> {
+    open_entry_with_case(parent, name, access, share, false)
+}
+
+pub(super) fn open_entry_with_case(
+    parent: &File,
+    name: &OsStr,
+    access: u32,
+    share: u32,
+    case_sensitive: bool,
+) -> io::Result<File> {
     // SAFETY: no security descriptor is supplied. Allow either object type so
     // callers can distinguish a type collision from a missing file.
-    unsafe { open_child_no_reparse(parent, name, access, share, FILE_OPEN, 0, None) }
+    unsafe {
+        open_child_with_policy_case(
+            parent,
+            name,
+            access,
+            share,
+            FILE_OPEN,
+            0,
+            None,
+            WindowsEntryPolicy::StrictNoReparse,
+            case_sensitive,
+        )
+    }
 }
 
 pub(super) fn open_host_entry(
@@ -283,10 +377,20 @@ pub(super) fn open_host_entry(
     access: u32,
     share: u32,
 ) -> io::Result<File> {
+    open_host_entry_with_case(parent, name, access, share, false)
+}
+
+pub(super) fn open_host_entry_with_case(
+    parent: &File,
+    name: &OsStr,
+    access: u32,
+    share: u32,
+    case_sensitive: bool,
+) -> io::Result<File> {
     // SAFETY: no security descriptor is supplied. Require local availability
     // while admitting hydrated OneDrive items and rejecting surrogate/offline items.
     unsafe {
-        open_child_with_policy(
+        open_child_with_policy_case(
             parent,
             name,
             access,
@@ -295,14 +399,23 @@ pub(super) fn open_host_entry(
             0,
             None,
             WindowsEntryPolicy::WorkspaceLocalAccess,
+            case_sensitive,
         )
     }
 }
 
 pub(super) fn open_host_directory(parent: &File, name: &OsStr) -> io::Result<File> {
+    open_host_directory_with_case(parent, name, false)
+}
+
+pub(super) fn open_host_directory_with_case(
+    parent: &File,
+    name: &OsStr,
+    case_sensitive: bool,
+) -> io::Result<File> {
     // SAFETY: no security descriptor is supplied.
     unsafe {
-        open_child_with_policy(
+        open_child_with_policy_case(
             parent,
             name,
             DIR_READ,
@@ -311,6 +424,7 @@ pub(super) fn open_host_directory(parent: &File, name: &OsStr) -> io::Result<Fil
             FILE_DIRECTORY_FILE,
             None,
             WindowsEntryPolicy::WorkspaceLocalAccess,
+            case_sensitive,
         )
     }
 }
@@ -324,9 +438,18 @@ pub(super) fn create_file(
     name: &OsStr,
     security: Option<&Security>,
 ) -> io::Result<File> {
+    create_file_with_case(parent, name, security, false)
+}
+
+pub(super) fn create_file_with_case(
+    parent: &File,
+    name: &OsStr,
+    security: Option<&Security>,
+    case_sensitive: bool,
+) -> io::Result<File> {
     // SAFETY: Security owns a valid aligned, self-relative descriptor.
     unsafe {
-        open_child_no_reparse(
+        open_child_with_policy_case(
             parent,
             name,
             GENERIC_WRITE | FILE_READ_ATTRIBUTES | READ_CONTROL | DELETE,
@@ -334,6 +457,8 @@ pub(super) fn create_file(
             FILE_CREATE,
             FILE_NON_DIRECTORY_FILE,
             security.map(|security| security.0.as_slice()),
+            WindowsEntryPolicy::StrictNoReparse,
+            case_sensitive,
         )
     }
 }
