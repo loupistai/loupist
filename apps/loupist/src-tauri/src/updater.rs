@@ -386,6 +386,7 @@ enum CheckTrigger<'a> {
 }
 
 impl UpdateCoordinator {
+    #[cfg(test)]
     pub fn new(store: Arc<SqliteStore>) -> Result<Self, CommandError> {
         Self::new_optional(store, None)
     }

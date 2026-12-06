@@ -1012,28 +1012,35 @@ pub(crate) fn verify_pinned_runtime_tree_with_cache(
     runtime_dir: &Path,
     expected: &str,
 ) -> Result<Vec<Arc<File>>, PiError> {
-    let (tree_digest, handles, pending_inserts) = pi_runtime_tree_digest(cache, runtime_dir)?;
-    if tree_digest != expected {
+    let verified = pi_runtime_tree_digest(cache, runtime_dir)?;
+    if verified.digest != expected {
         return Err(PiError::UntrustedRuntime);
     }
-    if !pending_inserts.is_empty() {
+    if !verified.pending_inserts.is_empty() {
         const MAX_CACHED_ENTRIES: usize = 20_000;
         let mut guard = cache.files.lock().unwrap_or_else(|e| e.into_inner());
-        for (path, entry) in pending_inserts {
+        for (path, entry) in verified.pending_inserts {
             if guard.len() >= MAX_CACHED_ENTRIES && !guard.contains_key(&path) {
                 break;
             }
             guard.insert(path, entry);
         }
     }
-    Ok(handles)
+    Ok(verified.handles)
+}
+
+#[cfg(any(test, not(debug_assertions)))]
+struct VerifiedRuntimeTree {
+    digest: String,
+    handles: Vec<Arc<File>>,
+    pending_inserts: Vec<(PathBuf, CachedRuntimeFile)>,
 }
 
 #[cfg(any(test, not(debug_assertions)))]
 fn pi_runtime_tree_digest(
     cache: &PinnedRuntimeTreeCache,
     runtime_dir: &Path,
-) -> Result<(String, Vec<Arc<File>>, Vec<(PathBuf, CachedRuntimeFile)>), PiError> {
+) -> Result<VerifiedRuntimeTree, PiError> {
     let mut records = Vec::new();
     let mut handles = Vec::new();
     let mut pending_inserts = Vec::new();
@@ -1059,7 +1066,11 @@ fn pi_runtime_tree_digest(
         tree.update(size.to_be_bytes());
         tree.update(digest);
     }
-    Ok((hex::encode(tree.finalize()), handles, pending_inserts))
+    Ok(VerifiedRuntimeTree {
+        digest: hex::encode(tree.finalize()),
+        handles,
+        pending_inserts,
+    })
 }
 
 #[cfg(any(test, not(debug_assertions)))]
