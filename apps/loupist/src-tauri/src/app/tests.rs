@@ -514,3 +514,36 @@ fn other_startup_failures_offer_a_native_recovery_instruction() {
     assert!(body.contains("Storage unavailable"));
     assert!(body.contains("Reopen Loupist"));
 }
+
+#[test]
+fn google_antigravity_offered_models_persist_visibility_through_catalog_view() {
+    let temporary = tempfile::tempdir().unwrap();
+    let app_data = temporary.path().join("app-data");
+    let state = AppState::for_test(app_data.clone());
+    let runtime = app_data.join("official-clients/google-personal");
+    crate::fs::artifact_trust::ensure_private_directory(&runtime).unwrap();
+    let models_path = runtime.join("connected-models.json");
+    std::fs::write(
+        &models_path,
+        r#"[{"id":"gemini-2.5-pro","name":"Gemini 2.5 Pro"},{"id":"gemini-2.5-flash","name":"Gemini 2.5 Flash"}]"#,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&models_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    let profile = "google-antigravity/gemini-2.5-pro";
+    state.set_model_visible(profile, false).unwrap();
+    let hidden = state.model_catalog_view().unwrap().hidden_model_profile_ids;
+    assert!(hidden.contains(&profile.to_string()), "{hidden:?}");
+
+    state.set_model_visible(profile, true).unwrap();
+    let restored = state.model_catalog_view().unwrap().hidden_model_profile_ids;
+    assert!(!restored.contains(&profile.to_string()), "{restored:?}");
+
+    assert!(state
+        .set_model_visible("google-antigravity/unknown", false)
+        .is_err());
+}

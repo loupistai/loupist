@@ -629,7 +629,10 @@ impl AppState {
         model_profile_id: &str,
         visible: bool,
     ) -> Result<(), CommandError> {
-        self.model_catalog()?.resolve(model_profile_id)?;
+        if !crate::commands::provider_runtimes::google::has_offered_profile(self, model_profile_id)
+        {
+            self.model_catalog()?.resolve(model_profile_id)?;
+        }
         crate::scoped_config::set_model_visible(
             &self.artifacts.app_data_dir,
             model_profile_id,

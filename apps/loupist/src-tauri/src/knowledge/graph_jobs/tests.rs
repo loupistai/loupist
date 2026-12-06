@@ -2789,3 +2789,66 @@ fn source_status_job_ignores_superseded_cancellations_and_stale_revisions() {
         })
         .unwrap();
 }
+
+#[test]
+fn source_processing_requires_current_revision_digest_when_falling_back_to_world_dependencies() {
+    let (_dir, store) = open();
+    let loupist = "loupist-a";
+    let settings = enabled();
+    store
+        .transact(|write| {
+            write.tx.execute(
+                "INSERT OR REPLACE INTO app_settings (id, data_json) VALUES ('world_processing:loupist-a', ?1)",
+                params![serde_json::to_string(&settings).unwrap()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    let source = source_module(&store, loupist);
+    let (_span1, rev1) = retain(
+        &store,
+        loupist,
+        &source,
+        None,
+        b"First source revision captured for the world.",
+    );
+    let (world_id, world_rev) = world(&store, loupist);
+    let source_rev1 = store
+        .transact(|write| super::super::revision::load_revision(write.tx, &rev1))
+        .unwrap();
+    store
+        .seal_world(super::super::SealWorld {
+            loupist_id: loupist.into(),
+            record_id: world_id,
+            expected_revision_id: Some(world_rev),
+            at_ms: T + 10,
+            nodes: Vec::new(),
+            claims: Vec::new(),
+            annotations: Vec::new(),
+            dependencies: vec![super::super::EvidenceRevision {
+                record_id: source.clone(),
+                revision_digest: source_rev1.revision_digest,
+                role: super::super::DependencyRole::WorldSource,
+            }],
+        })
+        .unwrap();
+
+    let reflected = store
+        .transact(|write| write.source_processing(loupist, &source))
+        .unwrap();
+    assert_eq!(reflected.status, "completed");
+
+    // Advance the source head to a new revision without creating a new graph job.
+    let (_span2, _rev2) = retain(
+        &store,
+        loupist,
+        &source,
+        Some(rev1),
+        b"Second source revision with unextracted content.",
+    );
+    let stale = store
+        .transact(|write| write.source_processing(loupist, &source))
+        .unwrap();
+    assert_eq!(stale.status, "saved");
+}

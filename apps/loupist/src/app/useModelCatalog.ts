@@ -41,6 +41,10 @@ export function useModelCatalog(bridge: LoupistBridge) {
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
   const [resolved, setResolved] = useState(false);
   const [discoveringProviders, setDiscoveringProviders] = useState<ReadonlySet<string>>(() => new Set());
+  const [failedDiscoveryProviders, setFailedDiscoveryProviders] = useState<ReadonlySet<string>>(() => new Set());
+  const failedDiscoveryRef = useRef<ReadonlySet<string>>(new Set());
+  const bridgeRef = useRef(bridge);
+  bridgeRef.current = bridge;
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [selectionReadError, setSelectionReadError] = useState<{ key: string; message: string } | null>(null);
   // The renderer caches saved choices and keeps the empty composer's choice until Chat creation.
@@ -94,12 +98,49 @@ export function useModelCatalog(bridge: LoupistBridge) {
     };
   }, [bridge, selectionEpoch]);
 
+  const updateFailedDiscovery = useCallback(
+    (updater: (current: ReadonlySet<string>) => ReadonlySet<string>) => {
+      setFailedDiscoveryProviders((current) => {
+        const next = updater(current);
+        if (next.size === current.size && [...next].every((item) => current.has(item))) {
+          return current;
+        }
+        failedDiscoveryRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+
+  const reconcileFailedDiscovery = useCallback(
+    (nextCatalog: ModelCatalog, resolvedProviders: readonly string[] = []) => {
+      const resolvedSet = new Set(resolvedProviders);
+      const activeProviders = new Set(
+        [...nextCatalog.providers, ...nextCatalog.custom_providers]
+          .filter((provider) => provider.credential_source !== "missing")
+          .map((provider) => provider.id),
+      );
+      const loadedProviders = new Set(nextCatalog.models.map((model) => model.provider));
+      updateFailedDiscovery((current) => {
+        const next = new Set<string>();
+        for (const providerId of current) {
+          if (!resolvedSet.has(providerId) && activeProviders.has(providerId) && !loadedProviders.has(providerId)) {
+            next.add(providerId);
+          }
+        }
+        return next;
+      });
+    },
+    [updateFailedDiscovery],
+  );
+
   useEffect(() => {
     let active = true;
     let initialReadFinished = false;
     let refreshRequested = false;
     let refreshGeneration = 0;
     setDiscoveringProviders(new Set());
+    updateFailedDiscovery(() => new Set());
     const refresh = () => {
       if (!active) return;
       if (!initialReadFinished) {
@@ -110,6 +151,7 @@ export function useModelCatalog(bridge: LoupistBridge) {
       void bridge.modelCatalogGet().then((next) => {
         if (!active || generation !== refreshGeneration) return;
         setCatalog(next);
+        reconcileFailedDiscovery(next);
         setSettingsError(null);
       }).catch((cause) => {
         if (!active || generation !== refreshGeneration) return;
@@ -127,6 +169,7 @@ export function useModelCatalog(bridge: LoupistBridge) {
           setDiscoveringProviders(new Set(missingProviders.map(provider => provider.id)));
         }
         setCatalog(settings);
+        reconcileFailedDiscovery(settings);
         setSettingsError(null);
         const savedDefault = settings.default_selection?.model;
         if (savedDefault && usableCatalogModel(settings, savedDefault.id) && providers.some(provider =>
@@ -143,9 +186,11 @@ export function useModelCatalog(bridge: LoupistBridge) {
             const next = await bridge.providerModels(provider.id);
             if (!active) return;
             setCatalog(next);
+            reconcileFailedDiscovery(next, [provider.id]);
             setSettingsError(null);
           } catch {
             if (!active) return;
+            updateFailedDiscovery((current) => new Set([...current, provider.id]));
             setSettingsError(i18n.t("app:useModelCatalog.couldNotLoadAvailableModels"));
           } finally {
             if (active) {
@@ -180,7 +225,7 @@ export function useModelCatalog(bridge: LoupistBridge) {
       window.removeEventListener("focus", refresh);
       window.removeEventListener(CONFIG_CHANGED_EVENT, refresh);
     };
-  }, [bridge]);
+  }, [bridge, reconcileFailedDiscovery, updateFailedDiscovery]);
 
   // Rust emits provider-status on every state or notice change; patch it in place so cards, the composer and onboarding update live.
   useEffect(() => bridge.onProviderStatus?.(({ provider, status }) => {
@@ -264,10 +309,12 @@ export function useModelCatalog(bridge: LoupistBridge) {
   // disconnected or its model is hidden or no longer offered, the pick becomes the chat's
   // Default row, so the Loupist's default answers from now on, including after the account comes back.
   const awaitingDiscovery = useCallback((modelProfileId: string) => {
-    if (discoveringProviders.size === 0) return false;
+    if (discoveringProviders.size === 0 && failedDiscoveryProviders.size === 0) return false;
     const slash = modelProfileId.indexOf("/");
-    return slash > 0 ? discoveringProviders.has(modelProfileId.slice(0, slash)) : true;
-  }, [discoveringProviders]);
+    if (slash <= 0) return true;
+    const provider = modelProfileId.slice(0, slash);
+    return discoveringProviders.has(provider) || failedDiscoveryProviders.has(provider);
+  }, [discoveringProviders, failedDiscoveryProviders]);
   const usableSelections = useMemo(() => {
     if (!catalog) return selections;
     const dropped = Object.entries(selections).filter(([, selection]) =>
@@ -282,23 +329,60 @@ export function useModelCatalog(bridge: LoupistBridge) {
   }, [selections, usableSelections, resetSelection]);
   const usableLastSent = lastSent && !subscriptionSelection(lastSent) && catalog && !awaitingDiscovery(lastSent.model_profile_id) && !usableCatalogModel(catalog, lastSent.model_profile_id) ? undefined : lastSent;
 
+  const retryModelDiscovery = useCallback(
+    async (providerId?: string): Promise<ModelCatalog | null> => {
+      const activeBridge = bridgeRef.current;
+      const targets = providerId ? [providerId] : [...failedDiscoveryRef.current];
+      if (!targets.length) return null;
+      setDiscoveringProviders((current) => new Set([...current, ...targets]));
+      let latestCatalog: ModelCatalog | null = null;
+      for (const target of targets) {
+        try {
+          const next = await activeBridge.providerModels(target);
+          if (bridgeRef.current !== activeBridge) return latestCatalog;
+          latestCatalog = next;
+          setCatalog(next);
+          reconcileFailedDiscovery(next, [target]);
+          setSettingsError(null);
+          notifyConfigurationChanged();
+        } catch {
+          if (bridgeRef.current !== activeBridge) return latestCatalog;
+          updateFailedDiscovery((current) => new Set([...current, target]));
+          setSettingsError(i18n.t("app:useModelCatalog.couldNotLoadAvailableModels"));
+        } finally {
+          if (bridgeRef.current === activeBridge) {
+            setDiscoveringProviders((current) => {
+              if (!current.has(target)) return current;
+              const next = new Set(current);
+              next.delete(target);
+              return next;
+            });
+          }
+        }
+      }
+      return latestCatalog;
+    },
+    [reconcileFailedDiscovery, updateFailedDiscovery],
+  );
+
   /** Provider operations used by Settings; each refreshes the catalog it returns. */
   const providerActions = useMemo<ModelProviderActions>(() => {
-    const apply = async (pending: Promise<ModelCatalog>) => {
+    const apply = async (pending: Promise<ModelCatalog>, resolvedProviders: readonly string[] = []) => {
       const next = await pending;
       setCatalog(next);
+      reconcileFailedDiscovery(next, resolvedProviders);
       setSettingsError(null);
       notifyConfigurationChanged();
       return next;
     };
     return {
-      onLoadModels: (provider) => apply(bridge.providerModels(provider)),
+      onLoadModels: (provider) => apply(bridge.providerModels(provider), [provider]),
       onUpdateModelVisibility: (request) => apply(bridge.modelVisibilityUpdate(request)),
-      onDisconnect: (provider) => apply(bridge.providerDisconnect(provider)),
-      onRemoveCustomProvider: (provider) => apply(bridge.providerCustomRemove(provider)),
-      onCatalogChange: (next) => { setCatalog(next); setSettingsError(null); notifyConfigurationChanged(); },
+      onDisconnect: (provider) => apply(bridge.providerDisconnect(provider), [provider]),
+      onRemoveCustomProvider: (provider) => apply(bridge.providerCustomRemove(provider), [provider]),
+      onCatalogChange: (next) => { setCatalog(next); reconcileFailedDiscovery(next); setSettingsError(null); notifyConfigurationChanged(); },
     };
-  }, [bridge]);
+  }, [bridge, reconcileFailedDiscovery]);
 
   const needsProviderSetup =
     catalog !== null &&
@@ -317,6 +401,8 @@ export function useModelCatalog(bridge: LoupistBridge) {
     setCatalog,
     resolved,
     settingsError,
+    failedDiscoveryProviders,
+    retryModelDiscovery,
     selections: usableSelections,
     restoreSelection,
     selectionReadError,

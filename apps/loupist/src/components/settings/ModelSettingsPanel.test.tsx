@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import type { ModelCatalog, ModelProviderOption, ProviderStatusView } from "../../types";
 import { ModelSettingsPanel } from "./ModelSettingsPanel";
+import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { mockUsageSummary } from "../../bridge/mock/usage";
 
 const status = (overrides: Partial<ProviderStatusView> = {}): ProviderStatusView => ({
@@ -217,4 +218,91 @@ it("renders a connected Google Antigravity card from its models with Disconnect 
   const confirm = await screen.findByRole("dialog", { name: "Disconnect Google Antigravity?" });
   await user.click(within(confirm).getByRole("button", { name: "Disconnect" }));
   expect(props.onDisconnect).toHaveBeenCalledWith("google-antigravity");
+});
+
+it("updates individual and bulk model visibility against the bridge contract on a Google-only catalog", async () => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const initialCatalog = await bridge.modelCatalogGet();
+  const pro = {
+    ...initialCatalog.models[0]!,
+    id: "google-antigravity/gemini-2.5-pro",
+    provider: "google-antigravity",
+    model: "gemini-2.5-pro",
+    name: "Gemini 2.5 Pro",
+  };
+  const flash = {
+    ...initialCatalog.models[0]!,
+    id: "google-antigravity/gemini-2.5-flash",
+    provider: "google-antigravity",
+    model: "gemini-2.5-flash",
+    name: "Gemini 2.5 Flash",
+  };
+  const googleCatalog: ModelCatalog = {
+    ...initialCatalog,
+    providers: [],
+    custom_providers: [],
+    models: [pro, flash],
+    hidden_model_profile_ids: [],
+  };
+  // Seed the bridge's underlying modelCatalog so MockLoupistBridge.modelVisibilityUpdate resolves Google rows identically to Rust.
+  (bridge as unknown as { modelCatalog: ModelCatalog }).modelCatalog = structuredClone(googleCatalog);
+  const visibilitySpy = vi.spyOn(bridge, "modelVisibilityUpdate");
+  const baseProps = panelProps();
+  let latestCatalog = googleCatalog;
+  const { rerender } = render(
+    <ModelSettingsPanel
+      {...baseProps}
+      bridge={bridge}
+      catalog={latestCatalog}
+      onUpdateModelVisibility={async (request) => {
+        latestCatalog = await bridge.modelVisibilityUpdate(request);
+        return latestCatalog;
+      }}
+    />,
+  );
+
+  const card = screen.getByRole("article", { name: "Google Antigravity" });
+  await user.click(within(card).getByRole("button", { name: /Models \(2\)/u }));
+  await user.click(within(card).getByRole("switch", { name: "Show Gemini 2.5 Pro in menu" }));
+  expect(visibilitySpy).toHaveBeenCalledWith({
+    model_profile_id: "google-antigravity/gemini-2.5-pro",
+    visible_in_chat: false,
+  });
+  expect(latestCatalog.hidden_model_profile_ids).toEqual(["google-antigravity/gemini-2.5-pro"]);
+
+  rerender(
+    <ModelSettingsPanel
+      {...baseProps}
+      bridge={bridge}
+      catalog={latestCatalog}
+      onUpdateModelVisibility={async (request) => {
+        latestCatalog = await bridge.modelVisibilityUpdate(request);
+        return latestCatalog;
+      }}
+    />,
+  );
+  await user.click(within(card).getByRole("button", { name: "Show all" }));
+  expect(visibilitySpy).toHaveBeenCalledWith({
+    model_profile_id: "google-antigravity/gemini-2.5-pro",
+    visible_in_chat: true,
+  });
+  expect(latestCatalog.hidden_model_profile_ids).toEqual([]);
+
+  rerender(
+    <ModelSettingsPanel
+      {...baseProps}
+      bridge={bridge}
+      catalog={latestCatalog}
+      onUpdateModelVisibility={async (request) => {
+        latestCatalog = await bridge.modelVisibilityUpdate(request);
+        return latestCatalog;
+      }}
+    />,
+  );
+  await user.click(within(card).getByRole("button", { name: "Hide all" }));
+  expect(latestCatalog.hidden_model_profile_ids).toEqual([
+    "google-antigravity/gemini-2.5-flash",
+    "google-antigravity/gemini-2.5-pro",
+  ]);
 });

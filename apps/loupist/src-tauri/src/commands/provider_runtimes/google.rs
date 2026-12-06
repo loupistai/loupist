@@ -188,6 +188,13 @@ pub(in crate::commands) fn offered(state: &AppState, id: &str) -> bool {
     models(&runtime_dir(state)).is_ok_and(|models| models.iter().any(|model| model.id == id))
 }
 
+pub(crate) fn has_offered_profile(state: &AppState, model_profile_id: &str) -> bool {
+    model_profile_id
+        .strip_prefix(PROVIDER)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|id| offered(state, id))
+}
+
 pub(in crate::commands) async fn open(
     state: &AppState,
     model_id: &str,
