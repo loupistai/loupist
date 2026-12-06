@@ -101,17 +101,22 @@ function assetTaskRank(task: ScheduledTaskListItem) {
 export function assetTasksFor(
   assetId: string,
   tasks: readonly ScheduledTaskListItem[],
-  assetName?: string | null,
+  assetName?: string | readonly (string | null | undefined)[] | null,
 ): ScheduledTaskListItem[] {
-  const normalizedName = assetName?.trim().toLowerCase() || "";
+  const candidates = Array.isArray(assetName) ? assetName : [assetName];
+  const normalizedNames = new Set(
+    candidates
+      .map(value => (typeof value === "string" ? value.trim().toLowerCase() : ""))
+      .filter(Boolean),
+  );
   return tasks
     .filter(task => {
       if (unreadableTask(task) || task.declined_in_visit !== undefined || task.kind === "briefing" || task.status === "completed") {
         return false;
       }
       if (taskCovers(task, assetId)) return true;
-      return Boolean(normalizedName)
-        && Boolean(task.subjects?.some(subject => "name" in subject && subject.name.trim().toLowerCase() === normalizedName));
+      return normalizedNames.size > 0
+        && Boolean(task.subjects?.some(subject => "name" in subject && normalizedNames.has(subject.name.trim().toLowerCase())));
     })
     .sort((left, right) =>
       assetTaskRank(left) - assetTaskRank(right)

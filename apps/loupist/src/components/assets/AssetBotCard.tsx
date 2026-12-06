@@ -33,12 +33,13 @@ function isSingleSubject(task: ScheduledTaskListItem) {
   return true;
 }
 
-export function AssetBotCard({ bridge, loupistId, assetId, hasLines, name, subject, loupistName, followed, hasRead, showResearch, onAsk }: {
+export function AssetBotCard({ bridge, loupistId, assetId, hasLines, name, matchNames, subject, loupistName, followed, hasRead, showResearch, onAsk }: {
   bridge: LoupistBridge;
   loupistId: string;
   assetId: string;
   hasLines: boolean;
   name: string;
+  matchNames?: readonly (string | null | undefined)[];
   subject: string;
   loupistName: string;
   followed: boolean;
@@ -55,7 +56,7 @@ export function AssetBotCard({ bridge, loupistId, assetId, hasLines, name, subje
   const learningRunning = useUsageSummary(bridge, 1, true)?.allowance.learningRunning === true;
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState(false);
-  const attached = tasks ? assetTasksFor(assetId, [...tasks.values()], name) : null;
+  const attached = tasks ? assetTasksFor(assetId, [...tasks.values()], [name, ...(matchNames ?? [])]) : null;
 
   const runMutation = (taskId: string, work: () => Promise<unknown>) => {
     setBusy(taskId);

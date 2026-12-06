@@ -6,6 +6,7 @@ import { createOwnedMockChatBridge } from "../../test/mockChatFixture";
 import type { LoupistSummary, ScheduledTaskListItem } from "../../types";
 import { AssetPageOpenerProvider, type OpenAssetPage } from "../assets/assetOpener";
 import { App } from "../../App";
+import { providerName } from "../../lib/marketProviderName";
 import { FollowingPage, type FollowingPageProps } from "./FollowingPage";
 
 type Setup = (bridge: MockLoupistBridge, loupist: LoupistSummary) => Promise<unknown> | void;
@@ -680,6 +681,7 @@ it("stops following at once, moving focus to the next row, then the field; a fai
   const unfollow = vi.spyOn(bridge, "assetUnfollowWithTrackDaily");
   await stopFollowing(user, "Alpha");
   await waitFor(() => expect(screen.queryByText("Alpha", { selector: ".following-name" })).toBeNull());
+  expect(document.querySelector('[aria-live="polite"]')).toHaveTextContent("Removed Alpha from Following.");
   expect(unfollow).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: expect.stringMatching(/^ast_[0-9a-f]{16}$/u), pause: undefined });
   await waitFor(() => expect(within(row("Beta")).getByRole("button", { name: /^Beta/u })).toHaveFocus());
   bridge.assets.unfollowFails = true;
@@ -696,6 +698,30 @@ it("reads the list again when the host says assets changed", async () => {
   bridge.assets.installAsset(NVIDIA);
   act(() => bridge.assets.changed());
   expect(await screen.findByText("NVIDIA CORP", { selector: ".following-name" })).toBeVisible();
+});
+
+it("withholds verdict chips until latestMove exists and resolves Korean market provider ids", async () => {
+  const { view } = await fixture((bridge, loupist) => {
+    const asset = bridge.assets.installAsset(NVIDIA);
+    bridge.assets.install(loupist.id, asset.assetId, {
+      asset,
+      read: { verdict: "weakening", basis: "prose", current: null, latestMove: null } as never,
+      lines: [],
+      history: [],
+      reasons: [],
+      entityId: null,
+      map: null,
+      currentPrice: null,
+      savedRead: null,
+      priceSetupRunning: false,
+      revision: 1,
+    });
+  });
+  await screen.findByText("NVIDIA CORP", { selector: ".following-name" });
+  expect(within(row("NVIDIA CORP")).queryByText("Weakening")).toBeNull();
+  view.unmount();
+  expect(providerName("krx.market-data")).toBe("KRX");
+  expect(providerName("koreainvestment.market-data")).toBe("Korea Investment & Securities");
 });
 
 describe("in the app", () => {

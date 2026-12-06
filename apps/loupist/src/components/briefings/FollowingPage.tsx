@@ -1,6 +1,6 @@
-import { useTranslation } from "@/i18n";
+import i18n, { useTranslation } from "@/i18n";
 import { formatNumber } from "@/i18n/format";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { EllipsisIcon, SearchIcon, XIcon } from "lucide-react";
 import type { LoupistBridge, LoupistSummary, ScheduledTaskListItem } from "../../types";
 import { assetTicker, type AssetLookupCandidate, type AssetPage, type AssetPricePoint, type AssetRow, type AssetStoredPrice } from "../../contracts/assets";
@@ -63,10 +63,13 @@ function enqueueRowRead<T>(work: () => Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     const run = () => {
       rowReads += 1;
-      void work().then(resolve, reject).finally(() => {
-        rowReads -= 1;
-        rowQueue.shift()?.();
-      });
+      void Promise.resolve()
+        .then(work)
+        .then(resolve, reject)
+        .finally(() => {
+          rowReads -= 1;
+          rowQueue.shift()?.();
+        });
     };
     if (rowReads < ROW_READS) run();
     else rowQueue.push(run);
@@ -388,6 +391,7 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
         });
         setRemovals(current => { const { [id]: _, ...rest } = current; return rest; });
         if (outcome.taskPaused) setTasksRevision(value => value + 1);
+        setAnnouncement(i18n.t("assets:page.unfollowed", { name: row.name }));
       } else if (outcome.issue === "task_changed" || outcome.issue === "not_track_daily") {
         setTasksRevision(value => value + 1);
         setRemovals(current => ({ ...current, [id]: "taskChanged" }));
@@ -432,8 +436,12 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
       return;
     }
     const dailyTask = trackDailyFor(id, tasks)[0] ?? null;
-    if (dailyTask) setStopAsk({ row, dailyTask });
-    else void stopFollowing(row, null);
+    if (dailyTask) {
+      draftingFromMenu.current = true;
+      setStopAsk({ row, dailyTask });
+    } else {
+      void stopFollowing(row, null);
+    }
   };
 
   const listFailure = <div role="alert" className="inline-error following-line" data-following-list-failed>
@@ -528,15 +536,22 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
               <FollowingFacts key={loupistId} bridge={bridge} loupistId={loupistId} row={row} loupistName={loupist.name} listRevision={listRevision}
                 price={price} quoteState={quoteState} onRetryQuotes={retryQuotes} tasks={tasks} />
               <DropdownMenu>
-                <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={t("following.row.more", { name: row.name })}>
+                <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={t("following.row.more", { name: row.name })}
+                  onClick={() => { draftingFromMenu.current = false; }}>
                   <EllipsisIcon aria-hidden="true" />
                 </Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-max" onCloseAutoFocus={event => {
                   if (draftingFromMenu.current) { event.preventDefault(); draftingFromMenu.current = false; }
                 }}>
                   {onAskInChat ? <>
-                    <DropdownMenuItem onSelect={() => { draftingFromMenu.current = true; onAskInChat(subject + " "); }}>{t("following.row.ask")}</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => { draftingFromMenu.current = true; onAskInChat(t("schedule.assetBot.starterMovesPrompt", { subject })); }}>{t("following.row.delegate")}</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => {
+                      draftingFromMenu.current = true;
+                      try { onAskInChat(subject + " "); } catch (error) { draftingFromMenu.current = false; throw error; }
+                    }}>{t("following.row.ask")}</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => {
+                      draftingFromMenu.current = true;
+                      try { onAskInChat(t("schedule.assetBot.starterMovesPrompt", { subject })); } catch (error) { draftingFromMenu.current = false; throw error; }
+                    }}>{t("following.row.delegate")}</DropdownMenuItem>
                     <DropdownMenuSeparator />
                   </> : null}
                   <DropdownMenuItem variant="destructive" disabled={removal === "pending" || (tasksState === "loading" && !partialPausedIds.has(id) && removal !== "partialPaused")}
@@ -658,6 +673,8 @@ function FollowingFacts({ bridge, loupistId, listRevision, price, quoteState, on
       .then(view => { if (live) setPage(view); }, () => { if (live) setPage("failed"); });
     return () => { live = false; };
   }, [bridge, loupistId, assetId, listRevision, attempt]);
+  const resolvedPriceDate = resolvedPrice?.date;
+  const resolvedPriceValue = resolvedPrice?.value;
   // Series acquisition runs independently once a price is known, so discovering a price never repeats assetPageGet.
   useEffect(() => {
     if (!hasPrice) return;
@@ -665,7 +682,7 @@ function FollowingFacts({ bridge, loupistId, listRevision, price, quoteState, on
     void enqueueRowRead(() => live ? bridge.assetPriceSeries({ loupistId, assetId, storedOnly: true }) : Promise.resolve(undefined))
       .then(points => { if (live) setSeries(points); }, () => { if (live) setSeries(null); });
     return () => { live = false; };
-  }, [bridge, loupistId, assetId, hasPrice, listRevision, attempt]);
+  }, [bridge, loupistId, assetId, hasPrice, resolvedPriceDate, resolvedPriceValue, listRevision, attempt]);
   const read = page !== "failed" && page ? page.read : null;
   const setup = page !== "failed" && page ? page.priceSetupRunning : false;
   const badges = page === "failed" ? [] : followingBadges(assetId, tasks);
@@ -675,7 +692,7 @@ function FollowingFacts({ bridge, loupistId, listRevision, price, quoteState, on
   const stale = page !== "failed" && (page?.savedRead?.state === "failed" || page?.savedRead?.state === "needs_connection");
   const statuses: ReactNode[] = [];
   if (unseen) statuses.push(<span key="new" className="following-thesis"><i className="following-move-dot" aria-hidden="true" />{t("following.newChange")}</span>);
-  if (read) statuses.push(<VerdictChip key="verdict" verdict={read.verdict} />);
+  if (read?.latestMove) statuses.push(<VerdictChip key="verdict" verdict={read.verdict} />);
   for (const badge of badges) statuses.push(<span key={badge.kind} className="following-badge" data-failing={badge.failing || undefined}>
     {badge.failing ? t("following.checkFailing") : t(`following.badge.${badge.kind}`, { count: badge.count })}
   </span>);
@@ -684,7 +701,7 @@ function FollowingFacts({ bridge, loupistId, listRevision, price, quoteState, on
     <span className="following-names"><span className="following-name" title={row.name}>{row.name}</span>
       <span className="following-identity gg-num">{row.identity}{!row.asset.reference && !resolvedPrice && setup ? " · " + t("following.nameLookup", { loupist: loupistName }) : ""}</span>
     </span>
-    <span className="following-badges">{statuses.slice(0, 2)}{statuses.length > 2 ? <span>+{statuses.length - 2}<span className="sr-only">{statuses.slice(2)}</span></span> : null}</span>
+    <span className="following-badges">{statuses.slice(0, 2)}{statuses.length > 2 ? <span className="following-badge">+{statuses.length - 2}<span className="sr-only"> {statuses.slice(2).map((statusNode, index) => <Fragment key={index}>{index > 0 ? " " : null}{statusNode}</Fragment>)}</span></span> : null}</span>
     <span className="following-quote">
       {resolvedPrice ? <>
         <span title={quoteCurrency ? undefined : t("following.currencyUnstated")}>

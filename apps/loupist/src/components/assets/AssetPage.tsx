@@ -276,9 +276,13 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
   };
 
   const dailyTask = page && tasks ? trackDailyFor(page.asset.assetId, tasks)[0] ?? null : null;
+  const [followPending, setFollowPending] = useState(false);
 
   const unfollow = async (targetAssetId: string, pauseTask: ScheduledTaskListItem | null) => {
+    if (followPending) return;
     const alreadyPaused = unfollowPartialPaused;
+    setFollowPending(true);
+    setAnnouncement("");
     setConfirmUnfollow(null);
     setActionError(null);
     try {
@@ -314,11 +318,13 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
       }
     } catch {
       setActionError(i18n.t(alreadyPaused ? "briefings:following.stop.partialPaused" : "briefings:following.stop.failed", { name }));
+    } finally {
+      setFollowPending(false);
     }
   };
 
   const requestUnfollow = () => {
-    if (!page) return;
+    if (!page || followPending) return;
     if (unfollowPartialPaused) {
       void unfollow(page.asset.assetId, null);
       return;
@@ -333,10 +339,12 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
   };
 
   const follow = async () => {
-    if (!page) return;
+    if (!page || followPending) return;
+    setFollowPending(true);
     setActionError(null);
     try { await bridge.assetFollow({ loupistId, assetId: page.asset.assetId }); changed(); }
     catch { setActionError(t("error.follow", { name })); }
+    finally { setFollowPending(false); }
   };
 
   const unlink = async () => {
@@ -390,7 +398,7 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
         {meta ? <p className="asset-page-meta">{meta}</p> : null}
       </div>
       <div className="asset-page-actions">
-        {page ? <Button type="button" variant="outline" aria-pressed={followed}
+        {page ? <Button type="button" variant="outline" aria-pressed={followed} disabled={followPending}
           aria-disabled={followed && tasks === null && !tasksFailed && !unfollowPartialPaused || undefined}
           onClick={followed ? requestUnfollow : () => void follow()}>
           <StarIcon aria-hidden="true" fill={followed ? "currentColor" : "none"} />{t(followed ? "page.followToggle.on" : "page.followToggle.off")}
@@ -493,7 +501,7 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
   const mapRow = page.map && page.entityId ? <section className="asset-card asset-lines-card">
     <div className="asset-line-row">
       <Button type="button" variant="ghost" size="sm" onClick={() => onOpenMap(page.entityId ?? undefined)}>
-        <NetworkIcon aria-hidden="true" /><span>{mapLine(page.map)}</span>
+        <NetworkIcon aria-hidden="true" /><span title={mapLine(page.map)}>{mapLine(page.map)}</span>
       </Button>
       <Button type="button" variant="ghost" size="sm" onClick={() => void unlink()}>{t("assetPage.map.unlink")}</Button>
     </div>
@@ -638,7 +646,7 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
 
       <aside className="asset-page-side">
         <AssetBotCard bridge={bridge} loupistId={loupistId} assetId={page.asset.assetId} hasLines={page.lines.length > 0}
-          name={page.asset.name} subject={subject} loupistName={loupist.name} followed={followed} hasRead={Boolean(page.read)}
+          name={name} matchNames={[page.asset.name, name]} subject={subject} loupistName={loupist.name} followed={followed} hasRead={Boolean(page.read)}
           showResearch={!showLearningEmpty} onAsk={onAsk} />
         <AssetThesis bridge={bridge} loupistId={loupistId} loupistName={loupist.name} page={page} threads={threads} numbers={numbers}
           onChanged={changed} onUndo={moveId => void undo(moveId)} onOpenEvidence={openEvidence} onOpenChat={onOpenChat} />

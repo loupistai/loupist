@@ -67,7 +67,6 @@
     "unlink": "Couldn't unlink this page from World. Try again."
   },
   "offline": "You're offline. Showing the stored price.",
-  "offlineTooltip": "You're offline",
   "assetPage": {
     "converted": {
       "figureCode": "{{code}} {{number}}",

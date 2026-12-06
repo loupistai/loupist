@@ -71,9 +71,8 @@
     "notifyDigestDetail": "Wait and combine with the next notification",
     "notifyOff": "No desktop alert",
     "notifyOffDetail": "Keep quietly in the app with no alert",
-    "botOnAsset": "Bot on this asset",
     "filings": "Watch for filings and results",
-    "lines": "Watch my lines",
+    "lines": "Watch key lines",
     "results": "Results follow-up",
     "week": "Week in review",
     "openSession": "Open the session",
@@ -169,8 +168,7 @@
       "dailyReads": "About {{count}} data reads a day",
       "runDayReads": "About {{count}} data reads per run day",
       "openConnections": "Open Data connections",
-      "dailyRunLimit": "Up to 3 runs a day.",
-      "whenMatched": "Runs when the check matches."
+      "dailyRunLimit": "Up to 3 runs a day."
     },
     "delete": "Delete",
     "runNow": "Run now",
@@ -249,10 +247,6 @@
         "requestLens": "Propose a learning program that keeps my Lens page “{{title}}” current."
       },
       "trackDaily": "Track daily",
-      "trackDailyLine": "Learns about {{name}} each weekday and shares meaningful updates.",
-      "followToTrack": "Follow {{name}} to track it daily.",
-      "thisAsset": "this asset",
-      "alsoLearned": "Also learned in: {{program}} · {{outcome}}",
       "openPrograms": "Learning programs",
       "defaultTime": "Default time: {{cadence}}.",
       "what": "What to learn",
@@ -343,8 +337,7 @@
   },
   "ahead": {
     "checkDue": "To check by {{date}}: {{title}}",
-    "skipped": "Skipped: needs your approval for {{names}}",
-    "recordDate": "{{name}}: holders on record {{date}} will get {{amount}} per share"
+    "skipped": "Skipped: needs your approval for {{names}}"
   },
   "following": {
     "loadFailed": "Couldn't load what you follow.",
@@ -504,97 +497,6 @@
       "loud": "{{title}} is notifying often",
       "notifyQuietly": "Deliver quietly"
     },
-  "programs": {
-    "edit": "Edit",
-    "editor": {
-      "heading": "Edit learning program",
-      "description": "Changes apply from the next run. A run in progress keeps what it started with.",
-      "title": "Title",
-      "briefSize": "{{used}} KB of {{limit}} KB",
-      "aboutHint": "Up to {{formattedCount}}: followed assets, World names, Lens pages or plain names.",
-      "removeSubject": "Remove {{name}}",
-      "addName": "Add a name",
-      "addNamePlaceholder": "A name, theme or market",
-      "add": "Add",
-      "addAsset": "Add a followed asset",
-      "repeat": "Repeats",
-      "kind": {
-        "once": "Once",
-        "daily": "Every day",
-        "weekly": "On chosen days",
-        "interval": "Every few hours"
-      },
-      "days": "Days",
-      "time": "Time",
-      "every": "How often",
-      "everyHours_one": "Every hour",
-      "everyHours_other": "Every {{formattedCount}} hours",
-      "everyMinutes_one": "Every minute",
-      "everyMinutes_other": "Every {{formattedCount}} minutes",
-      "onceAt": "Runs once, on {{date}}.",
-      "timeZone": "Times are in {{zone}}.",
-      "depthHint": {
-        "light": "Fewer requests each run.",
-        "standard": "A balanced number of requests each run.",
-        "deep": "More requests each run, for a closer read."
-      },
-      "connections": "Data connections",
-      "chosenConnections_one": "Only the connection chosen for it",
-      "chosenConnections_other": "Only the {{formattedCount}} connections chosen for it",
-      "web": "Web research",
-      "save": "Save",
-      "saving": "Saving…",
-      "saveFailed": "Couldn't save your changes. Try again.",
-      "stale": "This program changed. Reload",
-      "reload": "Reload",
-      "paused": "This program is paused. Your changes apply when you resume it.",
-      "noAccount": "This program can't run until an AI account is connected. You can still edit it."
-    },
-    "problems": {
-      "titleRequired": "Give the program a title.",
-      "titleTooLong": "Use a shorter title.",
-      "titleInvalid": "Keep the title on one line.",
-      "promptRequired": "Say what to learn.",
-      "promptTooLong": "Shorten this to 8 KB or less.",
-      "subjectsTooMany": "Choose up to {{formattedCount}} subjects.",
-      "scheduleRequired": "Choose at least one day.",
-      "scheduleInvalid": "Choose a time that is still ahead.",
-      "sourcesNotGranted": "This Loupist doesn't allow these sources. Choose from the ones it allows.",
-      "keepsInvalid": "Keeping asset reads needs a followed asset under About.",
-      "fallback": "Check this field."
-    },
-    "discard": {
-      "title": "Discard your changes?",
-      "body": "Your edits to this program are not saved.",
-      "keep": "Keep editing",
-      "discard": "Discard"
-    },
-    "undoAll": {
-      "button": "Undo all runs",
-      "title": "Undo every run of “{{title}}”?",
-      "keeps": "Sources stay in the Library, and a thesis move keeps its own Undo on the asset page.",
-      "counting": "Counting what this undoes…",
-      "previewFailed": "Couldn't count what this undoes.",
-      "previewRuns_one": "{{formattedCount}} run is undone.",
-      "previewRuns_other": "{{formattedCount}} runs are undone.",
-      "previewUndone_one": "{{formattedCount}} section goes back to how it was.",
-      "previewUndone_other": "{{formattedCount}} sections go back to how they were.",
-      "previewKept_one": "{{formattedCount}} section changed since and is kept.",
-      "previewKept_other": "{{formattedCount}} sections changed since and are kept.",
-      "nothing": "There is nothing left to undo.",
-      "confirm": "Undo all runs",
-      "failed": "Couldn't undo these runs. Nothing was changed.",
-      "done": "Undid {{runs}} ({{kept}})",
-      "runs_one": "{{formattedCount}} run",
-      "runs_other": "{{formattedCount}} runs",
-      "keptSince_one": "{{formattedCount}} section changed since and was kept",
-      "keptSince_other": "{{formattedCount}} sections changed since and were kept"
-    },
-    "learned": {
-      "chip": "Learned {{date}} · {{program}}",
-      "open": "Opens this run in Schedule"
-    }
-  },
   "programs": {
     "edit": "Edit",
     "editor": {

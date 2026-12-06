@@ -105,7 +105,7 @@ it("reads an entity's thesis in the inspector and opens its asset page on reques
   const open = vi.fn();
   render(<AssetPageOpenerProvider value={open}><MapInspector bridge={bridge} map={map} node={node}
     location={{ loupistId, surface: "world" }} onClose={vi.fn()} onSelect={vi.fn()} onOpen={vi.fn()} onAsk={vi.fn()} /></AssetPageOpenerProvider>);
-  const thesis = await screen.findByRole("region", { name: "Your thesis" });
+  const thesis = await screen.findByRole("region", { name: "Current read" });
   expect(thesis).toHaveTextContent("Weakening");
   expect(get).toHaveBeenCalledWith({ loupistId, entityId: node.id });
   expect(check).not.toHaveBeenCalled();
