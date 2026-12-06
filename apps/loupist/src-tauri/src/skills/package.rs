@@ -297,7 +297,7 @@ pub fn install(root: &Path, package: Package) -> Result<(), CommandError> {
     {
         crate::fs::windows::move_file_no_replace(temp.path(), &directory.join(&manifest.name))
             .map_err(|error| {
-                if error.kind() == io::ErrorKind::AlreadyExists {
+                if error.kind() == std::io::ErrorKind::AlreadyExists {
                     CommandError::conflict(
                         "A skill with that name already exists; it was left unchanged",
                     )

@@ -15,12 +15,14 @@ use std::{
     time::Duration,
 };
 use thiserror::Error;
+#[cfg(unix)]
+use tokio::time::sleep;
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader, BufWriter},
     process::{Child, ChildStdin, Command},
     sync::{oneshot, Mutex},
     task::JoinHandle,
-    time::{sleep, timeout, Instant},
+    time::{timeout, Instant},
 };
 use uuid::Uuid;
 

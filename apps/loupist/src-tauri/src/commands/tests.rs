@@ -6,7 +6,6 @@ use tauri::ipc::Channel;
 use super::*;
 use super::{
     attachments::*,
-    chat_runtime::chat_send,
     loupist::{create_folder_loupist, delete_loupist_inner},
 };
 use crate::{

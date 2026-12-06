@@ -40,6 +40,15 @@ function workspaceFixture(t) {
   return { temporary, workspace, privateRuntime, tools, run };
 }
 
+// Windows temp paths can contain an 8.3 alias (e.g. RUNNER~1). A directory
+// junction gives every host distinct requested and canonical workspace paths.
+function brokerWorkspaceFixture(t) {
+  const { temporary, workspace, privateRuntime } = workspaceFixture(t);
+  const alias = join(temporary, "WORKSP~1");
+  symlinkSync(workspace, alias, "junction");
+  return { alias, workspace: realpathSync.native(alias), privateRuntime };
+}
+
 function resultText(result) {
   return result.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
 }
@@ -472,7 +481,7 @@ test("required identity fails closed on atomic save swaps, missing identity, par
 });
 
 test("brokered_io performs read, write, edit, and grep through broker calls without host pathname opens", async (t) => {
-  const { workspace, privateRuntime } = workspaceFixture(t);
+  const { alias, workspace, privateRuntime } = brokerWorkspaceFixture(t);
   const target = join(workspace, "broker-only/data.csv");
   const entry = join(workspace, "searchable.txt");
   const store = new Map();
@@ -486,7 +495,7 @@ test("brokered_io performs read, write, edit, and grep through broker calls with
   process.env.PATH = bundledTools;
   t.after(() => { process.env.PATH = origPath; });
 
-  const tools = toolsAuthorizedBy(workspace, async (name, request) => {
+  const tools = toolsAuthorizedBy(alias, async (name, request) => {
     const resolved = canonicalTargetPath(request.path);
     const io = request.io;
     if (!io) {
@@ -729,7 +738,7 @@ test("brokered reads and grep consume untrusted_text from I/O chunks and report 
 });
 
 test("brokered 3 MiB write sends payload once without exceeding the 5 MiB broker frame", async (t) => {
-  const { workspace, privateRuntime } = workspaceFixture(t);
+  const { alias, workspace, privateRuntime } = brokerWorkspaceFixture(t);
   const target = join(workspace, "large.txt");
   const MAX_BROKER_FRAME_BYTES = 5 * 1024 * 1024;
 
@@ -740,7 +749,7 @@ test("brokered 3 MiB write sends payload once without exceeding the 5 MiB broker
     const serializedFrames = [];
     let wroteBytes = 0;
 
-    const tools = toolsAuthorizedBy(workspace, async (name, request) => {
+    const tools = toolsAuthorizedBy(alias, async (name, request) => {
       const wireBytes = Buffer.byteLength(JSON.stringify({
         protocol: "loupist-tool/1",
         id: "frame-check",

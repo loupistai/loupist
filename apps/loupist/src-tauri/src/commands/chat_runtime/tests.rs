@@ -3,6 +3,9 @@ use serde_json::json;
 use tauri::Manager;
 use FirstProviderBodyWatchdogSelectMode::{Fair, Timeout};
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+use tokio::time::timeout;
+
 mod admission;
 #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 mod interruption;

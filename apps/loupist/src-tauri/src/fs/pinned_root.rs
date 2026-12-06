@@ -92,18 +92,15 @@ fn directory_open_flags() -> OFlags {
     OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     use rustix::io::{fcntl_getfd, FdFlags};
-    #[cfg(unix)]
     fn identity(path: &Path) -> RootFilesystemIdentity {
         crate::fs::filesystem_identity::of_file(&std::fs::File::open(path).unwrap()).unwrap()
     }
 
-    #[cfg(unix)]
     #[test]
     fn opens_only_the_expected_directory_with_close_on_exec() {
         let temporary = tempfile::tempdir().unwrap();
@@ -129,7 +126,6 @@ mod tests {
         ));
     }
 
-    #[cfg(unix)]
     #[test]
     fn saved_birth_time_is_enforced_and_legacy_bindings_remain_readable() {
         let temporary = tempfile::tempdir().unwrap();

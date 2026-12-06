@@ -11,7 +11,7 @@ use crate::{
     broker::{start_tool_broker, tool_broker_endpoint},
     commands::{
         enabled_execute_capability_ids,
-        tests::{chat, initialized_workspace, profile, seed_profile},
+        tests::{chat, profile, seed_profile},
     },
     domain::{ChatMessage, ChatRole},
     test_fixtures::chat_message,

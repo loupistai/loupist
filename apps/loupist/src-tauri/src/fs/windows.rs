@@ -31,8 +31,7 @@ pub(crate) use relative::{
     open_child_directory_for_list, open_child_directory_no_reparse, open_child_for_probe,
     open_child_for_reveal, open_child_for_search_metadata, open_child_no_reparse,
     open_child_regular, open_child_regular_for_access, open_child_regular_for_write,
-    open_child_with_policy, open_child_with_policy_case, rename_child_replace, DirectoryWalkError,
-    WindowsDirEntry,
+    open_child_with_policy_case, rename_child_replace, DirectoryWalkError,
 };
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;

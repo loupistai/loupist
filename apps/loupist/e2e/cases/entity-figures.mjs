@@ -8,7 +8,7 @@ const INSPECTOR = 'aside[aria-labelledby="map-inspector-title"]';
 const FIGURES = `${INSPECTOR} section[aria-label="Figures"]`;
 const TABLE = `${FIGURES} [role="region"][aria-label="Figures by period"]`;
 const NOTES = `${INSPECTOR} section[aria-label="Notes"]`;
-const THESIS = `${INSPECTOR} section[aria-label="Your thesis"]`;
+const THESIS = `${INSPECTOR} section[aria-label="Current read"]`;
 const LEARN = `${INSPECTOR} [data-learn-request="world"]`;
 
 async function openEntity({ browser, displayed }) {

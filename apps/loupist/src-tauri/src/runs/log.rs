@@ -763,9 +763,9 @@ fn file(
             .map_err(io_error)
     }
 }
-fn names(guard: &PrivateDirectoryGuard, path: &Path) -> Result<Vec<String>, CommandError> {
+fn names(_guard: &PrivateDirectoryGuard, _path: &Path) -> Result<Vec<String>, CommandError> {
     #[cfg(unix)]
-    let entries = rustix::fs::Dir::read_from(guard.file())
+    let entries = rustix::fs::Dir::read_from(_guard.file())
         .map_err(io_error)?
         .map(|e| {
             e.map(|e| e.file_name().to_string_lossy().into_owned())
@@ -773,14 +773,13 @@ fn names(guard: &PrivateDirectoryGuard, path: &Path) -> Result<Vec<String>, Comm
         })
         .collect::<Result<Vec<_>, _>>()?;
     #[cfg(not(unix))]
-    let entries = std::fs::read_dir(path)
+    let entries = std::fs::read_dir(_path)
         .map_err(io_error)?
         .map(|e| {
             e.map(|e| e.file_name().to_string_lossy().into_owned())
                 .map_err(io_error)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let _ = path;
     Ok(entries
         .into_iter()
         .filter(|name| log_date(name).is_some())

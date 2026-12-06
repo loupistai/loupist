@@ -72,8 +72,6 @@ use crate::{
     runs::coordinator::{RunKind, RunRegistration, RunTarget},
     runs::log::{ChatStartFailure, ChatStartPhase, UsageSurface},
 };
-#[cfg(test)]
-use tokio::time::timeout;
 use tokio::time::Instant;
 
 use super::{

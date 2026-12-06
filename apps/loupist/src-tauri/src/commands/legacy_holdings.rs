@@ -1,7 +1,7 @@
 //! A recoverable, catalog-only export after startup. Errors never enter startup's result.
 use std::{
     cell::Cell,
-    fs::{File, OpenOptions},
+    fs::OpenOptions,
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex},
@@ -295,7 +295,7 @@ fn publish(partial: &Path, target: &Path) -> io::Result<()> {
 }
 fn sync_directory(path: &Path) -> Result<(), ExportError> {
     #[cfg(unix)]
-    File::open(path).and_then(|file| file.sync_all())?;
+    std::fs::File::open(path).and_then(|file| file.sync_all())?;
     #[cfg(not(unix))]
     let _ = path;
     Ok(())

@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(unix)]
+use crate::commands::chat_runtime::chat_send;
 use crate::{providers::catalog::ExecutionModelLock, test_fixtures::chat_message};
 use tauri::Manager;
 

@@ -1,9 +1,10 @@
 //! Durable, bounded local-tool inspection outside the model transcript. The
 //! progress stream carries references; opening one never changes model context.
 
+#[cfg(not(windows))]
+use std::fs::File;
 use std::{
     collections::{HashMap, HashSet},
-    fs::File,
     io::Read,
     path::{Path, PathBuf},
 };
@@ -302,14 +303,14 @@ pub(crate) fn read(
         return Err(CommandError::invalid("tool activity reference is invalid"));
     }
     let relative = directory_relative(loupist_id, thread_id)?;
-    let directory = root.open_private_subdirectory(&relative)?;
+    let _directory = root.open_private_subdirectory(&relative)?;
     let filename = format!("{id}.json");
     #[cfg(unix)]
     let mut file = {
         use rustix::fs::{openat, Mode, OFlags};
         File::from(
             openat(
-                directory.file(),
+                _directory.file(),
                 filename.as_str(),
                 OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
                 Mode::empty(),
