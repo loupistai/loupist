@@ -361,6 +361,27 @@ class CheckWindowsPeImportsTest(unittest.TestCase):
                 ],
             )
 
+    def test_documented_windows10_inbox_and_winrt_contracts_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exe = root / "win10-deps.exe"
+            exe.write_bytes(
+                build_synthetic_pe64(
+                    normal_imports=[
+                        "KERNEL32.dll",
+                        "WinUSB.dll",
+                        "api-ms-win-core-winrt-robuffer-l1-1-0.dll",
+                    ]
+                )
+            )
+            self.assertEqual(pe_check.check_pe_import_closure([exe], []), [])
+            self.assertEqual(pe_check.WINDOWS_INBOX_BASELINE_BUILD, "10.0.17763")
+
+            post_1809 = root / "post-1809.exe"
+            post_1809.write_bytes(build_synthetic_pe64(normal_imports=["dxcore.dll"]))
+            missing = pe_check.check_pe_import_closure([post_1809], [])
+            self.assertEqual([item.dll_name for item in missing], ["dxcore.dll"])
+
 
 if __name__ == "__main__":
     unittest.main()

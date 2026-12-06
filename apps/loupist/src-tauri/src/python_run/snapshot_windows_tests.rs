@@ -730,6 +730,7 @@ fn staging_preserves_both_directions_of_case_sensitivity_inheritance() {
     let mut data_file =
         fs::create_file_with_case(&ci_child, "Data.CSV".as_ref(), None, false).unwrap();
     data_file.write_all(b"case-insensitive-body").unwrap();
+    drop((upper, lower, data_file, ci_child, cs_dir, ws_handles));
 
     let prepared = prepare(&fixture.roots).unwrap();
     let guest_cs_handles = fs::open_absolute(&guest(&prepared, "cs_dir")).unwrap();

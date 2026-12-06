@@ -989,10 +989,19 @@ fn verified_runtime_tree_guard_does_not_mutate_directory_permissions_and_detects
         );
     }
 
-    // Tampered file content is rejected on verification.
+    // Live cache holds read-shared file handles on Windows, preventing overwrite until released.
+    #[cfg(windows)]
+    assert!(
+        std::fs::write(sub.join("helper.js"), b"export const ok = false;").is_err(),
+        "live runtime cache must hold non-writable handles on Windows"
+    );
+    drop(cache);
+
+    // Tampered file content is rejected on fresh verification.
     std::fs::write(sub.join("helper.js"), b"export const ok = false;").unwrap();
+    let fresh_cache = PinnedRuntimeTreeCache::default();
     assert!(matches!(
-        verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest),
+        verify_pinned_runtime_tree_with_cache(&fresh_cache, dir.path(), &expected_digest),
         Err(PiError::UntrustedRuntime)
     ));
 }

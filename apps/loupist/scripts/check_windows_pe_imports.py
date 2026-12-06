@@ -28,8 +28,10 @@ MACHINE_NAMES = {
 }
 PE_SCAN_EXTENSIONS = frozenset({".exe", ".dll", ".pyd"})
 
-# Minimum supported image: Windows 10 1809 (build 17763) Desktop x64.
-# Known inbox System32/WinSxS-forwarded DLLs that ship with Windows 10 1809+.
+WINDOWS_INBOX_BASELINE_BUILD = "10.0.17763"
+
+# Minimum supported image: Windows 10 1809 (build 17763) Desktop x64 (including
+# documented Windows 10 build 10240+ inbox DLLs and API-set contracts).
 # Runtime DLLs such as vcruntime140*.dll, msvcp140*.dll, concrt140.dll, vcomp140.dll,
 # webview2loader.dll, and post-1809 inbox DLLs (such as dxcore.dll) MUST NOT appear here:
 # if imported, they must be bundled or explicitly excluded from the 1809 baseline.
@@ -87,6 +89,9 @@ WINDOWS_INBOX_DLLS = frozenset(
         "kernelbase.dll",
         "ksuser.dll",
         "ktmw32.dll",
+        "mf.dll",
+        "mfplat.dll",
+        "mfreadwrite.dll",
         "mlang.dll",
         "mmdevapi.dll",
         "mpr.dll",
@@ -169,11 +174,13 @@ WINDOWS_INBOX_DLLS = frozenset(
         "winspool.drv",
         "winsta.dll",
         "wintrust.dll",
+        "winusb.dll",
         "wkscli.dll",
         "wlanapi.dll",
         "wldap32.dll",
         "wldp.dll",
         "ws2_32.dll",
+        "wsock32.dll",
         "wtsapi32.dll",
         "xmllite.dll",
         "xinput1_4.dll",
@@ -209,6 +216,7 @@ WINDOWS_INBOX_APISET_CONTRACTS = frozenset(
         "api-ms-win-core-com-l1-1-1.dll",
         "api-ms-win-core-com-l1-1-2.dll",
         "api-ms-win-core-com-l2-1-1.dll",
+        "api-ms-win-core-com-midlproxystub-l1-1-0.dll",
         "api-ms-win-core-comm-l1-1-0.dll",
         "api-ms-win-core-comm-l1-1-1.dll",
         "api-ms-win-core-comm-l1-1-2.dll",
@@ -388,6 +396,7 @@ WINDOWS_INBOX_APISET_CONTRACTS = frozenset(
         "api-ms-win-core-winrt-errorprivate-l1-1-1.dll",
         "api-ms-win-core-winrt-l1-1-0.dll",
         "api-ms-win-core-winrt-registration-l1-1-0.dll",
+        "api-ms-win-core-winrt-robuffer-l1-1-0.dll",
         "api-ms-win-core-winrt-roparameterizediid-l1-1-0.dll",
         "api-ms-win-core-winrt-string-l1-1-0.dll",
         "api-ms-win-core-winrt-string-l1-1-1.dll",
