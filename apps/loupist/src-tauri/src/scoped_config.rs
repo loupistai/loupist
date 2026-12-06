@@ -519,9 +519,9 @@ impl ConfigDirectory {
             file.write_all(bytes).map_err(io_error)?;
             file.as_file().sync_all().map_err(io_error)?;
             self.check_revision(expected_revision)?;
-            let temp_path = file.into_temp_path();
-            std::fs::rename(&temp_path, self.path.join(FILE_NAME)).map_err(io_error)?;
-            let _ = temp_path.keep();
+            file.into_temp_path()
+                .persist(self.path.join(FILE_NAME))
+                .map_err(|error| io_error(error.error))?;
             Ok(())
         }
     }

@@ -1132,3 +1132,27 @@ fn concurrent_offer_declines_merge_beyond_two_hundred_entries() {
     expected.sort_unstable();
     assert_eq!(saved, expected);
 }
+
+#[test]
+fn persisting_updates_over_existing_config_preserves_content_and_clears_temporary_attributes() {
+    let global = directory();
+    set_model_visible(global.path(), "openai/gpt-5", false).unwrap();
+    set_model_visible(global.path(), "openai/gpt-5", true).unwrap();
+    set_model_visible(global.path(), "anthropic/claude-sonnet-4-5", false).unwrap();
+    let resolved = resolve(global.path(), None).unwrap();
+    assert_eq!(
+        resolved.models.hidden_model_profile_ids,
+        vec!["anthropic/claude-sonnet-4-5"]
+    );
+    let config_path = global.path().join(FILE_NAME);
+    assert!(config_path.is_file());
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x0000_0100;
+        assert_eq!(
+            std::fs::metadata(&config_path).unwrap().file_attributes() & FILE_ATTRIBUTE_TEMPORARY,
+            0
+        );
+    }
+}

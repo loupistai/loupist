@@ -19,7 +19,9 @@ use windows_sys::Win32::{
     Foundation::ERROR_CANT_ACCESS_FILE,
     Storage::FileSystem::{
         FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+        FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM,
+        FILE_SHARE_READ, FILE_SHARE_WRITE,
     },
 };
 
@@ -38,8 +40,21 @@ use super::{
     MAX_WRITABLE_DIRS, MAX_WRITEBACK_BYTES, MAX_WRITEBACK_FILES,
 };
 
-const OMIT_ATTRIBUTES: u32 =
+const GUEST_OMIT_ATTRIBUTES: u32 =
     FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+const HOST_OMIT_ATTRIBUTES: u32 = FILE_ATTRIBUTE_HIDDEN
+    | FILE_ATTRIBUTE_SYSTEM
+    | FILE_ATTRIBUTE_OFFLINE
+    | FILE_ATTRIBUTE_RECALL_ON_OPEN
+    | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+const FILE_ATTRIBUTE_NOT_CONTENT_INDEXED: u32 = 0x0000_2000;
+const FILE_ATTRIBUTE_NO_SCRUB_DATA: u32 = 0x0002_0000;
+const FILE_ATTRIBUTE_PINNED: u32 = 0x0008_0000;
+const PRESERVED_ATTRIBUTES: u32 = FILE_ATTRIBUTE_ARCHIVE
+    | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED
+    | FILE_ATTRIBUTE_NO_SCRUB_DATA
+    | FILE_ATTRIBUTE_PINNED;
+const BENIGN_ATTRIBUTES: u32 = FILE_ATTRIBUTE_NORMAL | PRESERVED_ATTRIBUTES;
 const RESERVED_OUTPUTS: &str = "outputs";
 
 #[derive(Debug)]
@@ -351,11 +366,11 @@ fn prepare_snapshot(
 
 fn open_grant(grant: &WindowsPythonGrant, logical: &Path) -> Option<Vec<File>> {
     let expected = grant.identity.as_ref()?;
-    let handles = fs::open_absolute(&grant.declared).ok()?;
+    let handles = fs::open_workspace_absolute(&grant.declared).ok()?;
     if &filesystem_identity(handles.last()?).ok()? != expected {
         return None;
     }
-    let logical_handles = fs::open_absolute(logical).ok()?;
+    let logical_handles = fs::open_workspace_absolute(logical).ok()?;
     (&filesystem_identity(logical_handles.last()?).ok()? == expected).then_some(handles)
 }
 
@@ -480,11 +495,14 @@ impl Scan {
                 } else {
                     name.eq_ignore_ascii_case(RESERVED_OUTPUTS)
                 };
-            if outputs && entry.attrs & FILE_ATTRIBUTE_REPARSE_POINT == 0 && !entry.directory() {
+            if outputs
+                && !entry.directory()
+                && entry.attrs & (HOST_OMIT_ATTRIBUTES | FILE_ATTRIBUTE_REPARSE_POINT) == 0
+            {
                 outputs_file = true;
                 return false;
             }
-            if entry.attrs & OMIT_ATTRIBUTES != 0 {
+            if entry.attrs & HOST_OMIT_ATTRIBUTES != 0 {
                 return true;
             }
             let logical = tree.logical.join(join(actual_parent, name));
@@ -544,6 +562,9 @@ impl Scan {
                     continue;
                 }
             };
+            if outputs && !info.directory() {
+                return Err(PythonError::failed("workspace outputs must be a directory; rename the outputs file before running Python"));
+            }
             if info.identity == source.private_staging
                 || source.runtime.identities.contains(&info.identity)
                 || (tree.kind == Root::Workspace && source.protected.contains(&info.identity))
@@ -665,7 +686,10 @@ impl Scan {
                 }
                 let bytes = read_limited(&file, max).ok()?;
                 let after = fs::info(&file).ok()?;
-                (after.links == 1 && after.attrs & OMIT_ATTRIBUTES == 0).then_some(bytes)
+                (after.links == 1
+                    && after.attrs & HOST_OMIT_ATTRIBUTES == 0
+                    && fs::handle_allows_local(&file).unwrap_or(false))
+                .then_some(bytes)
             })();
             let Some(content) = content else {
                 prepared.omit(path, false);
@@ -712,9 +736,12 @@ fn checked_parent<'a>(
     let mut name = String::new();
     for child in relative.split('/').filter(|name| !name.is_empty()) {
         name = join(&name, child);
-        let opened = fs::directory(handles.last().unwrap_or(root), child.as_ref()).ok()?;
+        let opened = fs::open_host_directory(handles.last().unwrap_or(root), child.as_ref()).ok()?;
         let info = fs::info(&opened).ok()?;
-        if expected.get(&name) != Some(&info.identity) || info.attrs & OMIT_ATTRIBUTES != 0 {
+        if expected.get(&name) != Some(&info.identity)
+            || info.attrs & HOST_OMIT_ATTRIBUTES != 0
+            || !fs::handle_allows_local(&opened).unwrap_or(false)
+        {
             return None;
         }
         handles.push(opened);
@@ -723,13 +750,13 @@ fn checked_parent<'a>(
 }
 
 fn checked_entry(parent: &File, name: &str, access: u32, share: u32) -> io::Result<(File, Info)> {
-    let file = fs::open_entry(parent, name.as_ref(), access, share)?;
+    let file = fs::open_host_entry(parent, name.as_ref(), access, share)?;
     let info = fs::info(&file)?;
-    if info.attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err(io::Error::from_raw_os_error(ERROR_CANT_ACCESS_FILE as i32));
-    }
-    if info.attrs & OMIT_ATTRIBUTES != 0 {
+    if info.attrs & HOST_OMIT_ATTRIBUTES != 0 {
         return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if !fs::handle_allows_local(&file)? {
+        return Err(io::Error::from_raw_os_error(ERROR_CANT_ACCESS_FILE as i32));
     }
     Ok((file, info))
 }
@@ -829,7 +856,7 @@ impl Source {
             .and_then(|name| self.dir_entry(source_parent, name));
         let expected = expected_entry.map(|(_, identity)| identity);
         let source_path = expected_entry.map(|(key, _)| key).unwrap_or(path);
-        let host = match fs::open_entry(
+        let host = match fs::open_host_entry(
             host_parent,
             host_name,
             fs::DIR_READ,
@@ -837,11 +864,11 @@ impl Source {
         ) {
             Ok(host) => {
                 let info = fs::info(&host).map_err(writeback_error)?;
-                let reason = if info.attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                let reason = if !fs::handle_allows_local(&host).unwrap_or(false) {
                     Some("symlink")
                 } else if !info.directory() {
                     Some("type")
-                } else if info.attrs & OMIT_ATTRIBUTES != 0
+                } else if info.attrs & HOST_OMIT_ATTRIBUTES != 0
                     || self.protected.contains(&info.identity)
                     || self.runtime.identities.contains(&info.identity)
                     || info.identity == self.private_staging
@@ -902,7 +929,7 @@ impl Source {
                 report.conflict(&child_path, "symlink");
                 continue;
             }
-            if entry.attrs & OMIT_ATTRIBUTES != 0 {
+            if entry.attrs & GUEST_OMIT_ATTRIBUTES != 0 {
                 report.conflict(&child_path, "protected");
                 continue;
             }
@@ -1003,7 +1030,7 @@ impl Source {
             return Ok(());
         }
         if !self.writable_path(target) {
-            let reparse = fs::open_entry(host, name.as_ref(), fs::HOST_READ, FILE_SHARE_READ)
+            let reparse = fs::open_host_entry(host, name.as_ref(), fs::HOST_READ, FILE_SHARE_READ)
                 .is_err_and(|error| is_reparse(&error));
             report.conflict(path, if reparse { "symlink" } else { "protected" });
             return Ok(());
@@ -1017,7 +1044,7 @@ impl Source {
             Err(error) => return Err(writeback_error(error)),
         };
         if !fs::info(&guest_file)
-            .is_ok_and(|info| info.links == 1 && info.attrs & OMIT_ATTRIBUTES == 0)
+            .is_ok_and(|info| info.links == 1 && info.attrs & GUEST_OMIT_ATTRIBUTES == 0)
         {
             report.conflict(path, "hard_link");
             return Ok(());
@@ -1087,7 +1114,7 @@ impl Source {
         if !self.writable_path(target) {
             report.conflict(
                 path,
-                if fs::open_entry(host, name.as_ref(), fs::HOST_READ, FILE_SHARE_READ)
+                if fs::open_host_entry(host, name.as_ref(), fs::HOST_READ, FILE_SHARE_READ)
                     .is_err_and(|error| is_reparse(&error))
                 {
                     "symlink"
@@ -1141,27 +1168,21 @@ fn validate_host(
     if read_limited(file, MAX_FILE_BYTES).ok().as_deref().map(hash) != Some(stamp.digest) {
         return Err("host_changed");
     }
-    if !fs::info(file)
-        .is_ok_and(|current| current.links == 1 && current.attrs & OMIT_ATTRIBUTES == 0)
-    {
+    if !fs::info(file).is_ok_and(|current| {
+        current.links == 1
+            && current.attrs & HOST_OMIT_ATTRIBUTES == 0
+            && fs::handle_allows_local(file).unwrap_or(false)
+    }) {
         return Err("hard_link");
     }
     Ok(())
 }
 
 fn ordinary_metadata(file: &File, info: &Info) -> bool {
-    // Allow benign NTFS flags inherited on non-indexed drives and OneDrive
-    // hydrated files while rejecting readonly, hidden, system, reparse,
-    // compressed, encrypted, sparse, or dehydrated cloud stubs.
-    const FILE_ATTRIBUTE_NOT_CONTENT_INDEXED: u32 = 0x0000_2000;
-    const FILE_ATTRIBUTE_NO_SCRUB_DATA: u32 = 0x0002_0000;
-    const FILE_ATTRIBUTE_PINNED: u32 = 0x0008_0000;
-    const BENIGN_ATTRIBUTES: u32 = FILE_ATTRIBUTE_ARCHIVE
-        | FILE_ATTRIBUTE_NORMAL
-        | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED
-        | FILE_ATTRIBUTE_NO_SCRUB_DATA
-        | FILE_ATTRIBUTE_PINNED;
-
+    // Allow benign NTFS flags inherited on non-indexed drives and pinned files
+    // while rejecting readonly, hidden, system, reparse (including cloud
+    // placeholders so edits do not destroy OneDrive reparse state),
+    // compressed, encrypted, sparse, or dehydrated stubs.
     info.attrs & !BENIGN_ATTRIBUTES == 0 && fs::only_primary_stream(file)
 }
 
@@ -1222,7 +1243,15 @@ fn publish(
             if !ordinary_metadata(old, &info) {
                 return Ok(Published::Conflict("protected"));
             }
+            let preserved = info.attrs & PRESERVED_ATTRIBUTES;
             fs::set_creation_time(&staged, old).map_err(writeback_error)?;
+            fs::set_preserved_attributes(&staged, preserved).map_err(writeback_error)?;
+            let Ok(staged_info) = fs::info(&staged) else {
+                return Ok(Published::Conflict("protected"));
+            };
+            if (staged_info.attrs & PRESERVED_ATTRIBUTES) != preserved {
+                return Ok(Published::Conflict("protected"));
+            }
             let dir = fs::make_directory(parent, backup.as_ref()).map_err(writeback_error)?;
             let move_result = fs::rename(old, Some(&dir), name);
             backup_dir = Some(dir);

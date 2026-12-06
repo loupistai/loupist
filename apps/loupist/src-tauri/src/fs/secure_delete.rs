@@ -104,9 +104,9 @@ impl PrivateDirectoryGuard {
             if durable {
                 file.as_file().sync_all().map_err(map_io)?;
             }
-            let temp_path = file.into_temp_path();
-            std::fs::rename(&temp_path, path.join(name)).map_err(map_io)?;
-            let _ = temp_path.keep();
+            file.into_temp_path()
+                .persist(path.join(name))
+                .map_err(|error| map_io(error.error))?;
             Ok(())
         }
     }
@@ -1023,5 +1023,29 @@ mod tests {
         root.remove_tree(Path::new("inside")).unwrap();
         assert!(!moved.join("inside").exists());
         assert_eq!(fs::read(outside.join("inside")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn write_atomic_overwrites_existing_destination_and_clears_temporary_attributes() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root_path = temporary.path().canonicalize().unwrap();
+        let root = SecureDeletionRoot::open(&root_path).unwrap();
+        let sub = root.ensure_private_subdirectory(Path::new("cfg")).unwrap();
+        let dir_path = root_path.join("cfg");
+        sub.write_atomic(&dir_path, "state.json", b"{\"v\":1}", true)
+            .unwrap();
+        sub.write_atomic(&dir_path, "state.json", b"{\"v\":2}", true)
+            .unwrap();
+        let dest = dir_path.join("state.json");
+        assert_eq!(fs::read(&dest).unwrap(), b"{\"v\":2}");
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x0000_0100;
+            assert_eq!(
+                fs::metadata(&dest).unwrap().file_attributes() & FILE_ATTRIBUTE_TEMPORARY,
+                0
+            );
+        }
     }
 }

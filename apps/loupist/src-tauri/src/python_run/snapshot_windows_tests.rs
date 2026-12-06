@@ -492,9 +492,40 @@ fn allows_non_content_indexed_and_case_only_replaced_files_without_blocking_open
     let report = prepared.writeback().unwrap();
     assert!(conflicts(&report).is_empty(), "{:?}", conflicts(&report));
     assert_eq!(report.changed, ["notes/report.csv"]);
+    let updated_path = fixture.host("notes/report.csv");
+    assert_eq!(disk::read(&updated_path).unwrap(), b"new,2");
+    // Admitted non-content-indexed attribute must be preserved across writeback.
+    use std::os::windows::fs::MetadataExt;
+    assert_ne!(
+        disk::metadata(&updated_path).unwrap().file_attributes() & FILE_ATTRIBUTE_NOT_CONTENT_INDEXED,
+        0,
+        "expected FILE_ATTRIBUTE_NOT_CONTENT_INDEXED to survive writeback"
+    );
+}
+
+#[test]
+fn offline_files_are_omitted_from_snapshot_inputs() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_OFFLINE};
+    let fixture = Fixture::new();
+    let offline_path = fixture.host("notes/cloud-only.txt");
+    let local_path = fixture.host("notes/local.txt");
+    disk::write(&offline_path, b"cloud bytes").unwrap();
+    disk::write(&local_path, b"local bytes").unwrap();
+    let wide: Vec<u16> = offline_path
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    assert_ne!(
+        unsafe { SetFileAttributesW(wide.as_ptr(), FILE_ATTRIBUTE_OFFLINE) },
+        0
+    );
+    let prepared = prepare(&fixture.roots).unwrap();
+    assert!(!guest(&prepared, "notes/cloud-only.txt").exists());
     assert_eq!(
-        disk::read(fixture.host("notes/report.csv")).unwrap(),
-        b"new,2"
+        disk::read(guest(&prepared, "notes/local.txt")).unwrap(),
+        b"local bytes"
     );
 }
 

@@ -23,18 +23,25 @@ use windows_sys::Win32::{
         OWNER_SECURITY_INFORMATION,
     },
     Storage::FileSystem::{
-        FileCaseSensitiveInfo, FileDispositionInfo, FileIdBothDirectoryInfo,
+        FileBasicInfo, FileCaseSensitiveInfo, FileDispositionInfo, FileIdBothDirectoryInfo,
         FileIdBothDirectoryRestartInfo, FileStreamInfo, GetDriveTypeW, GetFileInformationByHandle,
         GetFileInformationByHandleEx, GetFileType, GetVolumeInformationByHandleW,
         SetFileInformationByHandle, SetFileTime, BY_HANDLE_FILE_INFORMATION, DELETE,
-        FILE_ATTRIBUTE_DIRECTORY, FILE_CASE_SENSITIVE_INFO, FILE_DISPOSITION_INFO,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO,
-        FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, FILE_STREAM_INFO, FILE_TRAVERSE, FILE_TYPE_DISK, READ_CONTROL,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_BASIC_INFO,
+        FILE_CASE_SENSITIVE_INFO, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY,
+        FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_STREAM_INFO, FILE_TRAVERSE, FILE_TYPE_DISK, READ_CONTROL,
     },
 };
 
-use crate::fs::windows::{open_child_no_reparse, private_directory_security};
+use crate::fs::{
+    windows::{
+        handle_is_allowed, open_child_no_reparse, open_child_with_policy,
+        private_directory_security,
+    },
+    WindowsEntryPolicy,
+};
 
 const FILE_OPEN: u32 = 1;
 const FILE_CREATE: u32 = 2;
@@ -88,6 +95,16 @@ pub(super) fn info(file: &File) -> io::Result<Info> {
 /// Hold the drive root and every ancestor during the operation. Name lookups
 /// below the volume root are relative to the exact preceding directory.
 pub(super) fn open_absolute(path: &Path) -> io::Result<Vec<File>> {
+    open_absolute_with_policy(path, WindowsEntryPolicy::StrictNoReparse)
+}
+
+/// Open an authorized workspace, scratch, or attachment path: traverse
+/// intermediate Cloud Files KFM folders while requiring local availability on the leaf.
+pub(super) fn open_workspace_absolute(path: &Path) -> io::Result<Vec<File>> {
+    open_absolute_with_policy(path, WindowsEntryPolicy::WorkspaceLocalAccess)
+}
+
+fn open_absolute_with_policy(path: &Path, leaf_policy: WindowsEntryPolicy) -> io::Result<Vec<File>> {
     let mut components = path.components();
     let Some(Component::Prefix(prefix)) = components.next() else {
         return Err(invalid_path());
@@ -129,12 +146,42 @@ pub(super) fn open_absolute(path: &Path) -> io::Result<Vec<File>> {
     if filesystem[..5] != [b'N' as u16, b'T' as u16, b'F' as u16, b'S' as u16, 0] {
         return Err(invalid_path());
     }
+    let ancestor_policy = match leaf_policy {
+        WindowsEntryPolicy::StrictNoReparse => WindowsEntryPolicy::StrictNoReparse,
+        WindowsEntryPolicy::WorkspaceTraverseDirectory
+        | WindowsEntryPolicy::WorkspaceLocalAccess => {
+            WindowsEntryPolicy::WorkspaceTraverseDirectory
+        }
+    };
+    let rest: Vec<_> = components.collect();
+    if rest.is_empty() && !handle_is_allowed(&root, leaf_policy)? {
+        return Err(invalid_path());
+    }
+    let last_idx = rest.len().saturating_sub(1);
     let mut handles = vec![root];
-    for component in components {
+    for (idx, component) in rest.into_iter().enumerate() {
         let Component::Normal(name) = component else {
             return Err(invalid_path());
         };
-        handles.push(directory(handles.last().expect("volume handle"), name)?);
+        let policy = if idx == last_idx {
+            leaf_policy
+        } else {
+            ancestor_policy
+        };
+        // SAFETY: no security descriptor is supplied.
+        let child = unsafe {
+            open_child_with_policy(
+                handles.last().expect("volume handle"),
+                name,
+                DIR_READ,
+                DIR_SHARE,
+                FILE_OPEN,
+                FILE_DIRECTORY_FILE,
+                None,
+                policy,
+            )?
+        };
+        handles.push(child);
     }
     Ok(handles)
 }
@@ -225,6 +272,48 @@ pub(super) fn open_entry(parent: &File, name: &OsStr, access: u32, share: u32) -
     // SAFETY: no security descriptor is supplied. Allow either object type so
     // callers can distinguish a type collision from a missing file.
     unsafe { open_child_no_reparse(parent, name, access, share, FILE_OPEN, 0, None) }
+}
+
+pub(super) fn open_host_entry(
+    parent: &File,
+    name: &OsStr,
+    access: u32,
+    share: u32,
+) -> io::Result<File> {
+    // SAFETY: no security descriptor is supplied. Require local availability
+    // while admitting hydrated OneDrive items and rejecting surrogate/offline items.
+    unsafe {
+        open_child_with_policy(
+            parent,
+            name,
+            access,
+            share,
+            FILE_OPEN,
+            0,
+            None,
+            WindowsEntryPolicy::WorkspaceLocalAccess,
+        )
+    }
+}
+
+pub(super) fn open_host_directory(parent: &File, name: &OsStr) -> io::Result<File> {
+    // SAFETY: no security descriptor is supplied.
+    unsafe {
+        open_child_with_policy(
+            parent,
+            name,
+            DIR_READ,
+            DIR_SHARE,
+            FILE_OPEN,
+            FILE_DIRECTORY_FILE,
+            None,
+            WindowsEntryPolicy::WorkspaceLocalAccess,
+        )
+    }
+}
+
+pub(super) fn handle_allows_local(file: &File) -> io::Result<bool> {
+    handle_is_allowed(file, WindowsEntryPolicy::WorkspaceLocalAccess)
 }
 
 pub(super) fn create_file(
@@ -452,6 +541,32 @@ pub(super) fn set_creation_time(file: &File, original: &File) -> io::Result<()> 
     };
     // SAFETY: file is live and time contains one initialized Windows FILETIME.
     if unsafe { SetFileTime(file.as_raw_handle().cast(), &time, ptr::null(), ptr::null()) } == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+pub(super) fn set_preserved_attributes(file: &File, preserved_attrs: u32) -> io::Result<()> {
+    let basic = FILE_BASIC_INFO {
+        FileAttributes: if preserved_attrs == 0 {
+            FILE_ATTRIBUTE_NORMAL
+        } else {
+            preserved_attrs
+        },
+        ..FILE_BASIC_INFO::default()
+    };
+    // SAFETY: `file` is live and `basic` is a writable FILE_BASIC_INFO struct;
+    // zeroed timestamps instruct Windows to leave existing timestamps unchanged.
+    if unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle().cast(),
+            FileBasicInfo,
+            (&basic as *const FILE_BASIC_INFO).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    } == 0
+    {
         Err(io::Error::last_os_error())
     } else {
         Ok(())
