@@ -292,16 +292,17 @@ fn late_round_taint_follows_copied_and_renamed_file_digests() {
 #[test]
 fn refuses_to_replace_a_file_with_a_mark_of_the_web_stream() {
     let fixture = Fixture::new();
-    let original = fixture.host("notes/tagged.txt");
-    let zone = fixture.host("notes/tagged.txt:Zone.Identifier");
+    let original = fixture.host("notes/Tagged.txt");
+    let zone = fixture.host("notes/Tagged.txt:Zone.Identifier");
     let marker = b"[ZoneTransfer]\r\nZoneId=3\r\n";
     disk::write(&original, b"original").unwrap();
     disk::write(&zone, marker).unwrap();
     let prepared = prepare(&fixture.roots).unwrap();
     assert_eq!(
-        disk::read(guest(&prepared, "notes/tagged.txt")).unwrap(),
+        disk::read(guest(&prepared, "notes/Tagged.txt")).unwrap(),
         b"original"
     );
+    disk::remove_file(guest(&prepared, "notes/Tagged.txt")).unwrap();
     disk::write(guest(&prepared, "notes/tagged.txt"), b"replacement").unwrap();
     let report = prepared.writeback().unwrap();
     assert!(report.changed.is_empty());
@@ -505,10 +506,16 @@ fn allows_non_content_indexed_and_case_only_replaced_files_without_blocking_open
     );
 
     let prepared = prepare(&fixture.roots).unwrap();
+    let source = prepared.source.as_ref().unwrap();
+    let requested = fixture.host("notes/report.csv");
+    assert!(source.writable_path(&requested, report_path.file_name()));
+    assert!(!source.writable_path(&fixture.host(".loupist"), report_path.file_name()));
     // Untouched file held open without FILE_SHARE_WRITE does not produce a false conflict.
+    use std::os::windows::fs::OpenOptionsExt;
     let _open_untouched = disk::OpenOptions::new()
         .read(true)
         .write(true)
+        .share_mode(FILE_SHARE_READ)
         .open(&untouched_path)
         .unwrap();
     // Case-only replacement (`Report.csv` -> `report.csv`) matches original FileStamp.
@@ -620,11 +627,11 @@ fn source_reconciliation_respects_parent_case_sensitivity_for_distinct_siblings_
         Some(("RESEARCH", &id_b))
     );
     assert!(cs_source.dir_entry("", "research").is_none());
-    assert!(cs_source.file_stamp("Research", "note.md").is_none());
+    assert!(cs_source.file_entry("Research", "note.md").is_none());
     assert_eq!(
         cs_source
-            .file_stamp("Research", "Note.md")
-            .map(|s| s.digest),
+            .file_entry("Research", "Note.md")
+            .map(|(_, stamp)| stamp.digest),
         Some(hash(b"upper"))
     );
 
@@ -655,7 +662,9 @@ fn source_reconciliation_respects_parent_case_sensitivity_for_distinct_siblings_
     };
     assert_eq!(ci_source.dir_entry("", "NOTES"), Some(("notes", &id_a)));
     assert_eq!(
-        ci_source.file_stamp("notes", "note.md").map(|s| s.digest),
+        ci_source
+            .file_entry("notes", "note.md")
+            .map(|(_, stamp)| stamp.digest),
         Some(hash(b"lower"))
     );
 

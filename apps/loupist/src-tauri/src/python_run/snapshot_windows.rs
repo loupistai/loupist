@@ -946,10 +946,10 @@ impl Source {
             .map(|(key, identity)| (key.as_str(), identity))
     }
 
-    fn file_stamp(&self, parent_source_path: &str, name: &str) -> Option<&FileStamp> {
+    fn file_entry(&self, parent_source_path: &str, name: &str) -> Option<(&str, &FileStamp)> {
         let exact = join(parent_source_path, name);
-        if let Some(stamp) = self.files.get(&exact) {
-            return Some(stamp);
+        if let Some((key, stamp)) = self.files.get_key_value(&exact) {
+            return Some((key, stamp));
         }
         if self.parent_is_case_sensitive(parent_source_path) {
             return None;
@@ -967,11 +967,19 @@ impl Source {
                 let rest = &key[prefix.len()..];
                 !rest.contains('/') && rest.to_lowercase() == lower
             })
-            .map(|(_, stamp)| stamp)
+            .map(|(key, stamp)| (key.as_str(), stamp))
     }
 
-    fn writable_path(&self, target: &Path) -> bool {
-        !self.runtime.includes_path(target) && Root::Workspace.admits(target, &self.roots)
+    fn writable_path(&self, target: &Path, snapshot_leaf: Option<&OsStr>) -> bool {
+        let classified = classify(target, &self.roots);
+        classified.class == PathClass::Workspace
+            && !self.runtime.includes_path(target)
+            && !self.runtime.includes_path(&classified.path)
+            && (classified.path == target
+                || snapshot_leaf.is_some_and(|leaf| {
+                    classified.path.parent() == target.parent()
+                        && classified.path.file_name() == Some(leaf)
+                }))
     }
 
     #[allow(clippy::too_many_arguments)] // Guest and host output names may differ in case.
@@ -1028,7 +1036,7 @@ impl Source {
                     || self.protected.contains(&info.identity)
                     || self.runtime.identities.contains(&info.identity)
                     || info.identity == self.private_staging
-                    || !self.writable_path(target)
+                    || !self.writable_path(target, None)
                 {
                     Some("protected")
                 } else if expected != Some(&info.identity) {
@@ -1043,7 +1051,7 @@ impl Source {
                 host
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound && expected.is_none() => {
-                if !self.writable_path(target) {
+                if !self.writable_path(target, None) {
                     report.conflict(path, "protected");
                     return Ok(());
                 }
@@ -1224,7 +1232,14 @@ impl Source {
             report.conflict(path, "hard_link");
             return Ok(());
         }
-        if !self.writable_path(target) {
+        let source_entry = self.file_entry(source_parent, name);
+        // NTFS canonicalizes an existing leaf to its on-disk spelling. Allow a
+        // guest case-only edit to resolve to the exact name admitted at snapshot
+        // time, in the same parent. validate_host still checks its ID and bytes.
+        let snapshot_leaf = source_entry
+            .filter(|_| !host_cs)
+            .and_then(|(key, _)| Path::new(key).file_name());
+        if !self.writable_path(target, snapshot_leaf) {
             let reparse = fs::open_host_entry_with_case(
                 host,
                 name.as_ref(),
@@ -1251,7 +1266,7 @@ impl Source {
             return Ok(());
         }
         let digest = hash(&bytes);
-        let stamp = self.file_stamp(source_parent, name);
+        let stamp = source_entry.map(|(_, stamp)| stamp);
         if stamp.is_some_and(|stamp| stamp.digest == digest) {
             return Ok(());
         }
@@ -1320,7 +1335,7 @@ impl Source {
         stamp: &FileStamp,
         report: &mut WriteReport,
     ) -> Result<(), PythonError> {
-        if !self.writable_path(target) {
+        if !self.writable_path(target, None) {
             report.conflict(
                 path,
                 if fs::open_host_entry_with_case(

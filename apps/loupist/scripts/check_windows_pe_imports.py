@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 from collections import deque
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 import struct
 import sys
@@ -822,18 +823,45 @@ def parse_pe_imports(path: Path) -> list[PeImport]:
     return parse_pe_info(path).imports
 
 
+def _extension_search_dirs(binary: Path) -> tuple[Path, ...]:
+    """Python registers wheel DLL directories when importing a frozen extension."""
+    if binary.suffix.lower() != ".pyd":
+        return ()
+    for internal in binary.parents:
+        if internal.name.lower() != "_internal":
+            continue
+        parts = binary.relative_to(internal).parts
+        dirs = [binary.parent, internal, internal.parent]
+        if len(parts) > 1:
+            package = parts[0]
+            sibling = (
+                "pywin32_system32" if package.lower() == "win32" else f"{package}.libs"
+            )
+            dirs.append(internal / sibling)
+        return tuple(dirs)
+    return ()
+
+
 def _find_bundled_dll(
-    dll_name: str, importer_dir: Path, search_dirs: list[Path]
+    dll_name: str,
+    importer_dir: Path,
+    search_dirs: list[Path],
+    extension_dirs: tuple[Path, ...],
 ) -> Path | None:
     target = dll_name.lower()
     seen_dirs: set[Path] = set()
-    for directory in (importer_dir, *search_dirs):
+    for directory in (importer_dir, *extension_dirs, *search_dirs):
         resolved_dir = directory.resolve()
         if resolved_dir in seen_dirs or not resolved_dir.is_dir():
             continue
         seen_dirs.add(resolved_dir)
         for candidate in resolved_dir.iterdir():
             if candidate.name.lower() == target and candidate.is_file():
+                if (
+                    directory in extension_dirs
+                    and candidate.resolve().parent != directory
+                ):
+                    continue
                 return candidate
     return None
 
@@ -845,9 +873,11 @@ def audit_pe_import_closure(
     expected_machine: int | None = None,
 ) -> tuple[list[MissingImport], list[MachineMismatch]]:
     """Audit normal/delay-load PE imports and COFF machine compatibility across roots."""
-    visited: set[Path] = set()
-    queue: deque[tuple[Path, int | None, Path | None]] = deque(
-        (root.resolve(), expected_machine, None) for root in roots
+    read_info = cache(parse_pe_info)
+    visited: set[tuple[Path, tuple[Path, ...]]] = set()
+    queue = deque(
+        (binary, expected_machine, None, _extension_search_dirs(binary))
+        for binary in (root.resolve() for root in roots)
     )
     missing: list[MissingImport] = []
     mismatches: list[MachineMismatch] = []
@@ -862,26 +892,30 @@ def audit_pe_import_closure(
             mismatches.append(MachineMismatch(binary, required, actual, importer))
 
     while queue:
-        binary, req_machine, importer = queue.popleft()
-        if binary in visited:
+        binary, req_machine, importer, extension_dirs = queue.popleft()
+        if (binary, extension_dirs) in visited:
             continue
-        info = parse_pe_info(binary)
+        info = read_info(binary)
         target_machine = req_machine if req_machine is not None else info.machine
         if info.machine != target_machine:
             record_mismatch(binary, target_machine, info.machine, importer)
             if importer is not None:
                 continue
-        visited.add(binary)
+        visited.add((binary, extension_dirs))
         for entry in info.imports:
-            bundled = _find_bundled_dll(entry.dll_name, binary.parent, search_dirs)
+            bundled = _find_bundled_dll(
+                entry.dll_name, binary.parent, search_dirs, extension_dirs
+            )
             if bundled is not None:
                 resolved = bundled.resolve()
-                dep_info = parse_pe_info(resolved)
+                dep_info = read_info(resolved)
                 if dep_info.machine != target_machine:
                     record_mismatch(resolved, target_machine, dep_info.machine, binary)
                     continue
-                if resolved not in visited:
-                    queue.append((resolved, target_machine, binary))
+                inherited_dirs = (
+                    () if resolved.suffix.lower() == ".exe" else extension_dirs
+                )
+                queue.append((resolved, target_machine, binary, inherited_dirs))
                 continue
             if is_windows_inbox_dll(entry.dll_name, kind=entry.kind):
                 continue

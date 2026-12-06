@@ -304,7 +304,7 @@ class CheckWindowsPeImportsTest(unittest.TestCase):
                 build_synthetic_pe64(normal_imports=["python312.dll", "KERNEL32.dll"])
             )
 
-            # Without `_internal` in search dirs, nested ext.pyd cannot resolve python312.dll.
+            # The bootloader executable needs its explicit _internal search directory.
             self.assertEqual(
                 pe_check.main(
                     [
@@ -351,6 +351,89 @@ class CheckWindowsPeImportsTest(unittest.TestCase):
                     "api-ms-win-custom-l1-1-0.dll",
                 ],
             )
+
+    def test_python_extension_searches_its_wheel_and_checks_the_dependency_chain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "openbb"
+            internal = bundle / "_internal"
+            module = internal / "pkg" / "nested" / "ext.pyd"
+            sidecar = internal / "pkg.libs" / "math.dll"
+            win32 = internal / "win32" / "win32api.pyd"
+            pywintypes = internal / "pywin32_system32" / "pywintypes312.dll"
+            for binary, imports in [
+                (module, ["math.dll"]),
+                (sidecar, ["python312.dll"]),
+                (win32, ["pywintypes312.dll"]),
+                (pywintypes, ["python312.dll"]),
+                (internal / "python312.dll", ["runtime.dll"]),
+                (bundle / "runtime.dll", ["kernel32.dll"]),
+            ]:
+                binary.parent.mkdir(parents=True, exist_ok=True)
+                binary.write_bytes(build_synthetic_pe64(normal_imports=imports))
+
+            def audit():
+                return pe_check.audit_pe_import_closure(
+                    [module, win32], [], expected_machine=pe_check.MACHINE_AMD64
+                )
+
+            self.assertEqual(audit(), ([], []))
+            pywintypes.write_bytes(build_synthetic_pe64(machine=pe_check.MACHINE_ARM64))
+            self.assertEqual(
+                audit()[1],
+                [
+                    pe_check.MachineMismatch(
+                        pywintypes.resolve(),
+                        pe_check.MACHINE_AMD64,
+                        pe_check.MACHINE_ARM64,
+                        win32.resolve(),
+                    )
+                ],
+            )
+            sidecar.write_bytes(build_synthetic_pe64(delay_imports=["missing.dll"]))
+            self.assertEqual(
+                audit()[0],
+                [
+                    pe_check.MissingImport(
+                        sidecar.resolve(), "delay-load", "missing.dll"
+                    )
+                ],
+            )
+            sidecar.unlink()
+            self.assertEqual(
+                audit()[0],
+                [pe_check.MissingImport(module.resolve(), "import", "math.dll")],
+            )
+
+    def test_python_wheel_search_is_isolated_per_loader(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "openbb"
+            internal = bundle / "_internal"
+            module = internal / "pkg" / "ext.pyd"
+            sidecar = internal / "pkg.libs" / "wheel.dll"
+            helper = internal / "shared.dll"
+            exe = internal / "helper.exe"
+            worker = Path(tmp) / "loupist-python-worker.exe"
+            other = internal / "other" / "other.pyd"
+            for binary, imports in [
+                (module, ["shared.dll", "helper.exe"]),
+                (exe, ["wheel.dll"]),
+                (worker, ["shared.dll", "wheel.dll"]),
+                (other, ["wheel.dll"]),
+                (helper, ["wheel.dll"]),
+                (sidecar, ["kernel32.dll"]),
+            ]:
+                binary.parent.mkdir(parents=True, exist_ok=True)
+                binary.write_bytes(build_synthetic_pe64(normal_imports=imports))
+            # The same helper must pass from pkg and fail from the executable.
+            for roots in ([module, worker, other], [other, worker, module]):
+                missing = pe_check.check_pe_import_closure(roots, [internal])
+                self.assertCountEqual(
+                    missing,
+                    [
+                        pe_check.MissingImport(binary.resolve(), "import", "wheel.dll")
+                        for binary in (worker, helper, other, exe)
+                    ],
+                )
 
     def test_inbox_desktop_dlls_pass_while_fabricated_apiset_contracts_fail(self):
         with tempfile.TemporaryDirectory() as tmp:

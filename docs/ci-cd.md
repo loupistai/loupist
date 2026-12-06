@@ -95,7 +95,9 @@ qualification on `windows-latest`. It builds the production identity with
 `windows-distribution` and pins the bundled Pi, OpenBB, Python worker and
 runtime manifests. The job verifies the unsigned NSIS installer and installed
 PE import closure, records the installer SHA-256 in the job log, and uploads
-the tested bytes as a workflow artifact. The joint release uses that artifact
+the tested bytes as a workflow artifact. For OpenBB Python extensions, the
+checker follows imports through the owning wheel’s `<package>.libs` directory
+or `pywin32_system32` for `win32`. Each executable has its own DLL search path. The joint release uses that artifact
 for assembly. Windows updates use a manual download.
 
 The package check installs into a disposable directory, restarts the app with
