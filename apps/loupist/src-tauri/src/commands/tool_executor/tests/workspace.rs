@@ -266,3 +266,208 @@ async fn c014_workspace_capture_projects_attachment_names_and_message_dates() {
     assert!(matches!(&restored.progress.as_ref().unwrap().items[0],
         crate::chat::progress::ChatProgressItem::Tool { target: Some(title), .. } if title == expected));
 }
+
+#[tokio::test]
+async fn native_authorize_brokers_anchored_read_write_and_edit_and_rejects_swaps() {
+    use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine};
+
+    let temporary = tempfile::tempdir().unwrap();
+    let state = seeded_state(&temporary);
+    let workspace = temporary.path().join("loupist").canonicalize().unwrap();
+    let app = temporary.path().join("app").canonicalize().unwrap();
+    fs::create_dir_all(app.join("scratch")).unwrap();
+    fs::create_dir_all(workspace.join(".loupist/attachments")).unwrap();
+    let capture = Arc::new(ToolCapture {
+        native: NativeGate::for_turn(NativeRoots::new(
+            &workspace,
+            &app,
+            &app,
+            &workspace.join(".loupist"),
+            &app.join("scratch"),
+            &workspace.join(".loupist/attachments"),
+            None,
+        )),
+        ..ToolCapture::default()
+    });
+    let executor = executor_for(&state, capture);
+    let target = workspace.join("nested/report.csv");
+
+    // 1. Write admission sees missing target and nested parent anchor, then
+    // anchored write creates missing parent directory and file atomically.
+    let admit_write = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({"name": "write", "path": &target}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(admit_write["brokered_io"], true);
+    assert_eq!(admit_write["identity"], Value::Null);
+
+    let initial_bytes = b"metric,value\nrev,100\n";
+    let wrote = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({
+                "name": "write",
+                "path": &target,
+                "io": {
+                    "op": "write",
+                    "expected_identity": Value::Null,
+                    "content_base64": BASE64_STANDARD.encode(initial_bytes),
+                    "create_parents": true,
+                }
+            }),
+        )
+        .await
+        .unwrap();
+    let created_id = wrote["io"]["identity"].clone();
+    assert_eq!(wrote["io"]["bytes_written"], initial_bytes.len());
+    assert_eq!(fs::read(&target).unwrap(), initial_bytes);
+
+    // Repeating an exclusive write (`expected_identity: null`) fails after file exists.
+    let duplicate_create = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({
+                "name": "write",
+                "path": &target,
+                "io": {
+                    "op": "write",
+                    "expected_identity": Value::Null,
+                    "content_base64": BASE64_STANDARD.encode(b"overwrite"),
+                    "create_parents": true,
+                }
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&duplicate_create, BrokerError::Execution(msg) if msg.contains("target changed")),
+        "{duplicate_create:?}"
+    );
+
+    // 2. Edit admission + access + chunked read + writeback through anchored handles.
+    let admit_edit = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({"name": "edit", "path": &target}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(admit_edit["identity"], created_id);
+    executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({
+                "name": "edit",
+                "path": &target,
+                "io": {
+                    "op": "access",
+                    "expected_identity": &created_id,
+                }
+            }),
+        )
+        .await
+        .unwrap();
+    let read_res = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({
+                "name": "read",
+                "path": &target,
+                "io": {
+                    "op": "read",
+                    "offset": 0,
+                    "max_bytes": 64,
+                    "expected_identity": &created_id,
+                }
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(read_res["io"]["eof"], true);
+    assert_eq!(
+        BASE64_STANDARD
+            .decode(read_res["io"]["content_base64"].as_str().unwrap())
+            .unwrap(),
+        initial_bytes
+    );
+
+    let edited = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({
+                "name": "edit",
+                "path": &target,
+                "io": {
+                    "op": "write",
+                    "expected_identity": &created_id,
+                    "content_base64": BASE64_STANDARD.encode(b"metric,value\nrev,200\n"),
+                    "create_parents": false,
+                }
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(edited["io"]["identity"], created_id);
+    assert_eq!(fs::read_to_string(&target).unwrap(), "metric,value\nrev,200\n");
+
+    // 3. Replacing target with another inode causes stale identity write/read to fail
+    // without truncating the replacement file.
+    fs::remove_file(&target).unwrap();
+    fs::write(&target, b"replacement-must-stay-intact").unwrap();
+    let swapped = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({
+                "name": "edit",
+                "path": &target,
+                "io": {
+                    "op": "write",
+                    "expected_identity": &created_id,
+                    "content_base64": BASE64_STANDARD.encode(b"clobber"),
+                    "create_parents": false,
+                }
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&swapped, BrokerError::Execution(msg) if msg.contains("target changed")),
+        "{swapped:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        "replacement-must-stay-intact"
+    );
+
+    // 4. Symlink swapped into an intermediate directory refuses anchored I/O.
+    #[cfg(unix)]
+    {
+        let outside = temporary.path().join("outside-target");
+        fs::create_dir(&outside).unwrap();
+        let subdir = workspace.join("linked-dir");
+        std::os::unix::fs::symlink(&outside, &subdir).unwrap();
+        let sym_read = executor
+            .execute(
+                &policy(false, false),
+                ToolMethod::NativeAuthorize,
+                json!({
+                    "name": "read",
+                    "path": subdir.join("secret.txt"),
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(sym_read, BrokerError::OutsideWorkspace));
+    }
+}

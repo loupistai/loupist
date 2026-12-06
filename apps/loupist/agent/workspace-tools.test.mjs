@@ -460,3 +460,119 @@ test("required identity fails closed on atomic save swaps, missing identity, par
     /target changed after authorization/,
   );
 });
+
+test("brokered_io performs read, write, edit, and grep through broker calls without host pathname opens", async (t) => {
+  const { workspace, privateRuntime } = workspaceFixture(t);
+  const target = join(workspace, "broker-only/data.csv");
+  const entry = join(workspace, "searchable.txt");
+  const store = new Map();
+  let nextIno = 100n;
+  const ioCalls = [];
+
+  const bundledTools = join(process.env.LOUPIST_EVAL_PI_RUNTIME ?? resolve(import.meta.dirname, "../src-tauri/resources/pi-runtime"), "workspace-tools");
+  const origPath = process.env.PATH;
+  process.env.PATH = bundledTools;
+  t.after(() => { process.env.PATH = origPath; });
+
+  const tools = toolsAuthorizedBy(workspace, async (name, request) => {
+    const resolved = canonicalTargetPath(request.path);
+    const io = request.io;
+    if (!io) {
+      if (name === "grep") {
+        return {
+          allowed: true,
+          resolved: workspace,
+          brokered_io: true,
+          search: {
+            directory: true,
+            require_identity: true,
+            truncated: false,
+            entries: [{
+              path: entry,
+              directory: false,
+              identity: { dev: "1", ino: "200" },
+            }],
+          },
+        };
+      }
+      const existing = store.get(resolved);
+      return {
+        allowed: true,
+        brokered_io: true,
+        require_identity: true,
+        resolved,
+        identity: existing ? existing.identity : null,
+      };
+    }
+
+    ioCalls.push({ name, op: io.op, path: request.path, offset: io.offset, create_parents: io.create_parents });
+    if (io.op === "read") {
+      if (request.path === entry) {
+        assert.deepEqual(io.expected_identity, { dev: "1", ino: "200" });
+        const bytes = Buffer.from("line one\nbrokered needle line\n");
+        return {
+          allowed: true,
+          brokered_io: true,
+          io: { content_base64: bytes.toString("base64"), bytes_read: bytes.length, total_bytes: bytes.length, eof: true },
+        };
+      }
+      const existing = store.get(resolved);
+      assert.ok(existing, `expected virtual broker file at ${resolved}`);
+      assert.deepEqual(io.expected_identity, existing.identity);
+      // Force two chunks on full reads to exercise pagination when max_bytes is large.
+      const offset = io.offset ?? 0;
+      const limit = io.max_bytes > 5 ? 5 : io.max_bytes;
+      const slice = existing.bytes.subarray(offset, offset + limit);
+      return {
+        allowed: true,
+        brokered_io: true,
+        io: {
+          content_base64: slice.toString("base64"),
+          bytes_read: slice.length,
+          total_bytes: existing.bytes.length,
+          eof: offset + slice.length >= existing.bytes.length,
+          identity: existing.identity,
+        },
+      };
+    }
+    if (io.op === "access") {
+      const existing = store.get(resolved);
+      assert.ok(existing);
+      assert.deepEqual(io.expected_identity, existing.identity);
+      return { allowed: true, brokered_io: true, io: { ok: true, identity: existing.identity } };
+    }
+    if (io.op === "write") {
+      const existing = store.get(resolved);
+      if (io.expected_identity === null) {
+        assert.equal(existing, undefined);
+      } else {
+        assert.ok(existing);
+        assert.deepEqual(io.expected_identity, existing.identity);
+      }
+      const bytes = Buffer.from(io.content_base64, "base64");
+      const identity = existing ? existing.identity : { dev: "1", ino: String(nextIno++) };
+      store.set(resolved, { bytes, identity });
+      return { allowed: true, brokered_io: true, io: { bytes_written: bytes.length, identity } };
+    }
+    throw new Error(`unexpected io op: ${io.op}`);
+  });
+
+  // Notice neither `broker-only/` nor `searchable.txt` exists on the real filesystem!
+  await tools.get("write").execute("b-write", { path: "broker-only/data.csv", content: "k,v\na,1\n" }, undefined, undefined, { cwd: privateRuntime });
+  assert.equal(existsSync(join(workspace, "broker-only")), false);
+
+  const readRes = await tools.get("read").execute("b-read", { path: target }, undefined, undefined, { cwd: privateRuntime });
+  assert.equal(resultText(readRes), "k,v\na,1\n");
+
+  await tools.get("edit").execute("b-edit", { path: "broker-only/data.csv", edits: [{ oldText: "a,1", newText: "a,2" }] }, undefined, undefined, { cwd: privateRuntime });
+  assert.equal(store.get(target).bytes.toString("utf8"), "k,v\na,2\n");
+
+  const grepRes = await tools.get("grep").execute("b-grep", { pattern: "brokered needle", literal: true }, undefined, undefined, { cwd: privateRuntime });
+  assert.match(resultText(grepRes), /searchable\.txt:2: brokered needle line/);
+
+  assert.ok(ioCalls.some((c) => c.name === "write" && c.op === "write" && c.create_parents === true));
+  assert.ok(ioCalls.some((c) => c.name === "read" && c.op === "read" && c.offset === 5));
+  assert.ok(ioCalls.some((c) => c.name === "edit" && c.op === "access"));
+  assert.ok(ioCalls.some((c) => c.name === "edit" && c.op === "write" && c.create_parents === false));
+  assert.ok(ioCalls.some((c) => c.name === "grep" && c.op === "read" && c.path === entry));
+});

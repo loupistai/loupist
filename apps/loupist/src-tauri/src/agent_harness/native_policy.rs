@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
+pub(crate) mod anchored_io;
 pub mod search;
 
 const MAX_PATH_BYTES: usize = 8 * 1024;
@@ -60,11 +61,14 @@ impl NativeRequest {
         let object = params.as_object()?;
         if object
             .keys()
-            .any(|key| !matches!(key.as_str(), "name" | "path" | "input"))
+            .any(|key| !matches!(key.as_str(), "name" | "path" | "input" | "io"))
         {
             return None;
         }
         if object.get("input").is_some_and(|input| !input.is_object()) {
+            return None;
+        }
+        if object.get("io").is_some_and(|io| !io.is_object()) {
             return None;
         }
         let tool = NativeTool::parse(object.get("name")?.as_str()?)?;
@@ -178,12 +182,17 @@ impl NativeRoots {
     pub fn with_agent_skills(mut self, root: &Path) -> Self {
         let declared = plain_path(lexical(root));
         let canonical = resolved(root);
-        let identity = match existing_identity(&canonical) {
-            PathIdentity::Found(id) => Some(id),
-            PathIdentity::Missing | PathIdentity::Inaccessible => None,
+        let PathIdentity::Found(id) = existing_identity(&canonical) else {
+            // Fail closed when the bundled skills directory does not exist or
+            // cannot be identified; a directory created later must not gain
+            // BundledSkill access without a pinned identity.
+            self.agent_skills_declared = None;
+            self.agent_skills_identity = None;
+            self.agent_skills = None;
+            return self;
         };
         self.agent_skills_declared = Some(declared);
-        self.agent_skills_identity = identity;
+        self.agent_skills_identity = Some(id);
         self.agent_skills = Some(canonical);
         self
     }
@@ -366,6 +375,7 @@ pub enum NativeDecision {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TargetProbe {
     Missing,
+    NotADirectory,
     Inaccessible,
     Directory { dev: u64, ino: u64 },
     RegularFile { dev: u64, ino: u64, nlink: u64 },
@@ -387,6 +397,9 @@ pub(crate) fn probe_target(path: &Path) -> TargetProbe {
         },
         Ok(_) => TargetProbe::Other,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => TargetProbe::Missing,
+        Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => {
+            TargetProbe::NotADirectory
+        }
         Err(_) => TargetProbe::Inaccessible,
     }
 }
@@ -394,9 +407,16 @@ pub(crate) fn probe_target(path: &Path) -> TargetProbe {
 #[cfg(windows)]
 pub(crate) fn probe_target(path: &Path) -> TargetProbe {
     const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
+    const ERROR_DIRECTORY: i32 = 267;
     let file = match crate::fs::windows::open_for_attributes_no_reparse(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return TargetProbe::Missing,
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotADirectory
+                || error.raw_os_error() == Some(ERROR_DIRECTORY) =>
+        {
+            return TargetProbe::NotADirectory
+        }
         Err(_) => return TargetProbe::Inaccessible,
     };
     let Ok((identity, links, attrs)) = crate::fs::windows::file_information(&file) else {
@@ -487,7 +507,14 @@ pub(crate) fn decide_with_probe(
                     NativeRefusal::HardLink
                 }
             }
-            TargetProbe::Inaccessible | TargetProbe::Other => NativeRefusal::Inaccessible,
+            TargetProbe::NotADirectory
+                if matches!(tool, NativeTool::Ls | NativeTool::Find | NativeTool::Grep) =>
+            {
+                return NativeDecision::AllowFile { resolved: path }
+            }
+            TargetProbe::NotADirectory | TargetProbe::Inaccessible | TargetProbe::Other => {
+                NativeRefusal::Inaccessible
+            }
             TargetProbe::Missing
             | TargetProbe::RegularFile { .. }
             | TargetProbe::Directory { .. } => return NativeDecision::AllowFile { resolved: path },
@@ -1030,18 +1057,22 @@ fn strip_windows_dos_device_namespace(target: &Path) -> Option<PathBuf> {
     let rest = text
         .strip_prefix(r"\\?\")
         .or_else(|| text.strip_prefix(r"\??\"))?;
-    if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case(r"UNC\") {
+    let bytes = rest.as_bytes();
+    if bytes.len() >= 4 && bytes[..4].eq_ignore_ascii_case(br"UNC\") {
+        // `bytes[..4]` is ASCII, so byte index 4 is always a UTF-8 boundary.
         let unc_rest = &rest[4..];
-        if !unc_rest.is_empty() && !unc_rest.starts_with(['\\', '/']) {
+        let mut parts = unc_rest.splitn(3, ['\\', '/']);
+        let server = parts.next().unwrap_or("");
+        let share = parts.next().unwrap_or("");
+        if !server.is_empty() && !share.is_empty() {
             return Some(PathBuf::from(format!(r"\\{unc_rest}")));
         }
         return None;
     }
-    let bytes = rest.as_bytes();
-    if bytes.len() >= 2
+    if bytes.len() >= 3
         && bytes[0].is_ascii_alphabetic()
         && bytes[1] == b':'
-        && (bytes.len() == 2 || matches!(bytes[2], b'\\' | b'/'))
+        && matches!(bytes[2], b'\\' | b'/')
     {
         return Some(PathBuf::from(rest));
     }
@@ -1054,7 +1085,15 @@ fn normalize_windows_link_target(target: PathBuf) -> Option<PathBuf> {
     if text.starts_with(r"\??\") || text.starts_with(r"\\?\") {
         return strip_windows_dos_device_namespace(&target);
     }
-    if text.starts_with(r"\\.\") {
+    if text.starts_with(r"\\.\") || text.starts_with(r"//./") || text.starts_with(r"//?/") {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    if bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes.len() == 2 || !matches!(bytes[2], b'\\' | b'/'))
+    {
         return None;
     }
     Some(target)
@@ -2193,6 +2232,68 @@ mod tests {
         assert_eq!(
             below_with_identity(distinct_sibling_variant, missing_deny, single_parent_lookup),
             Containment::Outside
+        );
+    }
+
+    #[test]
+    fn windows_dos_device_normalization_handles_utf8_and_rejects_unrooted_targets() {
+        for (input, expected) in [
+            (r"\\?\C:\자료\보고서.xlsx", Some(r"C:\자료\보고서.xlsx")),
+            (r"\??\C:\자료", Some(r"C:\자료")),
+            (r"\\?\D:\αβ\file.txt", Some(r"D:\αβ\file.txt")),
+            (r"\\?\C:/자료/report.csv", Some(r"C:/자료/report.csv")),
+            (
+                r"\??\UNC\server\공유\자료.txt",
+                Some(r"\\server\공유\자료.txt"),
+            ),
+            (r"\\?\UNC\server\share", Some(r"\\server\share")),
+        ] {
+            assert_eq!(
+                normalize_windows_link_target(PathBuf::from(input)),
+                expected.map(PathBuf::from),
+                "{input}"
+            );
+        }
+
+        for rejected in [
+            r"\\?\C:",
+            r"\??\C:",
+            r"\??\C:relative.txt",
+            "C:",
+            "C:relative.txt",
+            r"\\?\UNC\",
+            r"\\?\UNC\server",
+            r"\??\UNC\server\",
+            r"\\?\UNC\자료",
+            r"\\?\UNC\\share\file",
+            r"\??\UNC\server\\file",
+            r"//./PhysicalDrive0",
+            r"//?/C:/secret.txt",
+        ] {
+            assert_eq!(
+                normalize_windows_link_target(PathBuf::from(rejected)),
+                None,
+                "{rejected}"
+            );
+        }
+    }
+
+    #[test]
+    fn missing_bundled_skills_root_fails_closed_even_if_created_later() {
+        let f = fixture();
+        let missing_skills = f.roots.app_data.join("late-bundle/skills");
+        let roots = f.roots.clone().with_agent_skills(&missing_skills);
+        assert_eq!(roots.agent_skills, None);
+        assert_eq!(roots.agent_skills_declared, None);
+        assert_eq!(roots.agent_skills_identity, None);
+
+        std::fs::create_dir_all(missing_skills.join("lens")).unwrap();
+        let later = missing_skills.join("lens/SKILL.md");
+        std::fs::write(&later, "skill").unwrap();
+        assert_eq!(classify(&later, &roots).class, PathClass::AppPrivate);
+        assert_eq!(
+            decided(&request("read", &later), &roots, Exposure::Clean),
+            "refuse app_private"
         );
     }
 }

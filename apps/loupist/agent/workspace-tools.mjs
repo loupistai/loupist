@@ -280,11 +280,155 @@ const FILE_WRITERS = { write: createWriteToolDefinition, edit: createEditToolDef
 const SEARCHERS = new Set(["ls", "find", "grep"]);
 
 const MAX_SEARCH_BYTES = 50 * 1024;
+const MAX_BROKERED_READ_BYTES = 2 * 1024 * 1024;
+
+function missingTargetError(expected) {
+  return Object.assign(new Error(`ENOENT: no such file or directory, open '${expected}'`), {
+    code: "ENOENT",
+  });
+}
+
+async function readViaBroker(
+  authorize,
+  toolName,
+  path,
+  input,
+  expectedIdentity,
+  signal,
+  id,
+  maxTotalBytes = Infinity,
+) {
+  const chunks = [];
+  let offset = 0;
+  let totalRead = 0;
+  for (;;) {
+    if (signal?.aborted) throw new Error("Operation aborted");
+    const remaining = maxTotalBytes === Infinity
+      ? MAX_BROKERED_READ_BYTES
+      : Math.min(MAX_BROKERED_READ_BYTES, maxTotalBytes - totalRead);
+    if (remaining <= 0) break;
+    const response = await authorize(
+      toolName,
+      {
+        path,
+        input,
+        io: {
+          op: "read",
+          offset,
+          max_bytes: remaining,
+          expected_identity: expectedIdentity,
+        },
+      },
+      signal,
+      id,
+    );
+    const io = response?.io;
+    if (!io || typeof io.content_base64 !== "string") {
+      throw new Error("Native brokered read failed");
+    }
+    const chunk = Buffer.from(io.content_base64, "base64");
+    chunks.push(chunk);
+    totalRead += chunk.length;
+    offset += chunk.length;
+    if (io.eof === true || chunk.length === 0 || totalRead >= maxTotalBytes) {
+      break;
+    }
+  }
+  return Buffer.concat(chunks);
+}
+
+function brokeredReadOperations(expected, identity, authorize, input, signal, id) {
+  const ensureIdentity = () => {
+    if (identity === undefined) throw new Error("Native file identity is unavailable");
+    if (identity === null) throw missingTargetError(expected);
+  };
+  return {
+    access: async () => {
+      ensureIdentity();
+      await readViaBroker(authorize, "read", expected, input, identity, signal, id, 1);
+    },
+    detectImageMimeType: async () => {
+      ensureIdentity();
+      const header = await readViaBroker(authorize, "read", expected, input, identity, signal, id, 4100);
+      return detectImageMimeTypeFromBuffer(header.subarray(0, 4100));
+    },
+    readFile: async () => {
+      ensureIdentity();
+      return await readViaBroker(authorize, "read", expected, input, identity, signal, id);
+    },
+  };
+}
+
+function brokeredFileOperations(name, expected, identity, authorize, input, signal, id) {
+  const ensureWritableIdentity = () => {
+    if (identity === undefined) throw new Error("Native file identity is unavailable");
+  };
+  const write = async (path, content) => {
+    if (!sameTarget(canonicalTargetPath(path), expected)) {
+      throw new Error("Native file target changed after authorization");
+    }
+    ensureWritableIdentity();
+    const contentBase64 = Buffer.from(content, "utf-8").toString("base64");
+    await authorize(
+      name,
+      {
+        path: expected,
+        input,
+        io: {
+          op: "write",
+          expected_identity: identity,
+          content_base64: contentBase64,
+          create_parents: name === "write",
+        },
+      },
+      signal,
+      id,
+    );
+  };
+  return name === "write"
+    ? {
+        writeFile: write,
+        mkdir: async (directory) => {
+          if (!sameTarget(canonicalTargetPath(directory), dirname(expected))) {
+            throw new Error("Native file target changed after authorization");
+          }
+          // Missing parent directories are created atomically inside Rust during anchored write.
+        },
+      }
+    : {
+        readFile: async () => {
+          ensureWritableIdentity();
+          if (identity === null) throw missingTargetError(expected);
+          return await readViaBroker(authorize, "edit", expected, input, identity, signal, id);
+        },
+        writeFile: write,
+        access: async (path) => {
+          if (!sameTarget(canonicalTargetPath(path), expected)) {
+            throw new Error("Native file target changed after authorization");
+          }
+          ensureWritableIdentity();
+          if (identity === null) throw missingTargetError(expected);
+          await authorize(
+            "edit",
+            {
+              path: expected,
+              input,
+              io: {
+                op: "access",
+                expected_identity: identity,
+              },
+            },
+            signal,
+            id,
+          );
+        },
+      };
+}
 
 /** Rust admits every entry, including ignore files, before any content search.
- * rg receives an identity-checked descriptor on stdin, never a host path to
- * walk. A stale or missing manifest fails closed. */
-async function searchWorkspace(name, input, permission, signal) {
+ * rg receives either an identity-checked descriptor or broker-read stream on
+ * stdin, never a host path to walk. A stale or missing manifest fails closed. */
+async function searchWorkspace(name, input, permission, signal, authorize, id) {
   const scope = permission?.search;
   if (!scope || !Array.isArray(scope.entries) || typeof permission.resolved !== "string") {
     throw new Error("Native search scope is unavailable");
@@ -300,6 +444,7 @@ async function searchWorkspace(name, input, permission, signal) {
   const glob = name === "find" ? input.pattern : input.glob;
   const matches = (path) => !glob || matchesGlob(glob.includes("/") ? relative(root, path) : basename(path), glob);
   const requireIdentity = scope.require_identity === true;
+  const useBrokeredGrep = permission?.brokered_io === true && typeof authorize === "function";
   for (const entry of scope.entries) {
     if (signal?.aborted) throw new Error("Operation aborted");
     if (count >= limit || bytes >= MAX_SEARCH_BYTES) { truncated = true; break; }
@@ -311,26 +456,64 @@ async function searchWorkspace(name, input, permission, signal) {
       continue;
     }
     if (entry.directory) continue;
-    const handle = await open(entry.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-    try {
-      await verifyHandle(handle, entry.identity, requireIdentity);
-      const args = ["--no-config", "--json", "--color=never", "--max-count", String(limit - count)];
-      if (input.ignoreCase) args.push("--ignore-case");
-      if (input.literal) args.push("--fixed-strings");
-      if (input.context > 0) args.push("--context", String(Math.min(100, input.context)));
-      args.push("--", input.pattern, "-");
-      const remaining = MAX_SEARCH_BYTES - bytes;
-      const result = await grepDescriptor(handle.fd, args, signal, remaining);
-      for (const event of result.events) {
-        if (event.type !== "match" && event.type !== "context") continue;
-        const text = event.data?.lines?.text;
-        if (typeof text !== "string") continue;
-        const line = `${label}:${event.data.line_number}: ${text.replace(/\r?\n$/, "").slice(0, 2000)}`;
-        lines.push(line); bytes += Buffer.byteLength(line) + 1;
-        if (event.type === "match") count++;
+    const args = ["--no-config", "--json", "--color=never", "--max-count", String(limit - count)];
+    if (input.ignoreCase) args.push("--ignore-case");
+    if (input.literal) args.push("--fixed-strings");
+    if (input.context > 0) args.push("--context", String(Math.min(100, input.context)));
+    args.push("--", input.pattern, "-");
+    const remaining = MAX_SEARCH_BYTES - bytes;
+    let result;
+    if (useBrokeredGrep) {
+      if (requireIdentity && (entry.identity == null || typeof entry.identity !== "object")) {
+        throw new Error("Native file identity is unavailable");
       }
-      truncated ||= result.truncated;
-    } finally { await handle.close(); }
+      result = await grepBrokered(args, signal, remaining, async (writeChunk, stopRequested) => {
+        let offset = 0;
+        for (;;) {
+          if (stopRequested() || signal?.aborted) break;
+          const response = await authorize(
+            "grep",
+            {
+              path: entry.path,
+              input,
+              io: {
+                op: "read",
+                offset,
+                max_bytes: MAX_BROKERED_READ_BYTES,
+                expected_identity: entry.identity,
+              },
+            },
+            signal,
+            id,
+          );
+          const io = response?.io;
+          if (!io || typeof io.content_base64 !== "string") {
+            throw new Error("Native brokered read failed");
+          }
+          const chunk = Buffer.from(io.content_base64, "base64");
+          if (chunk.length > 0) {
+            await writeChunk(chunk);
+          }
+          offset += chunk.length;
+          if (io.eof === true || chunk.length === 0) break;
+        }
+      });
+    } else {
+      const handle = await open(entry.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      try {
+        await verifyHandle(handle, entry.identity, requireIdentity);
+        result = await grepDescriptor(handle.fd, args, signal, remaining);
+      } finally { await handle.close(); }
+    }
+    for (const event of result.events) {
+      if (event.type !== "match" && event.type !== "context") continue;
+      const text = event.data?.lines?.text;
+      if (typeof text !== "string") continue;
+      const line = `${label}:${event.data.line_number}: ${text.replace(/\r?\n$/, "").slice(0, 2000)}`;
+      lines.push(line); bytes += Buffer.byteLength(line) + 1;
+      if (event.type === "match") count++;
+    }
+    truncated ||= result.truncated;
   }
   let text = lines.join("\n") || (name === "grep" ? "No matches found" : name === "find" ? "No files found matching pattern" : "(empty directory)");
   if (Buffer.byteLength(text) > MAX_SEARCH_BYTES) { text = Buffer.from(text).subarray(0, MAX_SEARCH_BYTES).toString("utf8"); truncated = true; }
@@ -341,13 +524,13 @@ async function searchWorkspace(name, input, permission, signal) {
   } };
 }
 
-function grepDescriptor(fd, args, signal, maxBytes) {
+function runRg(stdinMode, args, signal, maxBytes, onChild) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error("Operation aborted"));
     const child = spawn(process.platform === "win32" ? "rg.exe" : "rg", args, {
-      stdio: [fd, "pipe", "pipe"], env: allowedWorkspaceEnvironment(), windowsHide: true,
+      stdio: [stdinMode, "pipe", "pipe"], env: allowedWorkspaceEnvironment(), windowsHide: true,
     });
-    let output = "", errors = "", truncated = false, timedOut = false;
+    let output = "", errors = "", truncated = false, timedOut = false, settled = false;
     const kill = () => child.kill("SIGKILL");
     const timer = setTimeout(() => { timedOut = true; kill(); }, 10000);
     signal?.addEventListener("abort", kill, { once: true });
@@ -357,7 +540,7 @@ function grepDescriptor(fd, args, signal, maxBytes) {
       else output += chunk.toString("utf8");
     });
     child.stderr.on("data", (chunk) => { errors = (errors + chunk).slice(0, 4096); });
-    const cleanup = () => { clearTimeout(timer); signal?.removeEventListener("abort", kill); };
+    const cleanup = () => { settled = true; clearTimeout(timer); signal?.removeEventListener("abort", kill); };
     child.once("error", (error) => { cleanup(); reject(error); });
     child.once("close", (code) => {
       cleanup();
@@ -369,6 +552,45 @@ function grepDescriptor(fd, args, signal, maxBytes) {
       });
       resolve({ events, truncated });
     });
+    if (onChild) {
+      onChild(child, () => settled || truncated || timedOut).catch((error) => {
+        if (!settled) {
+          kill();
+          cleanup();
+          reject(error);
+        }
+      });
+    }
+  });
+}
+
+function grepDescriptor(fd, args, signal, maxBytes) {
+  return runRg(fd, args, signal, maxBytes);
+}
+
+function grepBrokered(args, signal, maxBytes, streamFn) {
+  return runRg("pipe", args, signal, maxBytes, async (child, stopRequested) => {
+    let stdinClosed = false;
+    child.stdin.on("error", () => { stdinClosed = true; });
+    child.stdin.on("close", () => { stdinClosed = true; });
+    const writeChunk = (chunk) => new Promise((resolve) => {
+      if (stdinClosed || stopRequested()) return resolve();
+      if (child.stdin.write(chunk)) return resolve();
+      const done = () => {
+        child.stdin.removeListener("drain", done);
+        child.stdin.removeListener("close", done);
+        resolve();
+      };
+      child.stdin.once("drain", done);
+      child.stdin.once("close", done);
+    });
+    try {
+      await streamFn(writeChunk, () => stdinClosed || stopRequested());
+    } finally {
+      if (!stdinClosed && !child.stdin.writableEnded) {
+        child.stdin.end();
+      }
+    }
   });
 }
 
@@ -443,21 +665,30 @@ export function registerWorkspaceTools(pi, workspaceRoot, authorize, reportUntru
           ? permission.resolved : request.path === undefined ? undefined : canonicalTargetPath(request.path);
         const requireIdentity = permission?.require_identity === true;
         if (SEARCHERS.has(definition.name)) {
-          return finish(await searchWorkspace(definition.name, input, permission, signal));
+          return finish(await searchWorkspace(definition.name, input, permission, signal, authorize, id));
         }
         if (requireIdentity && (permission?.identity === undefined || typeof permission?.resolved !== "string")) {
           throw new Error("Native file identity is unavailable");
         }
         // A search runs on the canonical root Rust decided about, and a
-        // read opens the file Rust decided about, by identity when the
-        // host reports one.
+        // read/write/edit uses brokered handle-anchored I/O when advertised by
+        // the host, or pinned handle verification for unit-test mocks.
         if (writer && expected !== undefined && !sameTarget(canonicalTargetPath(request.path), expected)) {
           throw new Error("Native file target changed after authorization");
         }
+        const useBrokeredIo = permission?.brokered_io === true && typeof authorize === "function";
         const run = writer && expected !== undefined
-          ? writer(workspaceRoot, { operations: authorizedFileOperations(definition.name, expected, permission?.identity, permission?.parent, requireIdentity) })
-          : definition.name === "read" && expected !== undefined && (permission?.identity !== undefined || requireIdentity)
-            ? createReadToolDefinition(workspaceRoot, { operations: pinnedReadOperations(expected, permission.identity, requireIdentity) })
+          ? writer(workspaceRoot, {
+              operations: useBrokeredIo
+                ? brokeredFileOperations(definition.name, expected, permission?.identity, authorize, input, signal, id)
+                : authorizedFileOperations(definition.name, expected, permission?.identity, permission?.parent, requireIdentity),
+            })
+          : definition.name === "read" && expected !== undefined && (useBrokeredIo || permission?.identity !== undefined || requireIdentity)
+            ? createReadToolDefinition(workspaceRoot, {
+                operations: useBrokeredIo
+                  ? brokeredReadOperations(expected, permission?.identity, authorize, input, signal, id)
+                  : pinnedReadOperations(expected, permission.identity, requireIdentity),
+              })
             : definition;
         const target = writer && expected !== undefined ? { ...input, path: expected } : input;
         const result = await run.execute(id, target, signal,

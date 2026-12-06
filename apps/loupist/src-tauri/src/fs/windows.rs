@@ -26,8 +26,11 @@ mod private;
 mod relative;
 pub(crate) use private::private_directory_security;
 pub(crate) use relative::{
-    open_child_directory, open_child_directory_for_list, open_child_for_reveal,
-    open_child_no_reparse, open_child_regular, open_child_with_policy,
+    create_child_directory, list_directory_handle, open_child_directory,
+    open_child_directory_for_list, open_child_for_probe, open_child_for_reveal,
+    open_child_for_search_metadata, open_child_no_reparse, open_child_regular,
+    open_child_regular_for_access, open_child_regular_for_write, open_child_with_policy,
+    WindowsDirEntry,
 };
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
@@ -205,7 +208,6 @@ fn cloud_state_for_handle(
         const CF_PLACEHOLDER_INFO_STANDARD: i32 = 1;
         const CF_PLACEHOLDER_STATE_PARTIAL: u32 = 16;
         const CF_PLACEHOLDER_STATE_PARTIALLY_ON_DISK: u32 = 32;
-        const HRESULT_ERROR_NOT_A_CLOUD_FILE: i32 = 0x8007_0178u32 as i32;
         let Some(info_fn) = api.placeholder_info else {
             return Some(CF_PLACEHOLDER_STATE_INVALID);
         };
@@ -222,9 +224,9 @@ fn cloud_state_for_handle(
             )
         };
         if hr < 0 {
-            if hr != HRESULT_ERROR_NOT_A_CLOUD_FILE {
-                return Some(CF_PLACEHOLDER_STATE_INVALID);
-            }
+            // A handle with a cloud reparse tag whose CfGetPlaceholderInfo fails
+            // (including ERROR_NOT_A_CLOUD_FILE) cannot be proven fully local.
+            return Some(CF_PLACEHOLDER_STATE_INVALID);
         } else if returned < std::mem::size_of::<i64>() as u32 {
             return Some(CF_PLACEHOLDER_STATE_INVALID);
         } else {
@@ -426,11 +428,7 @@ pub(crate) fn open_directory_no_reparse(path: &Path) -> io::Result<File> {
 }
 
 pub(crate) fn open_workspace_directory_for_list(path: &Path) -> io::Result<File> {
-    open_directory(
-        path,
-        FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE,
-        WindowsEntryPolicy::WorkspaceLocalAccess,
-    )
+    open_workspace_path_by_components(path, WindowsEntryPolicy::WorkspaceLocalAccess)
 }
 
 fn open_directory(path: &Path, access: u32, policy: WindowsEntryPolicy) -> io::Result<File> {
@@ -461,9 +459,12 @@ fn open_directory(path: &Path, access: u32, policy: WindowsEntryPolicy) -> io::R
     Ok(file)
 }
 
-/// Opens an absolute workspace root from its volume or share, one directory
+/// Opens an absolute workspace path from its volume or share, one directory
 /// at a time. No component below the volume or share is resolved by pathname.
-pub(crate) fn open_workspace_root(path: &Path) -> io::Result<File> {
+fn open_workspace_path_by_components(
+    path: &Path,
+    leaf_policy: WindowsEntryPolicy,
+) -> io::Result<File> {
     let invalid_path = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -483,18 +484,39 @@ pub(crate) fn open_workspace_root(path: &Path) -> io::Result<File> {
     }
     let mut anchor = PathBuf::from(prefix.as_os_str());
     anchor.push(std::path::MAIN_SEPARATOR_STR);
+    let tail: Vec<_> = components.collect();
+    if tail.is_empty() {
+        return open_directory(
+            &anchor,
+            FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE,
+            leaf_policy,
+        );
+    }
     let mut guards = vec![open_directory(
         &anchor,
         FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE,
         WindowsEntryPolicy::WorkspaceTraverseDirectory,
     )?];
-    for component in components {
+    let last_idx = tail.len() - 1;
+    for (idx, component) in tail.into_iter().enumerate() {
         let Component::Normal(name) = component else {
             return Err(invalid_path());
         };
-        guards.push(open_child_directory(guards.last().unwrap(), name)?);
+        let parent = guards.last().unwrap();
+        let next = if idx == last_idx && leaf_policy == WindowsEntryPolicy::WorkspaceLocalAccess {
+            open_child_directory_for_list(parent, name)?
+        } else {
+            open_child_directory(parent, name)?
+        };
+        guards.push(next);
     }
     Ok(guards.pop().unwrap())
+}
+
+/// Opens an absolute workspace root from its volume or share, one directory
+/// at a time. No component below the volume or share is resolved by pathname.
+pub(crate) fn open_workspace_root(path: &Path) -> io::Result<File> {
+    open_workspace_path_by_components(path, WindowsEntryPolicy::WorkspaceTraverseDirectory)
 }
 
 pub(crate) fn open_workspace_parent_directories(path: &Path) -> io::Result<Vec<File>> {

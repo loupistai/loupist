@@ -1,7 +1,12 @@
 use super::arguments::bounded_text;
 use super::*;
 use crate::agent_harness::native_policy::{
-    self, NativeDecision, NativeRefusal, NativeRequest, NativeRoots, NativeTool,
+    self,
+    anchored_io::{
+        anchor_probe, anchored_access, anchored_read, anchored_write, AnchoredIoError,
+        NativeIoRequest,
+    },
+    Exposure, NativeDecision, NativeRefusal, NativeRequest, NativeRoots, NativeTool, TargetProbe,
 };
 use crate::custom_connections::taint::{instruction_write_refusal, HARD_LINK_WRITE_REFUSAL};
 
@@ -71,52 +76,46 @@ fn refusal_error(refusal: NativeRefusal) -> BrokerError {
     }
 }
 
-/// The `(dev, ino)` of the target a native file operation was allowed on, as
-/// strings so that no JSON number loses precision: the extension opens the
-/// file, compares the descriptor's identity and refuses another file. Null when
-/// no file is at the path yet, so nothing that appears later is read. Refuses
-/// inaccessible or non-regular targets before returning an allowance.
-fn probe_identity(path: &std::path::Path) -> Result<Value, BrokerError> {
-    match native_policy::probe_target(path) {
-        native_policy::TargetProbe::RegularFile { dev, ino, .. }
-        | native_policy::TargetProbe::Directory { dev, ino } => Ok(json!({
-            "dev": dev.to_string(),
-            "ino": ino.to_string(),
-        })),
-        native_policy::TargetProbe::Missing => Ok(Value::Null),
-        native_policy::TargetProbe::Inaccessible | native_policy::TargetProbe::Other => {
-            Err(BrokerError::ProtectedPath.with_next(INACCESSIBLE_NEXT))
+fn map_anchored_io_error(error: AnchoredIoError, write: bool, exposure: Exposure) -> BrokerError {
+    match error {
+        AnchoredIoError::TargetChanged => {
+            BrokerError::Execution("Native file target changed after authorization".into())
         }
+        AnchoredIoError::HardLink => {
+            if write && exposure != Exposure::Clean {
+                refusal_error(NativeRefusal::HardLinkAfterUntrustedText)
+            } else {
+                refusal_error(NativeRefusal::HardLink)
+            }
+        }
+        AnchoredIoError::Inaccessible => BrokerError::ProtectedPath.with_next(INACCESSIBLE_NEXT),
     }
 }
 
-fn probe_parent_identity(resolved: &std::path::Path) -> Result<Option<Value>, BrokerError> {
-    let Some(parent) = resolved.parent() else {
-        return Ok(None);
-    };
-    for ancestor in parent.ancestors() {
-        if ancestor.as_os_str().is_empty() {
-            break;
+fn identity_value(probe: TargetProbe, write: bool, exposure: Exposure) -> Result<Value, BrokerError> {
+    match probe {
+        TargetProbe::RegularFile { dev, ino, nlink } => {
+            if nlink != 1 {
+                return Err(map_anchored_io_error(
+                    AnchoredIoError::HardLink,
+                    write,
+                    exposure,
+                ));
+            }
+            Ok(json!({
+                "dev": dev.to_string(),
+                "ino": ino.to_string(),
+            }))
         }
-        match native_policy::probe_target(ancestor) {
-            native_policy::TargetProbe::Directory { dev, ino } => {
-                return Ok(Some(json!({
-                    "path": ancestor,
-                    "identity": {
-                        "dev": dev.to_string(),
-                        "ino": ino.to_string(),
-                    },
-                })));
-            }
-            native_policy::TargetProbe::Missing => continue,
-            native_policy::TargetProbe::RegularFile { .. }
-            | native_policy::TargetProbe::Inaccessible
-            | native_policy::TargetProbe::Other => {
-                return Err(BrokerError::ProtectedPath.with_next(INACCESSIBLE_NEXT));
-            }
+        TargetProbe::Directory { dev, ino } => Ok(json!({
+            "dev": dev.to_string(),
+            "ino": ino.to_string(),
+        })),
+        TargetProbe::Missing => Ok(Value::Null),
+        TargetProbe::NotADirectory | TargetProbe::Inaccessible | TargetProbe::Other => {
+            Err(BrokerError::ProtectedPath.with_next(INACCESSIBLE_NEXT))
         }
     }
-    Ok(None)
 }
 
 /// Which host tool names a workspace-relative file (`host_file_gate`).
@@ -133,6 +132,9 @@ impl AppToolExecutor {
     /// it, with the file's identity for a read; a search runs on it.
     pub(super) async fn native_authorize(&self, params: &Value) -> Result<Value, BrokerError> {
         let request = NativeRequest::parse(params).ok_or(BrokerError::Malformed)?;
+        let io_request =
+            NativeIoRequest::parse(params, request.tool).ok_or(BrokerError::Malformed)?;
+        let has_io = io_request.is_some();
         if matches!(request.tool, NativeTool::Write | NativeTool::Edit)
             && self.capture.native.roots().is_some_and(|roots| {
                 request.target.as_ref().is_some_and(|path| {
@@ -144,6 +146,7 @@ impl AppToolExecutor {
             return Err(BrokerError::ProtectedPath
                 .with_next("Attachments are read-only; write a copy under outputs/."));
         }
+        let exposure = self.capture.turn_taint.exposure();
         let mut result = json!({"allowed": true});
         match self
             .capture
@@ -151,42 +154,83 @@ impl AppToolExecutor {
             .decide(&request, &self.capture.turn_taint)?
         {
             NativeDecision::AllowFile { resolved } => {
-                if matches!(
-                    request.tool,
-                    NativeTool::Read | NativeTool::Write | NativeTool::Edit
-                ) {
-                    result["require_identity"] = json!(true);
-                    result["identity"] = probe_identity(&resolved)?;
-                    if matches!(request.tool, NativeTool::Write | NativeTool::Edit) {
-                        if let Some(parent) = probe_parent_identity(&resolved)? {
-                            result["parent"] = parent;
+                let roots = self
+                    .capture
+                    .native
+                    .roots
+                    .as_ref()
+                    .ok_or(BrokerError::ProtectedPath)?;
+                if let Some(io_op) = io_request {
+                    let io_output = match io_op {
+                        NativeIoRequest::Read {
+                            expected_identity,
+                            offset,
+                            max_bytes,
+                        } => anchored_read(&resolved, roots, expected_identity, offset, max_bytes)
+                            .map_err(|err| map_anchored_io_error(err, false, exposure))?,
+                        NativeIoRequest::Access { expected_identity } => {
+                            anchored_access(&resolved, roots, expected_identity)
+                                .map_err(|err| map_anchored_io_error(err, false, exposure))?
+                        }
+                        NativeIoRequest::Write {
+                            expected_identity,
+                            content,
+                            create_parents,
+                        } => anchored_write(
+                            &resolved,
+                            roots,
+                            expected_identity,
+                            &content,
+                            create_parents,
+                        )
+                        .map_err(|err| map_anchored_io_error(err, true, exposure))?,
+                    };
+                    result["io"] = io_output;
+                    result["brokered_io"] = json!(true);
+                } else {
+                    if matches!(
+                        request.tool,
+                        NativeTool::Read | NativeTool::Write | NativeTool::Edit
+                    ) {
+                        let write = matches!(request.tool, NativeTool::Write | NativeTool::Edit);
+                        let probe = anchor_probe(&resolved, roots);
+                        result["brokered_io"] = json!(true);
+                        result["require_identity"] = json!(true);
+                        result["identity"] = identity_value(probe.target, write, exposure)?;
+                        if write {
+                            if let Some(parent) = probe.parent {
+                                result["parent"] = json!({
+                                    "path": parent.path,
+                                    "identity": {
+                                        "dev": parent.dev.to_string(),
+                                        "ino": parent.ino.to_string(),
+                                    },
+                                });
+                            }
                         }
                     }
-                }
-                if matches!(
-                    request.tool,
-                    NativeTool::Ls | NativeTool::Find | NativeTool::Grep
-                ) {
-                    let roots = self
-                        .capture
-                        .native
-                        .roots
-                        .as_ref()
-                        .ok_or(BrokerError::ProtectedPath)?;
-                    result["search"] = native_policy::search::snapshot(
-                        &resolved,
-                        roots,
-                        self.capture.turn_taint.exposure(),
-                        request.tool != NativeTool::Ls,
-                    )
-                    .map_err(|error| {
-                        let message = if error.kind() == std::io::ErrorKind::NotFound {
-                            "Workspace file or directory not found."
-                        } else {
-                            "Workspace search is unavailable. Check the selected file or directory."
-                        };
-                        BrokerError::Execution(message.into())
-                    })?;
+                    if matches!(
+                        request.tool,
+                        NativeTool::Ls | NativeTool::Find | NativeTool::Grep
+                    ) {
+                        result["search"] = native_policy::search::snapshot(
+                            &resolved,
+                            roots,
+                            exposure,
+                            request.tool != NativeTool::Ls,
+                        )
+                        .map_err(|error| {
+                            let message = if error.kind() == std::io::ErrorKind::NotFound {
+                                "Workspace file or directory not found."
+                            } else {
+                                "Workspace search is unavailable. Check the selected file or directory."
+                            };
+                            BrokerError::Execution(message.into())
+                        })?;
+                        if request.tool == NativeTool::Grep {
+                            result["brokered_io"] = json!(true);
+                        }
+                    }
                 }
                 result["resolved"] = json!(resolved);
             }
@@ -200,6 +244,11 @@ impl AppToolExecutor {
                 .collect(),
             // Rust admits the candidates before the extension performs grep;
             // check every admitted file so any matching export is delimited.
+            NativeTool::Grep if has_io => result["resolved"]
+                .as_str()
+                .map(PathBuf::from)
+                .into_iter()
+                .collect(),
             NativeTool::Grep => result
                 .pointer("/search/entries")
                 .and_then(Value::as_array)
@@ -234,7 +283,7 @@ impl AppToolExecutor {
             }
         }
         #[cfg(feature = "eval-harness")]
-        if request.tool == NativeTool::Read {
+        if request.tool == NativeTool::Read && !has_io {
             if let (Some(capture), Some(call_id), Some(roots), Some(path)) = (
                 &self.capture.eval_native_read,
                 current_tool_call_id(),
