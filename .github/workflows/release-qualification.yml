@@ -724,7 +724,7 @@ jobs:
                   or asset["digest"] != f"sha256:{digest}"):
                   raise SystemExit(f"live draft bytes changed: {path.name}")
           PY
-          gh api --method PATCH "$DRAFT_API" -F draft=false -f make_latest=true > "$RUNNER_TEMP/published.json"
+          gh api --method PATCH "$DRAFT_API" -f tag_name="$CANDIDATE_TAG" -F draft=false -f make_latest=true > "$RUNNER_TEMP/published.json"
           jq -e --arg tag "$CANDIDATE_TAG" --argjson id "$RELEASE_ID" '
             .id == $id and .tag_name == $tag and .draft == false and .prerelease == false and .published_at != null
           ' "$RUNNER_TEMP/published.json" >/dev/null

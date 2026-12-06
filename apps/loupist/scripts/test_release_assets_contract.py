@@ -424,7 +424,7 @@ case "$*" in
     fi
     printf 'HTTP/2 404 Not Found\\n'; exit 1 ;;
   'api '*'/releases/99') cat "$RUNNER_TEMP/draft.fixture" ;;
-  'api --method PATCH /repos/loupistai/loupist/releases/99 -F draft=false -f make_latest=true')
+  'api --method PATCH /repos/loupistai/loupist/releases/99 -f tag_name=v0.0.1 -F draft=false -f make_latest=true')
     touch "$RUNNER_TEMP/mutated"
     cat "$RUNNER_TEMP/published.fixture" ;;
   'release verify '*|'release verify-asset '*) test -e "$RUNNER_TEMP/mutated" ;;
