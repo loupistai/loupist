@@ -62,10 +62,8 @@ pub const MAX_CHAT_TURN_QUESTIONS: u8 = 2;
 const MAX_CONCURRENT_CONNECTIONS: usize = 64;
 const RESPONSE_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const DELIVERY_ACK_TIMEOUT: Duration = Duration::from_secs(10);
-#[cfg(not(test))]
+// Authentication follows receipt of the complete first frame, up to 5 MiB.
 const AUTHENTICATION_READ_TIMEOUT: Duration = Duration::from_secs(2);
-#[cfg(test)]
-const AUTHENTICATION_READ_TIMEOUT: Duration = Duration::from_millis(100);
 
 type SharedTransactionCardinality = Arc<StdMutex<TransactionCardinality>>;
 type ConnectionFuture = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;

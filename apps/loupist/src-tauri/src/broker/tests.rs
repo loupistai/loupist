@@ -458,11 +458,11 @@ async fn oversized_unterminated_frames_are_reported_as_too_large() {
     assert!(matches!(result, Err(BrokerError::FrameTooLarge)));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn unauthenticated_connections_never_reach_the_executor() {
     let (server, _stalled_client) = tokio::io::duplex(64);
     let result = tokio::time::timeout(
-        Duration::from_millis(500),
+        Duration::from_secs(3),
         handle_connection(
             server,
             "secret",
@@ -479,7 +479,7 @@ async fn unauthenticated_connections_never_reach_the_executor() {
         BrokerError::Io(ref error) if error.kind() == io::ErrorKind::TimedOut
     ));
 
-    let (server, client) = tokio::io::duplex(4096);
+    let (server, mut client) = tokio::io::duplex(4096);
     let server_task = tokio::spawn(async move {
         handle_connection(
             server,
@@ -490,6 +490,10 @@ async fn unauthenticated_connections_never_reach_the_executor() {
         )
         .await
     });
+    // A fragmented JSON frame can legitimately take a second to arrive.
+    // Leading whitespace starts the frame without changing the request.
+    client.write_all(b" ").await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
     let (response, _) =
         exchange(client, "wrong", "chat.history", "request-wrong-token", None).await;
     assert_eq!(response["ok"], false);
