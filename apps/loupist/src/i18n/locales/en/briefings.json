@@ -1,5 +1,6 @@
 {
   "skippedSavedKeys": "Not used: {{names}} (macOS permission needed for the saved key)",
+  "skippedSavedKeysWindows": "Not used: {{names}} (Windows Credential Manager permission needed for the saved key)",
   "_status": "translated",
   "presentation": {
     "once": "Once · {{time}}",

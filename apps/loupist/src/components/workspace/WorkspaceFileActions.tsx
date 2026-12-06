@@ -1,4 +1,4 @@
-import i18n, { useTranslation } from "@/i18n";
+import i18n, { fileRevealLabel, useTranslation } from "@/i18n";
 import { useEffect, useState, type ReactNode } from "react";
 import type { DocumentRefusal, LoupistBridge, WorkspaceDocumentHandler, WorkspaceDocumentOpen } from "../../types";
 import { errorMessage } from "../../lib/errors";
@@ -71,7 +71,7 @@ export function WorkspaceFileActions({ bridge, loupistId, path, workbook, noPrev
       <p>{error}</p>
       {launchFailure?.reason ? <p>{launchFailure.reason}</p> : null}
       {launchFailure ? <Button type="button" variant="outline" size="sm" onClick={onReveal}>
-        {t("workspaceFiles.showInFileManager")}
+        {fileRevealLabel("chat:chatMessageCard.showInFinder")}
       </Button> : null}
     </div> : null}
   </>;

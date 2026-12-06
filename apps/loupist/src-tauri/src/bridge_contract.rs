@@ -896,6 +896,7 @@ async fn command_signatures() {
     .await;
     let _: Result<crate::scoped_config::ConfigSnapshot, CommandError> =
         crate::commands::configuration::config_update(
+            any::<tauri::AppHandle>(),
             any::<crate::scoped_config::ConfigUpdateRequest>(),
             any(),
         )

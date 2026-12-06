@@ -141,10 +141,11 @@ pub(crate) fn private_context_with_finance(
 }
 
 fn credential_scan_unavailable(_: impl std::fmt::Debug) -> CommandError {
-    CommandError::new(
-        "credential_store_unavailable",
-        "The scan could not check your saved credentials. Unlock the Keychain or reconnect and try again.",
-    )
+    #[cfg(windows)]
+    let message = "The scan could not check your saved credentials. Check Windows Credential Manager or reconnect and try again.";
+    #[cfg(not(windows))]
+    let message = "The scan could not check your saved credentials. Unlock the Keychain or reconnect and try again.";
+    CommandError::new("credential_store_unavailable", message)
 }
 
 fn private_context_with_credentials(
@@ -224,6 +225,22 @@ fn personal_names() -> Vec<String> {
                     names.push(name);
                 }
             }
+            #[cfg(windows)]
+            {
+                if let Some(username) = std::env::var_os("USERNAME") {
+                    let name = username.to_string_lossy().trim().to_owned();
+                    if name.chars().count() >= 3 && !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+                if let Some(home) = std::env::var_os("USERPROFILE") {
+                    let home = home.to_string_lossy().to_string();
+                    if home.len() > 6 && !names.contains(&home) {
+                        names.push(home);
+                    }
+                }
+            }
+            #[cfg(not(windows))]
             if let Some(home) = std::env::var_os("HOME") {
                 let home = home.to_string_lossy().to_string();
                 if home.len() > 6 {
@@ -245,7 +262,16 @@ mod credential_scan_tests {
     fn assert_recoverable(result: Result<PrivateContext, CommandError>) {
         let error = result.unwrap_err();
         assert_eq!(error.code, "credential_store_unavailable");
-        assert_eq!(error.message, "The scan could not check your saved credentials. Unlock the Keychain or reconnect and try again.");
+        #[cfg(windows)]
+        assert_eq!(
+            error.message,
+            "The scan could not check your saved credentials. Check Windows Credential Manager or reconnect and try again."
+        );
+        #[cfg(not(windows))]
+        assert_eq!(
+            error.message,
+            "The scan could not check your saved credentials. Unlock the Keychain or reconnect and try again."
+        );
     }
 
     #[test]

@@ -334,6 +334,7 @@ async fn grant_and_currency_commands_notify_two_windows_only_on_changes() {
         ),
     ] {
         config = config_update(
+            app.handle().clone(),
             serde_json::from_value(json!({
                 "scope":{"kind":"global"}, "expectedRevision":config.revision,
                 "set":set, "unset":unset

@@ -292,7 +292,6 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   });
   rememberChatTargetRef.current = rememberChatMessage;
   const startNewChat = useCallback(() => { if (selectedLoupist) startChatFor(selectedLoupist.id); }, [selectedLoupist, startChatFor]);
-  useAppShortcuts({ onSettings: openSettings, onNewChat: startNewChat, onPalette: openPalette, canCreateChat, enabled: shellMenuReady });
 
   const learningNotifications = useLearningNotifications(bridge, tab === "map" ? selectedLoupistId ?? undefined : undefined, refreshKnowledge);
   const learnRequests = useMemo(() => ({ block: learnBlock(model.catalog, configuration.snapshot?.effective.chat), ask: askBot }), [model.catalog, configuration.snapshot, askBot]);
@@ -369,6 +368,14 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
       });
   };
   const activeExportThread = threads.find((thread) => thread.id === activeThreadId && thread.messages.length > 0);
+  useAppShortcuts({
+    onSettings: openSettings,
+    onNewChat: startNewChat,
+    onPalette: openPalette,
+    onPrint: activeExportThread ? () => exportThread(activeExportThread, "pdf") : undefined,
+    canCreateChat,
+    enabled: shellMenuReady,
+  });
   const sidebarCanToggle = useIsMobile() || tab !== "settings";
   useNativeMenu(bridge, {
     language: menuLanguage(interfaceLanguage),

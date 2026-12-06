@@ -1,6 +1,7 @@
 import i18n from "@/i18n";
 import { thinkingLabel, runChoiceLabel } from "../../lib/modelSelection";
 import { connectionText } from "@/lib/connectionCopy";
+import { isWindowsPlatform } from "@/lib/platform";
 import type { ChatToolRefusal } from "../../contracts/chat";
 import type { SkippedTool } from "../../contracts/scheduled";
 import type { LearningBudget, LearningProgram, LearningScope, TaskTrigger, WatchPreset } from "../../contracts/generated";
@@ -127,7 +128,7 @@ export function skippedSavedKeyNames(refusals: readonly ChatToolRefusal[] = []) 
 }
 
 export function skippedSavedKeyLabel(names: readonly string[] = []) {
-  return names.length ? i18n.t("briefings:skippedSavedKeys", { names: names.map(connectionText).join(", ") }) : null;
+  return names.length ? i18n.t(isWindowsPlatform() ? "briefings:skippedSavedKeysWindows" : "briefings:skippedSavedKeys", { names: names.map(connectionText).join(", ") }) : null;
 }
 
 export const weekdays = () => Array.from({ length: 7 }, (_, day) => formatDate(new Date(2023, 0, 1 + day), { weekday: "short", year: undefined, month: undefined, day: undefined }));

@@ -1,6 +1,7 @@
 import { useExtensionAvailability } from "../../app/extensionAvailability";
 import { CustomConnections } from "../connections/custom/CustomConnections";
 import { connectionText } from "@/lib/connectionCopy";
+import { isWindowsPlatform } from "@/lib/platform";
 import { keychainErrorMessage } from "@/lib/errors";
 import { formatNumber } from "@/i18n/format";
 import i18n, { useTranslation } from "@/i18n";
@@ -284,9 +285,9 @@ export function MarketplaceView({ bridge, loupists = [], currentLoupistId, initi
           <div className="marketplace-permission" ref={permissionNotice} tabIndex={-1}>
             <DatabaseIcon aria-hidden="true" />
             <div>
-              <p>{i18n.t("connections:savedKeyPermission.notice", { count: permissionCount || permissionProgress?.total })}</p>
+              <p>{i18n.t(isWindowsPlatform() ? "connections:savedKeyPermission.noticeWindows" : "connections:savedKeyPermission.notice", { count: permissionCount || permissionProgress?.total })}</p>
               {permissionProgress ? <p role="status">{i18n.t(cancellingPermission
-                ? "connections:savedKeyPermission.closePrompt"
+                ? (isWindowsPlatform() ? "connections:savedKeyPermission.closePromptWindows" : "connections:savedKeyPermission.closePrompt")
                 : "connections:savedKeyPermission.progress", permissionProgress)}</p> : null}
               {permissionError ? <p role="alert">{permissionError}</p> : null}
             </div>

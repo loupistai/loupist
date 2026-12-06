@@ -1,6 +1,7 @@
 import { formatNumber } from "@/i18n/format";
 import { useWorkspaceFileWriteVersion } from "../../chat/deliveredFiles";
 import i18n, { fileRevealLabel, useTranslation } from "@/i18n";
+import { isWindowsPlatform } from "@/lib/platform";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { ArrowLeftIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, FileIcon, FileSpreadsheetIcon, FolderIcon, FolderOpenIcon, MessageSquareIcon, MoreHorizontalIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
@@ -262,7 +263,7 @@ function WorkspaceImage({ file, src, onReveal }: { file: WorkspaceFile; src: str
   useTranslation("chat");
   const [actualSize, setActualSize] = useState(false);
   const [failed, setFailed] = useState(false);
-  if (failed) return <div className="reader-empty" role="status"><p>{t("workspaceFiles.couldNotDisplayThisImage")}</p><Button type="button" variant="outline" size="sm" onClick={onReveal}>{t("workspaceFiles.openInFileManager")}</Button></div>;
+  if (failed) return <div className="reader-empty" role="status"><p>{t("workspaceFiles.couldNotDisplayThisImage")}</p><Button type="button" variant="outline" size="sm" onClick={onReveal}>{t(isWindowsPlatform() ? "workspaceFiles.openInFileExplorer" : "workspaceFiles.openInFileManager")}</Button></div>;
   return <div className="reader-image-preview">
     <div className="reader-image-controls"><Button type="button" variant="outline" size="sm" onClick={() => setActualSize((current) => !current)}>{actualSize ? t("workspaceFiles.fitToPanel") : t("workspaceFiles.actualSize")}</Button></div>
     <div className={`reader-image-canvas${actualSize ? " is-actual-size" : ""}`}><img src={src} alt={file.path.split("/").at(-1) ?? t("workspaceFiles.workspaceImage")} onError={() => setFailed(true)} /></div>

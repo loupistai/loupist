@@ -241,7 +241,19 @@ fn native_item<R: tauri::Runtime>(
 ) -> tauri::Result<Option<PredefinedMenuItem<R>>> {
     let label = Some(label);
     let item = match role {
-        NativeRole::About => PredefinedMenuItem::about(app, label, None),
+        NativeRole::About => PredefinedMenuItem::about(
+            app,
+            label,
+            if cfg!(windows) {
+                Some(tauri::menu::AboutMetadata {
+                    name: Some(app_display_name(app)),
+                    version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+                    ..Default::default()
+                })
+            } else {
+                None
+            },
+        ),
         NativeRole::Services => PredefinedMenuItem::services(app, label),
         NativeRole::Hide => PredefinedMenuItem::hide(app, label),
         NativeRole::HideOthers => PredefinedMenuItem::hide_others(app, label),
@@ -260,7 +272,7 @@ fn native_item<R: tauri::Runtime>(
         NativeRole::Minimize if !cfg!(target_os = "linux") => {
             PredefinedMenuItem::minimize(app, label)
         }
-        NativeRole::Maximize if !cfg!(target_os = "linux") => {
+        NativeRole::Maximize if cfg!(target_os = "macos") => {
             PredefinedMenuItem::maximize(app, label)
         }
         _ => return Ok(None),
@@ -354,12 +366,15 @@ fn window_state(window: &WebviewWindow) -> MainWindow {
         macos::native_modal(window),
     );
     #[cfg(not(target_os = "macos"))]
-    let (available, native_modal) = (window.is_focused().unwrap_or(false), false);
+    let (available, native_modal) = (
+        window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false),
+        false,
+    );
     MainWindow {
         available,
         native_modal,
         fullscreen: window.is_fullscreen().unwrap_or(false),
-        maximized: cfg!(target_os = "linux") && window.is_maximized().unwrap_or(false),
+        maximized: !cfg!(target_os = "macos") && window.is_maximized().unwrap_or(false),
     }
 }
 
@@ -466,10 +481,13 @@ pub(crate) fn renderer_reset(webview: &tauri::Webview) {
 }
 
 pub(crate) fn window_event(window: &tauri::Window, event: &WindowEvent) {
+    #[cfg(target_os = "macos")]
     let changing_window = matches!(
         event,
         WindowEvent::Focused(_) | WindowEvent::Resized(_) | WindowEvent::Destroyed
     );
+    #[cfg(not(target_os = "macos"))]
+    let changing_window = matches!(event, WindowEvent::Resized(_) | WindowEvent::Destroyed);
     if window.label() != "main" || !changing_window {
         return;
     }

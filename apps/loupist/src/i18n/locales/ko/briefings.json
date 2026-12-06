@@ -1,5 +1,6 @@
 {
   "skippedSavedKeys": "사용하지 않음: {{names}} (저장된 키에 macOS 권한 필요)",
+  "skippedSavedKeysWindows": "사용하지 않음: {{names}} (저장된 키에 윈도우 자격 증명 관리자 권한 필요)",
   "_status": "translated",
   "presentation": {
     "once": "한 번 · {{time}}",

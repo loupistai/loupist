@@ -509,7 +509,7 @@ impl AppState {
             provider_model_cache: ProviderModelDiscoveryCache::default(),
             maintenance: maintenance.clone(),
             updates,
-            browser: BrowserManager::new(app_data_dir.join("browser-profile")),
+            browser: BrowserManager::new(browser_profile_dir(&app_data_dir)),
             quarantined_loupists: Arc::new(RwLock::new(quarantined_loupists)),
             _instance_lock: instance_lock,
             model_catalog: Arc::new(RwLock::new(model_catalog)),
@@ -1129,7 +1129,7 @@ impl AppState {
             provider_model_cache: ProviderModelDiscoveryCache::default(),
             maintenance: maintenance.clone(),
             updates,
-            browser: BrowserManager::new(app_data_dir.join("browser-profile")),
+            browser: BrowserManager::new(browser_profile_dir(&app_data_dir)),
             quarantined_loupists: Arc::new(RwLock::new(quarantined_loupists)),
             _instance_lock: instance_lock,
             model_catalog: Arc::new(RwLock::new(model_catalog)),
@@ -1259,6 +1259,52 @@ pub(crate) const CATALOG_NEWER_VERSION: &str = "catalog_newer_version";
 /// A catalog upgrade step failed and rolled back after the backup was written.
 pub(crate) const CATALOG_UPGRADE_FAILED: &str = "catalog_upgrade_failed";
 
+fn browser_profile_dir(app_data_dir: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        // WebView2 fails to create its user data directory with extended `\\?\` paths.
+        dunce::simplified(app_data_dir).join("browser-profile")
+    }
+    #[cfg(not(windows))]
+    {
+        app_data_dir.join("browser-profile")
+    }
+}
+
+#[cfg(windows)]
+fn windows_system_theme_is_light() -> Option<bool> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+
+    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
+        .encode_utf16()
+        .collect();
+    let value: Vec<u16> = "AppsUseLightTheme\0".encode_utf16().collect();
+    let mut data: u32 = 0;
+    let mut size: u32 = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut data as *mut u32).cast()),
+            Some(&mut size),
+        )
+    };
+    (status == ERROR_SUCCESS).then_some(data != 0)
+}
+
+pub(crate) fn tauri_theme_for_preference(theme: &str) -> Option<tauri::Theme> {
+    match theme {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    }
+}
+
 /// Seed only the main app document, including on an upgrade with no renderer cache.
 pub(crate) fn apply_launch_appearance(
     window: &mut tauri::utils::config::WindowConfig,
@@ -1274,9 +1320,22 @@ pub(crate) fn apply_launch_appearance(
         .as_ref()
         .map(|a| (a.theme.as_str(), a.language.as_str()))
         .unwrap_or(("system", "system"));
+    window.theme = tauri_theme_for_preference(theme);
+    #[cfg(windows)]
+    let effective_theme = if theme == "system" {
+        match windows_system_theme_is_light() {
+            Some(true) => "light",
+            Some(false) => "dark",
+            None => theme,
+        }
+    } else {
+        theme
+    };
+    #[cfg(not(windows))]
+    let effective_theme = theme;
     // Match the window backing surface to the document while the webview starts.
     use tauri::window::Color;
-    window.background_color = match theme {
+    window.background_color = match effective_theme {
         "light" => Some(Color(245, 245, 248, 255)),
         "dark" => Some(Color(17, 17, 22, 255)),
         _ => window.background_color,

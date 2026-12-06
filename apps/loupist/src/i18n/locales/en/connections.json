@@ -2,10 +2,13 @@
   "savedKeyPermission": {
     "cancel": "Cancel",
     "notice": "Loupist was updated and needs macOS permission to use your {{count}} saved keys. macOS asks once for each: choose Always Allow.",
+    "noticeWindows": "Loupist needs Windows Credential Manager permission to check your {{count}} saved keys.",
     "allow": "Allow access",
     "progress": "{{settled}} of {{total}}",
     "closePrompt": "Close the open macOS prompt to finish cancelling.",
+    "closePromptWindows": "Close the open credential prompt to finish cancelling.",
     "denied": "macOS did not allow this key.",
+    "deniedWindows": "Windows Credential Manager did not allow this key.",
     "error": "Could not check all saved keys. Try again."
   },
   "marketplaceCard": {
@@ -29,6 +32,7 @@
     "checkSavedKey": "Check saved key",
     "checkSavedKeyEntry": "Check the saved key for {{name}}",
     "checkSavedKeyDetail": "This connection has a saved key. macOS may ask for permission.",
+    "checkSavedKeyDetailWindows": "This connection has a saved key. Loupist can check it in Windows Credential Manager.",
     "checkSavedKeyUnknownDetail": "Check whether this connection has a saved key.",
     "couldNotCheckSavedKey": "Could not check whether this connection has a saved key.",
     "keychainBusy": "A saved-key operation is still waiting for macOS. Try again in a moment.",

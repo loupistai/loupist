@@ -444,7 +444,14 @@ pub enum BrokerError {
     KeychainBusy,
     #[error("{}", KEYCHAIN_UNAVAILABLE_MESSAGE)]
     KeychainUnavailable,
-    #[error("This connection's saved key needs the user's permission in macOS first.")]
+    #[error(
+        "{}",
+        if cfg!(windows) {
+            "This connection's saved key needs the user's permission in Windows Credential Manager first."
+        } else {
+            "This connection's saved key needs the user's permission in macOS first."
+        }
+    )]
     KeychainPermissionRequired,
     /// The read never reached its server (DNS, connect or no route). One host
     /// failing does not prove the device is offline, so the text names it.

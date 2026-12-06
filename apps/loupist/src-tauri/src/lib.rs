@@ -187,9 +187,12 @@ pub fn run() {
                     window.visible = false;
                 }
                 app::apply_launch_appearance(&mut window, directory.as_deref().ok());
-                if let Err(error) = tauri::WebviewWindowBuilder::from_config(app, &window)
-                    .and_then(|builder| builder.build())
-                {
+                let builder = tauri::WebviewWindowBuilder::from_config(app, &window);
+                #[cfg(windows)]
+                let builder = builder.map(|builder| {
+                    builder.scroll_bar_style(tauri::webview::ScrollBarStyle::FluentOverlay)
+                });
+                if let Err(error) = builder.and_then(|builder| builder.build()) {
                     exit_with_startup_notice(app, &app::CommandError::internal(error.to_string()));
                 }
             }
@@ -212,6 +215,7 @@ pub fn run() {
                     // Treat only that exact lock conflict as a normal relaunch;
                     // returning the error from a macOS setup hook would panic in
                     // the native event-loop callback and show a crash report.
+                    hide_startup_main_window(app);
                     app.cleanup_before_exit();
                     std::process::exit(0);
                 }
@@ -673,8 +677,16 @@ pub fn run() {
         });
 }
 
+fn hide_startup_main_window(app: &tauri::App) {
+    if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
+        let _ = window.hide();
+        let _ = window.close();
+    }
+}
+
 /// A blocking native alert shown before the app exits during startup.
 fn exit_with_startup_notice(app: &tauri::App, error: &app::CommandError) -> ! {
+    hide_startup_main_window(app);
     eprintln!("Loupist failed to start: {error}");
     let (title, body) = app::startup_notice(error);
     // The E2E harness drives no native dialogs; the message is in the log.

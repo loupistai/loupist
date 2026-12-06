@@ -161,12 +161,42 @@ pub fn skills_reveal(
     let path = skill
         .path
         .ok_or_else(|| CommandError::invalid("Included skills are managed by the app"))?;
-    open::that_detached(
-        Path::new(&path)
-            .parent()
-            .ok_or_else(|| CommandError::invalid("Skill folder is missing"))?,
-    )
-    .map_err(super::map_internal)
+    let skill_path = Path::new(&path);
+    let skill_dir = skill_path
+        .parent()
+        .ok_or_else(|| CommandError::invalid("Skill folder is missing"))?;
+    #[cfg(windows)]
+    {
+        let target = if skill_path.exists() {
+            skill_path
+        } else {
+            skill_dir
+        };
+        return crate::util::windows_reveal::reveal(target).map_err(super::map_internal);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let target = if skill_path.exists() {
+            skill_path
+        } else {
+            skill_dir
+        };
+        let status = std::process::Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg(target)
+            .status()
+            .map_err(super::map_internal)?;
+        if !status.success() {
+            return Err(super::map_internal(std::io::Error::other(format!(
+                "open -R exited with {status}"
+            ))));
+        }
+        return Ok(());
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        open::that_detached(skill_dir).map_err(super::map_internal)
+    }
 }
 #[tauri::command]
 pub async fn skills_import(

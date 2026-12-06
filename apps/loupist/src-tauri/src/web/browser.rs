@@ -451,8 +451,12 @@ pub async fn browser_tab_open(
     let navigation_window = window.clone();
     let navigation_label = label.clone();
 
+    #[cfg(windows)]
+    let profile_dir = dunce::simplified(&state.browser.profile_dir).to_path_buf();
+    #[cfg(not(windows))]
+    let profile_dir = state.browser.profile_dir.clone();
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
-        .data_directory(state.browser.profile_dir.clone())
+        .data_directory(profile_dir)
         .incognito(false)
         .on_navigation(move |next| {
             let (allowed, reason) = navigation_policy(next);

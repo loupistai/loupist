@@ -404,6 +404,7 @@
       "connectionSettings": "Changing connection settings",
       "connectionCredentials": "Changing a connection's key",
       "keychainMutation": "A saved-key change is still waiting for macOS. Try the update again in a moment.",
+      "keychainMutationWindows": "A saved-key change is still in progress. Try the update again in a moment.",
       "modelWork": "Background model work",
       "modelConnection": "Checking a model connection",
       "map": "Processing World",

@@ -100,7 +100,7 @@
   --gg-color-map-new-glow: rgb(91 69 224 / 35%);
   --gg-color-map-dim: 0.25;
   --gg-font-ui: "Geist Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", "Segoe UI", sans-serif;
-  --gg-font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --gg-font-mono: "Geist Mono", "Cascadia Mono", Consolas, ui-monospace, "SF Mono", Menlo, "Malgun Gothic", monospace;
   --gg-text-caption: 11px;
   --gg-leading-caption: 16px;
   --gg-text-meta: 12px;

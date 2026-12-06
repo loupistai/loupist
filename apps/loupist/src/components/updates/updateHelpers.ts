@@ -1,5 +1,6 @@
 import { formatCalendarDate, formatNumber } from "../../i18n/format";
 import i18n from "../../i18n";
+import { isWindowsPlatform } from "../../lib/platform";
 import type { MaintenanceBlocker } from "../../contracts/generated/runs/maintenance";
 
 const RELEASES_TAG_BASE = "https://github.com/loupistai/loupist/releases/tag/v";
@@ -126,7 +127,7 @@ export function blockerLabel(kind: string): string {
     case "loupist_deletion": return i18n.t("settings:updateSettingsCard.blockers.loupistDeletion");
     case "marketplace_configuration": return i18n.t("settings:updateSettingsCard.blockers.connectionSettings");
     case "marketplace_credential": return i18n.t("settings:updateSettingsCard.blockers.connectionCredentials");
-    case "keychain_mutation": return i18n.t("settings:updateSettingsCard.blockers.keychainMutation");
+    case "keychain_mutation": return i18n.t(isWindowsPlatform() ? "settings:updateSettingsCard.blockers.keychainMutationWindows" : "settings:updateSettingsCard.blockers.keychainMutation");
     case "provider_inference": return i18n.t("settings:updateSettingsCard.blockers.modelWork");
     case "provider_support": return i18n.t("settings:updateSettingsCard.blockers.modelConnection");
     case "graph": return i18n.t("settings:updateSettingsCard.blockers.map");

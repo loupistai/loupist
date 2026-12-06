@@ -110,7 +110,21 @@ fn watch_history(native: &tauri::webview::PlatformWebview, manager: &BrowserMana
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+fn read_history(view: &tauri::webview::PlatformWebview) -> Option<(bool, bool)> {
+    // `controller()` returns `ICoreWebView2Controller` from `webview2-com` 0.39.x,
+    // whose `windows-core` 0.62 types match `windows::core::BOOL`.
+    let core = unsafe { view.controller().CoreWebView2() }.ok()?;
+    let mut can_back = windows::core::BOOL(0);
+    let mut can_forward = windows::core::BOOL(0);
+    unsafe {
+        core.CanGoBack(&mut can_back).ok()?;
+        core.CanGoForward(&mut can_forward).ok()?;
+    }
+    Some((can_back.as_bool(), can_forward.as_bool()))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn read_history(_: &tauri::webview::PlatformWebview) -> Option<(bool, bool)> {
     None
 }

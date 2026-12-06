@@ -68,9 +68,9 @@ export function MarketplaceCard({ entry, connector, offFor, onSetup, onUnlock, p
     : presenceUnavailable
       ? i18n.t("connections:marketplaceCard.couldNotCheckSavedKey")
       : savedKeyDenied
-        ? i18n.t("connections:savedKeyPermission.denied")
+        ? i18n.t(windows ? "connections:savedKeyPermission.deniedWindows" : "connections:savedKeyPermission.denied")
         : savedKeyNeedsPermission
-          ? i18n.t("connections:marketplaceCard.checkSavedKeyDetail")
+          ? i18n.t(windows ? "connections:marketplaceCard.checkSavedKeyDetailWindows" : "connections:marketplaceCard.checkSavedKeyDetail")
           : i18n.t("connections:marketplaceCard.checkSavedKeyUnknownDetail");
   const state = CONNECTION_STATES[connectionState(connector)];
   const tryAgain = async () => {
