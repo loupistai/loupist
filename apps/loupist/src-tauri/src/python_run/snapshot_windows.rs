@@ -477,11 +477,7 @@ impl Scan {
         prepared: &mut Prepared,
     ) -> Result<(), PythonError> {
         let workspace_top = tree.kind == Root::Workspace && depth == 0;
-        let root_case_sensitive = source
-            .case_sensitive_dirs
-            .get("")
-            .copied()
-            .unwrap_or(true);
+        let root_case_sensitive = source.case_sensitive_dirs.get("").copied().unwrap_or(true);
         let remaining = MAX_TREE_ENTRIES.saturating_sub(self.visited);
         let mut selected = BTreeMap::new();
         let mut outputs_file = false;
@@ -736,7 +732,8 @@ fn checked_parent<'a>(
     let mut name = String::new();
     for child in relative.split('/').filter(|name| !name.is_empty()) {
         name = join(&name, child);
-        let opened = fs::open_host_directory(handles.last().unwrap_or(root), child.as_ref()).ok()?;
+        let opened =
+            fs::open_host_directory(handles.last().unwrap_or(root), child.as_ref()).ok()?;
         let info = fs::info(&opened).ok()?;
         if expected.get(&name) != Some(&info.identity)
             || info.attrs & HOST_OMIT_ATTRIBUTES != 0
@@ -770,7 +767,11 @@ impl Source {
             .unwrap_or(true)
     }
 
-    fn dir_entry<'a>(&'a self, parent_source_path: &str, name: &str) -> Option<(&'a str, &'a Identity)> {
+    fn dir_entry<'a>(
+        &'a self,
+        parent_source_path: &str,
+        name: &str,
+    ) -> Option<(&'a str, &'a Identity)> {
         let exact = join(parent_source_path, name);
         if let Some((key, identity)) = self.dirs.get_key_value(&exact) {
             return Some((key.as_str(), identity));
@@ -852,8 +853,8 @@ impl Source {
                 return Ok(());
             }
         };
-        let expected_entry = name_from_os(guest_name)
-            .and_then(|name| self.dir_entry(source_parent, name));
+        let expected_entry =
+            name_from_os(guest_name).and_then(|name| self.dir_entry(source_parent, name));
         let expected = expected_entry.map(|(_, identity)| identity);
         let source_path = expected_entry.map(|(key, _)| key).unwrap_or(path);
         let host = match fs::open_host_entry(

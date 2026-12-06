@@ -14,9 +14,9 @@ use std::{
 use windows_sys::Win32::{
     Foundation::INVALID_HANDLE_VALUE,
     Storage::FileSystem::{
-        FileAttributeTagInfo, FindClose, FindFirstFileW, GetFileInformationByHandleEx,
-        GetFileType, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_TAG_INFO, FILE_LIST_DIRECTORY,
-        FILE_TRAVERSE, FILE_TYPE_DISK, WIN32_FIND_DATAW,
+        FileAttributeTagInfo, FindClose, FindFirstFileW, GetFileInformationByHandleEx, GetFileType,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_TAG_INFO, FILE_LIST_DIRECTORY, FILE_TRAVERSE,
+        FILE_TYPE_DISK, WIN32_FIND_DATAW,
     },
 };
 
@@ -129,11 +129,7 @@ extern "system" {
         information: *mut ByHandleFileInformation,
     ) -> i32;
     fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
-    fn LoadLibraryExW(
-        lib_file_name: *const u16,
-        file: *mut c_void,
-        flags: u32,
-    ) -> *mut c_void;
+    fn LoadLibraryExW(lib_file_name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
     #[cfg(not(debug_assertions))]
     fn GetModuleHandleW(module_name: *const u16) -> *mut c_void;
     fn GetProcAddress(module: *mut c_void, procedure_name: *const u8) -> *mut c_void;
@@ -147,9 +143,8 @@ extern "system" {
 
 struct CldApi {
     state_from_attr_tag: Option<unsafe extern "system" fn(u32, u32) -> u32>,
-    placeholder_info: Option<
-        unsafe extern "system" fn(*mut c_void, i32, *mut c_void, u32, *mut u32) -> i32,
-    >,
+    placeholder_info:
+        Option<unsafe extern "system" fn(*mut c_void, i32, *mut c_void, u32, *mut u32) -> i32>,
 }
 
 fn cld_api() -> &'static CldApi {
@@ -158,7 +153,13 @@ fn cld_api() -> &'static CldApi {
         const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
         let name: Vec<u16> = "cldapi.dll\0".encode_utf16().collect();
         // SAFETY: LOAD_LIBRARY_SEARCH_SYSTEM32 restricts module loading to System32.
-        let module = unsafe { LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+        let module = unsafe {
+            LoadLibraryExW(
+                name.as_ptr(),
+                std::ptr::null_mut(),
+                LOAD_LIBRARY_SEARCH_SYSTEM32,
+            )
+        };
         if module.is_null() {
             return CldApi {
                 state_from_attr_tag: None,
@@ -199,7 +200,8 @@ fn cloud_state_for_handle(
     if combined == CF_PLACEHOLDER_STATE_INVALID {
         return Some(CF_PLACEHOLDER_STATE_INVALID);
     }
-    if policy == WindowsEntryPolicy::WorkspaceLocalAccess && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0 {
+    if policy == WindowsEntryPolicy::WorkspaceLocalAccess && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0
+    {
         const CF_PLACEHOLDER_INFO_STANDARD: i32 = 1;
         const CF_PLACEHOLDER_STATE_PARTIAL: u32 = 16;
         const CF_PLACEHOLDER_STATE_PARTIALLY_ON_DISK: u32 = 32;
@@ -258,8 +260,7 @@ pub(crate) fn handle_is_allowed(file: &File, policy: WindowsEntryPolicy) -> io::
     let full_attrs = info.FileAttributes | by_handle.file_attributes;
     let is_reparse = (full_attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
     let reparse_tag = is_reparse.then_some(info.ReparseTag);
-    let file_size =
-        ((by_handle.file_size_high as u64) << 32) | (by_handle.file_size_low as u64);
+    let file_size = ((by_handle.file_size_high as u64) << 32) | (by_handle.file_size_low as u64);
     let cloud_state = if is_reparse && !matches!(policy, WindowsEntryPolicy::StrictNoReparse) {
         cloud_state_for_handle(file, full_attrs, &info, file_size, policy)
     } else {
@@ -274,7 +275,10 @@ pub(crate) fn handle_is_allowed(file: &File, policy: WindowsEntryPolicy) -> io::
 }
 
 pub(crate) fn handle_has_disallowed_reparse(file: &File) -> io::Result<bool> {
-    Ok(!handle_is_allowed(file, WindowsEntryPolicy::StrictNoReparse)?)
+    Ok(!handle_is_allowed(
+        file,
+        WindowsEntryPolicy::StrictNoReparse,
+    )?)
 }
 
 pub(crate) fn path_enumeration_allows_local(path: &Path) -> io::Result<bool> {
@@ -285,7 +289,10 @@ pub(crate) fn path_enumeration_allows_local(path: &Path) -> io::Result<bool> {
         return Ok(true);
     }
     let mut wide: Vec<u16> = simplified.as_os_str().encode_wide().collect();
-    while wide.last().is_some_and(|ch| *ch == b'\\' as u16 || *ch == b'/' as u16) {
+    while wide
+        .last()
+        .is_some_and(|ch| *ch == b'\\' as u16 || *ch == b'/' as u16)
+    {
         wide.pop();
     }
     wide.push(0);
@@ -298,7 +305,8 @@ pub(crate) fn path_enumeration_allows_local(path: &Path) -> io::Result<bool> {
     // SAFETY: `handle` came from `FindFirstFileW` and is closed once here.
     unsafe { FindClose(handle) };
     let attrs = find_data.dwFileAttributes;
-    let reparse_tag = ((attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0).then_some(find_data.dwReserved0);
+    let reparse_tag =
+        ((attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0).then_some(find_data.dwReserved0);
     let cloud_state = reparse_tag
         .filter(|tag| crate::fs::is_cloud_reparse_tag(*tag))
         .map(|tag| match cld_api().state_from_attr_tag {
@@ -329,9 +337,7 @@ pub(crate) fn path_has_disallowed_entry(
     if attrs & (0x0000_1000 | 0x0004_0000 | 0x0040_0000) != 0 && !metadata_is_reparse(metadata) {
         return true;
     }
-    if !metadata_is_reparse(metadata)
-        && policy == WindowsEntryPolicy::StrictNoReparse
-    {
+    if !metadata_is_reparse(metadata) && policy == WindowsEntryPolicy::StrictNoReparse {
         return false;
     }
     let mut flags = FILE_FLAG_OPEN_REPARSE_POINT;
@@ -412,7 +418,11 @@ pub(crate) fn ensure_path_policy(path: &Path, leaf_policy: WindowsEntryPolicy) -
 }
 
 pub(crate) fn open_directory_no_reparse(path: &Path) -> io::Result<File> {
-    open_directory(path, FILE_READ_ATTRIBUTES, WindowsEntryPolicy::StrictNoReparse)
+    open_directory(
+        path,
+        FILE_READ_ATTRIBUTES,
+        WindowsEntryPolicy::StrictNoReparse,
+    )
 }
 
 pub(crate) fn open_workspace_directory_for_list(path: &Path) -> io::Result<File> {

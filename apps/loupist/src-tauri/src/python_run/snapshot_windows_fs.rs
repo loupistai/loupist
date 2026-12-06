@@ -27,11 +27,11 @@ use windows_sys::Win32::{
         FileIdBothDirectoryRestartInfo, FileStreamInfo, GetDriveTypeW, GetFileInformationByHandle,
         GetFileInformationByHandleEx, GetFileType, GetVolumeInformationByHandleW,
         SetFileInformationByHandle, SetFileTime, BY_HANDLE_FILE_INFORMATION, DELETE,
-        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_BASIC_INFO,
-        FILE_CASE_SENSITIVE_INFO, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY,
-        FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        FILE_STREAM_INFO, FILE_TRAVERSE, FILE_TYPE_DISK, READ_CONTROL,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_BASIC_INFO, FILE_CASE_SENSITIVE_INFO,
+        FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STREAM_INFO, FILE_TRAVERSE, FILE_TYPE_DISK,
+        READ_CONTROL,
     },
 };
 
@@ -104,7 +104,10 @@ pub(super) fn open_workspace_absolute(path: &Path) -> io::Result<Vec<File>> {
     open_absolute_with_policy(path, WindowsEntryPolicy::WorkspaceLocalAccess)
 }
 
-fn open_absolute_with_policy(path: &Path, leaf_policy: WindowsEntryPolicy) -> io::Result<Vec<File>> {
+fn open_absolute_with_policy(
+    path: &Path,
+    leaf_policy: WindowsEntryPolicy,
+) -> io::Result<Vec<File>> {
     let mut components = path.components();
     let Some(Component::Prefix(prefix)) = components.next() else {
         return Err(invalid_path());

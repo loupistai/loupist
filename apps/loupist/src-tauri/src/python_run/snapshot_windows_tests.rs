@@ -497,7 +497,8 @@ fn allows_non_content_indexed_and_case_only_replaced_files_without_blocking_open
     // Admitted non-content-indexed attribute must be preserved across writeback.
     use std::os::windows::fs::MetadataExt;
     assert_ne!(
-        disk::metadata(&updated_path).unwrap().file_attributes() & FILE_ATTRIBUTE_NOT_CONTENT_INDEXED,
+        disk::metadata(&updated_path).unwrap().file_attributes()
+            & FILE_ATTRIBUTE_NOT_CONTENT_INDEXED,
         0,
         "expected FILE_ATTRIBUTE_NOT_CONTENT_INDEXED to survive writeback"
     );
@@ -532,9 +533,14 @@ fn offline_files_are_omitted_from_snapshot_inputs() {
 #[test]
 fn source_reconciliation_respects_parent_case_sensitivity_for_distinct_siblings_and_aliases() {
     let fixture = Fixture::new();
-    let root_id = fs::info(fs::open_absolute(&fixture.roots.workspace).unwrap().last().unwrap())
-        .unwrap()
-        .identity;
+    let root_id = fs::info(
+        fs::open_absolute(&fixture.roots.workspace)
+            .unwrap()
+            .last()
+            .unwrap(),
+    )
+    .unwrap()
+    .identity;
     let id_a = Identity {
         volume: 1,
         index: 101,
@@ -580,12 +586,20 @@ fn source_reconciliation_respects_parent_case_sensitivity_for_distinct_siblings_
         dirs: dirs.clone(),
         case_sensitive_dirs: cs_dirs,
     };
-    assert_eq!(cs_source.dir_entry("", "Research"), Some(("Research", &id_a)));
-    assert_eq!(cs_source.dir_entry("", "RESEARCH"), Some(("RESEARCH", &id_b)));
+    assert_eq!(
+        cs_source.dir_entry("", "Research"),
+        Some(("Research", &id_a))
+    );
+    assert_eq!(
+        cs_source.dir_entry("", "RESEARCH"),
+        Some(("RESEARCH", &id_b))
+    );
     assert!(cs_source.dir_entry("", "research").is_none());
     assert!(cs_source.file_stamp("Research", "note.md").is_none());
     assert_eq!(
-        cs_source.file_stamp("Research", "Note.md").map(|s| s.digest),
+        cs_source
+            .file_stamp("Research", "Note.md")
+            .map(|s| s.digest),
         Some(hash(b"upper"))
     );
 

@@ -402,13 +402,8 @@ pub(crate) mod blob_store {
         }
 
         fn max_known_generation(&self) -> u64 {
-            self.next_generation.max(
-                self.pending_v3
-                    .iter()
-                    .map(|item| item.g)
-                    .max()
-                    .unwrap_or(0),
-            )
+            self.next_generation
+                .max(self.pending_v3.iter().map(|item| item.g).max().unwrap_or(0))
         }
     }
 
@@ -572,7 +567,10 @@ pub(crate) mod blob_store {
         keep_v2: bool,
         keep_gen: Option<u64>,
     ) {
-        if !keep_v2 && gc.pending_v2_chunks > 0 && delete_v2_chunks(store, account, gc.pending_v2_chunks) {
+        if !keep_v2
+            && gc.pending_v2_chunks > 0
+            && delete_v2_chunks(store, account, gc.pending_v2_chunks)
+        {
             gc.pending_v2_chunks = 0;
         }
         let mut remaining = Vec::new();

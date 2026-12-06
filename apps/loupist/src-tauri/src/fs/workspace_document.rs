@@ -761,10 +761,7 @@ mod tests {
             }
         );
         // Once open_with returns and guards drop, ordinary writes work again.
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&path)
-            .unwrap();
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     }
 
     #[cfg(unix)]

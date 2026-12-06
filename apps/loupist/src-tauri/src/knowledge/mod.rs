@@ -1388,7 +1388,10 @@ impl KnowledgeWrite<'_> {
             Some(revision_id) => Some(self.get_revision(loupist_id, revision_id)?),
             None => None,
         };
-        let reflected = match (catalog::world_record(self.tx, loupist_id)?, &current_revision) {
+        let reflected = match (
+            catalog::world_record(self.tx, loupist_id)?,
+            &current_revision,
+        ) {
             (Some(world), Some(revision)) => world_store::dependencies(self.tx, &world.record_id)?
                 .iter()
                 .any(|dep| {

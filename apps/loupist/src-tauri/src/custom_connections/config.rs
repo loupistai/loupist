@@ -397,7 +397,11 @@ pub(super) fn runtime_environment(
 ) -> Result<BTreeMap<String, String>, ConnectionError> {
     let host_vars: Vec<(String, String)> = ALLOWED_RUNTIME_ENV_VARS
         .iter()
-        .filter_map(|&name| std::env::var(name).ok().map(|value| (name.to_owned(), value)))
+        .filter_map(|&name| {
+            std::env::var(name)
+                .ok()
+                .map(|value| (name.to_owned(), value))
+        })
         .collect();
     build_runtime_environment(&host_vars, secrets)
 }

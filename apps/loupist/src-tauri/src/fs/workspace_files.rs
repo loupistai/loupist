@@ -121,9 +121,7 @@ pub(super) fn open_relative(
     path: &str,
     directory: bool,
 ) -> Result<File, CommandError> {
-    use crate::fs::windows::{
-        open_child_directory_for_list, open_child_regular,
-    };
+    use crate::fs::windows::{open_child_directory_for_list, open_child_regular};
 
     if path == "." {
         if !directory {

@@ -959,7 +959,10 @@ struct RuntimeFileStamp {
 }
 
 #[cfg(any(test, not(debug_assertions)))]
-fn runtime_file_stamp(metadata: &std::fs::Metadata, _file: Option<&File>) -> Option<RuntimeFileStamp> {
+fn runtime_file_stamp(
+    metadata: &std::fs::Metadata,
+    _file: Option<&File>,
+) -> Option<RuntimeFileStamp> {
     let modified = metadata.modified().ok();
     #[cfg(unix)]
     {
@@ -1122,8 +1125,8 @@ fn collect_pi_runtime_tree(
             let len = metadata.len();
             #[cfg(windows)]
             let cached_digest = {
-                let probe = open_for_attributes_no_reparse(&path)
-                    .map_err(|_| PiError::UntrustedRuntime)?;
+                let probe =
+                    open_for_attributes_no_reparse(&path).map_err(|_| PiError::UntrustedRuntime)?;
                 let stamp = runtime_file_stamp(&metadata, Some(&probe));
                 let guard = cache.files.lock().unwrap_or_else(|e| e.into_inner());
                 stamp.and_then(|stamp| {

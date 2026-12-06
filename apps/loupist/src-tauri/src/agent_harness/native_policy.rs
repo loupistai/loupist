@@ -753,8 +753,10 @@ pub(crate) fn below_with_pinned_identity(
                     }
                     PathIdentity::Found(_) => {}
                     PathIdentity::Inaccessible => {
-                        if components_potentially_equal(&target_components[..rest], &root_components)
-                        {
+                        if components_potentially_equal(
+                            &target_components[..rest],
+                            &root_components,
+                        ) {
                             return Containment::Indeterminate;
                         }
                     }
@@ -864,10 +866,9 @@ fn component_exact_eq(left: Component<'_>, right: Component<'_>) -> bool {
 fn prefix_eq(left: std::path::Prefix<'_>, right: std::path::Prefix<'_>) -> bool {
     use std::path::Prefix;
     match (left, right) {
-        (
-            Prefix::Disk(a) | Prefix::VerbatimDisk(a),
-            Prefix::Disk(b) | Prefix::VerbatimDisk(b),
-        ) => a.eq_ignore_ascii_case(&b),
+        (Prefix::Disk(a) | Prefix::VerbatimDisk(a), Prefix::Disk(b) | Prefix::VerbatimDisk(b)) => {
+            a.eq_ignore_ascii_case(&b)
+        }
         (
             Prefix::UNC(server_a, share_a) | Prefix::VerbatimUNC(server_a, share_a),
             Prefix::UNC(server_b, share_b) | Prefix::VerbatimUNC(server_b, share_b),
@@ -2004,7 +2005,10 @@ mod tests {
         std::fs::create_dir_all(&bundled).unwrap();
         let roots = f.roots.clone().with_agent_skills(&bundled);
         assert_eq!(roots.agent_skills, Some(resolved(&bundled)));
-        assert_eq!(roots.agent_skills_declared, Some(plain_path(lexical(&bundled))));
+        assert_eq!(
+            roots.agent_skills_declared,
+            Some(plain_path(lexical(&bundled)))
+        );
     }
 
     #[test]

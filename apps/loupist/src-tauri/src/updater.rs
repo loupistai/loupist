@@ -317,7 +317,8 @@ fn validate_windows_installer_package(bytes: &[u8]) -> Result<(), &'static str> 
     if bytes.len() < MIN_PE_BYTES || !bytes.starts_with(b"MZ") {
         return Err("Downloaded installer package is incomplete or invalid. Try again.");
     }
-    let pe_offset = u32::from_le_bytes([bytes[0x3c], bytes[0x3d], bytes[0x3e], bytes[0x3f]]) as usize;
+    let pe_offset =
+        u32::from_le_bytes([bytes[0x3c], bytes[0x3d], bytes[0x3e], bytes[0x3f]]) as usize;
     if pe_offset < 0x40
         || pe_offset
             .checked_add(4)
@@ -1605,8 +1606,8 @@ mod tests {
 
         let store = store_with_offer();
         let data_dir = tempfile::tempdir().unwrap();
-        let updates = UpdateCoordinator::new_in(store.clone(), data_dir.path().to_path_buf())
-            .unwrap();
+        let updates =
+            UpdateCoordinator::new_in(store.clone(), data_dir.path().to_path_buf()).unwrap();
         updates
             .begin_check(CheckTrigger::Manual, CHECKED_AT)
             .unwrap();
@@ -1616,7 +1617,12 @@ mod tests {
         let maintenance = MaintenanceCoordinator::default();
 
         // 1. Invalid installer bytes fail BEFORE shutdown without consuming maintenance.
-        let offer_id = updates.snapshot(true, "0.1.9".into()).unwrap().offer.unwrap().offer_id;
+        let offer_id = updates
+            .snapshot(true, "0.1.9".into())
+            .unwrap()
+            .offer
+            .unwrap()
+            .offer_id;
         updates.begin_install(&offer_id).unwrap();
         let lease = maintenance.begin_update().unwrap();
         let shutdown_called = Arc::new(AtomicBool::new(false));
@@ -1651,9 +1657,18 @@ mod tests {
             .is_ok());
 
         // 2. Failed shutdown drain aborts installation without calling launcher or leaking lease.
-        updates.begin_check(CheckTrigger::Manual, CHECKED_AT + 2).unwrap();
-        updates.finish_check(Some(offer("0.1.10")), CHECKED_AT + 3).unwrap();
-        let offer_id = updates.snapshot(true, "0.1.9".into()).unwrap().offer.unwrap().offer_id;
+        updates
+            .begin_check(CheckTrigger::Manual, CHECKED_AT + 2)
+            .unwrap();
+        updates
+            .finish_check(Some(offer("0.1.10")), CHECKED_AT + 3)
+            .unwrap();
+        let offer_id = updates
+            .snapshot(true, "0.1.9".into())
+            .unwrap()
+            .offer
+            .unwrap()
+            .offer_id;
         updates.begin_install(&offer_id).unwrap();
         let lease = maintenance.begin_update().unwrap();
         let install_called = Arc::new(AtomicBool::new(false));
@@ -1682,9 +1697,18 @@ mod tests {
 
         // 3. Post-drain installer launch failure persists error, clears Restarting,
         // releases maintenance, requests restart, and next launch recovers & surfaces error.
-        updates.begin_check(CheckTrigger::Manual, CHECKED_AT + 4).unwrap();
-        updates.finish_check(Some(offer("0.1.10")), CHECKED_AT + 5).unwrap();
-        let offer_id = updates.snapshot(true, "0.1.9".into()).unwrap().offer.unwrap().offer_id;
+        updates
+            .begin_check(CheckTrigger::Manual, CHECKED_AT + 4)
+            .unwrap();
+        updates
+            .finish_check(Some(offer("0.1.10")), CHECKED_AT + 5)
+            .unwrap();
+        let offer_id = updates
+            .snapshot(true, "0.1.9".into())
+            .unwrap()
+            .offer
+            .unwrap()
+            .offer_id;
         updates.begin_install(&offer_id).unwrap();
         let lease = maintenance.begin_update().unwrap();
         let rc = restart_called.clone();
@@ -1694,7 +1718,12 @@ mod tests {
             Some(data_dir.path()),
             &minimal_pe_bytes(),
             || async { Ok(()) },
-            |_| Err(CommandError::new("update_install_failed", "ShellExecuteW failed")),
+            |_| {
+                Err(CommandError::new(
+                    "update_install_failed",
+                    "ShellExecuteW failed",
+                ))
+            },
             move || {
                 rc.store(true, Ordering::SeqCst);
             },
@@ -1706,13 +1735,19 @@ mod tests {
         assert!(maintenance
             .admit_kind(MaintenanceActivityKind::KeychainMutation)
             .is_ok());
-        assert_eq!(updates.snapshot(true, "0.1.9".into()).unwrap().phase, UpdatePhase::Idle);
+        assert_eq!(
+            updates.snapshot(true, "0.1.9".into()).unwrap().phase,
+            UpdatePhase::Idle
+        );
 
         // Relaunch reads and clears persisted error so user can retry or run jobs.
         let reloaded = UpdateCoordinator::new_in(store, data_dir.path().to_path_buf()).unwrap();
         let state = reloaded.snapshot(true, "0.1.9".into()).unwrap();
         assert_eq!(state.phase, UpdatePhase::Idle);
-        assert!(state.error.as_deref().is_some_and(|e| e.contains("Could not install")));
+        assert!(state
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("Could not install")));
         assert!(!data_dir.path().join(UPDATE_INSTALL_ERROR_FILE).exists());
     }
 }

@@ -19,9 +19,7 @@ use super::{
     FILE_SHARE_WRITE,
 };
 use crate::fs::WindowsEntryPolicy;
-use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY,
-};
+use windows_sys::Win32::Storage::FileSystem::{FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY};
 
 const FILE_OPEN: u32 = 1;
 const FILE_DIRECTORY_FILE: u32 = 1;
@@ -111,7 +109,12 @@ fn directory_entry_allows_local(parent: &File, object_name: &UnicodeString) -> i
         return Err(io::Error::from_raw_os_error(code as i32));
     }
     // SAFETY: successful `NtQueryDirectoryFile` initialized the leading record.
-    let record = unsafe { storage.as_ptr().cast::<FILE_ID_BOTH_DIR_INFO>().read_unaligned() };
+    let record = unsafe {
+        storage
+            .as_ptr()
+            .cast::<FILE_ID_BOTH_DIR_INFO>()
+            .read_unaligned()
+    };
     Ok((record.FileAttributes & LOCAL_UNAVAILABLE) == 0)
 }
 

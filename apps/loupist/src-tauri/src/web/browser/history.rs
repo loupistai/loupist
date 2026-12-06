@@ -282,7 +282,10 @@ mod tests {
         manager.record_history(&id, (false, true));
         let state = manager.registry.lock().unwrap().tabs[&id].state(&id);
         assert_eq!(state.title, "Constant Title");
-        assert_eq!((state.can_go_back, state.can_go_forward), (Some(false), Some(true)));
+        assert_eq!(
+            (state.can_go_back, state.can_go_forward),
+            (Some(false), Some(true))
+        );
         assert!(matches!(
             received.try_recv(),
             Ok(BrowserTabEvent::HistoryChanged {
