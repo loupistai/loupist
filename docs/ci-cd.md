@@ -94,11 +94,16 @@ host or configuration, agent, scripts, or distribution workflow also run
 qualification on `windows-latest`. It builds the production identity with
 `windows-distribution` and pins the bundled Pi, OpenBB, Python worker and
 runtime manifests. The job verifies the unsigned NSIS installer and installed
-PE import closure, records the installer SHA-256 in the job log, and uploads
+PE import closure, checks the installed updater key and endpoints, records the installer SHA-256, and uploads
 the tested bytes as a workflow artifact. For OpenBB Python extensions, the
 checker follows imports through the owning wheel’s `<package>.libs` directory
 or `pywin32_system32` for `win32`. Each executable has its own DLL search path. The joint release uses that artifact
-for assembly. Windows updates use a manual download.
+for assembly. Tagged Windows builds use the protected release updater key.
+Standalone Windows qualification generates a disposable key, signs the tested
+installer and verifies its version-bound minisign signature. During a dry run,
+macOS shares only the disposable public key with Windows. Windows returns the
+tested installer to the same macOS runner for signing. Both handoffs use the
+current run and attempt. A new rehearsal dispatch generates a fresh keypair.
 
 The package check installs into a disposable directory, restarts the app with
 its production profile, and runs the installed host against offline Pi, OpenBB,

@@ -34,6 +34,7 @@ EXPECTED_NAMES=(
     "Loupist-${VERSION}-aarch64-apple-darwin.dmg"
     "Loupist-macOS-arm64.dmg"
     "Loupist-${VERSION}-x86_64-pc-windows-msvc-setup.exe"
+    "Loupist-${VERSION}-x86_64-pc-windows-msvc-setup.exe.sig"
     "Loupist-Windows-x64-setup.exe"
     "$UPDATER"
     "${UPDATER}.sig"

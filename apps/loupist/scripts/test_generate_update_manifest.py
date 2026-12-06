@@ -226,6 +226,9 @@ class UpdateManifestNotesTest(unittest.TestCase):
 
     def write_updater_artifacts(self, assets: Path, version: str) -> None:
         updater = assets / f"Loupist-{version}-darwin-aarch64.app.tar.gz"
+        installer = assets / f"Loupist-{version}-x86_64-pc-windows-msvc-setup.exe"
+        installer.write_bytes(b"fixture Windows installer\n")
+        Path(f"{installer}.sig").write_text("fixture Windows signature\n")
         updater.write_bytes(b"fixture mac updater\n")
         Path(f"{updater}.sig").write_text("fixture mac signature\n", encoding="utf-8")
 
@@ -314,6 +317,7 @@ class UpdateManifestNotesTest(unittest.TestCase):
         names = {
             f"Loupist-{version}-aarch64-apple-darwin.dmg": b"fixture dmg\n",
             f"Loupist-{version}-x86_64-pc-windows-msvc-setup.exe": b"fixture Windows installer\n",
+            f"Loupist-{version}-x86_64-pc-windows-msvc-setup.exe.sig": b"fixture Windows signature\n",
             f"Loupist-{version}-darwin-aarch64.app.tar.gz": b"fixture mac updater\n",
             f"Loupist-{version}-darwin-aarch64.app.tar.gz.sig": b"fixture mac signature\n",
             f"Loupist-{version}.spdx.json": b'{"spdxVersion": "SPDX-2.3"}',

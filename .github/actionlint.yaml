@@ -1,0 +1,10 @@
+# actionlint 1.7.7 predates GitHub's concurrency queue and 25-input dispatch limit.
+# Keep the existing release queue and qualification form checked at their current scope.
+paths:
+  .github/workflows/release.yml:
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section'
+  .github/workflows/release-qualification.yml:
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section'
+      - '^maximum number of inputs for "workflow_dispatch" event is 10 but 12 inputs are provided'

@@ -251,15 +251,31 @@ class ChangeScopeTests(unittest.TestCase):
         # which receives no signing or model-provider secrets from the caller.
         root = SCRIPTS.parents[2]
         release = (root / ".github/workflows/release.yml").read_text()
-        job = release.split("\n  full-ci:\n", 1)[1].split("\n  build-macos:", 1)[0]
+        job = self.job_block(release, "full-ci")
         self.assertIn("uses: ./.github/workflows/ci.yml", job)
         self.assertIn("full: true", job)
         self.assertIn("if: needs.validate.outputs.repeat_full == 'true'", job)
         self.assertNotIn("secrets:", job)
-        build = release.split("\n  build-macos:\n", 1)[1].split("\n  publish:", 1)[0]
+        build = self.job_block(release, "build-macos")
         self.assertIn("needs: [validate, full-ci]", build)
         gate = textwrap.dedent(
             build.split("    if: >-\n", 1)[1].split("    runs-on:", 1)[0]
+        )
+        windows = self.job_block(release, "build-windows")
+        self.assertIn("needs: [validate, full-ci]", windows)
+        self.assertEqual(
+            gate,
+            textwrap.dedent(
+                windows.split("    if: >-\n", 1)[1].split("    uses:", 1)[0]
+            ),
+        )
+        self.assertEqual(
+            set(re.findall(r"secrets\.(\w+)", windows)),
+            {
+                "LOUPIST_UPDATER_PUBLIC_KEY",
+                "LOUPIST_TAURI_SIGNING_PRIVATE_KEY",
+                "LOUPIST_TAURI_SIGNING_PRIVATE_KEY_PASSWORD",
+            },
         )
         for cancelled, validate, repeat, full, dry, main, allowed in (
             (False, "success", "true", "success", "false", "false", True),

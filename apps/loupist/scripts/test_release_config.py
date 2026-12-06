@@ -40,7 +40,13 @@ class ReleaseScriptTest(unittest.TestCase):
 
 
 class ReleaseConfigTest(ReleaseScriptTest):
-    def create(self, platform: str, *arguments: str, version: str | None = "1.2.3"):
+    def create(
+        self,
+        platform: str,
+        *arguments: str,
+        version: str | None = "1.2.3",
+        authenticode=True,
+    ):
         release = self.root / "tauri.release.conf.json"
         updater = {"windows": {"installMode": "passive"}}
         overlay = {
@@ -56,6 +62,11 @@ class ReleaseConfigTest(ReleaseScriptTest):
             "LOUPIST_WINDOWS_CERTIFICATE_THUMBPRINT": "A" * 40,
             "LOUPIST_WINDOWS_TIMESTAMP_URL": "https://timestamp.example.test",
         }
+        if not authenticode:
+            del (
+                env["LOUPIST_WINDOWS_CERTIFICATE_THUMBPRINT"],
+                env["LOUPIST_WINDOWS_TIMESTAMP_URL"],
+            )
         version_arguments = [] if version is None else ["--version", version]
         return run(
             "create-release-config.py",
@@ -79,6 +90,30 @@ class ReleaseConfigTest(ReleaseScriptTest):
         self.assertEqual(endpoints, [NEXT_RC_ENDPOINT, STABLE_ENDPOINT])
         self.assertIs(rc["plugins"]["updater"]["requireSignedVersion"], True)
         self.assertNotIn("macOS", rc["bundle"])
+
+    def test_unsigned_windows_requires_explicit_opt_in(self):
+        self.assert_refused(self.create("windows", authenticode=False), "THUMBPRINT")
+        completed = self.create(
+            "windows", "--unsigned-windows", "--package-after-build", authenticode=False
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        config = json.loads((self.root / "generated.json").read_text())
+        self.assertEqual(
+            config["plugins"]["updater"],
+            {
+                "pubkey": "fixture-updater-public-key",
+                "endpoints": [STABLE_ENDPOINT],
+                "requireSignedVersion": True,
+                "windows": {"installMode": "passive"},
+            },
+        )
+        self.assertEqual(config["bundle"], {"createUpdaterArtifacts": False})
+        signed = self.created("windows")
+        self.assertEqual(signed["bundle"]["windows"]["certificateThumbprint"], "A" * 40)
+        self.assertEqual(
+            signed["bundle"]["windows"]["timestampUrl"],
+            "https://timestamp.example.test",
+        )
 
     def test_invalid_versions_and_build_counters_are_refused(self) -> None:
         self.assert_refused(self.create("windows", version=None), "--version")

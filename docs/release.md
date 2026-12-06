@@ -18,8 +18,11 @@ source commit under one tag. The release workflow installs the Windows NSIS
 package on a disposable x64 runner and verifies the signed macOS package.
 Assembly requires both jobs and downloads their outputs from that same run.
 The public aliases are `Loupist-macOS-arm64.dmg` and `Loupist-Windows-x64-setup.exe`.
-Both appear in the checksums, release metadata and attestations. macOS receives
-signed in-app updates. Windows users install updates from the release page.
+Starting with v0.2.1, both apps verify in-app updates with the same Tauri
+minisign public key. The `windows-x86_64` entry in `latest.json` points to the
+versioned NSIS installer and carries its `.exe.sig` signature. The installer
+has no Authenticode certificate. Windows users upgrading from v0.2.0 install
+v0.2.1 from the release page to enable future in-app updates.
 
 The release workflow also runs `apps/loupist/scripts/check-market-calendar.mjs`: a
 tag is refused while `market-calendar.json` lacks the current year for an exchange.

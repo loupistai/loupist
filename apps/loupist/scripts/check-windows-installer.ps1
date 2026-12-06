@@ -332,6 +332,8 @@ if ($installerVersion.ProductName -ne $productName -or
 }
 if ($RequireDistributionSigning) {
     Assert-Authenticode $resolvedInstaller
+} elseif ($Distribution -and (Get-AuthenticodeSignature -LiteralPath $resolvedInstaller).Status -ne 'NotSigned') {
+    throw "Expected the distribution installer to have Authenticode status NotSigned."
 }
 
 $pythonBinary = (Get-Command python -ErrorAction Stop).Source
@@ -375,6 +377,13 @@ try {
 
     $mainBinary = Join-Path $installRoot "loupist.exe"
     if ($Distribution) {
+        $overlay = Get-Content -LiteralPath "$env:RUNNER_TEMP/windows-release.json" -Raw | ConvertFrom-Json
+        $binaryText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($mainBinary))
+        foreach ($value in (@($overlay.plugins.updater.pubkey) + $overlay.plugins.updater.endpoints)) {
+            if (-not $value -or -not $binaryText.Contains($value)) {
+                throw "Installed loupist.exe is missing the configured updater key or endpoint."
+            }
+        }
         if (-not (Test-Path -LiteralPath $startLink -PathType Leaf)) {
             throw "Start menu shortcut missing after install."
         }
@@ -515,7 +524,7 @@ try {
         throw "Installed app registration identity is invalid."
     }
 
-    $resourceConfig = if ($Qa -or $Distribution) { "tauri.package-smoke.conf.json" } else { "tauri.release.conf.json" }
+    $resourceConfig = if ($Qa) { "tauri.package-smoke.conf.json" } else { "tauri.release.conf.json" }
     $resourceMap = (Get-Content -LiteralPath (Join-Path $appRoot "src-tauri\$resourceConfig") -Raw |
         ConvertFrom-Json).bundle.resources
     $agentEntries = @($resourceMap.PSObject.Properties | Where-Object { $_.Value -like "loupist-agent/*" })

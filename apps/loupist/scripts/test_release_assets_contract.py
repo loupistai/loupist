@@ -124,6 +124,7 @@ class ReleaseAssetsContractTest(unittest.TestCase):
         for name, contents in {
             DMG: b"fixture dmg\n",
             WINDOWS: b"fixture Windows NSIS installer\n",
+            f"{WINDOWS}.sig": b"fixture Windows signature\n",
             UPDATER: b"fixture mac updater\n",
             f"{UPDATER}.sig": b"fixture mac signature\n",
             f"Loupist-{VERSION}.spdx.json": b'{"spdxVersion": "SPDX-2.3"}',
@@ -151,9 +152,20 @@ class ReleaseAssetsContractTest(unittest.TestCase):
 
     def test_shared_vocabulary_matches_the_published_asset_contract(self) -> None:
         spdx = f"Loupist-{VERSION}.spdx.json"
-        expected = [DMG, UPDATER, f"{UPDATER}.sig", spdx, "latest.json", WINDOWS]
+        expected = [
+            DMG,
+            UPDATER,
+            f"{UPDATER}.sig",
+            spdx,
+            "latest.json",
+            WINDOWS,
+            f"{WINDOWS}.sig",
+        ]
         self.assertEqual(canonical_asset_names(VERSION), expected)
-        self.assertEqual(updater_artifact_names(VERSION), {"darwin-aarch64": UPDATER})
+        self.assertEqual(
+            updater_artifact_names(VERSION),
+            {"darwin-aarch64": UPDATER, "windows-x86_64": WINDOWS},
+        )
         aliases = {
             "Loupist-macOS-arm64.dmg": DMG,
             "Loupist-Windows-x64-setup.exe": WINDOWS,
@@ -213,12 +225,13 @@ class ReleaseAssetsContractTest(unittest.TestCase):
             },
             "windows": {
                 "nsis/fixture-setup.exe": b"installer",
+                "nsis/fixture-setup.exe.sig": b"windows signature",
             },
         }
         windows = f"Loupist-{VERSION}-x86_64-pc-windows-msvc-setup.exe"
         expected = {
             "macos": set(canonical_asset_names(VERSION)[:3]),
-            "windows": {windows},
+            "windows": {windows, f"{windows}.sig"},
         }
         for platform, files in bundles.items():
             bundle, output = self.root / f"{platform}-bundle", self.root / platform
@@ -245,9 +258,18 @@ class ReleaseAssetsContractTest(unittest.TestCase):
         )
         manifest = json.loads((assets / "latest.json").read_text())
         self.assertEqual(manifest["version"], VERSION)
-        self.assertEqual(set(manifest["platforms"]), {"darwin-aarch64"})
+        self.assertEqual(
+            set(manifest["platforms"]), {"darwin-aarch64", "windows-x86_64"}
+        )
         signature = manifest["platforms"]["darwin-aarch64"]["signature"]
         self.assertEqual(signature, "fixture mac signature")
+        self.assertEqual(
+            manifest["platforms"]["windows-x86_64"],
+            {
+                "url": f"https://github.com/{REPOSITORY}/releases/download/{TAG}/{WINDOWS}",
+                "signature": "fixture Windows signature",
+            },
+        )
         metadata = json.loads((assets / "RELEASE-METADATA.json").read_text())
         self.assertEqual(metadata["source_commit"], COMMIT)
         self.assertEqual(metadata["macos_bundle_version"], "17")
@@ -264,6 +286,7 @@ class ReleaseAssetsContractTest(unittest.TestCase):
             {
                 f"{prefix}/latest/download/latest.json": resolved / "latest.json",
                 f"{prefix}/download/{TAG}/{UPDATER}": resolved / UPDATER,
+                f"{prefix}/download/{TAG}/{WINDOWS}": resolved / WINDOWS,
             },
         )
 
@@ -274,12 +297,15 @@ class ReleaseAssetsContractTest(unittest.TestCase):
         for mutation in (
             "missing macos signature",
             "missing windows installer",
+            "missing windows signature",
             "extra windows installer",
         ):
             with self.subTest(mutation):
                 self.assemble()
                 if mutation == "missing macos signature":
                     (self.assets / f"{UPDATER}.sig").unlink()
+                elif mutation == "missing windows signature":
+                    (self.assets / f"{WINDOWS}.sig").unlink()
                 elif mutation == "missing windows installer":
                     (self.assets / WINDOWS).unlink()
                 else:
@@ -293,7 +319,7 @@ class ReleaseAssetsContractTest(unittest.TestCase):
         manifest_path = self.assets / "latest.json"
         manifest = json.loads(manifest_path.read_text())
         url = "https://example.invalid/incorrect-updater.tar.gz"
-        manifest["platforms"]["darwin-aarch64"]["url"] = url
+        manifest["platforms"]["windows-x86_64"]["url"] = url
         write_json(manifest_path, manifest)
         metadata_path = self.assets / "RELEASE-METADATA.json"
         metadata = json.loads(metadata_path.read_text())

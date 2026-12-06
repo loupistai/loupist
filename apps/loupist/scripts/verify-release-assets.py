@@ -46,6 +46,7 @@ def canonical_names(version: str) -> list[str]:
         f"Loupist-{version}.spdx.json",
         "latest.json",
         f"Loupist-{version}-x86_64-pc-windows-msvc-setup.exe",
+        f"Loupist-{version}-x86_64-pc-windows-msvc-setup.exe.sig",
     ]
 
 
@@ -208,6 +209,7 @@ def main() -> int:
         raise RuntimeError("updater manifest publication time must include a timezone")
     updater_artifacts = {
         "darwin-aarch64": canonical[1],
+        "windows-x86_64": f"Loupist-{arguments.version}-x86_64-pc-windows-msvc-setup.exe",
     }
     base_url = (
         f"https://github.com/{arguments.repository}/releases/download/"

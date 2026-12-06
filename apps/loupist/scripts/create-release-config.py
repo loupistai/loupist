@@ -75,6 +75,7 @@ def main() -> int:
     parser.add_argument("--version", required=True)
     parser.add_argument("--macos-bundle-version")
     parser.add_argument("--release-config", required=True, type=Path)
+    parser.add_argument("--unsigned-windows", action="store_true")
     parser.add_argument("--package-after-build", action="store_true")
     parser.add_argument("--output", required=True, type=Path)
     arguments = parser.parse_args()
@@ -90,14 +91,16 @@ def main() -> int:
     updater["endpoints"] = update_endpoints(arguments.version)
     updater["requireSignedVersion"] = True
 
+    if arguments.package_after_build:
+        config["bundle"]["createUpdaterArtifacts"] = False
     if arguments.platform == "macos":
-        if arguments.package_after_build:
-            config["bundle"]["createUpdaterArtifacts"] = False
+        if arguments.unsigned_windows:
+            parser.error("--unsigned-windows is valid only for windows builds")
         macos = config.setdefault("bundle", {}).setdefault("macOS", {})
         macos["bundleVersion"] = macos_bundle_version(arguments.macos_bundle_version)
     elif arguments.macos_bundle_version is not None:
         raise RuntimeError("--macos-bundle-version is valid only for macos builds")
-    else:
+    elif not arguments.unsigned_windows:
         thumbprint = required_environment("LOUPIST_WINDOWS_CERTIFICATE_THUMBPRINT")
         if not re.fullmatch(r"[0-9A-Fa-f]{40}", thumbprint):
             raise RuntimeError("Windows certificate thumbprint must be 40 hex digits")
