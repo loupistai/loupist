@@ -28,10 +28,11 @@ mod relative;
 pub(crate) use private::private_directory_security;
 pub(crate) use relative::{
     create_child_directory, for_each_directory_entry, open_child_directory,
-    open_child_directory_for_list, open_child_for_probe, open_child_for_reveal,
-    open_child_for_search_metadata, open_child_no_reparse, open_child_regular,
-    open_child_regular_for_access, open_child_regular_for_write, open_child_with_policy,
-    open_child_with_policy_case, rename_child_replace, DirectoryWalkError, WindowsDirEntry,
+    open_child_directory_for_list, open_child_directory_no_reparse, open_child_for_probe,
+    open_child_for_reveal, open_child_for_search_metadata, open_child_no_reparse,
+    open_child_regular, open_child_regular_for_access, open_child_regular_for_write,
+    open_child_with_policy, open_child_with_policy_case, rename_child_replace, DirectoryWalkError,
+    WindowsDirEntry,
 };
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
@@ -430,6 +431,14 @@ pub(crate) fn open_directory_no_reparse(path: &Path) -> io::Result<File> {
 
 pub(crate) fn open_directory_no_reparse_with_access(path: &Path, access: u32) -> io::Result<File> {
     open_directory(path, access, WindowsEntryPolicy::StrictNoReparse)
+}
+
+pub(crate) fn open_private_directory_root(path: &Path) -> io::Result<File> {
+    open_directory(
+        path,
+        FILE_READ_ATTRIBUTES | FILE_TRAVERSE | FILE_LIST_DIRECTORY,
+        WindowsEntryPolicy::StrictNoReparse,
+    )
 }
 
 pub(crate) fn mark_delete_on_close(file: &File) -> io::Result<()> {

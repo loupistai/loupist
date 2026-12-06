@@ -364,6 +364,23 @@ pub(crate) fn open_child_directory(parent: &File, name: &OsStr) -> io::Result<Fi
     }
 }
 
+pub(crate) fn open_child_directory_no_reparse(parent: &File, name: &OsStr) -> io::Result<File> {
+    // SAFETY: no security descriptor is passed. Omit delete sharing so each
+    // private directory component stays pinned and forbid every reparse point
+    // (including Cloud Files placeholders).
+    unsafe {
+        open_child_no_reparse(
+            parent,
+            name,
+            FILE_TRAVERSE | FILE_LIST_DIRECTORY,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            FILE_OPEN,
+            FILE_DIRECTORY_FILE,
+            None,
+        )
+    }
+}
+
 pub(crate) fn open_child_directory_for_list(parent: &File, name: &OsStr) -> io::Result<File> {
     // SAFETY: no security descriptor is passed. Requires full local availability.
     unsafe {

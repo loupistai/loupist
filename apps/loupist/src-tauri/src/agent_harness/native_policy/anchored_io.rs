@@ -250,6 +250,7 @@ pub(crate) fn bind_root_anchor(
                 identity,
                 pending_tail: Vec::new(),
                 retained_dir: Some(Arc::new(dir)),
+                _retained_ancestors: Vec::new(),
             })
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound && allow_ancestor_fallback => {
@@ -268,6 +269,7 @@ pub(crate) fn bind_root_anchor(
                             identity,
                             pending_tail,
                             retained_dir: Some(Arc::new(dir)),
+                            _retained_ancestors: Vec::new(),
                         });
                     }
                     Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
@@ -295,35 +297,44 @@ pub(crate) fn bind_private_root_anchor(
             continue;
         };
         if rel_parts.is_empty() {
-            return bind_root_anchor(base_resolved, false);
+            let dir = open_existing_private_dir(base_resolved).ok()?;
+            let identity = dir_identity(&dir).ok()?;
+            return Some(BoundRootAnchor {
+                existing_dir: (*base_resolved).to_path_buf(),
+                identity,
+                pending_tail: Vec::new(),
+                retained_dir: Some(Arc::new(dir)),
+                _retained_ancestors: Vec::new(),
+            });
         }
-        let mut current = open_existing_anchor_dir(base_resolved).ok()?;
+        let mut current = open_existing_private_dir(base_resolved).ok()?;
         let mut current_path = (*base_resolved).to_path_buf();
+        #[cfg(windows)]
+        let mut retained_ancestors = Vec::new();
+        #[cfg(not(windows))]
+        let retained_ancestors = Vec::new();
         for (idx, part) in rel_parts.iter().enumerate() {
-            let next = if idx + 1 < rel_parts.len() {
-                open_child_dir_traverse(&current, part)
-            } else {
-                open_child_dir(&current, part)
-            };
-            match next {
+            // Every component under a private root must pass strict no-reparse
+            // pinning on Windows rather than WorkspaceTraverseDirectory.
+            match open_child_private_dir(&current, part) {
                 Ok(dir) => {
+                    #[cfg(windows)]
+                    retained_ancestors.push(Arc::new(current));
+                    #[cfg(not(windows))]
+                    let _ = current;
                     current_path = current_path.join(part);
                     current = dir;
                 }
                 Err(error)
                     if error.kind() == io::ErrorKind::NotFound && allow_ancestor_fallback =>
                 {
-                    let dir = if idx == 0 {
-                        current
-                    } else {
-                        open_existing_anchor_dir(&current_path).ok()?
-                    };
-                    let identity = dir_identity(&dir).ok()?;
+                    let identity = dir_identity(&current).ok()?;
                     return Some(BoundRootAnchor {
                         existing_dir: current_path,
                         identity,
                         pending_tail: rel_parts[idx..].to_vec(),
-                        retained_dir: Some(Arc::new(dir)),
+                        retained_dir: Some(Arc::new(current)),
+                        _retained_ancestors: retained_ancestors,
                     });
                 }
                 Err(_) => return None,
@@ -335,6 +346,7 @@ pub(crate) fn bind_private_root_anchor(
             identity,
             pending_tail: Vec::new(),
             retained_dir: Some(Arc::new(current)),
+            _retained_ancestors: retained_ancestors,
         });
     }
 
@@ -344,7 +356,9 @@ pub(crate) fn bind_private_root_anchor(
                 return None;
             }
             #[cfg(windows)]
-            if crate::fs::windows::metadata_is_reparse(&meta) {
+            if crate::fs::windows::ensure_no_reparse_points(&declared_lex).is_err()
+                || crate::fs::windows::metadata_is_reparse(&meta)
+            {
                 return None;
             }
             let target_path = match (declared_lex.parent(), declared_lex.file_name()) {
@@ -361,7 +375,15 @@ pub(crate) fn bind_private_root_anchor(
                 }
                 _ => declared_lex.clone(),
             };
-            bind_root_anchor(&target_path, false)
+            let dir = open_existing_private_dir(&target_path).ok()?;
+            let identity = dir_identity(&dir).ok()?;
+            Some(BoundRootAnchor {
+                existing_dir: target_path,
+                identity,
+                pending_tail: Vec::new(),
+                retained_dir: Some(Arc::new(dir)),
+                _retained_ancestors: Vec::new(),
+            })
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound && allow_ancestor_fallback => {
             let mut pending_tail = Vec::new();
@@ -376,11 +398,13 @@ pub(crate) fn bind_private_root_anchor(
                             return None;
                         }
                         #[cfg(windows)]
-                        if crate::fs::windows::metadata_is_reparse(&meta) {
+                        if crate::fs::windows::ensure_no_reparse_points(cur).is_err()
+                            || crate::fs::windows::metadata_is_reparse(&meta)
+                        {
                             return None;
                         }
                         let canonical_cur = super::plain_path(cur.canonicalize().ok()?);
-                        let dir = open_existing_anchor_dir(&canonical_cur).ok()?;
+                        let dir = open_existing_private_dir(&canonical_cur).ok()?;
                         let identity = dir_identity(&dir).ok()?;
                         pending_tail.reverse();
                         return Some(BoundRootAnchor {
@@ -388,6 +412,7 @@ pub(crate) fn bind_private_root_anchor(
                             identity,
                             pending_tail,
                             retained_dir: Some(Arc::new(dir)),
+                            _retained_ancestors: Vec::new(),
                         });
                     }
                     Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
@@ -433,6 +458,7 @@ fn anchor_for_resolved(
                     identity: id,
                     pending_tail: Vec::new(),
                     retained_dir: None,
+                    _retained_ancestors: Vec::new(),
                 },
                 parts,
             ))
@@ -669,6 +695,42 @@ fn open_child_dir(parent: &File, name: &OsStr) -> io::Result<File> {
 
 #[cfg(not(any(unix, windows)))]
 fn open_child_dir(_parent: &File, _name: &OsStr) -> io::Result<File> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "directory handles are unavailable on this platform",
+    ))
+}
+
+#[cfg(unix)]
+fn open_existing_private_dir(path: &Path) -> io::Result<File> {
+    open_dir_nofollow_unix(path)
+}
+
+#[cfg(windows)]
+fn open_existing_private_dir(path: &Path) -> io::Result<File> {
+    crate::fs::windows::open_private_directory_root(path)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn open_existing_private_dir(_path: &Path) -> io::Result<File> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "directory handles are unavailable on this platform",
+    ))
+}
+
+#[cfg(unix)]
+fn open_child_private_dir(parent: &File, name: &OsStr) -> io::Result<File> {
+    open_child_dir_nofollow_unix(parent, name)
+}
+
+#[cfg(windows)]
+fn open_child_private_dir(parent: &File, name: &OsStr) -> io::Result<File> {
+    crate::fs::windows::open_child_directory_no_reparse(parent, name)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn open_child_private_dir(_parent: &File, _name: &OsStr) -> io::Result<File> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "directory handles are unavailable on this platform",

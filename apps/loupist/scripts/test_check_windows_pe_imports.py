@@ -382,6 +382,11 @@ class CheckWindowsPeImportsTest(unittest.TestCase):
             missing = pe_check.check_pe_import_closure([post_1809], [])
             self.assertEqual([item.dll_name for item in missing], ["dxcore.dll"])
 
+            media_pack = root / "media-pack-dep.exe"
+            media_pack.write_bytes(build_synthetic_pe64(normal_imports=["mfplat.dll"]))
+            missing_media = pe_check.check_pe_import_closure([media_pack], [])
+            self.assertEqual([item.dll_name for item in missing_media], ["mfplat.dll"])
+
 
 if __name__ == "__main__":
     unittest.main()

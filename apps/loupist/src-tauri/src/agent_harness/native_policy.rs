@@ -92,6 +92,7 @@ pub(crate) struct BoundRootAnchor {
     pub(crate) identity: (u64, u64),
     pub(crate) pending_tail: Vec<OsString>,
     pub(crate) retained_dir: Option<std::sync::Arc<std::fs::File>>,
+    pub(crate) _retained_ancestors: Vec<std::sync::Arc<std::fs::File>>,
 }
 
 impl PartialEq for BoundRootAnchor {
@@ -161,6 +162,18 @@ impl WindowsPythonGrant {
             identity,
         }
     }
+
+    fn bind_private(path: &Path) -> Self {
+        use crate::fs::windows::{filesystem_identity, open_private_directory_root};
+
+        let identity = open_private_directory_root(path)
+            .and_then(|root| filesystem_identity(&root))
+            .ok();
+        Self {
+            declared: path.to_path_buf(),
+            identity,
+        }
+    }
 }
 
 impl NativeRoots {
@@ -202,7 +215,7 @@ impl NativeRoots {
             python_workspace: WindowsPythonGrant::bind(workspace),
             #[cfg(windows)]
             python_scratch: if scratch_anchor.is_some() {
-                WindowsPythonGrant::bind(scratch)
+                WindowsPythonGrant::bind_private(scratch)
             } else {
                 WindowsPythonGrant {
                     declared: scratch.to_path_buf(),
@@ -211,7 +224,7 @@ impl NativeRoots {
             },
             #[cfg(windows)]
             python_attachments: if attachments_anchor.is_some() {
-                WindowsPythonGrant::bind(attachments)
+                WindowsPythonGrant::bind_private(attachments)
             } else {
                 WindowsPythonGrant {
                     declared: attachments.to_path_buf(),
@@ -247,6 +260,7 @@ impl NativeRoots {
             identity: (id.device, id.inode),
             pending_tail: Vec::new(),
             retained_dir: retained,
+            _retained_ancestors: Vec::new(),
         });
         #[cfg(windows)]
         {
@@ -264,16 +278,17 @@ impl NativeRoots {
         guard: &crate::fs::secure_delete::PrivateDirectoryGuard,
     ) -> Self {
         let binding = bind_guard_root(declared, guard);
-        let id = binding.as_ref().map(|(id, _, _)| id.clone());
+        let id = binding.as_ref().map(|bound| bound.identity.clone());
         self.scratch = binding
             .as_ref()
-            .map(|(_, canonical, _)| canonical.clone())
+            .map(|bound| bound.canonical.clone())
             .unwrap_or_else(|| plain_path(lexical(declared)));
-        self.scratch_anchor = binding.map(|(id, canonical, file)| BoundRootAnchor {
-            existing_dir: canonical,
-            identity: (id.device, id.inode),
+        self.scratch_anchor = binding.map(|bound| BoundRootAnchor {
+            existing_dir: bound.canonical,
+            identity: (bound.identity.device, bound.identity.inode),
             pending_tail: Vec::new(),
-            retained_dir: Some(file),
+            retained_dir: Some(bound.file),
+            _retained_ancestors: bound.ancestors,
         });
         #[cfg(windows)]
         {
@@ -292,16 +307,17 @@ impl NativeRoots {
         guard: Option<&crate::fs::secure_delete::PrivateDirectoryGuard>,
     ) -> Self {
         let binding = guard.and_then(|g| bind_guard_root(declared, g));
-        let id = binding.as_ref().map(|(id, _, _)| id.clone());
+        let id = binding.as_ref().map(|bound| bound.identity.clone());
         self.attachments = binding
             .as_ref()
-            .map(|(_, canonical, _)| canonical.clone())
+            .map(|bound| bound.canonical.clone())
             .unwrap_or_else(|| plain_path(lexical(declared)));
-        self.attachments_anchor = binding.map(|(id, canonical, file)| BoundRootAnchor {
-            existing_dir: canonical,
-            identity: (id.device, id.inode),
+        self.attachments_anchor = binding.map(|bound| BoundRootAnchor {
+            existing_dir: bound.canonical,
+            identity: (bound.identity.device, bound.identity.inode),
             pending_tail: Vec::new(),
-            retained_dir: Some(file),
+            retained_dir: Some(bound.file),
+            _retained_ancestors: bound.ancestors,
         });
         #[cfg(windows)]
         {
@@ -353,17 +369,33 @@ fn anchor_target_path(anchor: &BoundRootAnchor) -> PathBuf {
         .fold(anchor.existing_dir.clone(), |path, part| path.join(part))
 }
 
+struct BoundGuardRoot {
+    identity: crate::domain::RootFilesystemIdentity,
+    canonical: PathBuf,
+    file: std::sync::Arc<std::fs::File>,
+    ancestors: Vec<std::sync::Arc<std::fs::File>>,
+}
+
 fn bind_guard_root(
     declared: &Path,
     guard: &crate::fs::secure_delete::PrivateDirectoryGuard,
-) -> Option<(
-    crate::domain::RootFilesystemIdentity,
-    PathBuf,
-    std::sync::Arc<std::fs::File>,
-)> {
-    let id = guard.identity().ok()?;
+) -> Option<BoundGuardRoot> {
+    let identity = guard.identity().ok()?;
     let file = guard.try_clone_file().ok()?;
+    #[cfg(windows)]
+    let ancestors = guard
+        .clone_ancestor_files()
+        .ok()?
+        .into_iter()
+        .map(std::sync::Arc::new)
+        .collect();
+    #[cfg(not(windows))]
+    let ancestors = Vec::new();
     let declared_lex = plain_path(lexical(declared));
+    #[cfg(windows)]
+    if crate::fs::windows::ensure_no_reparse_points(&declared_lex).is_err() {
+        return None;
+    }
     let meta = std::fs::symlink_metadata(&declared_lex).ok()?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
         return None;
@@ -373,10 +405,15 @@ fn bind_guard_root(
         return None;
     }
     let canonical = resolved(&declared_lex);
-    if existing_identity(&canonical) != PathIdentity::Found((id.device, id.inode)) {
+    if existing_identity(&canonical) != PathIdentity::Found((identity.device, identity.inode)) {
         return None;
     }
-    Some((id, canonical, std::sync::Arc::new(file)))
+    Some(BoundGuardRoot {
+        identity,
+        canonical,
+        file: std::sync::Arc::new(file),
+        ancestors,
+    })
 }
 
 /// First match wins, in this order.

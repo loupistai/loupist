@@ -89,9 +89,8 @@ WINDOWS_INBOX_DLLS = frozenset(
         "kernelbase.dll",
         "ksuser.dll",
         "ktmw32.dll",
-        "mf.dll",
-        "mfplat.dll",
-        "mfreadwrite.dll",
+        # Optional Media Feature Pack DLLs (mf.dll, mfplat.dll, mfreadwrite.dll)
+        # are excluded from the unconditional Windows 10/11 N baseline.
         "mlang.dll",
         "mmdevapi.dll",
         "mpr.dll",

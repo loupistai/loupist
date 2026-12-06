@@ -38,6 +38,26 @@ struct WriteContentCommitment {
     sha256: [u8; 32],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadSnapshotCommitment {
+    Hashed {
+        identity: (u64, u64),
+        sha256: [u8; 32],
+        untrusted: bool,
+        total_bytes: u64,
+    },
+    Oversized {
+        identity: (u64, u64),
+    },
+}
+
+enum ReadSnapshotLookup {
+    Hit(AnchoredReadSnapshot),
+    Miss {
+        capture_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+    },
+}
+
 #[derive(Clone, Debug)]
 struct AdmittedNativeGrant {
     tool: NativeTool,
@@ -46,6 +66,8 @@ struct AdmittedNativeGrant {
     expected_parent: Option<DirectoryIdentity>,
     admitted_write_commitment: Option<WriteContentCommitment>,
     grep_entries: Option<HashMap<PathBuf, (u64, u64)>>,
+    read_commitments: HashMap<PathBuf, ReadSnapshotCommitment>,
+    capture_locks: HashMap<PathBuf, std::sync::Arc<tokio::sync::Mutex<()>>>,
     read_snapshot: Option<AnchoredReadSnapshot>,
     grep_snapshot: Option<(PathBuf, AnchoredReadSnapshot)>,
     consumed: bool,
@@ -69,10 +91,20 @@ impl AdmittedNativeGrant {
     }
 }
 
-#[derive(Default)]
 struct NativeGrantStore {
     order: VecDeque<String>,
     entries: HashMap<String, AdmittedNativeGrant>,
+    max_cached_snapshot_bytes: usize,
+}
+
+impl Default for NativeGrantStore {
+    fn default() -> Self {
+        Self {
+            order: VecDeque::new(),
+            entries: HashMap::new(),
+            max_cached_snapshot_bytes: MAX_CACHED_SNAPSHOT_BYTES,
+        }
+    }
 }
 
 impl NativeGrantStore {
@@ -97,11 +129,11 @@ impl NativeGrantStore {
 
     fn evict_snapshots_for(&mut self, keep_grant_id: &str, incoming_bytes: usize) {
         let mut total = self.total_snapshot_bytes().saturating_add(incoming_bytes);
-        if total <= MAX_CACHED_SNAPSHOT_BYTES {
+        if total <= self.max_cached_snapshot_bytes {
             return;
         }
         for id in &self.order {
-            if total <= MAX_CACHED_SNAPSHOT_BYTES {
+            if total <= self.max_cached_snapshot_bytes {
                 break;
             }
             if id == keep_grant_id {
@@ -116,6 +148,34 @@ impl NativeGrantStore {
             }
         }
     }
+}
+
+fn validate_read_grant(
+    grant: &AdmittedNativeGrant,
+    tool: NativeTool,
+    resolved: &Path,
+    expected_identity: Option<(u64, u64)>,
+) -> Result<(), AnchoredIoError> {
+    if grant.consumed || grant.tool != tool {
+        return Err(AnchoredIoError::TargetChanged);
+    }
+    if tool == NativeTool::Grep {
+        let id = expected_identity.ok_or(AnchoredIoError::TargetChanged)?;
+        let valid = grant
+            .grep_entries
+            .as_ref()
+            .and_then(|entries| entries.get(resolved))
+            .is_some_and(|&pinned| pinned == id);
+        if !valid {
+            return Err(AnchoredIoError::TargetChanged);
+        }
+    } else if grant.resolved != resolved
+        || grant.expected_identity != expected_identity
+        || expected_identity.is_none()
+    {
+        return Err(AnchoredIoError::TargetChanged);
+    }
+    Ok(())
 }
 
 /// The native policy's roots for one turn. Each decision reads the current
@@ -134,6 +194,15 @@ impl NativeGate {
         }
     }
 
+    #[cfg(test)]
+    pub(in crate::commands) fn with_max_cached_snapshot_bytes(self, limit: usize) -> Self {
+        self.grants
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .max_cached_snapshot_bytes = limit;
+        self
+    }
+
     pub(in crate::commands) fn roots(&self) -> Option<&NativeRoots> {
         self.roots.as_ref()
     }
@@ -147,70 +216,131 @@ impl NativeGate {
         grant_id
     }
 
-    fn check_and_get_snapshot(
+    fn prepare_read_snapshot(
         &self,
         grant_id: &str,
         tool: NativeTool,
         resolved: &Path,
         expected_identity: Option<(u64, u64)>,
-    ) -> Result<Option<AnchoredReadSnapshot>, AnchoredIoError> {
-        let store = self.grants.lock().unwrap_or_else(|e| e.into_inner());
+    ) -> Result<ReadSnapshotLookup, AnchoredIoError> {
+        let mut store = self.grants.lock().unwrap_or_else(|e| e.into_inner());
         let grant = store
             .entries
-            .get(grant_id)
+            .get_mut(grant_id)
             .ok_or(AnchoredIoError::TargetChanged)?;
-        if grant.consumed || grant.tool != tool {
-            return Err(AnchoredIoError::TargetChanged);
-        }
-        if tool == NativeTool::Grep {
-            let id = expected_identity.ok_or(AnchoredIoError::TargetChanged)?;
-            let valid = grant
-                .grep_entries
-                .as_ref()
-                .and_then(|entries| entries.get(resolved))
-                .is_some_and(|&pinned| pinned == id);
-            if !valid {
-                return Err(AnchoredIoError::TargetChanged);
-            }
-            Ok(grant
+        validate_read_grant(grant, tool, resolved, expected_identity)?;
+        let id = expected_identity.ok_or(AnchoredIoError::TargetChanged)?;
+        let cached = if tool == NativeTool::Grep {
+            grant
                 .grep_snapshot
                 .as_ref()
                 .filter(|(path, snap)| path == resolved && snap.identity == id)
-                .map(|(_, snap)| snap.clone()))
-        } else if grant.resolved != resolved
-            || grant.expected_identity != expected_identity
-            || expected_identity.is_none()
-        {
-            Err(AnchoredIoError::TargetChanged)
+                .map(|(_, snap)| snap.clone())
         } else {
-            Ok(grant
+            grant
                 .read_snapshot
                 .as_ref()
-                .filter(|snap| Some(snap.identity) == expected_identity)
-                .cloned())
+                .filter(|snap| snap.identity == id)
+                .cloned()
+        };
+        if let Some(snapshot) = cached {
+            return Ok(ReadSnapshotLookup::Hit(snapshot));
         }
+        let capture_lock = grant
+            .capture_locks
+            .entry(resolved.to_path_buf())
+            .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+            .clone();
+        Ok(ReadSnapshotLookup::Miss { capture_lock })
     }
 
-    fn cache_read_snapshot(
+    fn commit_and_cache_read_snapshot(
         &self,
         grant_id: &str,
         tool: NativeTool,
         resolved: &Path,
-        snapshot: &AnchoredReadSnapshot,
-    ) {
+        expected_identity: Option<(u64, u64)>,
+        captured: Option<(AnchoredReadSnapshot, [u8; 32])>,
+    ) -> Result<Option<AnchoredReadSnapshot>, AnchoredIoError> {
         let mut store = self.grants.lock().unwrap_or_else(|e| e.into_inner());
-        store.evict_snapshots_for(grant_id, snapshot.bytes.len());
-        let Some(grant) = store.entries.get_mut(grant_id) else {
-            return;
+        let expected_id = expected_identity.ok_or(AnchoredIoError::TargetChanged)?;
+        let snapshot = {
+            let grant = store
+                .entries
+                .get_mut(grant_id)
+                .ok_or(AnchoredIoError::TargetChanged)?;
+            validate_read_grant(grant, tool, resolved, expected_identity)?;
+            let prior = grant.read_commitments.get(resolved).copied();
+            match (captured, prior) {
+                (
+                    Some((mut snapshot, actual_sha)),
+                    Some(ReadSnapshotCommitment::Hashed {
+                        identity,
+                        sha256,
+                        untrusted,
+                        total_bytes,
+                    }),
+                ) => {
+                    if snapshot.identity != identity
+                        || snapshot.bytes.len() as u64 != total_bytes
+                        || actual_sha != sha256
+                    {
+                        return Err(AnchoredIoError::TargetChanged);
+                    }
+                    // Preserve tainted provenance across cache eviction and re-capture.
+                    snapshot.untrusted |= untrusted;
+                    Some(snapshot)
+                }
+                (Some(_), Some(ReadSnapshotCommitment::Oversized { .. }))
+                | (None, Some(ReadSnapshotCommitment::Hashed { .. })) => {
+                    return Err(AnchoredIoError::TargetChanged);
+                }
+                (Some((snapshot, actual_sha)), None) => {
+                    if snapshot.identity != expected_id {
+                        return Err(AnchoredIoError::TargetChanged);
+                    }
+                    grant.read_commitments.insert(
+                        resolved.to_path_buf(),
+                        ReadSnapshotCommitment::Hashed {
+                            identity: snapshot.identity,
+                            sha256: actual_sha,
+                            untrusted: snapshot.untrusted,
+                            total_bytes: snapshot.bytes.len() as u64,
+                        },
+                    );
+                    Some(snapshot)
+                }
+                (None, Some(ReadSnapshotCommitment::Oversized { identity })) => {
+                    if identity != expected_id {
+                        return Err(AnchoredIoError::TargetChanged);
+                    }
+                    return Ok(None);
+                }
+                (None, None) => {
+                    grant.read_commitments.insert(
+                        resolved.to_path_buf(),
+                        ReadSnapshotCommitment::Oversized {
+                            identity: expected_id,
+                        },
+                    );
+                    return Ok(None);
+                }
+            }
         };
-        if grant.consumed || grant.tool != tool {
-            return;
+        let Some(snapshot) = snapshot else {
+            return Ok(None);
+        };
+        store.evict_snapshots_for(grant_id, snapshot.bytes.len());
+        if let Some(grant) = store.entries.get_mut(grant_id) {
+            if !grant.consumed && grant.tool == tool {
+                if tool == NativeTool::Grep {
+                    grant.grep_snapshot = Some((resolved.to_path_buf(), snapshot.clone()));
+                } else if grant.resolved == resolved {
+                    grant.read_snapshot = Some(snapshot.clone());
+                }
+            }
         }
-        if tool == NativeTool::Grep {
-            grant.grep_snapshot = Some((resolved.to_path_buf(), snapshot.clone()));
-        } else if grant.resolved == resolved {
-            grant.read_snapshot = Some(snapshot.clone());
-        }
+        Ok(Some(snapshot))
     }
 
     fn check_access_grant(
@@ -434,10 +564,10 @@ impl AppToolExecutor {
                             offset,
                             max_bytes,
                         } => {
-                            let cached_snapshot = self
+                            let lookup = self
                                 .capture
                                 .native
-                                .check_and_get_snapshot(
+                                .prepare_read_snapshot(
                                     &grant_id,
                                     request.tool,
                                     &resolved,
@@ -450,64 +580,111 @@ impl AppToolExecutor {
                             {
                                 self.capture.turn_taint.mark_approval_tainted();
                             }
-                            let read_out = if let Some(snapshot) = cached_snapshot {
-                                slice_read_snapshot(&snapshot, offset, max_bytes)
-                            } else {
-                                let state = self.state.clone();
-                                let cancel = self.capture.search_cancel.clone();
-                                let snapshot_cancel = cancel.clone();
-                                let resolved_owned = resolved.clone();
-                                let roots_owned = roots.clone();
-                                let captured = tokio::task::spawn_blocking(move || {
-                                    anchored_capture_read_snapshot(
-                                        &resolved_owned,
-                                        &roots_owned,
-                                        expected_identity,
-                                        MAX_HASH_BYTES,
-                                        Instant::now() + SNAPSHOT_DEADLINE,
-                                        &cancel,
-                                        move |bytes| {
-                                            tagged_snapshot_bytes(&state, bytes, &snapshot_cancel)
-                                                .map_err(|_| AnchoredIoError::Inaccessible)
-                                        },
-                                    )
-                                })
-                                .await
-                                .map_err(|_| {
-                                    BrokerError::Execution("File read could not be checked.".into())
-                                })?
-                                .map_err(|err| map_anchored_io_error(err, false, exposure))?;
-                                match captured {
-                                    Some(snapshot) => {
-                                        self.capture.native.cache_read_snapshot(
+                            let read_out = match lookup {
+                                ReadSnapshotLookup::Hit(snapshot) => {
+                                    slice_read_snapshot(&snapshot, offset, max_bytes)
+                                }
+                                ReadSnapshotLookup::Miss { capture_lock } => {
+                                    let _capture_guard = capture_lock.lock().await;
+                                    match self
+                                        .capture
+                                        .native
+                                        .prepare_read_snapshot(
                                             &grant_id,
                                             request.tool,
                                             &resolved,
-                                            &snapshot,
-                                        );
-                                        slice_read_snapshot(&snapshot, offset, max_bytes)
-                                    }
-                                    None => {
-                                        let resolved_owned = resolved.clone();
-                                        let roots_owned = roots.clone();
-                                        tokio::task::spawn_blocking(move || {
-                                            anchored_read_tainted_oversized(
-                                                &resolved_owned,
-                                                &roots_owned,
-                                                expected_identity,
-                                                offset,
-                                                max_bytes,
-                                            )
-                                        })
-                                        .await
-                                        .map_err(|_| {
-                                            BrokerError::Execution(
-                                                "File read could not be checked.".into(),
-                                            )
-                                        })?
-                                        .map_err(
-                                            |err| map_anchored_io_error(err, false, exposure),
-                                        )?
+                                            expected_identity,
+                                        )
+                                        .map_err(|err| {
+                                            map_anchored_io_error(err, false, exposure)
+                                        })? {
+                                        ReadSnapshotLookup::Hit(snapshot) => {
+                                            slice_read_snapshot(&snapshot, offset, max_bytes)
+                                        }
+                                        ReadSnapshotLookup::Miss { .. } => {
+                                            let state = self.state.clone();
+                                            let cancel = self.capture.search_cancel.clone();
+                                            let snapshot_cancel = cancel.clone();
+                                            let resolved_owned = resolved.clone();
+                                            let roots_owned = roots.clone();
+                                            let captured = tokio::task::spawn_blocking(move || {
+                                                anchored_capture_read_snapshot(
+                                                    &resolved_owned,
+                                                    &roots_owned,
+                                                    expected_identity,
+                                                    MAX_HASH_BYTES,
+                                                    Instant::now() + SNAPSHOT_DEADLINE,
+                                                    &cancel,
+                                                    move |bytes| {
+                                                        tagged_snapshot_bytes(
+                                                            &state,
+                                                            bytes,
+                                                            &snapshot_cancel,
+                                                        )
+                                                        .map_err(|_| AnchoredIoError::Inaccessible)
+                                                    },
+                                                )
+                                                .map(|opt| {
+                                                    opt.map(|snapshot| {
+                                                        let sha256: [u8; 32] = Sha256::digest(
+                                                            snapshot.bytes.as_slice(),
+                                                        )
+                                                        .into();
+                                                        (snapshot, sha256)
+                                                    })
+                                                })
+                                            })
+                                            .await
+                                            .map_err(|_| {
+                                                BrokerError::Execution(
+                                                    "File read could not be checked.".into(),
+                                                )
+                                            })?
+                                            .map_err(|err| {
+                                                map_anchored_io_error(err, false, exposure)
+                                            })?;
+                                            let verified = self
+                                                .capture
+                                                .native
+                                                .commit_and_cache_read_snapshot(
+                                                    &grant_id,
+                                                    request.tool,
+                                                    &resolved,
+                                                    expected_identity,
+                                                    captured,
+                                                )
+                                                .map_err(|err| {
+                                                    map_anchored_io_error(err, false, exposure)
+                                                })?;
+                                            match verified {
+                                                Some(snapshot) => slice_read_snapshot(
+                                                    &snapshot, offset, max_bytes,
+                                                ),
+                                                None => {
+                                                    let resolved_owned = resolved.clone();
+                                                    let roots_owned = roots.clone();
+                                                    tokio::task::spawn_blocking(move || {
+                                                        anchored_read_tainted_oversized(
+                                                            &resolved_owned,
+                                                            &roots_owned,
+                                                            expected_identity,
+                                                            offset,
+                                                            max_bytes,
+                                                        )
+                                                    })
+                                                    .await
+                                                    .map_err(|_| {
+                                                        BrokerError::Execution(
+                                                            "File read could not be checked."
+                                                                .into(),
+                                                        )
+                                                    })?
+                                                    .map_err(|err| {
+                                                        map_anchored_io_error(err, false, exposure)
+                                                    })?
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             };
@@ -606,6 +783,8 @@ impl AppToolExecutor {
                             expected_parent: probe.parent,
                             admitted_write_commitment,
                             grep_entries: None,
+                            read_commitments: HashMap::new(),
+                            capture_locks: HashMap::new(),
                             read_snapshot: None,
                             grep_snapshot: None,
                             consumed: false,
@@ -660,6 +839,8 @@ impl AppToolExecutor {
                                 expected_parent: None,
                                 admitted_write_commitment: None,
                                 grep_entries: Some(grep_entries),
+                                read_commitments: HashMap::new(),
+                                capture_locks: HashMap::new(),
                                 read_snapshot: None,
                                 grep_snapshot: None,
                                 consumed: false,

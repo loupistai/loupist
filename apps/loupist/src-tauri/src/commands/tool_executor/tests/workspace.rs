@@ -643,42 +643,55 @@ async fn native_authorize_rejects_replaced_root_and_replaced_parent_before_creat
             .unwrap();
         let probe = crate::agent_harness::native_policy::anchored_io::anchor_probe(&target, &roots);
         let ws_old = temporary.path().join("bound-workspace-old");
-        fs::rename(&ws_root, &ws_old).unwrap();
-        fs::create_dir(&ws_root).unwrap();
-        let err = executor
-            .execute(
-                &policy(false, false),
-                ToolMethod::NativeAuthorize,
-                json!({
-                    "name": "write",
-                    "path": &target,
-                    "io": {
-                        "op": "write",
-                        "grant_id": admit["grant_id"],
-                        "expected_identity": Value::Null,
-                        "expected_parent": admit["parent"],
-                        "content_base64": BASE64_STANDARD.encode(b"must-not-write"),
-                        "create_parents": true,
-                    }
-                }),
+        #[cfg(not(windows))]
+        {
+            fs::rename(&ws_root, &ws_old).unwrap();
+            fs::create_dir(&ws_root).unwrap();
+            let err = executor
+                .execute(
+                    &policy(false, false),
+                    ToolMethod::NativeAuthorize,
+                    json!({
+                        "name": "write",
+                        "path": &target,
+                        "io": {
+                            "op": "write",
+                            "grant_id": admit["grant_id"],
+                            "expected_identity": Value::Null,
+                            "expected_parent": admit["parent"],
+                            "content_base64": BASE64_STANDARD.encode(b"must-not-write"),
+                            "create_parents": true,
+                        }
+                    }),
+                )
+                .await
+                .unwrap_err();
+            assert!(matches!(&err, BrokerError::OutsideWorkspace), "{err:?}");
+            let direct_err = crate::agent_harness::native_policy::anchored_io::anchored_write(
+                &target,
+                &roots,
+                None,
+                probe.parent.as_ref(),
+                b"must-not-write",
+                true,
             )
-            .await
             .unwrap_err();
-        assert!(matches!(&err, BrokerError::OutsideWorkspace), "{err:?}");
-        let direct_err = crate::agent_harness::native_policy::anchored_io::anchored_write(
-            &target,
-            &roots,
-            None,
-            probe.parent.as_ref(),
-            b"must-not-write",
-            true,
-        )
-        .unwrap_err();
-        assert_eq!(
-            direct_err,
-            crate::agent_harness::native_policy::anchored_io::AnchoredIoError::TargetChanged
-        );
-        assert!(!ws_root.join("fresh").exists());
+            assert_eq!(
+                direct_err,
+                crate::agent_harness::native_policy::anchored_io::AnchoredIoError::TargetChanged
+            );
+            assert!(!ws_root.join("fresh").exists());
+        }
+        #[cfg(windows)]
+        {
+            let _ = (&admit, &probe);
+            assert!(
+                fs::rename(&ws_root, &ws_old).is_err(),
+                "retained workspace handle without FILE_SHARE_DELETE must block root rename while turn roots are live"
+            );
+            drop((executor, roots));
+            fs::rename(&ws_root, &ws_old).unwrap();
+        }
     }
 
     // 3. Replaced scratch root itself is rejected before creating missing subdirectories.
@@ -711,42 +724,55 @@ async fn native_authorize_rejects_replaced_root_and_replaced_parent_before_creat
             .unwrap();
         let probe = crate::agent_harness::native_policy::anchored_io::anchor_probe(&target, &roots);
         let scratch_old = temporary.path().join("bound-scratch-old");
-        fs::rename(&bound_scratch, &scratch_old).unwrap();
-        fs::create_dir(&bound_scratch).unwrap();
-        let err = executor
-            .execute(
-                &policy(false, false),
-                ToolMethod::NativeAuthorize,
-                json!({
-                    "name": "write",
-                    "path": &target,
-                    "io": {
-                        "op": "write",
-                        "grant_id": admit["grant_id"],
-                        "expected_identity": Value::Null,
-                        "expected_parent": admit["parent"],
-                        "content_base64": BASE64_STANDARD.encode(b"must-not-write"),
-                        "create_parents": true,
-                    }
-                }),
+        #[cfg(not(windows))]
+        {
+            fs::rename(&bound_scratch, &scratch_old).unwrap();
+            fs::create_dir(&bound_scratch).unwrap();
+            let err = executor
+                .execute(
+                    &policy(false, false),
+                    ToolMethod::NativeAuthorize,
+                    json!({
+                        "name": "write",
+                        "path": &target,
+                        "io": {
+                            "op": "write",
+                            "grant_id": admit["grant_id"],
+                            "expected_identity": Value::Null,
+                            "expected_parent": admit["parent"],
+                            "content_base64": BASE64_STANDARD.encode(b"must-not-write"),
+                            "create_parents": true,
+                        }
+                    }),
+                )
+                .await
+                .unwrap_err();
+            assert!(matches!(&err, BrokerError::OutsideWorkspace), "{err:?}");
+            let direct_err = crate::agent_harness::native_policy::anchored_io::anchored_write(
+                &target,
+                &roots,
+                None,
+                probe.parent.as_ref(),
+                b"must-not-write",
+                true,
             )
-            .await
             .unwrap_err();
-        assert!(matches!(&err, BrokerError::OutsideWorkspace), "{err:?}");
-        let direct_err = crate::agent_harness::native_policy::anchored_io::anchored_write(
-            &target,
-            &roots,
-            None,
-            probe.parent.as_ref(),
-            b"must-not-write",
-            true,
-        )
-        .unwrap_err();
-        assert_eq!(
-            direct_err,
-            crate::agent_harness::native_policy::anchored_io::AnchoredIoError::TargetChanged
-        );
-        assert!(!bound_scratch.join("nested").exists());
+            assert_eq!(
+                direct_err,
+                crate::agent_harness::native_policy::anchored_io::AnchoredIoError::TargetChanged
+            );
+            assert!(!bound_scratch.join("nested").exists());
+        }
+        #[cfg(windows)]
+        {
+            let _ = (&admit, &probe);
+            assert!(
+                fs::rename(&bound_scratch, &scratch_old).is_err(),
+                "retained scratch handle without FILE_SHARE_DELETE must block scratch rename while turn roots are live"
+            );
+            drop((executor, roots));
+            fs::rename(&bound_scratch, &scratch_old).unwrap();
+        }
     }
 
     // 4. POSIX intermediate symlink along the workspace root path is refused.
@@ -1659,4 +1685,191 @@ async fn posix_workspace_under_search_only_ancestor_supports_brokered_native_too
             .unwrap();
         assert_eq!(fs::read_to_string(&out_file).unwrap(), "updated\n");
     }
+}
+
+#[tokio::test]
+async fn native_read_snapshot_eviction_rejects_in_place_mutation_and_allows_unchanged_recapture() {
+    use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine};
+    use std::io::Write;
+
+    let temporary = tempfile::tempdir().unwrap();
+    let state = seeded_state(&temporary);
+    let workspace = temporary.path().join("loupist").canonicalize().unwrap();
+    let app = temporary.path().join("app").canonicalize().unwrap();
+
+    let file_a = workspace.join("file_a.txt");
+    let file_b = workspace.join("file_b.txt");
+    let content_a_orig = b"AAAA-chunk1-dataBBBB-chunk2-dataCCCC-chunk3-data";
+    let content_a_mut = b"AAAA-chunk1-dataBBBB-chunk2-dataXXXX-MUTATED-999";
+    let content_b = b"1111-chunk1-data2222-chunk2-data3333-chunk3-data";
+    assert_eq!(content_a_orig.len(), 48);
+    assert_eq!(content_a_mut.len(), 48);
+    assert_eq!(content_b.len(), 48);
+    fs::write(&file_a, content_a_orig).unwrap();
+    fs::write(&file_b, content_b).unwrap();
+
+    let roots = NativeRoots::new(
+        &workspace,
+        &app,
+        &app,
+        &workspace.join(".loupist"),
+        &app.join("scratch"),
+        &app.join("attachments"),
+        None,
+    );
+    let capture = Arc::new(ToolCapture {
+        // 64-byte cache budget holds one 48-byte snapshot cleanly and evicts on the second.
+        native: NativeGate::for_turn(roots).with_max_cached_snapshot_bytes(64),
+        ..ToolCapture::default()
+    });
+    let executor = executor_for(&state, capture);
+
+    let admit_a = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({"name": "read", "path": &file_a}),
+        )
+        .await
+        .unwrap();
+    let admit_b = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({"name": "read", "path": &file_b}),
+        )
+        .await
+        .unwrap();
+
+    // Chunk 1 of A populates the cache and records A's retained digest commitment.
+    let read_a1 = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({
+                "name": "read",
+                "path": &file_a,
+                "io": {
+                    "op": "read",
+                    "grant_id": admit_a["grant_id"],
+                    "offset": 0,
+                    "max_bytes": 16,
+                    "expected_identity": admit_a["identity"],
+                }
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        BASE64_STANDARD
+            .decode(read_a1["io"]["content_base64"].as_str().unwrap())
+            .unwrap(),
+        b"AAAA-chunk1-data"
+    );
+
+    // Chunk 1 of B (48 + 48 > 64) evicts A's cached snapshot bytes while retaining A's digest.
+    let read_b1 = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({
+                "name": "read",
+                "path": &file_b,
+                "io": {
+                    "op": "read",
+                    "grant_id": admit_b["grant_id"],
+                    "offset": 0,
+                    "max_bytes": 16,
+                    "expected_identity": admit_b["identity"],
+                }
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        BASE64_STANDARD
+            .decode(read_b1["io"]["content_base64"].as_str().unwrap())
+            .unwrap(),
+        b"1111-chunk1-data"
+    );
+
+    // Unchanged file A can be re-captured cleanly after eviction and verified against its digest.
+    let read_a2 = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({
+                "name": "read",
+                "path": &file_a,
+                "io": {
+                    "op": "read",
+                    "grant_id": admit_a["grant_id"],
+                    "offset": 16,
+                    "max_bytes": 16,
+                    "expected_identity": admit_a["identity"],
+                }
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        BASE64_STANDARD
+            .decode(read_a2["io"]["content_base64"].as_str().unwrap())
+            .unwrap(),
+        b"BBBB-chunk2-data"
+    );
+
+    // Read chunk 2 of B so A's re-cached buffer is evicted once more.
+    executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({
+                "name": "read",
+                "path": &file_b,
+                "io": {
+                    "op": "read",
+                    "grant_id": admit_b["grant_id"],
+                    "offset": 16,
+                    "max_bytes": 16,
+                    "expected_identity": admit_b["identity"],
+                }
+            }),
+        )
+        .await
+        .unwrap();
+
+    // Ordinary in-place overwrite preserves inode identity and length while changing chunk 3.
+    let mut overwrite = fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(&file_a)
+        .unwrap();
+    overwrite.write_all(content_a_mut).unwrap();
+    overwrite.sync_all().unwrap();
+    drop(overwrite);
+
+    // Continuation after eviction MUST reject the mutated file instead of mixing versions.
+    let err = executor
+        .execute(
+            &policy(false, false),
+            ToolMethod::NativeAuthorize,
+            json!({
+                "name": "read",
+                "path": &file_a,
+                "io": {
+                    "op": "read",
+                    "grant_id": admit_a["grant_id"],
+                    "offset": 32,
+                    "max_bytes": 16,
+                    "expected_identity": admit_a["identity"],
+                }
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, BrokerError::Execution(msg) if msg.contains("target changed")),
+        "{err:?}"
+    );
 }

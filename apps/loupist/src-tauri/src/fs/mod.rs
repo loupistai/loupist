@@ -468,4 +468,37 @@ mod tests {
             Some(false)
         );
     }
+
+    #[test]
+    fn private_attachment_pinning_rejects_cloud_tagged_intermediate_with_ordinary_leaf() {
+        const DIR: u32 = 0x0000_0010;
+        const REPARSE: u32 = 0x0000_0400;
+        const IN_SYNC: u32 = 0x0000_0008;
+
+        // Intermediate directory under app-data uses a non-surrogate Cloud Files tag;
+        // leaf chat directory is an ordinary directory. Workspace traverse permits the
+        // intermediate folder, whereas private pinning (StrictNoReparse on every component)
+        // must reject the path.
+        let chain = [
+            (DIR, None, None),
+            (DIR | REPARSE, Some(0x9000_001A), Some(IN_SYNC)),
+            (DIR, None, None),
+        ];
+
+        assert!(is_allowed_windows_entry(
+            WindowsEntryPolicy::WorkspaceTraverseDirectory,
+            chain[1].0,
+            chain[1].1,
+            chain[1].2,
+        ));
+        assert!(is_allowed_windows_entry(
+            WindowsEntryPolicy::StrictNoReparse,
+            chain[2].0,
+            chain[2].1,
+            chain[2].2,
+        ));
+        assert!(!chain.iter().all(|&(attrs, tag, state)| {
+            is_allowed_windows_entry(WindowsEntryPolicy::StrictNoReparse, attrs, tag, state)
+        }));
+    }
 }

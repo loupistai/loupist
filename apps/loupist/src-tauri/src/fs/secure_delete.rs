@@ -51,6 +51,14 @@ impl PrivateDirectoryGuard {
         self.file.try_clone().map_err(map_io)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn clone_ancestor_files(&self) -> Result<Vec<fs::File>, CommandError> {
+        self._ancestors
+            .iter()
+            .map(|file| file.try_clone().map_err(map_io))
+            .collect()
+    }
+
     pub fn identity(&self) -> Result<RootFilesystemIdentity, CommandError> {
         #[cfg(unix)]
         {
@@ -151,7 +159,7 @@ impl SecureDeletionRoot {
         }
         #[cfg(windows)]
         {
-            let handle = crate::fs::windows::open_directory_no_reparse(path).map_err(map_io)?;
+            let handle = crate::fs::windows::open_private_directory_root(path).map_err(map_io)?;
             Ok(Self {
                 path: path.to_path_buf(),
                 _handle: handle,
@@ -458,7 +466,7 @@ impl SecureDeletionRoot {
                         "private directory contains a non-ordinary component",
                     ));
                 };
-                match crate::fs::windows::open_child_directory(&current, name) {
+                match crate::fs::windows::open_child_directory_no_reparse(&current, name) {
                     Ok(next) => {
                         ancestors.push(current);
                         current = next;
