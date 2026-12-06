@@ -162,7 +162,7 @@ pub(crate) fn parse_file_id_both_dir_entry(
     let name_bytes = read_le_u32(header, 60) as usize;
     let ea_size = read_le_u32(header, 64);
     let file_id = read_le_i64(header, 96) as u64;
-    if name_bytes % 2 != 0 {
+    if !name_bytes.is_multiple_of(2) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "directory entry name has odd byte length",

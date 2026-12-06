@@ -170,10 +170,9 @@ fn relative_components(target: &Path, root: &Path) -> Option<Vec<OsString>> {
     below(target, root).map(|parts| parts.into_iter().map(OsString::from).collect())
 }
 
-fn anchor_for_resolved(
-    resolved: &Path,
-    roots: &NativeRoots,
-) -> Option<(PathBuf, Option<(u64, u64)>, Vec<OsString>)> {
+type AnchoredRootWalk = (PathBuf, Option<(u64, u64)>, Vec<OsString>);
+
+fn anchor_for_resolved(resolved: &Path, roots: &NativeRoots) -> Option<AnchoredRootWalk> {
     let classified = classify(resolved, roots);
     match classified.class {
         PathClass::BundledSkill => {
@@ -468,12 +467,12 @@ fn probe_child_handle(parent: &File, leaf: &OsStr) -> TargetProbe {
         Ok(stat) => match FileType::from_raw_mode(stat.st_mode) {
             FileType::RegularFile => TargetProbe::RegularFile {
                 dev: stat.st_dev as u64,
-                ino: stat.st_ino as u64,
+                ino: stat.st_ino,
                 nlink: stat.st_nlink as u64,
             },
             FileType::Directory => TargetProbe::Directory {
                 dev: stat.st_dev as u64,
-                ino: stat.st_ino as u64,
+                ino: stat.st_ino,
             },
             _ => TargetProbe::Other,
         },

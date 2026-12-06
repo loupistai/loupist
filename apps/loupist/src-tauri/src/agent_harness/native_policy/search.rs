@@ -264,7 +264,7 @@ impl Scan<'_> {
             self.add(
                 &path,
                 is_dir,
-                identity_json(stat.st_dev as u64, stat.st_ino as u64),
+                identity_json(stat.st_dev as u64, stat.st_ino),
             );
             if recursive && is_dir {
                 match openat(
@@ -428,11 +428,7 @@ fn snapshot_root(
             }
         }
         FileType::RegularFile if stat.st_nlink == 1 && allowed(root, roots, exposure) => {
-            scan.add(
-                root,
-                false,
-                identity_json(stat.st_dev as u64, stat.st_ino as u64),
-            );
+            scan.add(root, false, identity_json(stat.st_dev as u64, stat.st_ino));
             Ok(false)
         }
         _ => Err(io::Error::other(
