@@ -486,14 +486,19 @@ try {
     if (-not $Qa) {
         Assert-WindowsGuiPe $mainBinary
     }
-    $peImportCheckArgs = @(
-        (Join-Path $scriptDir "check_windows_pe_imports.py"),
-        "--search-dir", $installRoot,
-        "--search-dir", $runtimeDir,
-        "--search-dir", $pythonRuntime,
-        "--search-dir", $openbbRuntime
-    ) + $installedNativeBinaries
-    Invoke-CheckedProcess $pythonBinary $peImportCheckArgs 120
+    $peChecker = Join-Path $scriptDir "check_windows_pe_imports.py"
+    $ripgrepDir = Split-Path -Parent $ripgrep
+    $openbbInternal = Join-Path $openbbRuntime "_internal"
+    $peProcessContexts = @(
+        @("--expected-machine", "amd64", "--search-dir", $installRoot, $mainBinary),
+        @("--expected-machine", "amd64", "--search-dir", $runtimeDir, $piBinary),
+        @("--expected-machine", "amd64", "--search-dir", $pythonRuntime, $pythonWorker),
+        @("--expected-machine", "amd64", "--search-dir", $ripgrepDir, $ripgrep),
+        @("--expected-machine", "amd64", "--scan-dir", $openbbRuntime, "--search-dir", $openbbRuntime, "--search-dir", $openbbInternal)
+    )
+    foreach ($contextArgs in $peProcessContexts) {
+        Invoke-CheckedProcess $pythonBinary (@($peChecker) + $contextArgs) 120
+    }
     $mainVersion = (Get-Item -LiteralPath $mainBinary).VersionInfo
     if ($mainVersion.ProductName -ne $productName -or
         $mainVersion.FileDescription -ne $productName -or

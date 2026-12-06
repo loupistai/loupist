@@ -133,22 +133,29 @@ Every refusal carries a `next` for the model. `outside_workspace` says to ask th
 user to attach the file to the chat or copy it into the Loupist folder, and the
 Chat step says the same to the user, as `protected_path` and
 `untrusted_text_paused` steps already do ([Chat turns](chat-turns.md)). A search rooted at the workspace is allowed, but Rust builds a bounded list of
-individually admitted entries before listing or matching. Private subtrees, git
-metadata, links and special files never enter that list. Local ignore rules come
-only from admitted regular `.gitignore` and `.ignore` files; host git configuration
-and `.git/info/exclude` are not read. `node_modules` is omitted. Traversal stops at
-10,000 visited entries, 2 MiB of metadata, depth 64 or five seconds and reports
-truncation. Narrow the search root when the list is truncated.
+individually admitted entries before listing or matching, opening each directory
+without following links or non-cloud reparse points (`O_NOFOLLOW | O_DIRECTORY` on
+Unix, `WorkspaceLocalAccess` on Windows) and reading ignore files from opened
+handles rather than pathnames. Private subtrees, git metadata, links and special
+files never enter that list; on Windows, directories or entries requiring cloud
+hydration are skipped without triggering downloads and reported as truncated. Local
+ignore rules come only from admitted regular `.gitignore` and `.ignore` files; host
+git configuration and `.git/info/exclude` are not read. `node_modules` is omitted.
+Traversal stops at 10,000 visited entries, 2 MiB of metadata, depth 64 or five seconds
+and reports truncation. Narrow the search root when the list is truncated.
 
 An allowed file call returns the canonical target as `resolved`. Reads, writes
 and edits also carry the file's `identity` (`{dev, ino}` as strings, `null` when
-no file exists). The extension verifies the opened descriptor's identity, regular
-file type and link count before reading or truncating; it refuses a last-component
-symlink. A new write uses exclusive creation. Before creating parents it checks
-the canonical parent against the approved path, so a swapped link cannot create
-an outside directory. `ls` and `find` use the admitted list. `grep` opens only listed
-files, checks each descriptor and passes it to `rg` as stdin, with no filesystem
-search arguments or ambient configuration. Its output is capped at 50 KiB.
+no file exists). When `brokered_io` is active, Rust holds a verified root/parent
+directory handle and executes probe, read, access checks, missing parent
+creation, exclusive create, and atomic replacement directly relative to that
+anchored handle rather than reopening pathnames in the Node extension. In legacy
+non-brokered test fixtures, the extension verifies the opened descriptor's
+identity, regular file type and link count before reading or truncating and refuses
+a last-component symlink. `ls` and `find` use the admitted handle-enumerated list.
+`grep` opens only listed files through anchored directory descriptors, checks each
+descriptor, and passes it to `rg` as stdin with no filesystem search arguments or
+ambient configuration. Its output is capped at 50 KiB.
 `run_python` runs in a separate worker process. It does not share the Pi process with file tools.
 
 Three host tools also take a workspace-relative file: `workspace_capture` and
@@ -210,7 +217,15 @@ On macOS the worker is signed with the hardened runtime and `com.apple.security.
 
 Rust copies allowed guest writes back to the host, including writes made before cancellation or timeout. It reapplies the native path policy to every destination, including newly created names. Both backends open each name relative to a held directory and reject links, replaced parents and hard-linked files. Copy-back verifies the identity and content of each host file before replacing or deleting it. The host never extracts guest archives into the workspace. Unix preserves existing permission bits and removes incomplete new and replacement files after an I/O failure.
 
-Windows requires the workspace and private snapshot staging on local fixed NTFS volumes. It creates the staging directory with an inheritable DACL for the app user and SYSTEM before it copies any bytes. The app binds each workspace, scratch and attachment grant to its original directory identity before launching Pi. It saves new attachments before establishing their grant, so the first attachment is available in the same turn. A missing, replaced or reparse-point scratch or attachment root contributes no files. Workspace walks reject reparse points, Windows hidden and system attributes, and ambiguous Win32 names. They exclude private snapshot directories, the application installation, and the selected worker and runtime directories from inputs and copy-back. Existing files with alternate data streams, including `Zone.Identifier`, or attributes beyond archive and normal are protected from edits and deletions. For a supported edit, Windows verifies that the replacement preserves the owner, group and DACL, and copies the original creation timestamp.
+Windows separates filesystem admission into five explicit contexts:
+
+1. **Traversal (`WorkspaceTraverseDirectory`)**: Intermediate directories inside a selected local fixed-NTFS workspace admit ordinary directories and eligible Cloud Files sync-root/placeholder folders while rejecting symlinks, junctions/mount points, and non-cloud reparse points.
+2. **Local enumeration (`WorkspaceLocalAccess`)**: Files panel listings, native `ls`/`find`/`grep` walks, and Python snapshot input walks require locally available entries verified on opened/reopened handles (`CF_PLACEHOLDER_STATE` failing closed on API errors) and skip `OFFLINE`, `RECALL_ON_OPEN`, `RECALL_ON_DATA_ACCESS`, and unhydrated placeholders without triggering cloud downloads.
+3. **Reads**: Admitted regular files (including eligible hydrated Cloud Files items) open relative to verified directory handles without following symlinks or non-cloud reparse points, checking file type and link count.
+4. **Python staging and writeback**: Private snapshot staging uses an inheritable DACL for the app user and SYSTEM and creates guest directories matching the source directory's case-sensitivity setting (or explicitly refuses unrepresentable colliding trees prior to publication). Workspace walks exclude private snapshot directories, hidden/system files, ambiguous Win32 names, the installation root, and worker/runtime trees. Existing files with alternate data streams (`Zone.Identifier`), reparse points, readonly, hidden, system, offline, or recall attributes are protected from edits and deletions, while benign `ARCHIVE`, `NOT_CONTENT_INDEXED`, `NO_SCRUB_DATA`, and `PINNED` flags (alongside owner, group, DACL, and creation time) are preserved across supported writeback replacements.
+5. **Strict private & runtime paths (`StrictNoReparse`)**: App data, `<workspace>/.loupist`, scratch and attachment roots (which bind to their original directory identities before Pi starts), the compiled Python cache, the updater install-error marker, and staged/frozen Pi and Python runtime trees reject all reparse points unconditionally.
+
+The host excludes app private roots, worker/runtime trees, and `.loupist` from snapshot inputs and copy-back. A missing, replaced, or reparse-point scratch or attachment root contributes no files.
 
 Windows publishes a complete, flushed file from a temporary name without replacing an occupied destination. To edit an existing file it first moves the guarded original into a sibling `.loupist-pybackup-*` directory under its original filename. If publishing fails, it restores the original when its filename is vacant. A concurrent creation keeps its filename and the original remains in the backup directory. An interruption can leave the backup and a temporary file in the parent folder. Recover the original from the backup after comparing it with any file now at its original path.
 

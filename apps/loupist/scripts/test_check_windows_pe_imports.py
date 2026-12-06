@@ -13,6 +13,7 @@ import check_windows_pe_imports as pe_check
 
 def build_synthetic_pe64(
     *,
+    machine: int = pe_check.MACHINE_AMD64,
     image_base: int = 0x140000000,
     normal_imports: list[str] | None = None,
     delay_imports: list[str] | None = None,
@@ -74,7 +75,7 @@ def build_synthetic_pe64(
     coff_off = pe_off + 4
     num_sections = 1
     opt_size = 240  # Standard PE32+ optional header with 16 data directories
-    struct.pack_into("<HHIIIHH", headers, coff_off, 0x8664, num_sections, 0, 0, 0, opt_size, 0x22)
+    struct.pack_into("<HHIIIHH", headers, coff_off, machine, num_sections, 0, 0, 0, opt_size, 0x22)
 
     opt_off = coff_off + 20
     struct.pack_into("<H", headers, opt_off, 0x20B)
@@ -166,6 +167,159 @@ class CheckWindowsPeImportsTest(unittest.TestCase):
             self.assertEqual(len(missing), 1)
             self.assertEqual(missing[0].kind, "delay-load")
             self.assertEqual(missing[0].dll_name, "CONCRT140.dll")
+
+    def test_cross_process_dll_isolation_rejects_sibling_process_dlls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            install_root = root / "install"
+            worker_dir = root / "python-runtime"
+            install_root.mkdir()
+            worker_dir.mkdir()
+
+            gui = install_root / "loupist.exe"
+            gui_helper = install_root / "helper.dll"
+            worker = worker_dir / "loupist-python-worker.exe"
+            gui.write_bytes(build_synthetic_pe64(normal_imports=["KERNEL32.dll", "helper.dll"]))
+            gui_helper.write_bytes(build_synthetic_pe64(normal_imports=["KERNEL32.dll"]))
+            worker.write_bytes(build_synthetic_pe64(normal_imports=["KERNEL32.dll", "helper.dll"]))
+
+            self.assertEqual(
+                pe_check.audit_pe_import_closure(
+                    [gui], [install_root], expected_machine=pe_check.MACHINE_AMD64
+                ),
+                ([], []),
+            )
+            missing, mismatches = pe_check.audit_pe_import_closure(
+                [worker], [worker_dir], expected_machine=pe_check.MACHINE_AMD64
+            )
+            self.assertEqual(mismatches, [])
+            self.assertEqual(
+                missing,
+                [pe_check.MissingImport(worker.resolve(), "import", "helper.dll")],
+            )
+
+    def test_machine_mismatch_rejects_wrong_architecture_dependencies_and_roots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            worker = root / "loupist-python-worker.exe"
+            dep = root / "helper.dll"
+            worker.write_bytes(
+                build_synthetic_pe64(
+                    machine=pe_check.MACHINE_AMD64,
+                    normal_imports=["KERNEL32.dll", "helper.dll"],
+                )
+            )
+            dep.write_bytes(
+                build_synthetic_pe64(
+                    machine=pe_check.MACHINE_ARM64,
+                    normal_imports=["KERNEL32.dll"],
+                )
+            )
+
+            _, mismatches_explicit = pe_check.audit_pe_import_closure(
+                [worker], [root], expected_machine=pe_check.MACHINE_AMD64
+            )
+            self.assertEqual(
+                mismatches_explicit,
+                [
+                    pe_check.MachineMismatch(
+                        dep.resolve(),
+                        pe_check.MACHINE_AMD64,
+                        pe_check.MACHINE_ARM64,
+                        worker.resolve(),
+                    )
+                ],
+            )
+            _, mismatches_implicit = pe_check.audit_pe_import_closure([worker], [root])
+            self.assertEqual(mismatches_implicit, mismatches_explicit)
+            self.assertEqual(
+                pe_check.main(["--expected-machine", "amd64", str(worker)]),
+                1,
+            )
+
+            arm_exe = root / "arm64-only.exe"
+            arm_exe.write_bytes(
+                build_synthetic_pe64(
+                    machine=pe_check.MACHINE_ARM64,
+                    normal_imports=["KERNEL32.dll"],
+                )
+            )
+            self.assertEqual(
+                pe_check.main(["--expected-machine", "amd64", str(arm_exe)]),
+                1,
+            )
+
+    def test_openbb_internal_scan_and_apiset_qualification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            openbb = root / "openbb"
+            internal = openbb / "_internal"
+            nested = internal / "pkg"
+            nested.mkdir(parents=True)
+
+            exe = openbb / "loupist-openbb.exe"
+            python_dll = internal / "python312.dll"
+            ext_pyd = nested / "ext.pyd"
+            exe.write_bytes(
+                build_synthetic_pe64(normal_imports=["KERNEL32.dll", "python312.dll"])
+            )
+            python_dll.write_bytes(
+                build_synthetic_pe64(
+                    normal_imports=["api-ms-win-core-synch-l1-2-0.dll"],
+                    delay_imports=["ext-ms-win-ntuser-window-l1-1-0.dll"],
+                )
+            )
+            ext_pyd.write_bytes(
+                build_synthetic_pe64(normal_imports=["python312.dll", "KERNEL32.dll"])
+            )
+
+            # Without `_internal` in search dirs, nested ext.pyd cannot resolve python312.dll.
+            self.assertEqual(
+                pe_check.main(
+                    [
+                        "--expected-machine",
+                        "amd64",
+                        "--scan-dir",
+                        str(openbb),
+                        "--search-dir",
+                        str(openbb),
+                    ]
+                ),
+                1,
+            )
+            self.assertEqual(
+                pe_check.main(
+                    [
+                        "--expected-machine",
+                        "amd64",
+                        "--scan-dir",
+                        str(openbb),
+                        "--search-dir",
+                        str(openbb),
+                        "--search-dir",
+                        str(internal),
+                    ]
+                ),
+                0,
+            )
+
+            bad_apiset = root / "bad-apiset.exe"
+            bad_apiset.write_bytes(
+                build_synthetic_pe64(
+                    normal_imports=[
+                        "ext-ms-win-ntuser-window-l1-1-0.dll",
+                        "api-ms-win-custom-l1-1-0.dll",
+                    ]
+                )
+            )
+            missing = pe_check.check_pe_import_closure([bad_apiset], [])
+            self.assertEqual(
+                [item.dll_name for item in missing],
+                [
+                    "ext-ms-win-ntuser-window-l1-1-0.dll",
+                    "api-ms-win-custom-l1-1-0.dll",
+                ],
+            )
 
 
 if __name__ == "__main__":

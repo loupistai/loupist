@@ -7,6 +7,7 @@ import argparse
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
+import re
 import struct
 import sys
 
@@ -17,7 +18,19 @@ PE32PLUS_MAGIC = 0x20B
 IMAGE_DIRECTORY_ENTRY_IMPORT = 1
 IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT = 13
 
-# Windows 10/11 system DLLs guaranteed present in System32 without a VC++ redistributable.
+MACHINE_X86 = 0x014C
+MACHINE_AMD64 = 0x8664
+MACHINE_ARM64 = 0xAA64
+MACHINE_NAMES = {
+    "x86": MACHINE_X86,
+    "amd64": MACHINE_AMD64,
+    "x64": MACHINE_AMD64,
+    "arm64": MACHINE_ARM64,
+}
+PE_SCAN_EXTENSIONS = frozenset({".exe", ".dll", ".pyd"})
+
+# Minimum supported image: Windows 10 1809 (build 17763) Desktop x64.
+# Known inbox System32/WinSxS-forwarded DLLs that ship with Windows 10 1809+.
 # Runtime DLLs such as vcruntime140*.dll, msvcp140*.dll, concrt140.dll, vcomp140.dll,
 # and webview2loader.dll MUST NOT appear here: if imported, they must be bundled.
 WINDOWS_INBOX_DLLS = frozenset(
@@ -94,7 +107,33 @@ WINDOWS_INBOX_DLLS = frozenset(
     }
 )
 
-WINDOWS_APISET_PREFIXES = ("api-ms-win-", "ext-ms-win-")
+# Qualified Windows 10 1809+ Desktop API-set contract prefixes (`-l<major>-<minor>[-<patch>].dll`).
+WINDOWS_INBOX_APISET_PREFIXES = (
+    "api-ms-win-core-",
+    "api-ms-win-crt-",
+    "api-ms-win-security-",
+    "api-ms-win-eventing-",
+    "api-ms-win-service-",
+    "api-ms-win-shcore-",
+    "api-ms-win-shell-",
+    "api-ms-win-downlevel-",
+    "api-ms-win-ro-",
+    "api-ms-win-winrt-",
+    "api-ms-win-ntuser-",
+    "api-ms-win-gdi-",
+    "api-ms-win-power-",
+    "api-ms-win-devices-",
+    "api-ms-win-networking-",
+    "api-ms-win-appmodel-",
+    "api-ms-win-mm-",
+    "api-ms-win-ole32-",
+    "api-ms-win-com-",
+    "api-ms-win-perf-",
+    "api-ms-win-stateseparation-",
+    "api-ms-win-base-",
+    "api-ms-win-obsolete-",
+)
+_APISET_VERSION_RE = re.compile(r"-l\d+-\d+(?:-\d+)?\.dll$")
 
 
 @dataclass(frozen=True)
@@ -112,17 +151,37 @@ class PeImport:
 
 
 @dataclass(frozen=True)
+class PeInfo:
+    machine: int
+    imports: list[PeImport]
+
+
+@dataclass(frozen=True)
 class MissingImport:
     importer: Path
     kind: str
     dll_name: str
 
 
-def is_windows_inbox_dll(name: str) -> bool:
+@dataclass(frozen=True)
+class MachineMismatch:
+    binary: Path
+    expected_machine: int
+    actual_machine: int
+    importer: Path | None = None
+
+
+def is_windows_inbox_dll(name: str, *, kind: str = "import") -> bool:
     lowered = name.strip().lower()
     if lowered in WINDOWS_INBOX_DLLS:
         return True
-    return lowered.startswith(WINDOWS_APISET_PREFIXES)
+    if not _APISET_VERSION_RE.search(lowered):
+        return False
+    if lowered.startswith(WINDOWS_INBOX_APISET_PREFIXES):
+        return True
+    # Extension API sets (`ext-ms-win-*`) are optional OS extensions on Desktop editions
+    # and are only safe as delay-loaded imports checked at runtime.
+    return kind == "delay-load" and lowered.startswith("ext-ms-win-")
 
 
 def _rva_to_offset(sections: list[Section], rva: int) -> int | None:
@@ -146,8 +205,8 @@ def _read_c_string(data: bytes, offset: int) -> str:
     return data[offset:end].decode("ascii", errors="replace")
 
 
-def parse_pe_imports(path: Path) -> list[PeImport]:
-    """Return normal and delay-load imported DLL names from a PE32 or PE32+ file."""
+def parse_pe_info(path: Path) -> PeInfo:
+    """Return COFF machine type plus normal and delay-load imports from a PE32 or PE32+ file."""
     data = path.read_bytes()
     if len(data) < 0x40 or data[:2] != b"MZ":
         raise ValueError(f"{path} is not a DOS/PE executable")
@@ -156,7 +215,7 @@ def parse_pe_imports(path: Path) -> list[PeImport]:
         raise ValueError(f"{path} does not contain a valid PE header")
 
     coff_offset = pe_offset + 4
-    _machine, num_sections, _ts, _sym, _nsym, opt_size, _chars = struct.unpack_from(
+    machine, num_sections, _ts, _sym, _nsym, opt_size, _chars = struct.unpack_from(
         "<HHIIIHH", data, coff_offset
     )
     opt_offset = coff_offset + 20
@@ -244,7 +303,12 @@ def parse_pe_imports(path: Path) -> list[PeImport]:
             imports.append(PeImport("delay-load", _read_c_string(data, name_off)))
             offset += 32
 
-    return imports
+    return PeInfo(machine=machine, imports=imports)
+
+
+def parse_pe_imports(path: Path) -> list[PeImport]:
+    """Return normal and delay-load imported DLL names from a PE32 or PE32+ file."""
+    return parse_pe_info(path).imports
 
 
 def _find_bundled_dll(
@@ -263,40 +327,95 @@ def _find_bundled_dll(
     return None
 
 
+def audit_pe_import_closure(
+    roots: list[Path],
+    search_dirs: list[Path],
+    *,
+    expected_machine: int | None = None,
+) -> tuple[list[MissingImport], list[MachineMismatch]]:
+    """Audit normal/delay-load PE imports and COFF machine compatibility across roots."""
+    visited: set[Path] = set()
+    queue: deque[tuple[Path, int | None, Path | None]] = deque(
+        (root.resolve(), expected_machine, None) for root in roots
+    )
+    missing: list[MissingImport] = []
+    mismatches: list[MachineMismatch] = []
+    seen_mismatches: set[tuple[Path, int, int, Path | None]] = set()
+
+    def record_mismatch(
+        binary: Path, required: int, actual: int, importer: Path | None
+    ) -> None:
+        key = (binary, required, actual, importer)
+        if key not in seen_mismatches:
+            seen_mismatches.add(key)
+            mismatches.append(MachineMismatch(binary, required, actual, importer))
+
+    while queue:
+        binary, req_machine, importer = queue.popleft()
+        if binary in visited:
+            continue
+        info = parse_pe_info(binary)
+        target_machine = req_machine if req_machine is not None else info.machine
+        if info.machine != target_machine:
+            record_mismatch(binary, target_machine, info.machine, importer)
+            if importer is not None:
+                continue
+        visited.add(binary)
+        for entry in info.imports:
+            bundled = _find_bundled_dll(entry.dll_name, binary.parent, search_dirs)
+            if bundled is not None:
+                resolved = bundled.resolve()
+                dep_info = parse_pe_info(resolved)
+                if dep_info.machine != target_machine:
+                    record_mismatch(resolved, target_machine, dep_info.machine, binary)
+                    continue
+                if resolved not in visited:
+                    queue.append((resolved, target_machine, binary))
+                continue
+            if is_windows_inbox_dll(entry.dll_name, kind=entry.kind):
+                continue
+            missing.append(MissingImport(binary, entry.kind, entry.dll_name))
+
+    return missing, mismatches
+
+
 def check_pe_import_closure(
     roots: list[Path], search_dirs: list[Path]
 ) -> list[MissingImport]:
     """Walk normal and delay-load PE imports across roots and return unresolved DLLs."""
-    visited: set[Path] = set()
-    queue: deque[Path] = deque(root.resolve() for root in roots)
-    missing: list[MissingImport] = []
-
-    while queue:
-        binary = queue.popleft()
-        if binary in visited:
-            continue
-        visited.add(binary)
-        for entry in parse_pe_imports(binary):
-            bundled = _find_bundled_dll(entry.dll_name, binary.parent, search_dirs)
-            if bundled is not None:
-                resolved = bundled.resolve()
-                if resolved not in visited:
-                    queue.append(resolved)
-                continue
-            if is_windows_inbox_dll(entry.dll_name):
-                continue
-            missing.append(MissingImport(binary, entry.kind, entry.dll_name))
-
+    missing, _ = audit_pe_import_closure(roots, search_dirs)
     return missing
+
+
+def _collect_roots(binaries: list[Path], scan_dirs: list[Path]) -> list[Path]:
+    roots = list(binaries)
+    for scan_dir in scan_dirs:
+        if not scan_dir.is_dir():
+            raise ValueError(f"--scan-dir is not a directory: {scan_dir}")
+        discovered = sorted(
+            candidate
+            for candidate in scan_dir.rglob("*")
+            if candidate.is_file() and candidate.suffix.lower() in PE_SCAN_EXTENSIONS
+        )
+        roots.extend(discovered)
+    return roots
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "binaries",
-        nargs="+",
+        nargs="*",
         type=Path,
         help="Root Windows PE executables/DLLs to inspect.",
+    )
+    parser.add_argument(
+        "--scan-dir",
+        action="append",
+        dest="scan_dirs",
+        type=Path,
+        default=[],
+        help="Recursively scan directory for .exe/.dll/.pyd root binaries.",
     )
     parser.add_argument(
         "--search-dir",
@@ -304,18 +423,36 @@ def main(argv: list[str] | None = None) -> int:
         dest="search_dirs",
         type=Path,
         default=[],
-        help="Additional directory to search for bundled DLL dependencies.",
+        help="Additional directory to search for bundled DLL dependencies in this process loader context.",
+    )
+    parser.add_argument(
+        "--expected-machine",
+        choices=sorted(MACHINE_NAMES),
+        default=None,
+        help="Require every root and resolved bundled PE dependency to match this COFF machine.",
     )
     args = parser.parse_args(argv)
-    missing = check_pe_import_closure(args.binaries, args.search_dirs)
-    if missing:
-        for item in missing:
-            print(
-                f"ERROR: {item.importer} has unresolved {item.kind} dependency: {item.dll_name}",
-                file=sys.stderr,
-            )
-        return 1
-    return 0
+    roots = _collect_roots(args.binaries, args.scan_dirs)
+    if not roots:
+        parser.error("provide at least one PE binary or --scan-dir containing PE binaries")
+    expected_machine = (
+        MACHINE_NAMES[args.expected_machine] if args.expected_machine else None
+    )
+    missing, mismatches = audit_pe_import_closure(
+        roots, args.search_dirs, expected_machine=expected_machine
+    )
+    for mismatch in mismatches:
+        via = f" (required by {mismatch.importer})" if mismatch.importer else ""
+        print(
+            f"ERROR: {mismatch.binary} has COFF machine 0x{mismatch.actual_machine:04x}, expected 0x{mismatch.expected_machine:04x}{via}",
+            file=sys.stderr,
+        )
+    for item in missing:
+        print(
+            f"ERROR: {item.importer} has unresolved {item.kind} dependency: {item.dll_name}",
+            file=sys.stderr,
+        )
+    return 1 if (missing or mismatches) else 0
 
 
 if __name__ == "__main__":
