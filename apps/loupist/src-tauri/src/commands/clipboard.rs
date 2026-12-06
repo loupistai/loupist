@@ -161,6 +161,19 @@ mod dib {
             .map(i32::from_le_bytes)
     }
 
+    // In a packed V5 DIB, an embedded profile or linked profile name follows the pixels.
+    fn before_color_profile(bytes: &[u8], header_size: usize) -> Option<&[u8]> {
+        const PROFILE_EMBEDDED: u32 = u32::from_be_bytes(*b"MBED");
+        const PROFILE_LINKED: u32 = u32::from_be_bytes(*b"LINK");
+        if header_size == 124 && matches!(read_u32(bytes, 56)?, PROFILE_EMBEDDED | PROFILE_LINKED) {
+            let start = read_u32(bytes, 112)? as usize;
+            let size = read_u32(bytes, 116)? as usize;
+            bytes.get(start..start.checked_add(size)?)?;
+            return bytes.get(..start);
+        }
+        Some(bytes)
+    }
+
     fn extract_channel(pixel: u32, mask: u32) -> u8 {
         if mask == 0 {
             return 0;
@@ -224,6 +237,10 @@ mod dib {
         }
         let bi_clr_used = read_u32(bytes, 32).unwrap_or(0) as usize;
         let Some(palette_bytes) = bi_clr_used.checked_mul(4) else {
+            return Ok(None);
+        };
+
+        let Some(bytes) = before_color_profile(bytes, header_size) else {
             return Ok(None);
         };
 
@@ -326,19 +343,25 @@ mod dib {
                 let Some(pixel_offset) = mask_end.checked_add(palette_bytes) else {
                     return Ok(None);
                 };
-                let row_stride = width as usize * 4;
-                let Some(needed) = row_stride.checked_mul(height as usize) else {
-                    return Err(ClipboardImage::TooLarge);
+                let Some(mut pixels) = bytes.get(pixel_offset..) else {
+                    return Ok(None);
                 };
-                if bytes
-                    .len()
-                    .checked_sub(pixel_offset)
-                    .is_none_or(|rem| rem < needed)
+                // GDI may repeat the embedded masks immediately after the header, before
+                // any palette. The three mask values can also be genuine red/green/blue
+                // pixels, so skip them only when the entire image still fits.
+                let image_size = read_u32(bytes, 20).unwrap_or(0) as usize;
+                let rgb_masks = &bytes[40..52];
+                if header_size >= 52
+                    && bytes[header_size..].starts_with(rgb_masks)
+                    && pixels.len().saturating_sub(rgb_masks.len()) >= rgba_len.max(image_size)
                 {
+                    pixels = &pixels[rgb_masks.len()..];
+                }
+                if pixels.len() < rgba_len {
                     return Ok(None);
                 }
+                let row_stride = width as usize * 4;
                 let mut rgba = vec![0u8; rgba_len];
-                let pixels = &bytes[pixel_offset..];
                 for y in 0..height as usize {
                     let src_y = if top_down { y } else { height as usize - 1 - y };
                     let row = &pixels[src_y * row_stride..(src_y + 1) * row_stride];
@@ -454,6 +477,49 @@ mod dib {
                 parse_dib_rgba(&v1),
                 Ok(Some((1, 2, vec![255, 0, 0, 255, 0, 0, 255, 255])))
             );
+        }
+
+        const RGB_MASK_BYTES: [u8; 12] = [0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 0];
+
+        #[test]
+        fn decodes_gdi_bitfields_with_duplicate_rgb_masks() {
+            let red_blue = [0, 0, 255, 0, 255, 0, 0, 0];
+            for (header_size, palette_entries) in [(124, 0u32), (108, 2), (52, 1), (40, 0)] {
+                let mut dib = dib_header(header_size, 2, 1, 32, BI_BITFIELDS);
+                dib[20..24].copy_from_slice(&8u32.to_le_bytes());
+                dib[32..36].copy_from_slice(&palette_entries.to_le_bytes());
+                if header_size >= 52 {
+                    dib[40..52].copy_from_slice(&RGB_MASK_BYTES);
+                }
+                dib.extend_from_slice(&RGB_MASK_BYTES);
+                dib.resize(dib.len() + 4 * palette_entries as usize, 0x22);
+                dib.extend_from_slice(&red_blue);
+                assert_eq!(
+                    parse_dib_rgba(&dib),
+                    Ok(Some((2, 1, vec![255, 0, 0, 255, 0, 0, 255, 255]))),
+                    "header size {header_size}"
+                );
+            }
+        }
+
+        #[test]
+        fn keeps_mask_colored_pixels_in_a_standard_v5_bitmap_with_or_without_profile() {
+            let mut dib = dib_header(124, 3, 1, 32, BI_BITFIELDS);
+            dib[40..52].copy_from_slice(&RGB_MASK_BYTES);
+            dib.extend_from_slice(&RGB_MASK_BYTES); // Three pixels, no external masks.
+            let expected = Ok(Some((
+                3,
+                1,
+                vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255],
+            )));
+            assert_eq!(parse_dib_rgba(&dib), expected);
+
+            // A packed DIB can have a color profile after its last pixel.
+            dib[56..60].copy_from_slice(&u32::from_be_bytes(*b"MBED").to_le_bytes());
+            dib[112..116].copy_from_slice(&136u32.to_le_bytes());
+            dib[116..120].copy_from_slice(&128u32.to_le_bytes());
+            dib.resize(136 + 128, 0);
+            assert_eq!(parse_dib_rgba(&dib), expected);
         }
 
         #[test]
