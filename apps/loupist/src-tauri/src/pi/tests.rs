@@ -897,3 +897,34 @@ async fn runtime_verification_does_not_block_the_async_worker() {
     release.send(()).unwrap();
     verification.await.unwrap();
 }
+
+#[test]
+fn runtime_tree_cache_detects_unexpected_files_added_after_initial_verification() {
+    let dir = tempfile::tempdir().unwrap();
+    let sub = dir.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::write(dir.path().join("entry.js"), b"console.log('ok');").unwrap();
+    std::fs::write(sub.join("helper.js"), b"export const ok = true;").unwrap();
+
+    let cache = PinnedRuntimeTreeCache::default();
+    let (expected_digest, _, _) = pi_runtime_tree_digest(&cache, dir.path()).unwrap();
+
+    // First and second launches succeed cleanly with unchanged runtime directory.
+    assert!(verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest).is_ok());
+    assert!(verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest).is_ok());
+
+    // An extra benign file added before a later launch must still be detected & rejected.
+    std::fs::write(dir.path().join("unexpected-benign.txt"), b"added later").unwrap();
+    assert!(matches!(
+        verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest),
+        Err(PiError::UntrustedRuntime)
+    ));
+    assert!(
+        !cache
+            .files
+            .lock()
+            .unwrap()
+            .contains_key(&dir.path().join("unexpected-benign.txt")),
+        "cache must not retain entries from a rejected verification walk"
+    );
+}

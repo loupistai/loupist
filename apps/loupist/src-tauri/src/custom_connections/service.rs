@@ -994,7 +994,7 @@ impl Service {
                     arguments,
                     private_working_dir,
                     lease_dir,
-                    environment: config::runtime_environment(&secrets),
+                    environment: config::runtime_environment(&secrets)?,
                     bootstrap: Value::Null,
                 })
                 .await

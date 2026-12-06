@@ -76,7 +76,7 @@ pub struct VerifiedExecutable {
     #[cfg(windows)]
     _parent_directories: Vec<File>,
     #[cfg(all(windows, feature = "windows-distribution"))]
-    _bundle_files: Option<std::sync::Arc<Vec<File>>>,
+    _bundle_files: Option<Vec<std::sync::Arc<File>>>,
 }
 
 /// Creates temporary storage with no group or other access, even under a permissive umask.
@@ -441,7 +441,7 @@ pub fn verify_executable(path: &Path) -> Result<VerifiedExecutable, ArtifactTrus
 fn verify_windows_distribution_bundle(
     path: &Path,
     opened: &File,
-) -> Result<Option<std::sync::Arc<Vec<File>>>, ArtifactTrustError> {
+) -> Result<Option<Vec<std::sync::Arc<File>>>, ArtifactTrustError> {
     let app = app_executable()?;
     let resources = app.parent().ok_or(ArtifactTrustError::Untrusted)?;
     let path = path.canonicalize()?;
@@ -451,26 +451,11 @@ fn verify_windows_distribution_bundle(
     if location == Path::new("pi-runtime/loupist-pi.exe")
         || location == Path::new("pi-runtime/openbb/loupist-openbb.exe")
     {
-        static PI_RUNTIME_TREE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        static PI_RUNTIME_TREE: std::sync::OnceLock<std::sync::Arc<Vec<File>>> =
-            std::sync::OnceLock::new();
-        if let Some(handles) = PI_RUNTIME_TREE.get() {
-            return Ok(Some(handles.clone()));
-        }
-        let _guard = PI_RUNTIME_TREE_LOCK
-            .lock()
-            .map_err(|_| ArtifactTrustError::Untrusted)?;
-        if let Some(handles) = PI_RUNTIME_TREE.get() {
-            return Ok(Some(handles.clone()));
-        }
-        let handles = std::sync::Arc::new(
-            crate::pi::verify_pinned_runtime_tree(
-                &resources.join("pi-runtime"),
-                env!("LOUPIST_PI_RUNTIME_TREE_SHA256"),
-            )
-            .map_err(|_| ArtifactTrustError::Untrusted)?,
-        );
-        let _ = PI_RUNTIME_TREE.set(handles.clone());
+        let handles = crate::pi::verify_pinned_runtime_tree(
+            &resources.join("pi-runtime"),
+            env!("LOUPIST_PI_RUNTIME_TREE_SHA256"),
+        )
+        .map_err(|_| ArtifactTrustError::Untrusted)?;
         return Ok(Some(handles));
     }
     if location == Path::new("python-runtime/loupist-python-worker.exe") {

@@ -771,21 +771,19 @@ impl McpSession {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+        validate_launch_environment(&config.environment)?;
         for (key, value) in &config.environment {
-            if !valid_environment_name(key) || value.contains('\0') {
-                return Err(McpError::Protocol);
-            }
             command.env(key, value);
         }
         // Winsock initialization needs the OS directory even when the environment
-        // was cleared or configured without SystemRoot.
+        // was cleared or configured without SYSTEMROOT.
         #[cfg(windows)]
         if !config
             .environment
             .keys()
-            .any(|key| key.eq_ignore_ascii_case("SystemRoot"))
+            .any(|key| key.eq_ignore_ascii_case("SYSTEMROOT"))
         {
-            command.env("SystemRoot", crate::util::windows_system_root()?);
+            command.env("SYSTEMROOT", crate::util::windows_system_root()?);
         }
         #[cfg(unix)]
         command.process_group(0);
@@ -1287,6 +1285,17 @@ fn valid_schema_property_name(value: &str) -> bool {
 
 fn valid_json_pointer(value: &str) -> bool {
     crate::util::json_pointer::valid_json_pointer(value, 512, false)
+}
+
+pub(crate) fn validate_launch_environment(
+    environment: &std::collections::BTreeMap<String, String>,
+) -> Result<(), McpError> {
+    for (key, value) in environment {
+        if !valid_environment_name(key) || value.contains('\0') {
+            return Err(McpError::Protocol);
+        }
+    }
+    Ok(())
 }
 
 fn valid_environment_name(value: &str) -> bool {

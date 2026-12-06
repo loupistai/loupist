@@ -241,7 +241,7 @@ fn open_with(
     #[cfg(windows)]
     let _parents = match workspace_files::relative_path(input) {
         Ok(relative) => {
-            match super::windows::open_parent_directories_no_reparse(&root.path().join(relative)) {
+            match super::windows::open_workspace_parent_directories(&root.path().join(relative)) {
                 Ok(guards) => guards,
                 Err(_) => {
                     return WorkspaceDocumentOpen::Refused {
@@ -261,20 +261,17 @@ fn open_with(
         Ok((relative, file)) => {
             let path = root.path().join(relative);
             #[cfg(windows)]
-            let dispatch_file = {
-                use super::windows::{filesystem_identity, reopen_regular_no_reparse_for_identity};
+            let (_named_guard, dispatch_file) = {
+                use super::windows::{filesystem_identity, open_for_attributes_deny_write};
                 let checked = || {
-                    let named = reopen_regular_no_reparse_for_identity(&path)?;
+                    let named = open_for_attributes_deny_write(&path)?;
                     if filesystem_identity(&file)? != filesystem_identity(&named)? {
                         return Err(io::Error::other("document path changed"));
                     }
                     Ok(named)
                 };
                 match checked() {
-                    Ok(named) => {
-                        drop(file);
-                        named
-                    }
+                    Ok(named) => (named, file),
                     Err(_) => {
                         return WorkspaceDocumentOpen::Refused {
                             reason: DocumentRefusal::InaccessibleFile,
@@ -737,6 +734,63 @@ mod tests {
         assert_eq!(
             admit(&root, "alias.txt").unwrap_err(),
             DocumentRefusal::UnsafeDocument
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_dispatch_retains_deny_write_guard_against_concurrent_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = BoundLoupistRoot::open_unbound(dir.path().canonicalize().unwrap()).unwrap();
+        let path = root.path().join("report.txt");
+        std::fs::write(&path, b"validated content\n").unwrap();
+
+        let opened = open_with(&root, "report.txt", |_file, target| {
+            // While dispatch is running, an in-place writer must be denied by the retained share mode.
+            let write_attempt = std::fs::OpenOptions::new().write(true).open(target);
+            assert!(
+                write_attempt.is_err(),
+                "concurrent in-place write succeeded during Windows dispatch"
+            );
+            Ok(Some("Editor".into()))
+        });
+        assert_eq!(
+            opened,
+            WorkspaceDocumentOpen::Requested {
+                application_name: Some("Editor".into())
+            }
+        );
+        // Once open_with returns and guards drop, ordinary writes work again.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_dispatch_reads_admitted_descriptor_even_if_path_is_written_in_place_after_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = BoundLoupistRoot::open_unbound(dir.path().canonicalize().unwrap()).unwrap();
+        let path = root.path().join("report.txt");
+        std::fs::write(&path, b"validated content\n").unwrap();
+
+        let opened = open_with(&root, "report.txt", |mut file, target| {
+            // Simulate concurrent atomic replacement on disk while dispatch owns `file`:
+            // reading through the admitted descriptor afterward still yields the verified content.
+            let tmp = root.path().join("report.tmp");
+            std::fs::write(&tmp, b"late replacement\n").unwrap();
+            std::fs::rename(&tmp, target).unwrap();
+            let mut after = String::new();
+            file.read_to_string(&mut after).unwrap();
+            assert_eq!(after, "validated content\n");
+            Ok(Some("Editor".into()))
+        });
+        assert_eq!(
+            opened,
+            WorkspaceDocumentOpen::Requested {
+                application_name: Some("Editor".into())
+            }
         );
     }
 }

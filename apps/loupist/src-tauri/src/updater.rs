@@ -291,6 +291,93 @@ pub struct UpdateCoordinator {
     store: Arc<SqliteStore>,
 }
 
+const UPDATE_INSTALL_ERROR_FILE: &str = "update-install-error.txt";
+
+fn take_persisted_install_error(app_data_dir: &std::path::Path) -> Option<String> {
+    let path = app_data_dir.join(UPDATE_INSTALL_ERROR_FILE);
+    let metadata = std::fs::symlink_metadata(&path).ok()?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > 4096 {
+        let _ = std::fs::remove_file(&path);
+        return None;
+    }
+    let text = std::fs::read_to_string(&path).ok();
+    let _ = std::fs::remove_file(&path);
+    let trimmed = text?.trim().to_owned();
+    (!trimmed.is_empty()).then(|| crate::util::shorten(&trimmed, 512))
+}
+
+#[cfg(any(windows, test))]
+fn persist_install_error(app_data_dir: &std::path::Path, message: &str) {
+    let _ = std::fs::write(app_data_dir.join(UPDATE_INSTALL_ERROR_FILE), message);
+}
+
+#[cfg(any(windows, test))]
+fn validate_windows_installer_package(bytes: &[u8]) -> Result<(), &'static str> {
+    const MIN_PE_BYTES: usize = 1024;
+    if bytes.len() < MIN_PE_BYTES || !bytes.starts_with(b"MZ") {
+        return Err("Downloaded installer package is incomplete or invalid. Try again.");
+    }
+    let pe_offset = u32::from_le_bytes([bytes[0x3c], bytes[0x3d], bytes[0x3e], bytes[0x3f]]) as usize;
+    if pe_offset < 0x40
+        || pe_offset
+            .checked_add(4)
+            .is_none_or(|end| end > bytes.len() || &bytes[pe_offset..end] != b"PE\0\0")
+    {
+        return Err("Downloaded installer package is incomplete or invalid. Try again.");
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+async fn finish_windows_install<S, SFut, I, R>(
+    updates: &UpdateCoordinator,
+    maintenance: crate::runs::maintenance::MaintenanceLease,
+    app_data_dir: Option<&std::path::Path>,
+    package: &[u8],
+    shutdown: S,
+    install: I,
+    restart: R,
+) -> Result<(), CommandError>
+where
+    S: FnOnce() -> SFut,
+    SFut: std::future::Future<Output = Result<(), CommandError>>,
+    I: FnOnce(&[u8]) -> Result<(), CommandError>,
+    R: FnOnce(),
+{
+    if let Err(reason) = validate_windows_installer_package(package) {
+        drop(maintenance);
+        updates.install_failed(reason, false);
+        return Err(CommandError::new("update_install_failed", reason));
+    }
+    if let Err(error) = shutdown().await {
+        drop(maintenance);
+        updates.install_failed(
+            "Could not pause active work before updating. Try again.",
+            false,
+        );
+        return Err(error);
+    }
+    updates.restarting();
+    if install(package).is_err() {
+        let message = "Could not install the update. Try again.";
+        if let Some(dir) = app_data_dir {
+            persist_install_error(dir, message);
+        }
+        updates.install_failed(message, false);
+        // Release the lease and relaunch cleanly because shutdown() has already
+        // closed workers and database folders; the relaunched app surfaces `message`.
+        drop(maintenance);
+        restart();
+        return Err(CommandError::new(
+            "update_install_failed",
+            "update installation failed",
+        ));
+    }
+    drop(maintenance);
+    restart();
+    Ok(())
+}
+
 enum CheckTrigger<'a> {
     Launch(&'a tauri::PackageInfo),
     Automatic,
@@ -299,13 +386,31 @@ enum CheckTrigger<'a> {
 
 impl UpdateCoordinator {
     pub fn new(store: Arc<SqliteStore>) -> Result<Self, CommandError> {
+        Self::new_optional(store, None)
+    }
+
+    pub fn new_in(
+        store: Arc<SqliteStore>,
+        app_data_dir: std::path::PathBuf,
+    ) -> Result<Self, CommandError> {
+        Self::new_optional(store, Some(app_data_dir))
+    }
+
+    fn new_optional(
+        store: Arc<SqliteStore>,
+        app_data_dir: Option<std::path::PathBuf>,
+    ) -> Result<Self, CommandError> {
         let schedule = store
             .get_update_schedule()
             .map_err(|error| CommandError::internal(error.to_string()))?
             .unwrap_or_default();
+        let error = app_data_dir
+            .as_deref()
+            .and_then(take_persisted_install_error);
         Ok(Self {
             inner: Arc::new(Mutex::new(UpdateRuntimeState {
                 schedule,
+                error,
                 ..UpdateRuntimeState::default()
             })),
             store,
@@ -944,25 +1049,24 @@ pub async fn update_install(
         state.updates.download_finished();
         #[cfg(windows)]
         {
-            // On Windows, `tauri_plugin_updater::Update::install` launches the
-            // NSIS installer and calls `std::process::exit(0)` immediately,
-            // never returning here. Drain workers, close SQLite folders, and
-            // release the instance lock before launching the installer.
-            state.updates.restarting();
-            std::mem::forget(maintenance);
-            if state.shutdown().await.is_err() {
-                eprintln!("Loupist shutdown did not finish draining work");
+            match finish_windows_install(
+                &state.updates,
+                maintenance,
+                Some(&state.artifacts.app_data_dir),
+                &package,
+                || state.shutdown(),
+                |bytes| {
+                    update.install(bytes).map_err(|_| {
+                        CommandError::new("update_install_failed", "update installation failed")
+                    })
+                },
+                || app.restart(),
+            )
+            .await
+            {
+                Ok(()) => unreachable!("app.restart exits before returning"),
+                Err(error) => Err(error),
             }
-            if update.install(package).is_err() {
-                state
-                    .updates
-                    .install_failed("Could not install the update. Try again.", false);
-                return Err(CommandError::new(
-                    "update_install_failed",
-                    "update installation failed",
-                ));
-            }
-            app.restart();
         }
         #[cfg(not(windows))]
         {
@@ -977,12 +1081,12 @@ pub async fn update_install(
                 ));
             }
             state.updates.restarting();
-            std::mem::forget(maintenance);
             // Tauri can bypass the exit callback if it cannot request a restart
             // through the event loop. Settle workers before asking it to restart.
             if state.shutdown().await.is_err() {
                 eprintln!("Loupist shutdown did not finish draining work");
             }
+            drop(maintenance);
             app.restart();
         }
     }
@@ -1481,5 +1585,134 @@ mod tests {
             &rfd::MessageDialogResult::Cancel,
             "Install and restart"
         ));
+    }
+
+    fn minimal_pe_bytes() -> Vec<u8> {
+        let mut bytes = vec![0u8; 2048];
+        bytes[0] = b'M';
+        bytes[1] = b'Z';
+        bytes[0x3c..0x40].copy_from_slice(&(0x80u32).to_le_bytes());
+        bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
+        bytes
+    }
+
+    #[tokio::test]
+    async fn windows_install_failure_releases_maintenance_persists_error_and_recovers() {
+        use crate::runs::maintenance::{
+            MaintenanceActivityKind, MaintenanceBlocker, MaintenanceCoordinator,
+        };
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let store = store_with_offer();
+        let data_dir = tempfile::tempdir().unwrap();
+        let updates = UpdateCoordinator::new_in(store.clone(), data_dir.path().to_path_buf())
+            .unwrap();
+        updates
+            .begin_check(CheckTrigger::Manual, CHECKED_AT)
+            .unwrap();
+        updates
+            .finish_check(Some(offer("0.1.10")), CHECKED_AT + 1)
+            .unwrap();
+        let maintenance = MaintenanceCoordinator::default();
+
+        // 1. Invalid installer bytes fail BEFORE shutdown without consuming maintenance.
+        let offer_id = updates.snapshot(true, "0.1.9".into()).unwrap().offer.unwrap().offer_id;
+        updates.begin_install(&offer_id).unwrap();
+        let lease = maintenance.begin_update().unwrap();
+        let shutdown_called = Arc::new(AtomicBool::new(false));
+        let restart_called = Arc::new(AtomicBool::new(false));
+        let sc = shutdown_called.clone();
+        let rc = restart_called.clone();
+        let err = finish_windows_install(
+            &updates,
+            lease,
+            Some(data_dir.path()),
+            b"not-a-pe",
+            move || async move {
+                sc.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+            |_| Ok(()),
+            move || {
+                rc.store(true, Ordering::SeqCst);
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "update_install_failed");
+        assert!(!shutdown_called.load(Ordering::SeqCst));
+        assert!(!restart_called.load(Ordering::SeqCst));
+        assert!(maintenance
+            .admit_activity(MaintenanceBlocker {
+                id: "job-after-invalid".into(),
+                kind: "chat".into(),
+                label: "job".into(),
+            })
+            .is_ok());
+
+        // 2. Failed shutdown drain aborts installation without calling launcher or leaking lease.
+        updates.begin_check(CheckTrigger::Manual, CHECKED_AT + 2).unwrap();
+        updates.finish_check(Some(offer("0.1.10")), CHECKED_AT + 3).unwrap();
+        let offer_id = updates.snapshot(true, "0.1.9".into()).unwrap().offer.unwrap().offer_id;
+        updates.begin_install(&offer_id).unwrap();
+        let lease = maintenance.begin_update().unwrap();
+        let install_called = Arc::new(AtomicBool::new(false));
+        let ic = install_called.clone();
+        let rc = restart_called.clone();
+        let drain_err = finish_windows_install(
+            &updates,
+            lease,
+            Some(data_dir.path()),
+            &minimal_pe_bytes(),
+            || async { Err(CommandError::internal("drain timed out")) },
+            move |_| {
+                ic.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+            move || {
+                rc.store(true, Ordering::SeqCst);
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(drain_err.code, "internal");
+        assert!(!install_called.load(Ordering::SeqCst));
+        assert!(!restart_called.load(Ordering::SeqCst));
+        assert!(maintenance.begin_update().is_ok());
+
+        // 3. Post-drain installer launch failure persists error, clears Restarting,
+        // releases maintenance, requests restart, and next launch recovers & surfaces error.
+        updates.begin_check(CheckTrigger::Manual, CHECKED_AT + 4).unwrap();
+        updates.finish_check(Some(offer("0.1.10")), CHECKED_AT + 5).unwrap();
+        let offer_id = updates.snapshot(true, "0.1.9".into()).unwrap().offer.unwrap().offer_id;
+        updates.begin_install(&offer_id).unwrap();
+        let lease = maintenance.begin_update().unwrap();
+        let rc = restart_called.clone();
+        let launch_err = finish_windows_install(
+            &updates,
+            lease,
+            Some(data_dir.path()),
+            &minimal_pe_bytes(),
+            || async { Ok(()) },
+            |_| Err(CommandError::new("update_install_failed", "ShellExecuteW failed")),
+            move || {
+                rc.store(true, Ordering::SeqCst);
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(launch_err.code, "update_install_failed");
+        assert!(restart_called.load(Ordering::SeqCst));
+        assert!(maintenance
+            .admit_kind(MaintenanceActivityKind::KeychainMutation)
+            .is_ok());
+        assert_eq!(updates.snapshot(true, "0.1.9".into()).unwrap().phase, UpdatePhase::Idle);
+
+        // Relaunch reads and clears persisted error so user can retry or run jobs.
+        let reloaded = UpdateCoordinator::new_in(store, data_dir.path().to_path_buf()).unwrap();
+        let state = reloaded.snapshot(true, "0.1.9".into()).unwrap();
+        assert_eq!(state.phase, UpdatePhase::Idle);
+        assert!(state.error.as_deref().is_some_and(|e| e.contains("Could not install")));
+        assert!(!data_dir.path().join(UPDATE_INSTALL_ERROR_FILE).exists());
     }
 }

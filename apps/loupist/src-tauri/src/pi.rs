@@ -7,9 +7,9 @@ pub(crate) mod support;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-#[cfg(any(windows, not(debug_assertions)))]
+#[cfg(any(test, windows, not(debug_assertions)))]
 use std::fs::File;
-#[cfg(not(debug_assertions))]
+#[cfg(any(test, not(debug_assertions)))]
 use std::io::Read;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -28,8 +28,11 @@ use std::{
 
 #[cfg(windows)]
 use crate::fs::windows::add_open_reparse_point_flag;
-#[cfg(all(windows, not(debug_assertions)))]
-use crate::fs::windows::{metadata_is_reparse, open_directory_no_reparse, open_regular_no_reparse};
+#[cfg(all(windows, any(test, not(debug_assertions))))]
+use crate::fs::windows::{
+    filesystem_identity, metadata_is_reparse, open_directory_no_reparse,
+    open_for_attributes_no_reparse, open_regular_no_reparse,
+};
 #[cfg(windows)]
 use crate::process_lease::ChildProcessJob;
 #[cfg(unix)]
@@ -876,7 +879,7 @@ impl PiSupportLaunchConfig {
 struct VerifiedPiRuntime {
     _executable: VerifiedExecutable,
     #[cfg(windows)]
-    _tree_handles: Vec<File>,
+    _tree_handles: Vec<Arc<File>>,
 }
 
 async fn verify_runtime_on_blocking_pool<T: Send + 'static>(
@@ -928,37 +931,113 @@ fn verify_pi_runtime(executable: &Path, runtime_dir: &Path) -> Result<VerifiedPi
     })
 }
 
-#[cfg(all(not(debug_assertions), not(feature = "windows-distribution")))]
-fn verify_pi_runtime_tree(runtime_dir: &Path) -> Result<Vec<File>, PiError> {
-    static VERIFIED_TREE: OnceLock<String> = OnceLock::new();
-    let expected = env!("LOUPIST_PI_RUNTIME_TREE_SHA256");
-    if VERIFIED_TREE.get().is_some_and(|digest| digest == expected) {
-        return Ok(Vec::new());
+#[cfg(any(test, not(debug_assertions)))]
+#[derive(Default)]
+pub(crate) struct PinnedRuntimeTreeCache {
+    files: std::sync::Mutex<std::collections::HashMap<PathBuf, CachedRuntimeFile>>,
+}
+
+#[cfg(any(test, not(debug_assertions)))]
+struct CachedRuntimeFile {
+    len: u64,
+    identity: RuntimeFileStamp,
+    digest: [u8; 32],
+    #[cfg(windows)]
+    handle: Arc<File>,
+}
+
+#[cfg(any(test, not(debug_assertions)))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RuntimeFileStamp {
+    dev: u64,
+    ino: u64,
+    modified: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    ctime_sec: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+}
+
+#[cfg(any(test, not(debug_assertions)))]
+fn runtime_file_stamp(metadata: &std::fs::Metadata, _file: Option<&File>) -> Option<RuntimeFileStamp> {
+    let modified = metadata.modified().ok();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(RuntimeFileStamp {
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+            modified,
+            ctime_sec: metadata.ctime(),
+            ctime_nsec: metadata.ctime_nsec(),
+        })
     }
-    let handles = verify_pinned_runtime_tree(runtime_dir, expected)?;
-    let _ = VERIFIED_TREE.set(expected.to_owned());
-    Ok(handles)
+    #[cfg(windows)]
+    {
+        let file = _file?;
+        let identity = filesystem_identity(file).ok()?;
+        Some(RuntimeFileStamp {
+            dev: identity.device,
+            ino: identity.inode,
+            modified,
+        })
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        None
+    }
+}
+
+#[cfg(all(not(debug_assertions), not(feature = "windows-distribution")))]
+fn verify_pi_runtime_tree(runtime_dir: &Path) -> Result<Vec<Arc<File>>, PiError> {
+    verify_pinned_runtime_tree(runtime_dir, env!("LOUPIST_PI_RUNTIME_TREE_SHA256"))
 }
 
 #[cfg(not(debug_assertions))]
 pub(crate) fn verify_pinned_runtime_tree(
     runtime_dir: &Path,
     expected: &str,
-) -> Result<Vec<File>, PiError> {
-    let (tree_digest, handles) = pi_runtime_tree_digest(runtime_dir)?;
+) -> Result<Vec<Arc<File>>, PiError> {
+    static SHARED_CACHE: OnceLock<PinnedRuntimeTreeCache> = OnceLock::new();
+    let cache = SHARED_CACHE.get_or_init(PinnedRuntimeTreeCache::default);
+    verify_pinned_runtime_tree_with_cache(cache, runtime_dir, expected)
+}
+
+#[cfg(any(test, not(debug_assertions)))]
+pub(crate) fn verify_pinned_runtime_tree_with_cache(
+    cache: &PinnedRuntimeTreeCache,
+    runtime_dir: &Path,
+    expected: &str,
+) -> Result<Vec<Arc<File>>, PiError> {
+    let (tree_digest, handles, pending_inserts) = pi_runtime_tree_digest(cache, runtime_dir)?;
     if tree_digest != expected {
         return Err(PiError::UntrustedRuntime);
+    }
+    if !pending_inserts.is_empty() {
+        const MAX_CACHED_ENTRIES: usize = 20_000;
+        let mut guard = cache.files.lock().unwrap_or_else(|e| e.into_inner());
+        for (path, entry) in pending_inserts {
+            if guard.len() >= MAX_CACHED_ENTRIES && !guard.contains_key(&path) {
+                break;
+            }
+            guard.insert(path, entry);
+        }
     }
     Ok(handles)
 }
 
-#[cfg(not(debug_assertions))]
-fn pi_runtime_tree_digest(runtime_dir: &Path) -> Result<(String, Vec<File>), PiError> {
+#[cfg(any(test, not(debug_assertions)))]
+fn pi_runtime_tree_digest(
+    cache: &PinnedRuntimeTreeCache,
+    runtime_dir: &Path,
+) -> Result<(String, Vec<Arc<File>>, Vec<(PathBuf, CachedRuntimeFile)>), PiError> {
     let mut records = Vec::new();
     let mut handles = Vec::new();
+    let mut pending_inserts = Vec::new();
     let mut entries = 0_usize;
     let mut bytes = 0_u64;
     collect_pi_runtime_tree(
+        cache,
         runtime_dir,
         runtime_dir,
         0,
@@ -966,6 +1045,7 @@ fn pi_runtime_tree_digest(runtime_dir: &Path) -> Result<(String, Vec<File>), PiE
         &mut bytes,
         &mut records,
         &mut handles,
+        &mut pending_inserts,
     )?;
     records.sort_by(|left, right| left.0.cmp(&right.0));
     let mut tree = Sha256::new();
@@ -976,19 +1056,21 @@ fn pi_runtime_tree_digest(runtime_dir: &Path) -> Result<(String, Vec<File>), PiE
         tree.update(size.to_be_bytes());
         tree.update(digest);
     }
-    Ok((hex::encode(tree.finalize()), handles))
+    Ok((hex::encode(tree.finalize()), handles, pending_inserts))
 }
 
-#[cfg(not(debug_assertions))]
+#[cfg(any(test, not(debug_assertions)))]
 #[allow(clippy::too_many_arguments)]
 fn collect_pi_runtime_tree(
+    cache: &PinnedRuntimeTreeCache,
     root: &Path,
     directory: &Path,
     depth: usize,
     entries: &mut usize,
     bytes: &mut u64,
     records: &mut Vec<(String, u8, u64, [u8; 32])>,
-    _windows_handles: &mut Vec<File>,
+    _windows_handles: &mut Vec<Arc<File>>,
+    pending_inserts: &mut Vec<(PathBuf, CachedRuntimeFile)>,
 ) -> Result<(), PiError> {
     const MAX_ENTRIES: usize = 20_000;
     const MAX_DEPTH: usize = 64;
@@ -997,8 +1079,9 @@ fn collect_pi_runtime_tree(
         return Err(PiError::UntrustedRuntime);
     }
     #[cfg(windows)]
-    _windows_handles
-        .push(open_directory_no_reparse(directory).map_err(|_| PiError::UntrustedRuntime)?);
+    _windows_handles.push(Arc::new(
+        open_directory_no_reparse(directory).map_err(|_| PiError::UntrustedRuntime)?,
+    ));
     for entry in std::fs::read_dir(directory)? {
         let entry = entry?;
         *entries += 1;
@@ -1021,6 +1104,7 @@ fn collect_pi_runtime_tree(
         if metadata.is_dir() {
             records.push((relative, b'd', 0, [0; 32]));
             collect_pi_runtime_tree(
+                cache,
                 root,
                 &path,
                 depth + 1,
@@ -1028,39 +1112,117 @@ fn collect_pi_runtime_tree(
                 bytes,
                 records,
                 _windows_handles,
+                pending_inserts,
             )?;
         } else if metadata.is_file() {
             *bytes = bytes.saturating_add(metadata.len());
             if *bytes > MAX_BYTES {
                 return Err(PiError::UntrustedRuntime);
             }
+            let len = metadata.len();
             #[cfg(windows)]
-            let mut file = open_regular_no_reparse(&path).map_err(|_| PiError::UntrustedRuntime)?;
+            let cached_digest = {
+                let probe = open_for_attributes_no_reparse(&path)
+                    .map_err(|_| PiError::UntrustedRuntime)?;
+                let stamp = runtime_file_stamp(&metadata, Some(&probe));
+                let guard = cache.files.lock().unwrap_or_else(|e| e.into_inner());
+                stamp.and_then(|stamp| {
+                    guard
+                        .get(&path)
+                        .filter(|cached| cached.len == len && cached.identity == stamp)
+                        .map(|cached| (cached.digest, cached.handle.clone()))
+                })
+            };
+            #[cfg(windows)]
+            let (digest_bytes, handle) = if let Some((digest_bytes, handle)) = cached_digest {
+                (digest_bytes, handle)
+            } else {
+                let mut file =
+                    open_regular_no_reparse(&path).map_err(|_| PiError::UntrustedRuntime)?;
+                let mut digest = Sha256::new();
+                let mut total = 0_u64;
+                let mut buffer = [0_u8; 64 * 1024];
+                loop {
+                    let read = file.read(&mut buffer)?;
+                    if read == 0 {
+                        break;
+                    }
+                    total += read as u64;
+                    digest.update(&buffer[..read]);
+                }
+                if total != len {
+                    return Err(PiError::UntrustedRuntime);
+                }
+                let digest_bytes: [u8; 32] = digest.finalize().into();
+                let stamp = runtime_file_stamp(&metadata, Some(&file));
+                let handle = Arc::new(file);
+                if let Some(stamp) = stamp {
+                    pending_inserts.push((
+                        path.clone(),
+                        CachedRuntimeFile {
+                            len,
+                            identity: stamp,
+                            digest: digest_bytes,
+                            handle: handle.clone(),
+                        },
+                    ));
+                }
+                (digest_bytes, handle)
+            };
+            #[cfg(windows)]
+            _windows_handles.push(handle);
+
             #[cfg(not(windows))]
-            let mut file = {
+            let digest_bytes = {
                 let mut options = OpenOptions::new();
                 options.read(true);
                 #[cfg(unix)]
                 options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
-                options.open(&path)?
-            };
-            let mut digest = Sha256::new();
-            let mut total = 0_u64;
-            let mut buffer = [0_u8; 64 * 1024];
-            loop {
-                let read = file.read(&mut buffer)?;
-                if read == 0 {
-                    break;
+                let mut file = options.open(&path)?;
+                let opened_meta = file.metadata()?;
+                if !opened_meta.is_file() || opened_meta.len() != len {
+                    return Err(PiError::UntrustedRuntime);
                 }
-                total += read as u64;
-                digest.update(&buffer[..read]);
-            }
-            if total != metadata.len() {
-                return Err(PiError::UntrustedRuntime);
-            }
-            records.push((relative, b'f', total, digest.finalize().into()));
-            #[cfg(windows)]
-            _windows_handles.push(file);
+                let stamp = runtime_file_stamp(&opened_meta, Some(&file));
+                let cached_digest = stamp.and_then(|stamp| {
+                    let guard = cache.files.lock().unwrap_or_else(|e| e.into_inner());
+                    guard
+                        .get(&path)
+                        .filter(|cached| cached.len == len && cached.identity == stamp)
+                        .map(|cached| cached.digest)
+                });
+                if let Some(digest_bytes) = cached_digest {
+                    digest_bytes
+                } else {
+                    let mut digest = Sha256::new();
+                    let mut total = 0_u64;
+                    let mut buffer = [0_u8; 64 * 1024];
+                    loop {
+                        let read = file.read(&mut buffer)?;
+                        if read == 0 {
+                            break;
+                        }
+                        total += read as u64;
+                        digest.update(&buffer[..read]);
+                    }
+                    if total != len {
+                        return Err(PiError::UntrustedRuntime);
+                    }
+                    let digest_bytes: [u8; 32] = digest.finalize().into();
+                    if let Some(stamp) = stamp {
+                        pending_inserts.push((
+                            path.clone(),
+                            CachedRuntimeFile {
+                                len,
+                                identity: stamp,
+                                digest: digest_bytes,
+                            },
+                        ));
+                    }
+                    digest_bytes
+                }
+            };
+            records.push((relative, b'f', len, digest_bytes));
         } else {
             return Err(PiError::UntrustedRuntime);
         }
@@ -1068,12 +1230,12 @@ fn collect_pi_runtime_tree(
     Ok(())
 }
 
-#[cfg(all(windows, not(debug_assertions)))]
+#[cfg(all(windows, any(test, not(debug_assertions))))]
 fn pi_windows_metadata_is_reparse(metadata: &std::fs::Metadata) -> bool {
     metadata_is_reparse(metadata)
 }
 
-#[cfg(all(not(windows), not(debug_assertions)))]
+#[cfg(all(not(windows), any(test, not(debug_assertions))))]
 fn pi_windows_metadata_is_reparse(_metadata: &std::fs::Metadata) -> bool {
     false
 }

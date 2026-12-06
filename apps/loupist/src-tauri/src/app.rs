@@ -454,7 +454,7 @@ impl AppState {
         );
         let store = Arc::new(store);
         let maintenance = MaintenanceCoordinator::default();
-        let updates = UpdateCoordinator::new(store.clone())?;
+        let updates = UpdateCoordinator::new_in(store.clone(), app_data_dir.clone())?;
         let quarantined_loupists = deletion_recovery
             .quarantined_loupists
             .into_iter()

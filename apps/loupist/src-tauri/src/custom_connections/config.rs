@@ -141,11 +141,13 @@ pub(super) fn validate_secrets(secrets: &Secrets) -> Result<(), ConnectionError>
     if secrets.env.len() > 64 || secrets.headers.len() > 32 {
         return Err(ConnectionError::Configuration);
     }
+    let mut seen_env = std::collections::BTreeSet::new();
     for (key, value) in &secrets.env {
         if key.is_empty()
             || key.len() > 128
             || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
             || key.as_bytes()[0].is_ascii_digit()
+            || !seen_env.insert(key.to_ascii_uppercase())
             || value.len() > 16 * 1024
             || value.contains('\0')
         {
@@ -371,32 +373,65 @@ pub fn launch_command(
     Ok((executable, args.to_vec()))
 }
 
-pub(super) fn runtime_environment(secrets: &Secrets) -> BTreeMap<String, String> {
+const ALLOWED_RUNTIME_ENV_VARS: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "SYSTEMROOT",
+    "WINDIR",
+    "SYSTEMDRIVE",
+    "PROGRAMDATA",
+    "COMSPEC",
+    "PATHEXT",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+];
+
+pub(super) fn runtime_environment(
+    secrets: &Secrets,
+) -> Result<BTreeMap<String, String>, ConnectionError> {
+    let host_vars: Vec<(String, String)> = ALLOWED_RUNTIME_ENV_VARS
+        .iter()
+        .filter_map(|&name| std::env::var(name).ok().map(|value| (name.to_owned(), value)))
+        .collect();
+    build_runtime_environment(&host_vars, secrets)
+}
+
+fn build_runtime_environment(
+    host_vars: &[(String, String)],
+    secrets: &Secrets,
+) -> Result<BTreeMap<String, String>, ConnectionError> {
     let mut env = BTreeMap::new();
-    for name in [
-        "PATH",
-        "HOME",
-        "USERPROFILE",
-        "HOMEDRIVE",
-        "HOMEPATH",
-        "SYSTEMROOT",
-        "WINDIR",
-        "SystemDrive",
-        "ProgramData",
-        "COMSPEC",
-        "PATHEXT",
-        "APPDATA",
-        "LOCALAPPDATA",
-        "TEMP",
-        "TMP",
-        "TMPDIR",
-    ] {
-        if let Ok(value) = std::env::var(name) {
-            env.insert(name.into(), value);
+    let mut host_sources: BTreeMap<String, String> = BTreeMap::new();
+    for (raw_key, value) in host_vars {
+        let upper = raw_key.to_ascii_uppercase();
+        if !ALLOWED_RUNTIME_ENV_VARS.contains(&upper.as_str()) {
+            continue;
         }
+        if let Some(prev) = host_sources.insert(upper.clone(), raw_key.clone()) {
+            if prev != *raw_key {
+                return Err(ConnectionError::Configuration);
+            }
+        }
+        env.insert(upper, value.clone());
     }
-    env.extend(secrets.env.clone());
-    env
+    let mut configured_sources: BTreeMap<String, String> = BTreeMap::new();
+    for (raw_key, value) in &secrets.env {
+        let upper = raw_key.to_ascii_uppercase();
+        if let Some(prev) = configured_sources.insert(upper.clone(), raw_key.clone()) {
+            if prev != *raw_key {
+                return Err(ConnectionError::Configuration);
+            }
+        }
+        env.insert(upper, value.clone());
+    }
+    crate::mcp::validate_launch_environment(&env).map_err(|_| ConnectionError::Configuration)?;
+    Ok(env)
 }
 
 #[cfg(test)]
@@ -448,5 +483,51 @@ mod tests {
                 .unwrap()
                 .contains("fixture-secret"));
         }
+    }
+
+    #[test]
+    fn windows_runtime_environment_canonicalizes_keys_and_rejects_case_duplicates() {
+        let mut secrets = Secrets::default();
+        secrets
+            .env
+            .insert("Custom_Token".into(), "secret-token".into());
+        let host = vec![
+            ("SystemDrive".to_owned(), "C:".to_owned()),
+            ("ProgramData".to_owned(), r"C:\ProgramData".to_owned()),
+            ("SystemRoot".to_owned(), r"C:\Windows".to_owned()),
+            ("Path".to_owned(), r"C:\Windows\System32".to_owned()),
+            ("UNRELATED_SECRET".to_owned(), "ignored".to_owned()),
+        ];
+        let env = build_runtime_environment(&host, &secrets).unwrap();
+        assert_eq!(env.get("SYSTEMDRIVE").map(String::as_str), Some("C:"));
+        assert_eq!(
+            env.get("PROGRAMDATA").map(String::as_str),
+            Some(r"C:\ProgramData")
+        );
+        assert_eq!(
+            env.get("SYSTEMROOT").map(String::as_str),
+            Some(r"C:\Windows")
+        );
+        assert_eq!(
+            env.get("CUSTOM_TOKEN").map(String::as_str),
+            Some("secret-token")
+        );
+        assert!(!env.contains_key("UNRELATED_SECRET"));
+        assert!(!env.contains_key("SystemDrive"));
+        assert!(!env.contains_key("ProgramData"));
+        assert!(crate::mcp::validate_launch_environment(&env).is_ok());
+
+        // Differently cased duplicates in either secrets or host vars are explicitly rejected.
+        let mut dup_secrets = Secrets::default();
+        dup_secrets.env.insert("api_key".into(), "one".into());
+        dup_secrets.env.insert("API_KEY".into(), "two".into());
+        assert!(validate_secrets(&dup_secrets).is_err());
+        assert!(build_runtime_environment(&host, &dup_secrets).is_err());
+
+        let dup_host = vec![
+            ("SystemDrive".to_owned(), "C:".to_owned()),
+            ("SYSTEMDRIVE".to_owned(), "D:".to_owned()),
+        ];
+        assert!(build_runtime_environment(&dup_host, &Secrets::default()).is_err());
     }
 }
