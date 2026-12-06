@@ -52,9 +52,9 @@ const DIR_SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Identity {
-    volume: u32,
+    pub(super) volume: u32,
     pub(super) index: u64,
-    created: u64,
+    pub(super) created: u64,
 }
 
 pub(super) struct Info {
@@ -242,28 +242,18 @@ pub(super) fn directory_is_case_sensitive(directory: &File) -> io::Result<bool> 
     Ok((info.Flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR) != 0)
 }
 
-pub(super) fn set_directory_case_sensitive(directory: &File) -> io::Result<bool> {
+pub(super) fn set_directory_case_sensitive(
+    directory: &File,
+    case_sensitive: bool,
+) -> io::Result<bool> {
     const FILE_CS_FLAG_CASE_SENSITIVE_DIR: u32 = 0x0000_0001;
     const ERROR_NOT_SUPPORTED: i32 = 50;
     const ERROR_INVALID_FUNCTION: i32 = 1;
     const ERROR_INVALID_PARAMETER: i32 = 87;
     const ERROR_DIR_NOT_EMPTY: i32 = 145;
 
-    let mut info = FILE_CASE_SENSITIVE_INFO {
-        Flags: FILE_CS_FLAG_CASE_SENSITIVE_DIR,
-    };
-    // SAFETY: `directory` owns a valid Windows handle and `info` matches `FILE_CASE_SENSITIVE_INFO`.
-    if unsafe {
-        SetFileInformationByHandle(
-            directory.as_raw_handle().cast(),
-            FileCaseSensitiveInfo,
-            (&mut info as *mut FILE_CASE_SENSITIVE_INFO).cast(),
-            size_of::<FILE_CASE_SENSITIVE_INFO>() as u32,
-        )
-    } == 0
-    {
-        let err = io::Error::last_os_error();
-        if err.kind() == io::ErrorKind::PermissionDenied
+    let is_unsupported = |err: &io::Error| {
+        err.kind() == io::ErrorKind::PermissionDenied
             || matches!(
                 err.raw_os_error(),
                 Some(
@@ -273,12 +263,35 @@ pub(super) fn set_directory_case_sensitive(directory: &File) -> io::Result<bool>
                         | ERROR_DIR_NOT_EMPTY
                 )
             )
-        {
-            return Ok(false);
-        }
-        return Err(err);
-    }
-    directory_is_case_sensitive(directory)
+    };
+    crate::python_run::apply_directory_case_sensitivity_with(
+        case_sensitive,
+        |enable| {
+            let mut info = FILE_CASE_SENSITIVE_INFO {
+                Flags: if enable {
+                    FILE_CS_FLAG_CASE_SENSITIVE_DIR
+                } else {
+                    0
+                },
+            };
+            // SAFETY: `directory` owns a valid Windows handle and `info` matches `FILE_CASE_SENSITIVE_INFO`.
+            if unsafe {
+                SetFileInformationByHandle(
+                    directory.as_raw_handle().cast(),
+                    FileCaseSensitiveInfo,
+                    (&mut info as *mut FILE_CASE_SENSITIVE_INFO).cast(),
+                    size_of::<FILE_CASE_SENSITIVE_INFO>() as u32,
+                )
+            } == 0
+            {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        },
+        || directory_is_case_sensitive(directory),
+        is_unsupported,
+    )
 }
 
 pub(super) fn directory(parent: &File, name: &OsStr) -> io::Result<File> {
@@ -306,27 +319,39 @@ pub(super) fn directory_with_case(
     }
 }
 
-pub(super) fn make_directory(parent: &File, name: &OsStr) -> io::Result<File> {
-    make_directory_with_case(parent, name, false, false).map(|(dir, _)| dir)
+pub(super) fn open_directory_for_case_update(
+    parent: &File,
+    name: &OsStr,
+    case_sensitive: bool,
+) -> io::Result<File> {
+    // SAFETY: no security descriptor is supplied.
+    unsafe {
+        open_child_with_policy_case(
+            parent,
+            name,
+            DIR_READ | FILE_WRITE_ATTRIBUTES,
+            DIR_SHARE,
+            FILE_OPEN,
+            FILE_DIRECTORY_FILE,
+            None,
+            WindowsEntryPolicy::StrictNoReparse,
+            case_sensitive,
+        )
+    }
 }
 
 pub(super) fn make_directory_with_case(
     parent: &File,
     name: &OsStr,
-    enable_case_sensitive: bool,
+    requested_case_sensitive: bool,
     parent_case_sensitive: bool,
 ) -> io::Result<(File, bool)> {
-    let access = if enable_case_sensitive {
-        DIR_READ | FILE_WRITE_ATTRIBUTES
-    } else {
-        DIR_READ
-    };
     // SAFETY: no security descriptor is supplied.
     let dir = unsafe {
         open_child_with_policy_case(
             parent,
             name,
-            access,
+            DIR_READ | FILE_WRITE_ATTRIBUTES,
             DIR_SHARE,
             FILE_CREATE,
             FILE_DIRECTORY_FILE,
@@ -335,11 +360,7 @@ pub(super) fn make_directory_with_case(
             parent_case_sensitive,
         )?
     };
-    let case_sensitive = if enable_case_sensitive {
-        set_directory_case_sensitive(&dir)?
-    } else {
-        directory_is_case_sensitive(&dir).unwrap_or(false)
-    };
+    let case_sensitive = set_directory_case_sensitive(&dir, requested_case_sensitive)?;
     Ok((dir, case_sensitive))
 }
 

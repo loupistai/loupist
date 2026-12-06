@@ -310,7 +310,7 @@ fn publishing_a_new_file_does_not_clobber_a_late_destination() {
     let parent = handles.last().unwrap();
     let first = notes.join("first.txt");
     assert_eq!(
-        publish(parent, "first.txt", None, b"guest").unwrap(),
+        publish(parent, "first.txt", None, b"guest", false).unwrap(),
         Published::Written
     );
     assert_eq!(disk::read(first).unwrap(), b"guest");
@@ -318,7 +318,7 @@ fn publishing_a_new_file_does_not_clobber_a_late_destination() {
     let dst = notes.join("late.txt");
     disk::write(&dst, b"other writer").unwrap();
     assert_eq!(
-        publish(parent, "late.txt", None, b"guest").unwrap(),
+        publish(parent, "late.txt", None, b"guest", false).unwrap(),
         Published::Conflict("host_changed")
     );
     assert_eq!(disk::read(&dst).unwrap(), b"other writer");
@@ -700,4 +700,54 @@ fn source_reconciliation_respects_parent_case_sensitivity_for_distinct_siblings_
         assert!(!outputs_host.join("Case.csv").exists());
         assert!(!outputs_host.join("case.csv").exists());
     }
+}
+
+#[test]
+fn staging_preserves_both_directions_of_case_sensitivity_inheritance() {
+    let fixture = Fixture::new();
+    let cs_dir_path = fixture.host("cs_dir");
+    disk::create_dir(&cs_dir_path).unwrap();
+    let ws_handles = fs::open_workspace_absolute(&fixture.roots.workspace).unwrap();
+    let ws_dir = ws_handles.last().unwrap();
+    let ws_cs = fs::directory_is_case_sensitive(ws_dir).unwrap_or(false);
+    let cs_dir = fs::open_directory_for_case_update(ws_dir, "cs_dir".as_ref(), ws_cs).unwrap();
+    if !matches!(fs::set_directory_case_sensitive(&cs_dir, true), Ok(true)) {
+        // Skip the live NTFS direction test on volumes that disable per-directory case sensitivity.
+        return;
+    }
+
+    // Direction 1: CI workspace root -> explicitly CS child (`cs_dir`).
+    let mut upper = fs::create_file_with_case(&cs_dir, "Report.txt".as_ref(), None, true).unwrap();
+    upper.write_all(b"upper").unwrap();
+    let mut lower = fs::create_file_with_case(&cs_dir, "report.txt".as_ref(), None, true).unwrap();
+    lower.write_all(b"lower").unwrap();
+
+    // Direction 2: CS `cs_dir` parent -> explicitly CI child (`ci_child`).
+    let (ci_child, ci_child_cs) =
+        fs::make_directory_with_case(&cs_dir, "ci_child".as_ref(), false, true).unwrap();
+    assert!(!ci_child_cs);
+    assert!(!fs::directory_is_case_sensitive(&ci_child).unwrap());
+    let mut data_file =
+        fs::create_file_with_case(&ci_child, "Data.CSV".as_ref(), None, false).unwrap();
+    data_file.write_all(b"case-insensitive-body").unwrap();
+
+    let prepared = prepare(&fixture.roots).unwrap();
+    let guest_cs_handles = fs::open_absolute(&guest(&prepared, "cs_dir")).unwrap();
+    assert!(fs::directory_is_case_sensitive(guest_cs_handles.last().unwrap()).unwrap());
+    assert_eq!(
+        disk::read(guest(&prepared, "cs_dir/Report.txt")).unwrap(),
+        b"upper"
+    );
+    assert_eq!(
+        disk::read(guest(&prepared, "cs_dir/report.txt")).unwrap(),
+        b"lower"
+    );
+
+    let guest_ci_handles = fs::open_absolute(&guest(&prepared, "cs_dir/ci_child")).unwrap();
+    let guest_ci_dir = guest_ci_handles.last().unwrap();
+    assert!(!fs::directory_is_case_sensitive(guest_ci_dir).unwrap());
+    assert_eq!(
+        disk::read(guest(&prepared, "cs_dir/ci_child/data.csv")).unwrap(),
+        b"case-insensitive-body"
+    );
 }

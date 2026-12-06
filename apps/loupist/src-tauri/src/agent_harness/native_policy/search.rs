@@ -310,73 +310,78 @@ impl Scan<'_> {
                 self.exposure,
             ));
         }
-        let entries = match crate::fs::windows::list_directory_handle(dir_handle) {
-            Ok(entries) => entries,
-            Err(_) => {
-                self.truncated = true;
-                return Ok(());
-            }
-        };
-        for entry in entries {
-            if !self.budget(depth) {
-                break;
-            }
-            self.scanned += 1;
-            let path = directory.join(&entry.name);
-            if !allowed(&path, self.roots, self.exposure) {
-                continue;
-            }
-            if (entry.attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
-                && !entry
-                    .reparse_tag
-                    .is_some_and(crate::fs::is_cloud_reparse_tag)
-            {
-                // Skip non-cloud reparse points (symlinks, junctions) without truncating.
-                continue;
-            }
-            let is_dir = (entry.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-            if recursive && Self::is_ignored(&rules, &path, &entry.name, is_dir) {
-                continue;
-            }
-            if is_dir {
-                match crate::fs::windows::open_child_directory_for_list(dir_handle, &entry.name) {
-                    Ok(child_handle) => {
-                        let Ok(identity) = crate::fs::windows::filesystem_identity(&child_handle)
-                        else {
+        let walk_result = crate::fs::windows::for_each_directory_entry(
+            dir_handle,
+            |entry| -> Result<std::ops::ControlFlow<()>, io::Error> {
+                if !self.budget(depth) {
+                    return Ok(std::ops::ControlFlow::Break(()));
+                }
+                self.scanned += 1;
+                let path = directory.join(&entry.name);
+                if !allowed(&path, self.roots, self.exposure) {
+                    return Ok(std::ops::ControlFlow::Continue(()));
+                }
+                if (entry.attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+                    && !entry
+                        .reparse_tag
+                        .is_some_and(crate::fs::is_cloud_reparse_tag)
+                {
+                    // Skip non-cloud reparse points (symlinks, junctions) without truncating.
+                    return Ok(std::ops::ControlFlow::Continue(()));
+                }
+                let is_dir = (entry.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                if recursive && Self::is_ignored(&rules, &path, &entry.name, is_dir) {
+                    return Ok(std::ops::ControlFlow::Continue(()));
+                }
+                if is_dir {
+                    match crate::fs::windows::open_child_directory_for_list(dir_handle, &entry.name)
+                    {
+                        Ok(child_handle) => {
+                            let Ok(identity) =
+                                crate::fs::windows::filesystem_identity(&child_handle)
+                            else {
+                                self.truncated = true;
+                                return Ok(std::ops::ControlFlow::Continue(()));
+                            };
+                            self.add(&path, true, identity_json(identity.device, identity.inode));
+                            if recursive {
+                                self.walk_windows(&path, &child_handle, true, &rules, depth + 1)?;
+                            }
+                        }
+                        Err(_) => {
                             self.truncated = true;
-                            continue;
-                        };
-                        self.add(&path, true, identity_json(identity.device, identity.inode));
-                        if recursive {
-                            self.walk_windows(&path, &child_handle, true, &rules, depth + 1)?;
                         }
                     }
-                    Err(_) => {
-                        self.truncated = true;
+                } else {
+                    match crate::fs::windows::open_child_for_search_metadata(
+                        dir_handle,
+                        &entry.name,
+                    ) {
+                        Ok(child_handle) => {
+                            if !crate::fs::windows::file_is_regular_disk(&child_handle) {
+                                return Ok(std::ops::ControlFlow::Continue(()));
+                            }
+                            let Ok((identity, links, attrs)) =
+                                crate::fs::windows::file_information(&child_handle)
+                            else {
+                                self.truncated = true;
+                                return Ok(std::ops::ControlFlow::Continue(()));
+                            };
+                            if (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 || links != 1 {
+                                return Ok(std::ops::ControlFlow::Continue(()));
+                            }
+                            self.add(&path, false, identity_json(identity.device, identity.inode));
+                        }
+                        Err(_) => {
+                            self.truncated = true;
+                        }
                     }
                 }
-            } else {
-                match crate::fs::windows::open_child_for_search_metadata(dir_handle, &entry.name) {
-                    Ok(child_handle) => {
-                        if !crate::fs::windows::file_is_regular_disk(&child_handle) {
-                            continue;
-                        }
-                        let Ok((identity, links, attrs)) =
-                            crate::fs::windows::file_information(&child_handle)
-                        else {
-                            self.truncated = true;
-                            continue;
-                        };
-                        if (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 || links != 1 {
-                            continue;
-                        }
-                        self.add(&path, false, identity_json(identity.device, identity.inode));
-                    }
-                    Err(_) => {
-                        self.truncated = true;
-                    }
-                }
-            }
+                Ok(std::ops::ControlFlow::Continue(()))
+            },
+        );
+        if walk_result.is_err() {
+            self.truncated = true;
         }
         Ok(())
     }

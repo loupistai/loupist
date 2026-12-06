@@ -2,6 +2,8 @@ use std::{
     ffi::{c_void, OsStr, OsString},
     fs::File,
     io,
+    mem::{offset_of, size_of},
+    ops::ControlFlow,
     os::windows::{
         ffi::{OsStrExt, OsStringExt},
         io::{AsRawHandle, FromRawHandle},
@@ -17,7 +19,7 @@ use windows_sys::Win32::{
     Storage::FileSystem::{
         ReOpenFile, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT,
         FILE_FLAG_BACKUP_SEMANTICS, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_ID_BOTH_DIR_INFO,
-        FILE_LIST_DIRECTORY, FILE_TRAVERSE, SYNCHRONIZE,
+        FILE_LIST_DIRECTORY, FILE_RENAME_INFO, FILE_TRAVERSE, SYNCHRONIZE,
     },
 };
 
@@ -87,6 +89,13 @@ extern "system" {
         return_single_entry: u8,
         file_name: *const UnicodeString,
         restart_scan: u8,
+    ) -> i32;
+    fn NtSetInformationFile(
+        file_handle: *mut c_void,
+        io_status_block: *mut IoStatusBlock,
+        file_information: *const c_void,
+        length: u32,
+        file_information_class: i32,
     ) -> i32;
 }
 
@@ -424,12 +433,20 @@ fn reopen_directory_for_enumeration(directory: &File) -> io::Result<File> {
     Ok(unsafe { File::from_raw_handle(raw) })
 }
 
-pub(crate) fn list_directory_handle(directory: &File) -> io::Result<Vec<WindowsDirEntry>> {
+pub(crate) enum DirectoryWalkError<E> {
+    Io(io::Error),
+    Visitor(E),
+}
+
+pub(crate) fn for_each_directory_entry<E>(
+    directory: &File,
+    mut visit: impl FnMut(WindowsDirEntry) -> Result<ControlFlow<()>, E>,
+) -> Result<bool, DirectoryWalkError<E>> {
     const FILE_ID_BOTH_DIRECTORY_INFORMATION: i32 = 37;
 
-    let enum_handle = reopen_directory_for_enumeration(directory)?;
+    let enum_handle =
+        reopen_directory_for_enumeration(directory).map_err(DirectoryWalkError::Io)?;
     let mut storage = [0u64; 1024];
-    let mut entries = Vec::new();
     let mut restart_scan = 1u8;
 
     loop {
@@ -453,30 +470,33 @@ pub(crate) fn list_directory_handle(directory: &File) -> io::Result<Vec<WindowsD
         };
         restart_scan = 0;
         if status == STATUS_NO_MORE_FILES || status == STATUS_NO_SUCH_FILE {
-            break;
+            return Ok(true);
         }
         if status < 0 {
             // SAFETY: `RtlNtStatusToDosError` converts any NTSTATUS code.
             let code = unsafe { RtlNtStatusToDosError(status) };
-            return Err(io::Error::from_raw_os_error(code as i32));
+            return Err(DirectoryWalkError::Io(io::Error::from_raw_os_error(
+                code as i32,
+            )));
         }
         // SAFETY: successful `NtQueryDirectoryFile` initialized `status_block`.
         let written = unsafe { status_block.assume_init().information };
         let capacity = std::mem::size_of_val(&storage);
         if written == 0 {
-            break;
+            return Ok(true);
         }
         if written > capacity {
-            return Err(io::Error::new(
+            return Err(DirectoryWalkError::Io(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "directory query returned invalid byte count",
-            ));
+            )));
         }
         // SAFETY: `written <= capacity` bytes in `storage` were populated by `NtQueryDirectoryFile`.
         let bytes = unsafe { std::slice::from_raw_parts(storage.as_ptr().cast::<u8>(), written) };
         let mut offset = 0usize;
         loop {
-            let parsed = parse_file_id_both_dir_entry(bytes, offset, written)?;
+            let parsed = parse_file_id_both_dir_entry(bytes, offset, written)
+                .map_err(DirectoryWalkError::Io)?;
             let mut wide = Vec::with_capacity(parsed.name_utf16_bytes.len() / 2);
             for chunk in parsed.name_utf16_bytes.chunks_exact(2) {
                 wide.push(u16::from_le_bytes([chunk[0], chunk[1]]));
@@ -485,12 +505,16 @@ pub(crate) fn list_directory_handle(directory: &File) -> io::Result<Vec<WindowsD
             if name != OsStr::new(".") && name != OsStr::new("..") {
                 let reparse_tag = ((parsed.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
                     .then_some(parsed.ea_size);
-                entries.push(WindowsDirEntry {
+                match visit(WindowsDirEntry {
                     name,
                     attributes: parsed.file_attributes,
                     reparse_tag,
                     file_id: parsed.file_id,
-                });
+                }) {
+                    Ok(ControlFlow::Continue(())) => {}
+                    Ok(ControlFlow::Break(())) => return Ok(false),
+                    Err(err) => return Err(DirectoryWalkError::Visitor(err)),
+                }
             }
             if parsed.next_entry_offset == 0 {
                 break;
@@ -498,8 +522,81 @@ pub(crate) fn list_directory_handle(directory: &File) -> io::Result<Vec<WindowsD
             offset += parsed.next_entry_offset as usize;
         }
     }
+}
 
-    Ok(entries)
+pub(crate) fn rename_child_replace(
+    file: &File,
+    target_dir: &File,
+    target_name: &OsStr,
+) -> io::Result<()> {
+    const FILE_RENAME_INFORMATION: i32 = 10;
+    const FILE_RENAME_INFORMATION_EX: i32 = 65;
+    const FILE_RENAME_FLAG_REPLACE_IF_EXISTS: u32 = 0x0000_0001;
+    const FILE_RENAME_FLAG_POSIX_SEMANTICS: u32 = 0x0000_0002;
+    const STATUS_INVALID_INFO_CLASS: i32 = 0xC000_0003u32 as i32;
+    const STATUS_INVALID_PARAMETER: i32 = 0xC000_000Du32 as i32;
+    const STATUS_NOT_SUPPORTED: i32 = 0xC000_00BBu32 as i32;
+
+    let wide = encode_validated_child_name(target_name)?;
+    let name_bytes = u32::try_from(std::mem::size_of_val(wide.as_slice()))
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid rename target"))?;
+    let name_offset = offset_of!(FILE_RENAME_INFO, FileName);
+    let total_bytes = (size_of::<FILE_RENAME_INFO>() as u32)
+        .checked_add(name_bytes)
+        .ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "rename target name too long")
+        })?;
+    let mut storage = vec![0usize; (total_bytes as usize).div_ceil(size_of::<usize>())];
+    let rename = storage.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    let mut status_block = std::mem::MaybeUninit::<IoStatusBlock>::uninit();
+    // SAFETY: `storage` is pointer-aligned, zero-initialized, and covers
+    // `FILE_RENAME_INFO` plus `wide` UTF-16 code units; `file` and `target_dir`
+    // remain live across both synchronous calls.
+    let status = unsafe {
+        (*rename).Anonymous.Flags =
+            FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+        (*rename).RootDirectory = target_dir.as_raw_handle();
+        (*rename).FileNameLength = name_bytes;
+        ptr::copy_nonoverlapping(
+            wide.as_ptr(),
+            storage
+                .as_mut_ptr()
+                .cast::<u8>()
+                .add(name_offset)
+                .cast::<u16>(),
+            wide.len(),
+        );
+        let ex_status = NtSetInformationFile(
+            file.as_raw_handle(),
+            status_block.as_mut_ptr(),
+            rename.cast(),
+            total_bytes,
+            FILE_RENAME_INFORMATION_EX,
+        );
+        if matches!(
+            ex_status,
+            STATUS_INVALID_INFO_CLASS | STATUS_INVALID_PARAMETER | STATUS_NOT_SUPPORTED
+        ) {
+            (*rename).Anonymous.Flags = 0;
+            (*rename).Anonymous.ReplaceIfExists = true;
+            NtSetInformationFile(
+                file.as_raw_handle(),
+                status_block.as_mut_ptr(),
+                rename.cast(),
+                total_bytes,
+                FILE_RENAME_INFORMATION,
+            )
+        } else {
+            ex_status
+        }
+    };
+    if status < 0 {
+        // SAFETY: `RtlNtStatusToDosError` converts any NTSTATUS code.
+        let code = unsafe { RtlNtStatusToDosError(status) };
+        Err(io::Error::from_raw_os_error(code as i32))
+    } else {
+        Ok(())
+    }
 }
 
 pub(crate) fn create_child_directory(parent: &File, name: &OsStr) -> io::Result<File> {

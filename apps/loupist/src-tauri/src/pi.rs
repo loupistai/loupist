@@ -41,8 +41,8 @@ use crate::fs::windows::add_open_reparse_point_flag;
     any(test, not(debug_assertions), feature = "windows-distribution")
 ))]
 use crate::fs::windows::{
-    file_information, file_is_regular_disk, filesystem_identity, list_directory_handle,
-    open_child_no_reparse, open_directory_no_reparse_with_access,
+    file_information, file_is_regular_disk, filesystem_identity, for_each_directory_entry,
+    open_child_no_reparse, open_directory_no_reparse_with_access, DirectoryWalkError,
 };
 #[cfg(windows)]
 use crate::process_lease::ChildProcessJob;
@@ -69,11 +69,7 @@ use tokio::{
     time::timeout,
 };
 
-#[cfg(any(
-    test,
-    not(debug_assertions),
-    all(windows, feature = "windows-distribution")
-))]
+#[cfg(any(not(debug_assertions), all(windows, feature = "windows-distribution")))]
 use std::sync::OnceLock;
 
 pub const PI_VERSION: &str = "1.5.2";
@@ -1025,381 +1021,10 @@ fn runtime_file_stamp(
     not(debug_assertions),
     all(windows, feature = "windows-distribution")
 ))]
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct DirectoryLeaseKey {
-    dev: u64,
-    ino: u64,
-}
-
-#[cfg(all(
-    windows,
-    any(test, not(debug_assertions), feature = "windows-distribution")
-))]
-struct OwnedLocalSecurityDescriptor(usize);
-
-#[cfg(all(
-    windows,
-    any(test, not(debug_assertions), feature = "windows-distribution")
-))]
-impl Drop for OwnedLocalSecurityDescriptor {
-    fn drop(&mut self) {
-        if self.0 != 0 {
-            // SAFETY: `self.0` came from Win32 `LocalAlloc` via GetSecurityInfo/SDDL.
-            unsafe {
-                windows_sys::Win32::Foundation::LocalFree(self.0 as *mut std::ffi::c_void);
-            }
-        }
-    }
-}
-
-#[cfg(all(
-    windows,
-    any(test, not(debug_assertions), feature = "windows-distribution")
-))]
-struct WindowsDaclRestore {
-    old_sd: OwnedLocalSecurityDescriptor,
-    was_protected: bool,
-}
-
-#[cfg(any(
-    test,
-    not(debug_assertions),
-    all(windows, feature = "windows-distribution")
-))]
-struct FrozenDirectoryState {
-    refcount: usize,
-    dir_handle: File,
-    #[cfg(unix)]
-    original_mode: Option<u32>,
-    #[cfg(windows)]
-    original_dacl: Option<WindowsDaclRestore>,
-}
-
-#[cfg(any(
-    test,
-    not(debug_assertions),
-    all(windows, feature = "windows-distribution")
-))]
-static FROZEN_DIR_LEASES: OnceLock<
-    std::sync::Mutex<std::collections::HashMap<DirectoryLeaseKey, FrozenDirectoryState>>,
-> = OnceLock::new();
-
-#[cfg(any(
-    test,
-    not(debug_assertions),
-    all(windows, feature = "windows-distribution")
-))]
-fn frozen_dir_leases(
-) -> &'static std::sync::Mutex<std::collections::HashMap<DirectoryLeaseKey, FrozenDirectoryState>> {
-    FROZEN_DIR_LEASES.get_or_init(Default::default)
-}
-
-#[cfg(any(
-    test,
-    not(debug_assertions),
-    all(windows, feature = "windows-distribution")
-))]
-struct FrozenDirectoryLease {
-    key: DirectoryLeaseKey,
-}
-
-#[cfg(any(
-    test,
-    not(debug_assertions),
-    all(windows, feature = "windows-distribution")
-))]
-impl Drop for FrozenDirectoryLease {
-    fn drop(&mut self) {
-        let mut table = frozen_dir_leases()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let Some(state) = table.get_mut(&self.key) else {
-            return;
-        };
-        if state.refcount > 1 {
-            state.refcount -= 1;
-            return;
-        }
-        let Some(state) = table.remove(&self.key) else {
-            return;
-        };
-        #[cfg(unix)]
-        if let Some(mode) = state.original_mode {
-            use std::os::fd::AsRawFd;
-            // SAFETY: `state.dir_handle` is a valid directory fd owned here.
-            let _ = unsafe { libc::fchmod(state.dir_handle.as_raw_fd(), mode as libc::mode_t) };
-        }
-        #[cfg(windows)]
-        if let Some(ref restore) = state.original_dacl {
-            use std::os::windows::io::AsRawHandle;
-            use windows_sys::Win32::Security::{
-                Authorization::{SetSecurityInfo, SE_FILE_OBJECT},
-                GetSecurityDescriptorDacl, ACL, DACL_SECURITY_INFORMATION,
-                PROTECTED_DACL_SECURITY_INFORMATION, UNPROTECTED_DACL_SECURITY_INFORMATION,
-            };
-            let mut present = 0;
-            let mut dacl: *mut ACL = std::ptr::null_mut();
-            let mut defaulted = 0;
-            // SAFETY: `restore.old_sd.0` points to a valid Win32 security descriptor.
-            let ok = unsafe {
-                GetSecurityDescriptorDacl(
-                    restore.old_sd.0 as *mut std::ffi::c_void,
-                    &mut present,
-                    &mut dacl,
-                    &mut defaulted,
-                )
-            };
-            if ok != 0 {
-                let flags = DACL_SECURITY_INFORMATION
-                    | if restore.was_protected {
-                        PROTECTED_DACL_SECURITY_INFORMATION
-                    } else {
-                        UNPROTECTED_DACL_SECURITY_INFORMATION
-                    };
-                // SAFETY: `state.dir_handle` is open with WRITE_DAC and `dacl` is valid while `old_sd` lives.
-                let _ = unsafe {
-                    SetSecurityInfo(
-                        state.dir_handle.as_raw_handle(),
-                        SE_FILE_OBJECT,
-                        flags,
-                        std::ptr::null_mut(),
-                        std::ptr::null_mut(),
-                        if present != 0 { dacl } else { std::ptr::null() },
-                        std::ptr::null(),
-                    )
-                };
-            }
-        }
-        drop(state);
-    }
-}
-
-#[cfg(any(
-    test,
-    not(debug_assertions),
-    all(windows, feature = "windows-distribution")
-))]
 #[must_use]
 pub struct VerifiedRuntimeTreeGuard {
-    _leases: Vec<FrozenDirectoryLease>,
     #[cfg(windows)]
     _handles: Vec<Arc<File>>,
-}
-
-#[cfg(all(unix, any(test, not(debug_assertions))))]
-fn acquire_freeze_lease(dir: &File) -> Result<FrozenDirectoryLease, PiError> {
-    use std::os::fd::AsRawFd;
-    use std::os::unix::fs::MetadataExt;
-
-    let meta = dir.metadata()?;
-    if !meta.is_dir() {
-        return Err(PiError::UntrustedRuntime);
-    }
-    let key = DirectoryLeaseKey {
-        dev: meta.dev(),
-        ino: meta.ino(),
-    };
-    let mut table = frozen_dir_leases()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if let Some(existing) = table.get_mut(&key) {
-        existing.refcount += 1;
-        return Ok(FrozenDirectoryLease { key });
-    }
-
-    let mode = meta.mode();
-    let original_mode = if (mode & 0o222) != 0 {
-        let frozen = mode & !0o222;
-        // SAFETY: `dir` owns a live directory descriptor.
-        let rc = unsafe { libc::fchmod(dir.as_raw_fd(), frozen as libc::mode_t) };
-        if rc == 0 {
-            Some(mode)
-        } else {
-            let err = io::Error::last_os_error();
-            // SAFETY: `geteuid` is thread-safe and takes no arguments.
-            let euid = unsafe { libc::geteuid() };
-            let read_only_fs = err.raw_os_error() == Some(libc::EROFS);
-            let non_writable_other_owner = (err.raw_os_error() == Some(libc::EPERM)
-                || err.kind() == io::ErrorKind::PermissionDenied)
-                && meta.uid() != euid
-                && (mode & 0o022) == 0;
-            if read_only_fs || non_writable_other_owner {
-                None
-            } else {
-                return Err(PiError::UntrustedRuntime);
-            }
-        }
-    } else {
-        None
-    };
-
-    let dir_handle = dir.try_clone()?;
-    table.insert(
-        key,
-        FrozenDirectoryState {
-            refcount: 1,
-            dir_handle,
-            original_mode,
-        },
-    );
-    Ok(FrozenDirectoryLease { key })
-}
-
-#[cfg(all(
-    windows,
-    any(test, not(debug_assertions), feature = "windows-distribution")
-))]
-fn acquire_freeze_lease(dir: &File) -> Result<FrozenDirectoryLease, PiError> {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle};
-    use windows_sys::Win32::{
-        Foundation::INVALID_HANDLE_VALUE,
-        Security::{
-            Authorization::{
-                ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
-                SetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT,
-            },
-            GetSecurityDescriptorControl, GetSecurityDescriptorDacl, ACL,
-            DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
-            SE_DACL_PROTECTED,
-        },
-        Storage::FileSystem::{
-            ReOpenFile, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_FLAG_BACKUP_SEMANTICS,
-            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        },
-    };
-
-    let identity = filesystem_identity(dir).map_err(|_| PiError::UntrustedRuntime)?;
-    let key = DirectoryLeaseKey {
-        dev: identity.device,
-        ino: identity.inode,
-    };
-    let mut table = frozen_dir_leases()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if let Some(existing) = table.get_mut(&key) {
-        existing.refcount += 1;
-        return Ok(FrozenDirectoryLease { key });
-    }
-
-    // Check whether the current process can add files/subdirectories here. If not
-    // (e.g. a read-only admin install under Program Files), leave the ACL untouched.
-    // SAFETY: `dir` owns a live Windows directory handle.
-    let probe_raw = unsafe {
-        ReOpenFile(
-            dir.as_raw_handle(),
-            FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-        )
-    };
-    let original_dacl = if probe_raw.is_null() || probe_raw == INVALID_HANDLE_VALUE {
-        let err = io::Error::last_os_error();
-        if err.kind() == io::ErrorKind::PermissionDenied {
-            None
-        } else {
-            return Err(PiError::UntrustedRuntime);
-        }
-    } else {
-        // SAFETY: `probe_raw` succeeded and is closed immediately before changing DACL.
-        drop(unsafe { File::from_raw_handle(probe_raw) });
-
-        let mut old_dacl: *mut ACL = std::ptr::null_mut();
-        let mut old_sd_raw: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-        // SAFETY: `dir` is open with READ_CONTROL | WRITE_DAC.
-        let status = unsafe {
-            GetSecurityInfo(
-                dir.as_raw_handle(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut old_dacl,
-                std::ptr::null_mut(),
-                &mut old_sd_raw,
-            )
-        };
-        if status != 0 || old_sd_raw.is_null() {
-            return Err(PiError::UntrustedRuntime);
-        }
-        let old_sd = OwnedLocalSecurityDescriptor(old_sd_raw as usize);
-        let mut control: u16 = 0;
-        let mut revision: u32 = 0;
-        // SAFETY: `old_sd_raw` is a valid security descriptor owned by `old_sd`.
-        if unsafe { GetSecurityDescriptorControl(old_sd_raw, &mut control, &mut revision) } == 0 {
-            return Err(PiError::UntrustedRuntime);
-        }
-        let was_protected = (control & SE_DACL_PROTECTED) != 0;
-
-        let sid =
-            crate::broker::current_user_sid_string().map_err(|_| PiError::UntrustedRuntime)?;
-        let sddl: Vec<u16> = format!("D:P(A;;GA;;;SY)(A;;GRGXWD;;;{sid})")
-            .encode_utf16()
-            .chain([0])
-            .collect();
-        let mut new_sd_raw: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-        // SAFETY: `sddl` is NUL-terminated.
-        if unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                sddl.as_ptr(),
-                SDDL_REVISION_1,
-                &mut new_sd_raw,
-                std::ptr::null_mut(),
-            )
-        } == 0
-            || new_sd_raw.is_null()
-        {
-            return Err(PiError::UntrustedRuntime);
-        }
-        let new_sd = OwnedLocalSecurityDescriptor(new_sd_raw as usize);
-        let mut present = 0;
-        let mut new_dacl: *mut ACL = std::ptr::null_mut();
-        let mut defaulted = 0;
-        // SAFETY: `new_sd_raw` is owned by `new_sd`.
-        if unsafe {
-            GetSecurityDescriptorDacl(new_sd_raw, &mut present, &mut new_dacl, &mut defaulted)
-        } == 0
-            || present == 0
-            || new_dacl.is_null()
-        {
-            return Err(PiError::UntrustedRuntime);
-        }
-        // SAFETY: `dir` is open with WRITE_DAC and `new_dacl` lives inside `new_sd`.
-        let set_status = unsafe {
-            SetSecurityInfo(
-                dir.as_raw_handle(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                new_dacl.cast_const(),
-                std::ptr::null(),
-            )
-        };
-        drop(new_sd);
-        if set_status != 0 {
-            return Err(PiError::UntrustedRuntime);
-        }
-        Some(WindowsDaclRestore {
-            old_sd,
-            was_protected,
-        })
-    };
-
-    let dir_handle = dir.try_clone()?;
-    table.insert(
-        key,
-        FrozenDirectoryState {
-            refcount: 1,
-            dir_handle,
-            original_dacl,
-        },
-    );
-    Ok(FrozenDirectoryLease { key })
-}
-
-#[cfg(all(not(any(unix, windows)), any(test, not(debug_assertions))))]
-fn acquire_freeze_lease(_dir: &File) -> Result<FrozenDirectoryLease, PiError> {
-    Err(PiError::UntrustedRuntime)
 }
 
 #[cfg(all(not(debug_assertions), not(feature = "windows-distribution")))]
@@ -1465,7 +1090,6 @@ fn pi_runtime_tree_digest(
     runtime_dir: &Path,
 ) -> Result<VerifiedRuntimeTree, PiError> {
     let mut records = Vec::new();
-    let mut leases = Vec::new();
     #[cfg(windows)]
     let mut handles = Vec::new();
     let mut pending_inserts = Vec::new();
@@ -1477,7 +1101,6 @@ fn pi_runtime_tree_digest(
         &mut entries,
         &mut bytes,
         &mut records,
-        &mut leases,
         #[cfg(windows)]
         &mut handles,
         &mut pending_inserts,
@@ -1494,7 +1117,6 @@ fn pi_runtime_tree_digest(
     Ok(VerifiedRuntimeTree {
         digest: hex::encode(tree.finalize()),
         guard: VerifiedRuntimeTreeGuard {
-            _leases: leases,
             #[cfg(windows)]
             _handles: handles,
         },
@@ -1503,14 +1125,12 @@ fn pi_runtime_tree_digest(
 }
 
 #[cfg(all(unix, any(test, not(debug_assertions))))]
-#[allow(clippy::too_many_arguments)]
 fn collect_pi_runtime_tree(
     cache: &PinnedRuntimeTreeCache,
     runtime_dir: &Path,
     entries: &mut usize,
     bytes: &mut u64,
     records: &mut Vec<(String, u8, u64, [u8; 32])>,
-    leases: &mut Vec<FrozenDirectoryLease>,
     pending_inserts: &mut Vec<(PathBuf, CachedRuntimeFile)>,
 ) -> Result<(), PiError> {
     use rustix::fs::{open, Mode, OFlags};
@@ -1531,7 +1151,6 @@ fn collect_pi_runtime_tree(
         entries,
         bytes,
         records,
-        leases,
         pending_inserts,
     )
 }
@@ -1547,7 +1166,6 @@ fn collect_pi_runtime_dir_unix(
     entries: &mut usize,
     bytes: &mut u64,
     records: &mut Vec<(String, u8, u64, [u8; 32])>,
-    leases: &mut Vec<FrozenDirectoryLease>,
     pending_inserts: &mut Vec<(PathBuf, CachedRuntimeFile)>,
 ) -> Result<(), PiError> {
     use rustix::fs::{openat, statat, AtFlags, Dir, FileType, Mode, OFlags};
@@ -1561,8 +1179,6 @@ fn collect_pi_runtime_dir_unix(
         return Err(PiError::UntrustedRuntime);
     }
 
-    // Acquire write-freeze lease BEFORE enumerating children or opening files.
-    leases.push(acquire_freeze_lease(dir)?);
     let stream = Dir::read_from(dir).map_err(io::Error::from)?;
     for entry in stream {
         let entry = entry.map_err(io::Error::from)?;
@@ -1603,7 +1219,6 @@ fn collect_pi_runtime_dir_unix(
                     entries,
                     bytes,
                     records,
-                    leases,
                     pending_inserts,
                 )?;
             }
@@ -1682,26 +1297,15 @@ fn collect_pi_runtime_tree(
     entries: &mut usize,
     bytes: &mut u64,
     records: &mut Vec<(String, u8, u64, [u8; 32])>,
-    leases: &mut Vec<FrozenDirectoryLease>,
     handles: &mut Vec<Arc<File>>,
     pending_inserts: &mut Vec<(PathBuf, CachedRuntimeFile)>,
 ) -> Result<(), PiError> {
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_LIST_DIRECTORY, FILE_TRAVERSE, READ_CONTROL, WRITE_DAC,
-    };
+    use windows_sys::Win32::Storage::FileSystem::{FILE_LIST_DIRECTORY, FILE_TRAVERSE};
     const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
 
-    let full_access =
-        FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE | READ_CONTROL | WRITE_DAC;
     let read_access = FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE;
-    let root_dir = match open_directory_no_reparse_with_access(runtime_dir, full_access) {
-        Ok(dir) => dir,
-        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-            open_directory_no_reparse_with_access(runtime_dir, read_access)
-                .map_err(|_| PiError::UntrustedRuntime)?
-        }
-        Err(_) => return Err(PiError::UntrustedRuntime),
-    };
+    let root_dir = open_directory_no_reparse_with_access(runtime_dir, read_access)
+        .map_err(|_| PiError::UntrustedRuntime)?;
     collect_pi_runtime_dir_windows(
         cache,
         Arc::new(root_dir),
@@ -1711,7 +1315,6 @@ fn collect_pi_runtime_tree(
         entries,
         bytes,
         records,
-        leases,
         handles,
         pending_inserts,
     )
@@ -1731,14 +1334,13 @@ fn collect_pi_runtime_dir_windows(
     entries: &mut usize,
     bytes: &mut u64,
     records: &mut Vec<(String, u8, u64, [u8; 32])>,
-    leases: &mut Vec<FrozenDirectoryLease>,
     handles: &mut Vec<Arc<File>>,
     pending_inserts: &mut Vec<(PathBuf, CachedRuntimeFile)>,
 ) -> Result<(), PiError> {
+    use std::ops::ControlFlow;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_GENERIC_READ,
-        FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, READ_CONTROL,
-        WRITE_DAC,
+        FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
     };
     const MAX_ENTRIES: usize = 20_000;
     const MAX_DEPTH: usize = 64;
@@ -1750,11 +1352,10 @@ fn collect_pi_runtime_dir_windows(
     if depth > MAX_DEPTH {
         return Err(PiError::UntrustedRuntime);
     }
-    // Acquire freeze lease and retain directory handle BEFORE enumerating entries.
-    leases.push(acquire_freeze_lease(&dir)?);
+    // Retain directory handles (without FILE_SHARE_DELETE) without mutating
+    // installed directory permissions or DACLs.
     handles.push(dir.clone());
-    let dir_entries = list_directory_handle(&dir).map_err(|_| PiError::UntrustedRuntime)?;
-    for entry in dir_entries {
+    let walk = for_each_directory_entry(&dir, |entry| -> Result<ControlFlow<()>, PiError> {
         *entries += 1;
         if *entries > MAX_ENTRIES {
             return Err(PiError::UntrustedRuntime);
@@ -1771,32 +1372,19 @@ fn collect_pi_runtime_dir_windows(
         let path = dir_path.join(&entry.name);
         if (entry.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 {
             records.push((relative.clone(), b'd', 0, [0; 32]));
+            // SAFETY: no security descriptor is passed.
             let child_dir = unsafe {
-                match open_child_no_reparse(
+                open_child_no_reparse(
                     &dir,
                     &entry.name,
-                    FILE_LIST_DIRECTORY | FILE_TRAVERSE | READ_CONTROL | WRITE_DAC,
+                    FILE_LIST_DIRECTORY | FILE_TRAVERSE,
                     FILE_SHARE_READ | FILE_SHARE_WRITE,
                     FILE_OPEN,
                     FILE_DIRECTORY_FILE,
                     None,
-                ) {
-                    Ok(child) => child,
-                    Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
-                        open_child_no_reparse(
-                            &dir,
-                            &entry.name,
-                            FILE_LIST_DIRECTORY | FILE_TRAVERSE,
-                            FILE_SHARE_READ | FILE_SHARE_WRITE,
-                            FILE_OPEN,
-                            FILE_DIRECTORY_FILE,
-                            None,
-                        )
-                        .map_err(|_| PiError::UntrustedRuntime)?
-                    }
-                    Err(_) => return Err(PiError::UntrustedRuntime),
-                }
-            };
+                )
+            }
+            .map_err(|_| PiError::UntrustedRuntime)?;
             collect_pi_runtime_dir_windows(
                 cache,
                 Arc::new(child_dir),
@@ -1806,7 +1394,6 @@ fn collect_pi_runtime_dir_windows(
                 entries,
                 bytes,
                 records,
-                leases,
                 handles,
                 pending_inserts,
             )?;
@@ -1881,19 +1468,22 @@ fn collect_pi_runtime_dir_windows(
             handles.push(retained_handle);
             records.push((relative, b'f', len, digest_bytes));
         }
+        Ok(ControlFlow::Continue(()))
+    });
+    match walk {
+        Ok(_) => Ok(()),
+        Err(DirectoryWalkError::Visitor(err)) => Err(err),
+        Err(DirectoryWalkError::Io(_)) => Err(PiError::UntrustedRuntime),
     }
-    Ok(())
 }
 
 #[cfg(all(not(any(unix, windows)), any(test, not(debug_assertions))))]
-#[allow(clippy::too_many_arguments)]
 fn collect_pi_runtime_tree(
     _cache: &PinnedRuntimeTreeCache,
     _runtime_dir: &Path,
     _entries: &mut usize,
     _bytes: &mut u64,
     _records: &mut Vec<(String, u8, u64, [u8; 32])>,
-    _leases: &mut Vec<FrozenDirectoryLease>,
     _pending_inserts: &mut Vec<(PathBuf, CachedRuntimeFile)>,
 ) -> Result<(), PiError> {
     Err(PiError::UntrustedRuntime)

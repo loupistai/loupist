@@ -931,47 +931,68 @@ fn runtime_tree_cache_detects_unexpected_files_added_after_initial_verification(
 }
 
 #[test]
-fn verified_runtime_tree_guard_freezes_directories_with_refcounted_overlap_and_restores_on_drop() {
+fn verified_runtime_tree_guard_does_not_mutate_directory_permissions_and_detects_tampering() {
     let dir = tempfile::tempdir().unwrap();
     let sub = dir.path().join("sub");
     std::fs::create_dir(&sub).unwrap();
     std::fs::write(dir.path().join("entry.js"), b"console.log('ok');").unwrap();
     std::fs::write(sub.join("helper.js"), b"export const ok = true;").unwrap();
 
+    #[cfg(unix)]
+    let (root_mode_before, sub_mode_before) = {
+        use std::os::unix::fs::PermissionsExt;
+        (
+            std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777,
+            std::fs::metadata(&sub).unwrap().permissions().mode() & 0o777,
+        )
+    };
+
     let cache = PinnedRuntimeTreeCache::default();
     let expected_digest = pi_runtime_tree_digest(&cache, dir.path()).unwrap().digest;
 
-    // Hold two overlapping freeze leases simultaneously.
+    // Acquire overlapping guards without mutating directory permissions or ACLs.
     let guard_a =
         verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest).unwrap();
     let guard_b =
         verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest).unwrap();
 
-    // Neither the runtime root nor its child directory accepts new files while frozen.
-    assert_eq!(
-        std::fs::write(dir.path().join("dropin.txt"), b"evil")
-            .unwrap_err()
-            .kind(),
-        std::io::ErrorKind::PermissionDenied
-    );
-    assert_eq!(
-        std::fs::write(sub.join("dropin-child.txt"), b"evil")
-            .unwrap_err()
-            .kind(),
-        std::io::ErrorKind::PermissionDenied
-    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777,
+            root_mode_before
+        );
+        assert_eq!(
+            std::fs::metadata(&sub).unwrap().permissions().mode() & 0o777,
+            sub_mode_before
+        );
+    }
 
-    // Dropping the first guard leaves the directories frozen until the last overlapping lease drops.
     drop(guard_a);
-    assert_eq!(
-        std::fs::write(dir.path().join("dropin-after-a.txt"), b"still frozen")
-            .unwrap_err()
-            .kind(),
-        std::io::ErrorKind::PermissionDenied
-    );
-
-    // After the final guard drops, original permissions are restored cleanly.
+    let guard_c =
+        verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest).unwrap();
     drop(guard_b);
-    std::fs::write(dir.path().join("restored.txt"), b"ok").unwrap();
-    std::fs::write(sub.join("restored-child.txt"), b"ok").unwrap();
+    drop(guard_c);
+
+    // Permissions remain untouched regardless of guard lifetime.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777,
+            root_mode_before
+        );
+        assert_eq!(
+            std::fs::metadata(&sub).unwrap().permissions().mode() & 0o777,
+            sub_mode_before
+        );
+    }
+
+    // Tampered file content is rejected on verification.
+    std::fs::write(sub.join("helper.js"), b"export const ok = false;").unwrap();
+    assert!(matches!(
+        verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest),
+        Err(PiError::UntrustedRuntime)
+    ));
 }

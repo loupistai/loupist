@@ -27,11 +27,11 @@ mod private;
 mod relative;
 pub(crate) use private::private_directory_security;
 pub(crate) use relative::{
-    create_child_directory, list_directory_handle, open_child_directory,
+    create_child_directory, for_each_directory_entry, open_child_directory,
     open_child_directory_for_list, open_child_for_probe, open_child_for_reveal,
     open_child_for_search_metadata, open_child_no_reparse, open_child_regular,
     open_child_regular_for_access, open_child_regular_for_write, open_child_with_policy,
-    open_child_with_policy_case, WindowsDirEntry,
+    open_child_with_policy_case, rename_child_replace, DirectoryWalkError, WindowsDirEntry,
 };
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
@@ -997,7 +997,7 @@ mod tests {
     }
 
     #[test]
-    fn list_directory_handle_and_open_child_directory_for_list_do_not_clobber_cursors() {
+    fn for_each_directory_entry_streams_boundedly_without_clobbering_cursors() {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path();
         std::fs::create_dir(root.join("alpha")).unwrap();
@@ -1007,14 +1007,26 @@ mod tests {
         let dir = open_workspace_directory_for_list(root).unwrap();
         let alpha = open_child_directory_for_list(&dir, std::ffi::OsStr::new("alpha")).unwrap();
         drop(alpha);
-        let listed: Vec<_> = list_directory_handle(&dir)
-            .unwrap()
-            .into_iter()
-            .map(|entry| entry.name.to_string_lossy().into_owned())
-            .collect();
+        let mut listed = Vec::new();
+        let completed = for_each_directory_entry(&dir, |entry| -> Result<_, ()> {
+            listed.push(entry.name.to_string_lossy().into_owned());
+            Ok(std::ops::ControlFlow::Continue(()))
+        })
+        .unwrap_or_else(|_| panic!("streaming enumeration failed"));
+        assert!(completed);
         assert!(listed.contains(&"alpha".to_owned()), "{listed:?}");
         assert!(listed.contains(&"beta".to_owned()), "{listed:?}");
         assert!(listed.contains(&"note.txt".to_owned()), "{listed:?}");
+
+        let mut bounded = Vec::new();
+        let early = for_each_directory_entry(&dir, |entry| -> Result<_, ()> {
+            bounded.push(entry.name.to_string_lossy().into_owned());
+            Ok(std::ops::ControlFlow::Break(()))
+        })
+        .unwrap_or_else(|_| panic!("bounded enumeration failed"));
+        assert!(!early);
+        assert_eq!(bounded.len(), 1);
+
         let beta = open_child_directory_for_list(&dir, std::ffi::OsStr::new("beta")).unwrap();
         assert!(filesystem_identity(&beta).is_ok());
     }

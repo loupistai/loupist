@@ -428,61 +428,71 @@ fn take_persisted_install_error(app_data_dir: &std::path::Path) -> Option<String
 
 #[cfg(any(windows, test))]
 fn persist_install_error(app_data_dir: &std::path::Path, code: UpdateInstallErrorCode) {
-    use std::io::Write;
+    let _ = persist_install_error_with_stage(app_data_dir, code, |file, bytes| {
+        use std::io::Write;
+        file.write_all(bytes)?;
+        file.sync_all()
+    });
+}
 
+#[cfg(any(windows, test))]
+fn persist_install_error_with_stage(
+    app_data_dir: &std::path::Path,
+    code: UpdateInstallErrorCode,
+    mut stage: impl FnMut(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use rustix::fs::{
             open, openat, renameat, statat, unlinkat, AtFlags, FileType, Mode, OFlags,
         };
 
-        let Ok(dir_fd) = open(
+        let dir_fd = open(
             app_data_dir,
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
-        ) else {
-            return;
-        };
-        if let Ok(stat) = statat(
-            &dir_fd,
-            UPDATE_INSTALL_ERROR_FILE,
-            AtFlags::SYMLINK_NOFOLLOW,
-        ) {
-            if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
-                return;
-            }
-        }
+        )?;
         let tmp_name = format!(
             ".{UPDATE_INSTALL_ERROR_FILE}.{}.tmp",
             uuid::Uuid::new_v4().simple()
         );
-        let Ok(fd) = openat(
+        let fd = openat(
             &dir_fd,
             &tmp_name,
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::from_bits_truncate(0o600),
-        ) else {
-            return;
-        };
+        )?;
         let mut file = std::fs::File::from(fd);
-        if file.write_all(code.as_token().as_bytes()).is_err() || file.sync_all().is_err() {
+        if let Err(err) = stage(&mut file, code.as_token().as_bytes()) {
+            drop(file);
             let _ = unlinkat(&dir_fd, &tmp_name, AtFlags::empty());
-            return;
+            return Err(err);
         }
         drop(file);
-        if let Ok(stat) = statat(
+        match statat(
             &dir_fd,
             UPDATE_INSTALL_ERROR_FILE,
             AtFlags::SYMLINK_NOFOLLOW,
         ) {
-            if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+            Ok(stat) if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile => {
                 let _ = unlinkat(&dir_fd, &tmp_name, AtFlags::empty());
-                return;
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "existing update marker is not a regular file",
+                ));
+            }
+            Ok(_) => {}
+            Err(err) if err == rustix::io::Errno::NOENT => {}
+            Err(err) => {
+                let _ = unlinkat(&dir_fd, &tmp_name, AtFlags::empty());
+                return Err(err.into());
             }
         }
-        if renameat(&dir_fd, &tmp_name, &dir_fd, UPDATE_INSTALL_ERROR_FILE).is_err() {
+        if let Err(err) = renameat(&dir_fd, &tmp_name, &dir_fd, UPDATE_INSTALL_ERROR_FILE) {
             let _ = unlinkat(&dir_fd, &tmp_name, AtFlags::empty());
+            return Err(err.into());
         }
+        Ok(())
     }
 
     #[cfg(windows)]
@@ -492,47 +502,19 @@ fn persist_install_error(app_data_dir: &std::path::Path, code: UpdateInstallErro
         const FILE_GENERIC_WRITE: u32 = 0x4000_0000;
         const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
         const FILE_SHARE_READ: u32 = 0x0000_0001;
+        const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+        const FILE_SHARE_DELETE: u32 = 0x0000_0004;
         const DELETE: u32 = 0x0001_0000;
         const FILE_OPEN: u32 = 1;
         const FILE_CREATE: u32 = 2;
         const FILE_NON_DIRECTORY_FILE: u32 = 0x40;
 
-        let Ok(dir) = crate::fs::windows::open_directory_no_reparse(app_data_dir) else {
-            return;
-        };
-        let target = app_data_dir.join(UPDATE_INSTALL_ERROR_FILE);
-        match unsafe {
-            crate::fs::windows::open_child_no_reparse(
-                &dir,
-                OsStr::new(UPDATE_INSTALL_ERROR_FILE),
-                DELETE | FILE_READ_ATTRIBUTES,
-                FILE_SHARE_READ,
-                FILE_OPEN,
-                FILE_NON_DIRECTORY_FILE,
-                None,
-            )
-        } {
-            Ok(existing) => {
-                let valid_target = crate::fs::windows::file_is_regular_disk(&existing)
-                    && crate::fs::windows::file_information(&existing).is_ok_and(
-                        |(_, links, attrs)| (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0 && links == 1,
-                    );
-                if !valid_target {
-                    return;
-                }
-                if crate::fs::windows::mark_delete_on_close(&existing).is_err() {
-                    return;
-                }
-                drop(existing);
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return,
-        }
+        let dir = crate::fs::windows::open_directory_no_reparse(app_data_dir)?;
         let tmp_name = format!(
             ".{UPDATE_INSTALL_ERROR_FILE}.{}.tmp",
             uuid::Uuid::new_v4().simple()
         );
-        let Ok(mut tmp_file) = (unsafe {
+        let mut tmp_file = unsafe {
             crate::fs::windows::open_child_no_reparse(
                 &dir,
                 OsStr::new(&tmp_name),
@@ -542,35 +524,57 @@ fn persist_install_error(app_data_dir: &std::path::Path, code: UpdateInstallErro
                 FILE_NON_DIRECTORY_FILE,
                 None,
             )
-        }) else {
-            return;
-        };
-        if tmp_file.write_all(code.as_token().as_bytes()).is_err() || tmp_file.sync_all().is_err() {
+        }?;
+        if let Err(err) = stage(&mut tmp_file, code.as_token().as_bytes()) {
             let _ = crate::fs::windows::mark_delete_on_close(&tmp_file);
-            return;
+            return Err(err);
         }
-        drop(tmp_file);
-        if crate::fs::windows::move_file_no_replace(&app_data_dir.join(&tmp_name), &target).is_err()
-        {
-            if let Ok(stale_tmp) = unsafe {
-                crate::fs::windows::open_child_no_reparse(
-                    &dir,
-                    OsStr::new(&tmp_name),
-                    DELETE,
-                    FILE_SHARE_READ,
-                    FILE_OPEN,
-                    FILE_NON_DIRECTORY_FILE,
-                    None,
-                )
-            } {
-                let _ = crate::fs::windows::mark_delete_on_close(&stale_tmp);
+        match unsafe {
+            crate::fs::windows::open_child_no_reparse(
+                &dir,
+                OsStr::new(UPDATE_INSTALL_ERROR_FILE),
+                FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                FILE_OPEN,
+                0,
+                None,
+            )
+        } {
+            Ok(existing) => {
+                let valid_target = crate::fs::windows::file_is_regular_disk(&existing)
+                    && crate::fs::windows::file_information(&existing).is_ok_and(
+                        |(_, links, attrs)| (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0 && links == 1,
+                    );
+                drop(existing);
+                if !valid_target {
+                    let _ = crate::fs::windows::mark_delete_on_close(&tmp_file);
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "existing update marker is not an unlinked regular file",
+                    ));
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                let _ = crate::fs::windows::mark_delete_on_close(&tmp_file);
+                return Err(err);
             }
         }
+        if let Err(err) = crate::fs::windows::rename_child_replace(
+            &tmp_file,
+            &dir,
+            OsStr::new(UPDATE_INSTALL_ERROR_FILE),
+        ) {
+            let _ = crate::fs::windows::mark_delete_on_close(&tmp_file);
+            return Err(err);
+        }
+        Ok(())
     }
 
     #[cfg(not(any(unix, windows)))]
     {
-        let _ = (app_data_dir, code);
+        let _ = (app_data_dir, code, &mut stage);
+        Ok(())
     }
 }
 
@@ -2132,5 +2136,44 @@ mod tests {
                 "drain_failed"
             );
         }
+    }
+
+    #[test]
+    fn persisted_install_error_failure_preserves_previous_marker_and_cleans_temp() {
+        let dir = tempfile::tempdir().unwrap();
+        persist_install_error(dir.path(), UpdateInstallErrorCode::DrainFailed);
+
+        let err = persist_install_error_with_stage(
+            dir.path(),
+            UpdateInstallErrorCode::InstallerLaunchFailed,
+            |_, _| Err(std::io::Error::other("simulated disk full")),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("simulated disk full"));
+
+        // Temporary staging file must be cleaned up and no `.tmp` left behind.
+        let leftover_tmp = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"));
+        assert!(!leftover_tmp);
+
+        // Previous valid marker must remain intact after failed replacement.
+        assert_eq!(
+            take_persisted_install_error(dir.path()),
+            Some(UpdateInstallErrorCode::DrainFailed.message().to_owned())
+        );
+
+        // Subsequent successful atomic replacement overwrites cleanly.
+        persist_install_error(dir.path(), UpdateInstallErrorCode::DrainFailed);
+        persist_install_error(dir.path(), UpdateInstallErrorCode::InstallerLaunchFailed);
+        assert_eq!(
+            take_persisted_install_error(dir.path()),
+            Some(
+                UpdateInstallErrorCode::InstallerLaunchFailed
+                    .message()
+                    .to_owned()
+            )
+        );
     }
 }

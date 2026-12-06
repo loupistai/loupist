@@ -82,7 +82,7 @@ struct Source {
     case_sensitive_dirs: BTreeMap<String, bool>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct FileStamp {
     identity: Identity,
     digest: [u8; 32],
@@ -167,13 +167,13 @@ struct Scan {
 
 pub(crate) fn prepare_sealed() -> Result<Prepared, PythonError> {
     let prepared = Prepared::new(None)?;
-    let _ = prepared.guest_roots(false)?;
+    let _ = prepared.guest_roots(false, false, false)?;
     Ok(prepared)
 }
 
 pub(crate) fn prepare_sealed_with_fallback(fallback: &Path) -> Result<Prepared, PythonError> {
     let prepared = Prepared::new(Some(fallback))?;
-    let _ = prepared.guest_roots(false)?;
+    let _ = prepared.guest_roots(false, false, false)?;
     Ok(prepared)
 }
 
@@ -284,9 +284,27 @@ fn prepare_snapshot(
     let host = workspace_handles.last().expect("workspace handle");
     let root = fs::info(host).map_err(snapshot_error)?.identity;
     let root_case_sensitive = fs::directory_is_case_sensitive(host).map_err(snapshot_error)?;
+    let attachment_handles = open_grant(&roots.python_attachments, &roots.attachments);
+    let scratch_handles = open_grant(&roots.python_scratch, &roots.scratch);
+    let attachments_case_sensitive = attachment_handles
+        .as_ref()
+        .and_then(|handles| handles.last())
+        .and_then(|dir| fs::directory_is_case_sensitive(dir).ok())
+        .unwrap_or(false);
+    let scratch_case_sensitive = scratch_handles
+        .as_ref()
+        .and_then(|handles| handles.last())
+        .and_then(|dir| fs::directory_is_case_sensitive(dir).ok())
+        .unwrap_or(false);
     let mut prepared = Prepared::with_staging(staging);
-    let ([workspace, attachments, scratch], guest_workspace_cs) =
-        prepared.guest_roots(root_case_sensitive)?;
+    let (
+        [workspace, attachments, scratch],
+        [guest_workspace_cs, guest_attachments_cs, guest_scratch_cs],
+    ) = prepared.guest_roots(
+        root_case_sensitive,
+        attachments_case_sensitive,
+        scratch_case_sensitive,
+    )?;
     let mut case_sensitive_dirs = BTreeMap::new();
     case_sensitive_dirs.insert(String::new(), root_case_sensitive);
     let mut source = Source {
@@ -300,8 +318,6 @@ fn prepare_snapshot(
         dirs: BTreeMap::new(),
         case_sensitive_dirs,
     };
-    let attachment_handles = open_grant(&roots.python_attachments, &roots.attachments);
-    let scratch_handles = open_grant(&roots.python_scratch, &roots.scratch);
     let mut trees = vec![ScanRoot {
         kind: Root::Workspace,
         host,
@@ -309,18 +325,21 @@ fn prepare_snapshot(
         logical: &roots.workspace,
         directories: BTreeMap::new(),
     }];
-    for (kind, handles, guest, logical) in [
+    let mut tree_root_cs = vec![guest_workspace_cs];
+    for (kind, handles, guest, logical, guest_cs) in [
         (
             Root::Attachments,
             attachment_handles.as_ref(),
             &attachments,
             &roots.attachments,
+            guest_attachments_cs,
         ),
         (
             Root::Scratch,
             scratch_handles.as_ref(),
             &scratch,
             &roots.scratch,
+            guest_scratch_cs,
         ),
     ] {
         if let Some(handles) = handles.filter(|handles| {
@@ -335,11 +354,14 @@ fn prepare_snapshot(
                 logical,
                 directories: BTreeMap::new(),
             });
+            tree_root_cs.push(guest_cs);
         }
     }
     let mut scan = Scan::default();
-    scan.guest_case_sensitive
-        .insert((0, String::new()), guest_workspace_cs);
+    for (index, root_guest_cs) in tree_root_cs.into_iter().enumerate() {
+        scan.guest_case_sensitive
+            .insert((index, String::new()), root_guest_cs);
+    }
     for (index, tree) in trees.iter_mut().enumerate() {
         let (host, guest) = (tree.host, tree.guest);
         scan.tree(
@@ -359,7 +381,13 @@ fn prepare_snapshot(
         .iter()
         .any(|name| name == RESERVED_OUTPUTS)
     {
-        fs::make_directory(&workspace, RESERVED_OUTPUTS.as_ref()).map_err(snapshot_error)?;
+        fs::make_directory_with_case(
+            &workspace,
+            RESERVED_OUTPUTS.as_ref(),
+            root_case_sensitive,
+            guest_workspace_cs,
+        )
+        .map_err(snapshot_error)?;
         prepared.writable.push(RESERVED_OUTPUTS.into());
     }
     prepared.writable.sort_unstable();
@@ -397,20 +425,45 @@ impl Prepared {
         }
     }
 
-    fn guest_roots(&self, root_case_sensitive: bool) -> Result<([File; 3], bool), PythonError> {
-        let (workspace, workspace_cs) = fs::make_directory_with_case(
+    fn guest_roots(
+        &self,
+        workspace_cs: bool,
+        attachments_cs: bool,
+        scratch_cs: bool,
+    ) -> Result<([File; 3], [bool; 3]), PythonError> {
+        let staging_cs = fs::directory_is_case_sensitive(self.staging.root()).unwrap_or(false);
+        let (workspace, guest_workspace_cs) = fs::make_directory_with_case(
             self.staging.root(),
             "workspace".as_ref(),
-            root_case_sensitive,
-            false,
+            workspace_cs,
+            staging_cs,
         )
         .map_err(snapshot_error)?;
-        let attachments = fs::make_directory(self.staging.root(), "attachments".as_ref())
-            .map_err(snapshot_error)?;
-        let scratch =
-            fs::make_directory(self.staging.root(), "scratch".as_ref()).map_err(snapshot_error)?;
-        fs::make_directory(&scratch, "matplotlib".as_ref()).map_err(snapshot_error)?;
-        Ok(([workspace, attachments, scratch], workspace_cs))
+        let (attachments, guest_attachments_cs) = fs::make_directory_with_case(
+            self.staging.root(),
+            "attachments".as_ref(),
+            attachments_cs,
+            staging_cs,
+        )
+        .map_err(snapshot_error)?;
+        let (scratch, guest_scratch_cs) = fs::make_directory_with_case(
+            self.staging.root(),
+            "scratch".as_ref(),
+            scratch_cs,
+            staging_cs,
+        )
+        .map_err(snapshot_error)?;
+        let _ = fs::make_directory_with_case(
+            &scratch,
+            "matplotlib".as_ref(),
+            scratch_cs,
+            guest_scratch_cs,
+        )
+        .map_err(snapshot_error)?;
+        Ok((
+            [workspace, attachments, scratch],
+            [guest_workspace_cs, guest_attachments_cs, guest_scratch_cs],
+        ))
     }
 
     fn omit(&mut self, path: String, subtree: bool) {
@@ -635,7 +688,19 @@ impl Scan {
                     {
                         let dir = fs::directory_with_case(guest, guest_name.as_ref(), guest_dir_cs)
                             .map_err(snapshot_error)?;
-                        let cs = fs::directory_is_case_sensitive(&dir).unwrap_or(false);
+                        let current_cs = fs::directory_is_case_sensitive(&dir).unwrap_or(false);
+                        let cs = if current_cs != child_host_cs {
+                            let writable = fs::open_directory_for_case_update(
+                                guest,
+                                guest_name.as_ref(),
+                                guest_dir_cs,
+                            )
+                            .map_err(snapshot_error)?;
+                            fs::set_directory_case_sensitive(&writable, child_host_cs)
+                                .map_err(snapshot_error)?
+                        } else {
+                            current_cs
+                        };
                         (dir, cs)
                     }
                     Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -1409,9 +1474,13 @@ fn publish(
             if (staged_info.attrs & PRESERVED_ATTRIBUTES) != preserved {
                 return Ok(Published::Conflict("protected"));
             }
-            let (dir, _) =
-                fs::make_directory_with_case(parent, backup.as_ref(), false, host_case_sensitive)
-                    .map_err(writeback_error)?;
+            let (dir, _) = fs::make_directory_with_case(
+                parent,
+                backup.as_ref(),
+                host_case_sensitive,
+                host_case_sensitive,
+            )
+            .map_err(writeback_error)?;
             let move_result = fs::rename(old, Some(&dir), name);
             backup_dir = Some(dir);
             if let Err(error) = move_result {
@@ -1504,6 +1573,14 @@ fn protected_identities(roots: &NativeRoots) -> BTreeSet<Identity> {
     ];
     if let Some(skills) = &roots.agent_skills {
         paths.push(skills.clone());
+    }
+    if let Some(reserved) = &roots.agent_skills_reserved {
+        paths.push(reserved.clone());
+        if let Some(parent) = reserved.parent() {
+            if parent != roots.workspace {
+                paths.push(parent.to_path_buf());
+            }
+        }
     }
     if let Some(home) = &roots.home {
         paths.push(home.clone());
