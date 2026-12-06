@@ -704,15 +704,12 @@ it("withholds verdict chips until latestMove exists and resolves Korean market p
   const { view } = await fixture((bridge, loupist) => {
     const asset = bridge.assets.installAsset(NVIDIA);
     bridge.assets.install(loupist.id, asset.assetId, {
-      asset,
       read: { verdict: "weakening", basis: "prose", current: null, latestMove: null } as never,
       lines: [],
       history: [],
       reasons: [],
       entityId: null,
       map: null,
-      currentPrice: null,
-      savedRead: null,
       priceSetupRunning: false,
       revision: 1,
     });
