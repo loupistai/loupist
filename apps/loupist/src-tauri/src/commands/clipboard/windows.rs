@@ -72,35 +72,31 @@ pub(super) fn read_image() -> ClipboardImage {
     let png: Vec<_> = OsStr::new("PNG").encode_wide().chain([0]).collect();
     // SAFETY: the format name is NUL-terminated. A null HWND is valid for reading.
     let png = unsafe { RegisterClipboardFormatW(png.as_ptr()) };
-    let Some(board) = open_clipboard_with_retry() else {
-        return ClipboardImage::Unavailable;
-    };
     let mut saw_too_large = false;
     let mut saw_unavailable = false;
-    let mut candidates = Vec::new();
     for format in [png, CF_DIBV5, CF_DIB] {
         if format == 0 || unsafe { IsClipboardFormatAvailable(format) } == 0 {
             continue;
         }
         let is_png = format == png;
-        match board.bytes(format, if is_png { MAX_PNG } else { MAX_BITMAP }) {
-            Ok(bytes) => {
-                if !is_png || bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-                    candidates.push((is_png, bytes));
+        let Some(board) = open_clipboard_with_retry() else {
+            saw_unavailable = true;
+            continue;
+        };
+        let copied = board.bytes(format, if is_png { MAX_PNG } else { MAX_BITMAP });
+        drop(board);
+        let decoded = match copied {
+            Ok(bytes) if is_png => {
+                if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                    encoded(&bytes)
+                } else {
+                    ClipboardImage::NoImage
                 }
             }
-            Err(ClipboardImage::TooLarge) => saw_too_large = true,
-            Err(ClipboardImage::Unavailable) => saw_unavailable = true,
-            Err(ClipboardImage::NoImage | ClipboardImage::Image { .. }) => {}
-        }
-    }
-    drop(board);
-    for (is_png, bytes) in candidates {
-        match if is_png {
-            encoded(&bytes)
-        } else {
-            from_bitmap(&bytes)
-        } {
+            Ok(bytes) => from_bitmap(&bytes),
+            Err(status) => status,
+        };
+        match decoded {
             image @ ClipboardImage::Image { .. } => return image,
             ClipboardImage::TooLarge => saw_too_large = true,
             ClipboardImage::Unavailable => saw_unavailable = true,

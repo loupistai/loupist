@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Unit tests for the Windows PE import closure checker using synthetic PE32+ fixtures."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+
+import check_windows_pe_imports as pe_check
+
+
+def build_synthetic_pe64(
+    *,
+    image_base: int = 0x140000000,
+    normal_imports: list[str] | None = None,
+    delay_imports: list[str] | None = None,
+    delay_uses_rva: bool = True,
+) -> bytes:
+    """Build a minimal valid PE32+ image with one .rdata section holding import descriptors."""
+    section_rva = 0x1000
+    section_raw_offset = 0x200
+
+    rdata = bytearray()
+    strings: list[tuple[int, int]] = []  # (descriptor_offset, field_offset) is patched inline
+
+    def append_cstr(text: str) -> int:
+        rva = section_rva + len(rdata)
+        rdata.extend(text.encode("ascii") + b"\0")
+        return rva
+
+    normal_names = list(normal_imports or [])
+    delay_names = list(delay_imports or [])
+
+    import_dir_rva = 0
+    import_dir_size = 0
+    if normal_names:
+        import_dir_rva = section_rva + len(rdata)
+        desc_table_off = len(rdata)
+        import_dir_size = (len(normal_names) + 1) * 20
+        rdata.extend(b"\0" * import_dir_size)
+        for index, name in enumerate(normal_names):
+            name_rva = append_cstr(name)
+            struct.pack_into("<I", rdata, desc_table_off + index * 20 + 12, name_rva)
+            struct.pack_into("<I", rdata, desc_table_off + index * 20 + 16, 0x10)
+
+    delay_dir_rva = 0
+    delay_dir_size = 0
+    if delay_names:
+        delay_dir_rva = section_rva + len(rdata)
+        delay_table_off = len(rdata)
+        delay_dir_size = (len(delay_names) + 1) * 32
+        rdata.extend(b"\0" * delay_dir_size)
+        gr_attrs = 1 if delay_uses_rva else 0
+        for index, name in enumerate(delay_names):
+            name_rva = append_cstr(name)
+            name_field = name_rva if delay_uses_rva else image_base + name_rva
+            struct.pack_into(
+                "<II", rdata, delay_table_off + index * 32, gr_attrs, name_field & 0xFFFFFFFF
+            )
+
+    while len(rdata) % 512 != 0:
+        rdata.append(0)
+    if not rdata:
+        rdata.extend(b"\0" * 512)
+
+    headers = bytearray(section_raw_offset)
+    headers[:2] = b"MZ"
+    pe_off = 0x80
+    struct.pack_into("<I", headers, 0x3C, pe_off)
+    headers[pe_off : pe_off + 4] = b"PE\0\0"
+
+    coff_off = pe_off + 4
+    num_sections = 1
+    opt_size = 240  # Standard PE32+ optional header with 16 data directories
+    struct.pack_into("<HHIIIHH", headers, coff_off, 0x8664, num_sections, 0, 0, 0, opt_size, 0x22)
+
+    opt_off = coff_off + 20
+    struct.pack_into("<H", headers, opt_off, 0x20B)
+    struct.pack_into("<Q", headers, opt_off + 24, image_base)
+    struct.pack_into("<I", headers, opt_off + 108, 16)
+
+    data_dirs_off = opt_off + 112
+    struct.pack_into("<II", headers, data_dirs_off + 1 * 8, import_dir_rva, import_dir_size)
+    struct.pack_into("<II", headers, data_dirs_off + 13 * 8, delay_dir_rva, delay_dir_size)
+
+    sec_off = opt_off + opt_size
+    headers[sec_off : sec_off + 6] = b".rdata"
+    struct.pack_into(
+        "<IIII", headers, sec_off + 8, len(rdata), section_rva, len(rdata), section_raw_offset
+    )
+
+    return bytes(headers) + bytes(rdata)
+
+
+class CheckWindowsPeImportsTest(unittest.TestCase):
+    def test_inbox_only_imports_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exe = root / "loupist.exe"
+            exe.write_bytes(
+                build_synthetic_pe64(
+                    normal_imports=["KERNEL32.dll", "bcrypt.dll", "api-ms-win-crt-runtime-l1-1-0.dll"],
+                    delay_imports=["CRYPT32.dll"],
+                )
+            )
+            self.assertEqual(pe_check.check_pe_import_closure([exe], []), [])
+
+    def test_missing_normal_and_delay_load_crt_imports_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exe = root / "worker.exe"
+            exe.write_bytes(
+                build_synthetic_pe64(
+                    normal_imports=["KERNEL32.dll", "VCRUNTIME140.dll"],
+                    delay_imports=["MSVCP140.dll"],
+                )
+            )
+            missing = pe_check.check_pe_import_closure([exe], [])
+            self.assertEqual(
+                [(m.kind, m.dll_name) for m in missing],
+                [("import", "VCRUNTIME140.dll"), ("delay-load", "MSVCP140.dll")],
+            )
+
+    def test_bundled_dll_closure_succeeds_when_present_and_fails_on_transitive_gap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            deps = root / "deps"
+            deps.mkdir()
+            exe = root / "app.exe"
+            helper = deps / "helper.dll"
+            exe.write_bytes(
+                build_synthetic_pe64(normal_imports=["KERNEL32.dll", "helper.dll"])
+            )
+            helper.write_bytes(
+                build_synthetic_pe64(
+                    normal_imports=["KERNEL32.dll"],
+                    delay_imports=["VCRUNTIME140_1.dll"],
+                )
+            )
+
+            missing = pe_check.check_pe_import_closure([exe], [deps])
+            self.assertEqual(
+                missing,
+                [pe_check.MissingImport(helper.resolve(), "delay-load", "VCRUNTIME140_1.dll")],
+            )
+
+            (deps / "vcruntime140_1.dll").write_bytes(
+                build_synthetic_pe64(normal_imports=["KERNEL32.dll", "ucrtbase.dll"])
+            )
+            self.assertEqual(pe_check.check_pe_import_closure([exe], [deps]), [])
+
+    def test_legacy_va_delay_load_import_is_resolved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exe = root / "legacy.exe"
+            exe.write_bytes(
+                build_synthetic_pe64(
+                    image_base=0x40000000,
+                    delay_imports=["CONCRT140.dll"],
+                    delay_uses_rva=False,
+                )
+            )
+            missing = pe_check.check_pe_import_closure([exe], [])
+            self.assertEqual(len(missing), 1)
+            self.assertEqual(missing[0].kind, "delay-load")
+            self.assertEqual(missing[0].dll_name, "CONCRT140.dll")
+
+
+if __name__ == "__main__":
+    unittest.main()

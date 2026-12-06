@@ -222,18 +222,29 @@ mod dib {
         if planes != 1 {
             return Ok(None);
         }
+        let bi_clr_used = read_u32(bytes, 32).unwrap_or(0) as usize;
+        let Some(palette_bytes) = bi_clr_used.checked_mul(4) else {
+            return Ok(None);
+        };
 
-        let mut rgba = vec![0u8; rgba_len];
         match (bpp, compression) {
             (24, BI_RGB) => {
                 let row_stride = (width as usize * 3).div_ceil(4) * 4;
                 let Some(needed) = row_stride.checked_mul(height as usize) else {
                     return Err(ClipboardImage::TooLarge);
                 };
-                if bytes.len().saturating_sub(header_size) < needed {
+                let Some(pixel_offset) = header_size.checked_add(palette_bytes) else {
+                    return Ok(None);
+                };
+                if bytes
+                    .len()
+                    .checked_sub(pixel_offset)
+                    .is_none_or(|rem| rem < needed)
+                {
                     return Ok(None);
                 }
-                let pixels = &bytes[header_size..];
+                let mut rgba = vec![0u8; rgba_len];
+                let pixels = &bytes[pixel_offset..];
                 for y in 0..height as usize {
                     let src_y = if top_down { y } else { height as usize - 1 - y };
                     let row = &pixels[src_y * row_stride..src_y * row_stride + width as usize * 3];
@@ -249,10 +260,21 @@ mod dib {
             }
             (32, BI_RGB) => {
                 let row_stride = width as usize * 4;
-                if bytes.len().saturating_sub(header_size) < row_stride * height as usize {
+                let Some(needed) = row_stride.checked_mul(height as usize) else {
+                    return Err(ClipboardImage::TooLarge);
+                };
+                let Some(pixel_offset) = header_size.checked_add(palette_bytes) else {
+                    return Ok(None);
+                };
+                if bytes
+                    .len()
+                    .checked_sub(pixel_offset)
+                    .is_none_or(|rem| rem < needed)
+                {
                     return Ok(None);
                 }
-                let pixels = &bytes[header_size..];
+                let mut rgba = vec![0u8; rgba_len];
+                let pixels = &bytes[pixel_offset..];
                 let mut any_alpha = false;
                 for y in 0..height as usize {
                     let src_y = if top_down { y } else { height as usize - 1 - y };
@@ -270,7 +292,7 @@ mod dib {
                 Ok(Some((width, height, rgba)))
             }
             (32, BI_BITFIELDS) => {
-                let (r_mask, g_mask, b_mask, a_mask, pixel_offset) = if header_size == 40 {
+                let (r_mask, g_mask, b_mask, a_mask, mask_end) = if header_size == 40 {
                     let (Some(r), Some(g), Some(b)) = (
                         read_u32(bytes, 40),
                         read_u32(bytes, 44),
@@ -301,15 +323,22 @@ mod dib {
                 } else {
                     return Ok(None);
                 };
-                if pixel_offset > bytes.len() {
+                let Some(pixel_offset) = mask_end.checked_add(palette_bytes) else {
                     return Ok(None);
-                }
+                };
                 let row_stride = width as usize * 4;
-                if bytes.len().saturating_sub(pixel_offset) < row_stride * height as usize {
+                let Some(needed) = row_stride.checked_mul(height as usize) else {
+                    return Err(ClipboardImage::TooLarge);
+                };
+                if bytes
+                    .len()
+                    .checked_sub(pixel_offset)
+                    .is_none_or(|rem| rem < needed)
+                {
                     return Ok(None);
                 }
+                let mut rgba = vec![0u8; rgba_len];
                 let pixels = &bytes[pixel_offset..];
-                let mut any_alpha = a_mask == 0;
                 for y in 0..height as usize {
                     let src_y = if top_down { y } else { height as usize - 1 - y };
                     let row = &pixels[src_y * row_stride..(src_y + 1) * row_stride];
@@ -319,16 +348,13 @@ mod dib {
                         dst_px[0] = extract_channel(px, r_mask);
                         dst_px[1] = extract_channel(px, g_mask);
                         dst_px[2] = extract_channel(px, b_mask);
-                        if a_mask == 0 {
-                            dst_px[3] = 255;
+                        dst_px[3] = if a_mask == 0 {
+                            255
                         } else {
-                            let alpha = extract_channel(px, a_mask);
-                            dst_px[3] = alpha;
-                            any_alpha |= alpha != 0;
-                        }
+                            extract_channel(px, a_mask)
+                        };
                     }
                 }
-                promote_opaque_if_all_zero_alpha(&mut rgba, any_alpha);
                 Ok(Some((width, height, rgba)))
             }
             _ => Ok(None),
@@ -388,15 +414,29 @@ mod dib {
 
         #[test]
         fn decodes_v5_and_v1_bitfields_top_down_and_bottom_up() {
-            // 124-byte BITMAPV5HEADER with inline masks (Win11 Snipping Tool style), top-down.
+            // 124-byte BITMAPV5HEADER with explicit alpha mask preserves all-zero transparency
+            // and non-zero alpha values without promoting transparent pixels to opaque.
             let mut v5 = dib_header(124, 1, -2, 32, BI_BITFIELDS);
             v5[40..44].copy_from_slice(&0x00FF_0000u32.to_le_bytes());
             v5[44..48].copy_from_slice(&0x0000_FF00u32.to_le_bytes());
             v5[48..52].copy_from_slice(&0x0000_00FFu32.to_le_bytes());
             v5[52..56].copy_from_slice(&0xFF00_0000u32.to_le_bytes());
-            // Top pixel: green with zero alpha; bottom pixel: blue with zero alpha.
             v5.extend_from_slice(&0x0000_FF00u32.to_le_bytes());
             v5.extend_from_slice(&0x0000_00FFu32.to_le_bytes());
+            assert_eq!(
+                parse_dib_rgba(&v5),
+                Ok(Some((1, 2, vec![0, 255, 0, 0, 0, 0, 255, 0])))
+            );
+
+            // Non-zero explicit alpha is preserved alongside transparent pixels.
+            v5[124..128].copy_from_slice(&0x8000_FF00u32.to_le_bytes());
+            assert_eq!(
+                parse_dib_rgba(&v5),
+                Ok(Some((1, 2, vec![0, 255, 0, 128, 0, 0, 255, 0])))
+            );
+
+            // 124-byte BITMAPV5HEADER with zero alpha mask defaults alpha to 255.
+            v5[52..56].copy_from_slice(&0u32.to_le_bytes());
             assert_eq!(
                 parse_dib_rgba(&v5),
                 Ok(Some((1, 2, vec![0, 255, 0, 255, 0, 0, 255, 255])))
@@ -413,6 +453,34 @@ mod dib {
             assert_eq!(
                 parse_dib_rgba(&v1),
                 Ok(Some((1, 2, vec![255, 0, 0, 255, 0, 0, 255, 255])))
+            );
+        }
+
+        #[test]
+        fn honors_bi_clr_used_palette_offset_and_rejects_short_pixel_payload() {
+            let mut rgb = dib_header(40, 2, 1, 32, BI_RGB);
+            rgb[32..36].copy_from_slice(&2u32.to_le_bytes());
+            rgb.extend_from_slice(&[0x11; 8]); // two RGBQUAD palette entries
+            rgb.extend_from_slice(&[0, 0, 255, 0, 0, 255, 0, 0]);
+            assert_eq!(
+                parse_dib_rgba(&rgb),
+                Ok(Some((2, 1, vec![255, 0, 0, 255, 0, 255, 0, 255])))
+            );
+            // Removing one pixel byte makes the payload shorter than header + palette + pixels.
+            rgb.pop();
+            assert_eq!(parse_dib_rgba(&rgb), Ok(None));
+
+            let mut bitfields = dib_header(40, 2, 1, 32, BI_BITFIELDS);
+            bitfields[32..36].copy_from_slice(&2u32.to_le_bytes());
+            bitfields.extend_from_slice(&0x00FF_0000u32.to_le_bytes());
+            bitfields.extend_from_slice(&0x0000_FF00u32.to_le_bytes());
+            bitfields.extend_from_slice(&0x0000_00FFu32.to_le_bytes());
+            bitfields.extend_from_slice(&[0x22; 8]); // two RGBQUAD palette entries after masks
+            bitfields.extend_from_slice(&0x00FF_0000u32.to_le_bytes());
+            bitfields.extend_from_slice(&0x0000_00FFu32.to_le_bytes());
+            assert_eq!(
+                parse_dib_rgba(&bitfields),
+                Ok(Some((2, 1, vec![255, 0, 0, 255, 0, 0, 255, 255])))
             );
         }
     }

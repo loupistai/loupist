@@ -285,6 +285,146 @@ class PythonRuntimeTests(unittest.TestCase):
         ):
             stage.verify(destination, "source-a")
 
+    def test_windows_ensure_resigns_unsigned_and_changed_signer_caches_atomically(self):
+        with (
+            patch.object(stage, "BINARY", "loupist-python-worker.exe"),
+            patch.object(stage.sys, "platform", "win32"),
+            patch.object(stage.platform, "machine", return_value="AMD64"),
+        ):
+            destination = self.stage_runtime("win32", "AMD64", pe_x86_64())
+            worker = destination / stage.BINARY
+            self.assertIsNone(
+                json.loads((destination / MARKER).read_text()).get(
+                    "windows_signer_thumbprint"
+                )
+            )
+            sign_calls: list[tuple[Path, str]] = []
+            cargo_calls: list[list[str]] = []
+
+            def fake_win_run(
+                command, check=False, capture_output=False, text=False, env=None, **_kwargs
+            ):
+                command = [str(part) for part in command]
+                if command[0] == "cargo":
+                    cargo_calls.append(command)
+                    raise AssertionError("warm cache --ensure must not rebuild cargo")
+                if "-File" in command and command[command.index("-File") + 1].endswith(
+                    "sign-windows-binary.ps1"
+                ):
+                    target = Path(command[command.index("-Path") + 1])
+                    thumb = stage.normalize_windows_thumbprint(
+                        os.environ["LOUPIST_WINDOWS_CERTIFICATE_THUMBPRINT"]
+                    )
+                    if thumb == "FAIL":
+                        raise subprocess.CalledProcessError(1, command)
+                    sign_calls.append((target, thumb))
+                    raw = target.read_bytes().split(b"|WIN:")[0]
+                    target.write_bytes(raw + b"|WIN:" + thumb.encode("ascii"))
+                    return subprocess.CompletedProcess(command, 0, "", "")
+                if "-Command" in command:
+                    inspect_path = Path(env["LOUPIST_INSPECT_PE_PATH"])
+                    payload = inspect_path.read_bytes()
+                    thumb = ""
+                    if b"|WIN:" in payload:
+                        thumb = payload.split(b"|WIN:")[-1].decode("ascii") + "\n"
+                    return subprocess.CompletedProcess(command, 0, thumb, "")
+                raise AssertionError(command)
+
+            with (
+                patch.object(stage, "source_digest", return_value="source-a"),
+                patch.object(stage.shutil, "which", return_value="pwsh"),
+                patch.object(stage.subprocess, "run", side_effect=fake_win_run),
+            ):
+                # 1. Unsigned cache hit upgraded to signer AABB1122 cleanly in staged temp dir.
+                with (
+                    patch.dict(
+                        os.environ,
+                        {"LOUPIST_WINDOWS_CERTIFICATE_THUMBPRINT": "aa bb 11 22"},
+                    ),
+                    patch.object(
+                        stage.sys,
+                        "argv",
+                        ["stage_python_runtime.py", "--runtime", str(destination), "--ensure"],
+                    ),
+                ):
+                    stage.main()
+                self.assertEqual(len(sign_calls), 1)
+                self.assertNotEqual(sign_calls[0][0].parent, destination)
+                record = json.loads((destination / MARKER).read_text())
+                self.assertEqual(record["windows_signer_thumbprint"], "AABB1122")
+                self.assertEqual(record["files"][stage.BINARY], stage.digest(worker))
+                self.assertTrue(worker.read_bytes().endswith(b"|WIN:AABB1122"))
+
+                # 2. Matching signer cache hit is a no-op.
+                with (
+                    patch.dict(
+                        os.environ,
+                        {"LOUPIST_WINDOWS_CERTIFICATE_THUMBPRINT": "AABB1122"},
+                    ),
+                    patch.object(
+                        stage.sys,
+                        "argv",
+                        ["stage_python_runtime.py", "--runtime", str(destination), "--ensure"],
+                    ),
+                ):
+                    stage.main()
+                self.assertEqual(len(sign_calls), 1)
+
+                # 3. Changed certificate thumbprint re-signs warm cache without cargo rebuild.
+                with (
+                    patch.dict(
+                        os.environ,
+                        {"LOUPIST_WINDOWS_CERTIFICATE_THUMBPRINT": "ccdd3344"},
+                    ),
+                    patch.object(
+                        stage.sys,
+                        "argv",
+                        ["stage_python_runtime.py", "--runtime", str(destination), "--ensure"],
+                    ),
+                ):
+                    stage.main()
+                self.assertEqual(len(sign_calls), 2)
+                updated = json.loads((destination / MARKER).read_text())
+                self.assertEqual(updated["windows_signer_thumbprint"], "CCDD3344")
+                self.assertEqual(updated["files"][stage.BINARY], stage.digest(worker))
+                self.assertTrue(worker.read_bytes().endswith(b"|WIN:CCDD3344"))
+
+                # 4. Failed re-signing leaves existing binary and marker completely untouched.
+                before_exe = worker.read_bytes()
+                before_marker = (destination / MARKER).read_bytes()
+                with (
+                    patch.dict(
+                        os.environ,
+                        {"LOUPIST_WINDOWS_CERTIFICATE_THUMBPRINT": "fail"},
+                    ),
+                    patch.object(
+                        stage.sys,
+                        "argv",
+                        ["stage_python_runtime.py", "--runtime", str(destination), "--ensure"],
+                    ),
+                    self.assertRaises(subprocess.CalledProcessError),
+                ):
+                    stage.main()
+                self.assertEqual(worker.read_bytes(), before_exe)
+                self.assertEqual((destination / MARKER).read_bytes(), before_marker)
+            self.assertEqual(cargo_calls, [])
+
+    def test_windows_source_digest_and_static_crt_config_are_tracked(self):
+        for filename in ("Cargo.toml", "Cargo.lock", "runtime.json"):
+            (self.worker / filename).write_text(f"# {filename}\n")
+        cargo_cfg = self.worker / ".cargo" / "config.toml"
+        cargo_cfg.parent.mkdir(parents=True, exist_ok=True)
+        cargo_cfg.write_text('rustflags = ["-C", "target-feature=+crt-static"]\n')
+        with patch.object(stage.sys, "platform", "win32"):
+            digest_a = stage.source_digest()
+            cargo_cfg.write_text('rustflags = []\n')
+            digest_b = stage.source_digest()
+        self.assertNotEqual(digest_a, digest_b)
+        real_cfg = (stage.APP / "python-worker/.cargo/config.toml").read_text()
+        self.assertIn("target-feature=+crt-static", real_cfg)
+        installer_check = (stage.APP / "scripts/check-windows-installer.ps1").read_text()
+        self.assertIn("check_windows_pe_imports.py", installer_check)
+
     def test_second_stage_replaces_a_partial_tree(self):
         destination = self.stage_runtime("linux", "x86_64", elf_x86_64())
         (destination / "leftover").write_text("partial")

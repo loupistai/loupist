@@ -486,6 +486,14 @@ try {
     if (-not $Qa) {
         Assert-WindowsGuiPe $mainBinary
     }
+    $peImportCheckArgs = @(
+        (Join-Path $scriptDir "check_windows_pe_imports.py"),
+        "--search-dir", $installRoot,
+        "--search-dir", $runtimeDir,
+        "--search-dir", $pythonRuntime,
+        "--search-dir", $openbbRuntime
+    ) + $installedNativeBinaries
+    Invoke-CheckedProcess $pythonBinary $peImportCheckArgs 120
     $mainVersion = (Get-Item -LiteralPath $mainBinary).VersionInfo
     if ($mainVersion.ProductName -ne $productName -or
         $mainVersion.FileDescription -ne $productName -or
