@@ -67,6 +67,31 @@ describe("startup model discovery", () => {
     expect(result.current.catalog?.models).toContainEqual(grok);
   });
 
+  it("keeps saved chat picks intact while their provider is still discovering at startup", async () => {
+    const { bridge, populated } = await emptyConnectedCatalog();
+    const first = populated.providers.find(provider => provider.credential_source !== "missing")!;
+    const second = populated.providers.find(provider => provider.id !== first.id)!;
+    const restored = { ...populated.models[0]!, id: `${second.id}/restored`, provider: second.id, name: "Restored model" };
+    const savedPick = { planProvider: undefined, modelProfileId: restored.id, thinkingLevel: "medium", runOptions: {} };
+    const initial = {
+      ...populated,
+      providers: populated.providers.map(provider => provider.id === second.id ? { ...provider, credential_source: "saved" as const } : provider),
+      models: populated.models.filter(model => model.provider !== second.id),
+    };
+    vi.mocked(bridge.modelCatalogGet).mockResolvedValue(initial);
+    vi.spyOn(bridge, "chatComposerModelRead").mockResolvedValue(savedPick);
+    const write = vi.spyOn(bridge, "chatComposerModelWrite");
+    let finish!: (catalog: ModelCatalog) => void;
+    const discover = vi.spyOn(bridge, "providerModels").mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    const { result } = renderHook(() => useModelCatalog(bridge));
+    await waitFor(() => expect(discover).toHaveBeenCalledWith(second.id));
+    expect(result.current.lastSent?.model_profile_id).toBe(restored.id);
+    expect(write).not.toHaveBeenCalled();
+    await act(async () => finish({ ...initial, models: [...initial.models, restored] }));
+    expect(result.current.lastSent?.model_profile_id).toBe(restored.id);
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("preserves deliberately hidden models without rediscovery", async () => {
     const { bridge, populated } = await emptyConnectedCatalog();
     vi.mocked(bridge.modelCatalogGet).mockResolvedValue({ ...populated, hidden_model_profile_ids: populated.models.map((model) => model.id) });

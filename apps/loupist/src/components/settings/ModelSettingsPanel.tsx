@@ -119,10 +119,35 @@ export function ModelSettingsPanel({
     onConnectTargetConsumed?.();
   }, [connectTarget, onConnectTargetConsumed]);
 
-  const options = useMemo(
-    () => [...(catalog?.providers ?? []), ...(catalog?.custom_providers ?? []).map(customOption)],
-    [catalog],
-  );
+  const options = useMemo(() => {
+    const builtIn = catalog?.providers ?? [];
+    const googleModels = modelsForProvider(catalog, "google-antigravity");
+    const extra: ModelProviderOption[] = googleModels.length > 0 && !builtIn.some((option) => option.id === "google-antigravity")
+      ? [{
+          id: "google-antigravity",
+          label: "Google Antigravity",
+          credential_label: "",
+          description: "",
+          api_key: false,
+          oauth: null,
+          credential_source: "saved",
+          recommended: false,
+          group: "sign_in",
+          console_url: null,
+          sign_in_flow: null,
+          billing_note: null,
+          status: {
+            state: "connected",
+            credential_kind: "plan",
+            connected_at_ms: null,
+            notice: null,
+            last_limit_at_ms: null,
+            used_by: { chat_default: false, world_models: 0, schedules: 0 },
+          },
+        }]
+      : [];
+    return [...builtIn, ...extra, ...(catalog?.custom_providers ?? []).map(customOption)];
+  }, [catalog]);
   const cards = useMemo(() => options.filter(shownAsCard), [options]);
   const weeklyUsage = useUsageSummary(bridge, 7, discoverModels && cards.length > 0);
   const connectedProviders = useMemo(() => cards.filter((option) => option.credential_source !== "missing"), [cards]);
@@ -287,6 +312,7 @@ export function ModelSettingsPanel({
               <ProviderCard searchControls={searchControls}
                 key={option.id}
                 option={option}
+                canReload={option.id !== "google-antigravity"}
                 models={modelsForProvider(catalog, option.id)}
                 hiddenModels={hiddenModels}
                 chatModel={chatModelProfileId ? (chatDefault?.provider === option.id ? chatDefault : undefined) : null}

@@ -45,6 +45,7 @@ type ProviderCardProps = {
   chatModel: ConfiguredModel | null | undefined;
   loading: boolean;
   removing: boolean;
+  canReload?: boolean;
   searchControls?: boolean;
   loadError: string | null | undefined;
   /** A provider mutation or visibility update is running somewhere in the panel. */
@@ -76,7 +77,7 @@ function useProviderCredit(providerId: string, readQuota: ProviderCardProps["rea
   return credit;
 }
 
-export function ProviderCard({ searchControls = false, option, models, hiddenModels, chatModel, loading, removing, loadError, locked, reloadDisabled, visibilityBusyId, now = Date.now(), weeklyUsage, readQuota, onOpenUsageSettings, onReload, onConnect, onOpenUsage, onRemove, onSetVisibility, onSetAllVisible }: ProviderCardProps) {
+export function ProviderCard({ canReload = true, searchControls = false, option, models, hiddenModels, chatModel, loading, removing, loadError, locked, reloadDisabled, visibilityBusyId, now = Date.now(), weeklyUsage, readQuota, onOpenUsageSettings, onReload, onConnect, onOpenUsage, onRemove, onSetVisibility, onSetAllVisible }: ProviderCardProps) {
   const { t } = useTranslation("settings");
   const credit = useProviderCredit(option.id, readQuota);
   const [expanded, setExpanded] = useState(false);
@@ -143,7 +144,7 @@ export function ProviderCard({ searchControls = false, option, models, hiddenMod
             : notice.kind === "plan_not_eligible" ? <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={() => onConnect({ kind: "provider", provider: "openai", method: "api_key" })}>{t("providers.useApiKey")}</Button> : null}
         </div> : lastLimit !== null ? <p className="provider-card-meta">{t("providers.lastLimit", { date: formatDate(lastLimit) })}</p> : null}
         {loadError ? <Alert variant="destructive"><AlertTitle>{t("modelSettingsPanel.loadModelsErrorTitle", { provider: title })}</AlertTitle><AlertDescription>{loadError}
-          {!expanded ? <Button type="button" size="sm" variant="ghost" aria-label={t("modelSettingsPanel.reloadModelsForLabel", { label: title })} disabled={reloadDisabled} onClick={onReload}>
+          {canReload && !expanded ? <Button type="button" size="sm" variant="ghost" aria-label={t("modelSettingsPanel.reloadModelsForLabel", { label: title })} disabled={reloadDisabled} onClick={onReload}>
             {loading ? <LoaderCircleIcon className="animate-spin" /> : <RefreshCwIcon />}{t("modelSettingsPanel.reloadModels")}
           </Button> : null}</AlertDescription></Alert> : null}
         <div className="provider-card-footer">
@@ -173,9 +174,9 @@ export function ProviderCard({ searchControls = false, option, models, hiddenMod
               <div className="settings-model-actions">
                 <Button type="button" size="sm" variant="ghost" disabled={locked || !models.length} onClick={() => onSetAllVisible(true)}>{t("modelSettingsPanel.showAll")}</Button>
                 <Button type="button" size="sm" variant="ghost" disabled={locked || !models.length} onClick={() => onSetAllVisible(false)}>{t("modelSettingsPanel.hideAll")}</Button>
-                <Button type="button" size="sm" variant="ghost" aria-label={t("modelSettingsPanel.reloadModelsForLabel", { label: title })} disabled={reloadDisabled} onClick={onReload}>
+                {canReload ? <Button type="button" size="sm" variant="ghost" aria-label={t("modelSettingsPanel.reloadModelsForLabel", { label: title })} disabled={reloadDisabled} onClick={onReload}>
                   {loading ? <LoaderCircleIcon className="animate-spin" /> : <RefreshCwIcon />}{t("modelSettingsPanel.reloadModels")}
-                </Button>
+                </Button> : null}
               </div>
             </div>
             <div className="settings-model-list" aria-label={t("modelSettingsPanel.labelModels", { label: title })}>

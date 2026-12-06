@@ -1689,6 +1689,7 @@ async fn command_signatures() {
         crate::providers::connection::provider_disconnect(
             any::<crate::providers::connection::ProviderConnectionRequest>(),
             any(),
+            any::<tauri::AppHandle>(),
         )
         .await;
     let _: Result<crate::providers::catalog::ModelCatalogView, CommandError> =

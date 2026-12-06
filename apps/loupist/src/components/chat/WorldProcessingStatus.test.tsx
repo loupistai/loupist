@@ -217,4 +217,17 @@ describe("Try again on a Source that stopped", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Your AI plan's limit was reached. Reading resumes tomorrow.");
     expect(screen.getByRole("button", { name: "Read now" })).toBeVisible();
   });
+
+  it("polls failed_before_mutation jobs", async () => {
+    const read = vi.fn().mockResolvedValue({
+      ...job("paused_budget"),
+      failure: { kind: "embedding_allowance" as const, atMs: 1 },
+      retryable: true,
+    });
+    render(<WorldProcessingStatus jobId="job-1" initialStatus="failed_before_mutation" readJob={read} retrySource={vi.fn()} />);
+    await act(async () => {});
+    expect(read).toHaveBeenCalledOnce();
+    expect(screen.getByRole("status")).toHaveTextContent("World building paused after this Source used its local embedding batch allowance.");
+    expect(screen.getByRole("button", { name: "Continue with another request allowance" })).toBeVisible();
+  });
 });

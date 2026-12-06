@@ -27,7 +27,7 @@ const labels = (): Record<string, string> => ({
 });
 const parked = (status: string) => status === "paused" || status === "paused_budget";
 const pending = (status: string) => status === "queued" || status === "running";
-const watched = (status: string) => pending(status) || parked(status) || status === "reconcile_required" || status === "failed_extraction" || status === "provider_error";
+const watched = (status: string) => pending(status) || parked(status) || status === "reconcile_required" || status === "failed_before_mutation" || status === "failed_extraction" || status === "provider_error";
 
 /**
  * Reads a committed job only; polling never schedules or retries extraction. Only the user's

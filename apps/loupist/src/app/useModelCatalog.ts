@@ -40,6 +40,7 @@ export function useModelCatalog(bridge: LoupistBridge) {
   useTranslation();
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
   const [resolved, setResolved] = useState(false);
+  const [discoveringProviders, setDiscoveringProviders] = useState<ReadonlySet<string>>(() => new Set());
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [selectionReadError, setSelectionReadError] = useState<{ key: string; message: string } | null>(null);
   // The renderer caches saved choices and keeps the empty composer's choice until Chat creation.
@@ -98,6 +99,7 @@ export function useModelCatalog(bridge: LoupistBridge) {
     let initialReadFinished = false;
     let refreshRequested = false;
     let refreshGeneration = 0;
+    setDiscoveringProviders(new Set());
     const refresh = () => {
       if (!active) return;
       if (!initialReadFinished) {
@@ -119,9 +121,13 @@ export function useModelCatalog(bridge: LoupistBridge) {
       try {
         const settings = await bridge.modelCatalogGet();
         if (!active) return;
+        const providers = [...settings.providers, ...settings.custom_providers];
+        const missingProviders = providers.filter(provider => provider.credential_source !== "missing" && !settings.models.some(model => model.provider === provider.id));
+        if (missingProviders.length) {
+          setDiscoveringProviders(new Set(missingProviders.map(provider => provider.id)));
+        }
         setCatalog(settings);
         setSettingsError(null);
-        const providers = [...settings.providers, ...settings.custom_providers];
         const savedDefault = settings.default_selection?.model;
         if (savedDefault && usableCatalogModel(settings, savedDefault.id) && providers.some(provider =>
           provider.id === savedDefault.provider && provider.status.state === "connected" && !provider.status.notice
@@ -132,8 +138,7 @@ export function useModelCatalog(bridge: LoupistBridge) {
         // Restore every connected provider missing from the catalog. A usable
         // first account must not hide the others until Settings happens to open.
         // Existing models, including deliberately hidden ones, are kept.
-        for (const provider of providers) {
-          if (provider.credential_source === "missing" || settings.models.some(model => model.provider === provider.id)) continue;
+        for (const provider of missingProviders) {
           try {
             const next = await bridge.providerModels(provider.id);
             if (!active) return;
@@ -142,12 +147,22 @@ export function useModelCatalog(bridge: LoupistBridge) {
           } catch {
             if (!active) return;
             setSettingsError(i18n.t("app:useModelCatalog.couldNotLoadAvailableModels"));
+          } finally {
+            if (active) {
+              setDiscoveringProviders((current) => {
+                if (!current.has(provider.id)) return current;
+                const next = new Set(current);
+                next.delete(provider.id);
+                return next;
+              });
+            }
           }
         }
       } catch (cause) {
         if (active) setSettingsError(errorMessage(cause, i18n.t("app:useModelCatalog.couldNotLoadModelSettings")));
       } finally {
         if (active) {
+          setDiscoveringProviders(new Set());
           setResolved(true);
           initialReadFinished = true;
           if (refreshRequested) refresh();
@@ -248,18 +263,24 @@ export function useModelCatalog(bridge: LoupistBridge) {
   // A composer pick lasts only while Chat can still answer with it. Once its account is
   // disconnected or its model is hidden or no longer offered, the pick becomes the chat's
   // Default row, so the Loupist's default answers from now on, including after the account comes back.
+  const awaitingDiscovery = useCallback((modelProfileId: string) => {
+    if (discoveringProviders.size === 0) return false;
+    const slash = modelProfileId.indexOf("/");
+    return slash > 0 ? discoveringProviders.has(modelProfileId.slice(0, slash)) : true;
+  }, [discoveringProviders]);
   const usableSelections = useMemo(() => {
     if (!catalog) return selections;
-    const dropped = Object.entries(selections).filter(([, selection]) => selection && !subscriptionSelection(selection) && !usableCatalogModel(catalog, selection.model_profile_id));
+    const dropped = Object.entries(selections).filter(([, selection]) =>
+      selection && !subscriptionSelection(selection) && !awaitingDiscovery(selection.model_profile_id) && !usableCatalogModel(catalog, selection.model_profile_id));
     return dropped.length ? { ...selections, ...Object.fromEntries(dropped.map(([key]) => [key, null])) } : selections;
-  }, [catalog, selections]);
+  }, [awaitingDiscovery, catalog, selections]);
   useEffect(() => {
     if (usableSelections === selections) return;
     for (const [key, selection] of Object.entries(selections)) {
       if (selection && usableSelections[key] === null) resetSelection(key);
     }
   }, [selections, usableSelections, resetSelection]);
-  const usableLastSent = lastSent && !subscriptionSelection(lastSent) && catalog && !usableCatalogModel(catalog, lastSent.model_profile_id) ? undefined : lastSent;
+  const usableLastSent = lastSent && !subscriptionSelection(lastSent) && catalog && !awaitingDiscovery(lastSent.model_profile_id) && !usableCatalogModel(catalog, lastSent.model_profile_id) ? undefined : lastSent;
 
   /** Provider operations used by Settings; each refreshes the catalog it returns. */
   const providerActions = useMemo<ModelProviderActions>(() => {

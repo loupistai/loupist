@@ -16,6 +16,7 @@ import type {
   ModelRunSelection,
 } from "../../types";
 import { defaultRunOptions, defaultThinkingLevel, thinkingLabel, runControlLabel, runChoiceLabel, runChoiceDescription } from "../../lib/modelSelection";
+import { providerShortName } from "../../chat/providerNames";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { ChevronDownIcon, Settings2Icon, XIcon } from "lucide-react";
@@ -77,7 +78,7 @@ const groupCatalog = (
   });
 
   for (const [provider, providerModels] of modelsByProvider) {
-    groups.push({ id: provider, label: provider, models: providerModels });
+    groups.push({ id: provider, label: providerShortName(provider) ?? provider, models: providerModels });
   }
   return groups;
 };

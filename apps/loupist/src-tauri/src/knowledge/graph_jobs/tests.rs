@@ -2745,3 +2745,47 @@ fn legacy_source_limits_upgrade_independently_without_unpausing_or_refunding_spe
         current
     );
 }
+
+#[test]
+fn source_status_job_ignores_superseded_cancellations_and_stale_revisions() {
+    let (_dir, store) = open();
+    let settings = enabled();
+    let head = queued(&store, &settings, "loupist-a", b"Head revision.");
+    let record_id = head
+        .document
+        .source_binding
+        .as_ref()
+        .unwrap()
+        .source_record_id
+        .clone();
+    store
+        .transact(|w| {
+            // Complete the head job; `queued()` already populated `knowledge_record_heads`.
+            w.tx.execute(
+                "UPDATE knowledge_graph_outbox SET status = 'completed', created_at_ms = 200 WHERE job_id = ?1",
+                params![&head.job_id],
+            )?;
+            // Older superseded cancellation for the same episode must not mask completion.
+            let mut old_ep = head.document.clone();
+            old_ep.episode_key = head.document.episode_key.clone();
+            w.tx.execute(
+                "INSERT INTO knowledge_graph_outbox (job_id, loupist_id, world_record_id, world_revision_id, status, payload_json, payload_digest, created_at_ms)
+                 VALUES ('job-old-cancel', 'loupist-a', ?1, ?2, 'cancelled_before_start', ?3, 'd1', 100)",
+                params![&head.world_record_id, &head.world_revision_id, serde_json::to_string(&old_ep).unwrap()],
+            )?;
+            // Failed job from a stale revision must be excluded by knowledge_record_heads.
+            let mut stale_rev = head.document.clone();
+            stale_rev.episode_key = "ep-stale-rev".into();
+            stale_rev.source_binding.as_mut().unwrap().source_revision_id = "rev-stale".into();
+            w.tx.execute(
+                "INSERT INTO knowledge_graph_outbox (job_id, loupist_id, world_record_id, world_revision_id, status, payload_json, payload_digest, created_at_ms)
+                 VALUES ('job-stale-fail', 'loupist-a', ?1, ?2, 'failed_before_mutation', ?3, 'd2', 300)",
+                params![&head.world_record_id, &head.world_revision_id, serde_json::to_string(&stale_rev).unwrap()],
+            )?;
+            let selected = source_status_job(w.tx, "loupist-a", &record_id)?.unwrap();
+            assert_eq!(selected.job_id, head.job_id);
+            assert_eq!(selected.status, "completed");
+            Ok(())
+        })
+        .unwrap();
+}

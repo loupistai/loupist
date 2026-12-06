@@ -197,3 +197,24 @@ it("words a busy model load in the reader's language and offers to try again", a
   await user.click(within(alert).getByRole("button", { name: "Reload models for ChatGPT" }));
   expect(props.onLoadModels).toHaveBeenCalledTimes(2);
 });
+
+it("renders a connected Google Antigravity card from its models with Disconnect and no Reload models button", async () => {
+  const user = userEvent.setup();
+  const props = panelProps();
+  const gemini = {
+    ...catalog.models[0]!,
+    id: "google-antigravity/gemini-2.5-pro",
+    provider: "google-antigravity",
+    name: "Gemini 2.5 Pro",
+  };
+  props.catalog = { ...catalog, providers: [], models: [gemini] };
+  render(<ModelSettingsPanel {...props} />);
+  const card = screen.getByRole("article", { name: "Google Antigravity" });
+  expect(card).toHaveAttribute("data-state", "connected");
+  expect(within(card).queryByRole("button", { name: /Reload models/u })).toBeNull();
+  await user.click(within(card).getByRole("button", { name: "More actions for Google Antigravity" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Disconnect Google Antigravity" }));
+  const confirm = await screen.findByRole("dialog", { name: "Disconnect Google Antigravity?" });
+  await user.click(within(confirm).getByRole("button", { name: "Disconnect" }));
+  expect(props.onDisconnect).toHaveBeenCalledWith("google-antigravity");
+});

@@ -536,7 +536,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
 
   if (launchPending) return null;
   if (!recovering && (onboardingActive || needsOnboarding)) return <TooltipProvider><Onboarding bridge={bridge} catalog={model.catalog}
-    onImport={dialogs.openImportLoupist} onCatalogChange={model.setCatalog} onCreate={loupist.addLoupist} onComplete={finishOnboarding}
+    onImport={dialogs.openImportLoupist} onCatalogChange={model.providerActions.onCatalogChange} onCreate={loupist.addLoupist} onComplete={finishOnboarding}
     busy={loupist.mutationBusy} error={loupist.mutationError} hasLoupist={loupists.length > 0}
     loupist={selectedLoupist ?? loupists[0] ?? null} onLoupistUpdated={loupist.updateLoupist} />{appDialogs}</TooltipProvider>;
 

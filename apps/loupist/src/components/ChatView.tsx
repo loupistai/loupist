@@ -278,7 +278,7 @@ export function ChatView({
   const accountConnected = hasAiAccount(modelCatalog);
   const runOptionsKey = JSON.stringify(selectedRunOptions);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- run options compare by value
-  const composerSelection = useMemo(() => modelSelection, [selectedModelProfileId, selectedThinkingLevel, runOptionsKey]);
+  const composerSelection = useMemo(() => modelSelection, [modelSelection.plan_provider, selectedModelProfileId, selectedThinkingLevel, runOptionsKey]);
   const latest = useRef({ onChooseDefault, onOpenModelSettings, bridge });
   latest.current = { onChooseDefault, onOpenModelSettings, bridge };
   const chooseDefault = useCallback(() => latest.current.onChooseDefault(), []);

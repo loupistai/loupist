@@ -323,6 +323,9 @@ pub async fn provider_models(
     request: ProviderModelsRequest,
     state: State<'_, AppState>,
 ) -> Result<ModelCatalogView, CommandError> {
+    if request.provider == crate::commands::provider_runtimes::google::PROVIDER {
+        return state.model_catalog_view();
+    }
     load_provider_models(&state, &request.provider).await
 }
 
@@ -510,12 +513,16 @@ pub async fn provider_connect(
     app: tauri::AppHandle,
 ) -> Result<ModelCatalogView, CommandError> {
     if request.provider == crate::commands::provider_runtimes::google::PROVIDER {
-        return crate::commands::provider_runtimes::google::connect(
+        let result = crate::commands::provider_runtimes::google::connect(
             &state,
             &on_event,
             attempt_id.as_deref(),
         )
         .await;
+        // Google sign-in invalidates or replaces `connected-models.json` before
+        // handshaking, so listeners must refresh even if a later stage fails.
+        let _ = tauri::Emitter::emit(&app, crate::events::MODEL_CATALOG_CHANGED, ());
+        return result;
     }
     let provider = sign_in_option(&request.provider)?;
     let _funding = state.provider_support.changing_funding(&request.provider)?;
@@ -713,12 +720,15 @@ fn record_status(state: &AppState, provider: &str, trigger: Trigger) {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn provider_disconnect(
+pub async fn provider_disconnect<R: tauri::Runtime>(
     request: ProviderConnectionRequest,
     state: State<'_, AppState>,
+    app: tauri::AppHandle<R>,
 ) -> Result<ModelCatalogView, CommandError> {
     if request.provider == crate::commands::provider_runtimes::google::PROVIDER {
-        return crate::commands::provider_runtimes::google::forget(&state);
+        let catalog = crate::commands::provider_runtimes::google::forget(&state)?;
+        let _ = tauri::Emitter::emit(&app, crate::events::MODEL_CATALOG_CHANGED, ());
+        return Ok(catalog);
     }
     validate_connectable(&state, &request.provider)?;
     let agent_dir = state.pi_agent_data_dir()?;
