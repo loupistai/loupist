@@ -25,7 +25,9 @@ use super::{
     file_information, filesystem_identity, handle_is_allowed, FILE_FLAG_OPEN_REPARSE_POINT,
     FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
-use crate::fs::{parse_file_id_both_dir_entry, verify_windows_dir_entry_allows_local, WindowsEntryPolicy};
+use crate::fs::{
+    parse_file_id_both_dir_entry, verify_windows_dir_entry_allows_local, WindowsEntryPolicy,
+};
 
 const FILE_OPEN: u32 = 1;
 const FILE_CREATE: u32 = 2;
@@ -141,8 +143,7 @@ fn directory_entry_allows_local(
             ));
         }
         // SAFETY: `written <= capacity` bytes in `storage` were populated by `NtQueryDirectoryFile`.
-        let bytes =
-            unsafe { std::slice::from_raw_parts(storage.as_ptr().cast::<u8>(), written) };
+        let bytes = unsafe { std::slice::from_raw_parts(storage.as_ptr().cast::<u8>(), written) };
         if let Some(allowed) = verify_windows_dir_entry_allows_local(
             bytes,
             written,
@@ -472,8 +473,7 @@ pub(crate) fn list_directory_handle(directory: &File) -> io::Result<Vec<WindowsD
             ));
         }
         // SAFETY: `written <= capacity` bytes in `storage` were populated by `NtQueryDirectoryFile`.
-        let bytes =
-            unsafe { std::slice::from_raw_parts(storage.as_ptr().cast::<u8>(), written) };
+        let bytes = unsafe { std::slice::from_raw_parts(storage.as_ptr().cast::<u8>(), written) };
         let mut offset = 0usize;
         loop {
             let parsed = parse_file_id_both_dir_entry(bytes, offset, written)?;

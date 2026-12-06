@@ -418,7 +418,10 @@ async fn native_authorize_brokers_anchored_read_write_and_edit_and_rejects_swaps
         .await
         .unwrap();
     assert_eq!(edited["io"]["identity"], created_id);
-    assert_eq!(fs::read_to_string(&target).unwrap(), "metric,value\nrev,200\n");
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        "metric,value\nrev,200\n"
+    );
 
     // 3. Replacing target with another inode causes stale identity write/read to fail
     // without truncating the replacement file.

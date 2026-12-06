@@ -882,12 +882,8 @@ mod case_collision_tests {
     #[test]
     fn case_collision_detector_flags_only_distinct_case_siblings() {
         assert!(detect_case_collisions(["report.csv", "summary.md", "report.csv"]).is_empty());
-        let collisions = detect_case_collisions([
-            "report.csv",
-            "Report.csv",
-            "SUMMARY.md",
-            "notes.txt",
-        ]);
+        let collisions =
+            detect_case_collisions(["report.csv", "Report.csv", "SUMMARY.md", "notes.txt"]);
         assert_eq!(collisions.len(), 2);
         assert!(collisions.contains("report.csv"));
         assert!(collisions.contains("Report.csv"));

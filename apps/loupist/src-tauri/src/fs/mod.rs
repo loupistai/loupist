@@ -108,8 +108,7 @@ pub(crate) fn is_allowed_windows_entry(
 #[cfg(any(windows, test))]
 pub(crate) const WINDOWS_DIR_INFO_HEADER_LEN: usize = 104;
 #[cfg(any(windows, test))]
-pub(crate) const WINDOWS_DIR_LOCAL_UNAVAILABLE_ATTRS: u32 =
-    0x0000_1000 | 0x0004_0000 | 0x0040_0000;
+pub(crate) const WINDOWS_DIR_LOCAL_UNAVAILABLE_ATTRS: u32 = 0x0000_1000 | 0x0004_0000 | 0x0040_0000;
 
 #[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -388,12 +387,7 @@ mod tests {
 
     #[test]
     fn windows_dir_entry_verifier_validates_bounds_identity_utf16_name_and_siblings() {
-        fn build_record(
-            next_entry_offset: u32,
-            attrs: u32,
-            file_id: u64,
-            name: &[u16],
-        ) -> Vec<u8> {
+        fn build_record(next_entry_offset: u32, attrs: u32, file_id: u64, name: &[u16]) -> Vec<u8> {
             let name_bytes = (name.len() * 2) as u32;
             let raw_len = WINDOWS_DIR_INFO_HEADER_LEN + name_bytes as usize;
             let total_len = if next_entry_offset == 0 {

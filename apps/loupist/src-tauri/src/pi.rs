@@ -7,9 +7,17 @@ pub(crate) mod support;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-#[cfg(any(test, not(debug_assertions), all(windows, feature = "windows-distribution")))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 use std::fs::File;
-#[cfg(any(test, not(debug_assertions), all(windows, feature = "windows-distribution")))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 use std::io::Read;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -28,7 +36,10 @@ use std::{
 
 #[cfg(windows)]
 use crate::fs::windows::add_open_reparse_point_flag;
-#[cfg(all(windows, any(test, not(debug_assertions), feature = "windows-distribution")))]
+#[cfg(all(
+    windows,
+    any(test, not(debug_assertions), feature = "windows-distribution")
+))]
 use crate::fs::windows::{
     file_information, file_is_regular_disk, filesystem_identity, list_directory_handle,
     open_child_no_reparse, open_directory_no_reparse_with_access,
@@ -58,7 +69,11 @@ use tokio::{
     time::timeout,
 };
 
-#[cfg(any(test, not(debug_assertions), all(windows, feature = "windows-distribution")))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 use std::sync::OnceLock;
 
 pub const PI_VERSION: &str = "1.5.2";
@@ -929,13 +944,21 @@ fn verify_pi_runtime(executable: &Path, runtime_dir: &Path) -> Result<VerifiedPi
     })
 }
 
-#[cfg(any(test, not(debug_assertions), all(windows, feature = "windows-distribution")))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 #[derive(Default)]
 pub(crate) struct PinnedRuntimeTreeCache {
     files: std::sync::Mutex<std::collections::HashMap<PathBuf, CachedRuntimeFile>>,
 }
 
-#[cfg(any(test, not(debug_assertions), all(windows, feature = "windows-distribution")))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 struct CachedRuntimeFile {
     len: u64,
     identity: RuntimeFileStamp,
@@ -944,7 +967,11 @@ struct CachedRuntimeFile {
     handle: Arc<File>,
 }
 
-#[cfg(any(test, not(debug_assertions), all(windows, feature = "windows-distribution")))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RuntimeFileStamp {
     dev: u64,
@@ -956,7 +983,11 @@ struct RuntimeFileStamp {
     ctime_nsec: i64,
 }
 
-#[cfg(any(test, not(debug_assertions), all(windows, feature = "windows-distribution")))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 fn runtime_file_stamp(
     metadata: &std::fs::Metadata,
     _file: Option<&File>,
@@ -989,7 +1020,11 @@ fn runtime_file_stamp(
     }
 }
 
-#[cfg(any(test, not(debug_assertions), all(windows, feature = "windows-distribution")))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct DirectoryLeaseKey {
     dev: u64,
@@ -1026,7 +1061,11 @@ struct WindowsDaclRestore {
     was_protected: bool,
 }
 
-#[cfg(any(test, not(debug_assertions), all(windows, feature = "windows-distribution")))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 struct FrozenDirectoryState {
     refcount: usize,
     dir_handle: File,
@@ -1036,23 +1075,39 @@ struct FrozenDirectoryState {
     original_dacl: Option<WindowsDaclRestore>,
 }
 
-#[cfg(any(test, not(debug_assertions), all(windows, feature = "windows-distribution")))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 static FROZEN_DIR_LEASES: OnceLock<
     std::sync::Mutex<std::collections::HashMap<DirectoryLeaseKey, FrozenDirectoryState>>,
 > = OnceLock::new();
 
-#[cfg(any(test, not(debug_assertions), all(windows, feature = "windows-distribution")))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 fn frozen_dir_leases(
 ) -> &'static std::sync::Mutex<std::collections::HashMap<DirectoryLeaseKey, FrozenDirectoryState>> {
     FROZEN_DIR_LEASES.get_or_init(Default::default)
 }
 
-#[cfg(any(test, not(debug_assertions), all(windows, feature = "windows-distribution")))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 struct FrozenDirectoryLease {
     key: DirectoryLeaseKey,
 }
 
-#[cfg(any(test, not(debug_assertions), all(windows, feature = "windows-distribution")))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 impl Drop for FrozenDirectoryLease {
     fn drop(&mut self) {
         let mut table = frozen_dir_leases()
@@ -1075,7 +1130,7 @@ impl Drop for FrozenDirectoryLease {
             let _ = unsafe { libc::fchmod(state.dir_handle.as_raw_fd(), mode as libc::mode_t) };
         }
         #[cfg(windows)]
-        if let Some(restore) = state.original_dacl {
+        if let Some(ref restore) = state.original_dacl {
             use std::os::windows::io::AsRawHandle;
             use windows_sys::Win32::Security::{
                 Authorization::{SetSecurityInfo, SE_FILE_OBJECT},
@@ -1109,11 +1164,7 @@ impl Drop for FrozenDirectoryLease {
                         flags,
                         std::ptr::null_mut(),
                         std::ptr::null_mut(),
-                        if present != 0 {
-                            dacl
-                        } else {
-                            std::ptr::null()
-                        },
+                        if present != 0 { dacl } else { std::ptr::null() },
                         std::ptr::null(),
                     )
                 };
@@ -1123,7 +1174,11 @@ impl Drop for FrozenDirectoryLease {
     }
 }
 
-#[cfg(any(test, not(debug_assertions), all(windows, feature = "windows-distribution")))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 #[must_use]
 pub struct VerifiedRuntimeTreeGuard {
     _leases: Vec<FrozenDirectoryLease>,
@@ -1204,8 +1259,8 @@ fn acquire_freeze_lease(dir: &File) -> Result<FrozenDirectoryLease, PiError> {
                 SetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT,
             },
             GetSecurityDescriptorControl, GetSecurityDescriptorDacl, ACL,
-            DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
-            PSECURITY_DESCRIPTOR, SE_DACL_PROTECTED,
+            DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+            SE_DACL_PROTECTED,
         },
         Storage::FileSystem::{
             ReOpenFile, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_FLAG_BACKUP_SEMANTICS,
@@ -1275,7 +1330,8 @@ fn acquire_freeze_lease(dir: &File) -> Result<FrozenDirectoryLease, PiError> {
         }
         let was_protected = (control & SE_DACL_PROTECTED) != 0;
 
-        let sid = crate::broker::current_user_sid_string().map_err(|_| PiError::UntrustedRuntime)?;
+        let sid =
+            crate::broker::current_user_sid_string().map_err(|_| PiError::UntrustedRuntime)?;
         let sddl: Vec<u16> = format!("D:P(A;;GA;;;SY)(A;;GRGXWD;;;{sid})")
             .encode_utf16()
             .chain([0])
@@ -1361,7 +1417,11 @@ pub(crate) fn verify_pinned_runtime_tree(
     verify_pinned_runtime_tree_with_cache(cache, runtime_dir, expected)
 }
 
-#[cfg(any(test, not(debug_assertions), all(windows, feature = "windows-distribution")))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 pub(crate) fn verify_pinned_runtime_tree_with_cache(
     cache: &PinnedRuntimeTreeCache,
     runtime_dir: &Path,
@@ -1384,14 +1444,22 @@ pub(crate) fn verify_pinned_runtime_tree_with_cache(
     Ok(verified.guard)
 }
 
-#[cfg(any(test, not(debug_assertions), all(windows, feature = "windows-distribution")))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 struct VerifiedRuntimeTree {
     digest: String,
     guard: VerifiedRuntimeTreeGuard,
     pending_inserts: Vec<(PathBuf, CachedRuntimeFile)>,
 }
 
-#[cfg(any(test, not(debug_assertions), all(windows, feature = "windows-distribution")))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 fn pi_runtime_tree_digest(
     cache: &PinnedRuntimeTreeCache,
     runtime_dir: &Path,
@@ -1513,7 +1581,8 @@ fn collect_pi_runtime_dir_unix(
             format!("{rel_prefix}/{name_str}")
         };
         let path = dir_path.join(OsStr::from_bytes(name_bytes));
-        let stat = statat(dir, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW).map_err(io::Error::from)?;
+        let stat =
+            statat(dir, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW).map_err(io::Error::from)?;
         match FileType::from_raw_mode(stat.st_mode) {
             FileType::Directory => {
                 records.push((relative.clone(), b'd', 0, [0; 32]));
@@ -1693,10 +1762,7 @@ fn collect_pi_runtime_dir_windows(
         if (entry.attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
             return Err(PiError::UntrustedRuntime);
         }
-        let name_str = entry
-            .name
-            .to_str()
-            .ok_or(PiError::UntrustedRuntime)?;
+        let name_str = entry.name.to_str().ok_or(PiError::UntrustedRuntime)?;
         let relative = if rel_prefix.is_empty() {
             name_str.to_owned()
         } else {

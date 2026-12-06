@@ -339,7 +339,12 @@ fn take_persisted_install_error(app_data_dir: &std::path::Path) -> Option<String
             Mode::empty(),
         )
         .ok()?;
-        let stat = statat(&dir_fd, UPDATE_INSTALL_ERROR_FILE, AtFlags::SYMLINK_NOFOLLOW).ok()?;
+        let stat = statat(
+            &dir_fd,
+            UPDATE_INSTALL_ERROR_FILE,
+            AtFlags::SYMLINK_NOFOLLOW,
+        )
+        .ok()?;
         if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
             return None;
         }
@@ -427,7 +432,9 @@ fn persist_install_error(app_data_dir: &std::path::Path, code: UpdateInstallErro
 
     #[cfg(unix)]
     {
-        use rustix::fs::{open, openat, renameat, statat, unlinkat, AtFlags, FileType, Mode, OFlags};
+        use rustix::fs::{
+            open, openat, renameat, statat, unlinkat, AtFlags, FileType, Mode, OFlags,
+        };
 
         let Ok(dir_fd) = open(
             app_data_dir,
@@ -436,7 +443,11 @@ fn persist_install_error(app_data_dir: &std::path::Path, code: UpdateInstallErro
         ) else {
             return;
         };
-        if let Ok(stat) = statat(&dir_fd, UPDATE_INSTALL_ERROR_FILE, AtFlags::SYMLINK_NOFOLLOW) {
+        if let Ok(stat) = statat(
+            &dir_fd,
+            UPDATE_INSTALL_ERROR_FILE,
+            AtFlags::SYMLINK_NOFOLLOW,
+        ) {
             if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
                 return;
             }
@@ -459,7 +470,11 @@ fn persist_install_error(app_data_dir: &std::path::Path, code: UpdateInstallErro
             return;
         }
         drop(file);
-        if let Ok(stat) = statat(&dir_fd, UPDATE_INSTALL_ERROR_FILE, AtFlags::SYMLINK_NOFOLLOW) {
+        if let Ok(stat) = statat(
+            &dir_fd,
+            UPDATE_INSTALL_ERROR_FILE,
+            AtFlags::SYMLINK_NOFOLLOW,
+        ) {
             if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
                 let _ = unlinkat(&dir_fd, &tmp_name, AtFlags::empty());
                 return;
@@ -530,8 +545,7 @@ fn persist_install_error(app_data_dir: &std::path::Path, code: UpdateInstallErro
         }) else {
             return;
         };
-        if tmp_file.write_all(code.as_token().as_bytes()).is_err() || tmp_file.sync_all().is_err()
-        {
+        if tmp_file.write_all(code.as_token().as_bytes()).is_err() || tmp_file.sync_all().is_err() {
             let _ = crate::fs::windows::mark_delete_on_close(&tmp_file);
             return;
         }
@@ -2006,7 +2020,8 @@ mod tests {
         );
 
         // Relaunch reads and clears persisted error so user can retry or run jobs.
-        let reloaded = UpdateCoordinator::new_in(store.clone(), data_dir.path().to_path_buf()).unwrap();
+        let reloaded =
+            UpdateCoordinator::new_in(store.clone(), data_dir.path().to_path_buf()).unwrap();
         let state = reloaded.snapshot(true, "0.1.9".into()).unwrap();
         assert_eq!(state.phase, UpdatePhase::Idle);
         assert!(state
@@ -2068,10 +2083,7 @@ mod tests {
             recovered_snapshot.error.as_deref(),
             Some("Could not pause active work before updating. Try again.")
         );
-        assert!(!recovery_dir
-            .path()
-            .join(UPDATE_INSTALL_ERROR_FILE)
-            .exists());
+        assert!(!recovery_dir.path().join(UPDATE_INSTALL_ERROR_FILE).exists());
         assert!(recovered.maintenance.begin_update().is_ok());
         let post_recovery_job = recovered
             .register_run(

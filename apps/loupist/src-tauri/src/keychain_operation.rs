@@ -1089,7 +1089,9 @@ mod tests {
         blob_store::save_with(&mut store, account, small).unwrap();
         assert_eq!(store.entries.len(), 1);
         assert_eq!(
-            blob_store::load_with(&mut store, account).unwrap().as_deref(),
+            blob_store::load_with(&mut store, account)
+                .unwrap()
+                .as_deref(),
             Some(small)
         );
 
@@ -1099,7 +1101,9 @@ mod tests {
         assert!(store.entries.len() > 2);
         assert!(store.entries.values().all(|v| v.len() <= 2560));
         assert_eq!(
-            blob_store::load_with(&mut store, account).unwrap().as_deref(),
+            blob_store::load_with(&mut store, account)
+                .unwrap()
+                .as_deref(),
             Some(large_10k.as_str())
         );
 
@@ -1107,7 +1111,9 @@ mod tests {
         let large_20k = "x".repeat(20_000);
         blob_store::save_with(&mut store, account, &large_20k).unwrap();
         assert_eq!(
-            blob_store::load_with(&mut store, account).unwrap().as_deref(),
+            blob_store::load_with(&mut store, account)
+                .unwrap()
+                .as_deref(),
             Some(large_20k.as_str())
         );
 
@@ -1115,7 +1121,9 @@ mod tests {
         blob_store::save_with(&mut store, account, small).unwrap();
         assert_eq!(store.entries.len(), 1);
         assert_eq!(
-            blob_store::load_with(&mut store, account).unwrap().as_deref(),
+            blob_store::load_with(&mut store, account)
+                .unwrap()
+                .as_deref(),
             Some(small)
         );
 
@@ -1134,7 +1142,9 @@ mod tests {
             .collect();
         store.entries.insert(account.to_owned(), legacy_utf16_bytes);
         assert_eq!(
-            blob_store::load_with(&mut store, account).unwrap().as_deref(),
+            blob_store::load_with(&mut store, account)
+                .unwrap()
+                .as_deref(),
             Some(legacy_json)
         );
         let plain_even_utf8 = "abcd";
@@ -1142,7 +1152,9 @@ mod tests {
             .entries
             .insert(account.to_owned(), plain_even_utf8.as_bytes().to_vec());
         assert_eq!(
-            blob_store::load_with(&mut store, account).unwrap().as_deref(),
+            blob_store::load_with(&mut store, account)
+                .unwrap()
+                .as_deref(),
             Some(plain_even_utf8)
         );
 
@@ -1195,14 +1207,18 @@ mod tests {
                 "expected injected write failure at step {fail_step}"
             );
             assert_eq!(
-                blob_store::load_with(&mut store, account).unwrap().as_deref(),
+                blob_store::load_with(&mut store, account)
+                    .unwrap()
+                    .as_deref(),
                 Some(initial.as_str()),
                 "previous credential must stay intact on write failure step {fail_step}"
             );
             store.fail_write_after = None;
             blob_store::save_with(&mut store, account, &updated).unwrap();
             assert_eq!(
-                blob_store::load_with(&mut store, account).unwrap().as_deref(),
+                blob_store::load_with(&mut store, account)
+                    .unwrap()
+                    .as_deref(),
                 Some(updated.as_str())
             );
             blob_store::delete_with(&mut store, account).unwrap();

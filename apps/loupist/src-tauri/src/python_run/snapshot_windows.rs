@@ -405,8 +405,8 @@ impl Prepared {
             false,
         )
         .map_err(snapshot_error)?;
-        let attachments =
-            fs::make_directory(self.staging.root(), "attachments".as_ref()).map_err(snapshot_error)?;
+        let attachments = fs::make_directory(self.staging.root(), "attachments".as_ref())
+            .map_err(snapshot_error)?;
         let scratch =
             fs::make_directory(self.staging.root(), "scratch".as_ref()).map_err(snapshot_error)?;
         fs::make_directory(&scratch, "matplotlib".as_ref()).map_err(snapshot_error)?;
@@ -577,27 +577,22 @@ impl Scan {
             } else {
                 FILE_SHARE_READ
             };
-            let (opened, info) = match checked_entry_with_case(
-                host,
-                &name,
-                fs::HOST_READ,
-                share,
-                host_dir_cs,
-            ) {
-                Ok(pair)
-                    if pair.1.identity.index == entry.index
-                        && pair.1.directory() == entry.directory() =>
-                {
-                    pair
-                }
-                _ => {
-                    prepared.omit(
-                        omission(tree.kind, &guest_path, entry.directory()),
-                        entry.directory(),
-                    );
-                    continue;
-                }
-            };
+            let (opened, info) =
+                match checked_entry_with_case(host, &name, fs::HOST_READ, share, host_dir_cs) {
+                    Ok(pair)
+                        if pair.1.identity.index == entry.index
+                            && pair.1.directory() == entry.directory() =>
+                    {
+                        pair
+                    }
+                    _ => {
+                        prepared.omit(
+                            omission(tree.kind, &guest_path, entry.directory()),
+                            entry.directory(),
+                        );
+                        continue;
+                    }
+                };
             if outputs && !info.directory() {
                 return Err(PythonError::failed("workspace outputs must be a directory; rename the outputs file before running Python"));
             }
@@ -731,9 +726,14 @@ impl Scan {
                     return None;
                 }
                 let host_parent_cs = fs::directory_is_case_sensitive(host).unwrap_or(false);
-                let (file, info) =
-                    checked_entry_with_case(host, name, fs::HOST_READ, FILE_SHARE_READ, host_parent_cs)
-                        .ok()?;
+                let (file, info) = checked_entry_with_case(
+                    host,
+                    name,
+                    fs::HOST_READ,
+                    FILE_SHARE_READ,
+                    host_parent_cs,
+                )
+                .ok()?;
                 if !info.regular || info.links != 1 || info.identity != item.identity {
                     return None;
                 }
@@ -982,7 +982,8 @@ impl Source {
                     report.conflict(path, "protected");
                     return Ok(());
                 }
-                match fs::make_directory_with_case(host_parent, host_name, guest_cs, host_parent_cs) {
+                match fs::make_directory_with_case(host_parent, host_name, guest_cs, host_parent_cs)
+                {
                     Ok((host, _)) => host,
                     Err(error) => {
                         report.conflict(path, conflict_for(&error));
@@ -1115,7 +1116,15 @@ impl Source {
             {
                 continue;
             }
-            self.delete_file(child, rest, &target.join(rest), &host, host_cs, stamp, report)?;
+            self.delete_file(
+                child,
+                rest,
+                &target.join(rest),
+                &host,
+                host_cs,
+                stamp,
+                report,
+            )?;
         }
         Ok(())
     }
@@ -1265,20 +1274,15 @@ impl Source {
             );
             return Ok(());
         }
-        let (file, info) = match checked_entry_with_case(
-            host,
-            name,
-            fs::FILE_MUTATE,
-            FILE_SHARE_READ,
-            host_cs,
-        ) {
-            Ok(pair) => pair,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => {
-                report.conflict(path, conflict_for(&error));
-                return Ok(());
-            }
-        };
+        let (file, info) =
+            match checked_entry_with_case(host, name, fs::FILE_MUTATE, FILE_SHARE_READ, host_cs) {
+                Ok(pair) => pair,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => {
+                    report.conflict(path, conflict_for(&error));
+                    return Ok(());
+                }
+            };
         if let Err(reason) = validate_host(&file, &info, Some(stamp), true) {
             report.conflict(path, reason);
         } else if report.fits(0) {
@@ -1359,12 +1363,15 @@ fn publish(
     let id = uuid::Uuid::new_v4().simple().to_string();
     let temp = format!(".loupist-pywrite-{id}");
     let backup = format!(".loupist-pybackup-{id}");
-    let mut staged =
-        match fs::create_file_with_case(parent, temp.as_ref(), security.as_ref(), host_case_sensitive)
-        {
-            Ok(file) => file,
-            Err(error) => return Ok(publish_failure("staging file creation", &error)),
-        };
+    let mut staged = match fs::create_file_with_case(
+        parent,
+        temp.as_ref(),
+        security.as_ref(),
+        host_case_sensitive,
+    ) {
+        Ok(file) => file,
+        Err(error) => return Ok(publish_failure("staging file creation", &error)),
+    };
     let name = OsStr::new(name);
     let mut backup_dir = None;
     let result = (|| {
@@ -1402,8 +1409,9 @@ fn publish(
             if (staged_info.attrs & PRESERVED_ATTRIBUTES) != preserved {
                 return Ok(Published::Conflict("protected"));
             }
-            let (dir, _) = fs::make_directory_with_case(parent, backup.as_ref(), false, host_case_sensitive)
-                .map_err(writeback_error)?;
+            let (dir, _) =
+                fs::make_directory_with_case(parent, backup.as_ref(), false, host_case_sensitive)
+                    .map_err(writeback_error)?;
             let move_result = fs::rename(old, Some(&dir), name);
             backup_dir = Some(dir);
             if let Err(error) = move_result {

@@ -942,8 +942,10 @@ fn verified_runtime_tree_guard_freezes_directories_with_refcounted_overlap_and_r
     let expected_digest = pi_runtime_tree_digest(&cache, dir.path()).unwrap().digest;
 
     // Hold two overlapping freeze leases simultaneously.
-    let guard_a = verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest).unwrap();
-    let guard_b = verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest).unwrap();
+    let guard_a =
+        verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest).unwrap();
+    let guard_b =
+        verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest).unwrap();
 
     // Neither the runtime root nor its child directory accepts new files while frozen.
     assert_eq!(

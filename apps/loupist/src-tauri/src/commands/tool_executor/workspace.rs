@@ -92,7 +92,11 @@ fn map_anchored_io_error(error: AnchoredIoError, write: bool, exposure: Exposure
     }
 }
 
-fn identity_value(probe: TargetProbe, write: bool, exposure: Exposure) -> Result<Value, BrokerError> {
+fn identity_value(
+    probe: TargetProbe,
+    write: bool,
+    exposure: Exposure,
+) -> Result<Value, BrokerError> {
     match probe {
         TargetProbe::RegularFile { dev, ino, nlink } => {
             if nlink != 1 {

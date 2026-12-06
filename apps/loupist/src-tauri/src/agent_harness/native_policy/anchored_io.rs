@@ -13,7 +13,7 @@ use std::{
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine};
 use serde_json::{json, Value};
 
-use super::{classify, below, NativeRoots, NativeTool, PathClass, TargetProbe};
+use super::{below, classify, NativeRoots, NativeTool, PathClass, TargetProbe};
 
 pub(crate) const MAX_BROKERED_READ_BYTES: usize = 2 * 1024 * 1024;
 pub(crate) const MAX_BROKERED_WRITE_BYTES: usize = 3 * 1024 * 1024;
@@ -394,51 +394,52 @@ fn resolve_parent_handle(
     };
 
     let mut ancestors = Vec::new();
-    let (mut current_dir, pre_parts): (File, Vec<OsString>) = match open_existing_anchor_dir(
-        &anchor_root,
-    ) {
-        Ok(dir) => {
-            if let Some(expected_id) = pinned_id {
-                let actual_id = dir_identity(&dir).map_err(|_| AnchoredIoError::Inaccessible)?;
-                if actual_id != expected_id {
-                    return Err(AnchoredIoError::TargetChanged);
-                }
-            }
-            (dir, Vec::new())
-        }
-        Err(error)
-            if error.kind() == io::ErrorKind::NotFound
-                && create_parents
-                && pinned_id.is_none() =>
-        {
-            let mut missing = Vec::new();
-            let mut cur = anchor_root.as_path();
-            loop {
-                if let Some(name) = cur.file_name() {
-                    missing.push(name.to_os_string());
-                } else {
-                    return Err(AnchoredIoError::Inaccessible);
-                }
-                let Some(parent) = cur.parent() else {
-                    return Err(AnchoredIoError::Inaccessible);
-                };
-                cur = parent;
-                match open_existing_anchor_dir(cur) {
-                    Ok(dir) => {
-                        missing.reverse();
-                        break (dir, missing);
+    let (mut current_dir, pre_parts): (File, Vec<OsString>) =
+        match open_existing_anchor_dir(&anchor_root) {
+            Ok(dir) => {
+                if let Some(expected_id) = pinned_id {
+                    let actual_id =
+                        dir_identity(&dir).map_err(|_| AnchoredIoError::Inaccessible)?;
+                    if actual_id != expected_id {
+                        return Err(AnchoredIoError::TargetChanged);
                     }
-                    Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-                    Err(err) => return Err(map_open_error(&err, true)),
+                }
+                (dir, Vec::new())
+            }
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && create_parents
+                    && pinned_id.is_none() =>
+            {
+                let mut missing = Vec::new();
+                let mut cur = anchor_root.as_path();
+                loop {
+                    if let Some(name) = cur.file_name() {
+                        missing.push(name.to_os_string());
+                    } else {
+                        return Err(AnchoredIoError::Inaccessible);
+                    }
+                    let Some(parent) = cur.parent() else {
+                        return Err(AnchoredIoError::Inaccessible);
+                    };
+                    cur = parent;
+                    match open_existing_anchor_dir(cur) {
+                        Ok(dir) => {
+                            missing.reverse();
+                            break (dir, missing);
+                        }
+                        Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                        Err(err) => return Err(map_open_error(&err, true)),
+                    }
                 }
             }
-        }
-        Err(error) => return Err(map_open_error(&error, true)),
-    };
+            Err(error) => return Err(map_open_error(&error, true)),
+        };
 
     for part in pre_parts.iter().chain(parent_parts.iter()) {
         let next = if create_parents {
-            create_or_open_child_dir(&current_dir, part).map_err(|err| map_open_error(&err, true))?
+            create_or_open_child_dir(&current_dir, part)
+                .map_err(|err| map_open_error(&err, true))?
         } else {
             open_child_dir(&current_dir, part).map_err(|err| {
                 if err.kind() == io::ErrorKind::NotFound {
@@ -705,8 +706,8 @@ fn verify_open_regular_file(
     if !crate::fs::windows::file_is_regular_disk(file) {
         return Err(AnchoredIoError::TargetChanged);
     }
-    let (id, links, attrs) = crate::fs::windows::file_information(file)
-        .map_err(|_| AnchoredIoError::Inaccessible)?;
+    let (id, links, attrs) =
+        crate::fs::windows::file_information(file).map_err(|_| AnchoredIoError::Inaccessible)?;
     if (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 {
         return Err(AnchoredIoError::TargetChanged);
     }
@@ -857,8 +858,8 @@ fn open_leaf_write(parent: &File, leaf: &OsStr, create_new: bool) -> io::Result<
     } else {
         OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC
     };
-    let fd = openat(parent, leaf, flags, Mode::from_bits_truncate(0o666))
-        .map_err(io::Error::from)?;
+    let fd =
+        openat(parent, leaf, flags, Mode::from_bits_truncate(0o666)).map_err(io::Error::from)?;
     Ok(File::from(fd))
 }
 

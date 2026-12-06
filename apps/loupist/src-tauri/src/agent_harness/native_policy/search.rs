@@ -91,11 +91,7 @@ fn open_verified_ignore_file_windows(dir_handle: &fs::File, name: &str) -> Optio
     Some(file)
 }
 
-fn add_ignore_lines(
-    builder: &mut GitignoreBuilder,
-    path: &Path,
-    file: fs::File,
-) {
+fn add_ignore_lines(builder: &mut GitignoreBuilder, path: &Path, file: fs::File) {
     let mut text = String::new();
     if file
         .take(MAX_IGNORE_BYTES + 1)
@@ -331,7 +327,9 @@ impl Scan<'_> {
                 continue;
             }
             if (entry.attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
-                && !entry.reparse_tag.is_some_and(crate::fs::is_cloud_reparse_tag)
+                && !entry
+                    .reparse_tag
+                    .is_some_and(crate::fs::is_cloud_reparse_tag)
             {
                 // Skip non-cloud reparse points (symlinks, junctions) without truncating.
                 continue;
@@ -420,9 +418,7 @@ fn snapshot_root(
                     scan.walk_unix(root, dir_fd.as_fd(), recursive, &[], 0)?;
                     Ok(true)
                 }
-                Err(error)
-                    if error.kind() == io::ErrorKind::PermissionDenied =>
-                {
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
                     scan.truncated = true;
                     Ok(true)
                 }
