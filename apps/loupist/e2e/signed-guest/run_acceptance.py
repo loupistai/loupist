@@ -18,7 +18,7 @@ import sys
 import time
 from threading import Thread
 
-from fixture_feed import candidate_feed
+from fixture_feed import FixtureDiagnostics, candidate_feed
 from fixture_provider import (
     DISCOVERY_REQUEST,
     DISCOVERY_RESULT,
@@ -129,6 +129,9 @@ class SignedRun:
             k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")
         }
         self.environment["LOUPIST_SIGNED_QA_ROOT"] = str(self.root)
+        self.fixture_trace = None
+        if args.mode == "fixture-update":
+            self.fixture_trace = FixtureDiagnostics(self.evidence / "fixture-stages.jsonl", self.environment)
         ensure(
             not (self.user_home / ".loupist").exists() and not pids(),
             "Guest app profile is not fresh.",
@@ -149,15 +152,12 @@ class SignedRun:
 
     def ax(self, *args, check=True, capture=True):
         ensure(self.pid is not None, "The signed app process is not ready.")
-        return cmd(
-            self.driver,
-            self.pid,
-            self.executable,
-            *args,
-            env=self.environment,
-            check=check,
-            capture=capture,
-        )
+        arguments = (self.driver, self.pid, self.executable, *args)
+        if self.fixture_trace and args[0] in ("tree", "quit"):
+            return self.fixture_trace.run(
+                f"AX {args[0]}", *arguments, check=check, capture=capture,
+            )
+        return cmd(*arguments, env=self.environment, check=check, capture=capture)
 
     def await_visible(self, label, seconds=50):
         deadline = time.monotonic() + seconds
@@ -496,23 +496,36 @@ class SignedRun:
         ensure(verified["app"]["bundle_version"] == self.candidate_build,
                "Mounted updater reference differs from the pinned build.")
         self.local_receipt("expected-candidate", verified)
-        route = (
-            candidate_feed(self.root, source, self.assets)
-            if self.feed_kind == "guest-loopback-fixture" else nullcontext()
-        )
-        with route:
+        trace = self.fixture_trace
+        if trace is None:
             return self.install_from_feed(before, verified)
+        with trace.stage("fixture route and native update"):
+            with candidate_feed(self.root, source, self.assets, trace):
+                with trace.stage("native updater using verified fixture"):
+                    return self.install_from_feed(before, verified)
 
     def install_from_feed(self, before, verified):
         expected_loopback = self.feed_kind == "guest-loopback-fixture"
-        addresses = {
-            ip_address(record[4][0])
-            for record in socket.getaddrinfo("github.com", 443, type=socket.SOCK_STREAM)
-        }
+        trace = self.fixture_trace
+        if trace is None:
+            addresses = {ip_address(row[4][0]) for row in
+                         socket.getaddrinfo("github.com", 443, type=socket.SOCK_STREAM)}
+        else:
+            # A child allows a hard timeout around the same system resolver.
+            probe = trace.run(
+                "fixture DNS lookup", sys.executable, "-c",
+                "import socket; "
+                "print(*(row[4][0] for row in socket.getaddrinfo("
+                "'github.com', 443, type=socket.SOCK_STREAM)), sep=chr(10))",
+                timeout=12, capture=True,
+            )
+            addresses = {ip_address(address) for address in probe.stdout.splitlines()}
+            trace.mark("fixture DNS lookup", "result", address_count=len(addresses),
+                       all_loopback=bool(addresses) and all(address.is_loopback for address in addresses))
         ensure(addresses and all(address.is_loopback == expected_loopback for address in addresses),
                "The guest DNS does not match the declared fixture or public feed.")
         feed = self.evidence / "checked-latest.json"
-        result = cmd(
+        feed_request = (
             "/usr/bin/curl",
             "--fail",
             "--silent",
@@ -531,8 +544,11 @@ class SignedRun:
             PUBLIC_FEED,
             "-o",
             feed,
-            capture=True,
         )
+        if trace:
+            result = trace.run("fixture HTTPS GET", *feed_request, timeout=65, capture=True)
+        else:
+            result = cmd(*feed_request, capture=True)
         try:
             loopback = ip_address(result.stdout.strip()).is_loopback
         except ValueError as error:
@@ -550,6 +566,8 @@ class SignedRun:
             "loopback": loopback,
             "sha256": feed_digest,
         })
+        if trace:
+            trace.mark("fixture route", "verified")
 
         offer = self.ax(
             "visible", "AXStaticText", f"Loupist {TAG[1:]} available", check=False
@@ -561,6 +579,8 @@ class SignedRun:
             self.press("Check for updates", role="AXButton")
             self.await_visible(f"Loupist {TAG[1:]} is available", seconds=75)
         self.observe("native-update-offer")
+        if trace:
+            trace.mark("native updater offer", "observed")
         self.press("Install and restart", role="AXButton")
         transition = f"{PREDECESSOR[1:]} → {TAG[1:]}"
         self.await_visible(transition, seconds=15)
@@ -583,6 +603,8 @@ class SignedRun:
                 "predecessor_pid": old_pid,
             },
         )
+        if trace:
+            trace.mark("native updater", "confirmed")
         self.pid = wait_active(self.app, old_pid=old_pid, timeout=360)
         self.record_process_identity()
         self.await_reopened_research()
@@ -592,6 +614,8 @@ class SignedRun:
             "The restarted app differs from the pinned signed candidate.",
         )
         self.local_receipt("native-update-installed", {"pid": self.pid, "app": app})
+        if trace:
+            trace.mark("native updater signed app identity", "verified")
         self.open_world()
         self.observe("after-native-update")
         after = self.state("after-native-update")
@@ -698,21 +722,17 @@ def main():
         if runner.pid is not None and primary is not None:
             try:
                 runner.observe("failure-window")
-                cmd(
-                    "/usr/bin/sample",
-                    runner.pid,
-                    2,
-                    10,
-                    "-file",
-                    runner.evidence / "failure-process-sample.txt",
-                    check=False,
-                    capture=True,
-                )
-            except (RuntimeError, subprocess.CalledProcessError) as diagnostic:
+                sample = ("/usr/bin/sample", runner.pid, 2, 10, "-file",
+                          runner.evidence / "failure-process-sample.txt")
+                if runner.fixture_trace:
+                    runner.fixture_trace.run("failure process sample", *sample, check=False, capture=True)
+                else:
+                    cmd(*sample, check=False, capture=True)
+            except (RuntimeError, subprocess.SubprocessError) as diagnostic:
                 primary.add_note(f"Could not save owned AX tree: {diagnostic}")
         try:
             runner.quit()
-        except (RuntimeError, subprocess.CalledProcessError) as cleanup:
+        except (RuntimeError, subprocess.SubprocessError) as cleanup:
             if primary is None:
                 raise
             primary.add_note(f"The guest app cleanup also failed: {cleanup}")
