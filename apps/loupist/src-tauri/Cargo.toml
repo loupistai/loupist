@@ -72,7 +72,7 @@ reqwest = { version = "0.12", default-features = false, features = ["brotli", "d
 # Already in the tree through tokenizers; bounded entity-name admission patterns.
 regex = "1"
 rusqlite = { version = "0.41.1", features = ["backup", "bundled", "hooks"] }
-rfd = "0.17"
+rfd = { version = "0.17", features = ["common-controls-v6"] }
 roxmltree = "0.21"
 scraper = "0.24"
 serde = { version = "1", features = ["derive"] }
@@ -104,6 +104,8 @@ rustix = { version = "1.1", features = ["fs"] }
 tauri-plugin-deep-link = "=2.6.3"
 tauri-plugin-single-instance = { version = "=2.5.5", features = ["deep-link"] }
 tauri-plugin-updater = "=2.14.1"
+# OpenDART serves only TLS 1.2 with RSA key exchange, which rustls does not implement.
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
 zbus = "=5.18.0"
@@ -120,8 +122,6 @@ objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger"] }
 keyring = { version = "=3.6.3", default-features = false, features = ["apple-native"] }
 security-framework = "=3.7.0"
-# OpenDART serves only TLS 1.2 with RSA key exchange, which rustls does not implement.
-reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
 
 [target.'cfg(windows)'.dependencies]
 image = { version = "=0.25.10", default-features = false, features = ["bmp", "png"] }

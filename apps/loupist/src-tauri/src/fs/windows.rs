@@ -11,7 +11,9 @@ use std::{
     },
     path::{Component, Path, PathBuf, Prefix},
 };
-use windows_sys::Win32::Storage::FileSystem::FILE_TRAVERSE;
+use windows_sys::Win32::Storage::FileSystem::{
+    FileAttributeTagInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_TAG_INFO, FILE_TRAVERSE,
+};
 
 use crate::domain::RootFilesystemIdentity;
 
@@ -137,6 +139,52 @@ pub(crate) fn metadata_is_reparse(metadata: &Metadata) -> bool {
     metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
+pub(crate) fn handle_has_disallowed_reparse(file: &File) -> io::Result<bool> {
+    let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
+    // SAFETY: `file` owns a valid Windows handle and `info` is a writable
+    // Win32 FILE_ATTRIBUTE_TAG_INFO buffer of its exact size.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle().cast(),
+            FileAttributeTagInfo,
+            (&mut info as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
+            std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+        return Ok(false);
+    }
+    Ok(!crate::fs::is_allowed_cloud_reparse(
+        info.FileAttributes,
+        info.ReparseTag,
+    ))
+}
+
+pub(crate) fn path_has_disallowed_reparse(path: &Path, metadata: &Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    if !metadata_is_reparse(metadata) {
+        return false;
+    }
+    let mut flags = FILE_FLAG_OPEN_REPARSE_POINT;
+    if metadata.is_dir() {
+        flags |= FILE_FLAG_BACKUP_SEMANTICS;
+    }
+    let Ok(file) = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(flags)
+        .open(path)
+    else {
+        return true;
+    };
+    handle_has_disallowed_reparse(&file).unwrap_or(true)
+}
+
 pub(crate) fn ensure_no_reparse_points(path: &Path) -> io::Result<()> {
     if !path.is_absolute() {
         return Err(io::Error::new(
@@ -162,7 +210,7 @@ pub(crate) fn ensure_no_reparse_points(path: &Path) -> io::Result<()> {
             continue;
         }
         let metadata = std::fs::symlink_metadata(&current)?;
-        if metadata.file_type().is_symlink() || metadata_is_reparse(&metadata) {
+        if path_has_disallowed_reparse(&current, &metadata) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "path contains a reparse point",
@@ -187,7 +235,7 @@ fn open_directory(path: &Path, access: u32) -> io::Result<File> {
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
     let file = options.open(path)?;
     let metadata = file.metadata()?;
-    if !metadata.is_dir() || metadata_is_reparse(&metadata) {
+    if !metadata.is_dir() || handle_has_disallowed_reparse(&file)? {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "path is not a non-reparse directory",
@@ -254,7 +302,7 @@ pub(crate) fn open_regular_no_reparse(path: &Path) -> io::Result<File> {
     add_open_reparse_point_flag(&mut options);
     let file = options.open(path)?;
     let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata_is_reparse(&metadata) {
+    if !metadata.is_file() || handle_has_disallowed_reparse(&file)? {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "path is not a non-reparse regular file",
@@ -275,7 +323,7 @@ pub(crate) fn open_atomic_snapshot_no_reparse(path: &Path) -> io::Result<File> {
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     let file = options.open(path)?;
     let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata_is_reparse(&metadata) {
+    if !metadata.is_file() || handle_has_disallowed_reparse(&file)? {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "path is not a non-reparse regular file",
@@ -293,7 +341,7 @@ pub(crate) fn reopen_regular_no_reparse_for_identity(path: &Path) -> io::Result<
     add_open_reparse_point_flag_with_read_write_share(&mut options);
     let file = options.open(path)?;
     let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata_is_reparse(&metadata) {
+    if !metadata.is_file() || handle_has_disallowed_reparse(&file)? {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "path is not a non-reparse regular file",

@@ -16,8 +16,9 @@ use thiserror::Error;
 #[cfg(windows)]
 use crate::fs::windows::{
     add_open_reparse_point_flag, add_open_reparse_point_flag_with_read_write_share,
-    ensure_no_reparse_points, filesystem_identity, metadata_is_reparse, open_directory_no_reparse,
-    open_parent_directories_no_reparse, reopen_regular_no_reparse_for_identity,
+    ensure_no_reparse_points, filesystem_identity, handle_has_disallowed_reparse,
+    open_directory_no_reparse, open_parent_directories_no_reparse, path_has_disallowed_reparse,
+    reopen_regular_no_reparse_for_identity,
 };
 #[cfg(all(not(debug_assertions), windows, not(feature = "windows-distribution")))]
 use crate::fs::windows::{authenticode_signer_certificate, open_regular_no_reparse};
@@ -75,7 +76,7 @@ pub struct VerifiedExecutable {
     #[cfg(windows)]
     _parent_directories: Vec<File>,
     #[cfg(all(windows, feature = "windows-distribution"))]
-    _bundle_files: Vec<File>,
+    _bundle_files: Option<std::sync::Arc<Vec<File>>>,
 }
 
 /// Creates temporary storage with no group or other access, even under a permissive umask.
@@ -93,7 +94,7 @@ pub(crate) fn private_temporary_directory(prefix: &str) -> io::Result<tempfile::
 pub(crate) fn ensure_private_directory(path: &Path) -> Result<(), ArtifactTrustError> {
     match std::fs::symlink_metadata(path) {
         Ok(metadata) => {
-            if metadata_is_untrusted(&metadata) || !metadata.is_dir() {
+            if path_is_untrusted(path, &metadata) || !metadata.is_dir() {
                 return Err(ArtifactTrustError::Untrusted);
             }
         }
@@ -131,7 +132,7 @@ pub(crate) fn ensure_private_regular_file(path: &Path) -> Result<(), ArtifactTru
     ensure_existing_ancestry_trusted(path)?;
     let exists = match std::fs::symlink_metadata(path) {
         Ok(metadata) => {
-            if metadata_is_untrusted(&metadata) || !metadata.is_file() {
+            if path_is_untrusted(path, &metadata) || !metadata.is_file() {
                 return Err(ArtifactTrustError::Untrusted);
             }
             true
@@ -154,7 +155,8 @@ pub(crate) fn ensure_private_regular_file(path: &Path) -> Result<(), ArtifactTru
     #[cfg(windows)]
     add_open_reparse_point_flag_with_read_write_share(&mut options);
     let file = options.open(path)?;
-    if !file.metadata()?.is_file() || metadata_is_untrusted(&file.metadata()?) {
+    let opened_metadata = file.metadata()?;
+    if !opened_metadata.is_file() || file_is_untrusted(&file, &opened_metadata) {
         return Err(ArtifactTrustError::Untrusted);
     }
     #[cfg(unix)]
@@ -172,6 +174,23 @@ pub(crate) fn read_private_regular_file_bounded(
     path: &Path,
     max_bytes: u64,
 ) -> Result<Vec<u8>, ArtifactTrustError> {
+    read_private_regular_file_inner(path, max_bytes, false)
+}
+
+/// Polling variant that shares write access on Windows so a concurrent helper
+/// process updating a result file does not trigger `ERROR_SHARING_VIOLATION`.
+pub(crate) fn read_private_regular_file_polling(
+    path: &Path,
+    max_bytes: u64,
+) -> Result<Vec<u8>, ArtifactTrustError> {
+    read_private_regular_file_inner(path, max_bytes, true)
+}
+
+fn read_private_regular_file_inner(
+    path: &Path,
+    max_bytes: u64,
+    allow_write_share: bool,
+) -> Result<Vec<u8>, ArtifactTrustError> {
     #[cfg(windows)]
     ensure_no_reparse_points(path).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
@@ -181,7 +200,7 @@ pub(crate) fn read_private_regular_file_bounded(
         }
     })?;
     let metadata = std::fs::symlink_metadata(path)?;
-    if metadata_is_untrusted(&metadata) || !metadata.is_file() {
+    if path_is_untrusted(path, &metadata) || !metadata.is_file() {
         return Err(ArtifactTrustError::Untrusted);
     }
     if metadata.len() > max_bytes {
@@ -193,7 +212,13 @@ pub(crate) fn read_private_regular_file_bounded(
     #[cfg(unix)]
     options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
     #[cfg(windows)]
-    add_open_reparse_point_flag(&mut options);
+    if allow_write_share {
+        add_open_reparse_point_flag_with_read_write_share(&mut options);
+    } else {
+        add_open_reparse_point_flag(&mut options);
+    }
+    #[cfg(not(windows))]
+    let _ = allow_write_share;
     let mut file = options.open(path)?;
     reject_changed_path(path, &file, false)?;
     if file.metadata()?.len() > max_bytes {
@@ -228,7 +253,7 @@ pub(crate) fn digest_bounded_regular_file(
     #[cfg(windows)]
     ensure_no_reparse_points(path).map_err(|_| ArtifactTrustError::Untrusted)?;
     let metadata = std::fs::symlink_metadata(path)?;
-    if metadata_is_untrusted(&metadata) || !metadata.is_file() || metadata.len() > max_bytes {
+    if path_is_untrusted(path, &metadata) || !metadata.is_file() || metadata.len() > max_bytes {
         return Err(if metadata.len() > max_bytes {
             ArtifactTrustError::Oversized
         } else {
@@ -267,7 +292,7 @@ pub(crate) fn digest_bounded_regular_file(
 
 fn harden_private_directory(path: &Path) -> Result<(), ArtifactTrustError> {
     let metadata = std::fs::symlink_metadata(path)?;
-    if metadata_is_untrusted(&metadata) || !metadata.is_dir() {
+    if path_is_untrusted(path, &metadata) || !metadata.is_dir() {
         return Err(ArtifactTrustError::Untrusted);
     }
 
@@ -299,7 +324,7 @@ fn harden_private_directory(path: &Path) -> Result<(), ArtifactTrustError> {
     #[cfg(all(not(unix), not(windows)))]
     {
         let metadata = std::fs::symlink_metadata(path)?;
-        if metadata_is_untrusted(&metadata) || !metadata.is_dir() {
+        if path_is_untrusted(path, &metadata) || !metadata.is_dir() {
             return Err(ArtifactTrustError::Untrusted);
         }
         Ok(())
@@ -318,8 +343,8 @@ fn reject_changed_path(
     } else {
         path_metadata.is_file() && opened_metadata.is_file()
     };
-    if metadata_is_untrusted(&path_metadata)
-        || metadata_is_untrusted(&opened_metadata)
+    if path_is_untrusted(path, &path_metadata)
+        || file_is_untrusted(opened, &opened_metadata)
         || !expected_type
     {
         return Err(ArtifactTrustError::Untrusted);
@@ -359,7 +384,7 @@ pub fn verify_executable(path: &Path) -> Result<VerifiedExecutable, ArtifactTrus
     #[cfg(windows)]
     ensure_no_reparse_points(path).map_err(|_| ArtifactTrustError::Untrusted)?;
     let metadata = std::fs::symlink_metadata(path)?;
-    if metadata_is_untrusted(&metadata) || !metadata.is_file() {
+    if path_is_untrusted(path, &metadata) || !metadata.is_file() {
         return Err(ArtifactTrustError::Untrusted);
     }
 
@@ -416,7 +441,7 @@ pub fn verify_executable(path: &Path) -> Result<VerifiedExecutable, ArtifactTrus
 fn verify_windows_distribution_bundle(
     path: &Path,
     opened: &File,
-) -> Result<Vec<File>, ArtifactTrustError> {
+) -> Result<Option<std::sync::Arc<Vec<File>>>, ArtifactTrustError> {
     let app = app_executable()?;
     let resources = app.parent().ok_or(ArtifactTrustError::Untrusted)?;
     let path = path.canonicalize()?;
@@ -426,11 +451,27 @@ fn verify_windows_distribution_bundle(
     if location == Path::new("pi-runtime/loupist-pi.exe")
         || location == Path::new("pi-runtime/openbb/loupist-openbb.exe")
     {
-        return crate::pi::verify_pinned_runtime_tree(
-            &resources.join("pi-runtime"),
-            env!("LOUPIST_PI_RUNTIME_TREE_SHA256"),
-        )
-        .map_err(|_| ArtifactTrustError::Untrusted);
+        static PI_RUNTIME_TREE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        static PI_RUNTIME_TREE: std::sync::OnceLock<std::sync::Arc<Vec<File>>> =
+            std::sync::OnceLock::new();
+        if let Some(handles) = PI_RUNTIME_TREE.get() {
+            return Ok(Some(handles.clone()));
+        }
+        let _guard = PI_RUNTIME_TREE_LOCK
+            .lock()
+            .map_err(|_| ArtifactTrustError::Untrusted)?;
+        if let Some(handles) = PI_RUNTIME_TREE.get() {
+            return Ok(Some(handles.clone()));
+        }
+        let handles = std::sync::Arc::new(
+            crate::pi::verify_pinned_runtime_tree(
+                &resources.join("pi-runtime"),
+                env!("LOUPIST_PI_RUNTIME_TREE_SHA256"),
+            )
+            .map_err(|_| ArtifactTrustError::Untrusted)?,
+        );
+        let _ = PI_RUNTIME_TREE.set(handles.clone());
+        return Ok(Some(handles));
     }
     if location == Path::new("python-runtime/loupist-python-worker.exe") {
         const MAX_WORKER_BYTES: u64 = 256 * 1024 * 1024;
@@ -447,22 +488,37 @@ fn verify_windows_distribution_bundle(
         if stream.limit() != 0
             && hex::encode(hash.finalize()) == env!("LOUPIST_WINDOWS_DISTRIBUTION_WORKER_SHA256")
         {
-            return Ok(Vec::new());
+            return Ok(None);
         }
     }
     Err(ArtifactTrustError::Untrusted)
 }
 
-fn metadata_is_untrusted(metadata: &std::fs::Metadata) -> bool {
+fn path_is_untrusted(path: &Path, metadata: &std::fs::Metadata) -> bool {
     if metadata.file_type().is_symlink() {
         return true;
     }
     #[cfg(windows)]
     {
-        if metadata_is_reparse(metadata) {
+        if path_has_disallowed_reparse(path, metadata) {
             return true;
         }
     }
+    let _ = path;
+    false
+}
+
+fn file_is_untrusted(file: &File, metadata: &std::fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        if handle_has_disallowed_reparse(file).unwrap_or(true) {
+            return true;
+        }
+    }
+    let _ = file;
     false
 }
 
@@ -483,7 +539,7 @@ fn verify_macos_distribution_identity(helper: &Path) -> Result<(), ArtifactTrust
 #[cfg(all(target_os = "macos", any(not(debug_assertions), test)))]
 fn verify_macos_identity_for_app(current: &Path, helper: &Path) -> Result<(), ArtifactTrustError> {
     let metadata = std::fs::symlink_metadata(helper)?;
-    if metadata_is_untrusted(&metadata) || !metadata.is_file() {
+    if path_is_untrusted(helper, &metadata) || !metadata.is_file() {
         return Err(ArtifactTrustError::Untrusted);
     }
     let current_executable = current.canonicalize()?;

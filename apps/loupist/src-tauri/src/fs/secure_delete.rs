@@ -104,8 +104,9 @@ impl PrivateDirectoryGuard {
             if durable {
                 file.as_file().sync_all().map_err(map_io)?;
             }
-            file.persist(path.join(name))
-                .map_err(|error| map_io(error.error))?;
+            let temp_path = file.into_temp_path();
+            std::fs::rename(&temp_path, path.join(name)).map_err(map_io)?;
+            let _ = temp_path.keep();
             Ok(())
         }
     }

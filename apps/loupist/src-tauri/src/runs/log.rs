@@ -862,6 +862,7 @@ fn append(root: &Path, record: &RunLog, now: i64, cap: usize) -> Result<(), Comm
                 .unwrap_or_default();
         }
         tail.extend(line);
+        drop(output);
         guard.write_atomic(&path, &name, &tail, false)?;
     } else {
         output.seek(SeekFrom::End(0)).map_err(io_error)?;

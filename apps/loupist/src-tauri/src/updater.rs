@@ -212,12 +212,18 @@ fn confirmation_dialog(
     }
 }
 
+#[cfg(any(target_os = "macos", windows, test))]
+fn confirmed_install_result(result: &rfd::MessageDialogResult, install_label: &str) -> bool {
+    matches!(result, rfd::MessageDialogResult::Custom(label) if label == install_label)
+        || *result == rfd::MessageDialogResult::Ok
+}
+
 /// Shows the confirmation attached to Loupist's window as a sheet, after
 /// bringing the window forward, so it cannot open behind other apps.
 #[cfg(any(target_os = "macos", windows))]
 #[cfg_attr(debug_assertions, allow(dead_code))]
 async fn confirm_install(app: &AppHandle, dialog: ConfirmationDialog) -> bool {
-    use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
+    use rfd::{AsyncMessageDialog, MessageButtons, MessageLevel};
     use tauri::Manager;
 
     let mut alert = AsyncMessageDialog::new()
@@ -234,7 +240,7 @@ async fn confirm_install(app: &AppHandle, dialog: ConfirmationDialog) -> bool {
         let _ = window.set_focus();
         alert = alert.set_parent(&window);
     }
-    alert.show().await == MessageDialogResult::Custom(dialog.install)
+    confirmed_install_result(&alert.show().await, &dialog.install)
 }
 
 /// The release date as RFC 3339 (UTC), which the renderer parses and shows
@@ -936,24 +942,49 @@ pub async fn update_install(
             }
         };
         state.updates.download_finished();
-        if update.install(package).is_err() {
-            drop(maintenance);
-            state
-                .updates
-                .install_failed("Could not install the update. Try again.", false);
-            return Err(CommandError::new(
-                "update_install_failed",
-                "update installation failed",
-            ));
+        #[cfg(windows)]
+        {
+            // On Windows, `tauri_plugin_updater::Update::install` launches the
+            // NSIS installer and calls `std::process::exit(0)` immediately,
+            // never returning here. Drain workers, close SQLite folders, and
+            // release the instance lock before launching the installer.
+            state.updates.restarting();
+            std::mem::forget(maintenance);
+            if state.shutdown().await.is_err() {
+                eprintln!("Loupist shutdown did not finish draining work");
+            }
+            if update.install(package).is_err() {
+                state
+                    .updates
+                    .install_failed("Could not install the update. Try again.", false);
+                return Err(CommandError::new(
+                    "update_install_failed",
+                    "update installation failed",
+                ));
+            }
+            app.restart();
         }
-        state.updates.restarting();
-        std::mem::forget(maintenance);
-        // Tauri can bypass the exit callback if it cannot request a restart
-        // through the event loop. Settle workers before asking it to restart.
-        if state.shutdown().await.is_err() {
-            eprintln!("Loupist shutdown did not finish draining work");
+        #[cfg(not(windows))]
+        {
+            if update.install(package).is_err() {
+                drop(maintenance);
+                state
+                    .updates
+                    .install_failed("Could not install the update. Try again.", false);
+                return Err(CommandError::new(
+                    "update_install_failed",
+                    "update installation failed",
+                ));
+            }
+            state.updates.restarting();
+            std::mem::forget(maintenance);
+            // Tauri can bypass the exit callback if it cannot request a restart
+            // through the event loop. Settle workers before asking it to restart.
+            if state.shutdown().await.is_err() {
+                eprintln!("Loupist shutdown did not finish draining work");
+            }
+            app.restart();
         }
-        app.restart();
     }
 
     #[cfg(not(all(any(target_os = "macos", windows), not(debug_assertions))))]
@@ -1430,5 +1461,25 @@ mod tests {
         assert!(coordinator.fail_check(-1_000_000_000_000_000).is_err());
         assert_unchanged(&committed);
         assert_eq!(store.get_update_schedule().unwrap().unwrap(), committed);
+    }
+
+    #[test]
+    fn install_confirmation_accepts_custom_label_or_windows_ok_fallback() {
+        assert!(confirmed_install_result(
+            &rfd::MessageDialogResult::Custom("Install and restart".into()),
+            "Install and restart"
+        ));
+        assert!(confirmed_install_result(
+            &rfd::MessageDialogResult::Ok,
+            "Install and restart"
+        ));
+        assert!(!confirmed_install_result(
+            &rfd::MessageDialogResult::Custom("Cancel".into()),
+            "Install and restart"
+        ));
+        assert!(!confirmed_install_result(
+            &rfd::MessageDialogResult::Cancel,
+            "Install and restart"
+        ));
     }
 }

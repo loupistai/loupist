@@ -293,7 +293,21 @@ pub fn install(root: &Path, package: Package) -> Result<(), CommandError> {
             }
         })?;
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        crate::fs::windows::move_file_no_replace(temp.path(), &directory.join(&manifest.name))
+            .map_err(|error| {
+                if error.kind() == io::ErrorKind::AlreadyExists {
+                    CommandError::conflict(
+                        "A skill with that name already exists; it was left unchanged",
+                    )
+                } else {
+                    io(error)
+                }
+            })?;
+        let _ = temp.keep();
+    }
+    #[cfg(not(any(unix, windows)))]
     fs::rename(temp.path(), directory.join(&manifest.name)).map_err(io)?;
     Ok(())
 }

@@ -199,7 +199,7 @@ impl ChildProcessJob {
     /// Suspends the new child before user code can create descendants. `assign`
     /// resumes its primary thread only after Job Object ownership is installed.
     pub fn configure_command(command: &mut tokio::process::Command) {
-        command.creation_flags(CREATE_SUSPENDED);
+        command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
     }
 
     pub fn assign(child: &Child) -> Result<Self, ProcessLeaseError> {

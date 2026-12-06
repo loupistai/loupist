@@ -251,8 +251,18 @@ async fn wait_for_result<E>(
 /// Observe a bounded, private completed envelope; callers validate its exact
 /// schema after shutdown. An inference dispatch marker is not a final result.
 pub(crate) fn result_ready(path: &Path, kind: Option<&str>) -> Result<bool, ()> {
-    let bytes = crate::fs::artifact_trust::read_private_regular_file_bounded(path, 512 * 1024)
-        .map_err(|_| ())?;
+    let bytes = match crate::fs::artifact_trust::read_private_regular_file_polling(path, 512 * 1024)
+    {
+        Ok(bytes) => bytes,
+        #[cfg(windows)]
+        Err(crate::fs::artifact_trust::ArtifactTrustError::Io(error))
+            if error.raw_os_error() == Some(32) =>
+        {
+            // Node may momentarily hold the file while writing/flushing `result.json`.
+            return Ok(false);
+        }
+        Err(_) => return Err(()),
+    };
     let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
         return Ok(false);
     };

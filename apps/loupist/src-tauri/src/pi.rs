@@ -727,6 +727,7 @@ fn ensure_pi_project_settings(config: &PiLaunchConfig) -> Result<(), PiError> {
         let mut file = options.open(&temporary)?;
         std::io::Write::write_all(&mut file, &expected)?;
         file.sync_all()?;
+        drop(file);
         std::fs::rename(&temporary, &path)?;
         Ok(())
     };

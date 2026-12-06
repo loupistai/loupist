@@ -15,8 +15,8 @@ use windows_sys::Win32::{
 };
 
 use super::{
-    metadata_is_reparse, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
-    FILE_SHARE_WRITE,
+    handle_has_disallowed_reparse, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
 
 const FILE_OPEN: u32 = 1;
@@ -138,7 +138,7 @@ pub(crate) unsafe fn open_child_no_reparse(
     }
     // SAFETY: NtCreateFile succeeded and transferred ownership of the handle.
     let file = unsafe { File::from_raw_handle(raw) };
-    if metadata_is_reparse(&file.metadata()?) {
+    if handle_has_disallowed_reparse(&file)? {
         return Err(io::Error::from_raw_os_error(ERROR_CANT_ACCESS_FILE as i32));
     }
     Ok(file)

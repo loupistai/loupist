@@ -573,7 +573,7 @@ fn delete_memory_blob(environment_id: &str, entry_id: &str) -> Result<(), Financ
 
 #[cfg(all(
     not(any(debug_assertions, test, feature = "webdriver")),
-    any(target_os = "macos", windows),
+    target_os = "macos",
 ))]
 fn native_entry(
     environment_id: &str,
@@ -586,7 +586,7 @@ fn native_entry(
 
 #[cfg(all(
     not(any(debug_assertions, test, feature = "webdriver")),
-    any(target_os = "macos", windows),
+    target_os = "macos",
 ))]
 fn read_native_blob(
     environment_id: &str,
@@ -596,16 +596,13 @@ fn read_native_blob(
     match native_entry(environment_id, service, entry_id)?.get_password() {
         Ok(value) => Ok(Some(value)),
         Err(keyring::Error::NoEntry) => Ok(None),
-        #[cfg(target_os = "macos")]
         Err(error) => Err(macos_read_failure(error)),
-        #[cfg(windows)]
-        Err(_) => Err(FinanceCredentialError::Store),
     }
 }
 
 #[cfg(all(
     not(any(debug_assertions, test, feature = "webdriver")),
-    any(target_os = "macos", windows),
+    target_os = "macos",
 ))]
 fn write_native_blob(
     environment_id: &str,
@@ -620,7 +617,7 @@ fn write_native_blob(
 
 #[cfg(all(
     not(any(debug_assertions, test, feature = "webdriver")),
-    any(target_os = "macos", windows),
+    target_os = "macos",
 ))]
 fn delete_native_blob(
     environment_id: &str,
@@ -629,6 +626,39 @@ fn delete_native_blob(
 ) -> Result<(), FinanceCredentialError> {
     crate::keychain_operation::delete_entry(native_entry(environment_id, service, entry_id)?)
         .map_err(Into::into)
+}
+
+#[cfg(all(not(any(debug_assertions, test, feature = "webdriver")), windows,))]
+fn read_native_blob(
+    environment_id: &str,
+    service: &'static str,
+    entry_id: &str,
+) -> Result<Option<String>, FinanceCredentialError> {
+    let account = native_account(environment_id, entry_id);
+    crate::keychain_operation::blob_store::load_text(service, &account)
+        .map_err(|()| FinanceCredentialError::Store)
+}
+
+#[cfg(all(not(any(debug_assertions, test, feature = "webdriver")), windows,))]
+fn write_native_blob(
+    environment_id: &str,
+    service: &'static str,
+    entry_id: &str,
+    value: &str,
+) -> Result<(), FinanceCredentialError> {
+    let account = native_account(environment_id, entry_id);
+    crate::keychain_operation::blob_store::save_text(service, &account, value)
+        .map_err(|()| FinanceCredentialError::Store)
+}
+
+#[cfg(all(not(any(debug_assertions, test, feature = "webdriver")), windows,))]
+fn delete_native_blob(
+    environment_id: &str,
+    service: &'static str,
+    entry_id: &str,
+) -> Result<(), FinanceCredentialError> {
+    let account = native_account(environment_id, entry_id);
+    crate::keychain_operation::blob_store::delete_text(service, &account).map_err(Into::into)
 }
 
 #[cfg(any(debug_assertions, test, feature = "webdriver"))]

@@ -497,6 +497,23 @@ def stage(root: Path, archive: Path | None, source: str) -> None:
         executable.chmod(0o755)
         if sys.platform == "darwin":
             sign_code(codesign_command(executable))
+        elif sys.platform == "win32" and os.environ.get("LOUPIST_WINDOWS_CERTIFICATE_THUMBPRINT"):
+            shell = shutil.which("pwsh") or shutil.which("powershell")
+            if shell is None:
+                raise RuntimeError("PowerShell is required for Windows distribution signing")
+            subprocess.run(
+                [
+                    shell,
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(Path(__file__).resolve().parent / "sign-windows-binary.ps1"),
+                    "-Path",
+                    str(executable),
+                ],
+                check=True,
+            )
         shutil.copy2(CRATE_LICENSES, stage_root / "rust-crate-licenses.json")
         (stage_root / MARKER).write_text(
             json.dumps(

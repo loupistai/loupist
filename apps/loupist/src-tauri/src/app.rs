@@ -863,11 +863,21 @@ impl AppState {
         self.mcp_pool.close_admission();
         self.artifacts.inference_pool.close();
         let drain = async {
-            let ((), runs, graph, inference) = tokio::join!(
+            let custom_services = self
+                .custom_services
+                .lock()
+                .ok()
+                .and_then(|mut guard| guard.take());
+            let ((), runs, graph, inference, ()) = tokio::join!(
                 self.scheduled.drain(),
                 self.run_coordinator.drain(),
                 self.graph.shutdown(),
                 self.artifacts.inference_pool.drain(),
+                async {
+                    if let Some(services) = custom_services {
+                        services.shutdown().await;
+                    }
+                },
             );
             self.mcp_pool.shutdown().await;
             cancellation?;

@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)]
     [string]$Installer,
 
@@ -30,6 +30,37 @@ function Assert-X64Pe([string]$Path) {
         }
         if ($reader.ReadUInt16() -ne 0x8664) {
             throw "$Path is not an x86_64 PE executable."
+        }
+    } finally {
+        $reader.Dispose()
+        $stream.Dispose()
+    }
+}
+
+function Assert-WindowsGuiPe([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    $reader = [IO.BinaryReader]::new($stream)
+    try {
+        if ($reader.ReadUInt16() -ne 0x5A4D) {
+            throw "$Path is not a PE executable."
+        }
+        $stream.Position = 0x3C
+        $peOffset = $reader.ReadUInt32()
+        $stream.Position = $peOffset
+        if ($reader.ReadUInt32() -ne 0x00004550) {
+            throw "$Path has an invalid PE signature."
+        }
+        if ($reader.ReadUInt16() -ne 0x8664) {
+            throw "$Path is not an x86_64 PE executable."
+        }
+        $stream.Position = $peOffset + 24
+        if ($reader.ReadUInt16() -ne 0x020B) {
+            throw "$Path is not a PE32+ executable."
+        }
+        $stream.Position = $peOffset + 92
+        $subsystem = $reader.ReadUInt16()
+        if ($subsystem -ne 2) {
+            throw "$Path must target the Windows GUI subsystem (2), found $subsystem."
         }
     } finally {
         $reader.Dispose()
@@ -451,6 +482,9 @@ try {
     $installedNativeBinaries += $openbbNativeFiles
     foreach ($binary in $installedNativeBinaries) {
         Assert-X64Pe $binary
+    }
+    if (-not $Qa) {
+        Assert-WindowsGuiPe $mainBinary
     }
     $mainVersion = (Get-Item -LiteralPath $mainBinary).VersionInfo
     if ($mainVersion.ProductName -ne $productName -or

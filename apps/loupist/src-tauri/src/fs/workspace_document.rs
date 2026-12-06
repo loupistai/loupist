@@ -261,17 +261,20 @@ fn open_with(
         Ok((relative, file)) => {
             let path = root.path().join(relative);
             #[cfg(windows)]
-            let _named_file = {
-                use super::windows::{filesystem_identity, open_regular_no_reparse};
+            let dispatch_file = {
+                use super::windows::{filesystem_identity, reopen_regular_no_reparse_for_identity};
                 let checked = || {
-                    let named = open_regular_no_reparse(&path)?;
+                    let named = reopen_regular_no_reparse_for_identity(&path)?;
                     if filesystem_identity(&file)? != filesystem_identity(&named)? {
                         return Err(io::Error::other("document path changed"));
                     }
                     Ok(named)
                 };
                 match checked() {
-                    Ok(named) => named,
+                    Ok(named) => {
+                        drop(file);
+                        named
+                    }
                     Err(_) => {
                         return WorkspaceDocumentOpen::Refused {
                             reason: DocumentRefusal::InaccessibleFile,
@@ -279,13 +282,15 @@ fn open_with(
                     }
                 }
             };
-            match dispatch(&file, &path) {
+            #[cfg(not(windows))]
+            let dispatch_file = file;
+            match dispatch(&dispatch_file, &path) {
                 Ok(application_name) => WorkspaceDocumentOpen::Requested { application_name },
                 Err(error) => {
                     let description = error.to_string();
                     let reason = description.split_whitespace().collect::<Vec<_>>().join(" ");
                     WorkspaceDocumentOpen::HandlerUnavailable {
-                        application_name: application_name(&file),
+                        application_name: application_name(&dispatch_file),
                         reason: (!reason.is_empty()).then(|| crate::util::shorten(&reason, 384)),
                     }
                 }
@@ -523,15 +528,18 @@ fn dispatch(_: &File, path: &Path) -> io::Result<Option<String>> {
 
     const COINIT_APARTMENTTHREADED: u32 = 0x2;
     const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
-    let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    const RPC_E_CHANGED_MODE: i32 = 0x8001_0106_u32 as i32;
+    let simplified = dunce::simplified(path);
+    let wide_path: Vec<_> = simplified.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: establish COM on the current blocking thread for shell handlers.
+    // Reuse an existing incompatible apartment rather than failing dispatch.
     let initialized = unsafe {
         CoInitializeEx(
             ptr::null_mut(),
             COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE,
         )
     };
-    if initialized < 0 {
+    if initialized < 0 && initialized != RPC_E_CHANGED_MODE {
         return Err(io::Error::other("document handler unavailable"));
     }
     // SAFETY: the checked file pathname is NUL-terminated and pinned by
@@ -540,14 +548,16 @@ fn dispatch(_: &File, path: &Path) -> io::Result<Option<String>> {
         ShellExecuteW(
             ptr::null_mut(),
             ptr::null(),
-            path.as_ptr(),
+            wide_path.as_ptr(),
             ptr::null(),
             ptr::null(),
             1,
         )
     };
-    // SAFETY: balance this thread's successful CoInitializeEx.
-    unsafe { CoUninitialize() }
+    if initialized >= 0 {
+        // SAFETY: balance this thread's successful CoInitializeEx.
+        unsafe { CoUninitialize() }
+    }
     if result > 32 {
         Ok(None)
     } else {

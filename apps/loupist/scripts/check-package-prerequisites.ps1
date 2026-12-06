@@ -153,7 +153,9 @@ $openbbNativeFiles = @(
 if ($openbbNativeFiles.Count -eq 0) {
     throw "OpenBB runtime contains no native Windows files."
 }
-$nativeBinaries = @($piBinary)
+$pythonWorker = Join-Path $tauriRoot "resources\python-runtime\loupist-python-worker.exe"
+$ripgrep = Join-Path $runtimeDir "workspace-tools\rg.exe"
+$nativeBinaries = @($piBinary, $pythonWorker, $ripgrep)
 $nativeBinaries += $openbbNativeFiles
 foreach ($binary in $nativeBinaries) {
     Assert-X64Pe $binary

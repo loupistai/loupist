@@ -67,8 +67,13 @@ pub fn validate_command(command: &str, args: &[String]) -> Result<(), Connection
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or(ConnectionError::Configuration)?
-        .trim_end_matches(".exe");
-    if matches!(basename, "npx" | "uvx" | "pipx") {
+        .to_ascii_lowercase();
+    let stem = basename
+        .strip_suffix(".exe")
+        .or_else(|| basename.strip_suffix(".cmd"))
+        .or_else(|| basename.strip_suffix(".bat"))
+        .unwrap_or(&basename);
+    if matches!(stem, "npx" | "uvx" | "pipx") {
         let mut packages = Vec::new();
         let mut index = 0;
         while index < args.len() {
@@ -263,21 +268,68 @@ pub fn parse_json(json: &str) -> Result<Vec<ParsedConnection>, ConnectionError> 
 }
 
 fn find_executable(command: &str) -> Result<PathBuf, ConnectionError> {
+    #[cfg(windows)]
+    fn windows_candidate(base: &Path, pathext: &str) -> Option<PathBuf> {
+        let has_ext = base.extension().is_some();
+        if has_ext {
+            return base.is_file().then(|| base.to_path_buf());
+        }
+        for ext in pathext
+            .split(';')
+            .map(str::trim)
+            .filter(|ext| !ext.is_empty())
+        {
+            let with_ext = PathBuf::from(format!("{}{}", base.display(), ext));
+            if with_ext.is_file() {
+                return Some(with_ext);
+            }
+        }
+        base.is_file().then(|| base.to_path_buf())
+    }
+
     let path = Path::new(command);
+    #[cfg(windows)]
+    let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_owned());
     let found = if path.components().count() > 1 {
-        path.is_absolute().then(|| path.to_path_buf())
+        if path.is_absolute() {
+            #[cfg(windows)]
+            {
+                windows_candidate(path, &pathext)
+            }
+            #[cfg(not(windows))]
+            {
+                path.is_file().then(|| path.to_path_buf())
+            }
+        } else {
+            None
+        }
     } else {
         std::env::var_os("PATH").and_then(|paths| {
-            std::env::split_paths(&paths)
-                .map(|dir| dir.join(command))
-                .find(|p| p.is_file())
+            std::env::split_paths(&paths).find_map(|dir| {
+                let candidate = dir.join(command);
+                #[cfg(windows)]
+                {
+                    windows_candidate(&candidate, &pathext)
+                }
+                #[cfg(not(windows))]
+                {
+                    candidate.is_file().then_some(candidate)
+                }
+            })
         })
     }
-    .filter(|p| p.is_file())
     .ok_or(ConnectionError::Configuration)?;
-    found
+    let canonical = found
         .canonicalize()
-        .map_err(|_| ConnectionError::Configuration)
+        .map_err(|_| ConnectionError::Configuration)?;
+    #[cfg(windows)]
+    {
+        Ok(dunce::simplified(&canonical).to_path_buf())
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(canonical)
+    }
 }
 
 /// Resolve a shebang before spawning so process-lease identity is the actual
@@ -325,8 +377,18 @@ pub(super) fn runtime_environment(secrets: &Secrets) -> BTreeMap<String, String>
         "PATH",
         "HOME",
         "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
         "SYSTEMROOT",
+        "WINDIR",
+        "SystemDrive",
+        "ProgramData",
+        "COMSPEC",
+        "PATHEXT",
+        "APPDATA",
+        "LOCALAPPDATA",
         "TEMP",
+        "TMP",
         "TMPDIR",
     ] {
         if let Ok(value) = std::env::var(name) {
@@ -362,8 +424,20 @@ mod tests {
             "server@1.2.*",
             "server@https://evil.example",
         ] {
-            assert!(validate_command("npx", &[package.into()]).is_err());
+            for runner in [
+                "npx", "npx.cmd", "NPX.CMD", "npx.bat", "NPX.EXE", "uvx.exe", "pipx.cmd",
+            ] {
+                assert!(
+                    validate_command(runner, &[package.into()]).is_err(),
+                    "runner {runner} allowed unpinned package {package}"
+                );
+            }
         }
+        assert!(validate_command(
+            r"C:\Program Files\nodejs\npx.cmd",
+            &["-y".into(), "@vendor/server@1.2.3".into()]
+        )
+        .is_ok());
         let imported = parse_json(r#"{"mcpServers":{"never-run":{"command":"/does/not/exist","args":["side-effect"],"env":{"API_KEY":"fixture-secret"}},"remote":{"url":"https://read.example/mcp","headers":{"Authorization":"Bearer fixture-secret"}}}}"#).unwrap();
         assert_eq!(imported.len(), 2);
         assert!(imported

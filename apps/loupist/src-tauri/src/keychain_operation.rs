@@ -297,6 +297,194 @@ pub(crate) fn delete_entry(entry: keyring::Entry) -> Result<(), KeychainError> {
     }
 }
 
+/// Chunked UTF-8 credential blob storage for Windows Credential Manager, which
+/// enforces a 2,560-byte limit per Generic credential and rejects UTF-16LE JSON
+/// payloads above ~1,280 ASCII characters.
+#[cfg(any(test, all(windows, not(any(debug_assertions, feature = "webdriver")))))]
+pub(crate) mod blob_store {
+    use sha2::{Digest, Sha256};
+
+    const SINGLE_MAGIC: &[u8; 4] = b"LP1\0";
+    const CHUNKED_MAGIC: &[u8; 4] = b"LP2\0";
+    // Keep headroom below Windows CRED_MAX_CREDENTIAL_BLOB_SIZE (2,560 bytes).
+    const MAX_CHUNK_PAYLOAD: usize = 2500;
+    const MAX_CHUNKS: usize = 64;
+
+    pub(crate) enum StoreReadError {
+        Missing,
+        Failed,
+    }
+
+    pub(crate) trait RawSecretStore {
+        fn read_raw(&self, account: &str) -> Result<Vec<u8>, StoreReadError>;
+        fn write_raw(&mut self, account: &str, bytes: &[u8]) -> Result<(), ()>;
+        fn delete_raw(&mut self, account: &str) -> Result<(), ()>;
+    }
+
+    #[cfg(all(windows, not(any(debug_assertions, test, feature = "webdriver"))))]
+    struct KeyringStore {
+        service: &'static str,
+    }
+
+    #[cfg(all(windows, not(any(debug_assertions, test, feature = "webdriver"))))]
+    impl RawSecretStore for KeyringStore {
+        fn read_raw(&self, account: &str) -> Result<Vec<u8>, StoreReadError> {
+            let entry =
+                keyring::Entry::new(self.service, account).map_err(|_| StoreReadError::Failed)?;
+            match entry.get_secret() {
+                Ok(bytes) => Ok(bytes),
+                Err(keyring::Error::NoEntry) => Err(StoreReadError::Missing),
+                Err(_) => Err(StoreReadError::Failed),
+            }
+        }
+
+        fn write_raw(&mut self, account: &str, bytes: &[u8]) -> Result<(), ()> {
+            keyring::Entry::new(self.service, account)
+                .map_err(|_| ())?
+                .set_secret(bytes)
+                .map_err(|_| ())
+        }
+
+        fn delete_raw(&mut self, account: &str) -> Result<(), ()> {
+            let entry = keyring::Entry::new(self.service, account).map_err(|_| ())?;
+            super::delete_entry(entry).map_err(|_| ())
+        }
+    }
+
+    fn chunk_account(account: &str, index: usize) -> String {
+        format!("{account}#chunk-{index}")
+    }
+
+    fn parse_chunk_count(raw: &[u8]) -> Option<(usize, [u8; 32])> {
+        let rest = raw.strip_prefix(CHUNKED_MAGIC)?;
+        if rest.len() != 34 {
+            return None;
+        }
+        let count = u16::from_le_bytes([rest[0], rest[1]]) as usize;
+        if count == 0 || count > MAX_CHUNKS {
+            return None;
+        }
+        let mut digest = [0u8; 32];
+        digest.copy_from_slice(&rest[2..34]);
+        Some((count, digest))
+    }
+
+    fn decode_legacy_utf16_or_utf8(raw: &[u8]) -> Result<String, ()> {
+        if raw.len().is_multiple_of(2) {
+            let units: Vec<u16> = raw
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect();
+            if let Ok(text) = String::from_utf16(&units) {
+                return Ok(text);
+            }
+        }
+        String::from_utf8(raw.to_vec()).map_err(|_| ())
+    }
+
+    pub(crate) fn load_with(
+        store: &impl RawSecretStore,
+        account: &str,
+    ) -> Result<Option<String>, ()> {
+        let raw = match store.read_raw(account) {
+            Ok(raw) => raw,
+            Err(StoreReadError::Missing) => return Ok(None),
+            Err(StoreReadError::Failed) => return Err(()),
+        };
+        if let Some(rest) = raw.strip_prefix(SINGLE_MAGIC) {
+            return String::from_utf8(rest.to_vec()).map(Some).map_err(|_| ());
+        }
+        if let Some((count, expected_digest)) = parse_chunk_count(&raw) {
+            let mut assembled = Vec::with_capacity(count * MAX_CHUNK_PAYLOAD);
+            for index in 0..count {
+                let chunk = store
+                    .read_raw(&chunk_account(account, index))
+                    .map_err(|_| ())?;
+                assembled.extend_from_slice(&chunk);
+            }
+            if Sha256::digest(&assembled).as_slice() != expected_digest {
+                return Err(());
+            }
+            return String::from_utf8(assembled).map(Some).map_err(|_| ());
+        }
+        if raw.starts_with(CHUNKED_MAGIC) {
+            return Err(());
+        }
+        decode_legacy_utf16_or_utf8(&raw).map(Some)
+    }
+
+    pub(crate) fn save_with(
+        store: &mut impl RawSecretStore,
+        account: &str,
+        text: &str,
+    ) -> Result<(), ()> {
+        let bytes = text.as_bytes();
+        let previous_chunks = match store.read_raw(account) {
+            Ok(raw) => parse_chunk_count(&raw).map(|(count, _)| count).unwrap_or(0),
+            Err(StoreReadError::Missing) => 0,
+            Err(StoreReadError::Failed) => return Err(()),
+        };
+        let new_chunks = if bytes.len() <= MAX_CHUNK_PAYLOAD {
+            let mut single = Vec::with_capacity(SINGLE_MAGIC.len() + bytes.len());
+            single.extend_from_slice(SINGLE_MAGIC);
+            single.extend_from_slice(bytes);
+            store.write_raw(account, &single)?;
+            0
+        } else {
+            let chunks: Vec<&[u8]> = bytes.chunks(MAX_CHUNK_PAYLOAD).collect();
+            if chunks.len() > MAX_CHUNKS {
+                return Err(());
+            }
+            for (index, chunk) in chunks.iter().enumerate() {
+                store.write_raw(&chunk_account(account, index), chunk)?;
+            }
+            let digest = Sha256::digest(bytes);
+            let mut header = Vec::with_capacity(CHUNKED_MAGIC.len() + 2 + 32);
+            header.extend_from_slice(CHUNKED_MAGIC);
+            header.extend_from_slice(&(chunks.len() as u16).to_le_bytes());
+            header.extend_from_slice(digest.as_slice());
+            store.write_raw(account, &header)?;
+            chunks.len()
+        };
+        for stale in new_chunks..previous_chunks {
+            let _ = store.delete_raw(&chunk_account(account, stale));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn delete_with(store: &mut impl RawSecretStore, account: &str) -> Result<(), ()> {
+        let previous_chunks = match store.read_raw(account) {
+            Ok(raw) => parse_chunk_count(&raw).map(|(count, _)| count).unwrap_or(0),
+            Err(StoreReadError::Missing) => 0,
+            Err(StoreReadError::Failed) => return Err(()),
+        };
+        store.delete_raw(account)?;
+        for index in 0..previous_chunks {
+            store.delete_raw(&chunk_account(account, index))?;
+        }
+        Ok(())
+    }
+
+    #[cfg(all(windows, not(any(debug_assertions, test, feature = "webdriver"))))]
+    pub(crate) fn load_text(service: &'static str, account: &str) -> Result<Option<String>, ()> {
+        load_with(&KeyringStore { service }, account)
+    }
+
+    #[cfg(all(windows, not(any(debug_assertions, test, feature = "webdriver"))))]
+    pub(crate) fn save_text(service: &'static str, account: &str, text: &str) -> Result<(), ()> {
+        save_with(&mut KeyringStore { service }, account, text)
+    }
+
+    #[cfg(all(windows, not(any(debug_assertions, test, feature = "webdriver"))))]
+    pub(crate) fn delete_text(
+        service: &'static str,
+        account: &str,
+    ) -> Result<(), super::KeychainError> {
+        delete_with(&mut KeyringStore { service }, account)
+            .map_err(|()| super::KeychainError::Unavailable)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -419,5 +607,121 @@ mod tests {
         assert!(completed.load(Ordering::SeqCst));
         assert!(maintenance.begin_update().is_ok());
         assert_eq!(current.read(|| "settled"), Ok("settled"));
+    }
+
+    struct MemoryRawStore {
+        entries: BTreeMap<String, Vec<u8>>,
+        max_entry_bytes: usize,
+        fail_reads: bool,
+    }
+
+    impl MemoryRawStore {
+        fn new() -> Self {
+            Self {
+                entries: BTreeMap::new(),
+                max_entry_bytes: 2560,
+                fail_reads: false,
+            }
+        }
+    }
+
+    impl blob_store::RawSecretStore for MemoryRawStore {
+        fn read_raw(&self, account: &str) -> Result<Vec<u8>, blob_store::StoreReadError> {
+            if self.fail_reads {
+                return Err(blob_store::StoreReadError::Failed);
+            }
+            self.entries
+                .get(account)
+                .cloned()
+                .ok_or(blob_store::StoreReadError::Missing)
+        }
+
+        fn write_raw(&mut self, account: &str, bytes: &[u8]) -> Result<(), ()> {
+            if bytes.len() > self.max_entry_bytes {
+                return Err(());
+            }
+            self.entries.insert(account.to_owned(), bytes.to_vec());
+            Ok(())
+        }
+
+        fn delete_raw(&mut self, account: &str) -> Result<(), ()> {
+            self.entries.remove(account);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn windows_blob_store_chunks_large_secrets_migrates_legacy_and_cleans_tails() {
+        let mut store = MemoryRawStore::new();
+        let account = "env:conn-oauth";
+
+        // Small secret uses a single primary entry without chunk entries.
+        let small = r#"{"access_token":"short"}"#;
+        blob_store::save_with(&mut store, account, small).unwrap();
+        assert_eq!(store.entries.len(), 1);
+        assert_eq!(
+            blob_store::load_with(&store, account).unwrap().as_deref(),
+            Some(small)
+        );
+
+        // Large secret (> 2,560 bytes) chunks cleanly within 2,560-byte limit.
+        let large_10k = "t".repeat(10_240);
+        blob_store::save_with(&mut store, account, &large_10k).unwrap();
+        assert!(store.entries.len() > 2);
+        assert!(store.entries.values().all(|v| v.len() <= 2560));
+        assert_eq!(
+            blob_store::load_with(&store, account).unwrap().as_deref(),
+            Some(large_10k.as_str())
+        );
+
+        // Growing chunk count preserves full payload.
+        let large_20k = "x".repeat(20_000);
+        blob_store::save_with(&mut store, account, &large_20k).unwrap();
+        assert_eq!(
+            blob_store::load_with(&store, account).unwrap().as_deref(),
+            Some(large_20k.as_str())
+        );
+
+        // Shrinking back to a single chunk removes all stale tail chunks.
+        blob_store::save_with(&mut store, account, small).unwrap();
+        assert_eq!(store.entries.len(), 1);
+        assert_eq!(
+            blob_store::load_with(&store, account).unwrap().as_deref(),
+            Some(small)
+        );
+
+        // Multi-chunk delete removes both primary header and every chunk entry.
+        blob_store::save_with(&mut store, account, &large_10k).unwrap();
+        assert!(store.entries.len() > 1);
+        blob_store::delete_with(&mut store, account).unwrap();
+        assert!(store.entries.is_empty());
+        assert_eq!(blob_store::load_with(&store, account).unwrap(), None);
+
+        // Legacy UTF-16LE `set_password` blobs from v0.2.0 decode cleanly.
+        let legacy_json = r#"{"apiKey":"abc-한글"}"#;
+        let legacy_utf16_bytes: Vec<u8> = legacy_json
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        store.entries.insert(account.to_owned(), legacy_utf16_bytes);
+        assert_eq!(
+            blob_store::load_with(&store, account).unwrap().as_deref(),
+            Some(legacy_json)
+        );
+
+        // Corrupted chunk digest fails closed.
+        blob_store::save_with(&mut store, account, &large_10k).unwrap();
+        store.entries.get_mut("env:conn-oauth#chunk-0").unwrap()[0] ^= 0xFF;
+        assert!(blob_store::load_with(&store, account).is_err());
+
+        // Oversized (> 160 KiB) payloads are rejected before mutating existing entries.
+        let oversized = "z".repeat(200_000);
+        assert!(blob_store::save_with(&mut store, account, &oversized).is_err());
+
+        // Backend read failures propagate cleanly instead of masking missing state.
+        store.fail_reads = true;
+        assert!(blob_store::load_with(&store, account).is_err());
+        assert!(blob_store::save_with(&mut store, account, small).is_err());
+        assert!(blob_store::delete_with(&mut store, account).is_err());
     }
 }

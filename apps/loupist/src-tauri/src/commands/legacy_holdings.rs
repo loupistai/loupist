@@ -285,7 +285,7 @@ fn publish(partial: &Path, target: &Path) -> io::Result<()> {
     }
     #[cfg(windows)]
     {
-        std::fs::rename(partial, target)
+        crate::fs::windows::move_file_no_replace(partial, target)
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {

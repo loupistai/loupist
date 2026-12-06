@@ -229,7 +229,7 @@ function grepDescriptor(fd, args, signal, maxBytes) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error("Operation aborted"));
     const child = spawn(process.platform === "win32" ? "rg.exe" : "rg", args, {
-      stdio: [fd, "pipe", "pipe"], env: allowedWorkspaceEnvironment(),
+      stdio: [fd, "pipe", "pipe"], env: allowedWorkspaceEnvironment(), windowsHide: true,
     });
     let output = "", errors = "", truncated = false, timedOut = false;
     const kill = () => child.kill("SIGKILL");
