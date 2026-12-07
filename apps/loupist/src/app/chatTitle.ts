@@ -1,7 +1,7 @@
 import i18n from "@/i18n";
-import { scheduledTaskTitle } from "../components/briefings/scheduledPresentation";
 import { bundledSkillById, skillPresentation } from "../lib/agentSkills";
 import { attachmentTitle, requestTitle, splitLeadingSkillMentions } from "../lib/requestTitle";
+import { scheduledTaskTitle } from "../lib/scheduledLabels";
 import type { ChatThread } from "../types";
 
 /**

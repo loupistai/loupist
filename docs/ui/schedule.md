@@ -85,6 +85,7 @@ Edit opens the program editor (`LearningProgramEditor`): title, What to learn (a
 
 
 - Scheduled execution and notifications: `src-tauri/src/briefings/`, `src-tauri/src/scheduled_tasks/`, `src/components/briefings/`
+- Schedule, Bot cards and chat exports share check-reading and task-title localization in `src/lib/scheduledLabels.ts`.
 
 ## Process lifetime
 

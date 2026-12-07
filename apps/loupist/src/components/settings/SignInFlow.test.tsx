@@ -18,7 +18,8 @@ it.each(["en", "ko"] as const)("offers a key and retry after a rejected ChatGPT 
   vi.spyOn(bridge, "providerConnect").mockRejectedValue({ code: "provider_connect_failed", message: "chatgpt_connection_rejected" });
   const user = userEvent.setup();
   render(<ConnectStep bridge={bridge} catalog={await bridge.modelCatalogGet()} connected={null} onCatalogChange={vi.fn()} onConnected={vi.fn()} onWaitingChange={vi.fn()} />);
-  await user.click(screen.getByRole("button", { name: i18n.t("wizard.chatgpt", { ns: "onboarding" }) }));
+  const chatgptLabel = i18n.t("wizard.chatgpt", { ns: "onboarding" });
+  await user.click(screen.getByRole("button", { name: name => name.startsWith(chatgptLabel) }));
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent(rejectedCopy[language]);
   expect(alert).toHaveAttribute("data-tone", "warning");
@@ -38,7 +39,7 @@ it.each(["denied", "plan_permission_declined", "chatgpt_connection_rejected", "o
   const onConnected = vi.fn();
   const user = userEvent.setup();
   render(<ConnectStep bridge={bridge} catalog={await bridge.modelCatalogGet()} connected={null} onCatalogChange={vi.fn()} onConnected={onConnected} onWaitingChange={onWaitingChange} />);
-  await user.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+  await user.click(screen.getByRole("button", { name: /^Continue with ChatGPT/ }));
   expect(await screen.findByText("Finish signing in to ChatGPT in your browser")).toBeVisible();
   await act(async () => { fail(); });
   const alert = await screen.findByRole("alert");

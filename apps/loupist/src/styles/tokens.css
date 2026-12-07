@@ -192,6 +192,7 @@
   /* A line of text replaced in place, and a block that arrives. */
   --gg-shift-tick: 6px;
   --gg-shift-enter: 8px;
+  --gg-z-row-control: 1;
   --gg-z-sticky: 10;
   --gg-z-sidebar: 20;
   --gg-z-panel: 30;

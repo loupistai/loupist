@@ -168,7 +168,7 @@ button.following-open::after { content: ""; position: absolute; inset: 0; border
 /* Row action controls sit above the stretched row trigger. */
 .following-row-actions {
   position: relative;
-  z-index: 1;
+  z-index: var(--gg-z-row-control);
   display: inline-flex;
   align-items: center;
   gap: var(--gg-space-1);
@@ -177,7 +177,7 @@ button.following-open::after { content: ""; position: absolute; inset: 0; border
 }
 .following-ask-btn { white-space: nowrap; }
 .following-row-actions > [aria-haspopup="menu"] { width: 32px; height: 32px; }
-.following-row-error { position: relative; z-index: 1; grid-column: 1 / -1; margin: 0; padding-bottom: var(--gg-space-2); color: var(--gg-color-negative); font-size: var(--gg-text-meta); }
+.following-row-error { position: relative; z-index: var(--gg-z-row-control); grid-column: 1 / -1; margin: 0; padding-bottom: var(--gg-space-2); color: var(--gg-color-negative); font-size: var(--gg-text-meta); }
 .following-row-error [data-slot="button"] { height: auto; padding: 0; font-size: inherit; }
 
 @container following-pane (width < 600px) {

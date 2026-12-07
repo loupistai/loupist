@@ -5,8 +5,7 @@ import { formatDate, formatDateTime, formatDay } from "@/i18n/format";
 import { assetTicker } from "../contracts/assets";
 import type { TaskSubject } from "../contracts/generated";
 import type { ChatMessage, ChatThread, LoupistBridge } from "../types";
-import { scheduledTaskTitle } from "../lib/scheduledLabels";
-import { localizeTriggerReading } from "../components/briefings/scheduledPresentation";
+import { localizeTriggerReading, scheduledTaskTitle } from "../lib/scheduledLabels";
 import { checkFor, exportFootnote } from "./numberChecks";
 import { evidenceLinks } from "./evidenceLinkOrder";
 import {
