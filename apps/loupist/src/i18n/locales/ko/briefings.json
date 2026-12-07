@@ -116,6 +116,20 @@
     "review": "검토",
     "priceMoves": "가격 변동",
     "factChanges": "사실 변경",
+    "presetTitle": {
+      "filings-and-results": "공시 및 실적",
+      "results-follow-up": "실적 발표 후속 분석",
+      "thesis-lines": "투자 가설 점검",
+      "week-in-review": "주간 동향 요약"
+    },
+    "learningTitle": {
+      "asset-daily": "{{value}} 일일 추적",
+      "company-filings": "{{value}} 공시 추적",
+      "macro-series": "{{value}} 지표 추적",
+      "market": "{{value}} 시장 동향 추적",
+      "question": "질문 검토: {{value}}",
+      "theme": "{{value}} 주제 학습"
+    },
     "preset": {
       "priceMove": {
         "whenMet": "변동과 두 가격, 그 날짜, 그리고 보도된 이유를 알립니다."

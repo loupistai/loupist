@@ -212,6 +212,29 @@ describe("AssetBriefDrawer", () => {
     await waitFor(() => expect(within(drawer).getByRole("button", { name: "Follow" })).toBeVisible());
   });
 
+  it("localizes the Track daily job and its automatically titled session in Korean", async () => {
+    await i18n.changeLanguage("ko");
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const asset = bridge.assets.installAsset(SAMSUNG);
+    const daily = await bridge.scheduledTaskFromPreset({ loupistId: loupist.id, preset: "asset-daily", subject: { asset: asset.assetId } });
+    const thread = await bridge.chatCreate({ loupist_id: loupist.id, title: daily.title });
+    const renamed = await bridge.chatCreate({ loupist_id: loupist.id, title: "Track 삼성전자 earnings" });
+    const request = {
+      id: "scheduled-request", role: "user", content: daily.prompt, status: "complete", created_at: new Date().toISOString(),
+      scheduled: { task_id: daily.id, task_title: daily.title, task_kind: "learning", run_id: "daily-run" },
+    } satisfies ChatThread["messages"][number];
+    installTasks(bridge, [{ ...daily, session_thread_id: thread.id, latest_run: null }]);
+    render(<OpenProvider open={vi.fn(async () => undefined)}><AssetBriefDrawer
+      bridge={bridge} loupist={loupist} target={{ loupistId: loupist.id, assetId: asset.assetId }} onClose={vi.fn()}
+      threads={[{ ...thread, messages: [request] }, { ...renamed, messages: [request] }]}
+    /></OpenProvider>);
+
+    const drawer = await screen.findByTestId("asset-brief-drawer");
+    await waitFor(() => expect(within(drawer).getAllByText("삼성전자 일일 추적")).toHaveLength(2));
+    expect(within(drawer).getByText("Track 삼성전자 earnings")).toBeVisible();
+    expect(within(drawer).queryByText(daily.title)).toBeNull();
+  });
+
   it.each([
     ["en", "Added", "Ended (Nov 29, 2026)", "Disputed"],
     ["ko", "추가", "종료 (2026년 11월 29일)", "출처 엇갈림"],

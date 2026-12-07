@@ -13,18 +13,7 @@ import type { MockAssets } from "./assets";
 import legacyBriefingPrompt from "../../../evals/agent/fixtures/legacy-briefing-prompt.txt?raw";
 import legacyBriefingPromptDigests from "../../../agent/compatibility/legacy-briefing-prompt-digests.txt?raw";
 import morningSummaryPreset from "../../../agent/watch-presets/morning-summary.json";
-import assetDailyPreset from "../../../agent/learning-presets/asset-daily.json";
-import themePreset from "../../../agent/learning-presets/theme.json";
-import companyFilingsPreset from "../../../agent/learning-presets/company-filings.json";
-import macroSeriesPreset from "../../../agent/learning-presets/macro-series.json";
-import questionPreset from "../../../agent/learning-presets/question.json";
-import marketPreset from "../../../agent/learning-presets/market.json";
-
-/** The bundled learning presets the preview serves, as the host does. */
-const LEARNING_PRESETS = {
-  "asset-daily": assetDailyPreset, theme: themePreset, "company-filings": companyFilingsPreset,
-  "macro-series": macroSeriesPreset, question: questionPreset, market: marketPreset,
-} as const;
+import { LEARNING_PRESETS, limitLearningPresetTitle } from "../../lib/learningPresets";
 type LearningPresetFile = (typeof LEARNING_PRESETS)[keyof typeof LEARNING_PRESETS];
 
 const legacyBriefingDigests = new Set(legacyBriefingPromptDigests.split("\n"));
@@ -349,15 +338,16 @@ export class MockScheduledTasks {
       programSubjects = slot ? [{ name: values[slot] }] : [];
     }
     const fill = (text: string) => text.replace(/\{(\w+)\}/g, (_, name: string) => values[name] ?? "");
+    const title = limitLearningPresetTitle(fill(preset.title));
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const existing = [...this.tasks.values()].find(task => task.loupist_id === request.loupistId && task.program?.preset === preset.id &&
-      JSON.stringify(task.subjects) === JSON.stringify(programSubjects) && task.title === fill(preset.title));
+      JSON.stringify(task.subjects) === JSON.stringify(programSubjects) && task.title === title);
     if (existing) return clone(existing);
     const schedule: ScheduledCadence = preset.schedule.kind === "daily"
       ? { kind: "daily", hour: preset.schedule.hour, minute: preset.schedule.minute, timezone }
       : { kind: "weekly", days: [...(preset.schedule as { days: number[] }).days], hour: preset.schedule.hour, minute: preset.schedule.minute, timezone };
     const task = this.create({
-      loupist_id: request.loupistId, title: fill(preset.title), prompt: fill(preset.brief), schedule, status: "active",
+      loupist_id: request.loupistId, title, prompt: fill(preset.brief), schedule, status: "active",
       target: { kind: "new_chat" }, model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: true,
     });
     Object.assign(this.tasks.get(task.id)!, {

@@ -295,8 +295,7 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
   const executionScope = useMemo(() => selected?.threadId
     ? { bridge, loupistId: loupist.id, threadId: selected.threadId, surface: "session" as const, theme, active: true }
     : null, [bridge, loupist.id, selected?.threadId, theme]);
-  const displayTitle = (item: { kind: string; title: string; edition?: string | null; preset?: ScheduledTask["preset"] }) => scheduledTaskTitle(item.kind, item.title, item.edition, item.preset);
-  const selectedTitle = selected ? displayTitle({ ...selected, edition: selectedTask?.edition, preset: selectedTask?.preset }) : "";
+  const selectedTitle = selected ? scheduledTaskTitle({ ...selectedTask, kind: selected.kind, title: selected.title }) : "";
   const runKind = runWording;
   const usage = useUsageSummary(bridge, 1, true);
   const allowance = allowanceHeader(usage?.allowance.background);
@@ -335,7 +334,7 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
   const nextRun = (task: ScheduledTask) => task.status === "active" && task.next_run_at_ms
     ? t("schedule.next", { time: relativeRun(task.next_run_at_ms, Date.now(), task.schedule.kind === "weekly" || task.schedule.kind === "daily" ? task.schedule.timezone : undefined) })
     : null;
-  const ordered = tasks.filter(task => task.declined_in_visit === undefined).sort((a, b) => taskRank(a) - taskRank(b) || (a.next_run_at_ms ?? Number.MAX_SAFE_INTEGER) - (b.next_run_at_ms ?? Number.MAX_SAFE_INTEGER) || displayTitle(a).localeCompare(displayTitle(b)));
+  const ordered = tasks.filter(task => task.declined_in_visit === undefined).sort((a, b) => taskRank(a) - taskRank(b) || (a.next_run_at_ms ?? Number.MAX_SAFE_INTEGER) - (b.next_run_at_ms ?? Number.MAX_SAFE_INTEGER) || scheduledTaskTitle(a).localeCompare(scheduledTaskTitle(b)));
   const rows = ordered.filter(listed);
   const hiddenByFilter = rows.length < ordered.length;
   const focusTask = !focusExplicit ? null : ordered.find(task => task.id === focusTaskId && !unreadableTask(task)) ?? null;
@@ -421,6 +420,7 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
     if (unreadableTask(task)) return <li key={task.id} className="schedule-task" data-schedule-task={task.id} data-status="unreadable">
       <div className="schedule-task-summary"><strong>{t("schedule.unreadableTask")}</strong><span className="briefings-meta">{task.id}</span></div>
     </li>;
+    const title = scheduledTaskTitle(task);
     const next = nextRun(task);
     const state = rowState(task);
     const latestRun = task.latest_run;
@@ -441,7 +441,7 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
     return <li key={task.id} className="schedule-task" data-schedule-task={task.id} data-kind={task.kind} data-status={task.awaiting_confirmation ? "awaiting" : task.status} data-hold={task.hold?.reason} data-unread={hasUnread || undefined} data-current={current || undefined}>
       <div className="schedule-task-row">
         <button type="button" className="schedule-task-summary" aria-current={current || undefined} onClick={() => openTask(task)}>
-          <span className="schedule-task-heading">{hasUnread && <span className="briefings-unread" aria-hidden="true" />}<strong title={displayTitle(task)}>{displayTitle(task)}</strong>{hasUnread && <span className="sr-only">{t("unread")}</span>}{showState ? <span className="schedule-task-status">{state}</span> : null}</span>
+          <span className="schedule-task-heading">{hasUnread && <span className="briefings-unread" aria-hidden="true" />}<strong title={title}>{title}</strong>{hasUnread && <span className="sr-only">{t("unread")}</span>}{showState ? <span className="schedule-task-status">{state}</span> : null}</span>
           <span className="briefings-meta">{cadence(task)}{next ? ` · ${next}` : ""}</span>
           {outcome ? <span className="briefings-summary" data-learning-outcome={task.kind === "learning" || undefined} data-task-outcome data-failed={outcome.failed || undefined}>{outcome.text}</span> : null}
         </button>
@@ -496,7 +496,7 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
         {running.length ? <section aria-label={t("schedule.running")}>
           <h2 className="schedule-section-label">{t("schedule.running")}</h2>
           <ul className="schedule-running">{running.map(task => <li key={task.id}>
-            <Spinner /><span className="schedule-running-title">{displayTitle(task)}</span>
+            <Spinner /><span className="schedule-running-title">{scheduledTaskTitle(task)}</span>
             <time>{formatTime(task.latest_run!.started_at_ms)}</time>
             <Button variant="ghost" size="sm" onClick={() => { setFocusTaskId(task.id); setSelected(inboxItemOf(task.latest_run!)); setFocusExplicit(true); }}>{t("schedule.open")}</Button>
           </li>)}</ul>
@@ -531,7 +531,7 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
         </section>
         {ordered.length && onAskHome ? <div className="schedule-footer"><Button variant="link" className="schedule-task-ask" data-schedule-footer-ask onClick={() => onAskHome("")}>{t("schedule.askBot")}</Button></div> : null}
       </div>
-      <div className="briefings-reader-scroll" onFocus={revealFocused}>{selected ? <article className="briefings-reader" data-read={selected.readAtMs !== null} ref={readerRef}><Button variant="ghost" className="briefings-back" data-print="omit" onClick={() => closeRun(selected.runId)}>{t("schedule.backTo", { title: focusTask ? displayTitle(focusTask) : t("schedule.title") })}</Button><header><h2 ref={detailHeadingRef} tabIndex={-1}>{selectedTitle}</h2><p className="briefings-meta">{formatDate(selected.startedAtMs)} · {formatTime(selected.startedAtMs)} · {loupist.name}</p></header>
+      <div className="briefings-reader-scroll" onFocus={revealFocused}>{selected ? <article className="briefings-reader" data-read={selected.readAtMs !== null} ref={readerRef}><Button variant="ghost" className="briefings-back" data-print="omit" onClick={() => closeRun(selected.runId)}>{t("schedule.backTo", { title: focusTask ? scheduledTaskTitle(focusTask) : t("schedule.title") })}</Button><header><h2 ref={detailHeadingRef} tabIndex={-1}>{selectedTitle}</h2><p className="briefings-meta">{formatDate(selected.startedAtMs)} · {formatTime(selected.startedAtMs)} · {loupist.name}</p></header>
         {selected.kind === "learning" ? <LearningRunNote bridge={bridge} loupistId={loupist.id} run={selected} /> : null}
         {selected.briefingContext?.changed ? <BriefingSections bridge={bridge} loupistId={loupist.id} context={selected.briefingContext} nextRun={selectedTask ? nextRun(selectedTask) : null} skipped={skipped.ordinary} skippedSavedKeys={skippedSavedKeys}
           onOpenMap={onOpenMap} onOpenCheck={(journalId, title) => void open(selected, { kind: "memory", location: { loupistId: loupist.id, surface: "note", objectId: journalId, selection: { kind: "journal", journalId } }, title })} /> : null}
@@ -561,17 +561,18 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
         </div>
         <p className="briefings-disclosure">{t("disclosure")}</p>
       </article> : focusTask ? (() => {
+        const title = scheduledTaskTitle(focusTask);
         const hasLiveTrigger = Boolean(focusTask.trigger && !focusTask.replaces);
         const triggerNeedsReview = Boolean(hasLiveTrigger && (focusTask.awaiting_confirmation || focusTask.trigger?.pending));
         const triggerCard = hasLiveTrigger ? <TriggerCard trigger={focusTask.trigger!} bridge={bridge} loupistId={loupist.id} taskId={focusTask.id} revision={focusTask.revision} schedule={focusTask.schedule} prompt={focusTask.prompt} preset={focusTask.preset} onChanged={() => { void load(); }} /> : null;
         // A prompt that only repeats the title says nothing new; any other prompt is labelled as the request.
-        const customPrompt = (focusTask.kind === "custom" || focusTask.kind === "briefing") && !hasLiveTrigger && focusTask.prompt?.trim() && ![focusTask.title.trim(), displayTitle(focusTask).trim()].includes(focusTask.prompt.trim())
+        const customPrompt = (focusTask.kind === "custom" || focusTask.kind === "briefing") && !hasLiveTrigger && focusTask.prompt?.trim() && ![focusTask.title.trim(), title.trim()].includes(focusTask.prompt.trim())
           ? <div className="schedule-task-prompt-section"><h3 className="schedule-section-label">{t("schedule.prompt")}</h3><p className="schedule-task-prompt">{focusTask.prompt}</p></div> : null;
         const programActions = focusTask.kind === "learning"
           ? <LearningProgramActions key={focusTask.id} bridge={bridge} task={focusTask} names={assetNames} onChanged={() => { void load(); void loadHistory(focusTask.id); }} />
           : null;
         // Key by task id. A revision bump from a run or another window must not unmount an open program editor.
-        const controls = <ScheduleTaskControls key={focusTask.id} bridge={bridge} task={focusTask} title={displayTitle(focusTask)} running={focusTask.latest_run?.status === "running"} onAskHome={onAskHome}
+        const controls = <ScheduleTaskControls key={focusTask.id} bridge={bridge} task={focusTask} title={title} running={focusTask.latest_run?.status === "running"} onAskHome={onAskHome}
           extraActions={programActions} prompt={customPrompt}
           onChanged={() => { void load(); void loadHistory(focusTask.id); }} onDeleted={() => {
             const remaining = rows.find(item => item.id !== focusTask.id);
@@ -579,10 +580,10 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
             closeTask(remaining?.id ?? null);
             void load();
           }} />;
-        return <article className="briefings-reader schedule-task-detail" aria-label={displayTitle(focusTask)}>
+        return <article className="briefings-reader schedule-task-detail" aria-label={title}>
         <Button variant="ghost" className="briefings-back" onClick={() => closeTask(focusTask.id)}>{t("schedule.back")}</Button>
-        <header className="schedule-detail-header"><div><h2 ref={detailHeadingRef} tabIndex={-1}>{displayTitle(focusTask)}</h2>
-          <p className="briefings-meta schedule-detail-status"><strong>{taskStatus(focusTask)}</strong>{[t(taskKindKey(focusTask)) === displayTitle(focusTask) ? null : t(taskKindKey(focusTask)), cadence(focusTask), nextRun(focusTask)].filter(Boolean).map(part => ` · ${part}`).join("")}</p></div>
+        <header className="schedule-detail-header"><div><h2 ref={detailHeadingRef} tabIndex={-1}>{title}</h2>
+          <p className="briefings-meta schedule-detail-status"><strong>{taskStatus(focusTask)}</strong>{[t(taskKindKey(focusTask)) === title ? null : t(taskKindKey(focusTask)), cadence(focusTask), nextRun(focusTask)].filter(Boolean).map(part => ` · ${part}`).join("")}</p></div>
           </header>
         {focusTask.kind !== "learning" && holdSentence(focusTask.hold?.reason) ? <p className="briefings-meta" data-hold={focusTask.hold?.reason}>{holdSentence(focusTask.hold?.reason)}</p> : null}
         {focusTask.last_error === "nothing_left_to_watch" && <p className="briefings-meta" role="status">{t("schedule.emptyWatch")}</p>}
@@ -606,7 +607,7 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
         </>}
         {(!focusTask.trigger || runsNewestFirst(history[focusTask.id] ?? []).length > 0) && <>
           <h3 className="schedule-section-label">{t("schedule.runs")}</h3>
-          {runsNewestFirst(history[focusTask.id] ?? []).length ? <ol className="schedule-history" aria-label={t("schedule.history", { title: displayTitle(focusTask) })}>{runsNewestFirst(history[focusTask.id] ?? []).slice(0, HISTORY_ROWS).map(runRow)}</ol>
+          {runsNewestFirst(history[focusTask.id] ?? []).length ? <ol className="schedule-history" aria-label={t("schedule.history", { title })}>{runsNewestFirst(history[focusTask.id] ?? []).slice(0, HISTORY_ROWS).map(runRow)}</ol>
             : <p className="briefings-meta">{t("schedule.noRuns")}</p>}
         </>}
       </article>; })() : !introductory ? <div className="schedule-empty-reader"><p>{t("schedule.selectPrompt")}</p></div> : null}</div>

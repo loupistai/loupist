@@ -119,6 +119,20 @@
     "review": "Review",
     "priceMoves": "Price moves",
     "factChanges": "Fact changes",
+    "presetTitle": {
+      "filings-and-results": "Filings and results",
+      "results-follow-up": "Results follow-up",
+      "thesis-lines": "Thesis lines",
+      "week-in-review": "Week in review"
+    },
+    "learningTitle": {
+      "asset-daily": "Track {{value}} daily",
+      "company-filings": "Follow filings of {{value}}",
+      "macro-series": "Track {{value}}",
+      "market": "Follow the {{value}} market",
+      "question": "Answer: {{value}}",
+      "theme": "Learn about {{value}}"
+    },
     "preset": {
       "priceMove": {
         "whenMet": "You are told the move, both prices and their dates, and what is reported about why."

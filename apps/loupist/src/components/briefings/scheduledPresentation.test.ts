@@ -1,6 +1,6 @@
 import i18n from "@/i18n";
 import { act } from "@testing-library/react";
-import { allowanceHeader, cadencePhrase, canApproveTrigger, editableSubjectChips, friendlyTimeZone, holdSentence, learnedOutcomeText, learnedThingCount, learningBudgetText, learningCapReached, learningPresetText, learningDefaultCadence, learningDepthText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, localCadenceLabel, localizeTriggerReading, metDryRunDays, relativeRun, runUndoText, runUsageText, runWording, SCHEDULE_SECTIONS, scheduleSection, scheduledTaskTitle, subjectChipModel, taskKindKey, taskRowOutcome, tellsYouKey, triggerArgumentRows, whenMetSummary } from "./scheduledPresentation";
+import { allowanceHeader, cadencePhrase, canApproveTrigger, editableSubjectChips, friendlyTimeZone, holdSentence, learnedOutcomeText, learnedThingCount, learningBudgetText, learningCapReached, learningPresetText, learningDefaultCadence, learningDepthText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, localCadenceLabel, localizeTriggerReading, metDryRunDays, relativeRun, runUndoText, runUsageText, runWording, SCHEDULE_SECTIONS, scheduleSection, subjectChipModel, taskKindKey, taskRowOutcome, tellsYouKey, triggerArgumentRows, whenMetSummary } from "./scheduledPresentation";
 import type { TaskTrigger } from "../../contracts/generated";
 import type { ScheduledTaskListItem } from "../../types";
 
@@ -37,13 +37,6 @@ it("describes the next run as today or tomorrow in the task time zone, across sp
   } finally {
     await act(async () => { await i18n.changeLanguage("en"); });
   }
-});
-
-it("keeps a saved task name and localizes only the host defaults", () => {
-  expect(scheduledTaskTitle("briefing", "Briefings")).toBe("Briefing");
-  expect(scheduledTaskTitle("briefing", "Evening briefing", "evening")).toBe("Evening briefing");
-  expect(scheduledTaskTitle("briefing", "Monday research", "evening")).toBe("Monday research");
-  expect(scheduledTaskTitle("custom", "Supplier update")).toBe("Supplier update");
 });
 
 it("shows a saved when-met line, a preset's locale line, or one generic line", () => {

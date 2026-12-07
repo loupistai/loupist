@@ -44,7 +44,7 @@ it("signs in with ChatGPT through the openai provider and reports the connected 
   const { bridge, user, onConnected, onCatalogChange } = await setup();
   const connect = vi.spyOn(bridge, "providerConnect");
   expect(screen.getByText("Available with eligible ChatGPT plans and workspaces.")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+  await user.click(screen.getByRole("button", { name: /^Continue with ChatGPT/ }));
   await waitFor(() => expect(onConnected).toHaveBeenCalledWith("ChatGPT"));
   expect(connect).toHaveBeenCalledWith("openai", expect.any(Function));
   expect(onCatalogChange).toHaveBeenCalled();
@@ -57,13 +57,13 @@ it("replaces the button with a waiting card, offers the link and checks a pasted
     { type: "manual_entry" },
   ]);
   const submit = vi.spyOn(bridge, "providerConnectSubmitCode");
-  await user.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+  await user.click(screen.getByRole("button", { name: /^Continue with ChatGPT/ }));
   const card = await waitingCard();
   // Only the status line is live; the actions and the paste form are not announced.
   expect(screen.getByRole("status")).toHaveTextContent("Finish signing in to ChatGPT in your browser");
   expect(card).not.toHaveAttribute("aria-live");
   expect(card).toHaveTextContent("ChatGPT shows this connection as Loupist.");
-  expect(screen.queryByRole("button", { name: "Continue with ChatGPT" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Continue with ChatGPT/ })).toBeNull();
   await waitFor(() => expect(onWaitingChange).toHaveBeenLastCalledWith(true));
   // The browser did not open, so the link and the paste route are offered at once.
   expect(within(card).getByRole("button", { name: "Copy the sign-in link" })).toBeVisible();
@@ -85,7 +85,7 @@ it("waits 20 seconds before offering the paste route when the browser opened", a
   try {
     const { bridge, user } = await setup();
     pendingConnect(bridge, [{ type: "opening_browser", message: "", opened: true, url: null }, { type: "manual_entry" }]);
-    await user.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+    await user.click(screen.getByRole("button", { name: /^Continue with ChatGPT/ }));
     await screen.findByRole("status");
     expect(screen.queryByRole("button", { name: "Browser didn't come back?" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Copy the sign-in link" })).toBeNull();
@@ -101,7 +101,7 @@ it("shows SuperGrok's device code without a paste route", async () => {
   const writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   expect(screen.getByText("Available with eligible ChatGPT plans and workspaces.")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Continue with SuperGrok" }));
+  await user.click(screen.getByRole("button", { name: /^Continue with SuperGrok/ }));
   const card = await waitingCard();
   expect(card).toHaveTextContent("Enter this code on the xAI page");
   // The code is announced as a status, spelled character by character.
@@ -123,7 +123,7 @@ it("offers Copy link when SuperGrok device_code fails to open the browser or reo
   vi.spyOn(bridge, "providerConnectOpenBrowser").mockRejectedValue(new Error("Browser unavailable"));
   const writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  await user.click(screen.getByRole("button", { name: "Continue with SuperGrok" }));
+  await user.click(screen.getByRole("button", { name: /^Continue with SuperGrok/ }));
   const card = await waitingCard();
   const copyLink = within(card).getByRole("button", { name: "Copy the sign-in link" });
   expect(copyLink).toBeVisible();
@@ -141,7 +141,7 @@ it("exposes Copy link and an alert when reopening the browser fails in WaitingCa
   vi.spyOn(bridge, "providerConnectOpenBrowser").mockRejectedValue(new Error("Browser unavailable"));
   const writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  await user.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+  await user.click(screen.getByRole("button", { name: /^Continue with ChatGPT/ }));
   const card = await waitingCard();
   expect(within(card).queryByRole("button", { name: "Copy the sign-in link" })).toBeNull();
   await user.click(within(card).getByRole("button", { name: "Open the sign-in page again" }));
@@ -160,7 +160,7 @@ it("consumes a host-returned recovery URL when reopen fails after an initial ope
   });
   const writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  await user.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+  await user.click(screen.getByRole("button", { name: /^Continue with ChatGPT/ }));
   const card = await waitingCard();
   expect(within(card).queryByRole("button", { name: "Copy the sign-in link" })).toBeNull();
   await user.click(within(card).getByRole("button", { name: "Open the sign-in page again" }));
@@ -175,7 +175,7 @@ it("exposes Copy link on DeviceCard when initial browser launch succeeded but re
   vi.spyOn(bridge, "providerConnectOpenBrowser").mockRejectedValue(new Error("Browser unavailable"));
   const writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  await user.click(screen.getByRole("button", { name: "Continue with SuperGrok" }));
+  await user.click(screen.getByRole("button", { name: /^Continue with SuperGrok/ }));
   const card = await waitingCard();
   expect(within(card).queryByRole("button", { name: "Copy the sign-in link" })).toBeNull();
   await user.click(within(card).getByRole("button", { name: "Open the page again" }));
@@ -192,7 +192,7 @@ it.each([
 ] as const)("names one next step when sign-in fails with %s", async (reason, text, tone) => {
   const { bridge, user, onConnected } = await setup();
   const connect = failingConnect(bridge, reason);
-  await user.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+  await user.click(screen.getByRole("button", { name: /^Continue with ChatGPT/ }));
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent(text);
   expect(alert).toHaveAttribute("data-tone", tone);
@@ -205,7 +205,7 @@ it.each([
 it("offers an OpenAI key when the ChatGPT plan is not eligible", async () => {
   const { bridge, user } = await setup();
   failingConnect(bridge, "plan_not_eligible");
-  await user.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+  await user.click(screen.getByRole("button", { name: /^Continue with ChatGPT/ }));
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("This ChatGPT plan can't be used in other apps.");
   await user.click(within(alert).getByRole("button", { name: "Use an OpenAI API key" }));
@@ -218,13 +218,13 @@ it("cancels a waiting sign-in with Cancel or Escape and shows no error", async (
   const { bridge, user, onWaitingChange } = await setup();
   pendingConnect(bridge, [{ type: "opening_browser", message: "", opened: true, url: null }]);
   const cancel = vi.spyOn(bridge, "providerConnectCancel");
-  await user.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+  await user.click(screen.getByRole("button", { name: /^Continue with ChatGPT/ }));
   await user.click(within(await waitingCard()).getByRole("button", { name: "Cancel" }));
   expect(cancel).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("button", { name: "Continue with ChatGPT" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: /^Continue with ChatGPT/ })).toBeEnabled();
   expect(screen.queryByRole("alert")).toBeNull();
   await waitFor(() => expect(onWaitingChange).toHaveBeenLastCalledWith(false));
-  await user.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+  await user.click(screen.getByRole("button", { name: /^Continue with ChatGPT/ }));
   await screen.findByRole("status");
   await user.keyboard("{Escape}");
   expect(cancel).toHaveBeenCalledTimes(2);
@@ -237,10 +237,9 @@ it("lists every other way and opens key, local and custom rows in the connect sh
   for (const name of ["Anthropic", "OpenAI", "Google Gemini", "xAI", /Upstage Solar/, /OpenRouter/, /Use a model on this computer/, "Custom endpoint"]) {
     expect(screen.getByRole("button", { name })).toBeVisible();
   }
-  // ChatGPT and SuperGrok sign-in are the buttons above the list, not rows in it.
   const other = document.querySelector<HTMLElement>("details.onboarding-other")!;
-  expect(within(other).queryByRole("button", { name: /ChatGPT/ })).toBeNull();
-  expect(within(other).queryByRole("button", { name: /SuperGrok/ })).toBeNull();
+  expect(within(other).queryByRole("group", { name: "Sign in" })).toBeNull();
+  expect(within(other).queryByRole("button", { name: /^Continue with/ })).toBeNull();
   // Anthropic does not permit third-party apps to offer Claude sign-in, so Claude is only a key row.
   expect(screen.queryByRole("button", { name: /Sign in with Claude/ })).toBeNull();
   // The step's intro says where a sign-in or key stays; the list does not repeat it.
@@ -253,23 +252,32 @@ it("lists every other way and opens key, local and custom rows in the connect sh
   expect(document.querySelector("details.onboarding-other")).toHaveAttribute("open");
 });
 
-it("opens the shared Google sign-in step from onboarding without probing the client until selection", async () => {
+it("shows all three sign-in rows up front and restores focus after closing the Google step", async () => {
   const { bridge, user, onConnected } = await setup(api => {
     vi.spyOn(api, "providerRuntimeFiles").mockResolvedValueOnce([]).mockResolvedValueOnce(["agy"]);
   });
   const check = bridge.providerRuntimeFiles;
+  const probe = vi.spyOn(bridge, "providerCheckClient");
   const connect = vi.spyOn(bridge, "providerConnect").mockResolvedValue(await bridge.modelCatalogGet());
-  await user.click(screen.getByText("Other ways to connect"));
+  const other = screen.getByText("Other ways to connect").closest("details");
+  expect(other).not.toHaveAttribute("open");
   const signIn = screen.getByRole("group", { name: "Sign in" });
+  expect(within(signIn).getAllByRole("button").map(row => row.dataset.connectRow)).toEqual([
+    "sign-in-openai", "sign-in-xai", "sign-in-google-antigravity",
+  ]);
   const google = within(signIn).getByRole("button", { name: /Continue with Google Antigravity/ });
-  expect(google).toHaveAttribute("data-connect-row", "sign-in-google-antigravity");
+  expect(google).toBeVisible();
   expect(check).not.toHaveBeenCalled();
+  expect(probe).not.toHaveBeenCalled();
+  expect(connect).not.toHaveBeenCalled();
 
   await user.click(google);
   let sheet = await screen.findByRole("dialog", { name: "Google Antigravity" });
   expect(await within(sheet).findByRole("link", { name: "Antigravity CLI installation guide" })).toBeVisible();
-  await user.click(within(sheet).getByRole("button", { name: "Back" }));
+  await user.keyboard("{Escape}");
   await waitFor(() => expect(google).toHaveFocus());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(other).not.toHaveAttribute("open");
 
   await user.keyboard("{Enter}");
   sheet = await screen.findByRole("dialog", { name: "Google Antigravity" });

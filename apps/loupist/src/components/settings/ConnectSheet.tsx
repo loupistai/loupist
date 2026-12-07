@@ -14,7 +14,7 @@ import type {
   CustomModelProvider, CustomProviderApi, LocalDiscovery, LocalEngine, LoupistBridge, ModelCatalog,
   ProviderCustomTestOutcome,
 } from "@/types";
-import { ProviderWays, SIGN_IN_LABEL } from "./ProviderWays";
+import { ProviderSignInWays, ProviderWays, SIGN_IN_LABEL } from "./ProviderWays";
 import { GoogleAntigravityStep } from "./GoogleAntigravityStep";
 import { SignInFlow } from "./SignInFlow";
 import { useSignIn, type SignInController } from "./signIn";
@@ -151,13 +151,16 @@ export function ConnectSheet({ target, catalog, bridge, onCatalogChange, onConne
       <DialogBody className="connect-sheet-body">
         {view?.kind === "picker" ? <ProviderWays catalog={catalog} includeMore actions={{
           ...clientActions,
-          onGoogle: () => setView({ kind: "google-antigravity" }),
-          onSignIn: provider => { setView({ kind: "provider", provider, method: "sign_in" }); if (provider !== "anthropic") void flow.start(provider); },
           onKey: provider => setView({ kind: "provider", provider, method: "api_key" }),
           onUpstage: () => setView({ kind: "upstage" }),
           onLocal: () => setView({ kind: "local" }),
           onCustom: () => setView({ kind: "custom" }),
-        }} /> : null}
+        }}>
+          <ProviderSignInWays catalog={catalog} actions={{
+            onGoogle: () => setView({ kind: "google-antigravity" }),
+            onSignIn: provider => { setView({ kind: "provider", provider, method: "sign_in" }); if (provider !== "anthropic") void flow.start(provider); },
+          }} />
+        </ProviderWays> : null}
         {google ? <>
           <GoogleAntigravityStep catalog={catalog} active={flow.state.phase === "idle"} onBusy={setBusy} actions={{
             ...clientActions,

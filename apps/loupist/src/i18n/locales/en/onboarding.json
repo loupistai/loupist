@@ -77,7 +77,6 @@
     "connectTitle": "Connect your AI account",
     "connectBody": "Loupist runs on your own AI account. Your sign-in or key stays on this device, and requests go straight to your provider.",
     "chatgpt": "Continue with ChatGPT",
-    "planNote": "Available with eligible ChatGPT plans and workspaces.",
     "cancel": "Cancel",
     "other": "Other ways to connect",
     "retry": "Try again",

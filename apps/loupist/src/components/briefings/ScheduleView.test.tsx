@@ -107,6 +107,24 @@ it("shows both legacy editions as ordinary research and lets the user manage a l
   expect(await bridge.scheduledTaskGet({ loupist_id: loupist.id, task_id: morning.id })).toBeNull();
 });
 
+it("uses the Korean Track daily title in the schedule list and details", async () => {
+  await i18n.changeLanguage("ko");
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const asset = bridge.assets.installAsset({ name: "삼성전자" });
+  const daily = await bridge.scheduledTaskFromPreset({ loupistId: loupist.id, preset: "asset-daily", subject: { asset: asset.assetId } });
+  installTasks(bridge, [{ ...daily, latest_run: null }]);
+  const view = render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
+  try {
+    const title = "삼성전자 일일 추적";
+    await userEvent.setup().click(await screen.findByRole("button", { name: new RegExp(title) }));
+    expect(within(await screen.findByRole("article", { name: title })).getByRole("heading", { name: title })).toBeVisible();
+    expect(screen.queryByText(daily.title)).toBeNull();
+  } finally {
+    view.unmount();
+    await i18n.changeLanguage("en");
+  }
+});
+
 it("lists an unreadable task in the default filter without offering task controls", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const unreadable: ScheduledTaskListItem = { ...task(running), id: "damaged-check", prompt: "", status: "paused", last_error: "unreadable_task", latest_run: null };

@@ -138,7 +138,9 @@ The native smoke case seeds an ordinary local file and a populated session in
 a managed workspace in the isolated E2E profile. It exercises the slash, context and as-of
 popovers with WebDriver pointer actions at measured viewport coordinates in
 desktop English/light and minimum Korean/dark. At the minimum size it also
-checks the wrapped table in the seeded answer. The pointer actions prove WebView
+checks the wrapped table in the seeded answer. Geometry sampling uses animation
+frames or a 75 ms timer when WKWebView suspends frames in an occluded window.
+The pointer actions prove WebView
 targeting. Focused appearance and repaint belong to an owned-window capture and
 visual inspection during [release acceptance](../../../docs/release.md#candidate-update-qualification).
 

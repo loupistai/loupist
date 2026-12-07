@@ -20,7 +20,7 @@ const tSchedule = i18n.getFixedT(null, "briefings");
 export function ScheduledTurn({ message }: { message: ChatMessage }) {
   useTranslation("chat");
   const turn = message.scheduled!;
-  const title = scheduledTaskTitle(turn.task_kind, turn.task_title);
+  const title = scheduledTaskTitle({ kind: turn.task_kind, title: turn.task_title });
   return <div data-message-id={message.id} className="chat-scheduled-turn" data-task-kind={turn.task_kind}>
     <p className="chat-guiding-row">
       <CalendarClockIcon aria-hidden="true" />

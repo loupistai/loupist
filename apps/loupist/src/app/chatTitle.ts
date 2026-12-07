@@ -53,7 +53,7 @@ function openingRequest(thread: Partial<Pick<ChatThread, "messages">>): { text: 
  */
 export const chatTitle = (thread: Pick<ChatThread, "title" | "home"> & Partial<Pick<ChatThread, "messages">>): string => {
   if (thread.home) return i18n.t("app:thread.title");
-  if (thread.messages?.find((message) => message.scheduled)?.scheduled?.task_kind === "briefing") return scheduledTaskTitle("briefing", thread.title);
+  if (thread.messages?.find((message) => message.scheduled)?.scheduled?.task_kind === "briefing") return scheduledTaskTitle({ kind: "briefing", title: thread.title });
   const stored = thread.title.trim();
   const opening = openingRequest(thread);
   // Recover a legacy auto title only. The question comes first, including for a host-only

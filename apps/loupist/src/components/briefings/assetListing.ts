@@ -203,6 +203,6 @@ export function assetTasksFor(
     })
     .sort((left, right) =>
       assetTaskRank(left) - assetTaskRank(right)
-      || scheduledTaskTitle(left.kind, left.title, left.edition, left.preset).localeCompare(scheduledTaskTitle(right.kind, right.title, right.edition, right.preset)),
+      || scheduledTaskTitle(left).localeCompare(scheduledTaskTitle(right)),
     );
 }

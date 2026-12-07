@@ -78,7 +78,6 @@
     "connectTitle": "AI 계정 연결",
     "connectBody": "Loupist는 내 AI 계정으로 동작합니다. 로그인 정보와 키는 이 기기에만 남고, 요청은 AI 서비스로 바로 전달됩니다.",
     "chatgpt": "ChatGPT로 계속하기",
-    "planNote": "OpenAI가 허용한 ChatGPT 요금제와 워크스페이스에서 연결할 수 있습니다.",
     "cancel": "취소",
     "other": "다른 방법으로 연결",
     "retry": "다시 시도",

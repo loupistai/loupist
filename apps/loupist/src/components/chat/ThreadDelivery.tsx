@@ -71,7 +71,7 @@ export function ThreadDelivery({ message, failureKind, loupistName }: {
       ? t(`thread.failure.${failureKind}`, { defaultValue: t("thread.couldNotFinish") })
       : t("thread.couldNotFinish");
   const skipped = skippedToolNames(occurrence?.skipped_tools ?? []).ordinary;
-  const title = scheduledTaskTitle(delivery.task_kind, delivery.task_title, task?.edition, task?.preset);
+  const title = scheduledTaskTitle({ ...task, kind: delivery.task_kind, title: delivery.task_title });
   const origin = t("thread.scheduleOrigin", { title: titlePlaceholder, time: formatDateTime(delivery.finished_at_ms) });
   // A met check's explanation keeps the answer's citations, which open as they do in the answer.
   const bodyContent = message.content.trim();

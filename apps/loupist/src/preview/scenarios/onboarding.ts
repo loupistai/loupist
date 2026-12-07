@@ -82,11 +82,11 @@ export const onboardingScenarios: PreviewScenario[] = [
         await click("[data-notice-acknowledgment]", root);
         await click("[data-onboarding-start]", root);
         if (state === "connect-waiting" || state === "connect-paste" || failures[state]) {
-          await click("[data-onboarding-connect]", root);
+          await click('[data-connect-row="sign-in-openai"]', root);
           if (state === "connect-paste") await click("[data-paste-toggle]");
           return;
         }
-        if (state === "connect-device") { await click('[data-onboarding-connect="xai"]', root); return; }
+        if (state === "connect-device") { await click('[data-connect-row="sign-in-xai"]', root); return; }
         await openOtherWays();
         if (state === "connect") return;
         const row = state === "connect-key" ? "key-google" : state === "connect-openai-replaces" ? "key-openai" : state.startsWith("connect-local") ? "local" : "custom";

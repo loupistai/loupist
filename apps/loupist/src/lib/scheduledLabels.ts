@@ -1,18 +1,59 @@
 import i18n from "@/i18n";
-import type { TaskSubject } from "../contracts/generated";
+import { title as factChanges } from "../../agent/watch-presets/fact-changes.json";
+import { title as filingsAndResults } from "../../agent/watch-presets/filings-and-results.json";
+import { title as morningSummary } from "../../agent/watch-presets/morning-summary.json";
+import { title as priceMove } from "../../agent/watch-presets/price-move.json";
+import { title as resultsFollowUp } from "../../agent/watch-presets/results-follow-up.json";
+import { title as thesisLines } from "../../agent/watch-presets/thesis-lines.json";
+import { title as weekInReview } from "../../agent/watch-presets/week-in-review.json";
+import type { LearningPresetId, TaskSubject, WatchPreset } from "../contracts/generated";
+import type { ScheduledTask } from "../types";
+import { LEARNING_PRESETS, limitLearningPresetTitle } from "./learningPresets";
 
 const HOST_BRIEFING_TITLE = "Briefings";
 const HOST_EVENING_TITLE = "Evening briefing";
 
+const WATCH_TITLES = {
+  "fact-changes": [factChanges, "briefings:schedule.factChanges"],
+  "filings-and-results": [filingsAndResults, "briefings:schedule.presetTitle.filings-and-results"],
+  "morning-summary": [morningSummary, "briefings:schedule.morningStarter.title"],
+  "price-move": [priceMove, "briefings:schedule.priceMoves"],
+  "results-follow-up": [resultsFollowUp, "briefings:schedule.presetTitle.results-follow-up"],
+  "thesis-lines": [thesisLines, "briefings:schedule.presetTitle.thesis-lines"],
+  "week-in-review": [weekInReview, "briefings:schedule.presetTitle.week-in-review"],
+} as const satisfies Record<Exclude<WatchPreset, "asset-daily">, readonly [string, string]>;
+
+type TitleDetails = { kind: string; title: string; program?: { preset?: string } }
+  & Partial<Pick<ScheduledTask, "edition" | "preset" | "prompt">>;
+
+// The stored brief provides the original slot value, even if the asset was
+// renamed or removed. Matching the expanded title keeps user edits verbatim.
+const LEARNING_TITLES = new Map(Object.entries(LEARNING_PRESETS).map(([id, { title, brief }]) => {
+  const slot = title.match(/\{\w+\}/)?.[0];
+  const pattern = brief.split(/(\{\w+\})/).map((part, index) =>
+    index % 2 === 0 ? part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : part === slot ? "(.+)" : ".+",
+  ).join("");
+  return [id, { title, slot, brief: new RegExp(`^${pattern}$`, "u") }] as const;
+}));
+
 /** Translate host titles while preserving titles edited by the user. */
-export function scheduledTaskTitle(kind: string, title: string, edition?: string | null, preset?: string | null) {
-  const saved = title.trim();
-  if (preset === "morning-summary" && saved === "Morning overnight summary") return i18n.t("briefings:schedule.morningStarter.title");
+export function scheduledTaskTitle({ kind, title, edition, preset, program, prompt }: TitleDetails): string {
+  const watch = preset && preset !== "asset-daily" ? WATCH_TITLES[preset] : undefined;
+  if (watch && title === watch[0]) return i18n.t(watch[1]);
+  const learningId = kind === "learning" ? program?.preset ?? preset : undefined;
+  const learning = learningId ? LEARNING_TITLES.get(learningId) : undefined;
+  if (learning?.slot && prompt) {
+    const value = learning.brief.exec(prompt)?.[1];
+    if (value && title === limitLearningPresetTitle(learning.title.replace(learning.slot, () => value))) {
+      return limitLearningPresetTitle(i18n.t(`briefings:schedule.learningTitle.${learningId as LearningPresetId}`, { value }));
+    }
+  }
   if (kind === "briefing") {
-    if (saved === HOST_EVENING_TITLE || ((!saved || saved === HOST_BRIEFING_TITLE) && edition === "evening")) {
+    const defaultTitle = !title.trim() || title === HOST_BRIEFING_TITLE;
+    if (title === HOST_EVENING_TITLE || (defaultTitle && edition === "evening")) {
       return i18n.t("briefings:legacyTitle.evening");
     }
-    if (!saved || saved === HOST_BRIEFING_TITLE) return i18n.t("briefings:legacyTitle.morning");
+    if (defaultTitle) return i18n.t("briefings:legacyTitle.morning");
   }
   return title;
 }

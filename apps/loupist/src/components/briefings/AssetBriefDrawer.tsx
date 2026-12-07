@@ -1008,7 +1008,7 @@ function AssetBriefDrawerContent({
                 const waiting = taskAttentionFor(attention.items, task)?.kind === "proposal";
                 const rowStatus = waiting ? "awaiting" : task.status;
                 const singleSubject = isSingleSubject(task);
-                const title = scheduledTaskTitle(task.kind, task.title, task.edition, task.preset);
+                const title = scheduledTaskTitle(task);
                 const outcome = taskRowOutcome(task, learningRunning);
                 const summary = <>
                   <span className="asset-drawer-job-heading">
@@ -1043,9 +1043,14 @@ function AssetBriefDrawerContent({
               {relatedSessions.map(thread => {
                 const updated = Date.parse(thread.updated_at);
                 const dateLabel = Number.isFinite(updated) ? formatDate(updated, { year: undefined, month: "short", day: "numeric" }) : null;
+                const opening = thread.messages[0]?.scheduled;
+                const task = liveTasks?.find(item => item.id === opening?.task_id || item.latest_run?.thread_id === thread.id || item.session_thread_id === thread.id);
+                const title = task && thread.title === (opening?.task_title ?? task.title)
+                  ? scheduledTaskTitle({ ...task, title: thread.title })
+                  : chatTitle(thread);
                 return <li key={thread.id}>
                   <button type="button" className="asset-drawer-session-btn" onClick={() => onOpenChat?.(thread.id)}>
-                    <span className="asset-drawer-session-title">{chatTitle(thread)}</span>
+                    <span className="asset-drawer-session-title">{title}</span>
                     {dateLabel ? <small className="asset-drawer-meta">{dateLabel}</small> : null}
                   </button>
                 </li>;

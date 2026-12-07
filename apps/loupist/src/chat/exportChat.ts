@@ -166,7 +166,7 @@ export function publicMessageText(message: ChatMessage, context?: PublicExportCo
   if (!base.trim() && message.delivery) {
     if (message.delivery.trigger) return triggerDeliveryStatusText(message) ?? "";
     if (message.delivery.status === "failed") return t("thread.couldNotFinish");
-    const title = scheduledTaskTitle(message.delivery.task_kind, message.delivery.task_title);
+    const title = scheduledTaskTitle({ kind: message.delivery.task_kind, title: message.delivery.task_title });
     return t("thread.scheduleOrigin", { title, time: formatDateTime(message.delivery.finished_at_ms) });
   }
   return base;
