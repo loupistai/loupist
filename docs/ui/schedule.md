@@ -22,7 +22,8 @@ check review. The run's instructions sit behind an accessible chevron disclosure
 toggle (Show instructions). `asset_ids` show the assets' names, and an id that is
 no longer there reads Removed asset. View code toggles to Hide code. The dry run
 lists each day the check would have been met, with that date and the reading it
-returned. The Fact changes preset shows its bundled terms in the interface language.
+returned. The Fact changes preset shows its bundled terms in the interface language,
+including terms clipped to the host's storage limit.
 While an approved check has a pending script update, its overflow menu keeps
 Run now and Pause or Resume available for the approved version.
 When a proposed check or pending update has not yet passed a dry run,

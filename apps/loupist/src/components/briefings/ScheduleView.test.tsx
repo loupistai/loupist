@@ -999,7 +999,7 @@ it("moves focus to the detail heading on entry, supports Escape from the list wh
   await waitFor(() => expect(screen.getByRole("button", { name: /Focus Task/ })).toHaveFocus());
 });
 
-it("hides back button on desktop split view, shows it and inert-traps list on narrow view", async () => {
+it("closes on the first Escape after closing on desktop and reopening at narrow width", async () => {
   let width = 1280;
   let roCallback: ResizeObserverCallback | undefined;
   const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({
@@ -1018,24 +1018,31 @@ it("hides back button on desktop split view, shows it and inert-traps list on na
     vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([finished]);
 
     const { container } = render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
-    await user.click(await screen.findByRole("button", { name: /Width Watch/ }));
-    const detail = await screen.findByRole("article", { name: "Width Watch" });
+    const row = await screen.findByRole("button", { name: /Width Watch/ });
+    await user.click(row);
+    const desktopDetail = await screen.findByRole("article", { name: "Width Watch" });
     const listPane = container.querySelector<HTMLElement>(".schedule-list")!;
-    expect(within(detail).queryByRole("button", { name: "← Schedule" })).toBeNull();
+    expect(within(desktopDetail).queryByRole("button", { name: "← Schedule" })).toBeNull();
     expect(listPane).not.toHaveAttribute("inert");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(desktopDetail).not.toBeInTheDocument());
+    await waitFor(() => expect(row).toHaveFocus());
 
     width = 700;
     await act(async () => {
       roCallback?.([{ contentRect: { width } } as ResizeObserverEntry], {} as ResizeObserver);
     });
-    const back = await within(detail).findByRole("button", { name: "← Schedule" });
+    await user.click(row);
+    const narrowDetail = await screen.findByRole("article", { name: "Width Watch" });
+    expect(within(narrowDetail).getByRole("button", { name: "← Schedule" })).toBeVisible();
     expect(listPane).toHaveAttribute("inert");
     expect(listPane).toHaveAttribute("aria-hidden", "true");
+    await waitFor(() => expect(within(narrowDetail).getByRole("heading", { name: "Width Watch" })).toHaveFocus());
 
-    await user.click(back);
-    await waitFor(() => expect(screen.queryByRole("article", { name: "Width Watch" })).toBeNull());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(narrowDetail).not.toBeInTheDocument());
     expect(listPane).not.toHaveAttribute("inert");
-    await waitFor(() => expect(screen.getByRole("button", { name: /Width Watch/ })).toHaveFocus());
+    await waitFor(() => expect(row).toHaveFocus());
   } finally {
     rectSpy.mockRestore();
     roSpy.mockRestore();

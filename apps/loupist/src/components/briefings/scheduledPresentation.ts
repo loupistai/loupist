@@ -12,13 +12,21 @@ import factChangesPreset from "../../../agent/watch-presets/fact-changes.json";
 export { editableSubjectChips, scheduledTaskTitle, subjectChipModel } from "../../lib/scheduledLabels";
 
 const [factChangesPrefix, factChangesSuffix] = factChangesPreset.terms.split("{assets}") as [string, string];
+// presets.rs caps saved terms by Unicode code points.
+const PRESET_TERMS_LIMIT = 160;
 
 /** The host saves the bundled terms in English, with the selected asset names filled in. */
 export function localizeTriggerSummary(summary: string, preset?: WatchPreset | null): string {
-  if (preset !== "fact-changes" || !summary.startsWith(factChangesPrefix) || !summary.endsWith(factChangesSuffix)) {
-    return summary;
+  if (preset !== "fact-changes" || !summary.startsWith(factChangesPrefix)) return summary;
+  let suffixLength = factChangesSuffix.length;
+  if (!summary.endsWith(factChangesSuffix)) {
+    if ([...summary].length !== PRESET_TERMS_LIMIT) return summary;
+    // Find the longest part of the template's ending that survived the cap.
+    suffixLength -= 1;
+    while (suffixLength > 1 && !summary.endsWith(factChangesSuffix.slice(0, suffixLength))) suffixLength -= 1;
+    if (suffixLength <= 1) return summary;
   }
-  const assets = summary.slice(factChangesPrefix.length, -factChangesSuffix.length);
+  const assets = summary.slice(factChangesPrefix.length, summary.length - suffixLength);
   return i18n.t("briefings:schedule.preset.factChanges.summary", {
     assets: assets === "every asset the user follows" ? i18n.t("briefings:schedule.preset.factChanges.allFollowed") : assets,
   });

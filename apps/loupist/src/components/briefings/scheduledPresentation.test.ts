@@ -343,6 +343,24 @@ it("localizes saved Fact changes terms and the evaluation deadline error", async
   }
 });
 
+it("localizes Fact changes terms clipped at the host's 160-character limit", async () => {
+  const assets = "Taiwan Semiconductor Manufacturing Company, Samsung Electronics Company Limited, SK Hynix Semiconductor Corporation";
+  const saved = `A fact about ${assets} ended, is current again or is c`;
+  const unicodeAssets = "𠮷".repeat(141);
+  const customAtLimit = `A fact about ${"x".repeat(147)}`;
+  expect([...saved]).toHaveLength(160);
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  try {
+    const terms = "에 관한 사실이 끝나거나, 다시 유효해지거나, 상충되거나, 렌즈 섹션이 오래되었을 때";
+    expect(localizeTriggerSummary(saved, "fact-changes")).toBe(assets + terms);
+    expect(localizeTriggerSummary(`A fact about ${unicodeAssets} ended`, "fact-changes")).toBe(unicodeAssets + terms);
+    expect(localizeTriggerSummary(customAtLimit, "fact-changes")).toBe(customAtLimit);
+    expect(localizeTriggerSummary(saved.slice(0, -1), "fact-changes")).toBe(saved.slice(0, -1));
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
+});
+
 it("localizes bundled English trigger readings cleanly in Korean without English leaks", async () => {
   expect(localizeTriggerReading("No asset beyond the band")).toBe("No asset beyond the band");
   const baseTrigger = {
