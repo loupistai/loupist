@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1 - 2026-12-08
+
+- Reworked Windows x64 integration, including File Explorer, window and menu controls, and Credential Manager. Fixed NTFS file handling, WebView2 navigation, and pasting clipboard images in CF_DIBV5 format.
+- Windows x64 now verifies signed in-app updates. Install 0.2.1 from the release page once to receive future updates in the app.
+- Scan prices and changes in the redesigned Following list. Open an asset’s Agent Brief in a right-side drawer and start an editable Chat draft about recent changes, risks, or alerts.
+- Find and manage tasks in the redesigned Schedule, with clearer controls, delivery settings, and check history. Refined World, Needs you, Notifications, and the Script Library, and fixed Korean labels and table wrapping.
+- Sign in to Google Antigravity from its own row in Settings and onboarding. Updated the welcome copy and README.
+- Tightened workspace file containment by verifying directory identities and checking Python file snapshots and writebacks.
+
 ## 0.2.0 - 2026-12-06
 
 - Install Loupist on Windows x64. Chat runs offline Python calculations with workspace file grants, and Files previews workbooks with Korean names and spaces in their paths.
