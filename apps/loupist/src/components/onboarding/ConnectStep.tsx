@@ -22,7 +22,7 @@ const SIGN_IN_BUTTON: Partial<Record<string, { label: "wizard.chatgpt" | "wizard
 /**
  * Onboarding step 2 (providers spec §2.1): the manifest's sign-ins (ChatGPT
  * and SuperGrok) up front, and every other way behind a disclosure. Sign-in
- * rows run in place; key, local and custom rows open the shared connect sheet.
+ * buttons run in place; Google, key, local and custom rows open the shared connect sheet.
  * The disclosure leaves out the sign-ins already shown as buttons.
  */
 export function ConnectStep({ bridge, catalog, onCatalogChange, connected, onConnected, onWaitingChange }: {
@@ -71,8 +71,8 @@ export function ConnectStep({ bridge, catalog, onCatalogChange, connected, onCon
     {flow.state.phase === "error" ? <SignInFlow flow={flow} onUseApiKey={() => { flow.dismiss(); setSheet({ kind: "provider", provider: "openai", method: "api_key" }); }} /> : null}
     <Disclosure className="onboarding-other" title={t("wizard.other")} open={otherOpen || Boolean(sheet)} onOpenChange={setOtherOpen} onFocus={revealFocused} bodyTabIndex={0}>
       <ProviderWays catalog={catalog} omitSignIn={SIGN_IN_PROVIDERS} includeMore={false} disabled={locked} actions={{
-        disconnectGoogle: async () => { onCatalogChange(await bridge.providerDisconnect("google-antigravity")); },
-          runtimeFiles: () => bridge.providerRuntimeFiles(),
+        runtimeFiles: () => bridge.providerRuntimeFiles(),
+        onGoogle: () => setSheet({ kind: "google-antigravity" }),
         checkClient: client => bridge.providerCheckClient({ client }),
         openExternalUrl: url => bridge.openExternalUrl(url),
         onSignIn: signIn,

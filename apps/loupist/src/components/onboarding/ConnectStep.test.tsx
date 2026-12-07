@@ -251,3 +251,27 @@ it("lists every other way and opens key, local and custom rows in the connect sh
   // The list stays open behind the sheet.
   expect(document.querySelector("details.onboarding-other")).toHaveAttribute("open");
 });
+
+it("opens the shared Google sign-in step from onboarding without probing the client until selection", async () => {
+  const { bridge, user, onConnected } = await setup();
+  const check = vi.spyOn(bridge, "providerRuntimeFiles").mockResolvedValueOnce([]).mockResolvedValueOnce(["agy"]);
+  const connect = vi.spyOn(bridge, "providerConnect").mockResolvedValue(await bridge.modelCatalogGet());
+  await user.click(screen.getByText("Other ways to connect"));
+  const signIn = screen.getByRole("group", { name: "Sign in" });
+  const google = within(signIn).getByRole("button", { name: /Continue with Google Antigravity/ });
+  expect(google).toHaveAttribute("data-connect-row", "sign-in-google-antigravity");
+  expect(check).not.toHaveBeenCalled();
+
+  await user.click(google);
+  let sheet = await screen.findByRole("dialog", { name: "Google Antigravity" });
+  expect(await within(sheet).findByRole("link", { name: "Antigravity CLI installation guide" })).toBeVisible();
+  await user.click(within(sheet).getByRole("button", { name: "Back" }));
+  await waitFor(() => expect(google).toHaveFocus());
+
+  await user.keyboard("{Enter}");
+  sheet = await screen.findByRole("dialog", { name: "Google Antigravity" });
+  await user.click(await within(sheet).findByRole("button", { name: "Continue with Google Antigravity" }));
+  expect(check).toHaveBeenCalledTimes(2);
+  expect(connect).toHaveBeenCalledWith("google-antigravity", expect.any(Function), expect.any(String));
+  expect(onConnected).toHaveBeenCalledWith("Google Antigravity");
+});
