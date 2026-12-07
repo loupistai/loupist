@@ -2848,6 +2848,7 @@
     "bareAll_other": "No detail was recorded for these {{formattedCount}} steps."
   },
   "triggerArgs": {
+    "bandPercent": "Band percent",
     "thresholdPct": "Threshold (%)",
     "threshold": "Threshold",
     "windowDays": "Window",

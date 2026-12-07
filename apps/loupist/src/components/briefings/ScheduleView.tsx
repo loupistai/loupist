@@ -1,11 +1,11 @@
-import { scheduledModelSettings } from "./scheduledPresentation";
+import { scheduledModelRows, type ScheduledModelRow } from "./scheduledPresentation";
 import { whatsNewLinkText, whatsNewRows } from "../map/whatsNew";
 import { readKnowledgeMap } from "../../knowledge/mapRead";
 import { briefingFailure } from "./briefingFailure";
 import { ChatMapProvider } from "../workspace/ChatMapContext";
 import { attentionKey, isAttentionUnavailable, refreshAttention, submitAttention, useAttentionState } from "../../app/useAttention";
 import type { AttentionItem } from "../../contracts/attention";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "@/i18n";
 import { formatDate, formatNumber, formatTime } from "@/i18n/format";
 import type { TriggerEvaluation } from "../../contracts/generated";
@@ -13,14 +13,16 @@ import type { GrowthEvent, KnowledgeMap } from "../../contracts/knowledge";
 import type { BriefingContext, ChatMessage, LoupistSummary, LoupistBridge, InboxItem, ScheduledRun, ScheduledTask, ScheduledTaskListItem, ModelCatalog } from "@/types";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon, PlusIcon, PrinterIcon } from "lucide-react";
 import { SegmentedControl, SegmentedControlItem } from "../ui/segmented-control";
 import { LoginItemHint } from "./LoginItemHint";
 import { isMacPlatform } from "../../lib/platform";
 import { taskAttentionFor } from "./taskAttention";
 import { ScheduleTaskControls } from "./ScheduleTaskControls";
 import { LearningProgramActions } from "./LearningProgramActions";
-import { TriggerCard } from "../chat/TriggerCard";
+import { TriggerSummaryContent } from "../chat/TriggerCard";
+import { useTriggerReview } from "../chat/useTriggerReview";
+import { useCurrentVisit } from "../../app/loupistVisit";
 import { Disclosure } from "../ui/disclosure";
 import { ChatMessageCard } from "../chat/ChatMessageCard";
 import { MemorySaveWarning } from "../chat/ChatReceipt";
@@ -33,7 +35,6 @@ import type { LearnedDigest } from "../../contracts/lens";
 import { allowanceHeader, canApproveTrigger, holdSentence, learnedOutcomeText, learnedThingCount, learningBudgetText, learningDeliveryText, learningDepthText, learningPresetText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, localizeTriggerError, localizeTriggerReading, relativeRun, runNowRefusal, runUndoText, runUsageText, runsNewestFirst, scheduledTaskTitle, SCHEDULE_SECTIONS, scheduleSection, skippedSavedKeyLabel, skippedToolNames, stoppedForBudget, subjectChipModel, taskKindKey, taskRowOutcome, unreadableTask, cadenceLabel, cadencePhrase, friendlyTimeZone, runWording } from "./scheduledPresentation";
 import { revealFocused } from "../../lib/revealFocused";
 import { printReader } from "../print/printDocuments";
-import { PrinterIcon } from "lucide-react";
 import { OpenProvider } from "../navigation/Open";
 import type { ChatDestination, Open, OpenHow } from "../../chat/navigation";
 import "@/styles/briefings.css";
@@ -72,6 +73,7 @@ export const inboxItemOf = (run: ScheduledRun): ReadableRun => ({
 });
 
 const HISTORY_ROWS = 10;
+const SCHEDULE_SPLIT_MIN_WIDTH = 824;
 
 /** Active shows tasks that are on, waiting for confirmation, or running. */
 function taskListed(task: ScheduledTaskListItem, filter: "active" | "all") {
@@ -115,6 +117,22 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
   const viewRef = useRef<HTMLElement>(null);
   const detailHeadingRef = useRef<HTMLHeadingElement>(null);
   const lastFocusedDetailRef = useRef<string | null>(null);
+  const [isNarrow, setIsNarrow] = useState(false);
+  useEffect(() => {
+    const node = viewRef.current;
+    if (!node) return undefined;
+    const measure = (width: number) => {
+      if (width > 0) setIsNarrow(width < SCHEDULE_SPLIT_MIN_WIDTH);
+    };
+    measure(node.getBoundingClientRect().width);
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(entries => {
+      const width = entries[0]?.contentRect.width ?? node.getBoundingClientRect().width;
+      measure(width);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   const [printFailed, setPrintFailed] = useState(false);
   useEffect(() => { setPrintFailed(false); }, [selected]);
   const [readerRevision, setReaderRevision] = useState(0);
@@ -331,6 +349,13 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
     ? t("standing.expired") : task.awaiting_confirmation
     ? t(task.replaces ? "schedule.status.updateAwaiting" : "schedule.status.awaiting")
     : waiting(task) ?? t(`schedule.status.${task.status}`);
+  const taskStatusTone = (task: ScheduledTask): "warning" | "active" | "neutral" => {
+    const expired = attention.snapshot?.resolved.some(entry => entry.disposition === "expired" && entry.item.kind === "proposal"
+      && entry.item.loupistId === task.loupist_id && entry.item.recordId === task.id && entry.item.expectedRevision === task.revision);
+    if (expired || task.awaiting_confirmation) return "warning";
+    if (task.status === "paused" || task.status === "completed") return "neutral";
+    return waiting(task) ? "warning" : "active";
+  };
   const nextRun = (task: ScheduledTask) => task.status === "active" && task.next_run_at_ms
     ? t("schedule.next", { time: relativeRun(task.next_run_at_ms, Date.now(), task.schedule.kind === "weekly" || task.schedule.kind === "daily" ? task.schedule.timezone : undefined) })
     : null;
@@ -441,7 +466,7 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
     return <li key={task.id} className="schedule-task" data-schedule-task={task.id} data-kind={task.kind} data-status={task.awaiting_confirmation ? "awaiting" : task.status} data-hold={task.hold?.reason} data-unread={hasUnread || undefined} data-current={current || undefined}>
       <div className="schedule-task-row">
         <button type="button" className="schedule-task-summary" aria-current={current || undefined} onClick={() => openTask(task)}>
-          <span className="schedule-task-heading">{hasUnread && <span className="briefings-unread" aria-hidden="true" />}<strong title={title}>{title}</strong>{hasUnread && <span className="sr-only">{t("unread")}</span>}{showState ? <span className="schedule-task-status">{state}</span> : null}</span>
+          <span className="schedule-task-heading">{hasUnread && <span className="briefings-unread" aria-hidden="true" />}<strong title={title}>{title}</strong>{hasUnread && <span className="sr-only">{t("unread")}</span>}{showState ? <span className="schedule-status-pill schedule-task-status" data-tone={taskStatusTone(task)}>{state}</span> : null}</span>
           <span className="briefings-meta">{cadence(task)}{next ? ` · ${next}` : ""}</span>
           {outcome ? <span className="briefings-summary" data-learning-outcome={task.kind === "learning" || undefined} data-task-outcome data-failed={outcome.failed || undefined}>{outcome.text}</span> : null}
         </button>
@@ -465,13 +490,10 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
       ...items.map(taskRow),
     ] : [];
   });
-  const headerMeta = [
-    rows.length ? t("schedule.summary", { count: rows.length, formattedCount: formatNumber(rows.length) }) : null,
-    running.length ? t("schedule.runningCount", { count: running.length, formattedCount: formatNumber(running.length) }) : null,
-    sharedZone ? friendlyTimeZone(sharedZone, i18n.language) : null,
-  ].filter(Boolean).join(" · ");
+  const activeCount = ordered.filter(task => taskListed(task, "active")).length;
   const introductory = !ordered.length && !readerOpen;
   const listShown = !introductory && rows.length > 0;
+  const listCovered = isNarrow && readerOpen;
   const skipped = skippedToolNames(selected?.skippedTools ?? []);
   const skippedSavedKeys = skippedSavedKeyLabel(skipped.savedKeys);
 
@@ -482,17 +504,30 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
     if (selected) { event.preventDefault(); closeRun(selected.runId); }
     else if (focusTask) { event.preventDefault(); closeTask(focusTask.id); }
   }}>
-    {ordered.length ? <header className="schedule-header">
-      {headerMeta ? <p className="briefings-meta">{headerMeta}</p> : null}
-      {allowance ? <p className="briefings-meta schedule-allowance" data-tone={allowance.tone} role="status">{allowance.text}</p> : null}
-    </header> : null}
     {error && <p role="alert" className="briefings-error">{t("loadError")} <Button variant="ghost" onClick={() => void load()}>{t("retry")}</Button></p>}
-    {loading ? <div className="briefings-layout"><div className="schedule-list"><p className="schedule-loading" role="status"><Spinner aria-hidden="true" role={undefined} />{t("loading")}</p></div></div> : <div className="briefings-layout" data-run-open={Boolean(selected) || undefined} data-intro={introductory || undefined} data-reader-open={readerOpen || undefined} data-empty={(!listShown && !selected) || undefined}>
-      <div className="schedule-list">
-        {ordered.length ? <SegmentedControl className="schedule-filter" value={filter} onValueChange={value => setFilter(value as typeof filter)} aria-label={t("schedule.filterLabel")} data-schedule-filter={filter}>
-          <SegmentedControlItem value="active">{t("schedule.filterActive")}</SegmentedControlItem>
-          <SegmentedControlItem value="all">{t("schedule.filterAll")}</SegmentedControlItem>
-        </SegmentedControl> : null}
+    {loading ? <div className="briefings-layout"><div className="schedule-list"><p className="schedule-loading" role="status"><Spinner aria-hidden="true" role={undefined} />{t("loading")}</p></div></div> : <div className="briefings-layout" data-narrow={isNarrow || undefined} data-run-open={Boolean(selected) || undefined} data-intro={introductory || undefined} data-reader-open={readerOpen || undefined} data-empty={(!listShown && !selected) || undefined}>
+      <div className="schedule-list" inert={listCovered || undefined} aria-hidden={listCovered || undefined}>
+        {ordered.length ? <header className="schedule-list-header">
+          <div className="schedule-list-toolbar">
+            <SegmentedControl className="schedule-filter" value={filter} onValueChange={value => setFilter(value as typeof filter)} aria-label={t("schedule.filterLabel")} data-schedule-filter={filter}>
+              <SegmentedControlItem value="active">
+                <span>{t("schedule.filterActive")}</span>
+                <span className="schedule-filter-count" aria-hidden="true">{formatNumber(activeCount)}</span>
+              </SegmentedControlItem>
+              <SegmentedControlItem value="all">
+                <span>{t("schedule.filterAll")}</span>
+                <span className="schedule-filter-count" aria-hidden="true">{formatNumber(ordered.length)}</span>
+              </SegmentedControlItem>
+            </SegmentedControl>
+            {onAskHome ? <Button type="button" variant="outline" size="sm" className="schedule-new-btn" data-schedule-new onClick={() => onAskHome("")}>
+              <PlusIcon aria-hidden="true" /><span>{t("schedule.newSchedule")}</span>
+            </Button> : null}
+          </div>
+          {(sharedZone || allowance) ? <div className="schedule-list-meta">
+            {sharedZone ? <p className="briefings-meta">{friendlyTimeZone(sharedZone, i18n.language)}</p> : null}
+            {allowance ? <p className="briefings-meta schedule-allowance" data-tone={allowance.tone} role="status">{allowance.text}</p> : null}
+          </div> : null}
+        </header> : null}
         {running.length ? <section aria-label={t("schedule.running")}>
           <h2 className="schedule-section-label">{t("schedule.running")}</h2>
           <ul className="schedule-running">{running.map(task => <li key={task.id}>
@@ -503,7 +538,7 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
         </section> : null}
         {isMacPlatform() && <LoginItemHint bridge={bridge} active={tasks.some(task => task.status === "active")} />}
         <section aria-label={t("schedule.tasks")}>
-          {listShown ? <h2 className="schedule-section-label">{t("schedule.tasks")}</h2> : null}
+          {listShown ? <h2 className="sr-only">{t("schedule.tasks")}</h2> : null}
           {introductory ? <div className="schedule-empty">
             <h2>{t("schedule.emptyTitle")}</h2>
             <div className="schedule-options">
@@ -529,7 +564,6 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
             {rows.length > 0 ? <ul className="schedule-tasks">{sectionRows}</ul> : null}
           </>}
         </section>
-        {ordered.length && onAskHome ? <div className="schedule-footer"><Button variant="link" className="schedule-task-ask" data-schedule-footer-ask onClick={() => onAskHome("")}>{t("schedule.askBot")}</Button></div> : null}
       </div>
       <div className="briefings-reader-scroll" onFocus={revealFocused}>{selected ? <article className="briefings-reader" data-read={selected.readAtMs !== null} ref={readerRef}><Button variant="ghost" className="briefings-back" data-print="omit" onClick={() => closeRun(selected.runId)}>{t("schedule.backTo", { title: focusTask ? scheduledTaskTitle(focusTask) : t("schedule.title") })}</Button><header><h2 ref={detailHeadingRef} tabIndex={-1}>{selectedTitle}</h2><p className="briefings-meta">{formatDate(selected.startedAtMs)} · {formatTime(selected.startedAtMs)} · {loupist.name}</p></header>
         {selected.kind === "learning" ? <LearningRunNote bridge={bridge} loupistId={loupist.id} run={selected} /> : null}
@@ -562,55 +596,141 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
         <p className="briefings-disclosure">{t("disclosure")}</p>
       </article> : focusTask ? (() => {
         const title = scheduledTaskTitle(focusTask);
+        const statusText = taskStatus(focusTask);
+        const statusTone = taskStatusTone(focusTask);
+        const rawKindLabel = t(taskKindKey(focusTask));
+        const kindLabel = rawKindLabel === title ? null : rawKindLabel;
+        const cadenceText = cadence(focusTask);
+        const nextRunText = nextRun(focusTask);
+        const modelRows = scheduledModelRows(focusTask);
         const hasLiveTrigger = Boolean(focusTask.trigger && !focusTask.replaces);
-        const triggerNeedsReview = Boolean(hasLiveTrigger && (focusTask.awaiting_confirmation || focusTask.trigger?.pending));
-        const triggerCard = hasLiveTrigger ? <TriggerCard trigger={focusTask.trigger!} bridge={bridge} loupistId={loupist.id} taskId={focusTask.id} revision={focusTask.revision} schedule={focusTask.schedule} prompt={focusTask.prompt} preset={focusTask.preset} onChanged={() => { void load(); }} /> : null;
+        const runningNow = focusTask.latest_run?.status === "running";
+        const holdMessage = focusTask.kind !== "learning" ? holdSentence(focusTask.hold?.reason) : null;
+        const emptyWatch = focusTask.last_error === "nothing_left_to_watch";
+        const hasLastFailure = Boolean(focusTask.latest_run && ["failed", "interrupted"].includes(focusTask.latest_run.status) && !stoppedForBudget(focusTask.latest_run.budget?.outcome));
+        const statusBanner = (holdMessage || emptyWatch || hasLastFailure) ? <>
+          {holdMessage ? <p className="briefings-meta schedule-status-banner" data-hold={focusTask.hold?.reason}>{holdMessage}</p> : null}
+          {emptyWatch ? <p className="briefings-meta schedule-status-banner" role="status">{t("schedule.emptyWatch")}</p> : null}
+          {hasLastFailure ? <p className="inline-error schedule-task-error schedule-status-banner" role="status">{lastFailure(focusTask)}{briefingFailure(focusTask.latest_run!.error ?? focusTask.last_error) === "auth" && onOpenModelSettings ? <> <Button variant="link" onClick={onOpenModelSettings}>{t("failure.models")}</Button></> : null}</p> : null}
+        </> : null;
+
+        const handleChanged = () => { void load(); void loadHistory(focusTask.id); };
+        const handleDeleted = () => {
+          const remaining = rows.find(item => item.id !== focusTask.id);
+          setFocusTaskId(null);
+          closeTask(remaining?.id ?? null);
+          void load();
+        };
+
+        const historySections = <>
+          {focusTask.trigger ? (
+            <section className="schedule-detail-card schedule-history-card" aria-label={t("schedule.checkHistory")}>
+              <div className="schedule-card-header">
+                <h3 className="schedule-card-title">{t("schedule.checkHistory")}</h3>
+              </div>
+              {evaluations?.length ? <ol className="schedule-history" aria-label={t("schedule.checkHistory")}>
+                {evaluations.slice(0, HISTORY_ROWS).map((evaluation, index) => <li key={`${evaluation.at_ms}:${index}`} className="schedule-evaluation" data-trigger-last={index === 0 || undefined}>
+                  <span className="briefings-item-heading">
+                    <strong>{t(`schedule.checkOutcome.${evaluation.outcome}`)}</strong>
+                    <time dateTime={new Date(evaluation.at_ms).toISOString()}>{formatDate(evaluation.at_ms)} · {formatTime(evaluation.at_ms)}</time>
+                  </span>
+                  {(() => {
+                    const readingText = localizeTriggerReading(evaluation.reading) || (evaluation.outcome === "error" ? localizeTriggerError(evaluation.error) : "");
+                    return readingText ? <span className="briefings-summary">{readingText}</span> : null;
+                  })()}
+                </li>)}
+              </ol> : evaluations ? <p className="briefings-meta schedule-empty-note">{t("schedule.noChecks")}</p>
+                : !error && <p role="status" className="briefings-meta schedule-empty-note">{t("loading")}</p>}
+            </section>
+          ) : null}
+          {(!focusTask.trigger || runsNewestFirst(history[focusTask.id] ?? []).length > 0) ? (
+            <section className="schedule-detail-card schedule-history-card" aria-label={t("schedule.runs")}>
+              <div className="schedule-card-header">
+                <h3 className="schedule-card-title">{t("schedule.runs")}</h3>
+              </div>
+              {runsNewestFirst(history[focusTask.id] ?? []).length
+                ? <ol className="schedule-history" aria-label={t("schedule.history", { title })}>{runsNewestFirst(history[focusTask.id] ?? []).slice(0, HISTORY_ROWS).map(runRow)}</ol>
+                : <p className="briefings-meta schedule-empty-note">{t("schedule.noRuns")}</p>}
+            </section>
+          ) : null}
+        </>;
+
+        if (hasLiveTrigger) {
+          const displayed = focusTask.trigger!.pending ?? focusTask.trigger!.script;
+          const checkKey = JSON.stringify([loupist.id, focusTask.id, focusTask.revision, displayed.version, displayed.sha256]);
+          return (
+            <ScheduleCheckDetail
+              key={checkKey}
+              bridge={bridge}
+              focusTask={focusTask}
+              title={title}
+              running={runningNow}
+              isNarrow={isNarrow}
+              closeTask={closeTask}
+              detailHeadingRef={detailHeadingRef}
+              statusLabel={statusText}
+              statusTone={statusTone}
+              kindLabel={kindLabel}
+              cadenceText={cadenceText}
+              nextRunText={nextRunText}
+              statusBanner={statusBanner}
+              modelRows={modelRows}
+              onAskHome={onAskHome}
+              onChanged={handleChanged}
+              onDeleted={handleDeleted}
+            >
+              {historySections}
+            </ScheduleCheckDetail>
+          );
+        }
+
         // A prompt that only repeats the title says nothing new; any other prompt is labelled as the request.
-        const customPrompt = (focusTask.kind === "custom" || focusTask.kind === "briefing") && !hasLiveTrigger && focusTask.prompt?.trim() && ![focusTask.title.trim(), title.trim()].includes(focusTask.prompt.trim())
-          ? <div className="schedule-task-prompt-section"><h3 className="schedule-section-label">{t("schedule.prompt")}</h3><p className="schedule-task-prompt">{focusTask.prompt}</p></div> : null;
-        const programActions = focusTask.kind === "learning"
-          ? <LearningProgramActions key={focusTask.id} bridge={bridge} task={focusTask} names={assetNames} onChanged={() => { void load(); void loadHistory(focusTask.id); }} />
-          : null;
-        // Key by task id. A revision bump from a run or another window must not unmount an open program editor.
-        const controls = <ScheduleTaskControls key={focusTask.id} bridge={bridge} task={focusTask} title={title} running={focusTask.latest_run?.status === "running"} onAskHome={onAskHome}
-          extraActions={programActions} prompt={customPrompt}
-          onChanged={() => { void load(); void loadHistory(focusTask.id); }} onDeleted={() => {
-            const remaining = rows.find(item => item.id !== focusTask.id);
-            setFocusTaskId(null);
-            closeTask(remaining?.id ?? null);
-            void load();
-          }} />;
+        const customPrompt = (focusTask.kind === "custom" || focusTask.kind === "briefing") && focusTask.prompt?.trim() && ![focusTask.title.trim(), title.trim()].includes(focusTask.prompt.trim())
+          ? <div className="schedule-task-prompt-section"><h3 className="schedule-card-subtitle">{t("schedule.prompt")}</h3><p className="schedule-task-prompt">{focusTask.prompt}</p></div> : null;
+
+        const learningSummary = focusTask.kind === "learning" ? (
+          <section className="schedule-detail-card schedule-summary-card" aria-label={t("schedule.summarySection")}>
+            <div className="schedule-card-header">
+              <h3 className="schedule-card-title">{t("schedule.summarySection")}</h3>
+              <LearningProgramActions key={focusTask.id} bridge={bridge} task={focusTask} names={assetNames} onChanged={handleChanged} />
+            </div>
+            <LearningProgram task={focusTask} when={cadenceText} names={assetNames} onOpenAsset={go ? (assetId, name) => go({ kind: "asset", target: { loupistId: loupist.id, assetId, name } }) : undefined} anotherRunning={learningRunning} />
+          </section>
+        ) : null;
+
+        const subtitleParts = [kindLabel, cadenceText, nextRunText].filter(Boolean);
+
         return <article className="briefings-reader schedule-task-detail" aria-label={title}>
-        <Button variant="ghost" className="briefings-back" onClick={() => closeTask(focusTask.id)}>{t("schedule.back")}</Button>
-        <header className="schedule-detail-header"><div><h2 ref={detailHeadingRef} tabIndex={-1}>{title}</h2>
-          <p className="briefings-meta schedule-detail-status"><strong>{taskStatus(focusTask)}</strong>{[t(taskKindKey(focusTask)) === title ? null : t(taskKindKey(focusTask)), cadence(focusTask), nextRun(focusTask)].filter(Boolean).map(part => ` · ${part}`).join("")}</p></div>
+          {isNarrow ? <Button variant="ghost" className="briefings-back" onClick={() => closeTask(focusTask.id)}>{t("schedule.back")}</Button> : null}
+          <header className="schedule-detail-header">
+            <div className="schedule-detail-heading">
+              <h2 ref={detailHeadingRef} tabIndex={-1}>{title}</h2>
+              <p className="briefings-meta schedule-detail-subtitle">
+                <span className="schedule-status-pill" data-tone={statusTone}>{statusText}</span>
+                {subtitleParts.length ? <>
+                  <span className="schedule-subtitle-sep" aria-hidden="true">· </span>
+                  <span>{subtitleParts.join(" · ")}</span>
+                </> : null}
+              </p>
+            </div>
           </header>
-        {focusTask.kind !== "learning" && holdSentence(focusTask.hold?.reason) ? <p className="briefings-meta" data-hold={focusTask.hold?.reason}>{holdSentence(focusTask.hold?.reason)}</p> : null}
-        {focusTask.last_error === "nothing_left_to_watch" && <p className="briefings-meta" role="status">{t("schedule.emptyWatch")}</p>}
-        {focusTask.latest_run && ["failed", "interrupted"].includes(focusTask.latest_run.status) && !stoppedForBudget(focusTask.latest_run.budget?.outcome) ? <p className="inline-error schedule-task-error" role="status">{lastFailure(focusTask)}{briefingFailure(focusTask.latest_run.error ?? focusTask.last_error) === "auth" && onOpenModelSettings ? <> <Button variant="link" onClick={onOpenModelSettings}>{t("failure.models")}</Button></> : null}</p> : null}
-        {triggerNeedsReview ? <>{triggerCard}{controls}</> : <>{controls}{triggerCard}{focusTask.kind === "learning" ? <LearningProgram task={focusTask} when={cadence(focusTask)} names={assetNames} onOpenAsset={go ? (assetId, name) => go({ kind: "asset", target: { loupistId: loupist.id, assetId, name } }) : undefined} anotherRunning={learningRunning} /> : null}</>}
-        <p className="briefings-meta">{scheduledModelSettings(focusTask).join(" · ")}</p>
-        {focusTask.trigger && <><h3 className="schedule-section-label">{t("schedule.checkHistory")}</h3>
-          {evaluations?.length ? <ol className="schedule-history" aria-label={t("schedule.checkHistory")}>
-            {evaluations.slice(0, HISTORY_ROWS).map((evaluation, index) => <li key={`${evaluation.at_ms}:${index}`} className="schedule-evaluation" data-trigger-last={index === 0 || undefined}>
-              <span className="briefings-item-heading">
-                <strong>{t(`schedule.checkOutcome.${evaluation.outcome}`)}</strong>
-                <time dateTime={new Date(evaluation.at_ms).toISOString()}>{formatDate(evaluation.at_ms)} · {formatTime(evaluation.at_ms)}</time>
-              </span>
-              {(() => {
-                const readingText = localizeTriggerReading(evaluation.reading) || (evaluation.outcome === "error" ? localizeTriggerError(evaluation.error) : "");
-                return readingText ? <span className="briefings-summary">{readingText}</span> : null;
-              })()}
-            </li>)}
-          </ol> : evaluations ? <p className="briefings-meta">{t("schedule.noChecks")}</p>
-            : !error && <p role="status" className="briefings-meta">{t("loading")}</p>}
-        </>}
-        {(!focusTask.trigger || runsNewestFirst(history[focusTask.id] ?? []).length > 0) && <>
-          <h3 className="schedule-section-label">{t("schedule.runs")}</h3>
-          {runsNewestFirst(history[focusTask.id] ?? []).length ? <ol className="schedule-history" aria-label={t("schedule.history", { title })}>{runsNewestFirst(history[focusTask.id] ?? []).slice(0, HISTORY_ROWS).map(runRow)}</ol>
-            : <p className="briefings-meta">{t("schedule.noRuns")}</p>}
-        </>}
-      </article>; })() : !introductory ? <div className="schedule-empty-reader"><p>{t("schedule.selectPrompt")}</p></div> : null}</div>
+          <ScheduleTaskControls
+            key={focusTask.id}
+            bridge={bridge}
+            task={focusTask}
+            title={title}
+            running={runningNow}
+            onAskHome={onAskHome}
+            modelRows={modelRows}
+            summarySection={learningSummary}
+            prompt={customPrompt}
+            statusBanner={statusBanner}
+            onChanged={handleChanged}
+            onDeleted={handleDeleted}
+          />
+          {historySections}
+        </article>;
+      })() : !introductory ? <div className="schedule-empty-reader"><p>{t("schedule.selectPrompt")}</p></div> : null}</div>
     </div>}
   </section>;
 }
@@ -783,4 +903,99 @@ function LearningRunNote({ bridge, loupistId, run }: { bridge: LoupistBridge; lo
       })}</ul>
     </> : null}
   </div>;
+}
+
+function ScheduleCheckDetail({
+  bridge,
+  focusTask,
+  title,
+  running,
+  isNarrow,
+  closeTask,
+  detailHeadingRef,
+  statusLabel,
+  statusTone,
+  kindLabel,
+  cadenceText,
+  nextRunText,
+  statusBanner,
+  modelRows,
+  onAskHome,
+  onChanged,
+  onDeleted,
+  children,
+}: {
+  bridge: LoupistBridge;
+  focusTask: ScheduledTaskListItem;
+  title: string;
+  running: boolean;
+  isNarrow: boolean;
+  closeTask: (taskId?: string | null) => void;
+  detailHeadingRef: RefObject<HTMLHeadingElement | null>;
+  statusLabel: string;
+  statusTone: "warning" | "active" | "neutral";
+  kindLabel: string | null;
+  cadenceText: string;
+  nextRunText: string | null;
+  statusBanner: ReactNode;
+  modelRows: ScheduledModelRow[];
+  onAskHome?: (text: string) => void;
+  onChanged: () => void;
+  onDeleted: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation("briefings");
+  const visit = useCurrentVisit(focusTask.loupist_id)?.id;
+  const triggerReview = useTriggerReview({
+    trigger: focusTask.trigger!,
+    bridge,
+    loupistId: focusTask.loupist_id,
+    taskId: focusTask.id,
+    revision: focusTask.revision,
+    schedule: focusTask.schedule,
+    preset: focusTask.preset,
+    onChanged,
+    visit,
+  });
+  const summarySection = (
+    <section className="schedule-detail-card schedule-summary-card" aria-label={t("schedule.summarySection")}>
+      <div className="schedule-card-header">
+        <h3 className="schedule-card-title">{t("schedule.summarySection")}</h3>
+      </div>
+      <TriggerSummaryContent review={triggerReview} prompt={focusTask.prompt} showDailyLimit={false} compactCodeHeader />
+    </section>
+  );
+  const subtitleParts = [kindLabel, cadenceText, nextRunText, t("schedule.check.dailyRunLimit")].filter(Boolean);
+
+  return <article className="briefings-reader schedule-task-detail" aria-label={title}>
+    {isNarrow ? <Button variant="ghost" className="briefings-back" onClick={() => closeTask(focusTask.id)}>{t("schedule.back")}</Button> : null}
+    <div className="trigger-review schedule-trigger-detail" data-trigger-state={triggerReview.state} data-attention-key={triggerReview.key} tabIndex={-1}>
+      <header className="schedule-detail-header">
+        <div className="schedule-detail-heading">
+          <h2 ref={detailHeadingRef} tabIndex={-1}>{title}</h2>
+          <p className="briefings-meta schedule-detail-subtitle">
+            <span className="schedule-status-pill" data-tone={statusTone}>{statusLabel}</span>
+            {subtitleParts.length ? <>
+              <span className="schedule-subtitle-sep" aria-hidden="true">· </span>
+              <span>{subtitleParts.join(" · ")}</span>
+            </> : null}
+          </p>
+        </div>
+      </header>
+      <ScheduleTaskControls
+        bridge={bridge}
+        task={focusTask}
+        title={title}
+        running={running}
+        onAskHome={onAskHome}
+        triggerReview={triggerReview}
+        modelRows={modelRows}
+        summarySection={summarySection}
+        statusBanner={statusBanner}
+        onChanged={onChanged}
+        onDeleted={onDeleted}
+      />
+    </div>
+    {children}
+  </article>;
 }

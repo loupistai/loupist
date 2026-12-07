@@ -351,6 +351,54 @@ export const renderedScenarios = new Map([
     const title = await js(() => document.querySelector(".schedule-task-detail h2").textContent);
     assert.ok(title.trim(), "The saved legacy task should have a title");
   }],
+  ["schedule-check-awaiting", async ({ cell, click, js, probe, wait }) => {
+    await assertPlainSides(js, ".schedule-task");
+    await assertPlainSides(js, '.schedule-task[data-current="true"]');
+    await assertPlainSides(js, ".schedule-detail-card");
+    await assertPlainSides(js, ".schedule-task-detail");
+
+    const metrics = await js(() => {
+      const detail = document.querySelector(".schedule-task-detail");
+      const list = document.querySelector(".schedule-list");
+      const actionRow = detail.querySelector(".schedule-task-actions");
+      const buttons = [...actionRow.querySelectorAll("button")].map(btn => ({
+        text: btn.textContent?.trim() ?? "",
+        top: btn.getBoundingClientRect().top,
+        bottom: btn.getBoundingClientRect().bottom,
+      }));
+      const summaryText = detail.querySelector(".schedule-summary-card")?.textContent ?? "";
+      return {
+        hasBackButton: Boolean(detail.querySelector(":scope > .briefings-back")),
+        listInert: list?.hasAttribute("inert") ?? false,
+        listHidden: list?.getAttribute("aria-hidden") === "true",
+        overflowX: detail.scrollWidth > detail.clientWidth,
+        buttons,
+        summaryText,
+      };
+    });
+
+    assert.equal(metrics.overflowX, false, `Horizontal overflow in detail: ${JSON.stringify(metrics)}`);
+    assert.equal(metrics.buttons.length, 3, `Expected max 2 action buttons + overflow menu: ${JSON.stringify(metrics.buttons)}`);
+    assert.ok(!metrics.buttons.some(btn => /Run now|지금 실행/u.test(btn.text)), `Run now must not appear while awaiting confirmation: ${JSON.stringify(metrics.buttons)}`);
+    assert.doesNotMatch(metrics.summaryText, /Band percent|변동 폭 기준|Reads:|읽는 것|—/u);
+    assert.match(metrics.summaryText, cell.locale === "ko" ? /삼성전자/u : /Samsung Electronics/u);
+
+    if (cell.size === "700x560") {
+      assert.equal(metrics.hasBackButton, true, "Narrow view must show <- Schedule back button");
+      assert.equal(metrics.listInert, true, "Covered narrow list must be inert");
+      assert.equal(metrics.listHidden, true, "Covered narrow list must be aria-hidden");
+      await probe({ kind: "hit", root: ".schedule-task-detail > .briefings-back" });
+      await click(".schedule-task-detail > .briefings-back");
+      await wait(".schedule-list:not([inert])");
+      await click('[data-schedule-task][data-status="awaiting"] .schedule-task-summary');
+      await wait('.schedule-task-detail [data-trigger-state="proposed"]');
+    } else {
+      assert.equal(metrics.hasBackButton, false, "Desktop split view must hide <- Schedule back button");
+      assert.equal(metrics.listInert, false, "Desktop split list must stay interactive");
+      const tops = metrics.buttons.map(btn => btn.top);
+      assert.ok(Math.max(...tops) - Math.min(...tops) <= 4, `Action buttons must align on one row: ${JSON.stringify(metrics.buttons)}`);
+    }
+  }],
   ...[["chat-question-card", ".question-card", ".question-card-options"], ["chat-approval-card", ".approval-card", ".approval-card-actions"]].map(([scenario, selector, group]) => [
     scenario, async ({ js, probe, scroll }) => {
       await assertAttentionSurface(js, selector);

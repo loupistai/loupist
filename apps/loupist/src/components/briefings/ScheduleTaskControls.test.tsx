@@ -26,8 +26,9 @@ function setup(current: ScheduledTask, bridge: Partial<LoupistBridge> = {}) {
   return { calls, onChanged, onDeleted, onAskHome, user: userEvent.setup() };
 }
 
-it("confirms the displayed proposal revision from the task detail", async () => {
+it("confirms the displayed proposal revision from the task detail without offering Run now", async () => {
   const { calls, user } = setup(task({ status: "paused", awaiting_confirmation: true }));
+  expect(screen.queryByRole("button", { name: "Run now" })).toBeNull();
   await user.click(await screen.findByRole("button", { name: "Turn on" }));
   expect(calls.scheduledTaskConfirm).toHaveBeenCalledExactlyOnceWith({
     loupist_id: "loupist", task_id: "task-1", expected_revision: 3, snapshot_epoch: "test-host", snapshot_revision: 1,
@@ -111,10 +112,15 @@ it("shows a Run now failure that is not a typed refusal", async () => {
 
 
 
-it("hands time and prompt changes to Home as a draft", async () => {
+it("hands time and prompt changes to Home as a draft from Delivery and overflow Edit in Bot", async () => {
   const { onAskHome, user } = setup(task());
+  expect(screen.getByRole("heading", { level: 3, name: "Delivery" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Change in Bot" }));
   expect(onAskHome).toHaveBeenCalledWith("Change my scheduled task “Chip news”: ");
+
+  await user.click(screen.getByRole("button", { name: "More actions for Chip news" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Edit in Bot" }));
+  expect(onAskHome).toHaveBeenCalledTimes(2);
 });
 
 it("omits duplicate Checks and Tells you rows when a live trigger card sits above it", () => {

@@ -70,7 +70,7 @@ export function NotificationsSettings({ bridge }: { bridge: LoupistBridge }) {
       <Switch aria-label={t("notifications.quietHours")} checked={Boolean(settings.quietHours)} disabled={disabled}
         onCheckedChange={enabled => save({ quietHours: enabled ? defaultHours : null })} />
     </div>
-    {quietHours && <div className="settings-row">
+    {quietHours && <div className="settings-row settings-quiet-hours-row">
       <QuietHoursTime label={t("notifications.start")} disabled={disabled} value={quietHours.start}
         onChange={start => save({ quietHours: { ...quietHours, start } })} />
       <QuietHoursTime label={t("notifications.end")} disabled={disabled} value={quietHours.end}
@@ -87,7 +87,7 @@ export function NotificationsSettings({ bridge }: { bridge: LoupistBridge }) {
       <Switch aria-label={t("notifications.details")} checked={settings.showDetails} disabled={disabled} onCheckedChange={showDetails => save({ showDetails })} />
     </div>
     <fieldset className="settings-notification-defaults" data-testid="notification-defaults">
-      <legend>{t("notifications.defaultTitle")}</legend>
+      <legend className="settings-caption-label">{t("notifications.defaultTitle")}</legend>
       <div className="settings-general-block">
         {kinds.map(kind => <label className="settings-row" key={kind}>
           <strong>{t(`notifications.kind.${kind}`)}</strong>

@@ -218,20 +218,21 @@ it("switches the model and waiting status in an open Schedule when a sign-in nee
   await user.click(await mainTab(/Schedule/));
   await user.click(within(await taskRow(/^Briefing/)).getByRole("button"));
   const detail = within(await screen.findByRole("article", { name: /^Briefing/ }));
-  const autoModel = () => detail.getByText(/^Model: Auto \(/);
-  await waitFor(() => expect(autoModel()).toHaveTextContent(`Model: Auto (${primary.name})`));
+  const modelCell = () => detail.getByText((_text, node) =>
+    node?.parentElement?.getAttribute("data-schedule-model-row") === "model" && node.tagName.toLowerCase() === "dd");
+  await waitFor(() => expect(modelCell()).toHaveTextContent(`Auto (${primary.name})`));
 
   act(() => bridge.setProviderStatus(primary.provider, { notice: { kind: "plan_limit", at_ms: 3 } }));
   expect(await detail.findByText("Waiting: AI plan limit reached")).toBeVisible();
-  expect(autoModel()).toHaveTextContent(`Model: Auto (${primary.name})`);
+  expect(modelCell()).toHaveTextContent(`Auto (${primary.name})`);
 
   act(() => bridge.setProviderStatus(primary.provider, { state: "needs_reconnect", notice: null }));
-  await waitFor(() => expect(autoModel()).toHaveTextContent(`Model: Auto (${fallback.name})`));
+  await waitFor(() => expect(modelCell()).toHaveTextContent(`Auto (${fallback.name})`));
   expect(detail.getByText("Active")).toBeVisible();
   expect(detail.queryByText(/Waiting:/)).toBeNull();
 
   act(() => bridge.setProviderStatus(primary.provider, { state: "connected" }));
-  await waitFor(() => expect(autoModel()).toHaveTextContent(`Model: Auto (${primary.name})`));
+  await waitFor(() => expect(modelCell()).toHaveTextContent(`Auto (${primary.name})`));
   expect(detail.getByText("Active")).toBeVisible();
 });
 

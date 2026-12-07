@@ -55,6 +55,7 @@ export const scheduleScenarios: PreviewScenario[] = [
     ["schedule-watch-delivery-menu", "A watch's delivery choices open in Schedule", '[role="listbox"] [role="option"]'],
     ["schedule-task-paused", "A paused task offers Resume", ".schedule-task-controls [data-schedule-status='active']"],
     ["schedule-task-failed", "A task whose last run failed says why, beside its controls", ".schedule-task-error"],
+    ["schedule-check-awaiting", "An unapproved Fact changes check shows a calm summary and one aligned action row", '.schedule-task-detail [data-trigger-state="proposed"]'],
   ] as const).map(([id, title, landmark]): PreviewScenario => ({
     ...base(id, title, () => {
       if (id === "schedule-list") {
@@ -74,6 +75,7 @@ export const scheduleScenarios: PreviewScenario[] = [
       if (id === "schedule-create") await click("[data-schedule-ask-starter]", root);
       if (id === "schedule-dialog") await click('[data-schedule-task="preview-briefing"] .schedule-task-summary');
       if (id === "schedule-task-active" || id === "schedule-task-failed") await click('[data-schedule-task="preview-task-0"] .schedule-task-summary');
+      if (id === "schedule-check-awaiting") await click('[data-schedule-task][data-status="awaiting"] .schedule-task-summary');
       if (id === "schedule-watch-delivery-menu") {
         await click('[data-schedule-task="preview-task-0"] .schedule-task-summary');
         const trigger = await until(() => select('.schedule-delivery [role="combobox"]') as HTMLElement | null, "Delivery choice did not load");
@@ -128,6 +130,28 @@ export const scheduleScenarios: PreviewScenario[] = [
           const task = await get(request);
           return task && watch(task);
         };
+      }
+      if (id === "schedule-check-awaiting") {
+        const assets = await bridge.assetsList({ loupistId: "loupist-quality" });
+        const samsung = assets.find(row => row.reference?.ticker === "005930") ?? assets[0];
+        if (!samsung) throw new Error("Samsung asset fixture is missing for schedule-check-awaiting");
+        const created = await bridge.scheduledTaskFromPreset({
+          loupistId: "loupist-quality",
+          preset: "fact-changes",
+          subjects: [{ asset: samsung.assetId }],
+        });
+        bridge.installScheduledTask({
+          ...created,
+          terms: ko ? "이전 사실이 끝나거나 다시 유효해지거나 상충될 때" : created.terms,
+          trigger: {
+            ...created.trigger!,
+            summary: ko ? "사실이 끝나거나, 다시 유효해지거나, 상충되거나, 렌즈 섹션이 오래되었을 때" : created.trigger!.summary,
+            tools: [],
+            reads_per_check: 0,
+            proposal_test: undefined,
+            args: { asset_ids: [samsung.assetId], band_percent: 5 },
+          },
+        });
       }
     },
   })),

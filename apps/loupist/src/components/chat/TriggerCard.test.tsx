@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import type { TaskTrigger, TriggerScores } from "../../contracts/generated";
 import type { ChatMessage, LoupistBridge } from "../../types";
 import { ThreadDelivery } from "./ThreadDelivery";
+import i18n from "../../i18n";
 import { attentionTransport } from "../../test/attention";
 import { TriggerCard } from "./TriggerCard";
 
@@ -156,8 +157,10 @@ it("shows the when-met line, hides instructions, names assets, and lists met day
   expect(screen.queryByText("Report the move in full.")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Show instructions" }));
   expect(screen.getByText("Report the move in full.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Hide instructions" })).toBeVisible();
-  expect(await screen.findByText("Northwind, Removed asset")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Hide instructions" })).toHaveAttribute("aria-expanded", "true");
+  const assetsList = await screen.findByRole("list", { name: "Assets" });
+  expect(within(assetsList).getByText("Northwind")).toBeVisible();
+  expect(within(assetsList).getByText("Removed asset")).toBeVisible();
   const days = screen.getByRole("list", { name: "Days the check would have been met" });
   expect(within(days).getByText("Northwind +6.2%")).toBeVisible();
   expect(within(days).getByText("2026-11-12")).toBeVisible();
@@ -267,4 +270,52 @@ it("explains why Turn on is disabled, promotes Test now, and shows progress whil
   />);
   expect(await screen.findByText("Fix the check in Bot or test again before turning it on.")).toBeVisible();
   expect(await screen.findByRole("button", { name: "Turn on" })).toBeDisabled();
+});
+
+it("omits empty Reads and inapplicable band_percent on Fact changes, and localizes Band percent in Korean", async () => {
+  const factCheck = trigger({
+    script: { name: "world-change", version: 1, sha256: "ab".repeat(32) },
+    summary: "Fact changes",
+    tools: [],
+    args: { asset_ids: ["asset-1"], band_percent: 5 },
+    reads_per_check: 0,
+    proposal_test: undefined,
+  });
+  const view = render(
+    <TriggerCard
+      trigger={factCheck}
+      bridge={bridge({ assetsList: async () => [{ assetId: "asset-1", name: "Samsung Electronics" }] as never })}
+      loupistId="desk"
+      taskId="task-fact"
+      schedule={schedule}
+      revision={1}
+      preset="fact-changes"
+    />,
+  );
+  const assetsList = await screen.findByRole("list", { name: "Assets" });
+  expect(within(assetsList).getByText("Samsung Electronics")).toBeVisible();
+  expect(screen.queryByText("Band percent")).toBeNull();
+  expect(screen.queryByText("Reads")).toBeNull();
+  expect(screen.queryByText("—")).toBeNull();
+  view.unmount();
+
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  try {
+    render(
+      <TriggerCard
+        trigger={trigger({ tools: [], reads_per_check: 0, args: { band_percent: 5 } })}
+        bridge={bridge()}
+        loupistId="desk"
+        taskId="task-ko"
+        schedule={schedule}
+        revision={1}
+        preset="price-move"
+      />,
+    );
+    expect(screen.getByText("변동 폭 기준")).toBeVisible();
+    expect(screen.getByText("변동 폭 기준").closest("div")).toHaveTextContent("5%");
+    expect(screen.queryByText("읽는 것")).toBeNull();
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
 });

@@ -788,7 +788,16 @@ async function verifyDailyProgram(loupistId, { seed, taskId } = {}) {
     assert.equal(await browser.$('[role="dialog"]').isDisplayed(), false);
     assert.deepEqual(await host("scheduled_task_runs", request), []);
   }
-  await clickButton("← Schedule", detail);
+  const backButtons = await detail.$$("button");
+  let clickedBack = false;
+  for (const button of backButtons) {
+    if ((await button.getText()).includes("Schedule") && await button.isDisplayed()) {
+      await button.click();
+      clickedBack = true;
+      break;
+    }
+  }
+  if (!clickedBack) await browser.keys("Escape");
   return { taskId: task.id };
 }
 

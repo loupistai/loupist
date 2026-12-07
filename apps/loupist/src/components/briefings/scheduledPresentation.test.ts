@@ -1,6 +1,6 @@
 import i18n from "@/i18n";
 import { act } from "@testing-library/react";
-import { allowanceHeader, cadencePhrase, canApproveTrigger, editableSubjectChips, friendlyTimeZone, holdSentence, learnedOutcomeText, learnedThingCount, learningBudgetText, learningCapReached, learningPresetText, learningDefaultCadence, learningDepthText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, localCadenceLabel, localizeTriggerReading, metDryRunDays, relativeRun, runUndoText, runUsageText, runWording, SCHEDULE_SECTIONS, scheduleSection, subjectChipModel, taskKindKey, taskRowOutcome, tellsYouKey, triggerArgumentRows, whenMetSummary } from "./scheduledPresentation";
+import { allowanceHeader, cadencePhrase, canApproveTrigger, editableSubjectChips, friendlyTimeZone, holdSentence, isTriggerArgRelevant, learnedOutcomeText, learnedThingCount, learningBudgetText, learningCapReached, learningPresetText, learningDefaultCadence, learningDepthText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, localCadenceLabel, localizeTriggerReading, metDryRunDays, relativeRun, runUndoText, runUsageText, runWording, SCHEDULE_SECTIONS, scheduleSection, scheduledModelRows, subjectChipModel, taskKindKey, taskRowOutcome, tellsYouKey, triggerArgumentRows, triggerAssetChips, whenMetSummary } from "./scheduledPresentation";
 import type { TaskTrigger } from "../../contracts/generated";
 import type { ScheduledTaskListItem } from "../../types";
 
@@ -37,6 +37,43 @@ it("describes the next run as today or tomorrow in the task time zone, across sp
   } finally {
     await act(async () => { await i18n.changeLanguage("en"); });
   }
+});
+
+it("filters inapplicable or empty trigger args, extracts asset chips, and structures model settings rows", () => {
+  expect(isTriggerArgRelevant("band_percent", 5, { preset: "fact-changes", scriptName: "world-change" })).toBe(false);
+  expect(isTriggerArgRelevant("band_percent", 5, { preset: "price-move", scriptName: "price-band" })).toBe(true);
+  expect(isTriggerArgRelevant("empty_str", "   ")).toBe(false);
+  expect(isTriggerArgRelevant("empty_arr", [])).toBe(false);
+  expect(isTriggerArgRelevant("empty_obj", {})).toBe(false);
+
+  const names = new Map([["asset-1", "Samsung Electronics"]]);
+  expect(triggerArgumentRows(
+    { band_percent: 5, asset_ids: ["asset-1"], blank: "", empty: [] },
+    names,
+    { scriptName: "world-change", preset: "fact-changes" },
+  )).toEqual([{ key: "asset_ids", label: "Assets", value: "Samsung Electronics" }]);
+
+  expect(triggerAssetChips("asset_ids", ["asset-1", "missing"], names)).toEqual(["Samsung Electronics", "Removed asset"]);
+  expect(triggerAssetChips("asset_ids", ["asset-1"], null)).toBeNull();
+  expect(triggerAssetChips("asset_names", ["NVDA", " "], names)).toEqual(["NVDA"]);
+
+  const rows = scheduledModelRows({
+    thinking_level: "",
+    run_options: {},
+    model_selection: {
+      model: { name: "GPT-5.6 Luna" },
+      is_default: true,
+      thinking_level: "medium",
+      thinking_levels: ["medium"],
+      run_controls: [{ id: "performance", label: "Speed", choices: [{ id: "standard", label: "Standard" }] }],
+      run_options: { performance: "standard" },
+    },
+  } as unknown as ScheduledTaskListItem);
+  expect(rows.map(r => [r.key, r.label, r.value])).toEqual([
+    ["model", "Model", "Auto (GPT-5.6 Luna)"],
+    ["effort", "Reasoning", "Medium (default)"],
+    ["speed", "Speed", "Standard (default)"],
+  ]);
 });
 
 it("shows a saved when-met line, a preset's locale line, or one generic line", () => {
@@ -195,6 +232,43 @@ it("names allowance, holds, learning outcomes and track-daily states", async () 
   }
 });
 
+it("filters inapplicable or empty trigger args, extracts asset chips, and structures model settings rows", () => {
+  expect(isTriggerArgRelevant("band_percent", 5, { preset: "fact-changes", scriptName: "world-change" })).toBe(false);
+  expect(isTriggerArgRelevant("band_percent", 5, { preset: "price-move", scriptName: "price-band" })).toBe(true);
+  expect(isTriggerArgRelevant("empty_str", "   ")).toBe(false);
+  expect(isTriggerArgRelevant("empty_arr", [])).toBe(false);
+  expect(isTriggerArgRelevant("empty_obj", {})).toBe(false);
+
+  const names = new Map([["asset-1", "Samsung Electronics"]]);
+  expect(triggerArgumentRows(
+    { band_percent: 5, asset_ids: ["asset-1"], blank: "", empty: [] },
+    names,
+    { scriptName: "world-change", preset: "fact-changes" },
+  )).toEqual([{ key: "asset_ids", label: "Assets", value: "Samsung Electronics" }]);
+
+  expect(triggerAssetChips("asset_ids", ["asset-1", "missing"], names)).toEqual(["Samsung Electronics", "Removed asset"]);
+  expect(triggerAssetChips("asset_ids", ["asset-1"], null)).toBeNull();
+  expect(triggerAssetChips("asset_names", ["NVDA", " "], names)).toEqual(["NVDA"]);
+
+  const rows = scheduledModelRows({
+    thinking_level: "",
+    run_options: {},
+    model_selection: {
+      model: { name: "GPT-5.6 Luna" },
+      is_default: true,
+      thinking_level: "medium",
+      thinking_levels: ["medium"],
+      run_controls: [{ id: "performance", label: "Speed", choices: [{ id: "standard", label: "Standard" }] }],
+      run_options: { performance: "standard" },
+    },
+  } as unknown as ScheduledTaskListItem);
+  expect(rows.map(r => [r.key, r.label, r.value])).toEqual([
+    ["model", "Model", "Auto (GPT-5.6 Luna)"],
+    ["effort", "Reasoning", "Medium (default)"],
+    ["speed", "Speed", "Standard (default)"],
+  ]);
+});
+
 it("names a time zone in words and drops the IANA id", () => {
   const named = friendlyTimeZone("Asia/Seoul", "en");
   expect(named).toMatch(/Korea(?:n)? Standard Time/);
@@ -290,4 +364,41 @@ it("localizes bundled English trigger readings cleanly in Korean without English
   } finally {
     await act(async () => { await i18n.changeLanguage("en"); });
   }
+});
+
+it("filters inapplicable or empty trigger args, extracts asset chips, and structures model settings rows", () => {
+  expect(isTriggerArgRelevant("band_percent", 5, { preset: "fact-changes", scriptName: "world-change" })).toBe(false);
+  expect(isTriggerArgRelevant("band_percent", 5, { preset: "price-move", scriptName: "price-band" })).toBe(true);
+  expect(isTriggerArgRelevant("empty_str", "   ")).toBe(false);
+  expect(isTriggerArgRelevant("empty_arr", [])).toBe(false);
+  expect(isTriggerArgRelevant("empty_obj", {})).toBe(false);
+
+  const names = new Map([["asset-1", "Samsung Electronics"]]);
+  expect(triggerArgumentRows(
+    { band_percent: 5, asset_ids: ["asset-1"], blank: "", empty: [] },
+    names,
+    { scriptName: "world-change", preset: "fact-changes" },
+  )).toEqual([{ key: "asset_ids", label: "Assets", value: "Samsung Electronics" }]);
+
+  expect(triggerAssetChips("asset_ids", ["asset-1", "missing"], names)).toEqual(["Samsung Electronics", "Removed asset"]);
+  expect(triggerAssetChips("asset_ids", ["asset-1"], null)).toBeNull();
+  expect(triggerAssetChips("asset_names", ["NVDA", " "], names)).toEqual(["NVDA"]);
+
+  const rows = scheduledModelRows({
+    thinking_level: "",
+    run_options: {},
+    model_selection: {
+      model: { name: "GPT-5.6 Luna" },
+      is_default: true,
+      thinking_level: "medium",
+      thinking_levels: ["medium"],
+      run_controls: [{ id: "performance", label: "Speed", choices: [{ id: "standard", label: "Standard" }] }],
+      run_options: { performance: "standard" },
+    },
+  } as unknown as ScheduledTaskListItem);
+  expect(rows.map(r => [r.key, r.label, r.value])).toEqual([
+    ["model", "Model", "Auto (GPT-5.6 Luna)"],
+    ["effort", "Reasoning", "Medium (default)"],
+    ["speed", "Speed", "Standard (default)"],
+  ]);
 });

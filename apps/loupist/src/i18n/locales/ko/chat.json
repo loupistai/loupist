@@ -2755,6 +2755,7 @@
     "bareAll_other": "이 {{formattedCount}}개 단계는 세부 내용이 기록되지 않았습니다."
   },
   "triggerArgs": {
+    "bandPercent": "변동 폭 기준",
     "thresholdPct": "기준 변동률(%)",
     "threshold": "기준값",
     "windowDays": "기간",

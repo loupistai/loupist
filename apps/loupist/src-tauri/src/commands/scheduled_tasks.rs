@@ -454,10 +454,14 @@ pub(crate) fn preset_trigger(
             .preset
             .and_then(crate::scheduled_tasks::presets::preset_when_met_key),
         tools: Vec::new(),
-        args: serde_json::json!({"band_percent": 5})
-            .as_object()
-            .cloned()
-            .unwrap_or_default(),
+        args: if template == "price-band" {
+            serde_json::json!({"band_percent": 5})
+                .as_object()
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            serde_json::Map::new()
+        },
         active_hours: None,
         approved: None,
         pending: None,
