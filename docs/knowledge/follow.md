@@ -56,7 +56,8 @@ Rows sort by name and refresh after follows, removals and host asset changes. Th
 opens the asset's Agent Brief beside the list, including when the user clicks its stored
 price. Below 900 px of Following width, the brief overlays the list and the covered
 controls leave the keyboard and accessibility order. Dismissing the brief returns focus
-to the selected row when it is visible. When the brief is docked, selecting a different row
+to the selected row's trigger when it is visible. The focused control draws the row's only
+focus outline. When the brief is docked, selecting a different row
 switches the brief in place.
 
 Each row shows the name, ticker and listing, with a security type for listings other than

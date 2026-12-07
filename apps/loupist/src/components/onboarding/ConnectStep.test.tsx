@@ -265,6 +265,8 @@ it("shows all three sign-in rows up front and restores focus after closing the G
   expect(within(signIn).getAllByRole("button").map(row => row.dataset.connectRow)).toEqual([
     "sign-in-openai", "sign-in-xai", "sign-in-google-antigravity",
   ]);
+  const chatgpt = within(signIn).getByRole("button", { name: /^Continue with ChatGPT/ });
+  expect(within(chatgpt).getByText("Available with eligible ChatGPT plans and workspaces.")).toBeVisible();
   const google = within(signIn).getByRole("button", { name: /Continue with Google Antigravity/ });
   expect(google).toBeVisible();
   expect(check).not.toHaveBeenCalled();

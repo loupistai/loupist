@@ -6,6 +6,7 @@ import type { ChatMessage, ChatThread, InboxChangedEvent, ScheduledTask, TaskSch
 import { scheduledRunFixture } from "../scheduledFixtures";
 import { formatDateTime } from "@/i18n/format";
 import { completedRun } from "../streamFixtures";
+import i18n from "@/i18n";
 
 const completedBotRun = {
   ...completedRun,
@@ -61,6 +62,31 @@ it("opens the exact Schedule run from Bot and excludes quiet runs from the unrea
   expect(await screen.findByText("Full run result.")).toBeVisible();
   await vi.waitFor(() => expect(markRead).toHaveBeenCalledWith({ loupistId: "loupist-quality", runIds: ["run-1"] }), { timeout: 3000 });
   await vi.waitFor(() => expect(badge).not.toHaveAccessibleDescription("1 unread scheduled result"));
+});
+
+it("shows a saved Track daily run with its Korean title in the Bot timeline pill", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const loupistId = "loupist-quality";
+  const { assetId } = bridge.assets.installAsset({ name: "삼성전자" });
+  const task = await bridge.scheduledTaskFromPreset({ loupistId, preset: "asset-daily", subject: { asset: assetId } });
+  const settings = await bridge.configRead({ scope: { kind: "global" } });
+  await bridge.configUpdate({ scope: settings.scope, expectedRevision: settings.revision, set: { appearance: { language: "ko" } }, unset: [] });
+  const delivery = { ...delivered.delivery!, task_id: task.id, task_kind: task.kind, task_title: task.title, schedule: task.schedule };
+  const select = bridge.loupistSelect.bind(bridge);
+  vi.spyOn(bridge, "loupistSelect").mockImplementation(async id => {
+    const workspace = await select(id);
+    if (id === loupistId) workspace.threads.find(thread => thread.home)!.messages = [{ ...delivered, delivery }];
+    return workspace;
+  });
+  const view = render(<App bridge={bridge} />);
+  try {
+    const card = await screen.findByRole("article", { name: "삼성전자 일일 추적 결과" });
+    expect(within(card).getByTitle(`예약 · 삼성전자 일일 추적 · ${formatDateTime(delivery.finished_at_ms)}`)).toBeVisible();
+    expect(card).not.toHaveTextContent(task.title);
+  } finally {
+    view.unmount();
+    await i18n.changeLanguage("en");
+  }
 });
 
 it("marks only a Bot delivery that stayed on screen as read", async () => {

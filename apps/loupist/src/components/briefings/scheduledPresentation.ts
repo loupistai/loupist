@@ -1,4 +1,4 @@
-import i18n, { type resources } from "@/i18n";
+import i18n, { resources } from "@/i18n";
 import { thinkingLabel, runChoiceLabel } from "../../lib/modelSelection";
 import { connectionText } from "@/lib/connectionCopy";
 import { isWindowsPlatform } from "@/lib/platform";
@@ -363,15 +363,9 @@ export function localizeTriggerReading(reading: string | null | undefined): stri
   return localizedMain ? `${localizedMain} · ${suffix}` : suffix;
 }
 
-const hostTriggerErrors = new Map<string, keyof typeof resources.en.briefings.schedule.checkError>([
-  ["The check took more than 20 seconds.", "timeout"],
-  ["The check exceeded its output size.", "outputTooLarge"],
-  ["The check did not complete.", "incomplete"],
-  ["The check did not return a result.", "noResult"],
-  ["The check returned a result of the wrong shape.", "invalidResult"],
-  ["The check state exceeded 8 KiB.", "stateTooLarge"],
-  ["A check with a figure needs a successful data read.", "unsourcedFigure"],
-]);
+type TriggerErrorKey = keyof typeof resources.en.briefings.schedule.checkError;
+const hostTriggerErrors = new Map(Object.entries(resources.en.briefings.schedule.checkError)
+  .map(([key, message]) => [message, key as TriggerErrorKey] as const));
 
 /** Translate standard host errors, including those stored by earlier versions. */
 export function localizeTriggerError(error: string | null | undefined): string {

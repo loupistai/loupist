@@ -972,10 +972,23 @@ export const renderedScenarios = new Map([
       await wait(`${backgroundRow}[aria-current="true"]`);
       assert.ok(await focusedIn(drawer), "Row switching must focus the newly selected brief");
     }
+    // The Tab sequence can end on a citation chip, whose preview owns Escape.
+    await js(selector => document.querySelector(`${selector} h2`).focus({ preventScroll: true }), drawer);
+    await wait(".citation-preview", false);
     await escape();
     await wait(drawer, false);
     await js(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    assert.ok(await focusedIn(cell.size === "700x560" ? hanul : backgroundRow), "Closing the drawer must restore row focus");
+    const restoredRow = cell.size === "700x560" ? hanul : backgroundRow;
+    assert.ok(await focusedIn(restoredRow), "Closing the drawer must restore row focus");
+    const outlines = await js(selector => {
+      const trigger = document.querySelector(selector);
+      const hasOutline = element => {
+        const { outlineStyle, outlineWidth } = getComputedStyle(element);
+        return outlineStyle !== "none" && parseFloat(outlineWidth) > 0;
+      };
+      return { trigger: hasOutline(trigger), wrapper: hasOutline(trigger.closest(".following-row")) };
+    }, restoredRow);
+    assert.deepEqual(outlines, { trigger: true, wrapper: false }, "Only the focused Following control should draw an outline");
   }],
   ["asset-sidebar-contract", async ({ probe, scroll, click, wait, js, cell }) => {
     const drawer = '[data-testid="asset-brief-drawer"]';
