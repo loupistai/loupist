@@ -34,7 +34,7 @@ import { VerdictChip } from "../assets/VerdictChip";
 import { citationNumbers, readSentence, shortDay, SourceChips } from "../assets/assetText";
 import { connectionLabel } from "../assets/connectionName";
 import { listingExchange } from "../assets/listingExchange";
-import { rowsFromFeed } from "../assets/worldChanges";
+import { rowsFromFeed, worldChangeStatus, type ChangeRow } from "../assets/worldChanges";
 import { orderEntityClaims } from "../map/claimFacts";
 import { assetTasksFor, questionSubject, relatedResearchSessions, trackDailyFor } from "./assetListing";
 import { taskAttentionFor } from "./taskAttention";
@@ -53,6 +53,7 @@ type WorldBriefState = {
 type BriefItem = {
   id: string;
   text: string;
+  change?: ChangeRow;
   date?: string;
   sourceLabel?: string;
   onOpenSource?: () => void;
@@ -631,9 +632,15 @@ function AssetBriefDrawerContent({
     if (!page) return [];
     const seen = new Set<string>();
     const items: BriefItem[] = [];
+    const seenChanges = new Set<string>();
     const pushItem = (item: BriefItem) => {
       const normalized = item.text.trim().toLowerCase();
-      if (!normalized || seen.has(normalized) || items.length >= MAX_BRIEF_ITEMS) return;
+      if (!normalized || items.length >= MAX_BRIEF_ITEMS) return;
+      if (item.change) {
+        const key = JSON.stringify([normalized, item.change.group, item.change.invalidAt]);
+        if (seenChanges.has(key)) return;
+        seenChanges.add(key);
+      } else if (seen.has(normalized)) return;
       seen.add(normalized);
       items.push(item);
     };
@@ -646,6 +653,7 @@ function AssetBriefDrawerContent({
       pushItem({
         id: `feed:${row.id}`,
         text,
+        change: row,
         date: row.published ? dateValue(row.published) : undefined,
         sourceLabel: row.sourceTitle,
         onOpenSource: row.lensRecordId && go
@@ -936,16 +944,19 @@ function AssetBriefDrawerContent({
               {read.undoMoveId ? <Button type="button" variant="link" size="sm" className="asset-drawer-undo" onClick={() => void undo(read.undoMoveId!)}>{t("verdict.undo")}</Button> : null}
             </div> : null}
             {briefItems.length > 0 ? <ul className="asset-drawer-facts">
-              {briefItems.map(item => <li key={item.id} className="asset-drawer-fact">
-                <p>{item.text}</p>
-                {(item.date || item.onOpenSource || item.evidence?.length) ? <div className="asset-drawer-fact-meta">
-                  {item.date ? <span>{item.date}</span> : null}
-                  {item.onOpenSource ? <button type="button" className="asset-drawer-source-chip" onClick={item.onOpenSource}>
-                    {item.sourceLabel || t("drawer.openSource")}
-                  </button> : null}
-                  {item.evidence?.length ? <SourceChips evidence={item.evidence} numbers={numbers} onOpen={openEvidence} /> : null}
-                </div> : null}
-              </li>)}
+              {briefItems.map(item => {
+                const status = item.change && worldChangeStatus(item.change);
+                return <li key={item.id} className="asset-drawer-fact">
+                  <p>{status ? <strong>{status} · </strong> : null}{item.text}</p>
+                  {(item.date || item.onOpenSource || item.evidence?.length) ? <div className="asset-drawer-fact-meta">
+                    {item.date ? <span>{item.date}</span> : null}
+                    {item.onOpenSource ? <button type="button" className="asset-drawer-source-chip" onClick={item.onOpenSource}>
+                      {item.sourceLabel || t("drawer.openSource")}
+                    </button> : null}
+                    {item.evidence?.length ? <SourceChips evidence={item.evidence} numbers={numbers} onOpen={openEvidence} /> : null}
+                  </div> : null}
+                </li>;
+              })}
             </ul> : null}
             {pendingCount > 0 ? <p className="asset-drawer-muted" role="status">{t("drawer.briefPending", { name, count: pendingCount, formattedCount: formatNumber(pendingCount) })}</p> : null}
           </> : worldBuilding ? <div className="asset-drawer-learning-status" role="status">

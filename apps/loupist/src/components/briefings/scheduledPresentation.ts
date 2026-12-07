@@ -1,4 +1,4 @@
-import i18n from "@/i18n";
+import i18n, { type resources } from "@/i18n";
 import { thinkingLabel, runChoiceLabel } from "../../lib/modelSelection";
 import { connectionText } from "@/lib/connectionCopy";
 import { isWindowsPlatform } from "@/lib/platform";
@@ -363,6 +363,23 @@ export function localizeTriggerReading(reading: string | null | undefined): stri
   return localizedMain ? `${localizedMain} · ${suffix}` : suffix;
 }
 
+const hostTriggerErrors = new Map<string, keyof typeof resources.en.briefings.schedule.checkError>([
+  ["The check took more than 20 seconds.", "timeout"],
+  ["The check exceeded its output size.", "outputTooLarge"],
+  ["The check did not complete.", "incomplete"],
+  ["The check did not return a result.", "noResult"],
+  ["The check returned a result of the wrong shape.", "invalidResult"],
+  ["The check state exceeded 8 KiB.", "stateTooLarge"],
+  ["A check with a figure needs a successful data read.", "unsourcedFigure"],
+]);
+
+/** Translate standard host errors, including those stored by earlier versions. */
+export function localizeTriggerError(error: string | null | undefined): string {
+  const message = error?.trim() ?? "";
+  const key = hostTriggerErrors.get(message);
+  return key ? i18n.t(`briefings:schedule.checkError.${key}`) : message;
+}
+
 /** One compact outcome line for any scheduled task row (learning, check, research, or briefing). */
 export function taskRowOutcome(
   task: ScheduledTaskListItem,
@@ -393,7 +410,7 @@ export function taskRowOutcome(
   const evaluation = task.trigger?.last;
   if (evaluation && (!task.latest_run || evaluation.at_ms > task.latest_run.started_at_ms)) {
     const label = i18n.t(`briefings:schedule.checkOutcome.${evaluation.outcome}`);
-    const reading = localizeTriggerReading(evaluation.reading) || (evaluation.outcome === "error" ? evaluation.error?.trim() ?? "" : "");
+    const reading = localizeTriggerReading(evaluation.reading) || (evaluation.outcome === "error" ? localizeTriggerError(evaluation.error) : "");
     const text = reading ? `${label} · ${reading}` : label;
     return evaluation.outcome === "error" ? { text, failed: true } : { text };
   }

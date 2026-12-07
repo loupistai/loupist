@@ -14,7 +14,9 @@ Bot result can shorten with an ellipsis while the date stays visible. The
 tooltip carries the full label.
 
 A task with a check shows its one-line `when_met_summary` as "When it is met",
-Reads, recent check evaluations and its versions in the detail. The run's
+Reads, recent check evaluations and its versions in the detail. Standard host errors
+such as the check timeout use the interface language in the evaluation history,
+briefs and check review. The run's
 instructions sit behind Show instructions. Arguments are label and value rows;
 `asset_ids` show the assets' names, and an id that is no longer there reads
 Removed asset. View code toggles to Hide code. The dry run lists each day the

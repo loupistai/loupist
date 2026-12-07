@@ -36,6 +36,7 @@ if (contractsOnly) args.splice(args.indexOf("--rendered-contracts"), 1);
 // The built pages under the shipped Content-Security-Policy; every cell fails on a violation.
 const underReleasePolicy = args.includes("--release-policy");
 if (underReleasePolicy) args.splice(args.indexOf("--release-policy"), 1);
+const selectedContracts = contractsOnly && args.includes("--scenarios");
 const options = layout ? {
   scenarios: "chat-grid-card,browser-ready,shell-titlebar-grown,chat-header-resuming,activity-sheet,activity-sheet-earlier,shell-sidebar-many,composer-command-menu,chat-table,chat-deep-research-after",
   themes: "light",
@@ -115,9 +116,14 @@ try {
   if (!Number.isFinite(FIXTURE_TIME)) throw new Error("src/preview/fixtures.ts must export a finite FIXTURE_TIME");
   const captures = options.scenarios ? [...new Set(options.scenarios.split(","))] : registry.map((scenario) => scenario.id);
   const regular = contractsOnly ? [] : captures.map(id => ({ id, themes, sizes, locales, chatLayout: layout }));
-  const contracts = contractsOnly || layout ? [...renderedScenarios].map(([id, contract]) => ({
-    id, contract, themes: ["light", "dark"], sizes: ["700x560", "1280x820"], locales: ["en", "ko"],
-  })) : [];
+  if (selectedContracts) {
+    for (const id of captures) if (!renderedScenarios.has(id)) throw new Error(`No rendered contract for scenario: ${id}`);
+  }
+  const contracts = contractsOnly || layout ? [...renderedScenarios]
+    .filter(([id]) => !selectedContracts || captures.includes(id))
+    .map(([id, contract]) => ({
+      id, contract, themes: ["light", "dark"], sizes: ["700x560", "1280x820"], locales: ["en", "ko"],
+    })) : [];
   const groups = [...regular, ...contracts];
   for (const { id } of groups) if (!registry.some((scenario) => scenario.id === id)) throw new Error(`Unknown scenario: ${id}`);
   const countCells = entries => entries.reduce((count, group) => count + group.themes.length * group.sizes.length * group.locales.length, 0);

@@ -3,7 +3,7 @@ import type { AssetPage, AssetReferenceFields } from "../../contracts/assets";
 import type { TaskSubject } from "../../contracts/generated/scheduled_tasks/types";
 import type { ChatThread, ScheduledTaskListItem } from "../../types";
 import { readSentence } from "../assets/assetText";
-import { rowsFromFeed } from "../assets/worldChanges";
+import { rowsFromFeed, worldChangeStatus } from "../assets/worldChanges";
 import { listingExchange } from "../assets/listingExchange";
 import { scheduledTaskTitle, unreadableTask } from "./scheduledPresentation";
 
@@ -60,8 +60,8 @@ export function assetRowHighlight(page: AssetPage | null | undefined): string | 
     if (text) return text;
   }
   const feedRows = rowsFromFeed(page.sinceRead?.changes ?? [], page.sinceRead?.lens ?? []);
-  const firstFeed = feedRows[0]?.proposition?.trim();
-  if (firstFeed) return firstFeed;
+  const firstFeed = feedRows[0];
+  if (firstFeed) return [worldChangeStatus(firstFeed), firstFeed.proposition].filter(Boolean).join(" · ");
   const firstReason = page.reasons[0]?.text?.trim();
   return firstReason || null;
 }

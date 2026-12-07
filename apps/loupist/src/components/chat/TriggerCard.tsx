@@ -4,7 +4,7 @@ import { connectionText } from "@/lib/connectionCopy";
 import { formatNumber } from "@/i18n/format";
 import type { TaskTrigger, TriggerActiveHours, WatchPreset } from "../../contracts/generated";
 import type { LoupistBridge, ScheduledCadence } from "../../types";
-import { canApproveTrigger, localizeTriggerReading, metDryRunDays, triggerArgumentRows, whenMetSummary } from "../briefings/scheduledPresentation";
+import { canApproveTrigger, localizeTriggerError, localizeTriggerReading, metDryRunDays, triggerArgumentRows, whenMetSummary } from "../briefings/scheduledPresentation";
 import { humanizeToolName } from "../connections/custom/toolTitle";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -201,7 +201,7 @@ function TriggerReview({ trigger, bridge, loupistId, taskId, revision, schedule,
         const result = item ? await submitAttention(bridge, item, guard => bridge.scheduledTriggerTest({ ...review, ...guard })) : await bridge.scheduledTriggerTest(review);
         if (!current()) return;
         if (result.version !== version || result.sha256 !== sha) throw new Error();
-        setTested(localizeTriggerReading(result.reading) || result.error || result.outcome);
+        setTested(localizeTriggerReading(result.reading) || localizeTriggerError(result.error) || t(`schedule.checkOutcome.${result.outcome}`));
         onChanged?.();
       } else if (action === "revert") {
         const prior = trigger.approved_versions.at(-2) ?? trigger.approved_versions.at(-1);
@@ -236,7 +236,7 @@ function TriggerReview({ trigger, bridge, loupistId, taskId, revision, schedule,
       <div><dt>{t("schedule.check.reads")}</dt><dd>{toolDisplay}</dd></div>
       {configuration && configuration.reads_per_check > 0 && <div><dt>{t("schedule.check.runs")}</dt><dd>{t(schedule.kind === "weekly" || configuration.active_hours ? "schedule.check.runDayReads" : "schedule.check.dailyReads", { count: projectedDailyReads(schedule, configuration.reads_per_check, configuration.active_hours) })}</dd></div>}
       {dry && <div><dt>{t("schedule.check.dryRun")}</dt><dd>
-        {dry.error ?? t(dry.today_met ? "schedule.check.todayMet" : "schedule.check.todayNot", { reading: localizeTriggerReading(dry.today_reading) })}
+        {dry.error ? localizeTriggerError(dry.error) : t(dry.today_met ? "schedule.check.todayMet" : "schedule.check.todayNot", { reading: localizeTriggerReading(dry.today_reading) })}
         {dry.unreplayed > 0 ? ` ${t("schedule.check.unreplayed", { count: dry.unreplayed })}` : ""}
         {dry.fired_on.length > 0 ? ` ${t("schedule.check.firedOn", { count: dry.fired_on.length, replayed: dry.replayed })}` : ""}
         {metDays.length > 0 && <ul aria-label={t("schedule.check.metDays")}>{metDays.map(day =>
@@ -253,7 +253,7 @@ function TriggerReview({ trigger, bridge, loupistId, taskId, revision, schedule,
     {scores && scores.compared > 0 && <p>{t("schedule.check.scores", { previousMet: scores.previous_met, nextMet: scores.next_met, compared: scores.compared })}</p>}
     {notComparable > 0 && <p>{t("schedule.check.notComparable", { count: notComparable })}</p>}
     <p>{t("schedule.check.dailyRunLimit")}</p>
-    {trigger.state === "failing" && trigger.last?.error && <p role="status">{t("schedule.check.stopped", { title: trigger.summary, error: trigger.last.error })}</p>}
+    {trigger.state === "failing" && trigger.last?.error && <p role="status">{t("schedule.check.stopped", { title: trigger.summary, error: localizeTriggerError(trigger.last.error) })}</p>}
     {trigger.last?.outcome === "no_data" && <p role="status">{t("schedule.check.couldNotRead", { time: new Date(trigger.last.at_ms).toLocaleTimeString() })}</p>}
     {trigger.last?.outcome === "rate_limited" && <p role="status">{t("schedule.check.waitingRate")}</p>}
     {trigger.last?.outcome === "stale" && <p role="status">{trigger.last.as_of ? t("schedule.check.stale", { date: trigger.last.as_of }) : t("schedule.checkOutcome.stale")}</p>}

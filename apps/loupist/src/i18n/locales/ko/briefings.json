@@ -166,6 +166,15 @@
       "openConnections": "데이터 연결 열기",
       "dailyRunLimit": "하루에 최대 3번 실행합니다."
     },
+    "checkError": {
+      "timeout": "확인에 20초 넘게 걸렸습니다.",
+      "outputTooLarge": "확인 출력이 크기 한도를 초과했습니다.",
+      "incomplete": "확인을 완료하지 못했습니다.",
+      "noResult": "확인 결과가 없습니다.",
+      "invalidResult": "확인 결과의 형식이 올바르지 않습니다.",
+      "stateTooLarge": "확인 상태가 8 KiB를 초과했습니다.",
+      "unsourcedFigure": "확인 결과에 수치를 표시하려면 데이터를 읽어야 합니다."
+    },
     "checkReading": {
       "noAssetBeyondBand": "변동 기준을 넘은 자산 없음",
       "noLevelCrossed": "기준 가격을 넘은 자산 없음",

@@ -170,6 +170,15 @@
       "openConnections": "Open Data connections",
       "dailyRunLimit": "Up to 3 runs a day."
     },
+    "checkError": {
+      "timeout": "The check took more than 20 seconds.",
+      "outputTooLarge": "The check exceeded its output size.",
+      "incomplete": "The check did not complete.",
+      "noResult": "The check did not return a result.",
+      "invalidResult": "The check returned a result of the wrong shape.",
+      "stateTooLarge": "The check state exceeded 8 KiB.",
+      "unsourcedFigure": "A check with a figure needs a successful data read."
+    },
     "checkReading": {
       "noAssetBeyondBand": "No asset beyond the band",
       "noLevelCrossed": "No level crossed",

@@ -1,3 +1,4 @@
+import i18n from "@/i18n";
 import { priceChange } from "../market/pricePoints";
 import { assetRowHighlight, assetTasksFor, followingBadges, questionSubject, relatedResearchSessions, trackDailyFor } from "./assetListing";
 import type { AssetPage } from "../../contracts/assets";
@@ -85,6 +86,27 @@ it("formats asset question subjects concisely without exchange codes", () => {
   expect(questionSubject("NVDA", "nvda")).toBe("NVDA");
 });
 
+it.each([
+  ["en", "Added", "Ended (Nov 29, 2026)", "Disputed"],
+  ["ko", "추가", "종료 (2026년 11월 29일)", "출처 엇갈림"],
+])("preserves World change status in the %s row highlight", async (locale, added, ended, disputed) => {
+  await i18n.changeLanguage(locale);
+  try {
+    const proposition = "Hanul supplies Morrow under an exclusive contract.";
+    const highlight = (kind: string) => assetRowHighlight({
+      sinceRead: {
+        changes: [{ kind, proposition, invalidAt: { precision: "day", value: "2026-11-29" } }],
+        lens: [],
+      },
+    } as unknown as AssetPage);
+    expect(highlight("added")).toBe(`${added} · ${proposition}`);
+    expect(highlight("ended")).toBe(`${ended} · ${proposition}`);
+    expect(highlight("disputed")).toBe(`${disputed} · ${proposition}`);
+  } finally {
+    await i18n.changeLanguage("en");
+  }
+});
+
 it("picks a clean one-line agent highlight across read, sinceRead feed, and reasons", () => {
   const empty = {
     asset: { assetId: "kr-005930", name: "삼성전자", reference: null, followedAtMs: 1, createdAtMs: 0 },
@@ -119,7 +141,7 @@ it("picks a clean one-line agent highlight across read, sinceRead feed, and reas
       next: "",
     },
     reasons: [{ journalId: "j-1", text: "Fallback reason", createdAtMs: 1, updatedAtMs: 1 }],
-  })).toBe("Q4 operating profit beat consensus.");
+  })).toBe("Added · Q4 operating profit beat consensus.");
 
   expect(assetRowHighlight({
     ...empty,

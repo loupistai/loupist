@@ -30,7 +30,7 @@ import { assetTicker } from "../../contracts/assets";
 import { useAssetNames } from "../assets/assetName";
 import { useGo } from "../navigation/Open";
 import type { LearnedDigest } from "../../contracts/lens";
-import { allowanceHeader, canApproveTrigger, holdSentence, learnedOutcomeText, learnedThingCount, learningBudgetText, learningDeliveryText, learningDepthText, learningPresetText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, localizeTriggerReading, relativeRun, runNowRefusal, runUndoText, runUsageText, runsNewestFirst, scheduledTaskTitle, SCHEDULE_SECTIONS, scheduleSection, skippedSavedKeyLabel, skippedToolNames, stoppedForBudget, subjectChipModel, taskKindKey, taskRowOutcome, unreadableTask, cadenceLabel, cadencePhrase, friendlyTimeZone, runWording } from "./scheduledPresentation";
+import { allowanceHeader, canApproveTrigger, holdSentence, learnedOutcomeText, learnedThingCount, learningBudgetText, learningDeliveryText, learningDepthText, learningPresetText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, localizeTriggerError, localizeTriggerReading, relativeRun, runNowRefusal, runUndoText, runUsageText, runsNewestFirst, scheduledTaskTitle, SCHEDULE_SECTIONS, scheduleSection, skippedSavedKeyLabel, skippedToolNames, stoppedForBudget, subjectChipModel, taskKindKey, taskRowOutcome, unreadableTask, cadenceLabel, cadencePhrase, friendlyTimeZone, runWording } from "./scheduledPresentation";
 import { revealFocused } from "../../lib/revealFocused";
 import { printReader } from "../print/printDocuments";
 import { PrinterIcon } from "lucide-react";
@@ -597,7 +597,7 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
                 <time dateTime={new Date(evaluation.at_ms).toISOString()}>{formatDate(evaluation.at_ms)} · {formatTime(evaluation.at_ms)}</time>
               </span>
               {(() => {
-                const readingText = localizeTriggerReading(evaluation.reading) || (evaluation.outcome === "error" ? evaluation.error : "");
+                const readingText = localizeTriggerReading(evaluation.reading) || (evaluation.outcome === "error" ? localizeTriggerError(evaluation.error) : "");
                 return readingText ? <span className="briefings-summary">{readingText}</span> : null;
               })()}
             </li>)}

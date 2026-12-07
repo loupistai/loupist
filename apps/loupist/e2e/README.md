@@ -123,8 +123,9 @@ the Following asset sidebar and Bot draft handoff, Updates settings
 with a blocker, the update offer over Chat, and dismissal of a forwarded
 question from the Needs you worklist and its settled status in Bot. The same matrix runs in
 `sh apps/loupist/scripts/check.sh web --only chat-layout`. Successful cells
-record measurements and timings. Failed cells keep the first settled PNG and
-JSON beside the preview manifest under `apps/loupist/output/design/preview/`.
+record measurements and timings. Add `--scenarios following-few,asset-sidebar-contract`
+to check only those contracts across the same matrix. Failed cells keep the first
+settled PNG and JSON beside the preview manifest under `apps/loupist/output/design/preview/`.
 
 The cold-start report records `logoFirstPaintMs` only when the webview reports
 first contentful paint while the initial launch document is still visible.

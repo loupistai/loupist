@@ -918,7 +918,7 @@ export const renderedScenarios = new Map([
     }
     await probe({ kind: "user-select", root: `${card} :is([data-grid-export], [data-grid-more])`, expected: "none" });
   }],
-  ["following-few", async ({ wait, js, probe }) => {
+  ["following-few", async ({ wait, js, probe, click, key, escape, cell }) => {
     const list = "[data-testid=following-page]";
     await wait(list + " .market-price");
     const layout = await js(selector => {
@@ -942,7 +942,40 @@ export const renderedScenarios = new Map([
     }, list);
     assert.equal(layout.narrow, 520);
     assert.ok(layout.edgeOpensAsset && layout.wrapped && layout.menuAtTop && layout.askFits && layout.overflow <= 1, JSON.stringify(layout));
-    await probe({ kind: "hit", root: list + ' [data-ticker="HNP"] .following-open' });
+    const hanul = list + ' [data-ticker="HNP"] .following-open';
+    await probe({ kind: "hit", root: hanul });
+    const pane = list + " .following-pane";
+    await js(selector => document.querySelector(selector).style.removeProperty("width"), pane);
+
+    const drawer = '[data-testid="asset-brief-drawer"]';
+    const backgroundRow = list + ' [data-ticker="NVDA"] .following-open';
+    await click(hanul);
+    await wait(drawer);
+    const focusedIn = selector => js(s => document.querySelector(s)?.contains(document.activeElement), selector);
+    assert.ok(await focusedIn(drawer), "Opening a brief must move focus into the drawer");
+
+    if (cell.size === "700x560") {
+      await wait(".asset-brief-backdrop");
+      await key("Tab", 9, 8); // Shift+Tab from the drawer heading.
+      assert.equal(await focusedIn(pane), false, "Shift+Tab must skip the covered Following list");
+      for (let step = 0; step < 8; step += 1) {
+        await key("Tab", 9);
+        assert.equal(await focusedIn(pane), false, "Tab must skip the covered Following list");
+      }
+      assert.equal(await js(selector => {
+        const row = document.querySelector(selector);
+        row.focus();
+        return row === document.activeElement;
+      }, backgroundRow), false, "A covered row button must be unreachable for activation");
+    } else {
+      await click(backgroundRow);
+      await wait(`${backgroundRow}[aria-current="true"]`);
+      assert.ok(await focusedIn(drawer), "Row switching must focus the newly selected brief");
+    }
+    await escape();
+    await wait(drawer, false);
+    await js(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(await focusedIn(cell.size === "700x560" ? hanul : backgroundRow), "Closing the drawer must restore row focus");
   }],
   ["asset-sidebar-contract", async ({ probe, scroll, click, wait, js, cell }) => {
     const drawer = '[data-testid="asset-brief-drawer"]';
@@ -1469,8 +1502,8 @@ export function chromiumContract({ evaluate, page, cell, reload }) {
     cell, probe, click, wait, move, js, reload, titleWithSidebar,
     resize: (width, height) => page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false }),
     snapshot: async clip => (await page("Page.captureScreenshot", { format: "png", clip, captureBeyondViewport: false })).data,
-    key: async (key, windowsVirtualKeyCode) => {
-      const event = { key, code: key, windowsVirtualKeyCode };
+    key: async (key, windowsVirtualKeyCode, modifiers = 0) => {
+      const event = { key, code: key, windowsVirtualKeyCode, modifiers };
       // Chromium sends the carriage return with keyDown when Enter activates a button.
       await page("Input.dispatchKeyEvent", { type: "keyDown", ...event, ...(key === "Enter" ? { text: "\r", unmodifiedText: "\r" } : {}) });
       await page("Input.dispatchKeyEvent", { type: "keyUp", ...event });

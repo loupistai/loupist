@@ -1,6 +1,6 @@
 import i18n, { useTranslation } from "@/i18n";
 import { formatNumber } from "@/i18n/format";
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { EllipsisIcon, SearchIcon, XIcon } from "lucide-react";
 import type { ChatThread, KnowledgeLocation, LoupistBridge, LoupistSummary, ScheduledTaskListItem } from "../../types";
 import { assetTicker, type AssetLookupCandidate, type AssetPage, type AssetPageTarget, type AssetPricePoint, type AssetRow, type AssetStoredPrice } from "../../contracts/assets";
@@ -59,6 +59,7 @@ type Lookup = { query: string; state: "waiting" }
 
 /** Reasons fixed in Settings › Connections, where Try again alone would fail the same way. */
 const FIXED_IN_CONNECTIONS = new Set(["connection", "keyRejected"]);
+const DRAWER_DOCK_MIN_WIDTH = 900;
 const ROW_READS = 4;
 const rowQueue: Array<() => void> = [];
 let rowReads = 0;
@@ -131,9 +132,23 @@ export function FollowingPage({
   const names = useAssetNames(bridge, loupistId);
   const online = useOnline();
 
+  const shellRef = useRef<HTMLDivElement>(null);
+  const [overlay, setOverlay] = useState(false);
   const [internalSelectedAsset, setInternalSelectedAsset] = useState<AssetPageTarget | null>(null);
   const activeTarget = selectedAsset !== undefined ? selectedAsset : internalSelectedAsset;
   const drawerTarget = activeTarget && (!activeTarget.loupistId || activeTarget.loupistId === loupistId) ? activeTarget : null;
+
+  const drawerOpen = drawerTarget !== null;
+
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    if (!drawerOpen || !shell) return;
+    const fitDrawer = () => setOverlay(shell.getBoundingClientRect().width < DRAWER_DOCK_MIN_WIDTH);
+    fitDrawer();
+    const observer = new ResizeObserver(fitDrawer);
+    observer.observe(shell);
+    return () => observer.disconnect();
+  }, [drawerOpen]);
 
   const [assets, setAssets] = useState<AssetRow[] | null>(null);
   const [prices, setPrices] = useState(new Map<string, AssetStoredPrice>());
@@ -649,8 +664,9 @@ export function FollowingPage({
         </ul>}
     </>;
 
-  return <div className="following-shell" data-testid="following-page" data-drawer-open={Boolean(drawerTarget) || undefined}>
-    <section className="following-pane" aria-labelledby="current-location">
+  return <div ref={shellRef} className="following-shell" data-testid="following-page"
+    data-drawer-open={drawerOpen || undefined} data-drawer-placement={drawerOpen && overlay ? "overlay" : undefined}>
+    <section className="following-pane" aria-labelledby="current-location" inert={drawerOpen && overlay}>
       <SegmentedControl className="following-view" value={view} onValueChange={value => setView(value as "list" | "ahead")} aria-label={t("following.view.label")}>
         <SegmentedControlItem value="list">{t("following.view.list")}</SegmentedControlItem>
         <SegmentedControlItem value="ahead">{t("following.view.ahead")}</SegmentedControlItem>

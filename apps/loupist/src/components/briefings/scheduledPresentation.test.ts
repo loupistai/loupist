@@ -273,8 +273,16 @@ it("localizes bundled English trigger readings cleanly in Korean without English
     trigger: { ...baseTrigger, last: { at_ms: 500, scheduled_for_ms: 500, outcome: "not_met", reading: "No asset beyond the band", evidence: {}, version: 3, sha256: "ab", reads: 1, coalesced: false, ledger: [] } },
   } as unknown as ScheduledTaskListItem;
 
+  const timeoutTask: ScheduledTaskListItem = {
+    ...bandTask,
+    trigger: { ...bandTask.trigger!, last: {
+      ...bandTask.trigger!.last!, outcome: "error", reading: "", error: "The check took more than 20 seconds.",
+    } },
+  };
+  expect(taskRowOutcome(timeoutTask, false)).toEqual({ text: "Error · The check took more than 20 seconds.", failed: true });
   await act(async () => { await i18n.changeLanguage("ko"); });
   try {
+    expect(taskRowOutcome(timeoutTask, false)).toEqual({ text: "오류 · 확인에 20초 넘게 걸렸습니다.", failed: true });
     expect(localizeTriggerReading("No asset beyond the band")).toBe("변동 기준을 넘은 자산 없음");
     expect(localizeTriggerReading("No level crossed")).toBe("기준 가격을 넘은 자산 없음");
     expect(localizeTriggerReading("No volume spike")).toBe("거래량 급증 없음");

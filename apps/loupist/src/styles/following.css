@@ -11,7 +11,8 @@
   container: following-shell / inline-size;
 }
 .following-pane {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
+  width: 100%;
   min-width: 0;
   height: 100%;
   overflow-y: auto;
@@ -287,21 +288,19 @@ button.following-open::after { content: ""; position: absolute; inset: 0; border
   .asset-brief-drawer { animation: none; }
   .following-row { transition: none; }
 }
-@container following-shell (width < 900px) {
-  .asset-brief-backdrop {
-    display: block;
-    position: absolute;
-    inset: 0;
-    z-index: calc(var(--gg-z-panel) - 1);
-    background: var(--gg-color-bg-overlay);
-  }
-  .asset-brief-drawer {
-    position: absolute;
-    inset-block: 0;
-    inset-inline-end: 0;
-    z-index: var(--gg-z-panel);
-    width: min(440px, 100%);
-  }
+.following-shell[data-drawer-placement="overlay"] .asset-brief-backdrop {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--gg-z-panel) - 1);
+  background: var(--gg-color-bg-overlay);
+}
+.following-shell[data-drawer-placement="overlay"] .asset-brief-drawer {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: var(--gg-z-panel);
+  width: min(440px, 100%);
 }
 
 .asset-drawer-header {
@@ -504,7 +503,7 @@ button.following-open::after { content: ""; position: absolute; inset: 0; border
   font-size: var(--gg-text-control);
   font-weight: var(--gg-weight-semibold);
 }
-.asset-drawer-world-link { margin-inline-start: calc(-1 * var(--gg-space-2)); }
+.asset-drawer-world-link [data-slot="button"] { padding-inline-start: 0; }
 
 .asset-drawer-quick-actions {
   display: grid;

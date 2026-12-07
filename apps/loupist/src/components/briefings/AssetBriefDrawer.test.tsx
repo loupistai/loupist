@@ -211,6 +211,39 @@ describe("AssetBriefDrawer", () => {
     await waitFor(() => expect(within(drawer).getByRole("button", { name: "Follow" })).toBeVisible());
   });
 
+  it.each([
+    ["en", "Added", "Ended (Nov 29, 2026)", "Disputed"],
+    ["ko", "추가", "종료 (2026년 11월 29일)", "출처 엇갈림"],
+  ])("distinguishes World change statuses for the same fact in %s", async (locale, added, ended, disputed) => {
+    await i18n.changeLanguage(locale);
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const asset = bridge.assets.installAsset(SAMSUNG);
+    const basePage = await bridge.assetPageGet({ loupistId: loupist.id, assetId: asset.assetId });
+    const proposition = "Hanul supplies Morrow under an exclusive contract.";
+    vi.spyOn(bridge, "assetPageGet").mockResolvedValue({
+      ...basePage,
+      sinceRead: {
+        counts: { added: 1, ended: 1, disputed: 1 },
+        changes: ["added", "ended", "disputed"].map(kind => ({
+          kind,
+          claimId: "same-fact",
+          proposition,
+          invalidAt: kind === "ended" ? { precision: "day", value: "2026-11-29" } : null,
+          source: { publicationTime: "2026-11-30" },
+        })),
+        lens: [], pending: 0, failed: 0, capped: false, next: "",
+      },
+    });
+    render(<AssetBriefDrawer bridge={bridge} loupist={loupist} target={{ loupistId: loupist.id, assetId: asset.assetId }} onClose={vi.fn()} />);
+
+    const drawer = await screen.findByTestId("asset-brief-drawer");
+    const rows = (await within(drawer).findAllByText(proposition)).map(text => text.closest("li"));
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent(`${added} · ${proposition}`);
+    expect(rows[1]).toHaveTextContent(`${ended} · ${proposition}`);
+    expect(rows[2]).toHaveTextContent(`${disputed} · ${proposition}`);
+  });
+
   it("renders Agent Brief content with World facts, sinceRead source chips, Verdict Undo, and View in World", async () => {
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     const asset = bridge.assets.installAsset(SAMSUNG);
