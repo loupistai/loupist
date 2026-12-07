@@ -1,6 +1,6 @@
 import i18n from "@/i18n";
 import { act } from "@testing-library/react";
-import { allowanceHeader, cadencePhrase, canApproveTrigger, editableSubjectChips, friendlyTimeZone, holdSentence, isTriggerArgRelevant, learnedOutcomeText, learnedThingCount, learningBudgetText, learningCapReached, learningPresetText, learningDefaultCadence, learningDepthText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, localCadenceLabel, localizeTriggerReading, metDryRunDays, relativeRun, runUndoText, runUsageText, runWording, SCHEDULE_SECTIONS, scheduleSection, scheduledModelRows, subjectChipModel, taskKindKey, taskRowOutcome, tellsYouKey, triggerArgumentRows, triggerAssetChips, whenMetSummary } from "./scheduledPresentation";
+import { allowanceHeader, cadencePhrase, canApproveTrigger, editableSubjectChips, friendlyTimeZone, holdSentence, isTriggerArgRelevant, learnedOutcomeText, learnedThingCount, learningBudgetText, learningCapReached, learningPresetText, learningDefaultCadence, learningDepthText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, localCadenceLabel, localizeTriggerError, localizeTriggerReading, localizeTriggerSummary, metDryRunDays, relativeRun, runUndoText, runUsageText, runWording, SCHEDULE_SECTIONS, scheduleSection, scheduledModelRows, subjectChipModel, taskKindKey, taskRowOutcome, tellsYouKey, triggerArgumentRows, triggerAssetChips, whenMetSummary } from "./scheduledPresentation";
 import type { TaskTrigger } from "../../contracts/generated";
 import type { ScheduledTaskListItem } from "../../types";
 
@@ -321,6 +321,26 @@ it("computes trigger approval readiness and compact row outcomes for every task 
     .toEqual({ text: "Revenue rose 14%." });
   expect(taskRowOutcome(makeTask({ latest_run: { status: "failed", quiet: false, summary: "", started_at_ms: 100 } as never }), false))
     .toEqual({ text: "Couldn't finish this scheduled research", failed: true });
+});
+
+it("localizes saved Fact changes terms and the evaluation deadline error", async () => {
+  const summary = "A fact about 삼성전자 ended, is current again or is contradicted, or a Lens section went out of date";
+  const allFollowed = summary.replace("삼성전자", "every asset the user follows");
+  const custom = "A fact about 삼성전자 was corrected";
+  const timeout = "The check exceeded its evaluation time limit.";
+  expect(localizeTriggerSummary(summary, "fact-changes")).toBe(summary);
+  expect(localizeTriggerError(timeout)).toBe(timeout);
+
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  try {
+    expect(localizeTriggerSummary(summary, "fact-changes")).toBe("삼성전자에 관한 사실이 끝나거나, 다시 유효해지거나, 상충되거나, 렌즈 섹션이 오래되었을 때");
+    expect(localizeTriggerSummary(allFollowed, "fact-changes")).toMatch(/^모든 관심자산에 관한 사실/u);
+    expect(localizeTriggerSummary(custom, "fact-changes")).toBe(custom);
+    expect(localizeTriggerSummary(summary)).toBe(summary);
+    expect(localizeTriggerError(timeout)).toBe("점검 시간이 제한을 초과했습니다.");
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
 });
 
 it("localizes bundled English trigger readings cleanly in Korean without English leaks", async () => {

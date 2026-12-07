@@ -2,6 +2,7 @@
 import { prepareFixture, previewDelivery, previewKo } from "../fixtures";
 import { prepareMorningFixture, writtenEarlier } from "../fixtures/morning";
 import { scheduledRunFixture } from "../../test/scheduledFixtures";
+import factChangesPreset from "../../../agent/watch-presets/fact-changes.json";
 import { base, click, contextTitleLandmark, hasLayout, navigate, openNavigation, openScheduleRun, select, until, type PreviewScenario } from "./kit";
 
 /** The Schedule tab and the home Thread. */
@@ -140,12 +141,13 @@ export const scheduleScenarios: PreviewScenario[] = [
           preset: "fact-changes",
           subjects: [{ asset: samsung.assetId }],
         });
+        const summary = factChangesPreset.terms.replace("{assets}", () => samsung.name);
         bridge.installScheduledTask({
           ...created,
-          terms: ko ? "이전 사실이 끝나거나 다시 유효해지거나 상충될 때" : created.terms,
+          terms: summary,
           trigger: {
             ...created.trigger!,
-            summary: ko ? "사실이 끝나거나, 다시 유효해지거나, 상충되거나, 렌즈 섹션이 오래되었을 때" : created.trigger!.summary,
+            summary,
             tools: [],
             reads_per_check: 0,
             proposal_test: undefined,

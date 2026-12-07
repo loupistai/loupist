@@ -28,7 +28,7 @@ import { remote } from "webdriverio";
 import { createWebdriverHelpers } from "./webdriver-helpers.mjs";
 import { readThreads } from "./cases/scripted-chat.mjs";
 import { assertLearningConnectorListed, readLearningTask, seedLearningConnector } from "./learning-scope-contract.mjs";
-import { setWindowSize } from "./window-geometry.mjs";
+import { minimumWindowSize, setWindowSize, withWindowSize } from "./window-geometry.mjs";
 import { focusNativeWindow } from "./native-window-focus.mjs";
 import {
   acknowledgeLaunchNotice,
@@ -778,7 +778,8 @@ async function verifyDailyProgram(loupistId, { seed, taskId } = {}) {
   const cardRow = await displayed(`[data-testid="asset-brief-drawer"] [data-asset-task=${JSON.stringify(task.id)}]`);
   await waitForText(cardRow, task.title);
   await (await cardRow.$("button.asset-drawer-job-summary")).click();
-  const detail = await displayed(`article[aria-label=${JSON.stringify(task.title)}]`);
+  const detailSelector = `#main-panel-schedule article[aria-label=${JSON.stringify(task.title)}]`;
+  const detail = await displayed(detailSelector);
   const request = { loupist_id: loupistId, task_id: task.id };
   const runs = await host("scheduled_task_runs", request);
   assert.deepEqual(runs, []);
@@ -788,16 +789,22 @@ async function verifyDailyProgram(loupistId, { seed, taskId } = {}) {
     assert.equal(await browser.$('[role="dialog"]').isDisplayed(), false);
     assert.deepEqual(await host("scheduled_task_runs", request), []);
   }
-  const backButtons = await detail.$$("button");
-  let clickedBack = false;
-  for (const button of backButtons) {
-    if ((await button.getText()).includes("Schedule") && await button.isDisplayed()) {
-      await button.click();
-      clickedBack = true;
-      break;
-    }
-  }
-  if (!clickedBack) await browser.keys("Escape");
+  const closeDetail = async (openDetail) => {
+    const focused = await browser.execute((selector) => {
+      const heading = document.querySelector(`${selector} h2`);
+      heading?.focus();
+      return Boolean(heading && heading === document.activeElement);
+    }, detailSelector);
+    assert.ok(focused, "Schedule detail heading did not receive focus before Escape");
+    await browser.keys("Escape");
+    await waitGone(openDetail, "Escape did not close the Track daily detail");
+    await displayed("#main-panel-schedule .schedule-list:not([inert])");
+  };
+
+  await closeDetail(detail);
+  await withWindowSize(browser, minimumWindowSize, async () => {
+    await closeDetail(await openLearningTask(task.id, task.title));
+  });
   return { taskId: task.id };
 }
 

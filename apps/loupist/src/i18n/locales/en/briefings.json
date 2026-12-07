@@ -145,6 +145,8 @@
         "whenMet": "You are told the move, both prices and their dates, and what is reported about why."
       },
       "factChanges": {
+        "summary": "A fact about {{assets}} ended, is current again or is contradicted, or a Lens section went out of date",
+        "allFollowed": "every asset the user follows",
         "whenMet": "You are told what changed, what was stated before and now, and the Sources with their dates."
       }
     },
@@ -193,6 +195,7 @@
     },
     "checkError": {
       "timeout": "The check took more than 20 seconds.",
+      "evaluationTimeout": "The check exceeded its evaluation time limit.",
       "outputTooLarge": "The check exceeded its output size.",
       "incomplete": "The check did not complete.",
       "noResult": "The check did not return a result.",

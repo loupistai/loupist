@@ -7,8 +7,22 @@ import type { SkippedTool } from "../../contracts/scheduled";
 import type { LearningBudget, LearningProgram, LearningScope, TaskTrigger, WatchPreset } from "../../contracts/generated";
 import { formatDate, formatDateTime, formatNumber, formatRelative, formatTime } from "@/i18n/format";
 import type { ScheduledCadence, ScheduledTaskListItem } from "../../types";
+import factChangesPreset from "../../../agent/watch-presets/fact-changes.json";
 
 export { editableSubjectChips, scheduledTaskTitle, subjectChipModel } from "../../lib/scheduledLabels";
+
+const [factChangesPrefix, factChangesSuffix] = factChangesPreset.terms.split("{assets}") as [string, string];
+
+/** The host saves the bundled terms in English, with the selected asset names filled in. */
+export function localizeTriggerSummary(summary: string, preset?: WatchPreset | null): string {
+  if (preset !== "fact-changes" || !summary.startsWith(factChangesPrefix) || !summary.endsWith(factChangesSuffix)) {
+    return summary;
+  }
+  const assets = summary.slice(factChangesPrefix.length, -factChangesSuffix.length);
+  return i18n.t("briefings:schedule.preset.factChanges.summary", {
+    assets: assets === "every asset the user follows" ? i18n.t("briefings:schedule.preset.factChanges.allFollowed") : assets,
+  });
+}
 
 /** Locale key a bundled check shows until a saved `when_met_summary` replaces it. */
 const PRESET_WHEN_MET_KEY = {

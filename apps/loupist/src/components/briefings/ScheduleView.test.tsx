@@ -1042,6 +1042,66 @@ it("hides back button on desktop split view, shows it and inert-traps list on na
   }
 });
 
+it.each([
+  ["active", "Pause", "paused"],
+  ["paused", "Resume", "active"],
+] as const)("keeps the approved %s check's controls in the overflow during a script update", async (status, label, nextStatus) => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const approved = { version: 1, sha256: "ff", at_ms: 1 };
+  const check: ScheduledTaskListItem = {
+    ...task(running),
+    title: "Fact changes",
+    preset: "fact-changes",
+    status,
+    latest_run: null,
+    schedule: { kind: "interval", every_minutes: 60 },
+    trigger: {
+      script: { name: "world-change", version: approved.version, sha256: approved.sha256 },
+      summary: "Fact changes",
+      tools: [],
+      args: {},
+      state: "update_proposed",
+      script_state: {},
+      evaluations: [],
+      counters: { today: { day: "2026-12-01", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false },
+      approved,
+      approved_versions: [approved],
+      pending: { version: 2, sha256: "aa" },
+      stale_after_days: 5,
+      reads_per_check: 0,
+    },
+  };
+  installTasks(bridge, [check]);
+  const runNow = vi.spyOn(bridge, "scheduledTaskRunNow").mockResolvedValue(running);
+  const setStatus = vi.spyOn(bridge, "scheduledTaskSetStatus");
+  render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} onAskHome={vi.fn()} />);
+
+  if (status === "paused") await user.click(await screen.findByRole("radio", { name: "All" }));
+  await user.click(await screen.findByRole("button", { name: /^Fact changes/ }));
+  const detail = await screen.findByRole("article", { name: "Fact changes" });
+  const more = within(detail).getByRole("button", { name: "More actions for Fact changes" });
+  expect(within(detail).getByRole("button", { name: "Update to v2" })).toBeVisible();
+  expect(within(detail).getByRole("button", { name: "Test now" })).toBeVisible();
+  expect(within(detail).queryByRole("button", { name: "Run now" })).toBeNull();
+  expect(within(detail).queryByRole("button", { name: label })).toBeNull();
+
+  await user.click(more);
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent))
+    .toEqual(["Run now", label, "Edit in Bot", "View code", "Delete…"]);
+  await user.click(within(menu).getByRole("menuitem", { name: "Run now" }));
+  expect(runNow).toHaveBeenCalledExactlyOnceWith({ loupist_id: loupist.id, task_id: check.id });
+
+  await user.click(more);
+  await user.click(await screen.findByRole("menuitem", { name: label }));
+  expect(setStatus).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    loupist_id: loupist.id, task_id: check.id, expected_revision: check.revision, status: nextStatus,
+  }));
+  const saved = await bridge.scheduledTaskGet({ loupist_id: loupist.id, task_id: check.id });
+  expect(saved?.trigger).toMatchObject({ approved, pending: check.trigger!.pending });
+});
+
 it("renders a single state-aware action bar, omits irrelevant args/Reads: —, and localizes Fact changes check in Korean", async () => {
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
@@ -1101,6 +1161,11 @@ it("renders a single state-aware action bar, omits irrelevant args/Reads: —, a
   expect(within(actionRow).getByRole("button", { name: "Test now" })).toBeEnabled();
   expect(within(actionRow).queryByRole("button", { name: "Run now" })).toBeNull();
   expect(within(actionRow).getAllByRole("button")).toHaveLength(3);
+  await user.click(within(actionRow).getByRole("button", { name: "More actions for Fact changes" }));
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent))
+    .toEqual(["Edit in Bot", "View code", "Delete…"]);
+  await user.keyboard("{Escape}");
   expect(within(detail).queryByText("Band percent")).toBeNull();
   expect(within(detail).queryByText("Reads")).toBeNull();
   expect(within(detail).queryByText("—")).toBeNull();

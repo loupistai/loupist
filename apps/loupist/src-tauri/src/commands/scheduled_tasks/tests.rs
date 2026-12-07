@@ -909,7 +909,11 @@ fn preset_trigger_seeds_band_percent_only_for_price_band() {
     let root = tempfile::tempdir().unwrap();
     let state = AppState::for_test(root.path().join("app"));
     let owner = "preset-args-owner";
-    crate::test_fixtures::create_folder_loupist(&state.store, owner, &root.path().join("workspace"));
+    crate::test_fixtures::create_folder_loupist(
+        &state.store,
+        owner,
+        &root.path().join("workspace"),
+    );
     let asset = state
         .store
         .seed_followed_listing(owner, "005930", "KS", Some("Samsung Electronics"))
@@ -922,8 +926,8 @@ fn preset_trigger_seeds_band_percent_only_for_price_band() {
         }]),
         ..Default::default()
     };
-    let fact_trigger = preset_trigger(&state, owner, "world-change", &fact_watch, "Fact changes")
-        .unwrap();
+    let fact_trigger =
+        preset_trigger(&state, owner, "world-change", &fact_watch, "Fact changes").unwrap();
     assert!(
         !fact_trigger.args.contains_key("band_percent"),
         "fact-changes should not seed band_percent: {:?}",
@@ -941,8 +945,8 @@ fn preset_trigger_seeds_band_percent_only_for_price_band() {
         }]),
         ..Default::default()
     };
-    let price_trigger = preset_trigger(&state, owner, "price-band", &price_watch, "Price moves")
-        .unwrap();
+    let price_trigger =
+        preset_trigger(&state, owner, "price-band", &price_watch, "Price moves").unwrap();
     assert_eq!(
         price_trigger.args.get("band_percent"),
         Some(&serde_json::json!(5))

@@ -2,7 +2,7 @@ import { ChevronRightIcon } from "lucide-react";
 import { useTranslation } from "@/i18n";
 import type { TaskTrigger, WatchPreset } from "../../contracts/generated";
 import type { LoupistBridge, ScheduledCadence } from "../../types";
-import { localizeTriggerError, localizeTriggerReading } from "../briefings/scheduledPresentation";
+import { localizeTriggerError, localizeTriggerReading, localizeTriggerSummary } from "../briefings/scheduledPresentation";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { useCurrentVisit } from "../../app/loupistVisit";
@@ -107,7 +107,7 @@ function TriggerReview({ trigger, bridge, loupistId, taskId, revision, schedule,
 
   return <div className="trigger-review" data-trigger-state={trigger.state} data-attention-key={key} tabIndex={-1}>
     <TriggerSummaryContent review={review} prompt={prompt} />
-    {trigger.state === "failing" && trigger.last?.error && <p className="briefings-meta trigger-note" role="status">{t("schedule.check.stopped", { title: trigger.summary, error: localizeTriggerError(trigger.last.error) })}</p>}
+    {trigger.state === "failing" && trigger.last?.error && <p className="briefings-meta trigger-note" role="status">{t("schedule.check.stopped", { title: localizeTriggerSummary(trigger.summary, preset), error: localizeTriggerError(trigger.last.error) })}</p>}
     {trigger.last?.outcome === "no_data" && <p className="briefings-meta trigger-note" role="status">{t("schedule.check.couldNotRead", { time: new Date(trigger.last.at_ms).toLocaleTimeString() })}</p>}
     {trigger.last?.outcome === "rate_limited" && <p className="briefings-meta trigger-note" role="status">{t("schedule.check.waitingRate")}</p>}
     {trigger.last?.outcome === "stale" && <p className="briefings-meta trigger-note" role="status">{trigger.last.as_of ? t("schedule.check.stale", { date: trigger.last.as_of }) : t("schedule.checkOutcome.stale")}</p>}

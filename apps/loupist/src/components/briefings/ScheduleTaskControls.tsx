@@ -7,7 +7,7 @@ import { taskAttentionFor } from "./taskAttention";
 import { useTranslation } from "@/i18n";
 import type { LoupistBridge, ScheduledTask } from "@/types";
 import { errorMessage } from "../../lib/errors";
-import { localizeTriggerError, runNowRefusal, tellsYouKey, type ScheduledModelRow } from "./scheduledPresentation";
+import { localizeTriggerError, localizeTriggerSummary, runNowRefusal, tellsYouKey, type ScheduledModelRow } from "./scheduledPresentation";
 import type { TriggerReviewModel } from "../chat/useTriggerReview";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -77,6 +77,14 @@ export function ScheduleTaskControls({
   const canDelete = task.kind === "custom" || task.kind === "learning" || task.kind === "briefing";
   const askLabel = task.kind === "learning" ? t("schedule.learning.askChange") : t("schedule.changeAsk");
 
+  const changeStatus = () => void act("status", () => {
+    const write = (guard?: AttentionGuard) => {
+      const request = { ...identity, expected_revision: task.revision, ...guard };
+      return task.awaiting_confirmation ? bridge.scheduledTaskConfirm(request) : bridge.scheduledTaskSetStatus({ ...request, status: nextStatus });
+    };
+    return record ? submitAttention(bridge, record, write) : write();
+  }, t("schedule.statusFailed")).then(ok => { if (ok) onChanged(); });
+
   const startRun = () => {
     setBusy("run");
     setError(null);
@@ -91,13 +99,7 @@ export function ScheduleTaskControls({
       size="sm"
       disabled={blocked}
       data-schedule-status={nextStatus}
-      onClick={() => void act("status", () => {
-        const write = (guard?: AttentionGuard) => {
-          const request = { ...identity, expected_revision: task.revision, ...guard };
-          return task.awaiting_confirmation ? bridge.scheduledTaskConfirm(request) : bridge.scheduledTaskSetStatus({ ...request, status: nextStatus });
-        };
-        return record ? submitAttention(bridge, record, write) : write();
-      }, t("schedule.statusFailed")).then(ok => { if (ok) onChanged(); })}
+      onClick={changeStatus}
     >
       {busy === "status" ? <Spinner /> : null}{statusLabel}
     </Button>
@@ -108,7 +110,8 @@ export function ScheduleTaskControls({
   const isPaused = task.status === "paused" && !isTriggerAwaiting && !isProposalAwaiting;
   const isCompleted = task.status === "completed" && !isTriggerAwaiting && !isProposalAwaiting;
   const menuDisabled = blocked || Boolean(triggerReview?.busy);
-  const hasRunInMenu = Boolean(triggerReview && isPaused);
+  const reviewingUpdate = Boolean(triggerReview?.hasPending && triggerReview.trigger.approved && !task.awaiting_confirmation);
+  const hasRunInMenu = Boolean(triggerReview && (isPaused || reviewingUpdate));
   const hasTestInMenu = Boolean(triggerReview && !isTriggerAwaiting && !isPaused);
   const hasMenu = Boolean(onAskHome || canDelete || triggerReview);
 
@@ -214,6 +217,9 @@ export function ScheduleTaskControls({
               {running ? t("schedule.runningNow") : t("schedule.runNow")}
             </DropdownMenuItem>
           ) : null}
+          {reviewingUpdate && canToggle ? (
+            <DropdownMenuItem onSelect={changeStatus}>{statusLabel}</DropdownMenuItem>
+          ) : null}
           {onAskHome ? (
             <DropdownMenuItem onSelect={() => onAskHome(t("schedule.changePrompt", { title }))}>
               {t("schedule.editInBot")}
@@ -254,7 +260,7 @@ export function ScheduleTaskControls({
     ) : null}
     {triggerReview && triggerReview.state === "failing" && triggerReview.trigger.last?.error ? (
       <p className="schedule-status-banner" data-tone="negative" role="status">
-        {t("schedule.check.stopped", { title: triggerReview.trigger.summary, error: localizeTriggerError(triggerReview.trigger.last.error) })}
+        {t("schedule.check.stopped", { title: localizeTriggerSummary(triggerReview.trigger.summary, task.preset), error: localizeTriggerError(triggerReview.trigger.last.error) })}
       </p>
     ) : null}
     {triggerReview?.trigger.last?.outcome === "no_data" ? (

@@ -351,7 +351,7 @@ export const renderedScenarios = new Map([
     const title = await js(() => document.querySelector(".schedule-task-detail h2").textContent);
     assert.ok(title.trim(), "The saved legacy task should have a title");
   }],
-  ["schedule-check-awaiting", async ({ cell, click, js, probe, wait }) => {
+  ["schedule-check-awaiting", async ({ cell, click, escape, js, probe, wait }) => {
     await assertPlainSides(js, ".schedule-task");
     await assertPlainSides(js, '.schedule-task[data-current="true"]');
     await assertPlainSides(js, ".schedule-detail-card");
@@ -381,7 +381,9 @@ export const renderedScenarios = new Map([
     assert.equal(metrics.buttons.length, 3, `Expected max 2 action buttons + overflow menu: ${JSON.stringify(metrics.buttons)}`);
     assert.ok(!metrics.buttons.some(btn => /Run now|지금 실행/u.test(btn.text)), `Run now must not appear while awaiting confirmation: ${JSON.stringify(metrics.buttons)}`);
     assert.doesNotMatch(metrics.summaryText, /Band percent|변동 폭 기준|Reads:|읽는 것|—/u);
-    assert.match(metrics.summaryText, cell.locale === "ko" ? /삼성전자/u : /Samsung Electronics/u);
+    assert.match(metrics.summaryText, cell.locale === "ko"
+      ? /삼성전자에 관한 사실이 끝나거나, 다시 유효해지거나, 상충되거나, 렌즈 섹션이 오래되었을 때/u
+      : /A fact about Samsung Electronics ended, is current again or is contradicted, or a Lens section went out of date/u);
 
     if (cell.size === "700x560") {
       assert.equal(metrics.hasBackButton, true, "Narrow view must show <- Schedule back button");
@@ -398,6 +400,16 @@ export const renderedScenarios = new Map([
       const tops = metrics.buttons.map(btn => btn.top);
       assert.ok(Math.max(...tops) - Math.min(...tops) <= 4, `Action buttons must align on one row: ${JSON.stringify(metrics.buttons)}`);
     }
+
+    assert.ok(await js(() => {
+      const heading = document.querySelector(".schedule-task-detail h2");
+      heading.focus();
+      return document.activeElement === heading;
+    }), "Escape should start in the detail");
+    await escape();
+    await wait(".schedule-task-detail", false);
+    await wait(".schedule-list:not([inert])");
+    await wait('[data-schedule-task][data-status="awaiting"] .schedule-task-summary:focus');
   }],
   ...[["chat-question-card", ".question-card", ".question-card-options"], ["chat-approval-card", ".approval-card", ".approval-card-actions"]].map(([scenario, selector, group]) => [
     scenario, async ({ js, probe, scroll }) => {

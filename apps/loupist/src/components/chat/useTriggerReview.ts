@@ -4,7 +4,7 @@ import { connectionText } from "@/lib/connectionCopy";
 import { formatNumber } from "@/i18n/format";
 import type { TaskTrigger, TriggerActiveHours, WatchPreset } from "../../contracts/generated";
 import type { LoupistBridge, ScheduledCadence } from "../../types";
-import { canApproveTrigger, localizeTriggerError, localizeTriggerReading, metDryRunDays, triggerArgumentRows, triggerAssetChips, whenMetSummary } from "../briefings/scheduledPresentation";
+import { canApproveTrigger, localizeTriggerError, localizeTriggerReading, localizeTriggerSummary, metDryRunDays, triggerArgumentRows, triggerAssetChips, whenMetSummary } from "../briefings/scheduledPresentation";
 import { humanizeToolName } from "../connections/custom/toolTitle";
 import { useAttentionRecord } from "./attentionRecord";
 import { submitAttention } from "../../app/useAttention";
@@ -178,7 +178,7 @@ export function useTriggerReview({
 
   const dry = trigger.pending ? trigger.pending.test : trigger.proposal_test;
   const configuration = trigger.pending?.configuration ?? (!trigger.pending ? trigger : undefined);
-  const summary = configuration?.summary ?? trigger.summary;
+  const summary = localizeTriggerSummary(configuration?.summary ?? trigger.summary, preset);
   const whenMet = whenMetSummary(configuration?.when_met_summary ?? trigger.when_met_summary, preset);
   const rawArgs = configuration?.args ?? {};
   const resolvedNames = assetLookup.status === "ready" ? assetLookup.names : null;
