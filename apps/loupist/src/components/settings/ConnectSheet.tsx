@@ -130,7 +130,9 @@ export function ConnectSheet({ target, catalog, bridge, onCatalogChange, onConne
   return <Dialog open={open} onOpenChange={next => { if (!next) close(); }}>
     <DialogContent className="connect-sheet" data-connect-sheet={sheetKind} showCloseButton={!busy}
       onOpenAutoFocus={event => {
-        opener.current = target?.kind === "google-antigravity" && document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const active = document.activeElement;
+        const restoreOpener = target?.kind === "picker" || target?.kind === "google-antigravity";
+        opener.current = restoreOpener && active instanceof HTMLElement ? active : null;
         focusDialogTitle(event);
       }}
       onCloseAutoFocus={event => {

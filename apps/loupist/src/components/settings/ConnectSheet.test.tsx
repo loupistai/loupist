@@ -262,11 +262,13 @@ it.each([
 });
 
 it("checks installation only on entry and guides the user through installing and retrying", async () => {
-  const { bridge, user, sheet } = await open({ kind: "picker" });
   let finishCheck!: (files: string[]) => void;
-  const discover = vi.spyOn(bridge, "providerRuntimeFiles")
-    .mockReturnValueOnce(new Promise(resolve => { finishCheck = resolve; }))
-    .mockResolvedValueOnce(["agy"]);
+  const { bridge, user, sheet } = await open({ kind: "picker" }, api => {
+    vi.spyOn(api, "providerRuntimeFiles")
+      .mockReturnValueOnce(new Promise(resolve => { finishCheck = resolve; }))
+      .mockResolvedValueOnce(["agy"]);
+  });
+  const discover = bridge.providerRuntimeFiles;
   const probe = vi.spyOn(bridge, "providerCheckClient");
   const connect = vi.spyOn(bridge, "providerConnect");
   const installUrl = "https://antigravity.google/docs/install/?tab=cli";

@@ -4,8 +4,9 @@ import { MockLoupistBridge } from "@/bridge/mockBridge";
 import type { ModelCatalog, ProviderConnectFailure, ProviderConnectionEvent } from "@/types";
 import { ConnectStep } from "./ConnectStep";
 
-async function setup() {
+async function setup(prepare?: (bridge: MockLoupistBridge) => void) {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  prepare?.(bridge);
   for (const provider of (await bridge.modelCatalogGet()).providers) await bridge.providerDisconnect(provider.id);
   const catalog = await bridge.modelCatalogGet();
   const onConnected = vi.fn();
@@ -253,8 +254,10 @@ it("lists every other way and opens key, local and custom rows in the connect sh
 });
 
 it("opens the shared Google sign-in step from onboarding without probing the client until selection", async () => {
-  const { bridge, user, onConnected } = await setup();
-  const check = vi.spyOn(bridge, "providerRuntimeFiles").mockResolvedValueOnce([]).mockResolvedValueOnce(["agy"]);
+  const { bridge, user, onConnected } = await setup(api => {
+    vi.spyOn(api, "providerRuntimeFiles").mockResolvedValueOnce([]).mockResolvedValueOnce(["agy"]);
+  });
+  const check = bridge.providerRuntimeFiles;
   const connect = vi.spyOn(bridge, "providerConnect").mockResolvedValue(await bridge.modelCatalogGet());
   await user.click(screen.getByText("Other ways to connect"));
   const signIn = screen.getByRole("group", { name: "Sign in" });

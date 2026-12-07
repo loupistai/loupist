@@ -47,9 +47,11 @@ Settings › AI accounts owns shared sign-ins, keys and the model catalog. It is
 Its Add a provider sheet and onboarding share one list of ways to connect
 (`components/settings/ProviderWays.tsx`, with Google Antigravity alongside featured
 rows from the provider manifest); the sheet adds Pi's other key providers
-under More providers. Connect and add stay at the bottom of the sheet while the
-fields scroll, so a short window does not leave the action below the sheet. Each Loupist saves its own World settings and
-processing bounds. Its World model follows the connected accounts, trying its Chat
+under More providers. Dismissing the Settings picker or a step opened from it
+returns keyboard focus to the button that opened the picker. Connect and add
+stay at the bottom of the sheet while the fields scroll, so a short window does
+not leave the action below the sheet. Each Loupist saves its own World settings
+and processing bounds. Its World model follows the connected accounts, trying its Chat
 default's provider first, until the user chooses one
 ([World building model](../knowledge/world-search.md#world-building-model)).
 

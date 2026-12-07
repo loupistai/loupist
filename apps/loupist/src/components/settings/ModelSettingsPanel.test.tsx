@@ -107,6 +107,21 @@ it("adds a provider through the shared connect sheet and reports the connection"
   expect(screen.getByText("xAI is connected.")).toBeInTheDocument();
 });
 
+it("returns focus to Add an AI account when Escape closes the Google Antigravity sheet", async () => {
+  const user = userEvent.setup();
+  render(<ModelSettingsPanel {...panelProps()} />);
+  const opener = screen.getByRole("button", { name: "Add an AI account" });
+  opener.focus();
+  await user.keyboard("{Enter}");
+  const picker = await screen.findByRole("dialog", { name: "Add an AI account" });
+  within(picker).getByRole("button", { name: /^Continue with Google Antigravity/u }).focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("dialog", { name: "Google Antigravity" })).toBeVisible();
+
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(opener).toHaveFocus());
+});
+
 it("opens the sheet another surface asked for once, and dismisses a disconnected account without a confirmation", async () => {
   const user = userEvent.setup();
   const props = panelProps();
