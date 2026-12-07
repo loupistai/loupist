@@ -151,9 +151,9 @@ describe("Sidebar · a spinner on chats with a reply running", () => {
 
     await user.click(document.querySelector<HTMLButtonElement>('[data-sidebar-place="following"] button')!);
     await user.click(await screen.findByText("Test Semiconductor", { selector: ".following-name" }));
-    await user.click(await screen.findByRole("button", { name: "Research drivers and risks" }));
+    await user.click(await screen.findByRole("button", { name: "Research key drivers & risks" }));
     expect(await screen.findByRole("textbox", { name: "Message Loupist" })).toHaveValue(
-      "Research Test Semiconductor: summarize the key business drivers, recent earnings or catalysts, main risks, and save sources to World.",
+      "Analyze Test Semiconductor's core business drivers, upcoming catalysts, and main risks, and save key sources to World.",
     );
     await running(HANDOFF);
     expect(abort).not.toHaveBeenCalled();

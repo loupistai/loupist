@@ -347,7 +347,7 @@
   },
   "map": {
     "thesis": "Current read",
-    "openAssetPage": "Open asset page",
+    "openAssetPage": "Open in Following",
     "searchPlaceholder": "Search World",
     "searchResults": "Search results",
     "noMatch": "No match in World. Try Sources in the Library.",

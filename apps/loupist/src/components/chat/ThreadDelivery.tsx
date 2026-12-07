@@ -7,7 +7,7 @@ import { useOpen } from "../navigation/Open";
 import { RunRecordRemoved } from "../../chat/navigation";
 import type { ChatFailureKind, ChatMessage } from "../../types";
 import { formatDateTime } from "@/i18n/format";
-import { runNowRefusal, scheduledTaskTitle, skippedSavedKeyLabel, skippedToolNames } from "../briefings/scheduledPresentation";
+import { localizeTriggerReading, runNowRefusal, scheduledTaskTitle, skippedSavedKeyLabel, skippedToolNames } from "../briefings/scheduledPresentation";
 import { BotPostBody } from "./BotPost";
 import { SafeMessageResponse } from "./SafeMessageResponse";
 import { withoutCitationLinks } from "../../chat/citedText";
@@ -75,7 +75,8 @@ export function ThreadDelivery({ message, failureKind, loupistName }: {
   const origin = t("thread.scheduleOrigin", { title: titlePlaceholder, time: formatDateTime(delivery.finished_at_ms) });
   // A met check's explanation keeps the answer's citations, which open as they do in the answer.
   const bodyContent = message.content.trim();
-  const duplicatesReading = Boolean(trigger && bodyContent && bodyContent === trigger.reading.trim());
+  const localizedReading = trigger ? localizeTriggerReading(trigger.reading) : "";
+  const duplicatesReading = Boolean(trigger && bodyContent && (bodyContent === trigger.reading.trim() || bodyContent === localizedReading));
   const hasBody = Boolean(bodyContent) && !duplicatesReading;
   const cited = finished && hasBody && !!message.evidence_refs?.length;
   const explanation = hasBody ? <div className="thread-delivery-text" data-delivery-explanation="">
@@ -85,7 +86,7 @@ export function ThreadDelivery({ message, failureKind, loupistName }: {
     <BotPostBody loupistName={loupistName} at={delivery.finished_at_ms}>
       <div className="bot-card">
         <div className="bot-card-kicker"><span className="bot-card-tag" data-tone={finished || triggerRunning ? undefined : "warning"}><ContextTitle template={origin} title={title} /></span></div>
-        {trigger && <p className="thread-delivery-source" data-trigger-reading>{i18n.t("briefings:schedule.check.fromYourCheck")}: {trigger.reading}
+        {trigger && <p className="thread-delivery-source" data-trigger-reading>{i18n.t("briefings:schedule.check.fromYourCheck")}: {localizedReading}
           {trigger.as_of ? ` · ${trigger.as_of}` : ""}
           {trigger.sources.length > 0 ? ` · ${trigger.sources.join(", ")}` : ""}
           {trigger.coalesced ? ` · ${i18n.t("briefings:schedule.check.checkedAfterClosed", { time: formatDateTime(trigger.checked_at_ms) })}` : ""}

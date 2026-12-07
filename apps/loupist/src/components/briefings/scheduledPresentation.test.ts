@@ -1,6 +1,6 @@
 import i18n from "@/i18n";
 import { act } from "@testing-library/react";
-import { allowanceHeader, cadencePhrase, canApproveTrigger, editableSubjectChips, friendlyTimeZone, holdSentence, learnedOutcomeText, learnedThingCount, learningBudgetText, learningCapReached, learningPresetText, learningDefaultCadence, learningDepthText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, localCadenceLabel, metDryRunDays, relativeRun, runUndoText, runUsageText, runWording, SCHEDULE_SECTIONS, scheduleSection, scheduledTaskTitle, subjectChipModel, taskKindKey, taskRowOutcome, tellsYouKey, triggerArgumentRows, whenMetSummary } from "./scheduledPresentation";
+import { allowanceHeader, cadencePhrase, canApproveTrigger, editableSubjectChips, friendlyTimeZone, holdSentence, learnedOutcomeText, learnedThingCount, learningBudgetText, learningCapReached, learningPresetText, learningDefaultCadence, learningDepthText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, localCadenceLabel, localizeTriggerReading, metDryRunDays, relativeRun, runUndoText, runUsageText, runWording, SCHEDULE_SECTIONS, scheduleSection, scheduledTaskTitle, subjectChipModel, taskKindKey, taskRowOutcome, tellsYouKey, triggerArgumentRows, whenMetSummary } from "./scheduledPresentation";
 import type { TaskTrigger } from "../../contracts/generated";
 import type { ScheduledTaskListItem } from "../../types";
 
@@ -254,4 +254,39 @@ it("computes trigger approval readiness and compact row outcomes for every task 
     .toEqual({ text: "Revenue rose 14%." });
   expect(taskRowOutcome(makeTask({ latest_run: { status: "failed", quiet: false, summary: "", started_at_ms: 100 } as never }), false))
     .toEqual({ text: "Couldn't finish this scheduled research", failed: true });
+});
+
+it("localizes bundled English trigger readings cleanly in Korean without English leaks", async () => {
+  expect(localizeTriggerReading("No asset beyond the band")).toBe("No asset beyond the band");
+  const baseTrigger = {
+    script: { name: "price-band", version: 3, sha256: "ab" },
+    summary: "Price band", tools: [], args: {}, state: "on", script_state: {},
+    evaluations: [], counters: { today: { day: "2026-12-01", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false },
+    approved_versions: [], stale_after_days: 5, reads_per_check: 1,
+  } as unknown as TaskTrigger;
+  const bandTask = {
+    id: "t-ko", loupist_id: "l1", kind: "custom", title: "Watch", prompt: "", revision: 1, status: "active",
+    awaiting_confirmation: false, schedule: { kind: "once", at_ms: 0 }, target: { kind: "new_chat" },
+    model_profile_id: "m", thinking_level: "medium", run_options: {}, use_memory: true, update_memory: false,
+    next_run_at_ms: null, last_run_at_ms: null, created_at_ms: 0, updated_at_ms: 0, last_error: null, session_thread_id: null,
+    latest_run: null,
+    trigger: { ...baseTrigger, last: { at_ms: 500, scheduled_for_ms: 500, outcome: "not_met", reading: "No asset beyond the band", evidence: {}, version: 3, sha256: "ab", reads: 1, coalesced: false, ledger: [] } },
+  } as unknown as ScheduledTaskListItem;
+
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  try {
+    expect(localizeTriggerReading("No asset beyond the band")).toBe("변동 기준을 넘은 자산 없음");
+    expect(localizeTriggerReading("No level crossed")).toBe("기준 가격을 넘은 자산 없음");
+    expect(localizeTriggerReading("No volume spike")).toBe("거래량 급증 없음");
+    expect(localizeTriggerReading("No new item")).toBe("새 항목 없음");
+    expect(localizeTriggerReading("No new fact")).toBe("새 사실 없음");
+    expect(localizeTriggerReading("Recorded the starting point")).toBe("기준 시점 기록됨");
+    expect(localizeTriggerReading("Recorded 3 listed items")).toBe("목록 항목 3건 기록됨");
+    expect(localizeTriggerReading("NVIDIA above 150")).toBe("NVIDIA 150 상향 돌파");
+    expect(localizeTriggerReading("삼성전자 below 60,000 · Unavailable: SK하이닉스")).toBe("삼성전자 60,000 하향 이탈 · 확인 불가: SK하이닉스");
+    expect(localizeTriggerReading("삼성전자 volume 2.4x its median")).toBe("삼성전자 거래량 중앙값 대비 2.4배");
+    expect(taskRowOutcome(bandTask, false)).toEqual({ text: "미충족 · 변동 기준을 넘은 자산 없음" });
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
 });

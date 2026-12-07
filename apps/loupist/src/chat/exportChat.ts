@@ -6,6 +6,7 @@ import { assetTicker } from "../contracts/assets";
 import type { TaskSubject } from "../contracts/generated";
 import type { ChatMessage, ChatThread, LoupistBridge } from "../types";
 import { scheduledTaskTitle } from "../lib/scheduledLabels";
+import { localizeTriggerReading } from "../components/briefings/scheduledPresentation";
 import { checkFor, exportFootnote } from "./numberChecks";
 import { evidenceLinks } from "./evidenceLinkOrder";
 import {
@@ -106,7 +107,7 @@ export function triggerDeliveryStatusText(message: ChatMessage): string | null {
   const trigger = message.delivery?.trigger;
   if (!trigger) return null;
   const parts: string[] = [];
-  if (trigger.reading) parts.push(`${i18n.t("briefings:schedule.check.fromYourCheck")}: ${trigger.reading}`);
+  if (trigger.reading) parts.push(`${i18n.t("briefings:schedule.check.fromYourCheck")}: ${localizeTriggerReading(trigger.reading)}`);
   if (trigger.state === "running") {
     parts.push(t("thread.trigger.running"));
   } else if (trigger.reason_code) {

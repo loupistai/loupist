@@ -8,8 +8,6 @@ const plan = "[data-deep-research-plan]";
 const learn = "[data-deep-research-keep-learning]";
 const title = '[data-testid="loupist-chat-button"][data-thread-id="preview-chat"]';
 const notification = '[data-testid="update-notification-card"]';
-const asset = ".asset-page";
-const since = ".since-read";
 const update = ".update-card";
 const pause = () => new Promise(resolve => setTimeout(resolve, 35));
 
@@ -924,114 +922,52 @@ export const renderedScenarios = new Map([
     const list = "[data-testid=following-page]";
     await wait(list + " .market-price");
     const layout = await js(selector => {
-      const pane = document.querySelector(selector);
+      const shell = document.querySelector(selector);
+      const pane = shell.querySelector(".following-pane") ?? shell;
       pane.style.width = "520px";
       const row = pane.querySelector(".following-row:has(.market-price)");
       row.scrollIntoView({ block: "center" });
       const box = sel => row.querySelector(sel).getBoundingClientRect();
       const bounds = row.getBoundingClientRect();
       const edge = document.elementFromPoint(bounds.left + 2, bounds.top + 4);
+      const askBox = row.querySelector(".following-ask-btn")?.getBoundingClientRect();
       return {
         edgeOpensAsset: row.querySelector("button.following-open").contains(edge),
         narrow: pane.getBoundingClientRect().width,
         wrapped: box(".following-quote").top >= box(".following-names").bottom,
         menuAtTop: box('[aria-haspopup="menu"]').top < box(".following-names").bottom,
+        askFits: !askBox || askBox.right <= bounds.right + 1,
         overflow: pane.scrollWidth - pane.clientWidth,
       };
     }, list);
     assert.equal(layout.narrow, 520);
-    assert.ok(layout.edgeOpensAsset && layout.wrapped && layout.menuAtTop && layout.overflow <= 1, JSON.stringify(layout));
+    assert.ok(layout.edgeOpensAsset && layout.wrapped && layout.menuAtTop && layout.askFits && layout.overflow <= 1, JSON.stringify(layout));
     await probe({ kind: "hit", root: list + ' [data-ticker="HNP"] .following-open' });
   }],
-  ["asset-sidebar-contract", async ({ probe, scroll, click, wait, js, cell, resize }) => {
+  ["asset-sidebar-contract", async ({ probe, scroll, click, wait, js, cell }) => {
+    const drawer = '[data-testid="asset-brief-drawer"]';
     await wait('[data-testid="asset-schedule-draft"]');
-    const { content: assetName } = await probe({ kind: "copy", root: ".asset-page-title h1" });
-    await probe({ kind: "copy", root: ".asset-page-header" });
-    await probe({ kind: "copy", root: `${asset} .asset-quote [data-price-date]` });
-    await probe({ kind: "copy", root: `${asset} .asset-history` });
-    const side = ".asset-page-side";
-    const sidebar = await probe({ kind: "container", root: side, width: cell.size === "1280x820" ? 320 : undefined });
-    const main = await probe({ kind: "container", root: ".asset-page-main" });
-    if (cell.size === "1280x820") assert.ok(sidebar.bounds.left >= main.bounds.right, "Asset sidebar must be beside the research column");
-    else assert.ok(sidebar.bounds.top >= main.bounds.bottom && Math.abs(sidebar.bounds.left - main.bounds.left) <= 1, "Asset sidebar must stack below the research column");
-
-    for (const root of [".asset-thesis", since, ".asset-bot-card", ".asset-lines-card", ".asset-line-row"]) {
+    const { content: assetName } = await probe({ kind: "copy", root: `${drawer} .asset-drawer-title h2` });
+    await probe({ kind: "copy", root: `${drawer} .asset-drawer-header` });
+    await probe({ kind: "copy", root: `${drawer} .asset-drawer-quote [data-price-date]` });
+    const drawerContainer = await probe({ kind: "container", root: drawer });
+    const listPane = await probe({ kind: "container", root: ".following-pane" });
+    if (cell.size === "1280x820") assert.ok(drawerContainer.bounds.left >= listPane.bounds.right - 1, "Drawer must sit beside the Following list on desktop");
+    for (const root of [`${drawer} .asset-drawer-brief`, `${drawer} .asset-drawer-tracking`, `${drawer} .asset-drawer-world-link`]) {
       await probe({ kind: "container", root });
       await probe({ kind: "copy", root });
     }
-    const figureScroll = ".asset-page .figures-scroll";
-    await wait(figureScroll + " thead");
-    const figure = await js(selector => {
-      const scroll = document.querySelector(selector);
-      const header = scroll.querySelector("thead th:last-child").getBoundingClientRect();
-      const metric = scroll.querySelector("thead th").getBoundingClientRect();
-      return { left: header.left, right: header.right, fixedRight: metric.right, edge: scroll.getBoundingClientRect().right };
-    }, figureScroll);
-    assert.ok(figure.right <= figure.edge + 1 && figure.left >= figure.fixedRight - 1, "Newest period must be fully visible: " + JSON.stringify(figure));
-    const segmented = `${since} .map-segmented`;
-    const assertSinceReadContained = async ({ dateOpen }) => {
-      await probe({ kind: "container", root: since });
-      await probe({ kind: "container", root: segmented, controls: "button", count: 3 });
-      if (dateOpen) {
-        await probe({ kind: "container", root: `${since} .app-date-field`, controls: '[data-slot="select-trigger"]', count: 3 });
-      }
-      const metrics = await js((selector) => {
-        const card = document.querySelector(selector);
-        const cardRect = card.getBoundingClientRect();
-        const offenders = [];
-        for (const el of card.querySelectorAll("button, input, [role='group'], .app-date-field, [data-slot='select-trigger'], .change-feed-row, .change-feed-row *")) {
-          if (!el.getClientRects().length || getComputedStyle(el).visibility !== "visible") continue;
-          const r = el.getBoundingClientRect();
-          if (r.right > cardRect.right + 1 || r.left < cardRect.left - 1) {
-            offenders.push({ tag: el.localName, cls: el.className, text: el.textContent?.trim().slice(0, 40), rect: r.toJSON() });
-          }
-        }
-        return { cardRect: cardRect.toJSON(), scrollWidth: card.scrollWidth, clientWidth: card.clientWidth, offenders };
-      }, since);
-      assert.ok(metrics.scrollWidth <= metrics.clientWidth + 1, `Recent changes card overflows horizontally: ${JSON.stringify(metrics)}`);
-      assert.deepEqual(metrics.offenders, [], `Controls inside Recent changes escaped card bounds: ${JSON.stringify(metrics)}`);
-    };
-    await assertSinceReadContained({ dateOpen: false });
-    for (const index of [1, 2, 3]) {
-      const control = `${segmented} button:nth-child(${index})`;
-      await scroll(control);
-      await probe({ kind: "hit", root: control });
-    }
-    // Switch to 30d and then Since date... so the date selector is verified inside the card too.
-    await click(`${segmented} button:nth-child(2)`);
-    await wait(`${segmented} button:nth-child(2)[aria-pressed="true"]`);
-    await wait(`${since} .change-feed-row [data-slot="button"]`);
-    await assertSinceReadContained({ dateOpen: false });
-
-    await click(`${segmented} button:nth-child(3)`);
-    await wait(`${since} .app-date-field`);
-    await assertSinceReadContained({ dateOpen: true });
-
-    if (cell.size === "1280x820") {
-      await resize(1440, 900);
-      await assertSinceReadContained({ dateOpen: true });
-      await click(`${segmented} button:nth-child(2)`);
-      await wait(`${segmented} button:nth-child(2)[aria-pressed="true"]`);
-      await assertSinceReadContained({ dateOpen: false });
-      await resize(1280, 820);
-    }
-    await click(`${segmented} button:nth-child(1)`);
-    await wait(`${segmented} button:nth-child(1)[aria-pressed="true"]`);
-    const world = ".asset-line-row";
-    await probe({ kind: "container", root: world });
-    const worldLayout = await js(selector => {
-      const [open, unlink] = document.querySelectorAll(selector + " button");
-      const label = open.querySelector("span");
-      const sideBySide = open.offsetTop === unlink.offsetTop;
-      return { fits: !sideBySide || open.getBoundingClientRect().right <= unlink.getBoundingClientRect().left + 1,
-        labelVisible: label.clientWidth > 0 && (label.scrollWidth <= label.clientWidth || getComputedStyle(label).textOverflow === "ellipsis") };
-    }, world);
-    assert.ok(worldLayout.fits && worldLayout.labelVisible, JSON.stringify(worldLayout));
-    if (cell.size === "1280x820") {
-      const tops = await js(selector => [...document.querySelectorAll(selector)].map(el => el.getBoundingClientRect().top), world + " button");
-      assert.ok(Math.abs(tops[0] - tops[1]) <= 2, "Both World actions share a line");
-    }
-    for (const button of [world + " button:first-child", world + " button:last-child", ".asset-page-actions button:last-child"]) {
+    const drawerMetrics = await js(selector => {
+      const el = document.querySelector(selector);
+      return {
+        hasFigures: Boolean(el.querySelector(".figures-scroll, table")),
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      };
+    }, drawer);
+    assert.equal(drawerMetrics.hasFigures, false, "Agent Brief Drawer must not render a Figures matrix");
+    assert.ok(drawerMetrics.scrollWidth <= drawerMetrics.clientWidth + 1, `Agent Brief Drawer overflows horizontally: ${JSON.stringify(drawerMetrics)}`);
+    for (const button of [`${drawer} .asset-drawer-world-link button`, `${drawer} .asset-drawer-actions button:first-child`]) {
       await scroll(button);
       await probe({ kind: "hit", root: button });
     }

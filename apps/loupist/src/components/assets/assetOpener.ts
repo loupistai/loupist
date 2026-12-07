@@ -2,7 +2,7 @@ import { createContext, useContext } from "react";
 import type { AssetPageTarget } from "../../contracts/assets";
 import "@/styles/asset-rows.css";
 
-/** Opens an asset page over the current tab; the app shell provides it. */
+/** Opens an asset brief in Following; the app shell provides it. */
 export type OpenAssetPage = (target: AssetPageTarget) => void;
 
 const AssetPageOpenerContext = createContext<OpenAssetPage | null>(null);

@@ -9,6 +9,7 @@ import { useGo } from "../navigation/Open";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { folded, oneReading, scriptOutcome, scriptReads, scriptTask } from "./scriptCard";
+import { localizeTriggerReading } from "../briefings/scheduledPresentation";
 import { CopyTextButton } from "../ui/copy-text-button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
@@ -71,7 +72,7 @@ export function ScriptLibrary({ bridge, loupistId, query, onQueryChange }: Props
               {summary ? <span className="source-summary">{summary}</span> : null}
               {reads.labels.length ? <small>{t("scripts.reads", { tools })}</small> : null}
               {!task && usedBy.length ? <small>{t("scripts.usedByTitles", { tasks: usedBy.join(", ") })}</small> : null}
-              {last && outcome ? <small>{t("scripts.lastResult", { outcome: t(`scripts.outcome.${outcome}`), reading: oneReading(last.reading), time: formatDateTime(last.at_ms) })}</small>
+              {last && outcome ? <small>{t("scripts.lastResult", { outcome: t(`scripts.outcome.${outcome}`), reading: oneReading(localizeTriggerReading(last.reading)), time: formatDateTime(last.at_ms) })}</small>
                 : !last && metadata.lastTest ? <small>{t("scripts.tested", { time: formatDateTime(metadata.lastTest.atMs) })}</small> : null}
             </span>
           </Button>

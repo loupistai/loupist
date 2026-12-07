@@ -35,7 +35,7 @@ async function openAsset({ browser, displayed, childWithText, waitForText }) {
   const search = await displayed(`${FOLLOWING} [role="combobox"]`);
   await search.setValue(ASSET);
   await (await displayed(`${FOLLOWING} [role="option"][data-kind="typed"][aria-label=${JSON.stringify(`Open ${ASSET}, already followed`)}]`)).click();
-  const page = await displayed(`section[aria-label=${JSON.stringify(`${ASSET} asset page`)}]`);
+  const page = await displayed(`aside[data-testid="asset-brief-drawer"][aria-label=${JSON.stringify(`${ASSET} brief`)}]`);
   await waitForText(page, "LMPST");
   return page;
 }
@@ -101,9 +101,9 @@ async function seed(context) {
     const saved = await host("config_update", { scope, expectedRevision: config.revision, set: { chat: { model_profile_id: LEARNING_MODEL } } });
     assert.equal(saved.modelSelection?.model?.id, LEARNING_MODEL, "The Loupist must use the offline fixture model");
   });
-  const task = await step("Fact changes on the asset page is tested and turned on, and records where the feed stands", async () => {
+  const task = await step("Fact changes in the Agent Brief drawer is tested and turned on, and records where the feed stands", async () => {
     const page = await openAsset(context);
-    assert.equal((await page.$$('.asset-bot-card [role="switch"]')).length, 0, "AssetBotCard must not render preset switches");
+    assert.equal((await page.$$('.asset-drawer-tracking [role="switch"]')).length, 0, "Agent Brief drawer must not render preset switches");
     const delegate = await displayed("[data-testid='asset-schedule-draft']");
     await delegate.waitForEnabled();
     await delegate.click();
@@ -127,7 +127,7 @@ async function seed(context) {
     });
     assert.equal(proposed.awaiting_confirmation, true, "The Fact changes preset did not propose a check");
     await openAsset(context);
-    const cardRow = await displayed(`.asset-bot-card [data-asset-task=${JSON.stringify(proposed.id)}][data-status="awaiting"]`);
+    const cardRow = await displayed(`[data-testid="asset-brief-drawer"] [data-asset-task=${JSON.stringify(proposed.id)}][data-status="awaiting"]`);
     await clickButton("Review", cardRow);
     await displayed(PROPOSED_CHECK);
     const { ms } = await testProposedCheck(browser, { loupistId, task: proposed });

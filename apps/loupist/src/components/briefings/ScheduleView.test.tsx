@@ -697,6 +697,48 @@ it("shows row outcomes and subject chips on checks and scheduled research", asyn
   expect(reportedEl).toHaveTextContent("Margin widened 200 bps.");
 });
 
+it("localizes check outcome readings in Korean without exposing raw English templates", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const evaluation = {
+    at_ms: Date.parse("2026-12-01T08:00:00Z"),
+    outcome: "not_met",
+    reading: "No asset beyond the band",
+  } as TriggerEvaluation;
+  const check = {
+    ...task(running),
+    id: "check-ko",
+    title: "삼성전자 변동 알림",
+    latest_run: null,
+    subjects: [{ asset: "kr-005930" }],
+    trigger: {
+      script: { name: "price-band", version: 1, sha256: "aa" },
+      state: "on",
+      summary: "변동폭 확인",
+      tools: [],
+      args: {},
+      reads_per_check: 1,
+      approved_versions: [],
+      last: evaluation,
+      evaluations: [],
+    },
+  } as unknown as ScheduledTaskListItem;
+  installTasks(bridge, [check]);
+  vi.spyOn(bridge, "scheduledTriggerEvaluations").mockResolvedValue([evaluation]);
+  vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([]);
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  try {
+    render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
+    const rowEl = (await screen.findByRole("button", { name: /삼성전자 변동 알림/ })).closest("li")!;
+    expect(rowEl).toHaveTextContent("미충족 · 변동 기준을 넘은 자산 없음");
+    expect(rowEl).not.toHaveTextContent("No asset beyond the band");
+    await userEvent.setup().click(within(rowEl).getByRole("button", { name: /삼성전자 변동 알림/ }));
+    const history = await screen.findByRole("list", { name: "점검 기록" });
+    expect(within(history).getByText("변동 기준을 넘은 자산 없음")).toBeVisible();
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
+});
+
 function learningProgram(patch: Record<string, unknown> = {}) {
   return {
     id: "learn-nordic", loupist_id: loupist.id, kind: "learning", title: "Nordic hydropower reservoirs",

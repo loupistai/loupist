@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "@/i18n";
 import { formatDay } from "@/i18n/format";
-import type { AssetRow } from "../../contracts/assets";
+import type { AssetPageTarget, AssetRow } from "../../contracts/assets";
 import type { JournalRecord } from "../../contracts/knowledge";
 import type { LoupistBridge, ScheduledTaskListItem } from "../../types";
 import { useAssetPageOpener } from "../assets/assetOpener";
@@ -86,7 +86,7 @@ export function aheadEntries(input: {
   return rows.sort((left, right) => order[left.bucket] - order[right.bucket] || left.day.localeCompare(right.day) || left.atMs - right.atMs);
 }
 
-export function FollowingAhead({ bridge, loupistId, assets, now, onOpenTask }: {
+export function FollowingAhead({ bridge, loupistId, assets, now, onOpenTask, onSelectAsset }: {
   bridge: LoupistBridge;
   loupistId: string;
   assets: readonly AssetRow[] | null;
@@ -94,9 +94,12 @@ export function FollowingAhead({ bridge, loupistId, assets, now, onOpenTask }: {
   now?: number;
   /** Opens the task in Schedule. The shell owns that navigation. */
   onOpenTask?: (taskId: string) => void;
+  /** Opens the asset in the Agent Brief drawer. */
+  onSelectAsset?: (target: AssetPageTarget) => void;
 }) {
   const { t } = useTranslation("briefings");
   const openAsset = useAssetPageOpener();
+  const selectAsset = onSelectAsset ?? openAsset;
   const [entries, setEntries] = useState<AheadEntry[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [showWait, setShowWait] = useState(false);
@@ -146,7 +149,7 @@ export function FollowingAhead({ bridge, loupistId, assets, now, onOpenTask }: {
             <span className="following-ahead-kind">{entry.kind === "follow-up" ? t("following.ahead.followUp")
               : entry.kind === "results" ? t(entry.estimated ? "following.ahead.resultsExpected" : "following.ahead.results", { date: formatDay(entry.day) })
               : t("following.ahead.checkDue", { claim: entry.claim ?? "" })}</span>
-            {entry.assetId ? <button type="button" className="following-ahead-asset" onClick={() => openAsset?.({ loupistId, assetId: entry.assetId!, name: assetName(entry.assetId!) })}>{assetName(entry.assetId)}</button>
+            {entry.assetId ? <button type="button" className="following-ahead-asset" onClick={() => selectAsset?.({ loupistId, assetId: entry.assetId!, name: assetName(entry.assetId!) })}>{assetName(entry.assetId)}</button>
               : entry.untied ? <span className="following-ahead-untied">{t("following.ahead.untied")}</span> : null}
             {entry.detail ? <span className="following-ahead-detail">{entry.detail}</span> : null}
             {entry.kind === "follow-up" && entry.taskId ? <Button variant="ghost" size="sm" onClick={() => onOpenTask?.(entry.taskId!)}>{t("following.ahead.open")}</Button> : null}

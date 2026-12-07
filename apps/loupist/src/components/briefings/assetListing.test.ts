@@ -1,6 +1,7 @@
 import { priceChange } from "../market/pricePoints";
-import { assetTasksFor, followingBadges, trackDailyFor } from "./assetListing";
-import type { ScheduledTaskListItem } from "../../types";
+import { assetRowHighlight, assetTasksFor, followingBadges, questionSubject, relatedResearchSessions, trackDailyFor } from "./assetListing";
+import type { AssetPage } from "../../contracts/assets";
+import type { ChatThread, ScheduledTaskListItem } from "../../types";
 
 const task = (patch: Partial<ScheduledTaskListItem>): ScheduledTaskListItem => ({
   kind: "custom", id: "task", loupist_id: "loupist", revision: 1, title: "Watch", prompt: "", schedule: { kind: "daily", hour: 8, minute: 0, timezone: "UTC" },
@@ -75,4 +76,104 @@ it("matches asset tasks by subject id, trigger asset_ids, or name and sorts awai
   const unreadable = task({ id: "broken", prompt: "", last_error: "unreadable_task", subjects: [{ asset: "nvda" }] });
   expect(assetTasksFor("nvda", [bySubject, completed, declined, briefing, unreadable, byTriggerArg, byName], "NVIDIA CORP").map(item => item.id))
     .toEqual(["awaiting-name", "active-check", "paused"]);
+});
+
+it("formats asset question subjects concisely without exchange codes", () => {
+  expect(questionSubject("NVIDIA CORP", "NVDA")).toBe("NVIDIA CORP (NVDA)");
+  expect(questionSubject("삼성전자", "005930")).toBe("삼성전자 (005930)");
+  expect(questionSubject("Hanbit Heavy")).toBe("Hanbit Heavy");
+  expect(questionSubject("NVDA", "nvda")).toBe("NVDA");
+});
+
+it("picks a clean one-line agent highlight across read, sinceRead feed, and reasons", () => {
+  const empty = {
+    asset: { assetId: "kr-005930", name: "삼성전자", reference: null, followedAtMs: 1, createdAtMs: 0 },
+    revision: 1,
+    entityId: null,
+    read: null,
+    reasons: [],
+    lines: [],
+    currentPrice: null,
+    savedRead: null,
+    priceSetupRunning: false,
+    sinceRead: null,
+    map: null,
+  } as unknown as AssetPage;
+  expect(assetRowHighlight(empty)).toBeNull();
+  expect(assetRowHighlight(undefined)).toBeNull();
+
+  expect(assetRowHighlight({
+    ...empty,
+    reasons: [{ journalId: "j-1", text: "Memory ASP recovery supports FY26 margin expansion.", createdAtMs: 1, updatedAtMs: 1 }],
+  })).toBe("Memory ASP recovery supports FY26 margin expansion.");
+
+  expect(assetRowHighlight({
+    ...empty,
+    sinceRead: {
+      counts: {},
+      changes: [{ kind: "added", claimId: "c1", proposition: "Q4 operating profit beat consensus.", validAt: null, invalidAt: null }],
+      lens: [],
+      pending: 0,
+      failed: 0,
+      capped: false,
+      next: "",
+    },
+    reasons: [{ journalId: "j-1", text: "Fallback reason", createdAtMs: 1, updatedAtMs: 1 }],
+  })).toBe("Q4 operating profit beat consensus.");
+
+  expect(assetRowHighlight({
+    ...empty,
+    read: {
+      verdict: "holding",
+      since: "2026-12-03",
+      started: false,
+      latestMove: {
+        moveId: "mv-1",
+        assetId: "kr-005930",
+        from: undefined,
+        to: "holding",
+        factDate: "2026-12-03",
+        reason: "HBM3E qualification progress stays intact.",
+        actor: "loupist",
+        atMs: 1,
+        undone: false,
+        evidence: [],
+        seenAtMs: 1,
+      },
+      undoMoveId: undefined,
+    },
+  })).toBe("Holding up since Dec 3 — HBM3E qualification progress stays intact.");
+});
+
+it("matches related research sessions by asset name, ticker, origin chats, or task threads while excluding home chats", () => {
+  const thread = (id: string, title: string, extra: Partial<ChatThread> = {}): ChatThread => ({
+    id,
+    loupist_id: "lou",
+    title,
+    updated_at: "2026-12-01T00:00:00Z",
+    use_memory: true,
+    update_memory: false,
+    messages: [],
+    ...extra,
+  });
+  const samsungThreads = [
+    thread("home-lou", "삼성전자 home thread", { home: true }),
+    thread("t1", "삼성전자 HBM4 공급 점검"),
+    thread("t2", "005930 주주환원 정리"),
+  ];
+  expect(relatedResearchSessions(samsungThreads, { assetId: "kr-005930", name: "삼성전자", ticker: "005930" }).map(item => item.id)).toEqual(["t1", "t2"]);
+
+  const nvdaThreads = [
+    thread("t3", "NVDAX synthetic check"),
+    thread("t4", "NVDA Q3 datacenter review"),
+    thread("t5", "Origin analysis", { updated_at: "2026-12-02T00:00:00Z" }),
+    thread("t6", "Task run session", { updated_at: "2026-12-03T00:00:00Z" }),
+  ];
+  expect(relatedResearchSessions(nvdaThreads, {
+    assetId: "us-nvda",
+    name: "NVIDIA CORP",
+    ticker: "NVDA",
+    originChatIds: ["t5"],
+    taskThreadIds: ["t6"],
+  }).map(item => item.id)).toEqual(["t6", "t5", "t4"]);
 });

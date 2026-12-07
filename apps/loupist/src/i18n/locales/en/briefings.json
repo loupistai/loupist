@@ -170,6 +170,20 @@
       "openConnections": "Open Data connections",
       "dailyRunLimit": "Up to 3 runs a day."
     },
+    "checkReading": {
+      "noAssetBeyondBand": "No asset beyond the band",
+      "noLevelCrossed": "No level crossed",
+      "noVolumeSpike": "No volume spike",
+      "noNewItem": "No new item",
+      "noNewFact": "No new fact",
+      "recordedStartingPoint": "Recorded the starting point",
+      "recordedListedItems_one": "Recorded {{formattedCount}} listed item",
+      "recordedListedItems_other": "Recorded {{formattedCount}} listed items",
+      "crossedAbove": "{{name}} above {{level}}",
+      "crossedBelow": "{{name}} below {{level}}",
+      "volumeSpike": "{{name}} volume {{ratio}}x its median",
+      "unavailable": "Unavailable: {{names}}"
+    },
     "delete": "Delete",
     "runNow": "Run now",
     "runningNow": "Running…",
@@ -212,8 +226,8 @@
     "ownExample": "Keep learning about semiconductor supply chains every weekday morning.",
     "askBot": "Ask Bot",
     "assetBot": {
-      "starterMovesPrompt": "Propose a schedule to alert me to major price moves, filings or news about {{subject}}. Show me the frequency and thresholds so I can edit them.",
-      "starterLinesPrompt": "Check the watch conditions for {{subject}} on a schedule and tell me if any condition is crossed.",
+      "starterMovesPrompt": "Set up a schedule to alert me on notable price moves, disclosures, or major news for {{subject}}. Propose the cadence and thresholds first so I can review.",
+      "starterLinesPrompt": "Set up a schedule to check {{subject}}'s tracked watch conditions and notify me if any threshold is crossed.",
       "offline": "Offline — requests you send in Bot wait until you're back online.",
       "shared": "Shared"
     },
@@ -446,7 +460,7 @@
     },
     "askBot": {
       "action": "Ask Bot to follow it",
-      "draft": "Follow “{{query}}”."
+      "draft": "Find and follow “{{query}}”, and check its latest price and recent updates."
     },
     "announce": {
       "count_one": "{{formattedCount}} listing.",
@@ -467,8 +481,8 @@
     },
     "row": {
       "more": "More for {{name}}",
-      "ask": "Ask Bot",
-      "delegate": "Draft a move alert"
+      "askBot": "Ask {{loupist}}",
+      "delegate": "Set up change alert"
     },
     "newChange": "New change",
     "checkFailing": "Check stopped",
@@ -565,7 +579,7 @@
     "undoAll": {
       "button": "Undo all runs",
       "title": "Undo every run of “{{title}}”?",
-      "keeps": "Sources stay in the Library, and a thesis move keeps its own Undo on the asset page.",
+      "keeps": "Sources stay in the Library, and a verdict move keeps its own Undo in the asset brief.",
       "counting": "Counting what this undoes…",
       "previewFailed": "Couldn't count what this undoes.",
       "previewRuns_one": "{{formattedCount}} run is undone.",

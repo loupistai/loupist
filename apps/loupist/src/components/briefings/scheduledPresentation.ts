@@ -301,6 +301,68 @@ export function learningRowOutcome(task: LearningRunSnapshot, anotherRunning: bo
   return summary || null;
 }
 
+const STATIC_TRIGGER_READINGS = {
+  "no asset beyond the band": "briefings:schedule.checkReading.noAssetBeyondBand",
+  "no level crossed": "briefings:schedule.checkReading.noLevelCrossed",
+  "no volume spike": "briefings:schedule.checkReading.noVolumeSpike",
+  "no new item": "briefings:schedule.checkReading.noNewItem",
+  "no new fact": "briefings:schedule.checkReading.noNewFact",
+  "recorded the starting point": "briefings:schedule.checkReading.recordedStartingPoint",
+} as const;
+type StaticTriggerReadingKey = (typeof STATIC_TRIGGER_READINGS)[keyof typeof STATIC_TRIGGER_READINGS];
+
+function localizeTriggerClause(clause: string): string {
+  const trimmed = clause.trim();
+  if (!trimmed) return "";
+  const staticKey = STATIC_TRIGGER_READINGS[trimmed.toLowerCase() as keyof typeof STATIC_TRIGGER_READINGS] as StaticTriggerReadingKey | undefined;
+  if (staticKey) return i18n.t(staticKey);
+  const recordedMatch = /^Recorded (\d+) listed items?$/iu.exec(trimmed);
+  if (recordedMatch) {
+    const count = Number(recordedMatch[1]);
+    return i18n.t("briefings:schedule.checkReading.recordedListedItems", {
+      count,
+      formattedCount: formatNumber(count),
+    });
+  }
+  const crossedMatch = /^(.+?)\s+(above|below)\s+([+-]?\d[\d,]*(?:\.\d+)?(?:e[+-]?\d+)?)$/iu.exec(trimmed);
+  if (crossedMatch) {
+    const [, name, side, level] = crossedMatch;
+    return i18n.t(
+      side!.toLowerCase() === "above"
+        ? "briefings:schedule.checkReading.crossedAbove"
+        : "briefings:schedule.checkReading.crossedBelow",
+      { name: name!.trim(), level },
+    );
+  }
+  const volumeMatch = /^(.+?)\s+volume\s+(\d+(?:\.\d+)?)x its median$/iu.exec(trimmed);
+  if (volumeMatch) {
+    const [, name, ratio] = volumeMatch;
+    return i18n.t("briefings:schedule.checkReading.volumeSpike", {
+      name: name!.trim(),
+      ratio,
+    });
+  }
+  return trimmed;
+}
+
+/**
+ * Localizes canonical English check readings produced by the bundled Python trigger
+ * scripts so status lines never leak raw English phrases (e.g. "No asset beyond the band")
+ * into Korean UI. Unrecognized or custom readings pass through unchanged.
+ */
+export function localizeTriggerReading(reading: string | null | undefined): string {
+  const text = reading?.trim() ?? "";
+  if (!text) return "";
+  const split = /^(.*?)\s*·\s*Unavailable:\s*(.+)$/u.exec(text);
+  const main = split ? split[1]! : text;
+  const unavailableNames = split?.[2]?.trim();
+  const clauses = main.split(/\s*;\s*/u).map(localizeTriggerClause).filter(Boolean);
+  const localizedMain = clauses.length ? clauses.join("; ") : main.trim();
+  if (!unavailableNames) return localizedMain;
+  const suffix = i18n.t("briefings:schedule.checkReading.unavailable", { names: unavailableNames });
+  return localizedMain ? `${localizedMain} · ${suffix}` : suffix;
+}
+
 /** One compact outcome line for any scheduled task row (learning, check, research, or briefing). */
 export function taskRowOutcome(
   task: ScheduledTaskListItem,
@@ -331,7 +393,7 @@ export function taskRowOutcome(
   const evaluation = task.trigger?.last;
   if (evaluation && (!task.latest_run || evaluation.at_ms > task.latest_run.started_at_ms)) {
     const label = i18n.t(`briefings:schedule.checkOutcome.${evaluation.outcome}`);
-    const reading = evaluation.reading?.trim() || (evaluation.outcome === "error" ? evaluation.error?.trim() : "");
+    const reading = localizeTriggerReading(evaluation.reading) || (evaluation.outcome === "error" ? evaluation.error?.trim() ?? "" : "");
     const text = reading ? `${label} · ${reading}` : label;
     return evaluation.outcome === "error" ? { text, failed: true } : { text };
   }

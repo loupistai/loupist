@@ -225,7 +225,7 @@ describe("Loupist · Chat evidence", () => {
     await waitFor(() => expect(regions[0]).toHaveTextContent("Opened Market source in the panel"));
   });
 
-  it("opens a numbered asset page read on its asset page, never a dead citation", async () => {
+  it("opens a numbered asset page read in the Following brief drawer, never a dead citation", async () => {
     const user = userEvent.setup();
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     const read = evidenceFixture({ kind: "saved_context", tool_name: "asset_page_read", url: undefined, title: "Asset page: Apple", excerpt: '{\n  "assetId": "NASDAQ:AAPL"\n}' });
@@ -234,8 +234,9 @@ describe("Loupist · Chat evidence", () => {
     render(<App bridge={bridge} />);
     await openChat();
     await user.click(await screen.findByRole("button", { name: "Source 1: Asset page: Apple" }));
+    expect(await screen.findByTestId("asset-brief-drawer")).toBeVisible();
     await waitFor(() => expect(page).toHaveBeenCalledWith(expect.objectContaining({ assetId: "NASDAQ:AAPL" })));
-    // The page opens by the id the read kept, and nothing else.
+    // The brief drawer opens by the id the read kept, and nothing else.
     const request = page.mock.calls[0]![0];
     expect(request).toStrictEqual({ loupistId: request.loupistId, assetId: "NASDAQ:AAPL" });
   });

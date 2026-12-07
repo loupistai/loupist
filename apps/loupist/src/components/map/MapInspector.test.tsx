@@ -110,7 +110,7 @@ it("reads an entity's thesis in the inspector and opens its asset page on reques
   expect(get).toHaveBeenCalledWith({ loupistId, entityId: node.id });
   expect(check).not.toHaveBeenCalled();
   expect(series).not.toHaveBeenCalled();
-  await userEvent.setup().click(within(thesis).getByRole("button", { name: "Open asset page" }));
+  await userEvent.setup().click(within(thesis).getByRole("button", { name: "Open in Following" }));
   expect(open).toHaveBeenCalledWith({ loupistId, assetId, name: fixture.asset.name });
 });
 

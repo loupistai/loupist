@@ -66,7 +66,9 @@ html[data-desktop-platform="macos"] .app-shell {
   .workspace-evidence,
   .workspace-file-content,
   .knowledge-passage,
-  .source-reader
+  .source-reader,
+  .asset-brief-drawer .asset-drawer-summary,
+  .asset-brief-drawer .asset-drawer-fact
 ) {
   -webkit-user-select: text;
   user-select: text;
@@ -356,8 +358,8 @@ input[type="search"]::-webkit-search-decoration {
 /* The status stays in the tree while results show, so its next message is announced. */
 .command-palette-empty:empty { padding: 0; }
 
-/* Following (route `following`): the page scrolls inside its stage panel; components/briefings/FollowingPage owns its layout. */
-.following-route { overflow-y: auto; background: var(--gg-color-bg-app); }
+/* Following (route `following`): the shell and drawer scroll inside their own panes; components/briefings/FollowingPage owns its layout. */
+.following-route { position: relative; display: flex; overflow: hidden; background: var(--gg-color-bg-app); }
 
 /* PageHeader (components/ui/page-header.tsx): actions wrap under the title when the header itself is 760 px or narrower. */
 .page-header-frame { container: page-header / inline-size; }

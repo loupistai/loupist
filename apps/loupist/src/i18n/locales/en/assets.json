@@ -1,25 +1,39 @@
 {
   "_status": "translated",
   "page": {
-    "label": "{{name}} asset page",
     "checking": "Checking {{name}}…",
-    "follow": "Follow",
-    "watching": "Following",
-    "more": "More",
-    "showAll": "Show all",
-    "options": "More for this item",
     "followToggle": {
       "on": "Following",
       "off": "Follow"
     },
-    "unfollowed": "Removed {{name}} from Following.",
-    "backToFollowing": "Following",
-    "backLabel": "Back to Following"
+    "unfollowed": "Removed {{name}} from Following."
   },
-  "thesis": {
-    "title": "{{loupist}}'s read & notes",
-    "read": "{{loupist}}'s read",
-    "hint": "Tracked watchpoints and conditions that could change this read."
+  "drawer": {
+    "label": "{{name}} brief",
+    "moreActions": "More options for {{name}}",
+    "askButton": "Ask {{loupist}}",
+    "briefTitle": "Agent brief",
+    "briefPending_one": "World is still reading {{formattedCount}} source about {{name}}.",
+    "briefPending_other": "World is still reading {{formattedCount}} sources about {{name}}.",
+    "viewInWorld": "View in World",
+    "trackingTitle": "Tracking & research",
+    "quickActions": {
+      "recentChanges": "Summarize recent changes",
+      "driversRisks": "Research key drivers & risks",
+      "changeAlert": "Set up change alert",
+      "conditionAlert": "Schedule condition check"
+    },
+    "scheduledJobs": "Scheduled jobs",
+    "noScheduledJobs": "No scheduled jobs for this asset yet.",
+    "followToSchedule": "Follow this asset to schedule alerts.",
+    "relatedSessions": "Related research sessions",
+    "openSource": "Source",
+    "drafts": {
+      "ask": "Give me a quick update on {{subject}}: latest news, key developments, and what to watch next.",
+      "recentChanges": "Summarize what changed recently for {{subject}} across price action, earnings, announcements, and news.",
+      "driversRisks": "Analyze {{subject}}'s core business drivers, upcoming catalysts, and main risks, and save key sources to World.",
+      "initialResearch": "Research {{subject}} and build an initial brief covering business overview, recent results, key catalysts, and primary sources in World."
+    }
   },
   "verdict": {
     "holding": "Holding up",
@@ -33,38 +47,20 @@
     "chipLabel": "{{loupist}}'s read: {{verdict}}, step {{step}} of 4",
     "chipLabelPlain": "{{verdict}}, step {{step}} of 4"
   },
-  "reasons": {
-    "title": "Watchpoints",
-    "add": "Add watchpoint",
-    "meta": "Recorded {{date}} · from “{{chat}}”",
-    "written": "Recorded {{date}}",
-    "label": "Watchpoint"
-  },
   "lines": {
-    "title": "Change conditions",
-    "add": "Add condition",
-    "notChecked": "Not checked yet",
-    "notCrossed": "Not crossed · last {{value}} ({{date}})",
-    "crossed": "Crossed {{date}} · {{value}}",
-    "crossedReason": "crossed condition: {{claim}} ({{value}}, {{date}})",
-    "empty": "No watch conditions recorded yet."
+    "crossedReason": "crossed condition: {{claim}} ({{value}}, {{date}})"
   },
   "row": {
     "move": "{{from}} → {{to}} · {{reason}}"
   },
-  "history": {
-    "title": "Read history",
-    "wrote": "First watchpoint recorded"
-  },
   "error": {
-    "archive": "Couldn't archive this entry. Try again.",
-    "load": "Couldn't open this page.",
+    "load": "Couldn't open this brief.",
     "retry": "Try again",
     "checkNow": "Couldn't check {{name}} now. Try again in a moment.",
     "undo": "Couldn't undo this change. Try again.",
-    "undoStale": "A newer change was made, so this one can't be undone. The page now shows the latest.",
+    "undoStale": "A newer change was made, so this one can't be undone. Showing the latest state.",
     "follow": "Couldn't add {{name}} to what you follow. Try again.",
-    "unlink": "Couldn't unlink this page from World. Try again."
+    "unlink": "Couldn't unlink this asset from World. Try again."
   },
   "offline": "You're offline. Showing the stored price.",
   "assetPage": {
@@ -76,23 +72,13 @@
       "source": "{{source}}, {{date}}",
       "spoken": "About {{amount}}, at {{rate}}, {{source}}"
     },
-    "ask": {
-      "button": "Ask {{loupist}}",
-      "checkRead": "Re-check latest read",
-      "learnDrivers": "Research drivers and risks",
-      "learnDriversPrompt": "Research {{subject}}: summarize the key business drivers, recent earnings or catalysts, main risks, and save sources to World.",
-      "recent": "Summarize recent changes"
-    },
     "learning": {
       "buildingTitle": "{{loupist}} is reading and learning",
-      "buildingBody": "World is processing saved sources. Key figures and updates about {{name}} will appear here as they are extracted.",
-      "openWorld": "Open World",
+      "buildingBody": "World is processing saved sources. Key facts and updates about {{name}} will appear here automatically.",
       "emptyTitle": "Nothing learned about {{name}} yet",
-      "emptyBody": "Let {{loupist}} research or track {{name}} automatically — key figures, report changes, and updates will appear here.",
-      "askResearch": "Ask {{loupist}} to research",
-      "researchPrompt": "Research {{subject}}: gather key financial metrics, recent earnings or catalysts, and link primary sources in World."
+      "emptyBody": "Let {{loupist}} research or track {{name}} automatically — key facts, changes, and primary sources will appear here.",
+      "askResearch": "Ask {{loupist}} to research"
     },
-    "open": "Open",
     "map": {
       "label": "Open in World",
       "suppliers_one": "{{formattedCount}} supplier",
@@ -100,19 +86,9 @@
       "customers_one": "{{formattedCount}} customer",
       "customers_other": "{{formattedCount}} customers",
       "unlink": "Not this company"
-    },
-    "bot": {
-      "title": "Ask {{loupist}} to help",
-      "scheduleMoves": "Propose a move alert",
-      "scheduleLines": "Propose a condition check",
-      "note": "These suggestions add a draft to Bot. You can edit it before sending.",
-      "tasks": "Scheduled tasks",
-      "noTasks": "No tasks check this asset automatically yet.",
-      "followFirst": "Follow this asset to schedule checks."
     }
   },
   "saved": {
-    "back": "Back to the chat",
     "unknown": "Loupist doesn't track an asset with the ticker {{ticker}}. It may have been unfollowed and removed, or the link named another listing.",
     "ambiguous": "More than one asset you follow has the ticker {{ticker}}. Open the one you mean from Following."
   },
@@ -151,40 +127,5 @@
     "openSavedSource": "Open saved source",
     "datasetUnavailable": "Saved source is not available in this Loupist.",
     "unavailable": "Details for this historical source are no longer saved."
-  },
-  "sinceRead": {
-    "title": "Since this read",
-    "recent": "Recent changes",
-    "sinceMove": "Since {{date}}",
-    "days": "30 days",
-    "sinceDate": "Since a date…",
-    "sinceDateLabel": "Since a date",
-    "ended": "Ended",
-    "reopened": "Current again",
-    "added": "Added",
-    "disagreements": "Disagreements",
-    "sections": "Lens sections",
-    "showAll": "Show all {{formattedCount}}",
-    "empty": "Nothing changed in World since {{date}}.",
-    "pending": "World is still reading {{formattedCount}} Sources about {{name}}. More may appear.",
-    "loading": "Loading changes…",
-    "error": "Could not load what changed.",
-    "retry": "Try again",
-    "published": "published {{date}}",
-    "section": "{{page}} · {{section}}"
-  },
-  "reportChanges": {
-    "title": "Changes in the latest report",
-    "pending": "World is still reading this report.",
-    "ended": "Ended by this report",
-    "added": "New in this report",
-    "disagree": "Sources disagree",
-    "notRepeated": "Not repeated in this report",
-    "both_one": "Also stated in both: {{formattedCount}}",
-    "both_other": "Also stated in both: {{formattedCount}}",
-    "showAll": "Show all",
-    "loading": "Loading the comparison…",
-    "error": "Could not compare these reports.",
-    "retry": "Try again"
   }
 }
