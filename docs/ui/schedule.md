@@ -6,7 +6,7 @@ Saved Morning and Evening Briefing tasks appear as Scheduled research. Their hos
 
 Bot’s More menu opens Schedule and focuses its location heading. Active and All, task details, run readers, linked evidence and notifications use the same saved task and run IDs. A run's answer uses the Chat card and its own execution scope, so citations, links and workspace files open beside that run's session. Focusing controls below the fold scrolls them into the reader. A conflict card can open World.
 
-Task details show the model resolved for the next run, its supported reasoning level and its performance mode. Inherited settings show the resolved value with a default label. A supported setting whose value is unresolved shows Unknown. Pause, Resume, Run now and Delete call the host directly. A proposed task can offer Turn on and a completed one-time task must be edited before restarting. The reader for a failed run shows its reason when known and offers Run now to create a new occurrence. Try again reloads a reader that could not open. A research task shows its prompt when it adds information beyond the title. Change in Bot drafts an edit, and Ask Bot at the end of the list opens the home composer. The header, list and detail share a centered column with 32 px gutters. Requests from research sessions go to that Loupist's Bot and leave the session open.
+Task details show the model resolved for the next run, its supported reasoning level and its performance mode inside the grouped Delivery card. Inherited settings show the resolved value with a default label. A supported setting whose value is unresolved shows Unknown. Pause, Resume, Run now and Delete call the host directly. A proposed task offers Turn on (and Test now for checks) without Run now, and a completed one-time task must be edited before restarting. The action bar stays on a single row with at most two primary/secondary buttons plus a `⋯` overflow menu (`Edit in Bot`, `View code`, `Go back`, `Delete…`), and the Delivery card header keeps `Change in Bot` (`Ask Bot to change` for learning programs). The list header holds the `Active`/`All` filter tabs with counts and `New schedule` (replacing detached headers or footers), while `← Schedule` is hidden on desktop split view (`>= 824 px`) and shown on narrow screens with `inert` list focus trapping and Escape-to-back. The reader for a failed run shows its reason when known and offers Run now to create a new occurrence. Try again reloads a reader that could not open. A research task shows its prompt inside the Summary card when it adds information beyond the title. Requests from research sessions go to that Loupist's Bot and leave the session open.
 
 The delete confirmation also explains that summaries already delivered to Bot
 stay there without a link to the run. A long task name in a session header or
@@ -14,19 +14,24 @@ Bot result can shorten with an ellipsis while the date stays visible. The
 tooltip carries the full label.
 
 A task with a check shows its one-line `when_met_summary` as "When it is met",
-Reads, recent check evaluations and its versions in the detail. The run's
-instructions sit behind Show instructions. Arguments are label and value rows;
-`asset_ids` show the assets' names, and an id that is no longer there reads
-Removed asset. View code toggles to Hide code. The dry run lists each day the
-check would have been met, with that date and the reading it returned. When a
-proposed check or pending update has not yet passed a dry run, the card explains
-that Test now must run first, promotes Test now to an outlined control, and shows
-a spinner and progress message while testing. In the detail the task is called a
-check, avoids duplicating Checks, Tells you, or Change beside `TriggerCard`, and
-keeps delivery settings directly underneath. Check history includes checks that
-started no run. Turn on, Test now, View code and Go back call the trigger bridge
-commands. The code and buttons use the full card width. A trigger proposal shows
-the daily limit of three runs.
+applicable parameters (with target assets as chips, omitting empty `Reads` and
+inapplicable fields like `band_percent` on `fact-changes`), recent check
+evaluations and its versions in the detail. Standard host errors such as the
+check timeout use the interface language in the evaluation history, briefs and
+check review. The run's instructions sit behind an accessible chevron disclosure
+toggle (Show instructions). `asset_ids` show the assets' names, and an id that is
+no longer there reads Removed asset. View code toggles to Hide code. The dry run
+lists each day the check would have been met, with that date and the reading it
+returned. The Fact changes preset shows its bundled terms in the interface language,
+including terms clipped to the host's storage limit.
+While an approved check has a pending script update, its overflow menu keeps
+Run now and Pause or Resume available for the approved version.
+When a proposed check or pending update has not yet passed a dry run,
+an inline status banner explains that Test now must run first and shows a
+spinner and progress message while testing. Check history and Runs each sit in a
+grouped card with calm empty states and EN/KO localization. Turn on, Test now,
+View code and Go back call the trigger bridge commands. A trigger proposal notes
+the daily limit of three runs in the quiet header metadata.
 
 Task rows in Schedule surface the latest run outcome, quiet result ("Nothing to
 report"), hold reason, or latest check evaluation alongside subject chips across
@@ -80,6 +85,7 @@ Edit opens the program editor (`LearningProgramEditor`): title, What to learn (a
 
 
 - Scheduled execution and notifications: `src-tauri/src/briefings/`, `src-tauri/src/scheduled_tasks/`, `src/components/briefings/`
+- Schedule, Bot cards and chat exports share check-reading and task-title localization in `src/lib/scheduledLabels.ts`.
 
 ## Process lifetime
 

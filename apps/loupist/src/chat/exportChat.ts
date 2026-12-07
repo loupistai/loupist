@@ -5,7 +5,7 @@ import { formatDate, formatDateTime, formatDay } from "@/i18n/format";
 import { assetTicker } from "../contracts/assets";
 import type { TaskSubject } from "../contracts/generated";
 import type { ChatMessage, ChatThread, LoupistBridge } from "../types";
-import { scheduledTaskTitle } from "../lib/scheduledLabels";
+import { localizeTriggerReading, scheduledTaskTitle } from "../lib/scheduledLabels";
 import { checkFor, exportFootnote } from "./numberChecks";
 import { evidenceLinks } from "./evidenceLinkOrder";
 import {
@@ -106,7 +106,7 @@ export function triggerDeliveryStatusText(message: ChatMessage): string | null {
   const trigger = message.delivery?.trigger;
   if (!trigger) return null;
   const parts: string[] = [];
-  if (trigger.reading) parts.push(`${i18n.t("briefings:schedule.check.fromYourCheck")}: ${trigger.reading}`);
+  if (trigger.reading) parts.push(`${i18n.t("briefings:schedule.check.fromYourCheck")}: ${localizeTriggerReading(trigger.reading)}`);
   if (trigger.state === "running") {
     parts.push(t("thread.trigger.running"));
   } else if (trigger.reason_code) {
@@ -165,7 +165,7 @@ export function publicMessageText(message: ChatMessage, context?: PublicExportCo
   if (!base.trim() && message.delivery) {
     if (message.delivery.trigger) return triggerDeliveryStatusText(message) ?? "";
     if (message.delivery.status === "failed") return t("thread.couldNotFinish");
-    const title = scheduledTaskTitle(message.delivery.task_kind, message.delivery.task_title);
+    const title = scheduledTaskTitle({ kind: message.delivery.task_kind, title: message.delivery.task_title });
     return t("thread.scheduleOrigin", { title, time: formatDateTime(message.delivery.finished_at_ms) });
   }
   return base;

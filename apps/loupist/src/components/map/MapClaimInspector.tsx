@@ -29,7 +29,7 @@ export function MapClaimInspector({ bridge, location, claimId, onClose, onOpen, 
   return <aside className="map-inspector" {...scroll} aria-labelledby="map-claim-title"><Button className="map-inspector-close" variant="ghost" size="icon-sm" aria-label={t("map.close")} onClick={onClose}><XIcon /></Button>
     <h2 id="map-claim-title" ref={heading} tabIndex={-1}>{claim?.proposition ?? t("map.keyFacts")}</h2>
     {!graph && !error ? <p role="status">{t("map.loadingFacts")}</p> : null}
-    {error ? <p role="alert">{t("map.detailError")}<Button onClick={retry}>{t("map.retry")}</Button></p> : null}
+    {error ? <p role="alert">{t("map.detailError")} <Button variant="link" size="sm" onClick={retry}>{t("map.retry")}</Button></p> : null}
     {edge && claim ? <><ClaimFacts claim={claim} /><ClaimCorrections key={claim.id} bridge={bridge} loupistId={location.loupistId} edge={edge} onCorrected={retry} /><ClaimHistoryPanel bridge={bridge} location={location} claimId={claim.id} onOpen={onOpen} />{claim.evidence.length ? <ul className="map-facts">{claim.evidence.map((e, index) => {
       const target = e.spanId ? graph?.sourceTargets?.[e.spanId] : undefined;
       return <li key={`${e.spanId}:${index}`}><p>{e.attribution}</p>

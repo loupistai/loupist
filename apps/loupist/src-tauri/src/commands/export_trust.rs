@@ -28,6 +28,17 @@ fn marker(app_data: &Path, digest: &str) -> std::path::PathBuf {
     app_data.join("export-trust").join(digest)
 }
 
+fn export_trust_store_present(app_data: &Path) -> Result<bool, CommandError> {
+    match std::fs::symlink_metadata(app_data.join("export-trust")) {
+        Ok(metadata) if metadata.is_dir() => Ok(true),
+        Ok(_) => Err(CommandError::internal(
+            "export trust store is not a directory",
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(CommandError::internal(error.to_string())),
+    }
+}
+
 /// Record before publishing bytes so a failed tag cannot leave an unmarked export.
 pub(crate) fn record(state: &AppState, bytes: &[u8]) -> Result<(), CommandError> {
     record_digest(
@@ -64,6 +75,7 @@ pub(crate) fn contains_at(app_data: &Path, digest: &str) -> Result<bool, Command
     }
 }
 
+#[cfg(test)]
 /// Check all admitted candidates under one cumulative budget. An incomplete
 /// check is untrusted, never evidence that the file is ordinary user text.
 pub(crate) fn tagged_files(
@@ -82,6 +94,7 @@ pub(crate) fn tagged_files(
     )
 }
 
+#[cfg(test)]
 fn tagged_files_with_budget(
     state: &AppState,
     paths: &[PathBuf],
@@ -90,7 +103,7 @@ fn tagged_files_with_budget(
     if budget.stopped() {
         return Ok(true);
     }
-    if !state.artifacts.app_data_dir.join("export-trust").exists() {
+    if !export_trust_store_present(&state.artifacts.app_data_dir)? {
         return Ok(false);
     }
     for path in paths {
@@ -127,13 +140,92 @@ fn tagged_files_with_budget(
     Ok(budget.stopped())
 }
 
+/// Check all admitted candidates under one cumulative budget via anchored,
+/// non-reparse regular-file handles. An incomplete or failed check is untrusted.
+pub(crate) fn tagged_anchored_files(
+    state: &AppState,
+    roots: &crate::agent_harness::native_policy::NativeRoots,
+    paths: &[PathBuf],
+    cancel: &crate::web::SearchCancel,
+) -> Result<bool, CommandError> {
+    let mut budget = HashBudget {
+        remaining: MAX_HASH_BYTES,
+        deadline: Instant::now() + HASH_DEADLINE,
+        cancel,
+    };
+    if budget.stopped() {
+        return Ok(true);
+    }
+    if !export_trust_store_present(&state.artifacts.app_data_dir)? {
+        return Ok(false);
+    }
+    for path in paths {
+        if budget.stopped() {
+            return Ok(true);
+        }
+        let Ok(opened) =
+            crate::agent_harness::native_policy::anchored_io::open_anchored_regular_for_trust_check(
+                path, roots,
+            )
+        else {
+            return Ok(true);
+        };
+        let Some(mut file) = opened else {
+            continue;
+        };
+        let metadata = file
+            .metadata()
+            .map_err(|e| CommandError::internal(e.to_string()))?;
+        if !metadata.is_file() {
+            continue;
+        }
+        if metadata.len() > budget.remaining {
+            return Ok(true);
+        }
+        let Some(digest) = hash_reader(&mut file, &mut budget)? else {
+            return Ok(true);
+        };
+        if contains(state, &digest)? {
+            return Ok(true);
+        }
+    }
+    Ok(budget.stopped())
+}
+
+/// Derive export-trust provenance directly from one bounded in-memory snapshot
+/// without reopening any pathname or mixing chunks from different versions.
+pub(crate) fn tagged_snapshot_bytes(
+    state: &AppState,
+    bytes: &[u8],
+    cancel: &crate::web::SearchCancel,
+) -> Result<bool, CommandError> {
+    if cancel.is_cancelled() || bytes.len() as u64 > MAX_HASH_BYTES {
+        return Ok(true);
+    }
+    if !export_trust_store_present(&state.artifacts.app_data_dir)? {
+        return Ok(false);
+    }
+    let digest = hex::encode(Sha256::digest(bytes));
+    if cancel.is_cancelled() {
+        return Ok(true);
+    }
+    contains(state, &digest)
+}
+
 /// Check cancellation/deadline between bounded reads, including a file growing
 /// after metadata. None means the scan could not establish clean bytes.
 fn hash_reader(
     reader: &mut impl Read,
     budget: &mut HashBudget<'_>,
 ) -> Result<Option<String>, CommandError> {
-    let mut hash = Sha256::new();
+    hash_reader_into(reader, Sha256::new(), budget)
+}
+
+fn hash_reader_into(
+    reader: &mut impl Read,
+    mut hash: Sha256,
+    budget: &mut HashBudget<'_>,
+) -> Result<Option<String>, CommandError> {
     let mut buffer = [0; 64 * 1024];
     loop {
         if budget.stopped() {
@@ -250,5 +342,78 @@ mod tests {
             5,
             "read at most one extra byte to find overflow"
         );
+    }
+
+    #[test]
+    fn tagged_snapshot_bytes_and_store_errors_fail_closed() {
+        let temp = tempfile::tempdir().unwrap();
+        let app_dir = temp.path().join("app");
+        let state = AppState::for_test(app_dir.clone());
+        let exported = b"header\nexported body line\ntrailer\n";
+        let clean = b"header\nclean body line\ntrailer\n";
+        let cancel = SearchCancel::never();
+
+        // Missing store directory is clean when established via fallible metadata.
+        assert!(!tagged_snapshot_bytes(&state, exported, &cancel).unwrap());
+
+        record(&state, exported).unwrap();
+        assert!(tagged_snapshot_bytes(&state, exported, &cancel).unwrap());
+        assert!(!tagged_snapshot_bytes(&state, clean, &cancel).unwrap());
+
+        // Non-directory export-trust path fails closed as Err across all callers.
+        let bad_app = temp.path().join("bad-app");
+        std::fs::create_dir_all(&bad_app).unwrap();
+        std::fs::write(bad_app.join("export-trust"), b"not-a-directory").unwrap();
+        let bad_state = AppState::for_test(bad_app);
+        let ws = temp.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let file = ws.join("note.txt");
+        std::fs::write(&file, clean).unwrap();
+        let roots = crate::agent_harness::native_policy::NativeRoots::new(
+            &ws,
+            temp.path(),
+            &bad_state.artifacts.app_data_dir,
+            &ws.join(".loupist"),
+            &temp.path().join("scratch"),
+            &temp.path().join("attachments"),
+            None,
+        );
+        assert!(tagged_files(&bad_state, std::slice::from_ref(&file), &cancel).is_err());
+        assert!(
+            tagged_anchored_files(&bad_state, &roots, std::slice::from_ref(&file), &cancel)
+                .is_err()
+        );
+        assert!(tagged_snapshot_bytes(&bad_state, clean, &cancel).is_err());
+
+        // Unreadable parent directory causing PermissionDenied on symlink_metadata fails closed.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            struct ModeGuard(PathBuf, u32);
+            impl Drop for ModeGuard {
+                fn drop(&mut self) {
+                    let _ =
+                        std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(self.1));
+                }
+            }
+            // SAFETY: geteuid takes no pointers and always succeeds on POSIX.
+            if unsafe { libc::geteuid() } != 0 {
+                let locked_app = temp.path().join("locked-app");
+                std::fs::create_dir_all(locked_app.join("export-trust")).unwrap();
+                let locked_state = AppState::for_test(locked_app.clone());
+                let _guard = ModeGuard(locked_app.clone(), 0o700);
+                std::fs::set_permissions(&locked_app, std::fs::Permissions::from_mode(0o000))
+                    .unwrap();
+                assert!(tagged_files(&locked_state, std::slice::from_ref(&file), &cancel).is_err());
+                assert!(tagged_anchored_files(
+                    &locked_state,
+                    &roots,
+                    std::slice::from_ref(&file),
+                    &cancel
+                )
+                .is_err());
+                assert!(tagged_snapshot_bytes(&locked_state, clean, &cancel).is_err());
+            }
+        }
     }
 }

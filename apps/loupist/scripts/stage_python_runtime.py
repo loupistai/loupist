@@ -88,15 +88,17 @@ def digest(path: Path) -> str:
 
 def source_digest() -> str:
     value = hashlib.sha256()
-    for path in sorted(
-        [
-            WORKER / "Cargo.toml",
-            WORKER / "Cargo.lock",
-            WORKER / "runtime.json",
-            WORKER / "Entitlements.plist",
-            *WORKER.glob("src/*.rs"),
-        ]
-    ):
+    paths = [
+        WORKER / "Cargo.toml",
+        WORKER / "Cargo.lock",
+        WORKER / "runtime.json",
+        WORKER / "Entitlements.plist",
+        *WORKER.glob("src/*.rs"),
+    ]
+    cargo_config = WORKER / ".cargo" / "config.toml"
+    if sys.platform == "win32" and cargo_config.is_file():
+        paths.append(cargo_config)
+    for path in sorted(paths):
         value.update(path.relative_to(WORKER).as_posix().encode())
         value.update(path.read_bytes())
     value.update(subprocess.check_output(["rustc", "--version"]))
@@ -262,7 +264,12 @@ def assert_architecture(root: Path) -> None:
         raise ValueError("Pinned Python snapshot is not a WebAssembly module")
 
 
-def verify(root: Path, source: str | None = None) -> None:
+def verify(
+    root: Path,
+    source: str | None = None,
+    *,
+    check_windows_signer: bool = True,
+) -> None:
     record = json.loads((root / MARKER).read_text())
     if record.get("version") != PIN["version"] or record.get("files") != manifest(root):
         raise ValueError("Python runtime files changed; restage the pinned runtime")
@@ -281,6 +288,8 @@ def verify(root: Path, source: str | None = None) -> None:
         raise ValueError("ReportLab site configuration changed")
     if source is not None and source != record.get("worker_source"):
         raise ValueError("Python worker source changed")
+    if check_windows_signer and sys.platform == "win32":
+        require_windows_signature_if_requested(root, record)
     assert_licenses(root)
     assert_offline_packages(root)
     assert_architecture(root)
@@ -370,6 +379,123 @@ def sign_staged_worker(root: Path, *, timestamp: bool = True) -> None:
     record = json.loads((root / MARKER).read_text())
     record["files"] = manifest(root)
     (root / MARKER).write_text(json.dumps(record, sort_keys=True) + "\n")
+
+
+def normalize_windows_thumbprint(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = "".join(value.split()).upper()
+    return cleaned or None
+
+
+def requested_windows_thumbprint() -> str | None:
+    return normalize_windows_thumbprint(
+        os.environ.get("LOUPIST_WINDOWS_CERTIFICATE_THUMBPRINT")
+    )
+
+
+def windows_powershell() -> str:
+    shell = shutil.which("pwsh") or shutil.which("powershell")
+    if shell is None:
+        raise RuntimeError("PowerShell is required for Windows distribution signing")
+    return shell
+
+
+def windows_authenticode_thumbprint(executable: Path) -> str | None:
+    shell = windows_powershell()
+    script = (
+        "$ErrorActionPreference = 'Stop'; "
+        "$sig = Get-AuthenticodeSignature -LiteralPath $env:LOUPIST_INSPECT_PE_PATH; "
+        "if ($sig.Status -eq 'Valid' -and $sig.SignerCertificate) { "
+        "Write-Output $sig.SignerCertificate.Thumbprint }"
+    )
+    result = subprocess.run(
+        [shell, "-NoProfile", "-Command", script],
+        env={**os.environ, "LOUPIST_INSPECT_PE_PATH": str(executable)},
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise ValueError(
+            detail or f"Could not inspect Authenticode signature for {executable}"
+        )
+    return normalize_windows_thumbprint(result.stdout)
+
+
+def sign_windows_executable(executable: Path, expected_thumbprint: str) -> None:
+    shell = windows_powershell()
+    subprocess.run(
+        [
+            shell,
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(Path(__file__).resolve().parent / "sign-windows-binary.ps1"),
+            "-Path",
+            str(executable),
+        ],
+        check=True,
+    )
+    actual = windows_authenticode_thumbprint(executable)
+    if actual != expected_thumbprint:
+        raise ValueError(
+            f"Python worker Windows signature mismatch: expected {expected_thumbprint}, got {actual}"
+        )
+
+
+def require_windows_signature_if_requested(
+    root: Path, record: dict | None = None
+) -> None:
+    expected = requested_windows_thumbprint()
+    if expected is None:
+        return
+    executable = root / BINARY
+    actual = windows_authenticode_thumbprint(executable)
+    if actual != expected:
+        raise ValueError(
+            f"Python worker Authenticode thumbprint {actual!r} does not match requested {expected!r}"
+        )
+    if record is not None:
+        recorded = normalize_windows_thumbprint(record.get("windows_signer_thumbprint"))
+        if recorded != expected:
+            raise ValueError(
+                f"Python worker marker signer {recorded!r} does not match requested {expected!r}"
+            )
+
+
+def apply_windows_distribution_signature(root: Path) -> None:
+    """Re-sign a warm cached Windows worker only when the requested thumbprint is absent or changed."""
+    expected = requested_windows_thumbprint()
+    if sys.platform != "win32" or expected is None:
+        return
+    marker_path = root / MARKER
+    executable = root / BINARY
+    record = json.loads(marker_path.read_text())
+    actual = windows_authenticode_thumbprint(executable)
+    recorded = normalize_windows_thumbprint(record.get("windows_signer_thumbprint"))
+    if actual == expected and recorded == expected:
+        return
+    with tempfile.TemporaryDirectory(
+        prefix="python-resign-", dir=root.parent
+    ) as temporary:
+        temp_dir = Path(temporary)
+        staged_exe = temp_dir / BINARY
+        shutil.copy2(executable, staged_exe)
+        sign_windows_executable(staged_exe, expected)
+        files = dict(record["files"])
+        files[BINARY] = digest(staged_exe)
+        record["files"] = files
+        record["windows_signer_thumbprint"] = expected
+        staged_marker = temp_dir / MARKER
+        with staged_marker.open("w", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(staged_exe, executable)
+        os.replace(staged_marker, marker_path)
 
 
 def require_app_without_worker_entitlement(executable: Path) -> None:
@@ -480,6 +606,7 @@ def stage(root: Path, archive: Path | None, source: str) -> None:
             "--manifest-path",
             str(WORKER / "Cargo.toml"),
         ],
+        cwd=WORKER,
         check=True,
     )
     root.parent.mkdir(parents=True, exist_ok=True)
@@ -495,19 +622,21 @@ def stage(root: Path, archive: Path | None, source: str) -> None:
         executable = stage_root / BINARY
         shutil.copy2(WORKER / "target/release" / BINARY, executable)
         executable.chmod(0o755)
+        expected_win_thumbprint = requested_windows_thumbprint()
         if sys.platform == "darwin":
             sign_code(codesign_command(executable))
+        elif sys.platform == "win32" and expected_win_thumbprint:
+            sign_windows_executable(executable, expected_win_thumbprint)
         shutil.copy2(CRATE_LICENSES, stage_root / "rust-crate-licenses.json")
+        marker_record = {
+            "version": PIN["version"],
+            "worker_source": source,
+            "files": manifest(stage_root),
+        }
+        if sys.platform == "win32" and expected_win_thumbprint:
+            marker_record["windows_signer_thumbprint"] = expected_win_thumbprint
         (stage_root / MARKER).write_text(
-            json.dumps(
-                {
-                    "version": PIN["version"],
-                    "worker_source": source,
-                    "files": manifest(stage_root),
-                },
-                sort_keys=True,
-            )
-            + "\n"
+            json.dumps(marker_record, sort_keys=True) + "\n"
         )
         verify(stage_root, source)
         if sys.platform == "darwin":
@@ -565,7 +694,10 @@ def main() -> None:
         verify(args.runtime, source_digest())
         checked = True
     if args.require_signature:
-        require_worker_signature(args.runtime / BINARY)
+        if sys.platform == "win32":
+            require_windows_signature_if_requested(args.runtime)
+        else:
+            require_worker_signature(args.runtime / BINARY)
         checked = True
     if args.app_binary:
         require_app_without_worker_entitlement(args.app_binary)
@@ -576,16 +708,25 @@ def main() -> None:
     if not checked:
         source = source_digest()
         if args.ensure:
+            cache_valid = False
             try:
-                verify(args.runtime, source)
-                if sys.platform == "darwin":
-                    require_worker_signature(args.runtime / BINARY)
-                    apply_distribution_signature(args.runtime)
-                    verify(args.runtime, source)
-                print("Pinned offline Python runtime is current.")
-                return
+                verify(args.runtime, source, check_windows_signer=False)
+                cache_valid = True
             except (OSError, ValueError, KeyError):
                 pass
+            if cache_valid and sys.platform == "darwin":
+                try:
+                    require_worker_signature(args.runtime / BINARY)
+                except (OSError, ValueError):
+                    cache_valid = False
+            if cache_valid:
+                if sys.platform == "darwin":
+                    apply_distribution_signature(args.runtime)
+                elif sys.platform == "win32":
+                    apply_windows_distribution_signature(args.runtime)
+                verify(args.runtime, source)
+                print("Pinned offline Python runtime is current.")
+                return
         stage(args.runtime, args.archive, source)
     print("Pinned offline Python runtime verified.")
 

@@ -52,7 +52,7 @@ function inspector(bridge: ReturnType<typeof host>, asOf?: string) {
 it("without a date reads today's notes and Thesis with today's requests and offers Learn", async () => {
   const bridge = host(await todaysThesis());
   render(inspector(bridge));
-  await screen.findByRole("region", { name: "Your thesis" });
+  await screen.findByRole("region", { name: "Current read" });
   await screen.findByText("Zweite Lesart: drei Großkunden.");
   expect(bridge.knowledgeLensPagesForNode.mock.calls).toEqual([[{ loupistId, nodeId: node.id }]]);
   expect(bridge.assetPageGet.mock.calls).toEqual([[{ loupistId, entityId: node.id }]]);
@@ -63,7 +63,7 @@ it("without a date reads today's notes and Thesis with today's requests and offe
 it("under a date reads both as they stood, says so and hides Learn", async () => {
   const bridge = host(await todaysThesis());
   render(inspector(bridge, "2026-03-14"));
-  const thesis = await screen.findByRole("region", { name: "Your thesis" });
+  const thesis = await screen.findByRole("region", { name: "Current read" });
   const notes = await screen.findByRole("region", { name: "Notes" });
   expect(within(notes).getByText("Erste Lesart: ein einziger Großkunde.")).toBeVisible();
   expect(within(notes).getByText("As of March 14, 2026")).toBeVisible();
@@ -80,7 +80,7 @@ it("under a date before anything was recorded shows no notes and no Thesis", asy
   expect(bridge.assetPageGet).toHaveBeenCalledWith(expect.objectContaining({ asOf: "2025-12-31" }));
   expect(bridge.knowledgeLensPagesForNode).toHaveBeenCalledWith(expect.objectContaining({ asOf: "2025-12-31" }));
   expect(screen.queryByRole("region", { name: "Notes" })).toBeNull();
-  expect(screen.queryByRole("region", { name: "Your thesis" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Current read" })).toBeNull();
 });
 
 it("reads again when the date changes", async () => {
@@ -95,7 +95,7 @@ it("reads again when the date changes", async () => {
   view.rerender(inspector(bridge, "2025-12-31"));
   await screen.findByText("Nothing was published about Sahel Agro Holdings Ltd by December 31, 2025.");
   expect(screen.queryByRole("region", { name: "Notes" })).toBeNull();
-  expect(screen.queryByRole("region", { name: "Your thesis" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Current read" })).toBeNull();
 });
 
 it("re-reads claim marks on the selected edge when the World day changes", async () => {

@@ -7,9 +7,17 @@ pub(crate) mod support;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-#[cfg(any(windows, not(debug_assertions)))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 use std::fs::File;
-#[cfg(not(debug_assertions))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
 use std::io::Read;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -28,8 +36,14 @@ use std::{
 
 #[cfg(windows)]
 use crate::fs::windows::add_open_reparse_point_flag;
-#[cfg(all(windows, not(debug_assertions)))]
-use crate::fs::windows::{metadata_is_reparse, open_directory_no_reparse, open_regular_no_reparse};
+#[cfg(all(
+    windows,
+    any(test, not(debug_assertions), feature = "windows-distribution")
+))]
+use crate::fs::windows::{
+    file_information, file_is_regular_disk, filesystem_identity, for_each_directory_entry,
+    open_child_no_reparse, open_directory_no_reparse_with_access, DirectoryWalkError,
+};
 #[cfg(windows)]
 use crate::process_lease::ChildProcessJob;
 #[cfg(unix)]
@@ -55,7 +69,7 @@ use tokio::{
     time::timeout,
 };
 
-#[cfg(not(debug_assertions))]
+#[cfg(any(not(debug_assertions), all(windows, feature = "windows-distribution")))]
 use std::sync::OnceLock;
 
 pub const PI_VERSION: &str = "1.5.2";
@@ -727,6 +741,7 @@ fn ensure_pi_project_settings(config: &PiLaunchConfig) -> Result<(), PiError> {
         let mut file = options.open(&temporary)?;
         std::io::Write::write_all(&mut file, &expected)?;
         file.sync_all()?;
+        drop(file);
         std::fs::rename(&temporary, &path)?;
         Ok(())
     };
@@ -874,8 +889,8 @@ impl PiSupportLaunchConfig {
 #[must_use]
 struct VerifiedPiRuntime {
     _executable: VerifiedExecutable,
-    #[cfg(windows)]
-    _tree_handles: Vec<File>,
+    #[cfg(all(not(debug_assertions), not(feature = "windows-distribution")))]
+    _tree_guard: VerifiedRuntimeTreeGuard,
 }
 
 async fn verify_runtime_on_blocking_pool<T: Send + 'static>(
@@ -917,54 +932,178 @@ fn verify_pi_runtime(executable: &Path, runtime_dir: &Path) -> Result<VerifiedPi
         return Err(PiError::UntrustedRuntime);
     }
     #[cfg(all(not(debug_assertions), not(feature = "windows-distribution")))]
-    let _tree_handles = verify_pi_runtime_tree(runtime_dir)?;
+    let _tree_guard = verify_pi_runtime_tree(runtime_dir)?;
     Ok(VerifiedPiRuntime {
         _executable: verified_executable,
-        #[cfg(all(windows, not(debug_assertions), not(feature = "windows-distribution")))]
-        _tree_handles,
-        #[cfg(all(windows, any(debug_assertions, feature = "windows-distribution")))]
-        _tree_handles: Vec::new(),
+        #[cfg(all(not(debug_assertions), not(feature = "windows-distribution")))]
+        _tree_guard,
     })
 }
 
-#[cfg(all(not(debug_assertions), not(feature = "windows-distribution")))]
-fn verify_pi_runtime_tree(runtime_dir: &Path) -> Result<Vec<File>, PiError> {
-    static VERIFIED_TREE: OnceLock<String> = OnceLock::new();
-    let expected = env!("LOUPIST_PI_RUNTIME_TREE_SHA256");
-    if VERIFIED_TREE.get().is_some_and(|digest| digest == expected) {
-        return Ok(Vec::new());
-    }
-    let handles = verify_pinned_runtime_tree(runtime_dir, expected)?;
-    let _ = VERIFIED_TREE.set(expected.to_owned());
-    Ok(handles)
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
+#[derive(Default)]
+pub(crate) struct PinnedRuntimeTreeCache {
+    files: std::sync::Mutex<std::collections::HashMap<PathBuf, CachedRuntimeFile>>,
 }
 
-#[cfg(not(debug_assertions))]
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
+struct CachedRuntimeFile {
+    len: u64,
+    identity: RuntimeFileStamp,
+    digest: [u8; 32],
+    #[cfg(windows)]
+    handle: Arc<File>,
+}
+
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RuntimeFileStamp {
+    dev: u64,
+    ino: u64,
+    modified: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    ctime_sec: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+}
+
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
+fn runtime_file_stamp(
+    metadata: &std::fs::Metadata,
+    _file: Option<&File>,
+) -> Option<RuntimeFileStamp> {
+    let modified = metadata.modified().ok();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(RuntimeFileStamp {
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+            modified,
+            ctime_sec: metadata.ctime(),
+            ctime_nsec: metadata.ctime_nsec(),
+        })
+    }
+    #[cfg(windows)]
+    {
+        let file = _file?;
+        let identity = filesystem_identity(file).ok()?;
+        Some(RuntimeFileStamp {
+            dev: identity.device,
+            ino: identity.inode,
+            modified,
+        })
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        None
+    }
+}
+
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
+#[must_use]
+pub struct VerifiedRuntimeTreeGuard {
+    #[cfg(windows)]
+    _handles: Vec<Arc<File>>,
+}
+
+#[cfg(all(not(debug_assertions), not(feature = "windows-distribution")))]
+fn verify_pi_runtime_tree(runtime_dir: &Path) -> Result<VerifiedRuntimeTreeGuard, PiError> {
+    verify_pinned_runtime_tree(runtime_dir, env!("LOUPIST_PI_RUNTIME_TREE_SHA256"))
+}
+
+#[cfg(any(not(debug_assertions), all(windows, feature = "windows-distribution")))]
 pub(crate) fn verify_pinned_runtime_tree(
     runtime_dir: &Path,
     expected: &str,
-) -> Result<Vec<File>, PiError> {
-    let (tree_digest, handles) = pi_runtime_tree_digest(runtime_dir)?;
-    if tree_digest != expected {
-        return Err(PiError::UntrustedRuntime);
-    }
-    Ok(handles)
+) -> Result<VerifiedRuntimeTreeGuard, PiError> {
+    static SHARED_CACHE: OnceLock<PinnedRuntimeTreeCache> = OnceLock::new();
+    let cache = SHARED_CACHE.get_or_init(PinnedRuntimeTreeCache::default);
+    verify_pinned_runtime_tree_with_cache(cache, runtime_dir, expected)
 }
 
-#[cfg(not(debug_assertions))]
-fn pi_runtime_tree_digest(runtime_dir: &Path) -> Result<(String, Vec<File>), PiError> {
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
+pub(crate) fn verify_pinned_runtime_tree_with_cache(
+    cache: &PinnedRuntimeTreeCache,
+    runtime_dir: &Path,
+    expected: &str,
+) -> Result<VerifiedRuntimeTreeGuard, PiError> {
+    let verified = pi_runtime_tree_digest(cache, runtime_dir)?;
+    if verified.digest != expected {
+        return Err(PiError::UntrustedRuntime);
+    }
+    if !verified.pending_inserts.is_empty() {
+        const MAX_CACHED_ENTRIES: usize = 20_000;
+        let mut guard = cache.files.lock().unwrap_or_else(|e| e.into_inner());
+        for (path, entry) in verified.pending_inserts {
+            if guard.len() >= MAX_CACHED_ENTRIES && !guard.contains_key(&path) {
+                break;
+            }
+            guard.insert(path, entry);
+        }
+    }
+    Ok(verified.guard)
+}
+
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
+struct VerifiedRuntimeTree {
+    digest: String,
+    guard: VerifiedRuntimeTreeGuard,
+    pending_inserts: Vec<(PathBuf, CachedRuntimeFile)>,
+}
+
+#[cfg(any(
+    test,
+    not(debug_assertions),
+    all(windows, feature = "windows-distribution")
+))]
+fn pi_runtime_tree_digest(
+    cache: &PinnedRuntimeTreeCache,
+    runtime_dir: &Path,
+) -> Result<VerifiedRuntimeTree, PiError> {
     let mut records = Vec::new();
+    #[cfg(windows)]
     let mut handles = Vec::new();
+    let mut pending_inserts = Vec::new();
     let mut entries = 0_usize;
     let mut bytes = 0_u64;
     collect_pi_runtime_tree(
+        cache,
         runtime_dir,
-        runtime_dir,
-        0,
         &mut entries,
         &mut bytes,
         &mut records,
+        #[cfg(windows)]
         &mut handles,
+        &mut pending_inserts,
     )?;
     records.sort_by(|left, right| left.0.cmp(&right.0));
     let mut tree = Sha256::new();
@@ -975,106 +1114,379 @@ fn pi_runtime_tree_digest(runtime_dir: &Path) -> Result<(String, Vec<File>), PiE
         tree.update(size.to_be_bytes());
         tree.update(digest);
     }
-    Ok((hex::encode(tree.finalize()), handles))
+    Ok(VerifiedRuntimeTree {
+        digest: hex::encode(tree.finalize()),
+        guard: VerifiedRuntimeTreeGuard {
+            #[cfg(windows)]
+            _handles: handles,
+        },
+        pending_inserts,
+    })
 }
 
-#[cfg(not(debug_assertions))]
-#[allow(clippy::too_many_arguments)]
+#[cfg(all(unix, any(test, not(debug_assertions))))]
 fn collect_pi_runtime_tree(
-    root: &Path,
-    directory: &Path,
+    cache: &PinnedRuntimeTreeCache,
+    runtime_dir: &Path,
+    entries: &mut usize,
+    bytes: &mut u64,
+    records: &mut Vec<(String, u8, u64, [u8; 32])>,
+    pending_inserts: &mut Vec<(PathBuf, CachedRuntimeFile)>,
+) -> Result<(), PiError> {
+    use rustix::fs::{open, Mode, OFlags};
+
+    let root_fd = open(
+        runtime_dir,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|_| PiError::UntrustedRuntime)?;
+    let root_dir = File::from(root_fd);
+    collect_pi_runtime_dir_unix(
+        cache,
+        &root_dir,
+        runtime_dir,
+        "",
+        0,
+        entries,
+        bytes,
+        records,
+        pending_inserts,
+    )
+}
+
+#[cfg(all(unix, any(test, not(debug_assertions))))]
+#[allow(clippy::too_many_arguments)]
+fn collect_pi_runtime_dir_unix(
+    cache: &PinnedRuntimeTreeCache,
+    dir: &File,
+    dir_path: &Path,
+    rel_prefix: &str,
     depth: usize,
     entries: &mut usize,
     bytes: &mut u64,
     records: &mut Vec<(String, u8, u64, [u8; 32])>,
-    _windows_handles: &mut Vec<File>,
+    pending_inserts: &mut Vec<(PathBuf, CachedRuntimeFile)>,
 ) -> Result<(), PiError> {
+    use rustix::fs::{openat, statat, AtFlags, Dir, FileType, Mode, OFlags};
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
     const MAX_ENTRIES: usize = 20_000;
     const MAX_DEPTH: usize = 64;
     const MAX_BYTES: u64 = 512 * 1024 * 1024;
     if depth > MAX_DEPTH {
         return Err(PiError::UntrustedRuntime);
     }
-    #[cfg(windows)]
-    _windows_handles
-        .push(open_directory_no_reparse(directory).map_err(|_| PiError::UntrustedRuntime)?);
-    for entry in std::fs::read_dir(directory)? {
-        let entry = entry?;
+
+    let stream = Dir::read_from(dir).map_err(io::Error::from)?;
+    for entry in stream {
+        let entry = entry.map_err(io::Error::from)?;
+        let name_bytes = entry.file_name().to_bytes();
+        if name_bytes == b"." || name_bytes == b".." {
+            continue;
+        }
         *entries += 1;
         if *entries > MAX_ENTRIES {
             return Err(PiError::UntrustedRuntime);
         }
-        let path = entry.path();
-        let metadata = std::fs::symlink_metadata(&path)?;
-        if metadata.file_type().is_symlink()
-            || cfg!(windows) && pi_windows_metadata_is_reparse(&metadata)
-        {
-            return Err(PiError::UntrustedRuntime);
-        }
-        let relative = path
-            .strip_prefix(root)
-            .map_err(|_| PiError::UntrustedRuntime)?
-            .to_str()
-            .ok_or(PiError::UntrustedRuntime)?
-            .replace(std::path::MAIN_SEPARATOR, "/");
-        if metadata.is_dir() {
-            records.push((relative, b'd', 0, [0; 32]));
-            collect_pi_runtime_tree(
-                root,
-                &path,
-                depth + 1,
-                entries,
-                bytes,
-                records,
-                _windows_handles,
-            )?;
-        } else if metadata.is_file() {
-            *bytes = bytes.saturating_add(metadata.len());
-            if *bytes > MAX_BYTES {
-                return Err(PiError::UntrustedRuntime);
-            }
-            #[cfg(windows)]
-            let mut file = open_regular_no_reparse(&path).map_err(|_| PiError::UntrustedRuntime)?;
-            #[cfg(not(windows))]
-            let mut file = {
-                let mut options = OpenOptions::new();
-                options.read(true);
-                #[cfg(unix)]
-                options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
-                options.open(&path)?
-            };
-            let mut digest = Sha256::new();
-            let mut total = 0_u64;
-            let mut buffer = [0_u8; 64 * 1024];
-            loop {
-                let read = file.read(&mut buffer)?;
-                if read == 0 {
-                    break;
-                }
-                total += read as u64;
-                digest.update(&buffer[..read]);
-            }
-            if total != metadata.len() {
-                return Err(PiError::UntrustedRuntime);
-            }
-            records.push((relative, b'f', total, digest.finalize().into()));
-            #[cfg(windows)]
-            _windows_handles.push(file);
+        let name_str = std::str::from_utf8(name_bytes).map_err(|_| PiError::UntrustedRuntime)?;
+        let relative = if rel_prefix.is_empty() {
+            name_str.to_owned()
         } else {
-            return Err(PiError::UntrustedRuntime);
+            format!("{rel_prefix}/{name_str}")
+        };
+        let path = dir_path.join(OsStr::from_bytes(name_bytes));
+        let stat =
+            statat(dir, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW).map_err(io::Error::from)?;
+        match FileType::from_raw_mode(stat.st_mode) {
+            FileType::Directory => {
+                records.push((relative.clone(), b'd', 0, [0; 32]));
+                let child_fd = openat(
+                    dir,
+                    entry.file_name(),
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )
+                .map_err(|_| PiError::UntrustedRuntime)?;
+                let child_dir = File::from(child_fd);
+                collect_pi_runtime_dir_unix(
+                    cache,
+                    &child_dir,
+                    &path,
+                    &relative,
+                    depth + 1,
+                    entries,
+                    bytes,
+                    records,
+                    pending_inserts,
+                )?;
+            }
+            FileType::RegularFile => {
+                let fd = openat(
+                    dir,
+                    entry.file_name(),
+                    OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )
+                .map_err(|_| PiError::UntrustedRuntime)?;
+                let mut file = File::from(fd);
+                let opened_meta = file.metadata()?;
+                if !opened_meta.is_file() {
+                    return Err(PiError::UntrustedRuntime);
+                }
+                let len = opened_meta.len();
+                *bytes = bytes.saturating_add(len);
+                if *bytes > MAX_BYTES {
+                    return Err(PiError::UntrustedRuntime);
+                }
+                let stamp = runtime_file_stamp(&opened_meta, Some(&file));
+                let cached_digest = stamp.and_then(|stamp| {
+                    let guard = cache.files.lock().unwrap_or_else(|e| e.into_inner());
+                    guard
+                        .get(&path)
+                        .filter(|cached| cached.len == len && cached.identity == stamp)
+                        .map(|cached| cached.digest)
+                });
+                let digest_bytes = if let Some(digest_bytes) = cached_digest {
+                    digest_bytes
+                } else {
+                    let mut digest = Sha256::new();
+                    let mut total = 0_u64;
+                    let mut buffer = [0_u8; 64 * 1024];
+                    loop {
+                        let read = file.read(&mut buffer)?;
+                        if read == 0 {
+                            break;
+                        }
+                        total += read as u64;
+                        digest.update(&buffer[..read]);
+                    }
+                    if total != len {
+                        return Err(PiError::UntrustedRuntime);
+                    }
+                    let digest_bytes: [u8; 32] = digest.finalize().into();
+                    if let Some(stamp) = stamp {
+                        pending_inserts.push((
+                            path,
+                            CachedRuntimeFile {
+                                len,
+                                identity: stamp,
+                                digest: digest_bytes,
+                            },
+                        ));
+                    }
+                    digest_bytes
+                };
+                records.push((relative, b'f', len, digest_bytes));
+            }
+            _ => return Err(PiError::UntrustedRuntime),
         }
     }
     Ok(())
 }
 
-#[cfg(all(windows, not(debug_assertions)))]
-fn pi_windows_metadata_is_reparse(metadata: &std::fs::Metadata) -> bool {
-    metadata_is_reparse(metadata)
+#[cfg(all(
+    windows,
+    any(test, not(debug_assertions), feature = "windows-distribution")
+))]
+#[allow(clippy::too_many_arguments)]
+fn collect_pi_runtime_tree(
+    cache: &PinnedRuntimeTreeCache,
+    runtime_dir: &Path,
+    entries: &mut usize,
+    bytes: &mut u64,
+    records: &mut Vec<(String, u8, u64, [u8; 32])>,
+    handles: &mut Vec<Arc<File>>,
+    pending_inserts: &mut Vec<(PathBuf, CachedRuntimeFile)>,
+) -> Result<(), PiError> {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_LIST_DIRECTORY, FILE_TRAVERSE};
+    const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
+
+    let read_access = FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE;
+    let root_dir = open_directory_no_reparse_with_access(runtime_dir, read_access)
+        .map_err(|_| PiError::UntrustedRuntime)?;
+    collect_pi_runtime_dir_windows(
+        cache,
+        Arc::new(root_dir),
+        runtime_dir,
+        "",
+        0,
+        entries,
+        bytes,
+        records,
+        handles,
+        pending_inserts,
+    )
 }
 
-#[cfg(all(not(windows), not(debug_assertions)))]
-fn pi_windows_metadata_is_reparse(_metadata: &std::fs::Metadata) -> bool {
-    false
+#[cfg(all(
+    windows,
+    any(test, not(debug_assertions), feature = "windows-distribution")
+))]
+#[allow(clippy::too_many_arguments)]
+fn collect_pi_runtime_dir_windows(
+    cache: &PinnedRuntimeTreeCache,
+    dir: Arc<File>,
+    dir_path: &Path,
+    rel_prefix: &str,
+    depth: usize,
+    entries: &mut usize,
+    bytes: &mut u64,
+    records: &mut Vec<(String, u8, u64, [u8; 32])>,
+    handles: &mut Vec<Arc<File>>,
+    pending_inserts: &mut Vec<(PathBuf, CachedRuntimeFile)>,
+) -> Result<(), PiError> {
+    use std::ops::ControlFlow;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_GENERIC_READ,
+        FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
+    };
+    const MAX_ENTRIES: usize = 20_000;
+    const MAX_DEPTH: usize = 64;
+    const MAX_BYTES: u64 = 512 * 1024 * 1024;
+    const FILE_OPEN: u32 = 1;
+    const FILE_DIRECTORY_FILE: u32 = 1;
+    const FILE_NON_DIRECTORY_FILE: u32 = 0x40;
+
+    if depth > MAX_DEPTH {
+        return Err(PiError::UntrustedRuntime);
+    }
+    // Retain directory handles (without FILE_SHARE_DELETE) without mutating
+    // installed directory permissions or DACLs.
+    handles.push(dir.clone());
+    let walk = for_each_directory_entry(&dir, |entry| -> Result<ControlFlow<()>, PiError> {
+        *entries += 1;
+        if *entries > MAX_ENTRIES {
+            return Err(PiError::UntrustedRuntime);
+        }
+        if (entry.attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return Err(PiError::UntrustedRuntime);
+        }
+        let name_str = entry.name.to_str().ok_or(PiError::UntrustedRuntime)?;
+        let relative = if rel_prefix.is_empty() {
+            name_str.to_owned()
+        } else {
+            format!("{rel_prefix}/{name_str}")
+        };
+        let path = dir_path.join(&entry.name);
+        if (entry.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 {
+            records.push((relative.clone(), b'd', 0, [0; 32]));
+            // SAFETY: no security descriptor is passed.
+            let child_dir = unsafe {
+                open_child_no_reparse(
+                    &dir,
+                    &entry.name,
+                    FILE_LIST_DIRECTORY | FILE_TRAVERSE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    FILE_OPEN,
+                    FILE_DIRECTORY_FILE,
+                    None,
+                )
+            }
+            .map_err(|_| PiError::UntrustedRuntime)?;
+            collect_pi_runtime_dir_windows(
+                cache,
+                Arc::new(child_dir),
+                &path,
+                &relative,
+                depth + 1,
+                entries,
+                bytes,
+                records,
+                handles,
+                pending_inserts,
+            )?;
+        } else {
+            // SAFETY: no security descriptor is passed.
+            let mut file = unsafe {
+                open_child_no_reparse(
+                    &dir,
+                    &entry.name,
+                    FILE_GENERIC_READ,
+                    FILE_SHARE_READ,
+                    FILE_OPEN,
+                    FILE_NON_DIRECTORY_FILE,
+                    None,
+                )
+            }
+            .map_err(|_| PiError::UntrustedRuntime)?;
+            if !file_is_regular_disk(&file) {
+                return Err(PiError::UntrustedRuntime);
+            }
+            let (_, _, attrs) = file_information(&file).map_err(|_| PiError::UntrustedRuntime)?;
+            if (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 {
+                return Err(PiError::UntrustedRuntime);
+            }
+            let opened_meta = file.metadata()?;
+            let len = opened_meta.len();
+            *bytes = bytes.saturating_add(len);
+            if *bytes > MAX_BYTES {
+                return Err(PiError::UntrustedRuntime);
+            }
+            let stamp = runtime_file_stamp(&opened_meta, Some(&file));
+            let cached_digest = stamp.and_then(|stamp| {
+                let guard = cache.files.lock().unwrap_or_else(|e| e.into_inner());
+                guard
+                    .get(&path)
+                    .filter(|cached| cached.len == len && cached.identity == stamp)
+                    .map(|cached| (cached.digest, cached.handle.clone()))
+            });
+            let (digest_bytes, retained_handle) =
+                if let Some((digest_bytes, handle)) = cached_digest {
+                    (digest_bytes, handle)
+                } else {
+                    let mut digest = Sha256::new();
+                    let mut total = 0_u64;
+                    let mut buffer = [0_u8; 64 * 1024];
+                    loop {
+                        let read = file.read(&mut buffer)?;
+                        if read == 0 {
+                            break;
+                        }
+                        total += read as u64;
+                        digest.update(&buffer[..read]);
+                    }
+                    if total != len {
+                        return Err(PiError::UntrustedRuntime);
+                    }
+                    let digest_bytes: [u8; 32] = digest.finalize().into();
+                    let handle = Arc::new(file);
+                    if let Some(stamp) = stamp {
+                        pending_inserts.push((
+                            path,
+                            CachedRuntimeFile {
+                                len,
+                                identity: stamp,
+                                digest: digest_bytes,
+                                handle: handle.clone(),
+                            },
+                        ));
+                    }
+                    (digest_bytes, handle)
+                };
+            handles.push(retained_handle);
+            records.push((relative, b'f', len, digest_bytes));
+        }
+        Ok(ControlFlow::Continue(()))
+    });
+    match walk {
+        Ok(_) => Ok(()),
+        Err(DirectoryWalkError::Visitor(err)) => Err(err),
+        Err(DirectoryWalkError::Io(_)) => Err(PiError::UntrustedRuntime),
+    }
+}
+
+#[cfg(all(not(any(unix, windows)), any(test, not(debug_assertions))))]
+fn collect_pi_runtime_tree(
+    _cache: &PinnedRuntimeTreeCache,
+    _runtime_dir: &Path,
+    _entries: &mut usize,
+    _bytes: &mut u64,
+    _records: &mut Vec<(String, u8, u64, [u8; 32])>,
+    _pending_inserts: &mut Vec<(PathBuf, CachedRuntimeFile)>,
+) -> Result<(), PiError> {
+    Err(PiError::UntrustedRuntime)
 }
 
 fn pinned_pi_archive_sha256() -> Option<&'static str> {
@@ -1423,7 +1835,6 @@ pub struct PiProcess {
     next_id: AtomicU64,
     host_context_file: Option<BootstrapFile>,
     broker_token: Option<BrokerTokenHandoff>,
-    #[cfg(all(windows, feature = "windows-distribution"))]
     _runtime: Option<VerifiedPiRuntime>,
 }
 
@@ -1511,7 +1922,7 @@ impl PiProcess {
         host_context_file: Option<BootstrapFile>,
         broker_token: Option<BrokerTokenHandoff>,
     ) -> Result<Self, PiError> {
-        let _verified_runtime = {
+        let verified_runtime = {
             let executable = executable.to_path_buf();
             let runtime_dir = runtime_dir.to_path_buf();
             verify_runtime_on_blocking_pool(move || verify_pi_runtime(&executable, &runtime_dir))
@@ -1524,19 +1935,14 @@ impl PiProcess {
             environment,
             broker_token.as_ref(),
         );
-        let process = Self::spawn_rpc(
+        let mut process = Self::spawn_rpc(
             command,
             executable,
             lease_dir,
             host_context_file,
             broker_token,
         )?;
-        #[cfg(all(windows, feature = "windows-distribution"))]
-        let process = {
-            let mut process = process;
-            process._runtime = Some(_verified_runtime);
-            process
-        };
+        process._runtime = Some(verified_runtime);
         Ok(process)
     }
 
@@ -1614,7 +2020,6 @@ impl PiProcess {
             next_id: AtomicU64::new(1),
             host_context_file,
             broker_token,
-            #[cfg(all(windows, feature = "windows-distribution"))]
             _runtime: None,
         })
     }

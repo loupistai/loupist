@@ -3,10 +3,7 @@
 use super::{client_location, OfficialClient};
 use crate::app::CommandError;
 use serde::{Deserialize, Serialize};
-use std::{
-    io,
-    path::{Path, PathBuf},
-};
+use std::{io, path::Path};
 use tauri::Manager;
 
 #[derive(Deserialize)]
@@ -54,7 +51,7 @@ pub(crate) async fn provider_check_client(
             .map_err(crate::commands::map_internal)?,
     );
     #[cfg(not(windows))]
-    let local: Option<PathBuf> = None;
+    let local: Option<std::path::PathBuf> = None;
     let client = request.client;
     let path = client_location(client, &home, local.as_deref());
     // Admission stays with the blocking read if the WebView disappears.

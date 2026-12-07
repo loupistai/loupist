@@ -241,7 +241,7 @@ fn open_with(
     #[cfg(windows)]
     let _parents = match workspace_files::relative_path(input) {
         Ok(relative) => {
-            match super::windows::open_parent_directories_no_reparse(&root.path().join(relative)) {
+            match super::windows::open_workspace_parent_directories(&root.path().join(relative)) {
                 Ok(guards) => guards,
                 Err(_) => {
                     return WorkspaceDocumentOpen::Refused {
@@ -261,17 +261,17 @@ fn open_with(
         Ok((relative, file)) => {
             let path = root.path().join(relative);
             #[cfg(windows)]
-            let _named_file = {
-                use super::windows::{filesystem_identity, open_regular_no_reparse};
+            let (_named_guard, dispatch_file) = {
+                use super::windows::{filesystem_identity, open_for_attributes_deny_write};
                 let checked = || {
-                    let named = open_regular_no_reparse(&path)?;
+                    let named = open_for_attributes_deny_write(&path)?;
                     if filesystem_identity(&file)? != filesystem_identity(&named)? {
                         return Err(io::Error::other("document path changed"));
                     }
                     Ok(named)
                 };
                 match checked() {
-                    Ok(named) => named,
+                    Ok(named) => (named, file),
                     Err(_) => {
                         return WorkspaceDocumentOpen::Refused {
                             reason: DocumentRefusal::InaccessibleFile,
@@ -279,13 +279,15 @@ fn open_with(
                     }
                 }
             };
-            match dispatch(&file, &path) {
+            #[cfg(not(windows))]
+            let dispatch_file = file;
+            match dispatch(&dispatch_file, &path) {
                 Ok(application_name) => WorkspaceDocumentOpen::Requested { application_name },
                 Err(error) => {
                     let description = error.to_string();
                     let reason = description.split_whitespace().collect::<Vec<_>>().join(" ");
                     WorkspaceDocumentOpen::HandlerUnavailable {
-                        application_name: application_name(&file),
+                        application_name: application_name(&dispatch_file),
                         reason: (!reason.is_empty()).then(|| crate::util::shorten(&reason, 384)),
                     }
                 }
@@ -523,15 +525,18 @@ fn dispatch(_: &File, path: &Path) -> io::Result<Option<String>> {
 
     const COINIT_APARTMENTTHREADED: u32 = 0x2;
     const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
-    let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    const RPC_E_CHANGED_MODE: i32 = 0x8001_0106_u32 as i32;
+    let simplified = dunce::simplified(path);
+    let wide_path: Vec<_> = simplified.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: establish COM on the current blocking thread for shell handlers.
+    // Reuse an existing incompatible apartment rather than failing dispatch.
     let initialized = unsafe {
         CoInitializeEx(
             ptr::null_mut(),
             COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE,
         )
     };
-    if initialized < 0 {
+    if initialized < 0 && initialized != RPC_E_CHANGED_MODE {
         return Err(io::Error::other("document handler unavailable"));
     }
     // SAFETY: the checked file pathname is NUL-terminated and pinned by
@@ -540,14 +545,16 @@ fn dispatch(_: &File, path: &Path) -> io::Result<Option<String>> {
         ShellExecuteW(
             ptr::null_mut(),
             ptr::null(),
-            path.as_ptr(),
+            wide_path.as_ptr(),
             ptr::null(),
             ptr::null(),
             1,
         )
     };
-    // SAFETY: balance this thread's successful CoInitializeEx.
-    unsafe { CoUninitialize() }
+    if initialized >= 0 {
+        // SAFETY: balance this thread's successful CoInitializeEx.
+        unsafe { CoUninitialize() }
+    }
     if result > 32 {
         Ok(None)
     } else {
@@ -727,6 +734,60 @@ mod tests {
         assert_eq!(
             admit(&root, "alias.txt").unwrap_err(),
             DocumentRefusal::UnsafeDocument
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_dispatch_retains_deny_write_guard_against_concurrent_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = BoundLoupistRoot::open_unbound(dir.path().canonicalize().unwrap()).unwrap();
+        let path = root.path().join("report.txt");
+        std::fs::write(&path, b"validated content\n").unwrap();
+
+        let opened = open_with(&root, "report.txt", |_file, target| {
+            // While dispatch is running, an in-place writer must be denied by the retained share mode.
+            let write_attempt = std::fs::OpenOptions::new().write(true).open(target);
+            assert!(
+                write_attempt.is_err(),
+                "concurrent in-place write succeeded during Windows dispatch"
+            );
+            Ok(Some("Editor".into()))
+        });
+        assert_eq!(
+            opened,
+            WorkspaceDocumentOpen::Requested {
+                application_name: Some("Editor".into())
+            }
+        );
+        // Once open_with returns and guards drop, ordinary writes work again.
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_dispatch_reads_admitted_descriptor_even_if_path_is_written_in_place_after_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = BoundLoupistRoot::open_unbound(dir.path().canonicalize().unwrap()).unwrap();
+        let path = root.path().join("report.txt");
+        std::fs::write(&path, b"validated content\n").unwrap();
+
+        let opened = open_with(&root, "report.txt", |mut file, target| {
+            // Simulate concurrent atomic replacement on disk while dispatch owns `file`:
+            // reading through the admitted descriptor afterward still yields the verified content.
+            let tmp = root.path().join("report.tmp");
+            std::fs::write(&tmp, b"late replacement\n").unwrap();
+            std::fs::rename(&tmp, target).unwrap();
+            let mut after = String::new();
+            file.read_to_string(&mut after).unwrap();
+            assert_eq!(after, "validated content\n");
+            Ok(Some("Editor".into()))
+        });
+        assert_eq!(
+            opened,
+            WorkspaceDocumentOpen::Requested {
+                application_name: Some("Editor".into())
+            }
         );
     }
 }

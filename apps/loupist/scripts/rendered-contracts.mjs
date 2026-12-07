@@ -8,8 +8,6 @@ const plan = "[data-deep-research-plan]";
 const learn = "[data-deep-research-keep-learning]";
 const title = '[data-testid="loupist-chat-button"][data-thread-id="preview-chat"]';
 const notification = '[data-testid="update-notification-card"]';
-const asset = ".asset-page";
-const since = ".since-read";
 const update = ".update-card";
 const pause = () => new Promise(resolve => setTimeout(resolve, 35));
 
@@ -352,6 +350,66 @@ export const renderedScenarios = new Map([
     await probe({ kind: "hit", root: controls });
     const title = await js(() => document.querySelector(".schedule-task-detail h2").textContent);
     assert.ok(title.trim(), "The saved legacy task should have a title");
+  }],
+  ["schedule-check-awaiting", async ({ cell, click, escape, js, probe, wait }) => {
+    await assertPlainSides(js, ".schedule-task");
+    await assertPlainSides(js, '.schedule-task[data-current="true"]');
+    await assertPlainSides(js, ".schedule-detail-card");
+    await assertPlainSides(js, ".schedule-task-detail");
+
+    const metrics = await js(() => {
+      const detail = document.querySelector(".schedule-task-detail");
+      const list = document.querySelector(".schedule-list");
+      const actionRow = detail.querySelector(".schedule-task-actions");
+      const buttons = [...actionRow.querySelectorAll("button")].map(btn => ({
+        text: btn.textContent?.trim() ?? "",
+        top: btn.getBoundingClientRect().top,
+        bottom: btn.getBoundingClientRect().bottom,
+      }));
+      const summaryText = detail.querySelector(".schedule-summary-card")?.textContent ?? "";
+      return {
+        hasBackButton: Boolean(detail.querySelector(":scope > .briefings-back")),
+        listInert: list?.hasAttribute("inert") ?? false,
+        listHidden: list?.getAttribute("aria-hidden") === "true",
+        overflowX: detail.scrollWidth > detail.clientWidth,
+        buttons,
+        summaryText,
+      };
+    });
+
+    assert.equal(metrics.overflowX, false, `Horizontal overflow in detail: ${JSON.stringify(metrics)}`);
+    assert.equal(metrics.buttons.length, 3, `Expected max 2 action buttons + overflow menu: ${JSON.stringify(metrics.buttons)}`);
+    assert.ok(!metrics.buttons.some(btn => /Run now|지금 실행/u.test(btn.text)), `Run now must not appear while awaiting confirmation: ${JSON.stringify(metrics.buttons)}`);
+    assert.doesNotMatch(metrics.summaryText, /Band percent|변동 폭 기준|Reads:|읽는 것|—/u);
+    assert.match(metrics.summaryText, cell.locale === "ko"
+      ? /삼성전자에 관한 사실이 끝나거나, 다시 유효해지거나, 상충되거나, 렌즈 섹션이 오래되었을 때/u
+      : /A fact about Samsung Electronics ended, is current again or is contradicted, or a Lens section went out of date/u);
+
+    if (cell.size === "700x560") {
+      assert.equal(metrics.hasBackButton, true, "Narrow view must show <- Schedule back button");
+      assert.equal(metrics.listInert, true, "Covered narrow list must be inert");
+      assert.equal(metrics.listHidden, true, "Covered narrow list must be aria-hidden");
+      await probe({ kind: "hit", root: ".schedule-task-detail > .briefings-back" });
+      await click(".schedule-task-detail > .briefings-back");
+      await wait(".schedule-list:not([inert])");
+      await click('[data-schedule-task][data-status="awaiting"] .schedule-task-summary');
+      await wait('.schedule-task-detail [data-trigger-state="proposed"]');
+    } else {
+      assert.equal(metrics.hasBackButton, false, "Desktop split view must hide <- Schedule back button");
+      assert.equal(metrics.listInert, false, "Desktop split list must stay interactive");
+      const tops = metrics.buttons.map(btn => btn.top);
+      assert.ok(Math.max(...tops) - Math.min(...tops) <= 4, `Action buttons must align on one row: ${JSON.stringify(metrics.buttons)}`);
+    }
+
+    assert.ok(await js(() => {
+      const heading = document.querySelector(".schedule-task-detail h2");
+      heading.focus();
+      return document.activeElement === heading;
+    }), "Escape should start in the detail");
+    await escape();
+    await wait(".schedule-task-detail", false);
+    await wait(".schedule-list:not([inert])");
+    await wait('[data-schedule-task][data-status="awaiting"] .schedule-task-summary:focus');
   }],
   ...[["chat-question-card", ".question-card", ".question-card-options"], ["chat-approval-card", ".approval-card", ".approval-card-actions"]].map(([scenario, selector, group]) => [
     scenario, async ({ js, probe, scroll }) => {
@@ -920,118 +978,102 @@ export const renderedScenarios = new Map([
     }
     await probe({ kind: "user-select", root: `${card} :is([data-grid-export], [data-grid-more])`, expected: "none" });
   }],
-  ["following-few", async ({ wait, js, probe }) => {
+  ["following-few", async ({ wait, js, probe, click, key, escape, cell }) => {
     const list = "[data-testid=following-page]";
     await wait(list + " .market-price");
     const layout = await js(selector => {
-      const pane = document.querySelector(selector);
+      const shell = document.querySelector(selector);
+      const pane = shell.querySelector(".following-pane") ?? shell;
       pane.style.width = "520px";
       const row = pane.querySelector(".following-row:has(.market-price)");
       row.scrollIntoView({ block: "center" });
       const box = sel => row.querySelector(sel).getBoundingClientRect();
       const bounds = row.getBoundingClientRect();
       const edge = document.elementFromPoint(bounds.left + 2, bounds.top + 4);
+      const askBox = row.querySelector(".following-ask-btn")?.getBoundingClientRect();
       return {
         edgeOpensAsset: row.querySelector("button.following-open").contains(edge),
         narrow: pane.getBoundingClientRect().width,
         wrapped: box(".following-quote").top >= box(".following-names").bottom,
         menuAtTop: box('[aria-haspopup="menu"]').top < box(".following-names").bottom,
+        askFits: !askBox || askBox.right <= bounds.right + 1,
         overflow: pane.scrollWidth - pane.clientWidth,
       };
     }, list);
     assert.equal(layout.narrow, 520);
-    assert.ok(layout.edgeOpensAsset && layout.wrapped && layout.menuAtTop && layout.overflow <= 1, JSON.stringify(layout));
-    await probe({ kind: "hit", root: list + ' [data-ticker="HNP"] .following-open' });
-  }],
-  ["asset-sidebar-contract", async ({ probe, scroll, click, wait, js, cell, resize }) => {
-    await wait('[data-testid="asset-schedule-draft"]');
-    const { content: assetName } = await probe({ kind: "copy", root: ".asset-page-title h1" });
-    await probe({ kind: "copy", root: ".asset-page-header" });
-    await probe({ kind: "copy", root: `${asset} .asset-quote [data-price-date]` });
-    await probe({ kind: "copy", root: `${asset} .asset-history` });
-    const side = ".asset-page-side";
-    const sidebar = await probe({ kind: "container", root: side, width: cell.size === "1280x820" ? 320 : undefined });
-    const main = await probe({ kind: "container", root: ".asset-page-main" });
-    if (cell.size === "1280x820") assert.ok(sidebar.bounds.left >= main.bounds.right, "Asset sidebar must be beside the research column");
-    else assert.ok(sidebar.bounds.top >= main.bounds.bottom && Math.abs(sidebar.bounds.left - main.bounds.left) <= 1, "Asset sidebar must stack below the research column");
+    assert.ok(layout.edgeOpensAsset && layout.wrapped && layout.menuAtTop && layout.askFits && layout.overflow <= 1, JSON.stringify(layout));
+    const hanul = list + ' [data-ticker="HNP"] .following-open';
+    await probe({ kind: "hit", root: hanul });
+    const pane = list + " .following-pane";
+    await js(selector => document.querySelector(selector).style.removeProperty("width"), pane);
 
-    for (const root of [".asset-thesis", since, ".asset-bot-card", ".asset-lines-card", ".asset-line-row"]) {
+    const drawer = '[data-testid="asset-brief-drawer"]';
+    const backgroundRow = list + ' [data-ticker="NVDA"] .following-open';
+    await click(hanul);
+    await wait(drawer);
+    const focusedIn = selector => js(s => document.querySelector(s)?.contains(document.activeElement), selector);
+    assert.ok(await focusedIn(drawer), "Opening a brief must move focus into the drawer");
+
+    if (cell.size === "700x560") {
+      await wait(".asset-brief-backdrop");
+      await key("Tab", 9, 8); // Shift+Tab from the drawer heading.
+      assert.equal(await focusedIn(pane), false, "Shift+Tab must skip the covered Following list");
+      for (let step = 0; step < 8; step += 1) {
+        await key("Tab", 9);
+        assert.equal(await focusedIn(pane), false, "Tab must skip the covered Following list");
+      }
+      assert.equal(await js(selector => {
+        const row = document.querySelector(selector);
+        row.focus();
+        return row === document.activeElement;
+      }, backgroundRow), false, "A covered row button must be unreachable for activation");
+    } else {
+      await click(backgroundRow);
+      await wait(`${backgroundRow}[aria-current="true"]`);
+      assert.ok(await focusedIn(drawer), "Row switching must focus the newly selected brief");
+    }
+    // The Tab sequence can end on a citation chip, whose preview owns Escape.
+    await js(selector => document.querySelector(`${selector} h2`).focus({ preventScroll: true }), drawer);
+    await wait(".citation-preview", false);
+    await escape();
+    await wait(drawer, false);
+    await js(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const restoredRow = cell.size === "700x560" ? hanul : backgroundRow;
+    assert.ok(await focusedIn(restoredRow), "Closing the drawer must restore row focus");
+    const outlines = await js(selector => {
+      const trigger = document.querySelector(selector);
+      const hasOutline = element => {
+        const { outlineStyle, outlineWidth } = getComputedStyle(element);
+        return outlineStyle !== "none" && parseFloat(outlineWidth) > 0;
+      };
+      return { trigger: hasOutline(trigger), wrapper: hasOutline(trigger.closest(".following-row")) };
+    }, restoredRow);
+    assert.deepEqual(outlines, { trigger: true, wrapper: false }, "Only the focused Following control should draw an outline");
+  }],
+  ["asset-sidebar-contract", async ({ probe, scroll, click, wait, js, cell }) => {
+    const drawer = '[data-testid="asset-brief-drawer"]';
+    await wait('[data-testid="asset-schedule-draft"]');
+    const { content: assetName } = await probe({ kind: "copy", root: `${drawer} .asset-drawer-title h2` });
+    await probe({ kind: "copy", root: `${drawer} .asset-drawer-header` });
+    await probe({ kind: "copy", root: `${drawer} .asset-drawer-quote [data-price-date]` });
+    const drawerContainer = await probe({ kind: "container", root: drawer });
+    const listPane = await probe({ kind: "container", root: ".following-pane" });
+    if (cell.size === "1280x820") assert.ok(drawerContainer.bounds.left >= listPane.bounds.right - 1, "Drawer must sit beside the Following list on desktop");
+    for (const root of [`${drawer} .asset-drawer-brief`, `${drawer} .asset-drawer-tracking`, `${drawer} .asset-drawer-world-link`]) {
       await probe({ kind: "container", root });
       await probe({ kind: "copy", root });
     }
-    const figureScroll = ".asset-page .figures-scroll";
-    await wait(figureScroll + " thead");
-    const figure = await js(selector => {
-      const scroll = document.querySelector(selector);
-      const header = scroll.querySelector("thead th:last-child").getBoundingClientRect();
-      const metric = scroll.querySelector("thead th").getBoundingClientRect();
-      return { left: header.left, right: header.right, fixedRight: metric.right, edge: scroll.getBoundingClientRect().right };
-    }, figureScroll);
-    assert.ok(figure.right <= figure.edge + 1 && figure.left >= figure.fixedRight - 1, "Newest period must be fully visible: " + JSON.stringify(figure));
-    const segmented = `${since} .map-segmented`;
-    const assertSinceReadContained = async ({ dateOpen }) => {
-      await probe({ kind: "container", root: since });
-      await probe({ kind: "container", root: segmented, controls: "button", count: 3 });
-      if (dateOpen) {
-        await probe({ kind: "container", root: `${since} .app-date-field`, controls: '[data-slot="select-trigger"]', count: 3 });
-      }
-      const metrics = await js((selector) => {
-        const card = document.querySelector(selector);
-        const cardRect = card.getBoundingClientRect();
-        const offenders = [];
-        for (const el of card.querySelectorAll("button, input, [role='group'], .app-date-field, [data-slot='select-trigger'], .change-feed-row, .change-feed-row *")) {
-          if (!el.getClientRects().length || getComputedStyle(el).visibility !== "visible") continue;
-          const r = el.getBoundingClientRect();
-          if (r.right > cardRect.right + 1 || r.left < cardRect.left - 1) {
-            offenders.push({ tag: el.localName, cls: el.className, text: el.textContent?.trim().slice(0, 40), rect: r.toJSON() });
-          }
-        }
-        return { cardRect: cardRect.toJSON(), scrollWidth: card.scrollWidth, clientWidth: card.clientWidth, offenders };
-      }, since);
-      assert.ok(metrics.scrollWidth <= metrics.clientWidth + 1, `Recent changes card overflows horizontally: ${JSON.stringify(metrics)}`);
-      assert.deepEqual(metrics.offenders, [], `Controls inside Recent changes escaped card bounds: ${JSON.stringify(metrics)}`);
-    };
-    await assertSinceReadContained({ dateOpen: false });
-    for (const index of [1, 2, 3]) {
-      const control = `${segmented} button:nth-child(${index})`;
-      await scroll(control);
-      await probe({ kind: "hit", root: control });
-    }
-    // Switch to 30d and then Since date... so the date selector is verified inside the card too.
-    await click(`${segmented} button:nth-child(2)`);
-    await wait(`${segmented} button:nth-child(2)[aria-pressed="true"]`);
-    await wait(`${since} .change-feed-row [data-slot="button"]`);
-    await assertSinceReadContained({ dateOpen: false });
-
-    await click(`${segmented} button:nth-child(3)`);
-    await wait(`${since} .app-date-field`);
-    await assertSinceReadContained({ dateOpen: true });
-
-    if (cell.size === "1280x820") {
-      await resize(1440, 900);
-      await assertSinceReadContained({ dateOpen: true });
-      await click(`${segmented} button:nth-child(2)`);
-      await wait(`${segmented} button:nth-child(2)[aria-pressed="true"]`);
-      await assertSinceReadContained({ dateOpen: false });
-      await resize(1280, 820);
-    }
-    await click(`${segmented} button:nth-child(1)`);
-    await wait(`${segmented} button:nth-child(1)[aria-pressed="true"]`);
-    const world = ".asset-line-row";
-    await probe({ kind: "container", root: world });
-    const worldLayout = await js(selector => {
-      const [open, unlink] = document.querySelectorAll(selector + " button");
-      const label = open.querySelector("span");
-      const sideBySide = open.offsetTop === unlink.offsetTop;
-      return { fits: !sideBySide || open.getBoundingClientRect().right <= unlink.getBoundingClientRect().left + 1,
-        labelVisible: label.clientWidth > 0 && (label.scrollWidth <= label.clientWidth || getComputedStyle(label).textOverflow === "ellipsis") };
-    }, world);
-    assert.ok(worldLayout.fits && worldLayout.labelVisible, JSON.stringify(worldLayout));
-    if (cell.size === "1280x820") {
-      const tops = await js(selector => [...document.querySelectorAll(selector)].map(el => el.getBoundingClientRect().top), world + " button");
-      assert.ok(Math.abs(tops[0] - tops[1]) <= 2, "Both World actions share a line");
-    }
-    for (const button of [world + " button:first-child", world + " button:last-child", ".asset-page-actions button:last-child"]) {
+    const drawerMetrics = await js(selector => {
+      const el = document.querySelector(selector);
+      return {
+        hasFigures: Boolean(el.querySelector(".figures-scroll, table")),
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      };
+    }, drawer);
+    assert.equal(drawerMetrics.hasFigures, false, "Agent Brief Drawer must not render a Figures matrix");
+    assert.ok(drawerMetrics.scrollWidth <= drawerMetrics.clientWidth + 1, `Agent Brief Drawer overflows horizontally: ${JSON.stringify(drawerMetrics)}`);
+    for (const button of [`${drawer} .asset-drawer-world-link button`, `${drawer} .asset-drawer-actions button:first-child`]) {
       await scroll(button);
       await probe({ kind: "hit", root: button });
     }
@@ -1533,8 +1575,8 @@ export function chromiumContract({ evaluate, page, cell, reload }) {
     cell, probe, click, wait, move, js, reload, titleWithSidebar,
     resize: (width, height) => page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false }),
     snapshot: async clip => (await page("Page.captureScreenshot", { format: "png", clip, captureBeyondViewport: false })).data,
-    key: async (key, windowsVirtualKeyCode) => {
-      const event = { key, code: key, windowsVirtualKeyCode };
+    key: async (key, windowsVirtualKeyCode, modifiers = 0) => {
+      const event = { key, code: key, windowsVirtualKeyCode, modifiers };
       // Chromium sends the carriage return with keyDown when Enter activates a button.
       await page("Input.dispatchKeyEvent", { type: "keyDown", ...event, ...(key === "Enter" ? { text: "\r", unmodifiedText: "\r" } : {}) });
       await page("Input.dispatchKeyEvent", { type: "keyUp", ...event });

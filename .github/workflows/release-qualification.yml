@@ -392,6 +392,7 @@ jobs:
           updater = f"Loupist-{version}-darwin-aarch64.app.tar.gz"
           expected = {
               f"Loupist-{version}-aarch64-apple-darwin.dmg", "Loupist-macOS-arm64.dmg",
+              f"Loupist-{version}-x86_64-pc-windows-msvc-setup.exe.sig",
               f"Loupist-{version}-x86_64-pc-windows-msvc-setup.exe", "Loupist-Windows-x64-setup.exe",
               updater, f"{updater}.sig", f"Loupist-{version}.spdx.json",
               "latest.json", "RELEASE-METADATA.json", "SHA256SUMS",

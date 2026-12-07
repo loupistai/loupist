@@ -137,7 +137,7 @@ describe("useShellNavigation", () => {
     act(() => { result.current.setTab("following"); });
     await act(async () => { resolveSelect(true); await pending; });
     expect(result.current.tab).toBe("following");
-    expect(result.current.assetPage).toBeNull();
+    expect(result.current.followingAsset).toBeNull();
 
     const due = { kind: "checkDue" as const, scope: { loupist: "other" }, loupistId: "other", loupistName: "Other", recordId: "note-1", title: "Due", atMs: 2 };
     act(() => { pending = result.current.openAttention(due); });
@@ -154,7 +154,8 @@ describe("useShellNavigation", () => {
     act(() => {
       result.current.openAssetPage({ loupistId: "lou", assetId: "asset-1", name: "NVIDIA" });
     });
-    expect(result.current.assetPage).not.toBeNull();
+    expect(result.current.tab).toBe("following");
+    expect(result.current.followingAsset).not.toBeNull();
 
     await act(async () => {
       await result.current.openAttention({
@@ -169,7 +170,7 @@ describe("useShellNavigation", () => {
     });
 
     expect(result.current.tab).toBe("chat");
-    expect(result.current.assetPage).toBeNull();
+    expect(result.current.followingAsset).toBeNull();
     expect(onAttentionChatTarget).toHaveBeenCalledWith({
       loupistId: "lou",
       threadId: "home-lou",

@@ -11,7 +11,7 @@ use crate::{
     broker::{start_tool_broker, tool_broker_endpoint},
     commands::{
         enabled_execute_capability_ids,
-        tests::{chat, initialized_workspace, profile, seed_profile},
+        tests::{chat, profile, seed_profile},
     },
     domain::{ChatMessage, ChatRole},
     test_fixtures::chat_message,
@@ -202,12 +202,6 @@ pub(super) async fn broker_request_attributed(
     params: Value,
     call_id: Option<&str>,
 ) -> Value {
-    #[cfg(unix)]
-    let mut stream = tokio::net::UnixStream::connect(socket).await.unwrap();
-    #[cfg(windows)]
-    let mut stream = tokio::net::windows::named_pipe::ClientOptions::new()
-        .open(socket)
-        .unwrap();
     let mut request = serde_json::to_vec(&json!({
         "protocol": "loupist-tool/1",
         "id": "request-1",
@@ -218,10 +212,22 @@ pub(super) async fn broker_request_attributed(
     }))
     .unwrap();
     request.push(b'\n');
+
+    #[cfg(unix)]
+    let mut stream = tokio::net::UnixStream::connect(socket).await.unwrap();
+    #[cfg(windows)]
+    let mut stream = tokio::net::windows::named_pipe::ClientOptions::new()
+        .open(socket)
+        .unwrap();
     stream.write_all(&request).await.unwrap();
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
-    reader.read_line(&mut line).await.unwrap();
+    assert_ne!(
+        reader.read_line(&mut line).await.unwrap(),
+        0,
+        "broker closed before responding to {method} ({}-byte request)",
+        request.len()
+    );
     let response: Value = serde_json::from_str(&line).unwrap();
     let ack = json!({
         "protocol": "loupist-tool/1",
@@ -235,7 +241,11 @@ pub(super) async fn broker_request_attributed(
         .unwrap();
     reader.get_mut().shutdown().await.unwrap();
     line.clear();
-    reader.read_line(&mut line).await.unwrap();
+    assert_ne!(
+        reader.read_line(&mut line).await.unwrap(),
+        0,
+        "broker closed before committing {method}"
+    );
     assert_eq!(
         serde_json::from_str::<Value>(&line).unwrap()["committed"],
         true

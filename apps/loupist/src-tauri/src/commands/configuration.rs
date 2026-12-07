@@ -119,12 +119,23 @@ pub(crate) fn present(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn config_update(
+pub async fn config_update<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     request: ConfigUpdateRequest,
     state: State<'_, AppState>,
 ) -> Result<ConfigSnapshot, CommandError> {
+    let apply_global_theme = matches!(request.scope, ConfigScope::Global);
     // Scope changes leave their saved item pending for its own connection action.
-    crate::app::off_main_thread(&state, move |state| update_config(request, state)).await
+    let snapshot =
+        crate::app::off_main_thread(&state, move |state| update_config(request, state)).await?;
+    if apply_global_theme {
+        if let Some(window) = tauri::Manager::get_webview_window(&app, "main") {
+            let _ = window.set_theme(crate::app::tauri_theme_for_preference(
+                &snapshot.effective.appearance.theme,
+            ));
+        }
+    }
+    Ok(snapshot)
 }
 
 pub(super) fn update_config(

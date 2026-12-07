@@ -67,6 +67,31 @@ describe("startup model discovery", () => {
     expect(result.current.catalog?.models).toContainEqual(grok);
   });
 
+  it("keeps saved chat picks intact while their provider is still discovering at startup", async () => {
+    const { bridge, populated } = await emptyConnectedCatalog();
+    const first = populated.providers.find(provider => provider.credential_source !== "missing")!;
+    const second = populated.providers.find(provider => provider.id !== first.id)!;
+    const restored = { ...populated.models[0]!, id: `${second.id}/restored`, provider: second.id, name: "Restored model" };
+    const savedPick = { planProvider: undefined, modelProfileId: restored.id, thinkingLevel: "medium", runOptions: {} };
+    const initial = {
+      ...populated,
+      providers: populated.providers.map(provider => provider.id === second.id ? { ...provider, credential_source: "saved" as const } : provider),
+      models: populated.models.filter(model => model.provider !== second.id),
+    };
+    vi.mocked(bridge.modelCatalogGet).mockResolvedValue(initial);
+    vi.spyOn(bridge, "chatComposerModelRead").mockResolvedValue(savedPick);
+    const write = vi.spyOn(bridge, "chatComposerModelWrite");
+    let finish!: (catalog: ModelCatalog) => void;
+    const discover = vi.spyOn(bridge, "providerModels").mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    const { result } = renderHook(() => useModelCatalog(bridge));
+    await waitFor(() => expect(discover).toHaveBeenCalledWith(second.id));
+    expect(result.current.lastSent?.model_profile_id).toBe(restored.id);
+    expect(write).not.toHaveBeenCalled();
+    await act(async () => finish({ ...initial, models: [...initial.models, restored] }));
+    expect(result.current.lastSent?.model_profile_id).toBe(restored.id);
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("preserves deliberately hidden models without rediscovery", async () => {
     const { bridge, populated } = await emptyConnectedCatalog();
     vi.mocked(bridge.modelCatalogGet).mockResolvedValue({ ...populated, hidden_model_profile_ids: populated.models.map((model) => model.id) });
@@ -83,6 +108,121 @@ describe("startup model discovery", () => {
     const { result } = renderHook(() => useModelCatalog(bridge));
     await waitFor(() => expect(result.current.resolved).toBe(true));
     expect(result.current.settingsError).toBe("Could not load available models.");
+  });
+
+  it("preserves saved chat picks across a rejected startup discovery until retry resolves", async () => {
+    const { bridge, populated } = await emptyConnectedCatalog();
+    const target = populated.providers.find(provider => provider.credential_source !== "missing")!;
+    const restored = { ...populated.models[0]!, id: `${target.id}/restored`, provider: target.id, name: "Restored model" };
+    const chatKey = "loupist-alpha:thread-saved";
+    const savedPick = { planProvider: undefined, modelProfileId: restored.id, thinkingLevel: "medium", runOptions: {} };
+    const initial = {
+      ...populated,
+      providers: populated.providers.map(provider => provider.id === target.id ? { ...provider, credential_source: "saved" as const } : provider),
+      models: populated.models.filter(model => model.provider !== target.id),
+    };
+    const updated = { ...initial, models: [...initial.models, restored] };
+    vi.mocked(bridge.modelCatalogGet).mockResolvedValue(initial);
+    vi.spyOn(bridge, "chatComposerModelRead").mockResolvedValue(savedPick);
+    const write = vi.spyOn(bridge, "chatComposerModelWrite");
+    const discover = vi.spyOn(bridge, "providerModels")
+      .mockRejectedValueOnce(new Error("Temporary discovery timeout"))
+      .mockImplementationOnce(async () => {
+        vi.mocked(bridge.modelCatalogGet).mockResolvedValue(updated);
+        return updated;
+      });
+
+    const { result } = renderHook(() => useModelCatalog(bridge));
+    await waitFor(() => expect(result.current.resolved).toBe(true));
+    expect(discover).toHaveBeenCalledTimes(1);
+    expect(result.current.failedDiscoveryProviders.has(target.id)).toBe(true);
+    expect(result.current.settingsError).toBe("Could not load available models.");
+    act(() => result.current.restoreSelection(chatKey));
+    await waitFor(() => expect(result.current.selections[chatKey]?.model_profile_id).toBe(restored.id));
+    expect(result.current.lastSent?.model_profile_id).toBe(restored.id);
+    expect(write).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.retryModelDiscovery();
+    });
+    expect(discover).toHaveBeenCalledTimes(2);
+    expect(result.current.failedDiscoveryProviders.size).toBe(0);
+    expect(result.current.settingsError).toBeNull();
+    expect(result.current.selections[chatKey]?.model_profile_id).toBe(restored.id);
+    expect(result.current.lastSent?.model_profile_id).toBe(restored.id);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("drops a saved chat pick once an authoritative retry omits the model", async () => {
+    const { bridge, populated } = await emptyConnectedCatalog();
+    const target = populated.providers.find(provider => provider.credential_source !== "missing")!;
+    const retiredId = `${target.id}/retired`;
+    const chatKey = "loupist-alpha:thread-retired";
+    const savedPick = { planProvider: undefined, modelProfileId: retiredId, thinkingLevel: "medium", runOptions: {} };
+    const initial = {
+      ...populated,
+      providers: populated.providers.map(provider => provider.id === target.id ? { ...provider, credential_source: "saved" as const } : provider),
+      models: populated.models.filter(model => model.provider !== target.id),
+    };
+    vi.mocked(bridge.modelCatalogGet).mockResolvedValue(initial);
+    vi.spyOn(bridge, "chatComposerModelRead").mockResolvedValue(savedPick);
+    const write = vi.spyOn(bridge, "chatComposerModelWrite");
+    vi.spyOn(bridge, "providerModels")
+      .mockRejectedValueOnce(new Error("Transient network error"))
+      .mockResolvedValueOnce(initial);
+
+    const { result } = renderHook(() => useModelCatalog(bridge));
+    await waitFor(() => expect(result.current.resolved).toBe(true));
+    act(() => result.current.restoreSelection(chatKey));
+    await waitFor(() => expect(result.current.selections[chatKey]?.model_profile_id).toBe(retiredId));
+    expect(result.current.lastSent?.model_profile_id).toBe(retiredId);
+    expect(write).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.retryModelDiscovery();
+    });
+    expect(result.current.failedDiscoveryProviders.size).toBe(0);
+    expect(result.current.selections[chatKey]).toBeNull();
+    expect(result.current.lastSent).toBeUndefined();
+    expect(write).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "set",
+      chat: { loupist_id: "loupist-alpha", thread_id: "thread-retired" },
+      selection: null,
+    }));
+  });
+
+  it("clears failed discovery state and drops the pick when the failed provider is disconnected", async () => {
+    const { bridge, populated } = await emptyConnectedCatalog();
+    const target = populated.providers.find(provider => provider.credential_source !== "missing")!;
+    const pickedId = `${target.id}/saved-model`;
+    const chatKey = "loupist-alpha:thread-disconnect";
+    const savedPick = { planProvider: undefined, modelProfileId: pickedId, thinkingLevel: "medium", runOptions: {} };
+    const initial = {
+      ...populated,
+      providers: populated.providers.map(provider => provider.id === target.id ? { ...provider, credential_source: "saved" as const } : provider),
+      models: populated.models.filter(model => model.provider !== target.id),
+    };
+    vi.mocked(bridge.modelCatalogGet).mockResolvedValue(initial);
+    vi.spyOn(bridge, "chatComposerModelRead").mockResolvedValue(savedPick);
+    vi.spyOn(bridge, "providerModels").mockRejectedValueOnce(new Error("Offline"));
+    vi.spyOn(bridge, "providerDisconnect").mockResolvedValue({
+      ...initial,
+      providers: initial.providers.map(provider =>
+        provider.id === target.id ? { ...provider, credential_source: "missing" as const } : provider,
+      ),
+    });
+
+    const { result } = renderHook(() => useModelCatalog(bridge));
+    await waitFor(() => expect(result.current.resolved).toBe(true));
+    act(() => result.current.restoreSelection(chatKey));
+    await waitFor(() => expect(result.current.selections[chatKey]?.model_profile_id).toBe(pickedId));
+    expect(result.current.failedDiscoveryProviders.has(target.id)).toBe(true);
+
+    await act(async () => {
+      await result.current.providerActions.onDisconnect(target.id);
+    });
+    expect(result.current.failedDiscoveryProviders.has(target.id)).toBe(false);
+    expect(result.current.selections[chatKey]).toBeNull();
   });
 
   it("ignores an old discovery after switching bridges", async () => {

@@ -213,6 +213,24 @@ impl ConnectionServices {
             services.remove(id);
         }
     }
+
+    pub async fn shutdown(&self) {
+        let scoped = {
+            let Ok(mut services) = self.services.lock() else {
+                return;
+            };
+            std::mem::take(&mut *services)
+        };
+        for (_, entry) in scoped {
+            let mut service = entry.lock().await;
+            let sessions = std::mem::take(&mut service.sessions);
+            for (_, session) in sessions {
+                if let Session::Stdio(stdio) = session {
+                    let _ = stdio.shutdown(Duration::from_secs(1)).await;
+                }
+            }
+        }
+    }
 }
 
 pub fn for_state(state: &AppState) -> Result<SharedService, ConnectionError> {
@@ -976,7 +994,7 @@ impl Service {
                     arguments,
                     private_working_dir,
                     lease_dir,
-                    environment: config::runtime_environment(&secrets),
+                    environment: config::runtime_environment(&secrets)?,
                     bootstrap: Value::Null,
                 })
                 .await

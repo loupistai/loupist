@@ -3,7 +3,7 @@ use std::{ffi::OsStr, io::Cursor, os::windows::ffi::OsStrExt, ptr};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use image::{
     codecs::{bmp::BmpDecoder, png::PngEncoder},
-    DynamicImage, ImageDecoder, ImageError,
+    DynamicImage, ImageDecoder, ImageError, RgbaImage,
 };
 use windows_sys::Win32::System::{
     DataExchange::{
@@ -13,10 +13,10 @@ use windows_sys::Win32::System::{
     Memory::{GlobalLock, GlobalSize, GlobalUnlock},
 };
 
+use super::dib::{parse_dib_rgba, MAX_BITMAP};
 use super::ClipboardImage;
 use crate::commands::attachments::MAX_CHAT_IMAGE_ATTACHMENT_BYTES as MAX_PNG;
 
-const MAX_BITMAP: usize = 64 * 1024 * 1024;
 const CF_DIB: u32 = 8;
 const CF_DIBV5: u32 = 17;
 
@@ -54,34 +54,62 @@ impl OpenBoard {
     }
 }
 
+fn open_clipboard_with_retry() -> Option<OpenBoard> {
+    for attempt in 0..8 {
+        // Another application (such as Snipping Tool or a clipboard manager) may hold
+        // the Windows clipboard briefly after Ctrl+C / PrintScreen.
+        if unsafe { OpenClipboard(ptr::null_mut()) } != 0 {
+            return Some(OpenBoard);
+        }
+        if attempt + 1 < 8 {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+    }
+    None
+}
+
 pub(super) fn read_image() -> ClipboardImage {
     let png: Vec<_> = OsStr::new("PNG").encode_wide().chain([0]).collect();
     // SAFETY: the format name is NUL-terminated. A null HWND is valid for reading.
     let png = unsafe { RegisterClipboardFormatW(png.as_ptr()) };
-    if unsafe { OpenClipboard(ptr::null_mut()) } == 0 {
-        return ClipboardImage::Unavailable;
-    }
-    let board = OpenBoard;
+    let mut saw_too_large = false;
+    let mut saw_unavailable = false;
     for format in [png, CF_DIBV5, CF_DIB] {
         if format == 0 || unsafe { IsClipboardFormatAvailable(format) } == 0 {
             continue;
         }
         let is_png = format == png;
-        let bytes = match board.bytes(format, if is_png { MAX_PNG } else { MAX_BITMAP }) {
-            Ok(bytes) => bytes,
-            Err(status) => return status,
-        };
-        if is_png && !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let Some(board) = open_clipboard_with_retry() else {
+            saw_unavailable = true;
             continue;
-        }
-        drop(board);
-        return if is_png {
-            encoded(&bytes)
-        } else {
-            from_bitmap(&bytes)
         };
+        let copied = board.bytes(format, if is_png { MAX_PNG } else { MAX_BITMAP });
+        drop(board);
+        let decoded = match copied {
+            Ok(bytes) if is_png => {
+                if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                    encoded(&bytes)
+                } else {
+                    ClipboardImage::NoImage
+                }
+            }
+            Ok(bytes) => from_bitmap(&bytes),
+            Err(status) => status,
+        };
+        match decoded {
+            image @ ClipboardImage::Image { .. } => return image,
+            ClipboardImage::TooLarge => saw_too_large = true,
+            ClipboardImage::Unavailable => saw_unavailable = true,
+            ClipboardImage::NoImage => {}
+        }
     }
-    ClipboardImage::NoImage
+    if saw_too_large {
+        ClipboardImage::TooLarge
+    } else if saw_unavailable {
+        ClipboardImage::Unavailable
+    } else {
+        ClipboardImage::NoImage
+    }
 }
 
 fn encoded(bytes: &[u8]) -> ClipboardImage {
@@ -91,14 +119,24 @@ fn encoded(bytes: &[u8]) -> ClipboardImage {
 }
 
 fn from_bitmap(bytes: &[u8]) -> ClipboardImage {
-    let Ok(decoder) = BmpDecoder::new_without_file_header(Cursor::new(bytes)) else {
-        return ClipboardImage::NoImage;
-    };
-    if decoder.total_bytes() > MAX_BITMAP as u64 {
-        return ClipboardImage::TooLarge;
-    }
-    let Ok(bitmap) = DynamicImage::from_decoder(decoder) else {
-        return ClipboardImage::NoImage;
+    let bitmap = match parse_dib_rgba(bytes) {
+        Ok(Some((width, height, rgba))) => match RgbaImage::from_raw(width, height, rgba) {
+            Some(image) => DynamicImage::ImageRgba8(image),
+            None => return ClipboardImage::NoImage,
+        },
+        Ok(None) => {
+            let Ok(decoder) = BmpDecoder::new_without_file_header(Cursor::new(bytes)) else {
+                return ClipboardImage::NoImage;
+            };
+            if decoder.total_bytes() > MAX_BITMAP as u64 {
+                return ClipboardImage::TooLarge;
+            }
+            let Ok(bitmap) = DynamicImage::from_decoder(decoder) else {
+                return ClipboardImage::NoImage;
+            };
+            bitmap
+        }
+        Err(status) => return status,
     };
     let mut buffer = vec![0; MAX_PNG];
     let mut output = Cursor::new(buffer.as_mut_slice());

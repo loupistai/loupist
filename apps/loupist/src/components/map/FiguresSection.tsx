@@ -93,6 +93,7 @@ function FiguresTable({ rows, loupistId, onOpen, onOpenClaim }: {
   const grid = figureGrid(rows);
   const [expanded, setExpanded] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
   const [scrollCue, setScrollCue] = useState({ scrolled: false, overflowRight: false });
   const syncScrollCue = useCallback(() => {
     const node = scroller.current;
@@ -105,14 +106,19 @@ function FiguresTable({ rows, loupistId, onOpen, onOpenClaim }: {
     if (scroller.current) scroller.current.scrollLeft = scroller.current.scrollWidth;
     syncScrollCue();
     const node = scroller.current;
+    const table = tableRef.current;
     if (!node || typeof ResizeObserver === "undefined") return undefined;
     const observer = new ResizeObserver(syncScrollCue);
     observer.observe(node);
+    if (table) observer.observe(table);
     return () => observer.disconnect();
   }, [rows, syncScrollCue]);
+  useLayoutEffect(() => {
+    syncScrollCue();
+  }, [expanded, syncScrollCue]);
   return <><p className="figures-as-of">{t("figures.hint")}</p><div ref={scroller} className="figures-scroll" role="region" aria-label={t("figures.table")} tabIndex={0}
     data-scrolled={scrollCue.scrolled || undefined} data-overflow-right={scrollCue.overflowRight || undefined} onScroll={syncScrollCue}>
-    <table>
+    <table ref={tableRef}>
       <thead><tr>
         <th scope="col">{t("figures.metric")}</th>
         {grid.columns.map(column => <PeriodHeading key={column.key} column={column} />)}

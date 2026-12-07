@@ -155,13 +155,19 @@ subjectKeyIdentifier=hash
         "-passout",
         "pass:" + password,
     )
+    return {
+        "LOUPIST_CERTIFICATE": base64.b64encode(p12.read_bytes()).decode(),
+        "LOUPIST_CERTIFICATE_PASSWORD": password,
+        **ephemeral_updater(root),
+    }
+
+
+def ephemeral_updater(root: Path) -> dict[str, str]:
     updater = root / "updater.key"
     updater_password = secrets.token_hex(30)
     run(
-        "npm",
-        "exec",
-        "--",
-        "tauri",
+        "node",
+        "node_modules/@tauri-apps/cli/tauri.js",
         "signer",
         "generate",
         "--ci",
@@ -172,8 +178,6 @@ subjectKeyIdentifier=hash
         cwd=Path(__file__).resolve().parents[1],
     )
     return {
-        "LOUPIST_CERTIFICATE": base64.b64encode(p12.read_bytes()).decode(),
-        "LOUPIST_CERTIFICATE_PASSWORD": password,
         "TAURI_SIGNING_PRIVATE_KEY": updater.read_text().strip(),
         "TAURI_SIGNING_PRIVATE_KEY_PASSWORD": updater_password,
         "LOUPIST_UPDATER_PUBLIC_KEY": updater.with_suffix(".key.pub")
@@ -389,9 +393,13 @@ def ephemeral_file(root: Path) -> Path:
     return root / "loupist-ephemeral/credentials.json"
 
 
-def persist_ephemeral(root: Path) -> None:
+def persist_ephemeral(root: Path, *, updater_only: bool = False) -> None:
     directory = root / "loupist-ephemeral"
-    values = ephemeral(directory)
+    if updater_only:
+        directory.mkdir(mode=0o700)
+        values = ephemeral_updater(directory)
+    else:
+        values = ephemeral(directory)
     path = ephemeral_file(root)
     with open(
         path,
@@ -411,7 +419,7 @@ def load_ephemeral(root: Path) -> dict[str, str]:
     if (
         path.is_symlink()
         or not path.is_file()
-        or path.stat().st_mode & 0o077
+        or (os.name != "nt" and path.stat().st_mode & 0o077)
         or path.stat().st_size > 1024 * 1024
     ):
         raise ValueError("dry-run credentials must be a private regular file")
@@ -435,8 +443,21 @@ def updater_environment(root: Path, *, dry_run: bool) -> dict[str, str]:
     return environment
 
 
-def build(root: Path, *, dry_run: bool) -> None:
-    environment = updater_environment(root, dry_run=dry_run)
+def sign_updater(archive: Path, version: str, environment: dict[str, str]) -> None:
+    run(
+        "node",
+        "node_modules/@tauri-apps/cli/tauri.js",
+        "signer",
+        "sign",
+        "--app-version",
+        version,
+        archive.resolve(),
+        env=environment,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+
+
+def build(environment: dict[str, str]) -> None:
     run(
         "npm",
         "exec",
@@ -462,6 +483,7 @@ def main() -> None:
         choices=[
             "require",
             "ephemeral",
+            "ephemeral-updater",
             "import",
             "build",
             "store-notary",
@@ -469,15 +491,17 @@ def main() -> None:
         ],
     )
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--archive", type=Path)
+    parser.add_argument("--archive", type=Path, action="append", default=[])
     parser.add_argument("--version")
     args = parser.parse_args()
-    profile = load_profile(rehearsal=args.dry_run or args.command == "ephemeral")
+    profile = load_profile(
+        rehearsal=args.dry_run or args.command.startswith("ephemeral")
+    )
     root = Path(os.environ["RUNNER_TEMP"])
     if args.command == "require":
         export(require(profile["macos_signing"]["mode"]))
-    elif args.command == "ephemeral":
-        persist_ephemeral(root)
+    elif args.command.startswith("ephemeral"):
+        persist_ephemeral(root, updater_only=args.command == "ephemeral-updater")
     elif args.command == "store-notary":
         from macos_release_signing import NOTARY_PROFILE
 
@@ -517,24 +541,16 @@ def main() -> None:
                 "appSpecificPassword",
                 keychain,
             )
-    elif args.command == "sign-updater":
-        if not args.archive or not args.version:
-            parser.error("sign-updater requires --archive and --version")
-        run(
-            "npm",
-            "exec",
-            "--",
-            "tauri",
-            "signer",
-            "sign",
-            "--app-version",
-            args.version,
-            args.archive.resolve(),
-            env=updater_environment(root, dry_run=args.dry_run),
-            cwd=Path(__file__).resolve().parents[1],
-        )
-    elif args.command == "build":
-        build(root, dry_run=args.dry_run)
+    elif args.command in {"sign-updater", "build"}:
+        if args.command == "sign-updater" and not args.archive:
+            parser.error("sign-updater requires --archive")
+        if args.archive and not args.version:
+            parser.error("signing an archive requires --version")
+        environment = updater_environment(root, dry_run=args.dry_run)
+        for archive in args.archive:
+            sign_updater(archive, args.version, environment)
+        if args.command == "build":
+            build(environment)
     else:
         if args.dry_run:
             values = load_ephemeral(root)

@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)]
     [string]$Installer,
 
@@ -30,6 +30,37 @@ function Assert-X64Pe([string]$Path) {
         }
         if ($reader.ReadUInt16() -ne 0x8664) {
             throw "$Path is not an x86_64 PE executable."
+        }
+    } finally {
+        $reader.Dispose()
+        $stream.Dispose()
+    }
+}
+
+function Assert-WindowsGuiPe([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    $reader = [IO.BinaryReader]::new($stream)
+    try {
+        if ($reader.ReadUInt16() -ne 0x5A4D) {
+            throw "$Path is not a PE executable."
+        }
+        $stream.Position = 0x3C
+        $peOffset = $reader.ReadUInt32()
+        $stream.Position = $peOffset
+        if ($reader.ReadUInt32() -ne 0x00004550) {
+            throw "$Path has an invalid PE signature."
+        }
+        if ($reader.ReadUInt16() -ne 0x8664) {
+            throw "$Path is not an x86_64 PE executable."
+        }
+        $stream.Position = $peOffset + 24
+        if ($reader.ReadUInt16() -ne 0x020B) {
+            throw "$Path is not a PE32+ executable."
+        }
+        $stream.Position = $peOffset + 92
+        $subsystem = $reader.ReadUInt16()
+        if ($subsystem -ne 2) {
+            throw "$Path must target the Windows GUI subsystem (2), found $subsystem."
         }
     } finally {
         $reader.Dispose()
@@ -301,6 +332,8 @@ if ($installerVersion.ProductName -ne $productName -or
 }
 if ($RequireDistributionSigning) {
     Assert-Authenticode $resolvedInstaller
+} elseif ($Distribution -and (Get-AuthenticodeSignature -LiteralPath $resolvedInstaller).Status -ne 'NotSigned') {
+    throw "Expected the distribution installer to have Authenticode status NotSigned."
 }
 
 $pythonBinary = (Get-Command python -ErrorAction Stop).Source
@@ -344,6 +377,13 @@ try {
 
     $mainBinary = Join-Path $installRoot "loupist.exe"
     if ($Distribution) {
+        $overlay = Get-Content -LiteralPath "$env:RUNNER_TEMP/windows-release.json" -Raw | ConvertFrom-Json
+        $binaryText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($mainBinary))
+        foreach ($value in (@($overlay.plugins.updater.pubkey) + $overlay.plugins.updater.endpoints)) {
+            if (-not $value -or -not $binaryText.Contains($value)) {
+                throw "Installed loupist.exe is missing the configured updater key or endpoint."
+            }
+        }
         if (-not (Test-Path -LiteralPath $startLink -PathType Leaf)) {
             throw "Start menu shortcut missing after install."
         }
@@ -452,6 +492,22 @@ try {
     foreach ($binary in $installedNativeBinaries) {
         Assert-X64Pe $binary
     }
+    if (-not $Qa) {
+        Assert-WindowsGuiPe $mainBinary
+    }
+    $peChecker = Join-Path $scriptDir "check_windows_pe_imports.py"
+    $ripgrepDir = Split-Path -Parent $ripgrep
+    $openbbInternal = Join-Path $openbbRuntime "_internal"
+    $peProcessContexts = @(
+        @("--expected-machine", "amd64", "--search-dir", $installRoot, $mainBinary),
+        @("--expected-machine", "amd64", "--search-dir", $runtimeDir, $piBinary),
+        @("--expected-machine", "amd64", "--search-dir", $pythonRuntime, $pythonWorker),
+        @("--expected-machine", "amd64", "--search-dir", $ripgrepDir, $ripgrep),
+        @("--expected-machine", "amd64", "--scan-dir", $openbbRuntime, "--search-dir", $openbbRuntime, "--search-dir", $openbbInternal)
+    )
+    foreach ($contextArgs in $peProcessContexts) {
+        Invoke-CheckedProcess $pythonBinary (@($peChecker) + $contextArgs) 120
+    }
     $mainVersion = (Get-Item -LiteralPath $mainBinary).VersionInfo
     if ($mainVersion.ProductName -ne $productName -or
         $mainVersion.FileDescription -ne $productName -or
@@ -468,7 +524,7 @@ try {
         throw "Installed app registration identity is invalid."
     }
 
-    $resourceConfig = if ($Qa -or $Distribution) { "tauri.package-smoke.conf.json" } else { "tauri.release.conf.json" }
+    $resourceConfig = if ($Qa) { "tauri.package-smoke.conf.json" } else { "tauri.release.conf.json" }
     $resourceMap = (Get-Content -LiteralPath (Join-Path $appRoot "src-tauri\$resourceConfig") -Raw |
         ConvertFrom-Json).bundle.resources
     $agentEntries = @($resourceMap.PSObject.Properties | Where-Object { $_.Value -like "loupist-agent/*" })

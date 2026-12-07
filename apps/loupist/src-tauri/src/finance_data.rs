@@ -365,10 +365,10 @@ impl FinanceDataService {
         };
         let client = builder().use_rustls_tls().build()?;
         // OpenDART offers only TLS 1.2 with RSA key exchange, which rustls does not implement,
-        // so its requests use the system's TLS where the app is built for macOS.
-        #[cfg(target_os = "macos")]
+        // so its requests use the system's TLS (Secure Transport / SChannel) on desktop platforms.
+        #[cfg(any(target_os = "macos", windows))]
         let dart_client = builder().use_native_tls().build()?;
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         let dart_client = client.clone();
         Ok(Self {
             client,

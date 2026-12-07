@@ -107,6 +107,24 @@ it("shows both legacy editions as ordinary research and lets the user manage a l
   expect(await bridge.scheduledTaskGet({ loupist_id: loupist.id, task_id: morning.id })).toBeNull();
 });
 
+it("uses the Korean Track daily title in the schedule list and details", async () => {
+  await i18n.changeLanguage("ko");
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const asset = bridge.assets.installAsset({ name: "삼성전자" });
+  const daily = await bridge.scheduledTaskFromPreset({ loupistId: loupist.id, preset: "asset-daily", subject: { asset: asset.assetId } });
+  installTasks(bridge, [{ ...daily, latest_run: null }]);
+  const view = render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
+  try {
+    const title = "삼성전자 일일 추적";
+    await userEvent.setup().click(await screen.findByRole("button", { name: new RegExp(title) }));
+    expect(within(await screen.findByRole("article", { name: title })).getByRole("heading", { name: title })).toBeVisible();
+    expect(screen.queryByText(daily.title)).toBeNull();
+  } finally {
+    view.unmount();
+    await i18n.changeLanguage("en");
+  }
+});
+
 it("lists an unreadable task in the default filter without offering task controls", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const unreadable: ScheduledTaskListItem = { ...task(running), id: "damaged-check", prompt: "", status: "paused", last_error: "unreadable_task", latest_run: null };
@@ -190,12 +208,12 @@ it("labels a task's prompt in its detail, and hides one that only repeats the ti
 
   await user.click(await screen.findByRole("button", { name: /Morning review/ }));
   const detail = await screen.findByRole("article", { name: "Morning review" });
-  expect(within(detail).getByText(/Model: Auto \(GPT-5.6 Luna\).*Reasoning: .+ \(default\)/)).toBeVisible();
+  expect(within(detail.querySelector<HTMLElement>('[data-schedule-model-row="model"]')!).getByText("Auto (GPT-5.6 Luna)")).toBeVisible();
+  expect(within(detail.querySelector<HTMLElement>('[data-schedule-model-row="effort"]')!).getByText(/default/)).toBeVisible();
   expect(within(detail).queryByText("Built in")).toBeNull();
   expect(within(detail).getByRole("heading", { level: 3, name: "Prompt" })).toBeVisible();
   expect(within(detail).getByText("Summarize new Hanul Precision filings.")).toBeVisible();
 
-  await user.click(within(detail).getByRole("button", { name: /Schedule/ }));
   await user.click(await screen.findByRole("button", { name: /^Chip news/ }));
   const repeated = await screen.findByRole("article", { name: "Chip news" });
   expect(within(repeated).queryByRole("heading", { name: "Prompt" })).toBeNull();
@@ -287,7 +305,7 @@ it("shows the hold on a refused rerun and never overrides it", async () => {
   expect(runNow).toHaveBeenCalledExactlyOnceWith({ loupist_id: loupist.id, task_id: "task-1" });
 });
 
-it("opens Bot from the Schedule footer", async () => {
+it("opens Bot from the unified Schedule list header", async () => {
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const finished: ScheduledRun = { ...running, status: "succeeded", finished_at_ms: Date.now() };
@@ -296,8 +314,10 @@ it("opens Bot from the Schedule footer", async () => {
   const onAskHome = vi.fn();
   const { container } = render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} onAskHome={onAskHome} />);
   await screen.findByRole("button", { name: /Chip news/ });
-  const footer = container.querySelector<HTMLElement>(".schedule-footer")!;
-  await user.click(within(footer).getByRole("button", { name: "Ask Bot" }));
+  expect(container.querySelector(".schedule-footer")).toBeNull();
+  expect(container.querySelector(".schedule-header")).toBeNull();
+  const header = container.querySelector<HTMLElement>(".schedule-list-header")!;
+  await user.click(within(header).getByRole("button", { name: "New schedule" }));
   expect(onAskHome).toHaveBeenCalledExactlyOnceWith("");
 });
 
@@ -697,6 +717,48 @@ it("shows row outcomes and subject chips on checks and scheduled research", asyn
   expect(reportedEl).toHaveTextContent("Margin widened 200 bps.");
 });
 
+it("localizes check outcome readings in Korean without exposing raw English templates", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const evaluation = {
+    at_ms: Date.parse("2026-12-01T08:00:00Z"),
+    outcome: "not_met",
+    reading: "No asset beyond the band",
+  } as TriggerEvaluation;
+  const check = {
+    ...task(running),
+    id: "check-ko",
+    title: "삼성전자 변동 알림",
+    latest_run: null,
+    subjects: [{ asset: "kr-005930" }],
+    trigger: {
+      script: { name: "price-band", version: 1, sha256: "aa" },
+      state: "on",
+      summary: "변동폭 확인",
+      tools: [],
+      args: {},
+      reads_per_check: 1,
+      approved_versions: [],
+      last: evaluation,
+      evaluations: [],
+    },
+  } as unknown as ScheduledTaskListItem;
+  installTasks(bridge, [check]);
+  vi.spyOn(bridge, "scheduledTriggerEvaluations").mockResolvedValue([evaluation]);
+  vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([]);
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  try {
+    render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
+    const rowEl = (await screen.findByRole("button", { name: /삼성전자 변동 알림/ })).closest("li")!;
+    expect(rowEl).toHaveTextContent("미충족 · 변동 기준을 넘은 자산 없음");
+    expect(rowEl).not.toHaveTextContent("No asset beyond the band");
+    await userEvent.setup().click(within(rowEl).getByRole("button", { name: /삼성전자 변동 알림/ }));
+    const history = await screen.findByRole("list", { name: "점검 기록" });
+    expect(within(history).getByText("변동 기준을 넘은 자산 없음")).toBeVisible();
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
+});
+
 function learningProgram(patch: Record<string, unknown> = {}) {
   return {
     id: "learn-nordic", loupist_id: loupist.id, kind: "learning", title: "Nordic hydropower reservoirs",
@@ -807,11 +869,10 @@ it("keeps a late Run now reply from displacing a newly selected task or pollutin
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} initialRunId="run-a" />);
   const failureA = await screen.findByRole("alert");
   await user.click(within(failureA).getByRole("button", { name: "Run now" }));
-  // Navigate away from run A -> Task A -> Schedule list -> Task B while Task A's Run now is still pending.
-  await user.click(screen.getByRole("button", { name: /Task A/ }));
-  const detailA = await screen.findByRole("article", { name: "Task A" });
-  await user.click(within(detailA).getByRole("button", { name: /Schedule/ }));
-  await user.click(await screen.findByRole("button", { name: /Task B/ }));
+  // Navigate away from run A -> Task A -> Task B while Task A's Run now is still pending.
+  await user.click(screen.getByRole("button", { name: "← Task A" }));
+  expect(await screen.findByRole("article", { name: "Task A" })).toBeVisible();
+  await user.click(await screen.findByRole("button", { name: /^Task B/ }));
   expect(await screen.findByRole("article", { name: "Task B" })).toBeVisible();
   // Now resolve Task A's Run now — Task B must remain selected!
   await act(async () => { resolveRunNow?.(); });
@@ -936,4 +997,201 @@ it("moves focus to the detail heading on entry, supports Escape from the list wh
   fireEvent.keyDown(rowBtn, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("article", { name: "Focus Task" })).toBeNull());
   await waitFor(() => expect(screen.getByRole("button", { name: /Focus Task/ })).toHaveFocus());
+});
+
+it("closes on the first Escape after closing on desktop and reopening at narrow width", async () => {
+  let width = 1280;
+  let roCallback: ResizeObserverCallback | undefined;
+  const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({
+    width, height: 820, top: 0, left: 0, bottom: 820, right: width, x: 0, y: 0, toJSON: () => ({}),
+  }));
+  const roSpy = vi.spyOn(globalThis, "ResizeObserver").mockImplementation(function MockRO(cb: ResizeObserverCallback) {
+    roCallback = cb;
+    return { observe: () => {}, unobserve: () => {}, disconnect: () => {} };
+  } as unknown as typeof ResizeObserver);
+
+  try {
+    const user = userEvent.setup();
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const finished: ScheduledRun = { ...running, run_id: "run-w", task_id: "task-w", task_title: "Width Watch", status: "succeeded", finished_at_ms: Date.now(), summary: "Done." };
+    installTasks(bridge, [{ ...task(finished), id: "task-w", title: "Width Watch" } as ScheduledTaskListItem]);
+    vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([finished]);
+
+    const { container } = render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
+    const row = await screen.findByRole("button", { name: /Width Watch/ });
+    await user.click(row);
+    const desktopDetail = await screen.findByRole("article", { name: "Width Watch" });
+    const listPane = container.querySelector<HTMLElement>(".schedule-list")!;
+    expect(within(desktopDetail).queryByRole("button", { name: "← Schedule" })).toBeNull();
+    expect(listPane).not.toHaveAttribute("inert");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(desktopDetail).not.toBeInTheDocument());
+    await waitFor(() => expect(row).toHaveFocus());
+
+    width = 700;
+    await act(async () => {
+      roCallback?.([{ contentRect: { width } } as ResizeObserverEntry], {} as ResizeObserver);
+    });
+    await user.click(row);
+    const narrowDetail = await screen.findByRole("article", { name: "Width Watch" });
+    expect(within(narrowDetail).getByRole("button", { name: "← Schedule" })).toBeVisible();
+    expect(listPane).toHaveAttribute("inert");
+    expect(listPane).toHaveAttribute("aria-hidden", "true");
+    await waitFor(() => expect(within(narrowDetail).getByRole("heading", { name: "Width Watch" })).toHaveFocus());
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(narrowDetail).not.toBeInTheDocument());
+    expect(listPane).not.toHaveAttribute("inert");
+    await waitFor(() => expect(row).toHaveFocus());
+  } finally {
+    rectSpy.mockRestore();
+    roSpy.mockRestore();
+  }
+});
+
+it.each([
+  ["active", "Pause", "paused"],
+  ["paused", "Resume", "active"],
+] as const)("keeps the approved %s check's controls in the overflow during a script update", async (status, label, nextStatus) => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const approved = { version: 1, sha256: "ff", at_ms: 1 };
+  const check: ScheduledTaskListItem = {
+    ...task(running),
+    title: "Fact changes",
+    preset: "fact-changes",
+    status,
+    latest_run: null,
+    schedule: { kind: "interval", every_minutes: 60 },
+    trigger: {
+      script: { name: "world-change", version: approved.version, sha256: approved.sha256 },
+      summary: "Fact changes",
+      tools: [],
+      args: {},
+      state: "update_proposed",
+      script_state: {},
+      evaluations: [],
+      counters: { today: { day: "2026-12-01", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false },
+      approved,
+      approved_versions: [approved],
+      pending: { version: 2, sha256: "aa" },
+      stale_after_days: 5,
+      reads_per_check: 0,
+    },
+  };
+  installTasks(bridge, [check]);
+  const runNow = vi.spyOn(bridge, "scheduledTaskRunNow").mockResolvedValue(running);
+  const setStatus = vi.spyOn(bridge, "scheduledTaskSetStatus");
+  render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} onAskHome={vi.fn()} />);
+
+  if (status === "paused") await user.click(await screen.findByRole("radio", { name: "All" }));
+  await user.click(await screen.findByRole("button", { name: /^Fact changes/ }));
+  const detail = await screen.findByRole("article", { name: "Fact changes" });
+  const more = within(detail).getByRole("button", { name: "More actions for Fact changes" });
+  expect(within(detail).getByRole("button", { name: "Update to v2" })).toBeVisible();
+  expect(within(detail).getByRole("button", { name: "Test now" })).toBeVisible();
+  expect(within(detail).queryByRole("button", { name: "Run now" })).toBeNull();
+  expect(within(detail).queryByRole("button", { name: label })).toBeNull();
+
+  await user.click(more);
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent))
+    .toEqual(["Run now", label, "Edit in Bot", "View code", "Delete…"]);
+  await user.click(within(menu).getByRole("menuitem", { name: "Run now" }));
+  expect(runNow).toHaveBeenCalledExactlyOnceWith({ loupist_id: loupist.id, task_id: check.id });
+
+  await user.click(more);
+  await user.click(await screen.findByRole("menuitem", { name: label }));
+  expect(setStatus).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    loupist_id: loupist.id, task_id: check.id, expected_revision: check.revision, status: nextStatus,
+  }));
+  const saved = await bridge.scheduledTaskGet({ loupist_id: loupist.id, task_id: check.id });
+  expect(saved?.trigger).toMatchObject({ approved, pending: check.trigger!.pending });
+});
+
+it("renders a single state-aware action bar, omits irrelevant args/Reads: —, and localizes Fact changes check in Korean", async () => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  bridge.assets.installAsset({ name: "Samsung Electronics", ticker: "005930", exchange: "KS" });
+  const [samsung] = await bridge.assetsList({ loupistId: loupist.id });
+  let finishTest!: () => void;
+  const evaluation: TriggerEvaluation = {
+    at_ms: Date.parse("2026-12-01T08:00:00Z"),
+    scheduled_for_ms: Date.parse("2026-12-01T08:00:00Z"),
+    outcome: "not_met",
+    reading: "No new fact",
+    evidence: {},
+    version: 1,
+    sha256: "ff",
+    reads: 0,
+    coalesced: false,
+    ledger: [],
+  };
+  const proposedFact = {
+    ...task(running),
+    id: "fact-1",
+    title: "Fact changes",
+    preset: "fact-changes",
+    status: "paused",
+    awaiting_confirmation: true,
+    latest_run: null,
+    prompt: "Check facts that ended or restarted.",
+    schedule: { kind: "interval", every_minutes: 60 },
+    trigger: {
+      script: { name: "world-change", version: 1, sha256: "ff" },
+      summary: "Fact changes",
+      when_met_summary: "schedule.preset.factChanges.whenMet",
+      tools: [],
+      args: { asset_ids: [samsung!.assetId], band_percent: 5 },
+      state: "proposed",
+      script_state: {},
+      evaluations: [],
+      counters: { today: { day: "2026-12-01", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false },
+      approved_versions: [],
+      stale_after_days: 5,
+      reads_per_check: 0,
+    },
+  } as unknown as ScheduledTaskListItem;
+
+  installTasks(bridge, [proposedFact]);
+  vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([]);
+  vi.spyOn(bridge, "scheduledTriggerEvaluations").mockResolvedValue([]);
+  vi.spyOn(bridge, "scheduledTriggerTest").mockImplementation(() => new Promise(resolve => {
+    finishTest = () => resolve(evaluation);
+  }));
+
+  render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} onAskHome={vi.fn()} />);
+  await user.click(await screen.findByRole("button", { name: /^Fact changes/ }));
+  const detail = await screen.findByRole("article", { name: "Fact changes" });
+  const actionRow = detail.querySelector<HTMLElement>(".schedule-task-actions")!;
+  expect(within(actionRow).getByRole("button", { name: "Turn on" })).toBeDisabled();
+  expect(within(actionRow).getByRole("button", { name: "Test now" })).toBeEnabled();
+  expect(within(actionRow).queryByRole("button", { name: "Run now" })).toBeNull();
+  expect(within(actionRow).getAllByRole("button")).toHaveLength(3);
+  await user.click(within(actionRow).getByRole("button", { name: "More actions for Fact changes" }));
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent))
+    .toEqual(["Edit in Bot", "View code", "Delete…"]);
+  await user.keyboard("{Escape}");
+  expect(within(detail).queryByText("Band percent")).toBeNull();
+  expect(within(detail).queryByText("Reads")).toBeNull();
+  expect(within(detail).queryByText("—")).toBeNull();
+  expect(await within(detail).findByText("Samsung Electronics")).toBeVisible();
+
+  await user.click(within(actionRow).getByRole("button", { name: "Test now" }));
+  expect(await within(detail).findByText("Testing on recent data… This can take up to a minute.")).toBeVisible();
+  await act(async () => { finishTest(); });
+  expect(await within(detail).findByText("No new fact")).toBeVisible();
+
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  try {
+    expect(screen.getByRole("button", { name: "새 예약" })).toBeVisible();
+    expect(within(detail).getByRole("heading", { level: 3, name: "요약" })).toBeVisible();
+    expect(within(detail).getByRole("heading", { level: 3, name: "전달 및 알림" })).toBeVisible();
+    expect(within(detail).getByRole("heading", { level: 3, name: "점검 기록" })).toBeVisible();
+    expect(within(detail).queryByText("변동 폭 기준")).toBeNull();
+    expect(within(detail).queryByText("읽는 것")).toBeNull();
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
 });

@@ -1,30 +1,34 @@
-import { useTranslation } from "@/i18n";
+import i18n, { useTranslation } from "@/i18n";
 import { formatNumber } from "@/i18n/format";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { EllipsisIcon, SearchIcon, XIcon } from "lucide-react";
-import type { LoupistBridge, LoupistSummary, ScheduledTaskListItem } from "../../types";
-import { assetTicker, type AssetLookupCandidate, type AssetPage, type AssetPricePoint, type AssetRow, type AssetStoredPrice } from "../../contracts/assets";
+import type { ChatThread, KnowledgeLocation, LoupistBridge, LoupistSummary, ScheduledTaskListItem } from "../../types";
+import { assetTicker, type AssetLookupCandidate, type AssetPage, type AssetPageTarget, type AssetPricePoint, type AssetRow, type AssetStoredPrice } from "../../contracts/assets";
+import type { WorldProcessing } from "../../knowledge/mapProcessing";
 import { useOnline } from "../../app/useOnline";
 import { commandErrorCode } from "../../lib/errors";
+import { providerName } from "../../lib/marketProviderName";
 import { Button } from "../ui/button";
-import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton } from "../ui/input-group";
 import { Spinner } from "../ui/spinner";
 import { EmptyState } from "../ui/empty-state";
-import { useAssetPageOpener } from "../assets/assetOpener";
 import { AssetTile } from "../market/AssetTile";
 import { ChangePill } from "../market/ChangePill";
 import { PriceText } from "../market/PriceText";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { priceChange } from "../market/pricePoints";
 import { useAssetNames } from "../assets/assetName";
-import { followingBadges, listingLabel, questionSubject, trackDailyFor } from "./assetListing";
+import { assetRowHighlight, followingBadges, listingLabel, questionSubject, trackDailyFor } from "./assetListing";
 import { SegmentedControl, SegmentedControlItem } from "../ui/segmented-control";
 import { FollowingAhead } from "./FollowingAhead";
 import { VerdictChip } from "../assets/VerdictChip";
 import { normalizePriceDate, statedDate } from "../market/priceAsOf";
+import { AssetBriefDrawer } from "./AssetBriefDrawer";
+import { UnfollowDailyDialog } from "./UnfollowDailyDialog";
 import "@/styles/following.css";
+
+export { UnfollowDailyDialog } from "./UnfollowDailyDialog";
 
 /** The host refuses longer queries and names (`asset_lookup`, `asset_follow_name`). */
 const QUERY_MAX = 128;
@@ -55,6 +59,7 @@ type Lookup = { query: string; state: "waiting" }
 
 /** Reasons fixed in Settings › Connections, where Try again alone would fail the same way. */
 const FIXED_IN_CONNECTIONS = new Set(["connection", "keyRejected"]);
+const DRAWER_DOCK_MIN_WIDTH = 900;
 const ROW_READS = 4;
 const rowQueue: Array<() => void> = [];
 let rowReads = 0;
@@ -63,10 +68,13 @@ function enqueueRowRead<T>(work: () => Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     const run = () => {
       rowReads += 1;
-      void work().then(resolve, reject).finally(() => {
-        rowReads -= 1;
-        rowQueue.shift()?.();
-      });
+      void Promise.resolve()
+        .then(work)
+        .then(resolve, reject)
+        .finally(() => {
+          rowReads -= 1;
+          rowQueue.shift()?.();
+        });
     };
     if (rowReads < ROW_READS) run();
     else rowQueue.push(run);
@@ -84,21 +92,63 @@ export type FollowingPageProps = {
   onOpenTask?: (taskId: string) => void;
   /** Bot's "Add assets to follow" opened the page: the field takes focus. */
   focusSearch?: boolean;
+  /** Controlled selection for the right slide-over Agent Brief drawer. */
+  selectedAsset?: AssetPageTarget | null;
+  onSelectAsset?: (target: AssetPageTarget | null) => void;
+  threads?: readonly ChatThread[];
+  mapProcessing?: WorldProcessing["activity"];
+  onOpenChat?: (threadId: string) => void;
+  onOpenMap?: (entityId?: string) => void;
+  onOpenLink?: (url: string) => void | Promise<void>;
+  onOpenSource?: (recordId: string, passage?: KnowledgeLocation) => void;
+  onChanged?: () => void;
 };
 
 /**
- * Following: one field and one list. Typing filters the followed list here and sends
- * nothing. Enter, or "Search listings", sends the submitted text once to OpenFIGI
- * through the host (`asset_lookup`) and lists its candidates. Picking one follows it
- * with that listing's fields as its reference. The last option follows by name alone
- * or opens a followed asset with that name. The host starts price setup in the background.
+ * Following: one field, one scannable list, and a right slide-over Agent Brief drawer.
+ * Typing filters the followed list locally and sends nothing. Enter, or "Search listings",
+ * queries OpenFIGI once through the host (`asset_lookup`). Clicking any row opens its Agent
+ * Brief drawer without leaving the list or losing scroll position.
  */
-export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat, onOpenTask, focusSearch }: FollowingPageProps) {
+export function FollowingPage({
+  bridge,
+  loupist,
+  onOpenConnections,
+  onAskInChat,
+  onOpenTask,
+  focusSearch,
+  selectedAsset,
+  onSelectAsset,
+  threads,
+  mapProcessing,
+  onOpenChat,
+  onOpenMap,
+  onOpenLink,
+  onOpenSource,
+  onChanged,
+}: FollowingPageProps) {
   const { t, i18n: { language } } = useTranslation(["briefings", "assets", "connections"]);
   const loupistId = loupist.id;
   const names = useAssetNames(bridge, loupistId);
-  const openAsset = useAssetPageOpener();
   const online = useOnline();
+
+  const shellRef = useRef<HTMLDivElement>(null);
+  const [overlay, setOverlay] = useState(false);
+  const [internalSelectedAsset, setInternalSelectedAsset] = useState<AssetPageTarget | null>(null);
+  const activeTarget = selectedAsset !== undefined ? selectedAsset : internalSelectedAsset;
+  const drawerTarget = activeTarget && (!activeTarget.loupistId || activeTarget.loupistId === loupistId) ? activeTarget : null;
+
+  const drawerOpen = drawerTarget !== null;
+
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    if (!drawerOpen || !shell) return;
+    const fitDrawer = () => setOverlay(shell.getBoundingClientRect().width < DRAWER_DOCK_MIN_WIDTH);
+    fitDrawer();
+    const observer = new ResizeObserver(fitDrawer);
+    observer.observe(shell);
+    return () => observer.disconnect();
+  }, [drawerOpen]);
 
   const [assets, setAssets] = useState<AssetRow[] | null>(null);
   const [prices, setPrices] = useState(new Map<string, AssetStoredPrice>());
@@ -122,10 +172,13 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
   const [view, setView] = useState<"list" | "ahead">("list");
   const fieldRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const rowIdsPrefix = useId();
   /** A newer submit or a cleared field drops an older answer. */
   const generation = useRef(0);
   /** After an add or a removal: the row to bring into view or focus, or the field. */
   const after = useRef<{ key: string; focus: boolean } | "field" | null>(null);
+  const lastOpenedRowKeyRef = useRef<string | null>(null);
+  const restoreFocusRef = useRef(false);
   const listboxId = useId();
   const hintId = useId();
 
@@ -185,6 +238,37 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
     setTasksState("loading");
     setTasksRevision(value => value + 1);
   }, []);
+
+  const selectAsset = useCallback((next: AssetPageTarget | null) => {
+    if (next?.assetId) lastOpenedRowKeyRef.current = next.assetId;
+    if (selectedAsset === undefined) setInternalSelectedAsset(next);
+    onSelectAsset?.(next);
+  }, [onSelectAsset, selectedAsset]);
+
+  const closeDrawer = useCallback(() => {
+    restoreFocusRef.current = true;
+    if (drawerTarget?.assetId) lastOpenedRowKeyRef.current = drawerTarget.assetId;
+    if (selectedAsset === undefined) setInternalSelectedAsset(null);
+    onSelectAsset?.(null);
+  }, [drawerTarget?.assetId, onSelectAsset, selectedAsset]);
+
+  useEffect(() => {
+    if (drawerTarget || !restoreFocusRef.current) return;
+    restoreFocusRef.current = false;
+    const targetId = lastOpenedRowKeyRef.current;
+    requestAnimationFrame(() => {
+      if (targetId && listRef.current) {
+        const rowElement = [...listRef.current.querySelectorAll<HTMLElement>("[data-row-key]")]
+          .find(item => item.dataset.rowKey === targetId);
+        const openButton = rowElement?.querySelector<HTMLElement>(".following-open");
+        if (openButton?.isConnected) {
+          openButton.focus({ preventScroll: true });
+          return;
+        }
+      }
+      fieldRef.current?.focus({ preventScroll: true });
+    });
+  }, [drawerTarget]);
 
   const collator = useMemo(() => new Intl.Collator(language), [language]);
   const listing = useMemo(() => listingLabel(language), [language]);
@@ -325,8 +409,15 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
     if (!pickable(option)) return;
     if (option.kind === "search") { void search(); return; }
     const row = option.kind === "followed" ? option.row : option.followed;
-    if (row) openAsset?.({ loupistId, assetId: row.asset.assetId, name: row.name });
-    else if (option.kind !== "followed") void follow(option);
+    if (row) {
+      generation.current += 1;
+      setQuery("");
+      setActive(null);
+      setLookup(null);
+      selectAsset({ loupistId, assetId: row.asset.assetId, name: row.name, origin: "following" });
+    } else if (option.kind !== "followed") {
+      void follow(option);
+    }
   };
 
   const move = (step: 1 | -1) => {
@@ -380,6 +471,7 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
         const neighbour = rows[index + 1] ?? rows[index - 1];
         after.current = neighbour ? { key: neighbour.asset.assetId, focus: true } : "field";
         setAssets(current => (current ?? []).filter(item => item.assetId !== id));
+        if (drawerTarget?.assetId === id) selectAsset(null);
         setPartialPausedIds(current => {
           if (!current.has(id)) return current;
           const next = new Set(current);
@@ -388,6 +480,7 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
         });
         setRemovals(current => { const { [id]: _, ...rest } = current; return rest; });
         if (outcome.taskPaused) setTasksRevision(value => value + 1);
+        setAnnouncement(i18n.t("assets:page.unfollowed", { name: row.name }));
       } else if (outcome.issue === "task_changed" || outcome.issue === "not_track_daily") {
         setTasksRevision(value => value + 1);
         setRemovals(current => ({ ...current, [id]: "taskChanged" }));
@@ -432,8 +525,12 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
       return;
     }
     const dailyTask = trackDailyFor(id, tasks)[0] ?? null;
-    if (dailyTask) setStopAsk({ row, dailyTask });
-    else void stopFollowing(row, null);
+    if (dailyTask) {
+      draftingFromMenu.current = true;
+      setStopAsk({ row, dailyTask });
+    } else {
+      void stopFollowing(row, null);
+    }
   };
 
   const listFailure = <div role="alert" className="inline-error following-line" data-following-list-failed>
@@ -518,31 +615,47 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
             const removal = removals[id];
             const price = prices.get(id);
             const ticker = assetTicker(row.asset);
-            const subject = questionSubject(row.name, ticker, row.asset.reference?.exchange);
+            const subject = questionSubject(row.name, ticker);
+            const nameId = `${rowIdsPrefix}-${id}-name`;
+            const isSelected = Boolean(drawerTarget && (
+              (drawerTarget.assetId && drawerTarget.assetId === id)
+              || (!drawerTarget.assetId && drawerTarget.ticker && ticker && drawerTarget.ticker.toLowerCase() === ticker.toLowerCase())
+            ));
             const errorMessage = removal === "tasksFailed" ? t("following.stop.tasksFailed", { name: row.name })
               : removal === "taskChanged" ? t("following.stop.taskChanged", { name: row.name })
               : removal === "partialPaused" ? t("following.stop.partialPaused", { name: row.name })
               : removal === "failed" ? t("following.stop.failed", { name: row.name })
               : null;
-            return <li key={id} className="following-row" data-row-key={id} data-ticker={ticker ?? undefined} data-removing={removal === "pending" || undefined}>
+            return <li key={id} className="following-row" data-row-key={id} data-ticker={ticker ?? undefined}
+              data-selected={isSelected || undefined} data-removing={removal === "pending" || undefined}>
               <FollowingFacts key={loupistId} bridge={bridge} loupistId={loupistId} row={row} loupistName={loupist.name} listRevision={listRevision}
-                price={price} quoteState={quoteState} onRetryQuotes={retryQuotes} tasks={tasks} />
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={t("following.row.more", { name: row.name })}>
-                  <EllipsisIcon aria-hidden="true" />
-                </Button></DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-max" onCloseAutoFocus={event => {
-                  if (draftingFromMenu.current) { event.preventDefault(); draftingFromMenu.current = false; }
-                }}>
-                  {onAskInChat ? <>
-                    <DropdownMenuItem onSelect={() => { draftingFromMenu.current = true; onAskInChat(subject + " "); }}>{t("following.row.ask")}</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => { draftingFromMenu.current = true; onAskInChat(t("schedule.assetBot.starterMovesPrompt", { subject })); }}>{t("following.row.delegate")}</DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                  </> : null}
-                  <DropdownMenuItem variant="destructive" disabled={removal === "pending" || (tasksState === "loading" && !partialPausedIds.has(id) && removal !== "partialPaused")}
-                    onSelect={() => requestStop(row)}>{t("following.stop.action")}</DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+                price={price} quoteState={quoteState} onRetryQuotes={retryQuotes} tasks={tasks} nameId={nameId} isSelected={isSelected}
+                onSelect={() => selectAsset({ loupistId, assetId: id, name: row.name, origin: "following" })} />
+              <div className="following-row-actions">
+                {onAskInChat ? <Button type="button" variant="outline" size="sm" className="following-ask-btn" aria-describedby={nameId}
+                  onClick={() => onAskInChat(i18n.t("assets:drawer.drafts.ask", { subject }))}>
+                  {t("following.row.askBot", { loupist: loupist.name })}
+                </Button> : null}
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={t("following.row.more", { name: row.name })}
+                    onClick={() => { draftingFromMenu.current = false; }}>
+                    <EllipsisIcon aria-hidden="true" />
+                  </Button></DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-max" onCloseAutoFocus={event => {
+                    if (draftingFromMenu.current) { event.preventDefault(); draftingFromMenu.current = false; }
+                  }}>
+                    {onAskInChat ? <>
+                      <DropdownMenuItem onSelect={() => {
+                        draftingFromMenu.current = true;
+                        try { onAskInChat(t("schedule.assetBot.starterMovesPrompt", { subject })); } catch (error) { draftingFromMenu.current = false; throw error; }
+                      }}>{t("following.row.delegate")}</DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                    </> : null}
+                    <DropdownMenuItem variant="destructive" disabled={removal === "pending" || (tasksState === "loading" && !partialPausedIds.has(id) && removal !== "partialPaused")}
+                      onSelect={() => requestStop(row)}>{t("following.stop.action")}</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
               {errorMessage ? <p role="alert" className="following-row-error">
                 {errorMessage}{" "}<Button variant="link" size="sm" onClick={() => { if (removal === "tasksFailed") retryTasks(); else requestStop(row); }}>{t("retry")}</Button>
               </p> : null}
@@ -551,65 +664,64 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
         </ul>}
     </>;
 
-  return <section className="following-page" data-testid="following-page" aria-labelledby="current-location">
-    <SegmentedControl className="following-view" value={view} onValueChange={value => setView(value as "list" | "ahead")} aria-label={t("following.view.label")}>
-      <SegmentedControlItem value="list">{t("following.view.list")}</SegmentedControlItem>
-      <SegmentedControlItem value="ahead">{t("following.view.ahead")}</SegmentedControlItem>
-    </SegmentedControl>
-    <div className="following-search">
-      <InputGroup className="following-field">
-        <InputGroupAddon align="inline-start">
-          <SearchIcon aria-hidden="true" />
-        </InputGroupAddon>
-        <Input ref={fieldRef} type="text" data-slot="input-group-control" className="following-input" value={query} maxLength={QUERY_MAX}
-          role="combobox" aria-autocomplete="list" aria-expanded={Boolean(trimmed) && options.length > 0} aria-controls={trimmed ? listboxId : undefined}
-          aria-activedescendant={activeOption ? optionId(activeOption) : undefined}
-          aria-label={t("following.search.label")} aria-describedby={hintId} placeholder={t("following.search.label")} autoComplete="off" spellCheck={false}
-          onChange={event => { setQuery(event.target.value); setActive(null); }}
-          onCompositionStart={() => setComposing(true)} onCompositionEnd={event => { setComposing(false); setQuery(event.currentTarget.value); }}
-          onKeyDown={onKeyDown} />
-        {query ? <InputGroupAddon align="inline-end">
-          <InputGroupButton size="icon-xs" aria-label={t("following.search.clear")} onClick={clearQuery}><XIcon aria-hidden="true" /></InputGroupButton>
-        </InputGroupAddon> : null}
-      </InputGroup>
-    </div>
-    <div ref={listRef} className="following-body" aria-busy={assets === null && !listFailed}>
-      {view === "ahead" && !trimmed ? <FollowingAhead bridge={bridge} loupistId={loupistId} assets={assets} onOpenTask={onOpenTask} /> : trimmed ? <>
-        {listFailed && assets === null ? listFailure : null}
-        <div id={listboxId} role="listbox" aria-label={t("following.search.results")} className="following-results">
-          {options.map(optionRow)}
-        </div>
-        {lookupLine()}
-      </> : resting}
-    </div>
-    {/* What typing and Enter do, for a screen reader; sighted users read it under the results. */}
-    <p id={hintId} className="sr-only">{t("following.search.hint")}</p>
-    <p className="sr-only" aria-live="polite">{announcement}</p>
-    <UnfollowDailyDialog name={stopAsk?.row.name ?? ""} open={stopAsk !== null} onCancel={() => setStopAsk(null)} onConfirm={pause => { if (stopAsk) void stopFollowing(stopAsk.row, pause ? stopAsk.dailyTask : null); }} />
-  </section>;
-}
-
-export function UnfollowDailyDialog({ name, open, onCancel, onConfirm }: {
-  name: string; open: boolean; onCancel: () => void; onConfirm: (pauseDaily: boolean) => void;
-}) {
-  const { t } = useTranslation("briefings");
-  const [pauseDaily, setPauseDaily] = useState(true);
-  useEffect(() => { if (open) setPauseDaily(true); }, [open]);
-  return <Dialog open={open} onOpenChange={next => { if (!next) onCancel(); }}>
-    <DialogContent>
-      <DialogHeader><DialogTitle>{t("following.stop.confirm", { name })}</DialogTitle></DialogHeader>
-      <DialogBody>
-        <label className="following-pause-daily">
-          <input type="checkbox" checked={pauseDaily} onChange={event => setPauseDaily(event.target.checked)} />
-          {t("following.stop.pauseDaily", { name })}
-        </label>
-      </DialogBody>
-      <DialogFooter>
-        <Button type="button" variant="ghost" onClick={onCancel}>{t("following.stop.cancel")}</Button>
-        <Button type="button" onClick={() => onConfirm(pauseDaily)}>{t("following.stop.action")}</Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>;
+  return <div ref={shellRef} className="following-shell" data-testid="following-page"
+    data-drawer-open={drawerOpen || undefined} data-drawer-placement={drawerOpen && overlay ? "overlay" : undefined}>
+    <section className="following-pane" aria-labelledby="current-location" inert={drawerOpen && overlay}>
+      <SegmentedControl className="following-view" value={view} onValueChange={value => setView(value as "list" | "ahead")} aria-label={t("following.view.label")}>
+        <SegmentedControlItem value="list">{t("following.view.list")}</SegmentedControlItem>
+        <SegmentedControlItem value="ahead">{t("following.view.ahead")}</SegmentedControlItem>
+      </SegmentedControl>
+      <div className="following-search">
+        <InputGroup className="following-field">
+          <InputGroupAddon align="inline-start">
+            <SearchIcon aria-hidden="true" />
+          </InputGroupAddon>
+          <Input ref={fieldRef} type="text" data-slot="input-group-control" className="following-input" value={query} maxLength={QUERY_MAX}
+            role="combobox" aria-autocomplete="list" aria-expanded={Boolean(trimmed) && options.length > 0} aria-controls={trimmed ? listboxId : undefined}
+            aria-activedescendant={activeOption ? optionId(activeOption) : undefined}
+            aria-label={t("following.search.label")} aria-describedby={hintId} placeholder={t("following.search.label")} autoComplete="off" spellCheck={false}
+            onChange={event => { setQuery(event.target.value); setActive(null); }}
+            onCompositionStart={() => setComposing(true)} onCompositionEnd={event => { setComposing(false); setQuery(event.currentTarget.value); }}
+            onKeyDown={onKeyDown} />
+          {query ? <InputGroupAddon align="inline-end">
+            <InputGroupButton size="icon-xs" aria-label={t("following.search.clear")} onClick={clearQuery}><XIcon aria-hidden="true" /></InputGroupButton>
+          </InputGroupAddon> : null}
+        </InputGroup>
+      </div>
+      <div ref={listRef} className="following-body" aria-busy={assets === null && !listFailed}>
+        {view === "ahead" && !trimmed ? <FollowingAhead bridge={bridge} loupistId={loupistId} assets={assets} onOpenTask={onOpenTask}
+          onSelectAsset={target => selectAsset({ ...target, origin: "following" })} /> : trimmed ? <>
+          {listFailed && assets === null ? listFailure : null}
+          <div id={listboxId} role="listbox" aria-label={t("following.search.results")} className="following-results">
+            {options.map(optionRow)}
+          </div>
+          {lookupLine()}
+        </> : resting}
+      </div>
+      {/* What typing and Enter do, for a screen reader; sighted users read it under the results. */}
+      <p id={hintId} className="sr-only">{t("following.search.hint")}</p>
+      <p className="sr-only" aria-live="polite">{announcement}</p>
+      <UnfollowDailyDialog name={stopAsk?.row.name ?? ""} open={stopAsk !== null} onCancel={() => setStopAsk(null)} onConfirm={pause => { if (stopAsk) void stopFollowing(stopAsk.row, pause ? stopAsk.dailyTask : null); }} />
+    </section>
+    {drawerTarget ? <AssetBriefDrawer
+      bridge={bridge}
+      loupist={loupist}
+      target={drawerTarget}
+      threads={threads}
+      tasks={tasks}
+      mapProcessing={mapProcessing}
+      onClose={closeDrawer}
+      onAsk={onAskInChat}
+      onOpenChat={onOpenChat}
+      onOpenMap={onOpenMap}
+      onOpenLink={onOpenLink}
+      onOpenSource={onOpenSource}
+      onOpenConnections={onOpenConnections}
+      onOpenTask={onOpenTask}
+      onChanged={() => { setListRevision(value => value + 1); onChanged?.(); }}
+      onTasksChanged={() => setTasksRevision(value => value + 1)}
+    /> : null}
+  </div>;
 }
 
 function selectVerifiedQuote(
@@ -629,7 +741,7 @@ function selectVerifiedQuote(
   return batchPrice;
 }
 
-function FollowingFacts({ bridge, loupistId, listRevision, price, quoteState, onRetryQuotes, tasks, row, loupistName }: {
+function FollowingFacts({ bridge, loupistId, listRevision, price, quoteState, onRetryQuotes, tasks, row, loupistName, nameId, isSelected, onSelect }: {
   bridge: LoupistBridge;
   loupistId: string;
   row: Row;
@@ -639,9 +751,11 @@ function FollowingFacts({ bridge, loupistId, listRevision, price, quoteState, on
   quoteState: "loading" | "loaded" | "failed";
   onRetryQuotes: () => void;
   tasks: readonly ScheduledTaskListItem[];
+  nameId: string;
+  isSelected: boolean;
+  onSelect: () => void;
 }) {
   const { t } = useTranslation(["briefings", "assets"]);
-  const openAsset = useAssetPageOpener();
   const assetId = row.asset.assetId;
   const ticker = assetTicker(row.asset);
   const exchange = row.asset.reference?.exchange;
@@ -658,6 +772,8 @@ function FollowingFacts({ bridge, loupistId, listRevision, price, quoteState, on
       .then(view => { if (live) setPage(view); }, () => { if (live) setPage("failed"); });
     return () => { live = false; };
   }, [bridge, loupistId, assetId, listRevision, attempt]);
+  const resolvedPriceDate = resolvedPrice?.date;
+  const resolvedPriceValue = resolvedPrice?.value;
   // Series acquisition runs independently once a price is known, so discovering a price never repeats assetPageGet.
   useEffect(() => {
     if (!hasPrice) return;
@@ -665,43 +781,48 @@ function FollowingFacts({ bridge, loupistId, listRevision, price, quoteState, on
     void enqueueRowRead(() => live ? bridge.assetPriceSeries({ loupistId, assetId, storedOnly: true }) : Promise.resolve(undefined))
       .then(points => { if (live) setSeries(points); }, () => { if (live) setSeries(null); });
     return () => { live = false; };
-  }, [bridge, loupistId, assetId, hasPrice, listRevision, attempt]);
+  }, [bridge, loupistId, assetId, hasPrice, resolvedPriceDate, resolvedPriceValue, listRevision, attempt]);
   const read = page !== "failed" && page ? page.read : null;
   const setup = page !== "failed" && page ? page.priceSetupRunning : false;
   const badges = page === "failed" ? [] : followingBadges(assetId, tasks);
+  const highlight = page !== "failed" ? assetRowHighlight(page) : null;
   const change = resolvedPrice && series ? priceChange(resolvedPrice, series, exchange) : null;
   const quoteCurrency = resolvedPrice?.currencySource === "none" ? undefined : resolvedPrice?.currency ?? undefined;
   const unseen = Boolean(read?.latestMove && read.latestMove.seenAtMs == null);
   const stale = page !== "failed" && (page?.savedRead?.state === "failed" || page?.savedRead?.state === "needs_connection");
   const statuses: ReactNode[] = [];
   if (unseen) statuses.push(<span key="new" className="following-thesis"><i className="following-move-dot" aria-hidden="true" />{t("following.newChange")}</span>);
-  if (read) statuses.push(<VerdictChip key="verdict" verdict={read.verdict} />);
+  if (read?.latestMove) statuses.push(<VerdictChip key="verdict" verdict={read.verdict} />);
   for (const badge of badges) statuses.push(<span key={badge.kind} className="following-badge" data-failing={badge.failing || undefined}>
     {badge.failing ? t("following.checkFailing") : t(`following.badge.${badge.kind}`, { count: badge.count })}
   </span>);
+  const providerLabel = resolvedPrice ? providerName(resolvedPrice.provider) : null;
   const content = <>
     <AssetTile name={row.name} symbol={ticker ?? undefined} size="sm" />
-    <span className="following-names"><span className="following-name" title={row.name}>{row.name}</span>
+    <span className="following-names">
+      <span className="following-title-line">
+        <span id={nameId} className="following-name" title={row.name}>{row.name}</span>
+      </span>
       <span className="following-identity gg-num">{row.identity}{!row.asset.reference && !resolvedPrice && setup ? " · " + t("following.nameLookup", { loupist: loupistName }) : ""}</span>
+      {highlight ? <span className="following-highlight" title={highlight}>{highlight}</span> : null}
     </span>
-    <span className="following-badges">{statuses.slice(0, 2)}{statuses.length > 2 ? <span>+{statuses.length - 2}<span className="sr-only">{statuses.slice(2)}</span></span> : null}</span>
+    <span className="following-badges">{statuses.slice(0, 2)}{statuses.length > 2 ? <span className="following-badge">+{statuses.length - 2}<span className="sr-only"> {statuses.slice(2).map((statusNode, index) => <Fragment key={index}>{index > 0 ? " " : null}{statusNode}</Fragment>)}</span></span> : null}</span>
     <span className="following-quote">
       {resolvedPrice ? <>
-        <span title={quoteCurrency ? undefined : t("following.currencyUnstated")}>
+        <span className="following-quote-value" title={quoteCurrency ? undefined : t("following.currencyUnstated")}>
           <PriceText value={resolvedPrice.value} currency={quoteCurrency} digits="auto" />
           {!quoteCurrency && <> ({t("following.currencyUnknown")})</>}
         </span>
         <small className="following-quote-meta">
           {change && !stale ? <ChangePill percent={change.percent} change={change.percent === null ? change.delta : undefined} currency={quoteCurrency} size="sm" /> : null}
-          {statedDate(resolvedPrice.date)}{stale && <> · {t("price.stale", { ns: "assets" })}</>}
+          <span>{statedDate(resolvedPrice.date)}{providerLabel ? ` · ${providerLabel}` : ""}{stale ? ` · ${t("price.stale", { ns: "assets" })}` : ""}</span>
         </small>
       </> : setup && row.asset.reference ? <small className="following-quote-meta">{t("following.priceFinding")}</small> : null}
     </span>
   </>;
   const canRetry = page === "failed" || series === null || (!resolvedPrice && quoteState === "failed");
   return <>
-    {openAsset ? <button type="button" className="following-open" onClick={() => openAsset({ loupistId, assetId, name: row.name })}>{content}</button>
-      : <span className="following-open">{content}</span>}
+    <button type="button" className="following-open" aria-current={isSelected ? "true" : undefined} onClick={onSelect}>{content}</button>
     {canRetry ? <p className="following-row-error" role="alert">{t("following.quoteRowFailed")}{" "}
       <Button variant="link" size="sm" onClick={() => { if (quoteState === "failed") onRetryQuotes(); setAttempt(value => value + 1); }}>{t("retry")}</Button>
     </p> : null}

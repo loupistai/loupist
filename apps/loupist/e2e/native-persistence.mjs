@@ -28,7 +28,7 @@ import { remote } from "webdriverio";
 import { createWebdriverHelpers } from "./webdriver-helpers.mjs";
 import { readThreads } from "./cases/scripted-chat.mjs";
 import { assertLearningConnectorListed, readLearningTask, seedLearningConnector } from "./learning-scope-contract.mjs";
-import { setWindowSize } from "./window-geometry.mjs";
+import { minimumWindowSize, setWindowSize, withWindowSize } from "./window-geometry.mjs";
 import { focusNativeWindow } from "./native-window-focus.mjs";
 import {
   acknowledgeLaunchNotice,
@@ -667,7 +667,7 @@ const TYPED = [
   { name: "Persistence Harbor Fund — Class B", watchpoint: "Distributions covered every capital call so far." },
 ];
 const NAME_ONLY = "Name only";
-const typedPage = `[aria-label=${JSON.stringify(`${TYPED[1].name} asset page`)}]`;
+const typedPage = `aside[data-testid="asset-brief-drawer"][aria-label=${JSON.stringify(`${TYPED[1].name} brief`)}]`;
 const typedRow = (assetId) => `${FOLLOWING} li.following-row[data-row-key=${JSON.stringify(assetId)}]`;
 
 /** Opens Following and returns the names of its rows once the list has been read. */
@@ -680,10 +680,10 @@ async function followedNames() {
   return browser.execute((page) => [...document.querySelectorAll(`${page} li.following-row .following-open .following-name`)].map((name) => name.textContent), FOLLOWING);
 }
 
-/** Back from an asset page to the tab under it. */
+/** Closes the Agent Brief drawer back to the Following list. */
 async function leaveAssetPage(page) {
-  await (await page.$('button[aria-label="Back to Following"]')).click();
-  await waitGone(page, "The asset page did not close");
+  await (await page.$('button.asset-drawer-close')).click();
+  await waitGone(page, "The Agent Brief drawer did not close");
 }
 
 async function openFixtureAsset() {
@@ -691,7 +691,7 @@ async function openFixtureAsset() {
   await chooseFollowingView("List");
   await setField(`${FOLLOWING} [role="combobox"]`, ALREADY_FOLLOWED);
   await (await displayed(`${FOLLOWING} [role="option"][data-kind="typed"][aria-label=${JSON.stringify(`Open ${ALREADY_FOLLOWED}, already followed`)}]`)).click();
-  const page = await displayed(`section[aria-label=${JSON.stringify(`${ALREADY_FOLLOWED} asset page`)}]`);
+  const page = await displayed(`aside[data-testid="asset-brief-drawer"][aria-label=${JSON.stringify(`${ALREADY_FOLLOWED} brief`)}]`);
   await waitForText(page, "LMPST");
   return page;
 }
@@ -708,19 +708,11 @@ async function seedWatchpoint(loupistId, assetId, judgment) {
   assert.ok(entry.journalId, "The seeded watchpoint has no Journal id");
 }
 
-async function verifySinceRead({ addWatchpoint = false } = {}) {
+async function verifySinceRead() {
   const page = await openFixtureAsset();
-  if (addWatchpoint) {
-    await clickButton("Add watchpoint", page);
-    const form = await displayed('form[aria-label="Add watchpoint"]');
-    await (await form.$("textarea")).setValue(SUPPLY_WATCHPOINT);
-    await clickButton("Save entry", form);
-    await waitGone(form, "The watchpoint form did not close after saving");
-  }
-  await waitForText(page, SUPPLY_WATCHPOINT);
-  const feed = await displayed('section[aria-label="Since this read"]');
-  await waitForText(feed, ENDED_SUPPLY);
-  await waitForText(feed, "Ended");
+  const brief = await displayed(`${FOLLOWING} .asset-drawer-brief`);
+  await waitForText(brief, ENDED_SUPPLY);
+  assert.equal((await page.$$("table")).length, 0, "Agent Brief drawer must not render a Figures table");
   await leaveAssetPage(page);
 }
 
@@ -755,7 +747,7 @@ async function verifyDailyProgram(loupistId, { seed, taskId } = {}) {
   assert.match(await tomlFile(globalConfig), /^background_daily_requests\s*=\s*0\s*$/mu);
 
   let page = await openFixtureAsset();
-  assert.equal((await page.$$('.asset-bot-card [role="switch"]')).length, 0, "AssetBotCard must not render preset switches");
+  assert.equal((await page.$$('.asset-drawer-tracking [role="switch"]')).length, 0, "Agent Brief drawer must not render preset switches");
   const delegate = await displayed("[data-testid='asset-schedule-draft']");
   await delegate.waitForEnabled();
   if (seed) {
@@ -783,10 +775,11 @@ async function verifyDailyProgram(loupistId, { seed, taskId } = {}) {
   assert.equal(task.kind, "learning");
   assert.equal(task.status, "active");
   if (taskId) assert.equal(task.id, taskId, "The Track daily program changed identity on restart");
-  const cardRow = await displayed(`.asset-bot-card [data-asset-task=${JSON.stringify(task.id)}]`);
+  const cardRow = await displayed(`[data-testid="asset-brief-drawer"] [data-asset-task=${JSON.stringify(task.id)}]`);
   await waitForText(cardRow, task.title);
-  await (await cardRow.$("button.asset-bot-summary")).click();
-  const detail = await displayed(`article[aria-label=${JSON.stringify(task.title)}]`);
+  await (await cardRow.$("button.asset-drawer-job-summary")).click();
+  const detailSelector = `#main-panel-schedule article[aria-label=${JSON.stringify(task.title)}]`;
+  const detail = await displayed(detailSelector);
   const request = { loupist_id: loupistId, task_id: task.id };
   const runs = await host("scheduled_task_runs", request);
   assert.deepEqual(runs, []);
@@ -796,7 +789,22 @@ async function verifyDailyProgram(loupistId, { seed, taskId } = {}) {
     assert.equal(await browser.$('[role="dialog"]').isDisplayed(), false);
     assert.deepEqual(await host("scheduled_task_runs", request), []);
   }
-  await clickButton("← Schedule", detail);
+  const closeDetail = async (openDetail) => {
+    const focused = await browser.execute((selector) => {
+      const heading = document.querySelector(`${selector} h2`);
+      heading?.focus();
+      return Boolean(heading && heading === document.activeElement);
+    }, detailSelector);
+    assert.ok(focused, "Schedule detail heading did not receive focus before Escape");
+    await browser.keys("Escape");
+    await waitGone(openDetail, "Escape did not close the Track daily detail");
+    await displayed("#main-panel-schedule .schedule-list:not([inert])");
+  };
+
+  await closeDetail(detail);
+  await withWindowSize(browser, minimumWindowSize, async () => {
+    await closeDetail(await openLearningTask(task.id, task.title));
+  });
   return { taskId: task.id };
 }
 
@@ -1002,17 +1010,9 @@ async function prepareReportPair(loupistId) {
 
 async function verifyReportChanges() {
   const page = await openFixtureAsset();
-  const comparison = await displayed('section[aria-label="Changes in the latest report"]');
-  await waitForText(comparison, REPORTS[0]);
-  await waitForText(comparison, REPORTS[1]);
-  const ended = await comparison.$('section[aria-label="Ended by this report"]');
-  await waitForText(ended, ENDED_SUPPLY);
-  const notRepeated = await comparison.$('section[aria-label="Not repeated in this report"]');
-  const expander = await notRepeated.$("button[aria-expanded]");
-  assert.equal(await expander.getAttribute("aria-expanded"), "false");
-  await expander.click();
-  await waitForText(notRepeated, NOT_REPEATED);
-  assert.doesNotMatch(await notRepeated.getText(), /Ended/);
+  const brief = await displayed(`${FOLLOWING} .asset-drawer-brief`);
+  await waitForText(brief, ENDED_SUPPLY);
+  assert.equal((await page.$$("table")).length, 0, "Agent Brief drawer must not render a Figures table");
   await leaveAssetPage(page);
 }
 
@@ -1025,7 +1025,7 @@ async function verifyFactChangesReplay(loupistId, metDay) {
   });
   assert.equal(check.awaiting_confirmation, true, "The Fact changes preset did not propose a check");
   const page = await openFixtureAsset();
-  const cardRow = await displayed(`.asset-bot-card [data-asset-task=${JSON.stringify(check.id)}][data-status="awaiting"]`);
+  const cardRow = await displayed(`[data-testid="asset-brief-drawer"] [data-asset-task=${JSON.stringify(check.id)}][data-status="awaiting"]`);
   await clickButton("Review", cardRow);
   await displayed(PROPOSED_CHECK);
   const { task: tested } = await testProposedCheck(browser, { loupistId, task: check });
@@ -1075,7 +1075,7 @@ async function followTypedAssets(loupistId) {
   const typedOpen = await displayed(`${FOLLOWING} [role="option"][data-kind="typed"][aria-label=${JSON.stringify(`Open ${ALREADY_FOLLOWED}, already followed`)}]`);
   await waitForText(typedOpen, "Already followed");
   await typedOpen.click();
-  const fixturePage = await displayed(`[aria-label=${JSON.stringify(`${ALREADY_FOLLOWED} asset page`)}]`);
+  const fixturePage = await displayed(`aside[data-testid="asset-brief-drawer"][aria-label=${JSON.stringify(`${ALREADY_FOLLOWED} brief`)}]`);
   await waitForText(fixturePage, "LMPST");
   await leaveAssetPage(fixturePage);
 
@@ -1111,9 +1111,9 @@ async function followTypedAssets(loupistId) {
   const page = await displayed(typedPage);
   assert.equal(await page.$("[data-price-date]").isExisting(), false);
   await (await childWithText(page, "button", "Summarize recent changes")).click();
-  await waitGone(page, "The asset page did not close after drafting research");
+  await waitGone(page, "The Agent Brief drawer did not close after drafting research");
   const composer = await displayed("#main-panel-chat textarea[data-chat-composer]");
-  const draft = `${TYPED[1].name} Summarize recent changes`;
+  const draft = `Summarize what changed recently for ${TYPED[1].name}`;
   await browser.waitUntil(async () => (await composer.getValue()).includes(draft), {
     timeout: 5_000, timeoutMsg: "Bot's composer did not contain the asset research draft",
   });
@@ -1481,7 +1481,7 @@ async function seed() {
     const asset = assets.find(({ name }) => name === ALREADY_FOLLOWED);
     assert.ok(asset, "The fixture asset was not followed");
     await seedWatchpoint(record.folderLoupistId, asset.assetId, "Track Lamppost's recurring supply agreements.");
-    await verifySinceRead({ addWatchpoint: true });
+    await verifySinceRead();
   });
   if (scriptedLearning) await step("Bot proposes a program, Schedule runs it, and Undo removes its Lens section", async () => {
     record.learning = await learnAndUndo(record.folderLoupistId);

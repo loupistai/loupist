@@ -52,6 +52,7 @@
 .settings-row-actions { display: flex; flex-wrap: wrap; gap: var(--gg-space-2); }
 /* Compact rows so the whole page fits a 1280×820 window (direction T11). */
 .settings-general .settings-row { padding-block: var(--gg-space-3); }
+.settings-general .settings-quiet-hours-row { justify-content: flex-start; gap: var(--gg-space-5); }
 .settings-quiet-hour { display: grid; gap: var(--gg-space-1); font-size: var(--gg-text-control); }
 .settings-quiet-hour [data-slot="input"] { width: 8rem; }
 /* A block fieldset keeps the heading full width in WKWebView. */

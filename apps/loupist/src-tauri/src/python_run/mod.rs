@@ -376,15 +376,26 @@ async fn drive(
         .ok_or_else(|| BrokerError::Execution("Python runtime is unavailable".into()))?;
     let roots = roots.clone();
     let mut prepared = if sealed {
-        snapshot::prepare_sealed().map_err(BrokerError::from)?
+        #[cfg(unix)]
+        {
+            snapshot::prepare_sealed().map_err(BrokerError::from)?
+        }
+        #[cfg(windows)]
+        {
+            let fallback = cache_root.to_path_buf();
+            tokio::task::spawn_blocking(move || snapshot::prepare_sealed_with_fallback(&fallback))
+                .await
+                .map_err(|_| BrokerError::Execution("Python execution failed".into()))??
+        }
     } else {
         #[cfg(windows)]
-        let (runtime_dir, worker_path) = (runtime.clone(), worker.clone());
+        let (runtime_dir, worker_path, fallback) =
+            (runtime.clone(), worker.clone(), cache_root.to_path_buf());
         tokio::task::spawn_blocking(move || {
             #[cfg(unix)]
             return snapshot::prepare(&roots);
             #[cfg(windows)]
-            return snapshot::prepare(&roots, &runtime_dir, &worker_path);
+            return snapshot::prepare_with_fallback(&roots, &runtime_dir, &worker_path, &fallback);
         })
         .await
         .map_err(|_| BrokerError::Execution("Python execution failed".into()))??
@@ -838,4 +849,167 @@ pub(crate) fn worker_path() -> Option<PathBuf> {
         let staged = dir.join(NAME);
         staged.is_file().then_some(staged)
     })
+}
+
+/// Returns the set of distinct entry names that share a case-folded form with
+/// another distinct name in the same directory.
+#[cfg(any(windows, test))]
+pub(in crate::python_run) fn detect_case_collisions<'a, I>(
+    names: I,
+) -> std::collections::BTreeSet<String>
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let mut by_folded: std::collections::BTreeMap<String, Vec<&'a str>> =
+        std::collections::BTreeMap::new();
+    for name in names {
+        by_folded.entry(name.to_lowercase()).or_default().push(name);
+    }
+    let mut collisions = std::collections::BTreeSet::new();
+    for group in by_folded.into_values() {
+        let unique: std::collections::BTreeSet<&str> = group.into_iter().collect();
+        if unique.len() > 1 {
+            collisions.extend(unique.into_iter().map(str::to_owned));
+        }
+    }
+    collisions
+}
+
+/// Applies `requested_case_sensitive` to an empty directory and verifies the
+/// resulting state from `query_flag`. Unsupported-OS errors fall back to `false`
+/// unless an explicitly case-insensitive request leaves the directory
+/// case-sensitive, in which case the failure is returned so inheritance cannot
+/// silently override an explicit `false`.
+#[cfg(any(windows, test))]
+pub(in crate::python_run) fn apply_directory_case_sensitivity_with<Set, Query, IsUnsupported>(
+    requested_case_sensitive: bool,
+    set_flag: Set,
+    query_flag: Query,
+    is_unsupported: IsUnsupported,
+) -> std::io::Result<bool>
+where
+    Set: FnOnce(bool) -> std::io::Result<()>,
+    Query: FnOnce() -> std::io::Result<bool>,
+    IsUnsupported: Fn(&std::io::Error) -> bool,
+{
+    let set_err = set_flag(requested_case_sensitive).err();
+    if let Some(ref err) = set_err {
+        if !is_unsupported(err) {
+            return Err(std::io::Error::new(err.kind(), err.to_string()));
+        }
+    }
+    let actual = match query_flag() {
+        Ok(actual) => actual,
+        Err(err) if is_unsupported(&err) && (!requested_case_sensitive || set_err.is_some()) => {
+            return Ok(false);
+        }
+        Err(err) => return Err(err),
+    };
+    if !requested_case_sensitive && actual {
+        return Err(set_err.unwrap_or_else(|| {
+            std::io::Error::other(
+                "directory remained case-sensitive after clearing case sensitivity",
+            )
+        }));
+    }
+    Ok(actual)
+}
+
+#[cfg(test)]
+mod case_collision_tests {
+    use std::io;
+
+    use super::{apply_directory_case_sensitivity_with, detect_case_collisions};
+
+    #[test]
+    fn case_collision_detector_flags_only_distinct_case_siblings() {
+        assert!(detect_case_collisions(["report.csv", "summary.md", "report.csv"]).is_empty());
+        let collisions =
+            detect_case_collisions(["report.csv", "Report.csv", "SUMMARY.md", "notes.txt"]);
+        assert_eq!(collisions.len(), 2);
+        assert!(collisions.contains("report.csv"));
+        assert!(collisions.contains("Report.csv"));
+        assert!(!collisions.contains("SUMMARY.md"));
+    }
+
+    #[test]
+    fn apply_directory_case_sensitivity_handles_both_inheritance_directions() {
+        use std::cell::Cell;
+
+        let is_unsupported = |err: &io::Error| {
+            matches!(
+                err.kind(),
+                io::ErrorKind::Unsupported | io::ErrorKind::PermissionDenied
+            )
+        };
+
+        // Case-insensitive parent -> explicitly case-sensitive child.
+        let inherited = Cell::new(false);
+        let actual = apply_directory_case_sensitivity_with(
+            true,
+            |enable| {
+                inherited.set(enable);
+                Ok(())
+            },
+            || Ok(inherited.get()),
+            is_unsupported,
+        )
+        .unwrap();
+        assert!(actual);
+
+        // Case-sensitive parent -> explicitly case-insensitive child clears flag.
+        let inherited = Cell::new(true);
+        let actual = apply_directory_case_sensitivity_with(
+            false,
+            |enable| {
+                inherited.set(enable);
+                Ok(())
+            },
+            || Ok(inherited.get()),
+            is_unsupported,
+        )
+        .unwrap();
+        assert!(!actual);
+
+        // Case-sensitive parent -> clearing to false fails closed when still CS.
+        let err = apply_directory_case_sensitivity_with(
+            false,
+            |_| Err(io::Error::from(io::ErrorKind::Unsupported)),
+            || Ok(true),
+            is_unsupported,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+
+        let err =
+            apply_directory_case_sensitivity_with(false, |_| Ok(()), || Ok(true), is_unsupported)
+                .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Other);
+
+        // Unsupported host volume falls back to false for both true and false requests.
+        assert!(!apply_directory_case_sensitivity_with(
+            true,
+            |_| Err(io::Error::from(io::ErrorKind::Unsupported)),
+            || Err(io::Error::from(io::ErrorKind::Unsupported)),
+            is_unsupported,
+        )
+        .unwrap());
+        assert!(!apply_directory_case_sensitivity_with(
+            false,
+            |_| Err(io::Error::from(io::ErrorKind::Unsupported)),
+            || Err(io::Error::from(io::ErrorKind::Unsupported)),
+            is_unsupported,
+        )
+        .unwrap());
+
+        // Unexpected I/O errors propagate instead of falling back.
+        let err = apply_directory_case_sensitivity_with(
+            false,
+            |_| Err(io::Error::new(io::ErrorKind::BrokenPipe, "boom")),
+            || Ok(false),
+            is_unsupported,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+    }
 }

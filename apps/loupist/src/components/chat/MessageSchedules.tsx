@@ -150,7 +150,7 @@ function BotTaskCard({ receipt, task, onOpen, onChanged, onChangeDraft }: {
   if (task === null) return <ScheduleCard receipt={receipt} status={t(receipt.awaiting_confirmation ? "messageSchedules.discarded" : "messageSchedules.deleted")} gone />;
   if (!task) return <ScheduleCard receipt={receipt} onOpen={onOpen} showCadence={false} gone={false} />;
   if (unreadableTask(task)) return <ScheduleCard receipt={receipt} status={i18n.t("briefings:schedule.unreadableTask")} showCadence={false} />;
-  const current = { ...receipt, task_id: task.id, revision: task.revision, title: scheduledTaskTitle(task.kind, task.title, task.edition, task.preset), schedule: task.schedule,
+  const current = { ...receipt, task_id: task.id, revision: task.revision, title: scheduledTaskTitle(task), schedule: task.schedule,
     terms: task.terms, delivery: task.delivery, report: task.report, preset: task.preset, trigger: task.trigger ?? receipt.trigger };
   if (task.trigger && receipt.awaiting_confirmation && !task.replaces && scope) {
     return <ProposalCard receipt={receipt} task={task} onOpen={onOpen} onChanged={onChanged} onChangeDraft={onChangeDraft} />;

@@ -47,6 +47,33 @@ impl PrivateDirectoryGuard {
         &self.file
     }
 
+    pub fn try_clone_file(&self) -> Result<fs::File, CommandError> {
+        self.file.try_clone().map_err(map_io)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn clone_ancestor_files(&self) -> Result<Vec<fs::File>, CommandError> {
+        self._ancestors
+            .iter()
+            .map(|file| file.try_clone().map_err(map_io))
+            .collect()
+    }
+
+    pub fn identity(&self) -> Result<RootFilesystemIdentity, CommandError> {
+        #[cfg(unix)]
+        {
+            crate::fs::filesystem_identity::of_file(&self.file).map_err(map_io)
+        }
+        #[cfg(windows)]
+        {
+            crate::fs::windows::filesystem_identity(&self.file).map_err(map_io)
+        }
+        #[cfg(not(any(unix, windows)))]
+        Err(CommandError::internal(
+            "private directory identity is unsupported on this platform",
+        ))
+    }
+
     /// Publish one complete private file without following an existing leaf.
     /// The retained directory anchors Unix I/O and prevents Windows renames.
     pub(crate) fn write_atomic(
@@ -97,14 +124,55 @@ impl PrivateDirectoryGuard {
             let _ = path;
             result
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            use crate::fs::windows::{
+                mark_delete_on_close, open_child_no_reparse, rename_child_replace,
+            };
+            use std::ffi::OsStr;
+            use windows_sys::Win32::Storage::FileSystem::{
+                DELETE, FILE_GENERIC_WRITE, FILE_SHARE_READ,
+            };
+            const FILE_CREATE: u32 = 2;
+            const FILE_NON_DIRECTORY_FILE: u32 = 0x40;
+
+            let _ = path;
+            let temporary = format!(".{}.tmp", uuid::Uuid::new_v4().simple());
+            // SAFETY: create one new ordinary file beneath the held directory.
+            // DELETE permits publication or cleanup through this exact handle.
+            let mut file = unsafe {
+                open_child_no_reparse(
+                    self.file(),
+                    OsStr::new(&temporary),
+                    FILE_GENERIC_WRITE | DELETE,
+                    FILE_SHARE_READ,
+                    FILE_CREATE,
+                    FILE_NON_DIRECTORY_FILE,
+                    None,
+                )
+            }
+            .map_err(map_io)?;
+            let result = (|| {
+                file.write_all(bytes)?;
+                if durable {
+                    file.sync_all()?;
+                }
+                rename_child_replace(&file, self.file(), OsStr::new(name))
+            })();
+            if result.is_err() {
+                let _ = mark_delete_on_close(&file);
+            }
+            result.map_err(map_io)
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             let mut file = tempfile::NamedTempFile::new_in(path).map_err(map_io)?;
             file.write_all(bytes).map_err(map_io)?;
             if durable {
                 file.as_file().sync_all().map_err(map_io)?;
             }
-            file.persist(path.join(name))
+            file.into_temp_path()
+                .persist(path.join(name))
                 .map_err(|error| map_io(error.error))?;
             Ok(())
         }
@@ -131,7 +199,7 @@ impl SecureDeletionRoot {
         }
         #[cfg(windows)]
         {
-            let handle = crate::fs::windows::open_directory_no_reparse(path).map_err(map_io)?;
+            let handle = crate::fs::windows::open_private_directory_root(path).map_err(map_io)?;
             Ok(Self {
                 path: path.to_path_buf(),
                 _handle: handle,
@@ -407,25 +475,57 @@ impl SecureDeletionRoot {
 
     /// Retain a read-only runtime directory capability without creating it or
     /// changing its permissions. Recovery keeps this generation alive to commit.
-    #[cfg(unix)]
     pub(crate) fn pin_existing_directory(
         &self,
         relative: &Path,
     ) -> Result<Option<PrivateDirectoryGuard>, CommandError> {
         validate_relative_path(relative)?;
-        let name = relative
-            .file_name()
-            .ok_or_else(|| CommandError::internal("private directory has no name"))?;
-        let Some(parent) = self.open_parent_unix(relative)? else {
-            return Ok(None);
-        };
-        Ok(
-            open_directory_unix(&parent, name, self.device)?.map(|directory| {
-                PrivateDirectoryGuard {
-                    file: fs::File::from(directory),
+        #[cfg(unix)]
+        {
+            let name = relative
+                .file_name()
+                .ok_or_else(|| CommandError::internal("private directory has no name"))?;
+            let Some(parent) = self.open_parent_unix(relative)? else {
+                return Ok(None);
+            };
+            Ok(
+                open_directory_unix(&parent, name, self.device)?.map(|directory| {
+                    PrivateDirectoryGuard {
+                        file: fs::File::from(directory),
+                    }
+                }),
+            )
+        }
+        #[cfg(windows)]
+        {
+            let mut current = self._handle.try_clone().map_err(map_io)?;
+            let mut ancestors = Vec::new();
+            for component in relative.components() {
+                let Component::Normal(name) = component else {
+                    return Err(CommandError::internal(
+                        "private directory contains a non-ordinary component",
+                    ));
+                };
+                match crate::fs::windows::open_child_directory_no_reparse(&current, name) {
+                    Ok(next) => {
+                        ancestors.push(current);
+                        current = next;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        return Ok(None);
+                    }
+                    Err(error) => return Err(map_io(error)),
                 }
-            }),
-        )
+            }
+            Ok(Some(PrivateDirectoryGuard {
+                file: current,
+                _ancestors: ancestors,
+            }))
+        }
+        #[cfg(not(any(unix, windows)))]
+        Err(CommandError::internal(
+            "private directory pinning is unsupported on this platform",
+        ))
     }
 
     pub fn directory_identity(
@@ -1022,5 +1122,79 @@ mod tests {
         root.remove_tree(Path::new("inside")).unwrap();
         assert!(!moved.join("inside").exists());
         assert_eq!(fs::read(outside.join("inside")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn write_atomic_overwrites_existing_destination_and_clears_temporary_attributes() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root_path = temporary.path().canonicalize().unwrap();
+        let root = SecureDeletionRoot::open(&root_path).unwrap();
+        let sub = root.ensure_private_subdirectory(Path::new("cfg")).unwrap();
+        let dir_path = root_path.join("cfg");
+        sub.write_atomic(&dir_path, "state.json", b"{\"v\":1}", true)
+            .unwrap();
+        sub.write_atomic(&dir_path, "state.json", b"{\"v\":2}", true)
+            .unwrap();
+        let dest = dir_path.join("state.json");
+        assert_eq!(fs::read(&dest).unwrap(), b"{\"v\":2}");
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x0000_0100;
+            assert_eq!(
+                fs::metadata(&dest).unwrap().file_attributes() & FILE_ATTRIBUTE_TEMPORARY,
+                0
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pin_existing_directory_returns_none_when_missing_and_rejects_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let root_path = temporary
+            .path()
+            .join("app")
+            .canonicalize()
+            .unwrap_or_else(|_| {
+                fs::create_dir_all(temporary.path().join("app")).unwrap();
+                temporary.path().join("app").canonicalize().unwrap()
+            });
+        let root = SecureDeletionRoot::open(&root_path).unwrap();
+
+        let rel_absent = Path::new("loupists/l1/attachments/chat-absent");
+        assert!(root.pin_existing_directory(rel_absent).unwrap().is_none());
+
+        let rel_present = Path::new("loupists/l1/attachments/chat-present");
+        let created = root.ensure_private_subdirectory(rel_present).unwrap();
+        let pinned = root
+            .pin_existing_directory(rel_present)
+            .unwrap()
+            .expect("existing directory must pin");
+        assert_eq!(
+            pinned.identity().unwrap(),
+            created.identity().unwrap(),
+            "pinned identity must match the real directory"
+        );
+        drop((created, pinned));
+
+        let outside = temporary.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.txt"), b"outside").unwrap();
+        let sym_path = root_path.join("loupists/l1/attachments/chat-sym");
+        symlink(&outside, &sym_path).unwrap();
+        assert!(root
+            .pin_existing_directory(Path::new("loupists/l1/attachments/chat-sym"))
+            .is_err());
+
+        // Intermediate symlink along the private attachment path also fails closed.
+        let sym_parent_rel = Path::new("loupists/l2");
+        fs::create_dir_all(root_path.join("loupists")).unwrap();
+        symlink(&outside, root_path.join(sym_parent_rel)).unwrap();
+        assert!(root
+            .pin_existing_directory(Path::new("loupists/l2/attachments/chat-1"))
+            .is_err());
     }
 }

@@ -10,6 +10,7 @@ import { KEY_NAMES, SIGN_IN_NAMES } from "./providerManifest";
  */
 export const providerShortName = (providerId: string | undefined, kind?: ProviderCredentialKind) => {
   if (!providerId) return undefined;
+  if (providerId === "google-antigravity") return "Google Antigravity";
   if (kind === "api_key" || kind === "environment") return KEY_NAMES[providerId] ?? SIGN_IN_NAMES[providerId];
   return SIGN_IN_NAMES[providerId] ?? KEY_NAMES[providerId];
 };

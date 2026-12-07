@@ -61,8 +61,8 @@ it("names and prices a tile as the asset page does: a Korean listing's Korean na
     const tile = await screen.findByRole("button", { name: "한울정밀 열기" });
     expect(tile.querySelector(".bot-tile-name")).toHaveTextContent("한울정밀");
     expect(tile.querySelector(".bot-tile-price")!.textContent).toBe("39,920");
-    expect(tile.querySelector("[data-price-currency=unknown]")).toHaveTextContent("통화 알 수 없음");
-    expect(tile).toHaveAccessibleDescription(/^39,920 통화 알 수 없음 /u);
+    expect(tile.querySelector("[data-price-currency=unknown]")).toHaveTextContent("통화 미상");
+    expect(tile).toHaveAccessibleDescription(/^39,920 통화 미상 /u);
   } finally { await i18n.changeLanguage("en"); }
 });
 

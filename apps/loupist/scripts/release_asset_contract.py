@@ -16,6 +16,7 @@ SHA256SUMS_NAME = "SHA256SUMS"
 UPDATER_MANIFEST_NAME = "latest.json"
 
 MACOS_UPDATER_PLATFORM = "darwin-aarch64"
+WINDOWS_UPDATER_PLATFORM = "windows-x86_64"
 
 MACOS_INSTALLER_ALIAS = "Loupist-macOS-arm64.dmg"
 
@@ -55,6 +56,7 @@ def sbom_name(version: str) -> str:
 def updater_artifact_names(version: str) -> dict[str, str]:
     return {
         MACOS_UPDATER_PLATFORM: macos_updater_name(version),
+        WINDOWS_UPDATER_PLATFORM: windows_installer_name(version),
     }
 
 
@@ -67,6 +69,7 @@ def canonical_asset_names(version: str) -> list[str]:
         sbom_name(version),
         UPDATER_MANIFEST_NAME,
         windows_installer_name(version),
+        updater_signature_name(windows_installer_name(version)),
     ]
 
 

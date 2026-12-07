@@ -17,6 +17,7 @@ const verifier = join(scriptsRoot, "verify-updater-signatures.mjs");
 const version = "0.0.1";
 const artifactNames = [
   `Loupist-${version}-darwin-aarch64.app.tar.gz`,
+  `Loupist-${version}-x86_64-pc-windows-msvc-setup.exe`,
 ];
 const ed25519SpkiPrefix = Buffer.from("302a300506032b6570032100", "hex");
 
@@ -62,11 +63,11 @@ function signatureFixture(
   return Buffer.from(`${minisign}\n`, "utf8").toString("base64");
 }
 
-function runVerifier(assets, updaterPublicKey) {
+function runVerifier(assets, updaterPublicKey, ...options) {
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
-      [verifier, "--version", version, "--assets", assets],
+      [verifier, "--version", version, "--assets", assets, ...options],
       {
         env: { ...process.env, LOUPIST_UPDATER_PUBLIC_KEY: updaterPublicKey },
         stdio: ["ignore", "pipe", "pipe"],
@@ -110,13 +111,18 @@ async function withSignedAssets(callback, trustedComment) {
   }
 }
 
-test("accepts the signed macOS updater without Windows artifacts", async () => {
+test("verifies both signed updaters by default", async () => {
   await withSignedAssets(async ({ assets, updaterPublicKey }) => {
     const result = await runVerifier(assets, updaterPublicKey);
     assert.equal(result.code, 0, result.stderr);
     assert.equal(result.signal, null);
     assert.equal(result.stderr, "");
-    assert.match(result.stdout, /Verified macOS updater package/);
+    for (const name of artifactNames) assert.ok(result.stdout.includes(name));
+
+    await rm(join(assets, artifactNames[0]));
+    assert.notEqual((await runVerifier(assets, updaterPublicKey)).code, 0);
+    const windows = await runVerifier(assets, updaterPublicKey, "--platform", "windows");
+    assert.equal(windows.code, 0, windows.stderr);
   });
 });
 
@@ -133,9 +139,21 @@ test("rejects a signature that does not bind the release version", async () => {
   }
 });
 
+test("rejects a Windows signature bound to a different release", async () => {
+  await withSignedAssets(async ({ assets, updaterPublicKey, privateKey, keyId }) => {
+    const installer = join(assets, artifactNames[1]);
+    const content = Buffer.from("fixture Windows installer");
+    await writeFile(installer, content);
+    await writeFile(`${installer}.sig`, signatureFixture(privateKey, keyId, content, "version:0.0.2"));
+    const result = await runVerifier(assets, updaterPublicKey);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /release version does not match/);
+  });
+});
+
 test("rejects a package changed after it was signed", async () => {
   await withSignedAssets(async ({ assets, updaterPublicKey }) => {
-    await writeFile(join(assets, artifactNames[0]), "tampered\n", "utf8");
+    await writeFile(join(assets, artifactNames[1]), "tampered\n", "utf8");
     const result = await runVerifier(assets, updaterPublicKey);
     assert.equal(result.code, 1);
     assert.match(result.stderr, /updater signature verification failed/);

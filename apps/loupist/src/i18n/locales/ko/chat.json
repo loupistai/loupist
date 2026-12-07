@@ -688,6 +688,7 @@
       "uncachedFormula": "이 수식에는 아직 저장된 결과가 없습니다. 스프레드시트 앱에서 파일을 열면 계산됩니다."
     },
     "openInFileManager": "파일 관리자에서 열기",
+    "openInFileExplorer": "파일 탐색기에서 열기",
     "couldNotDisplayThisImage": "이미지를 표시하지 못했습니다. 파일을 확인하십시오.",
     "fitToPanel": "패널에 맞춤",
     "actualSize": "실제 크기",
@@ -2754,6 +2755,7 @@
     "bareAll_other": "이 {{formattedCount}}개 단계는 세부 내용이 기록되지 않았습니다."
   },
   "triggerArgs": {
+    "bandPercent": "변동 폭 기준",
     "thresholdPct": "기준 변동률(%)",
     "threshold": "기준값",
     "windowDays": "기간",

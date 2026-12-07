@@ -37,7 +37,7 @@ export type PendingChatTarget = {
   epoch: number;
 };
 
-type SurfaceDispatch = (action: { type: "closeAssetPage" } | { type: "closeLayers" }) => void;
+type SurfaceDispatch = (action: { type: "closeFollowingAsset" } | { type: "closeLayers" }) => void;
 
 /** Writes a seeded draft under its new thread before navigation, including when the reader has already left. */
 async function persistCreatedDraft(bridge: LoupistBridge, loupistId: string, threadId: string, draft: ChatDraft) {
@@ -81,7 +81,7 @@ function focusDraftInChat({
 }) {
   if (closeOverlays) {
     setMemoryPage(null);
-    dispatchSurface({ type: "closeAssetPage" });
+    dispatchSurface({ type: "closeFollowingAsset" });
     setNoteReaderOpen(false);
     if (window.matchMedia(workspaceOverlayMedia).matches) closeWorkspace();
   }
@@ -247,7 +247,7 @@ export function useChatHandoffs({
     const loupistId = selectedLoupist.id;
     const homeId = `home-${loupistId}`;
     guardProfileLeave(() => {
-      dispatchSurface({ type: "closeAssetPage" });
+      dispatchSurface({ type: "closeFollowingAsset" });
       setMemoryPage(null);
       setNoteReaderOpen(false);
       if (window.matchMedia(workspaceOverlayMedia).matches) closeWorkspace();
@@ -266,7 +266,7 @@ export function useChatHandoffs({
   const openScheduledTask = useCallback((taskId: string, handoffReceipt = false) => {
     if (!selectedLoupist) return;
     const homeId = `home-${selectedLoupist.id}`;
-    dispatchSurface({ type: "closeAssetPage" });
+    dispatchSurface({ type: "closeFollowingAsset" });
     if (handoffReceipt && activeThreadId !== homeId) {
       openBotPost(taskId);
       return;
@@ -416,7 +416,7 @@ export function useChatHandoffs({
     const threadId = `home-${selectedLoupistId}`;
     setBotRequest({ id: Date.now(), clientUuid: crypto.randomUUID(), loupistId: selectedLoupistId, threadId, text });
     setMemoryPage(null);
-    dispatchSurface({ type: "closeAssetPage" });
+    dispatchSurface({ type: "closeFollowingAsset" });
     setNoteReaderOpen(false);
     if (window.matchMedia(workspaceOverlayMedia).matches) closeWorkspace();
     setActiveThreadForLoupist(selectedLoupistId, threadId);

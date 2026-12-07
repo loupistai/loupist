@@ -15,7 +15,7 @@ type ManifestProvider = {
 
 const providers: readonly ManifestProvider[] = manifest.providers;
 
-/** Sign-in rows and onboarding's sign-in buttons, in manifest order. */
+/** Sign-in rows, in manifest order. */
 export const SIGN_IN_PROVIDERS: readonly string[] = providers.filter(provider => provider.group === "sign_in").map(provider => provider.id);
 
 /** Featured API-key rows by `featured_row`; presets such as Upstage Solar are rows too. */

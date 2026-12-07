@@ -9,11 +9,13 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { commandErrorCode, errorMessage } from "@/lib/errors";
 import { providerKeyName, providerShortName, UPSTAGE_COMPANY } from "@/chat/providerNames";
+import type { OfficialClient } from "@/contracts/generated";
 import type {
   CustomModelProvider, CustomProviderApi, LocalDiscovery, LocalEngine, LoupistBridge, ModelCatalog,
   ProviderCustomTestOutcome,
 } from "@/types";
-import { ProviderWays, SIGN_IN_LABEL } from "./ProviderWays";
+import { ProviderSignInWays, ProviderWays, SIGN_IN_LABEL } from "./ProviderWays";
+import { GoogleAntigravityStep } from "./GoogleAntigravityStep";
 import { SignInFlow } from "./SignInFlow";
 import { useSignIn, type SignInController } from "./signIn";
 import "@/styles/connect.css";
@@ -27,6 +29,7 @@ export type ConnectSheetTarget =
   | { kind: "picker" }
   /** A built-in provider: its sign-in (waiting card in the sheet) or its API-key sheet. */
   | { kind: "provider"; provider: string; method: "sign_in" | "api_key" }
+  | { kind: "google-antigravity" }
   | { kind: "upstage" }
   | { kind: "local" }
   | { kind: "custom"; edit?: CustomModelProvider };
@@ -50,7 +53,7 @@ export type ConnectSheetProps = {
 /** Research needs at least this much context (spec providers §2.2). */
 export const MIN_RESEARCH_CONTEXT = 20_000;
 const MAX_CUSTOM_MODELS = 20;
-const signInLabel = (provider: string) => provider === "google-antigravity" ? "wizard.linkGoogle" : SIGN_IN_LABEL[provider as keyof typeof SIGN_IN_LABEL] ?? SIGN_IN_LABEL.openai;
+const signInLabel = (provider: string) => SIGN_IN_LABEL[provider as keyof typeof SIGN_IN_LABEL] ?? SIGN_IN_LABEL.openai;
 const TEST_COPY = {
   ok: "providers.testOk", unreachable: "providers.testUnreachable", unauthorized: "providers.testUnauthorized",
   timeout: "providers.testTimeout", not_found: "providers.testNotFound", wrong_dialect: "providers.testWrongDialect", invalid: "providers.testInvalid",
@@ -78,6 +81,17 @@ export function ConnectSheet({ target, catalog, bridge, onCatalogChange, onConne
   const { t: to } = useTranslation("onboarding");
   const [view, setView] = useState<ConnectSheetTarget | null>(target);
   const [busy, setBusy] = useState(false);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const returnToGoogleRow = useRef(false);
+  const opener = useRef<HTMLElement | null>(null);
+  const google = view?.kind === "google-antigravity";
+  useEffect(() => {
+    if (google && target?.kind === "picker") titleRef.current?.focus();
+    if (view?.kind === "picker" && returnToGoogleRow.current) {
+      returnToGoogleRow.current = false;
+      titleRef.current?.closest("[data-connect-sheet]")?.querySelector<HTMLElement>('[data-connect-row="sign-in-google-antigravity"]')?.focus();
+    }
+  }, [google, target?.kind, view?.kind]);
   useEffect(() => { setView(target); setBusy(false); }, [target]);
   const finish = useCallback((provider: string, next: ModelCatalog) => {
     onCatalogChange(next);
@@ -89,40 +103,72 @@ export function ConnectSheet({ target, catalog, bridge, onCatalogChange, onConne
   const back = () => {
     if (flow.busy) void flow.cancel();
     flow.dismiss();
-    if (target?.kind === "picker") setView({ kind: "picker" }); else onClose();
+    if (target?.kind === "picker") {
+      returnToGoogleRow.current = google;
+      setView({ kind: "picker" });
+    } else onClose();
   };
   const close = () => {
     if (busy) return;
     if (flow.busy) void flow.cancel();
+    flow.dismiss();
     onClose();
   };
   const option = view?.kind === "provider" ? catalog?.providers.find(item => item.id === view.provider) : undefined;
   const title = !view ? "" : view.kind === "picker" ? t("providers.addProvider")
     : view.kind === "provider" ? (view.method === "sign_in" ? to(signInLabel(view.provider)) : providerKeyName(view.provider, option?.label ?? view.provider))
-      : view.kind === "upstage" ? providerKeyName("upstage", UPSTAGE_COMPANY)
+      : view.kind === "google-antigravity" ? "Google Antigravity"
+        : view.kind === "upstage" ? providerKeyName("upstage", UPSTAGE_COMPANY)
         : view.kind === "local" ? to("wizard.local")
           : view.edit ? t("modelSettingsPanel.customEditTitle") : to("wizard.custom");
   const sheetKind = !view ? "closed" : view.kind === "provider" ? view.method : view.kind;
+  const clientActions = {
+    runtimeFiles: () => bridge.providerRuntimeFiles(),
+    checkClient: (client: OfficialClient) => bridge.providerCheckClient({ client }),
+    openExternalUrl: (url: string) => bridge.openExternalUrl(url),
+  };
   return <Dialog open={open} onOpenChange={next => { if (!next) close(); }}>
-    <DialogContent className="connect-sheet" data-connect-sheet={sheetKind} showCloseButton={!busy} onOpenAutoFocus={focusDialogTitle}
+    <DialogContent className="connect-sheet" data-connect-sheet={sheetKind} showCloseButton={!busy}
+      onOpenAutoFocus={event => {
+        const active = document.activeElement;
+        const restoreOpener = target?.kind === "picker" || target?.kind === "google-antigravity";
+        opener.current = restoreOpener && active instanceof HTMLElement ? active : null;
+        focusDialogTitle(event);
+      }}
+      onCloseAutoFocus={event => {
+        if (opener.current?.isConnected) {
+          event.preventDefault();
+          opener.current.focus();
+        }
+        opener.current = null;
+      }}
       onEscapeKeyDown={event => { if (flow.busy) { event.preventDefault(); void flow.cancel(); } else if (busy) event.preventDefault(); }}
       onInteractOutside={event => { if (busy || flow.busy) event.preventDefault(); }}>
       <DialogHeader className="connect-sheet-header">
-        {view && view.kind !== "picker" ? <Button type="button" variant="ghost" size="sm" className="connect-sheet-back" disabled={busy} onClick={back}><ChevronLeftIcon />{t("providers.allWays")}</Button> : null}
-        <DialogTitle>{title}</DialogTitle>
+        {view && view.kind !== "picker" ? <Button type="button" variant="ghost" size="sm" className="connect-sheet-back" disabled={busy} onClick={back}><ChevronLeftIcon />{google && target?.kind !== "picker" ? to("wizard.back") : t("providers.allWays")}</Button> : null}
+        <DialogTitle ref={titleRef}>{title}</DialogTitle>
       </DialogHeader>
       <DialogBody className="connect-sheet-body">
         {view?.kind === "picker" ? <ProviderWays catalog={catalog} includeMore actions={{
-          disconnectGoogle: async () => { onCatalogChange(await bridge.providerDisconnect("google-antigravity")); },
-          runtimeFiles: () => bridge.providerRuntimeFiles(),
-        checkClient: client => bridge.providerCheckClient({ client }),
-          openExternalUrl: url => bridge.openExternalUrl(url),
-          onSignIn: provider => { setView({ kind: "provider", provider, method: "sign_in" }); if (provider !== "anthropic") void flow.start(provider); },
+          ...clientActions,
           onKey: provider => setView({ kind: "provider", provider, method: "api_key" }),
           onUpstage: () => setView({ kind: "upstage" }),
           onLocal: () => setView({ kind: "local" }),
           onCustom: () => setView({ kind: "custom" }),
-        }} /> : null}
+        }}>
+          <ProviderSignInWays catalog={catalog} actions={{
+            onGoogle: () => setView({ kind: "google-antigravity" }),
+            onSignIn: provider => { setView({ kind: "provider", provider, method: "sign_in" }); if (provider !== "anthropic") void flow.start(provider); },
+          }} />
+        </ProviderWays> : null}
+        {google ? <>
+          <GoogleAntigravityStep catalog={catalog} active={flow.state.phase === "idle"} onBusy={setBusy} actions={{
+            ...clientActions,
+            onSignIn: provider => void flow.start(provider),
+            disconnectGoogle: async () => { onCatalogChange(await bridge.providerDisconnect("google-antigravity")); },
+          }} />
+          <SignInFlow flow={flow} />
+        </> : null}
         {view?.kind === "provider" && view.method === "sign_in" ? <SignInView provider={view.provider} flow={flow} autoStart={target?.kind === "provider"}
           onUseApiKey={() => { flow.dismiss(); setView({ kind: "provider", provider: "openai", method: "api_key" }); }} /> : null}
         {view?.kind === "provider" && view.method === "api_key" ? <KeyView key={view.provider} provider={view.provider} catalog={catalog} bridge={bridge} onBusy={setBusy} onDone={finish} /> : null}

@@ -722,6 +722,7 @@
       "uncachedFormula": "This formula has no saved result yet. Open the file in a spreadsheet application to calculate it."
     },
     "openInFileManager": "Open in file manager",
+    "openInFileExplorer": "Open in File Explorer",
     "couldNotDisplayThisImage": "Could not display this image.",
     "fitToPanel": "Fit to panel",
     "actualSize": "Actual size",
@@ -2847,6 +2848,7 @@
     "bareAll_other": "No detail was recorded for these {{formattedCount}} steps."
   },
   "triggerArgs": {
+    "bandPercent": "Band percent",
     "thresholdPct": "Threshold (%)",
     "threshold": "Threshold",
     "windowDays": "Window",

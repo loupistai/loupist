@@ -98,7 +98,7 @@ pub(super) fn contains_protected_value(value: &Value, protected: &[String]) -> b
 
 #[cfg(all(
     not(any(debug_assertions, test, feature = "webdriver")),
-    any(target_os = "macos", windows)
+    target_os = "macos"
 ))]
 fn entry(environment: &str, id: &str) -> Result<keyring::Entry, ConnectionError> {
     keyring::Entry::new(SERVICE, &format!("{environment}:{id}"))
@@ -107,7 +107,7 @@ fn entry(environment: &str, id: &str) -> Result<keyring::Entry, ConnectionError>
 
 #[cfg(all(
     not(any(debug_assertions, test, feature = "webdriver")),
-    any(target_os = "macos", windows)
+    target_os = "macos"
 ))]
 fn store_load(environment: &str, id: &str) -> Result<Option<Secrets>, ConnectionError> {
     match entry(environment, id)?.get_password() {
@@ -121,7 +121,7 @@ fn store_load(environment: &str, id: &str) -> Result<Option<Secrets>, Connection
 
 #[cfg(all(
     not(any(debug_assertions, test, feature = "webdriver")),
-    any(target_os = "macos", windows)
+    target_os = "macos"
 ))]
 fn store_save(environment: &str, id: &str, secrets: &Secrets) -> Result<(), ConnectionError> {
     let encoded = serde_json::to_string(secrets).map_err(|_| ConnectionError::CredentialStore)?;
@@ -132,10 +132,39 @@ fn store_save(environment: &str, id: &str, secrets: &Secrets) -> Result<(), Conn
 
 #[cfg(all(
     not(any(debug_assertions, test, feature = "webdriver")),
-    any(target_os = "macos", windows)
+    target_os = "macos"
 ))]
 fn store_remove(environment: &str, id: &str) -> Result<(), ConnectionError> {
     crate::keychain_operation::delete_entry(entry(environment, id)?).map_err(Into::into)
+}
+
+#[cfg(all(not(any(debug_assertions, test, feature = "webdriver")), windows))]
+fn store_load(environment: &str, id: &str) -> Result<Option<Secrets>, ConnectionError> {
+    match crate::keychain_operation::blob_store::load_text(SERVICE, &format!("{environment}:{id}"))
+    {
+        Ok(Some(encoded)) => serde_json::from_str(&encoded)
+            .map(Some)
+            .map_err(|_| ConnectionError::CredentialStore),
+        Ok(None) => Ok(None),
+        Err(()) => Err(ConnectionError::CredentialStore),
+    }
+}
+
+#[cfg(all(not(any(debug_assertions, test, feature = "webdriver")), windows))]
+fn store_save(environment: &str, id: &str, secrets: &Secrets) -> Result<(), ConnectionError> {
+    let encoded = serde_json::to_string(secrets).map_err(|_| ConnectionError::CredentialStore)?;
+    crate::keychain_operation::blob_store::save_text(
+        SERVICE,
+        &format!("{environment}:{id}"),
+        &encoded,
+    )
+    .map_err(|()| ConnectionError::CredentialStore)
+}
+
+#[cfg(all(not(any(debug_assertions, test, feature = "webdriver")), windows))]
+fn store_remove(environment: &str, id: &str) -> Result<(), ConnectionError> {
+    crate::keychain_operation::blob_store::delete_text(SERVICE, &format!("{environment}:{id}"))
+        .map_err(Into::into)
 }
 
 #[cfg(all(

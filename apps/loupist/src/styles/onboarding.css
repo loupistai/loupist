@@ -8,7 +8,7 @@
 .onboarding-wordmark { margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-control); font-weight: var(--gg-weight-semibold); }
 .onboarding-step .onboarding-progress { margin: 0; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
 .onboarding-step .onboarding-lead { color: var(--gg-color-text-secondary); font-size: var(--gg-text-body); line-height: var(--gg-leading-body); }
-.onboarding-step > [data-slot="button"]:not([data-variant="link"]):not([data-variant="ghost"]), .onboarding-primary { min-height: var(--gg-size-field); font-size: var(--gg-text-body); }
+.onboarding-step > [data-slot="button"]:not([data-variant="link"]):not([data-variant="ghost"]) { min-height: var(--gg-size-field); font-size: var(--gg-text-body); }
 .onboarding-step .onboarding-import { justify-self: center; color: var(--gg-color-text-secondary); text-decoration: none; }
 .onboarding-step .onboarding-import:hover { text-decoration: underline; }
 /* Until the notice is ticked the import link is quiet, not greyed out like a broken control. */
@@ -21,7 +21,6 @@
 .onboarding-step .onboarding-skip p { margin: 0; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
 .onboarding-step .onboarding-spending, .onboarding-spending { margin: var(--gg-space-3) 0 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
 .loupist-template-later { margin: calc(-1 * var(--gg-space-2)) 0 0; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
-.onboarding-primary { width: 100%; min-height: var(--gg-size-control-lg); height: auto; white-space: normal; }
 .onboarding-other summary { cursor: pointer; font-size: var(--gg-text-control); color: var(--gg-color-text-secondary); padding-block: var(--gg-space-3); }
 .onboarding-other > .ui-disclosure-body > button { width: 100%; justify-content: flex-start; min-height: 44px; }
 .onboarding-success { display: flex; align-items: center; gap: var(--gg-space-2); color: var(--gg-color-positive); }
@@ -97,7 +96,6 @@
 /* A new step focuses its heading for the keyboard and screen readers; a heading is not a control, so it shows no ring. */
 .onboarding-step h1[tabindex="-1"]:focus { outline: none; }
 
-.onboarding-primary[data-waiting="true"]:disabled { opacity: 1; color: var(--gg-color-action-ink); background: var(--gg-color-action); }
 
 /* Leave room for the required notice at the minimum desktop height. */
 @media (max-height: 700px) {

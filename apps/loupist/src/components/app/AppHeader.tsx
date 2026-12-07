@@ -12,6 +12,7 @@ import { notePanelOpenedFromHeader } from "../workspace/ChatWorkspacePanel";
 import { LoupistAvatar } from "./LoupistAvatar";
 import { NeedsAttention } from "./NeedsAttention";
 import { useRailWidth } from "./AppNavigation";
+import { isMacPlatform } from "../../lib/platform";
 export { LoupistAvatar } from "./LoupistAvatar";
 
 /**
@@ -86,20 +87,21 @@ export function AppHeader({ attentionCount = null, attentionIncomplete, onOpenAt
       title={collapsedStatusLabel}
     />
   ) : null;
-  return <header className="app-header" data-tauri-drag-region="deep">
+  const dragRegion = isMacPlatform() ? "deep" : undefined;
+  return <header className="app-header" data-tauri-drag-region={dragRegion}>
     {isMobile || railWidth || state === "collapsed" ? <SidebarTrigger className="app-header-sidebar-trigger" aria-label={i18n.t("app:macTitlebarControls.showOrHideSidebar")} /> : null}
     {back ? <Button type="button" variant="ghost" size="sm" className="app-header-back" data-page-back onClick={back.onBack}><ArrowLeftIcon aria-hidden="true" />{back.label}</Button> : null}
     {origin ? <div className="app-header-who-text"><span className="app-header-title-row"><strong>{title}</strong>{showingChat ? collapsedStatusDot : null}</span>{origin}</div>
-      : title !== null ? <span className="app-header-title-row" data-tauri-drag-region="deep"><strong className="app-header-title" data-tauri-drag-region="deep">{title}</strong>{showingChat ? collapsedStatusDot : null}</span>
-      : loupist ? (sidebarCollapsed ? <div className="app-header-who" data-busy={(showingChat && (threadRunning || backgroundRunning)) || undefined} data-tauri-drag-region="deep">
+      : title !== null ? <span className="app-header-title-row" data-tauri-drag-region={dragRegion}><strong className="app-header-title" data-tauri-drag-region={dragRegion}>{title}</strong>{showingChat ? collapsedStatusDot : null}</span>
+      : loupist ? (sidebarCollapsed ? <div className="app-header-who" data-busy={(showingChat && (threadRunning || backgroundRunning)) || undefined} data-tauri-drag-region={dragRegion}>
         <LoupistAvatar loupist={loupist} size={36} busy={showingChat && (threadRunning || backgroundRunning)} />
         <span className="app-header-who-text">
           <span className="app-header-title-row"><strong>{loupist.name}</strong>{collapsedStatusDot}</span>
         </span>
-      </div> : <span className="app-header-title-row" data-tauri-drag-region="deep">
-        <strong className="app-header-title" data-tauri-drag-region="deep">{i18n.t("app:thread.title")}</strong>
+      </div> : <span className="app-header-title-row" data-tauri-drag-region={dragRegion}>
+        <strong className="app-header-title" data-tauri-drag-region={dragRegion}>{i18n.t("app:thread.title")}</strong>
       </span>) : null}
-    <span className="app-header-space" data-tauri-drag-region="deep" />
+    <span className="app-header-space" data-tauri-drag-region={dragRegion} />
     {isMobile && !openMobile && onOpenAttention ? <NeedsAttention compact count={attentionCount} incomplete={attentionIncomplete} onOpen={onOpenAttention} /> : null}
     {materials ? <TooltipProvider delayDuration={250}><div className="app-header-actions">
       <div className="app-header-splits">

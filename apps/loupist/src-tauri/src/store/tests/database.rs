@@ -1,5 +1,6 @@
 use super::support::*;
 use super::*;
+#[cfg(unix)]
 use crate::fs::artifact_trust::ArtifactTrustError;
 use crate::store::STORE_SCHEMA_VERSION;
 use rusqlite::Connection;

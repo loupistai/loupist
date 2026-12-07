@@ -1,5 +1,6 @@
 {
   "skippedSavedKeys": "사용하지 않음: {{names}} (저장된 키에 macOS 권한 필요)",
+  "skippedSavedKeysWindows": "사용하지 않음: {{names}} (저장된 키에 윈도우 자격 증명 관리자 권한 필요)",
   "_status": "translated",
   "presentation": {
     "once": "한 번 · {{time}}",
@@ -61,6 +62,13 @@
     "postsTo": "결과 표시",
     "postBot": "봇",
     "postSchedule": "예약에만 표시",
+    "deliverySection": "전달 및 알림",
+    "summarySection": "요약",
+    "newSchedule": "새 예약",
+    "editInBot": "봇에서 편집",
+    "modelLabel": "모델",
+    "effortLabel": "사고 수준",
+    "speedLabel": "응답 속도",
     "notifies": "알림 방식",
     "notifyInherited": "알림 기본값 사용",
     "notifyNow": "바로 알림",
@@ -69,7 +77,6 @@
     "notifyDigestDetail": "바로 울리지 않고 다음 알림에 함께 표시",
     "notifyOff": "알림 끄기",
     "notifyOffDetail": "팝업 없이 앱 안에만 조용히 기록",
-    "botOnAsset": "자동 확인 및 학습",
     "filings": "공시와 실적 지켜보기",
     "lines": "기준 지켜보기",
     "results": "실적 후속",
@@ -116,11 +123,27 @@
     "review": "검토",
     "priceMoves": "가격 변동",
     "factChanges": "사실 변경",
+    "presetTitle": {
+      "filings-and-results": "공시 및 실적",
+      "results-follow-up": "실적 발표 후속 분석",
+      "thesis-lines": "투자 가설 점검",
+      "week-in-review": "주간 동향 요약"
+    },
+    "learningTitle": {
+      "asset-daily": "{{value}} 일일 추적",
+      "company-filings": "{{value}} 공시 추적",
+      "macro-series": "{{value}} 지표 추적",
+      "market": "{{value}} 시장 동향 추적",
+      "question": "질문 검토: {{value}}",
+      "theme": "{{value}} 주제 학습"
+    },
     "preset": {
       "priceMove": {
         "whenMet": "변동과 두 가격, 그 날짜, 그리고 보도된 이유를 알립니다."
       },
       "factChanges": {
+        "summary": "{{assets}}에 관한 사실이 끝나거나, 다시 유효해지거나, 상충되거나, 렌즈 섹션이 오래되었을 때",
+        "allFollowed": "모든 관심자산",
         "whenMet": "무엇이 바뀌었는지, 이전과 지금의 내용, 그리고 출처와 날짜를 알립니다."
       }
     },
@@ -164,8 +187,30 @@
       "dailyReads": "하루에 데이터 읽기 약 {{count}}번",
       "runDayReads": "실행일 하루에 데이터 읽기 약 {{count}}번",
       "openConnections": "데이터 연결 열기",
-      "dailyRunLimit": "하루에 최대 3번 실행합니다.",
-      "whenMatched": "변동이 감지될 때만 알려 드립니다."
+      "dailyRunLimit": "하루에 최대 3번 실행합니다."
+    },
+    "checkError": {
+      "timeout": "확인에 20초 넘게 걸렸습니다.",
+      "evaluationTimeout": "점검 시간이 제한을 초과했습니다.",
+      "outputTooLarge": "확인 출력이 크기 한도를 초과했습니다.",
+      "incomplete": "확인을 완료하지 못했습니다.",
+      "noResult": "확인 결과가 없습니다.",
+      "invalidResult": "확인 결과의 형식이 올바르지 않습니다.",
+      "stateTooLarge": "확인 상태가 8 KiB를 초과했습니다.",
+      "unsourcedFigure": "확인 결과에 수치를 표시하려면 데이터를 읽어야 합니다."
+    },
+    "checkReading": {
+      "noAssetBeyondBand": "변동 기준을 넘은 자산 없음",
+      "noLevelCrossed": "기준 가격을 넘은 자산 없음",
+      "noVolumeSpike": "거래량 급증 없음",
+      "noNewItem": "새 항목 없음",
+      "noNewFact": "새 사실 없음",
+      "recordedStartingPoint": "기준 시점 기록됨",
+      "recordedListedItems_other": "목록 항목 {{formattedCount}}건 기록됨",
+      "crossedAbove": "{{name}} {{level}} 상향 돌파",
+      "crossedBelow": "{{name}} {{level}} 하향 이탈",
+      "volumeSpike": "{{name}} 거래량 중앙값 대비 {{ratio}}배",
+      "unavailable": "확인 불가: {{names}}"
     },
     "delete": "삭제",
     "runNow": "지금 실행",
@@ -209,8 +254,8 @@
     "ownExample": "평일 아침마다 반도체 공급망 변화를 스스로 학습해서 정리해 줘.",
     "askBot": "봇에 요청",
     "assetBot": {
-      "starterMovesPrompt": "{{subject}}에 큰 가격 변동이나 중요한 공시·뉴스가 생기면 알려 주는 예약을 제안해 줘. 확인 주기와 기준은 내가 고칠 수 있게 보여 줘.",
-      "starterLinesPrompt": "{{subject}}에 설정된 조건을 주기적으로 점검하고 넘는 항목이 있으면 알려 줘.",
+      "starterMovesPrompt": "{{subject}}의 큰 가격 변동이나 주요 공시·뉴스를 알려 주는 예약을 제안해 줘. 확인 주기와 기준을 먼저 보여 줘.",
+      "starterLinesPrompt": "{{subject}}의 추적 중인 기준 조건을 정기적으로 확인하고 기준을 넘으면 알려 주는 예약을 제안해 줘.",
       "offline": "오프라인 상태입니다. 봇에서 보낸 요청은 다시 연결되면 전달됩니다.",
       "shared": "공통"
     },
@@ -244,10 +289,6 @@
         "requestLens": "렌즈 페이지 “{{title}}”: 이 페이지를 최신으로 유지하는 학습 프로그램을 제안해 줘."
       },
       "trackDaily": "매일 학습",
-      "trackDailyLine": "평일마다 {{name}}에 대해 스스로 학습하고 중요한 변화가 있으면 알려 줍니다.",
-      "followToTrack": "매일 학습하려면 {{name}}을(를) 관심 자산에 추가하십시오.",
-      "thisAsset": "이 자산",
-      "alsoLearned": "다른 프로그램: {{program}} · {{outcome}}",
       "openPrograms": "학습 프로그램",
       "defaultTime": "기본 시각: {{cadence}}.",
       "what": "학습할 내용",
@@ -335,8 +376,7 @@
   },
   "ahead": {
     "checkDue": "{{date}}까지 확인할 것: {{title}}",
-    "skipped": "건너뜀: {{names}} 승인 필요",
-    "recordDate": "{{name}}: {{date}} 기준 주주가 주당 {{amount}} 배당을 받습니다"
+    "skipped": "건너뜀: {{names}} 승인 필요"
   },
   "following": {
     "loadFailed": "관심 자산을 불러오지 못했습니다.",
@@ -445,7 +485,7 @@
     },
     "askBot": {
       "action": "봇에게 추가 요청",
-      "draft": "“{{query}}”을(를) 관심 자산에 추가해 줘."
+      "draft": "“{{query}}” 종목을 찾아 관심 자산에 추가하고 최근 가격과 주요 소식을 확인해 줘."
     },
     "announce": {
       "count_other": "종목 {{formattedCount}}개.",
@@ -465,8 +505,8 @@
     },
     "row": {
       "more": "{{name}} 더 보기",
-      "ask": "봇에게 묻기",
-      "delegate": "변동 알림 맡기기"
+      "askBot": "{{loupist}}에게 묻기",
+      "delegate": "변동 알림 예약"
     },
     "newChange": "새 변화",
     "checkFailing": "확인 멈춤",
@@ -560,7 +600,7 @@
     "undoAll": {
       "button": "모든 실행 되돌리기",
       "title": "“{{title}}”의 모든 실행을 되돌리시겠습니까?",
-      "keeps": "자료는 자료함에 남고, 투자 논리 변경은 자산 페이지에서 따로 되돌릴 수 있습니다.",
+      "keeps": "자료는 자료함에 남고, 판단 변경은 관심 자산 요약에서 따로 되돌릴 수 있습니다.",
       "counting": "되돌릴 항목을 확인하는 중…",
       "previewFailed": "되돌릴 항목을 확인하지 못했습니다.",
       "previewRuns_one": "실행 {{formattedCount}}건을 되돌립니다.",

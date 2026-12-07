@@ -1,7 +1,8 @@
 import type { TFunction } from "i18next";
+import i18n from "@/i18n";
 import type { TimePoint } from "../../contracts/knowledge";
 import { dateValue } from "../../knowledge/presentation";
-import { validityLine } from "../map/claimFacts";
+import { briefClaimStatusLabel, validityLine } from "../map/claimFacts";
 
 export type PassageTarget = { recordId: string; revisionId?: string; spanId?: string; sourceId?: string };
 
@@ -104,6 +105,18 @@ export function groupChanges(rows: readonly ChangeRow[]): ChangeGroups {
 
 export function rowsFromFeed(changes: readonly unknown[], lens: readonly unknown[] = []): ChangeRow[] {
   return [...changes.flatMap((row, index) => { const parsed = parseChange(row, index); return parsed ? [parsed] : []; }), ...lens.flatMap((row, index) => { const parsed = parseLens(row, index); return parsed ? [parsed] : []; })];
+}
+
+/** A change label shared by the Following highlight and the Agent Brief. */
+export function worldChangeStatus(row: ChangeRow): string | undefined {
+  const t = i18n.getFixedT(null, "knowledge");
+  switch (row.group) {
+    case "added": return t("asOf.history.added");
+    case "reopened": return t("asOf.history.reopened");
+    case "disagreement": return briefClaimStatusLabel("disputed");
+    case "ended": return briefClaimStatusLabel("ended", row.invalidAt);
+    case "lens": return undefined;
+  }
 }
 
 /** Section 8's validity line, then the publication date when the feed has one. */

@@ -348,6 +348,24 @@ article[data-source-id][tabindex="-1"]:focus { outline: none; }
   min-width: 0;
 }
 
+.script-library-view dl {
+  display: grid;
+  gap: var(--gg-space-2);
+  margin: 0;
+}
+.script-library-view dt {
+  color: var(--gg-color-text-secondary);
+  font-size: var(--gg-text-meta);
+  font-weight: var(--gg-weight-medium);
+}
+.script-library-view dd {
+  margin: var(--gg-space-1) 0 0;
+  color: var(--gg-color-text-primary);
+  font-size: var(--gg-text-control);
+  font-weight: var(--gg-weight-regular);
+  overflow-wrap: anywhere;
+}
+
 .script-library-view :is(pre, .script-code-editor) {
   font-family: var(--gg-font-mono);
   font-size: var(--gg-text-meta);

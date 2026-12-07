@@ -346,8 +346,8 @@
     "withdrawn": "Withdrawn"
   },
   "map": {
-    "thesis": "Your thesis",
-    "openAssetPage": "Open asset page",
+    "thesis": "Current read",
+    "openAssetPage": "Open in Following",
     "searchPlaceholder": "Search World",
     "searchResults": "Search results",
     "noMatch": "No match in World. Try Sources in the Library.",

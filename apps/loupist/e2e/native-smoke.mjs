@@ -359,7 +359,7 @@ try {
     await preferEnglish(browser);
     await removeUntilOnboarding(browser, removeSelectedLoupist);
     await waitForOnboardingStep(browser, 1, 60_000);
-    await waitForText(await displayed("main[data-onboarding]"), "Watch. Remember. Explain.");
+    await waitForText(await displayed("main[data-onboarding]"), "An AI agent that learns on its own.");
     await displayed("[data-onboarding-start]");
     await capture("onboarding-welcome");
   });

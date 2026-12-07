@@ -106,8 +106,12 @@ html[data-desktop-platform="macos"] .settings-navigation .navigation-toolbar { d
 .attention-count { min-width: 1.4em; padding: 0 4px; border-radius: var(--gg-radius-sm); background: var(--gg-color-bg-sunken); color: var(--gg-color-text-primary); font-size: var(--gg-text-caption); font-variant-numeric: tabular-nums; text-align: center; }
 .needs-attention[data-compact] { justify-content: center; gap: 3px; min-width: 44px; padding: 4px; }
 .needs-attention[data-compact] .attention-count { margin: 0; }
-.attention-worklist-rows { display: grid; gap: var(--gg-space-1); list-style: none; padding: 0; margin: 0; }
-.needs-attention-item { display: flex; align-items: center; gap: var(--gg-space-2); }
+.attention-worklist-rows { display: grid; gap: 0; list-style: none; padding: 0; margin: 0; }
+.needs-attention-item { display: flex; align-items: center; gap: var(--gg-space-2); padding-block: var(--gg-space-1); }
+.needs-attention-item + .needs-attention-item { border-top: 1px solid var(--gg-color-border-subtle); }
+.attention-review-panel { display: grid; gap: var(--gg-space-3); }
+.attention-review-back { justify-self: start; margin-inline-start: calc(-1 * var(--gg-space-2)); color: var(--gg-color-text-secondary); }
+.attention-worklist-empty { margin: var(--gg-space-4) 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
 .needs-attention-row {
   display: grid; flex: 1; min-width: 0; gap: 2px; min-height: 44px; padding: var(--gg-space-2);
   border: 0; border-radius: var(--gg-radius-sm); color: var(--gg-color-text-primary); background: transparent;

@@ -53,11 +53,19 @@ that day, or "Results expected around {date}" for an estimate.
 Following is a search field and the selected Loupist's followed assets (`assets_list`), in one column under
 the shell header, which is the page's only title (`src/components/briefings/FollowingPage.tsx`).
 Rows sort by name and refresh after follows, removals and host asset changes. The row
-opens the asset page, including when the user clicks its stored price. It shows the name,
-ticker and listing, with a security type for listings other than common stock. A name-only
-follow shows its name-only status. Status badges summarize new changes, the verdict and
-attached tasks. A stored quote includes its date and a change when an earlier close is
-known. Missing prices stay quiet except during active lookup.
+opens the asset's Agent Brief beside the list, including when the user clicks its stored
+price. Below 900 px of Following width, the brief overlays the list and the covered
+controls leave the keyboard and accessibility order. Dismissing the brief returns focus
+to the selected row's trigger when it is visible. The focused control draws the row's only
+focus outline. When the brief is docked, selecting a different row
+switches the brief in place.
+
+Each row shows the name, ticker and listing, with a security type for listings other than
+common stock. A name-only follow shows its name-only status. Status badges summarize new
+changes, the verdict and attached tasks. When the highlight comes from a World change,
+it keeps the change label and any stated validity end date. A stored quote includes its
+date and a change when an earlier close is known. Missing prices stay quiet except during
+active lookup.
 
 The row menu opens an editable question or schedule draft in this Loupist's Bot home.
 Stop following uses the existing daily-learning confirmation when applicable. Removal
@@ -74,7 +82,7 @@ Typing replaces the list with options and sends nothing: followed matches (a cas
 substring of name or ticker) show at once, then "Search listings for '{text}'" and, last,
 "Follow '{text}' as typed". When the trimmed text matches a followed asset's name
 exactly, ignoring case, the last option says "Already followed" and opens its
-page. Enter (with no option active) or Search listings sends the
+Agent Brief. Enter (with no option active) or Search listings sends the
 submitted text once to OpenFIGI through `asset_lookup`; a second Enter on the same answered
 text sends nothing, and no request runs on typing, focus, page open or offline. Exact ticker
 matches come first. For a name, common stocks, depositary receipts and ETFs precede derivatives

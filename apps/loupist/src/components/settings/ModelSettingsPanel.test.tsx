@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import type { ModelCatalog, ModelProviderOption, ProviderStatusView } from "../../types";
 import { ModelSettingsPanel } from "./ModelSettingsPanel";
+import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { mockUsageSummary } from "../../bridge/mock/usage";
 
 const status = (overrides: Partial<ProviderStatusView> = {}): ProviderStatusView => ({
@@ -106,6 +107,21 @@ it("adds a provider through the shared connect sheet and reports the connection"
   expect(screen.getByText("xAI is connected.")).toBeInTheDocument();
 });
 
+it("returns focus to Add an AI account when Escape closes the Google Antigravity sheet", async () => {
+  const user = userEvent.setup();
+  render(<ModelSettingsPanel {...panelProps()} />);
+  const opener = screen.getByRole("button", { name: "Add an AI account" });
+  opener.focus();
+  await user.keyboard("{Enter}");
+  const picker = await screen.findByRole("dialog", { name: "Add an AI account" });
+  within(picker).getByRole("button", { name: /^Continue with Google Antigravity/u }).focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("dialog", { name: "Google Antigravity" })).toBeVisible();
+
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(opener).toHaveFocus());
+});
+
 it("opens the sheet another surface asked for once, and dismisses a disconnected account without a confirmation", async () => {
   const user = userEvent.setup();
   const props = panelProps();
@@ -196,4 +212,112 @@ it("words a busy model load in the reader's language and offers to try again", a
   expect(alert).not.toHaveTextContent("another provider support operation");
   await user.click(within(alert).getByRole("button", { name: "Reload models for ChatGPT" }));
   expect(props.onLoadModels).toHaveBeenCalledTimes(2);
+});
+
+it("renders a connected Google Antigravity card from its models with Disconnect and no Reload models button", async () => {
+  const user = userEvent.setup();
+  const props = panelProps();
+  const gemini = {
+    ...catalog.models[0]!,
+    id: "google-antigravity/gemini-2.5-pro",
+    provider: "google-antigravity",
+    name: "Gemini 2.5 Pro",
+  };
+  props.catalog = { ...catalog, providers: [], models: [gemini] };
+  render(<ModelSettingsPanel {...props} />);
+  const card = screen.getByRole("article", { name: "Google Antigravity" });
+  expect(card).toHaveAttribute("data-state", "connected");
+  expect(within(card).queryByRole("button", { name: /Reload models/u })).toBeNull();
+  await user.click(within(card).getByRole("button", { name: "More actions for Google Antigravity" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Disconnect Google Antigravity" }));
+  const confirm = await screen.findByRole("dialog", { name: "Disconnect Google Antigravity?" });
+  await user.click(within(confirm).getByRole("button", { name: "Disconnect" }));
+  expect(props.onDisconnect).toHaveBeenCalledWith("google-antigravity");
+});
+
+it("updates individual and bulk model visibility against the bridge contract on a Google-only catalog", async () => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const initialCatalog = await bridge.modelCatalogGet();
+  const pro = {
+    ...initialCatalog.models[0]!,
+    id: "google-antigravity/gemini-2.5-pro",
+    provider: "google-antigravity",
+    model: "gemini-2.5-pro",
+    name: "Gemini 2.5 Pro",
+  };
+  const flash = {
+    ...initialCatalog.models[0]!,
+    id: "google-antigravity/gemini-2.5-flash",
+    provider: "google-antigravity",
+    model: "gemini-2.5-flash",
+    name: "Gemini 2.5 Flash",
+  };
+  const googleCatalog: ModelCatalog = {
+    ...initialCatalog,
+    providers: [],
+    custom_providers: [],
+    models: [pro, flash],
+    hidden_model_profile_ids: [],
+  };
+  // Seed the bridge's underlying modelCatalog so MockLoupistBridge.modelVisibilityUpdate resolves Google rows identically to Rust.
+  (bridge as unknown as { modelCatalog: ModelCatalog }).modelCatalog = structuredClone(googleCatalog);
+  const visibilitySpy = vi.spyOn(bridge, "modelVisibilityUpdate");
+  const baseProps = panelProps();
+  let latestCatalog = googleCatalog;
+  const { rerender } = render(
+    <ModelSettingsPanel
+      {...baseProps}
+      bridge={bridge}
+      catalog={latestCatalog}
+      onUpdateModelVisibility={async (request) => {
+        latestCatalog = await bridge.modelVisibilityUpdate(request);
+        return latestCatalog;
+      }}
+    />,
+  );
+
+  const card = screen.getByRole("article", { name: "Google Antigravity" });
+  await user.click(within(card).getByRole("button", { name: /Models \(2\)/u }));
+  await user.click(within(card).getByRole("switch", { name: "Show Gemini 2.5 Pro in menu" }));
+  expect(visibilitySpy).toHaveBeenCalledWith({
+    model_profile_id: "google-antigravity/gemini-2.5-pro",
+    visible_in_chat: false,
+  });
+  expect(latestCatalog.hidden_model_profile_ids).toEqual(["google-antigravity/gemini-2.5-pro"]);
+
+  rerender(
+    <ModelSettingsPanel
+      {...baseProps}
+      bridge={bridge}
+      catalog={latestCatalog}
+      onUpdateModelVisibility={async (request) => {
+        latestCatalog = await bridge.modelVisibilityUpdate(request);
+        return latestCatalog;
+      }}
+    />,
+  );
+  await user.click(within(card).getByRole("button", { name: "Show all" }));
+  expect(visibilitySpy).toHaveBeenCalledWith({
+    model_profile_id: "google-antigravity/gemini-2.5-pro",
+    visible_in_chat: true,
+  });
+  expect(latestCatalog.hidden_model_profile_ids).toEqual([]);
+
+  rerender(
+    <ModelSettingsPanel
+      {...baseProps}
+      bridge={bridge}
+      catalog={latestCatalog}
+      onUpdateModelVisibility={async (request) => {
+        latestCatalog = await bridge.modelVisibilityUpdate(request);
+        return latestCatalog;
+      }}
+    />,
+  );
+  await user.click(within(card).getByRole("button", { name: "Hide all" }));
+  expect(latestCatalog.hidden_model_profile_ids).toEqual([
+    "google-antigravity/gemini-2.5-flash",
+    "google-antigravity/gemini-2.5-pro",
+  ]);
 });

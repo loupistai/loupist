@@ -24,7 +24,7 @@ it("states the counts from a dry call before it undoes every run, then says what
   expect(await within(dialog).findByText("3 runs are undone.")).toBeVisible();
   expect(within(dialog).getByText("5 sections go back to how they were.")).toBeVisible();
   expect(within(dialog).getByText("1 section changed since and is kept.")).toBeVisible();
-  expect(dialog).toHaveAccessibleDescription("Sources stay in the Library, and a thesis move keeps its own Undo on the asset page.");
+  expect(dialog).toHaveAccessibleDescription("Sources stay in the Library, and a verdict move keeps its own Undo in the asset brief.");
   await user.click(within(dialog).getByRole("button", { name: "Undo all runs" }));
   expect(calls.learningProgramUndoAll).toHaveBeenLastCalledWith({ loupistId: "loupist-b", taskId: "learn-busan" });
   expect(await screen.findByRole("status")).toHaveTextContent("Undid 3 runs (1 section changed since and was kept)");

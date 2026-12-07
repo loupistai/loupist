@@ -541,6 +541,14 @@ svg foreignObject .katex:has(> math) {
   white-space: nowrap;
 }
 
+/* Keep Korean words together in headers and cells, with a fallback for long tokens. */
+:is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown)
+  :is([data-streamdown="table-header-cell"], [data-streamdown="table-cell"]):lang(ko) {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  white-space: normal;
+}
+
 .message.assistant .message-content [data-streamdown="link"],
 .workspace-file-content [data-streamdown="link"] {
   color: var(--gg-color-accent-ink);

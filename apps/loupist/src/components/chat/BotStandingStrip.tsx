@@ -34,7 +34,7 @@ export function BotStandingStrip({ tasks, accountConnected, loupist }: {
     failures.length > 0 && t("standing.failed", { count: failures.length }),
   ].filter(Boolean).join(" · ");
   const line = accountConnected === false ? t("standing.account")
-    : running ? t("standing.running", { title: scheduledTaskTitle(running.kind, running.title, running.edition, running.preset), elapsed: elapsedLabel(Math.max(0, now - (latest?.started_at_ms ?? now))) })
+    : running ? t("standing.running", { title: scheduledTaskTitle(running), elapsed: elapsedLabel(Math.max(0, now - (latest?.started_at_ms ?? now))) })
     : offline?.latest_run ? t("standing.offline", { time: formatTime(offline.latest_run.scheduled_for_ms) })
     : quietToday && !failures.length && !paused.length ? t("standing.quiet", { count: quiet.length })
     : details;

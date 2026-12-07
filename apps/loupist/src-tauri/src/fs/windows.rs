@@ -11,15 +11,27 @@ use std::{
     },
     path::{Component, Path, PathBuf, Prefix},
 };
-use windows_sys::Win32::Storage::FileSystem::FILE_TRAVERSE;
+use windows_sys::Win32::{
+    Foundation::INVALID_HANDLE_VALUE,
+    Storage::FileSystem::{
+        FileAttributeTagInfo, FileDispositionInfo, FindClose, FindFirstFileW,
+        GetFileInformationByHandleEx, GetFileType, SetFileInformationByHandle,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_TAG_INFO, FILE_DISPOSITION_INFO,
+        FILE_LIST_DIRECTORY, FILE_TRAVERSE, FILE_TYPE_DISK, WIN32_FIND_DATAW,
+    },
+};
 
-use crate::domain::RootFilesystemIdentity;
+use crate::{domain::RootFilesystemIdentity, fs::WindowsEntryPolicy};
 
 mod private;
 mod relative;
 pub(crate) use private::private_directory_security;
 pub(crate) use relative::{
-    open_child_directory, open_child_for_reveal, open_child_no_reparse, open_child_regular,
+    create_child_directory, for_each_directory_entry, open_child_directory,
+    open_child_directory_for_list, open_child_directory_no_reparse, open_child_for_probe,
+    open_child_for_reveal, open_child_for_search_metadata, open_child_no_reparse,
+    open_child_regular, open_child_regular_for_access, open_child_regular_for_write,
+    open_child_with_policy_case, rename_child_replace, DirectoryWalkError,
 };
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
@@ -121,9 +133,9 @@ extern "system" {
         information: *mut ByHandleFileInformation,
     ) -> i32;
     fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    fn LoadLibraryExW(lib_file_name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
     #[cfg(not(debug_assertions))]
     fn GetModuleHandleW(module_name: *const u16) -> *mut c_void;
-    #[cfg(not(debug_assertions))]
     fn GetProcAddress(module: *mut c_void, procedure_name: *const u8) -> *mut c_void;
 }
 
@@ -133,19 +145,241 @@ extern "system" {
     fn WinVerifyTrust(window: *mut c_void, action: *const Guid, data: *mut c_void) -> i32;
 }
 
+struct CldApi {
+    state_from_attr_tag: Option<unsafe extern "system" fn(u32, u32) -> u32>,
+    placeholder_info:
+        Option<unsafe extern "system" fn(*mut c_void, i32, *mut c_void, u32, *mut u32) -> i32>,
+}
+
+fn cld_api() -> &'static CldApi {
+    static CLD_API: std::sync::OnceLock<CldApi> = std::sync::OnceLock::new();
+    CLD_API.get_or_init(|| {
+        const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+        let name: Vec<u16> = "cldapi.dll\0".encode_utf16().collect();
+        // SAFETY: LOAD_LIBRARY_SEARCH_SYSTEM32 restricts module loading to System32.
+        let module = unsafe {
+            LoadLibraryExW(
+                name.as_ptr(),
+                std::ptr::null_mut(),
+                LOAD_LIBRARY_SEARCH_SYSTEM32,
+            )
+        };
+        if module.is_null() {
+            return CldApi {
+                state_from_attr_tag: None,
+                placeholder_info: None,
+            };
+        }
+        // SAFETY: `module` is a loaded OS DLL; procedure names are NUL-terminated ASCII exports
+        // matching Windows SDK `cfapi.h` signatures.
+        unsafe {
+            let p1 = GetProcAddress(module, b"CfGetPlaceholderStateFromAttributeTag\0".as_ptr());
+            let p2 = GetProcAddress(module, b"CfGetPlaceholderInfo\0".as_ptr());
+            CldApi {
+                state_from_attr_tag: (!p1.is_null()).then(|| std::mem::transmute(p1)),
+                placeholder_info: (!p2.is_null()).then(|| std::mem::transmute(p2)),
+            }
+        }
+    })
+}
+
+fn cloud_state_for_handle(
+    file: &File,
+    attrs: u32,
+    tag_info: &FILE_ATTRIBUTE_TAG_INFO,
+    file_size: u64,
+    policy: WindowsEntryPolicy,
+) -> Option<u32> {
+    const CF_PLACEHOLDER_STATE_INVALID: u32 = 0xFFFF_FFFF;
+    if !crate::fs::is_cloud_reparse_tag(tag_info.ReparseTag) {
+        return None;
+    }
+    let api = cld_api();
+    let Some(state_fn) = api.state_from_attr_tag else {
+        return matches!(policy, WindowsEntryPolicy::WorkspaceLocalAccess)
+            .then_some(CF_PLACEHOLDER_STATE_INVALID);
+    };
+    // SAFETY: pure value lookup in cldapi.dll.
+    let mut combined = unsafe { state_fn(attrs, tag_info.ReparseTag) };
+    if combined == CF_PLACEHOLDER_STATE_INVALID {
+        return Some(CF_PLACEHOLDER_STATE_INVALID);
+    }
+    if policy == WindowsEntryPolicy::WorkspaceLocalAccess && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0
+    {
+        const CF_PLACEHOLDER_INFO_STANDARD: i32 = 1;
+        const CF_PLACEHOLDER_STATE_PARTIAL: u32 = 16;
+        const CF_PLACEHOLDER_STATE_PARTIALLY_ON_DISK: u32 = 32;
+        let Some(info_fn) = api.placeholder_info else {
+            return Some(CF_PLACEHOLDER_STATE_INVALID);
+        };
+        let mut buffer = [0u64; 525]; // 4200 bytes covers CF_PLACEHOLDER_STANDARD_INFO + 4096-byte identity.
+        let mut returned = 0u32;
+        // SAFETY: `file` is a valid handle and `buffer` is aligned and writable for 4200 bytes.
+        let hr = unsafe {
+            info_fn(
+                file.as_raw_handle().cast(),
+                CF_PLACEHOLDER_INFO_STANDARD,
+                buffer.as_mut_ptr().cast(),
+                std::mem::size_of_val(&buffer) as u32,
+                &mut returned,
+            )
+        };
+        if hr < 0 {
+            // A handle with a cloud reparse tag whose CfGetPlaceholderInfo fails
+            // (including ERROR_NOT_A_CLOUD_FILE) cannot be proven fully local.
+            return Some(CF_PLACEHOLDER_STATE_INVALID);
+        } else if returned < std::mem::size_of::<i64>() as u32 {
+            return Some(CF_PLACEHOLDER_STATE_INVALID);
+        } else {
+            let on_disk_data_size = buffer[0] as i64;
+            if on_disk_data_size < 0 || (on_disk_data_size as u64) < file_size {
+                combined |= CF_PLACEHOLDER_STATE_PARTIAL | CF_PLACEHOLDER_STATE_PARTIALLY_ON_DISK;
+            }
+        }
+    }
+    Some(combined)
+}
+
 pub(crate) fn metadata_is_reparse(metadata: &Metadata) -> bool {
     metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
+pub(crate) fn handle_is_allowed(file: &File, policy: WindowsEntryPolicy) -> io::Result<bool> {
+    let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
+    // SAFETY: `file` owns a valid Windows handle and `info` is a writable
+    // Win32 FILE_ATTRIBUTE_TAG_INFO buffer of its exact size.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle().cast(),
+            FileAttributeTagInfo,
+            (&mut info as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
+            std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let by_handle = by_handle_file_information(file)?;
+    let full_attrs = info.FileAttributes | by_handle.file_attributes;
+    let is_reparse = (full_attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    let reparse_tag = is_reparse.then_some(info.ReparseTag);
+    let file_size = ((by_handle.file_size_high as u64) << 32) | (by_handle.file_size_low as u64);
+    let cloud_state = if is_reparse && !matches!(policy, WindowsEntryPolicy::StrictNoReparse) {
+        cloud_state_for_handle(file, full_attrs, &info, file_size, policy)
+    } else {
+        None
+    };
+    Ok(crate::fs::is_allowed_windows_entry(
+        policy,
+        full_attrs,
+        reparse_tag,
+        cloud_state,
+    ))
+}
+
+pub(crate) fn handle_has_disallowed_reparse(file: &File) -> io::Result<bool> {
+    Ok(!handle_is_allowed(
+        file,
+        WindowsEntryPolicy::StrictNoReparse,
+    )?)
+}
+
+pub(crate) fn path_enumeration_allows_local(path: &Path) -> io::Result<bool> {
+    use std::os::windows::ffi::OsStrExt;
+    const CF_PLACEHOLDER_STATE_INVALID: u32 = 0xFFFF_FFFF;
+    let simplified = dunce::simplified(path);
+    if simplified.parent().is_none() {
+        return Ok(true);
+    }
+    let mut wide: Vec<u16> = simplified.as_os_str().encode_wide().collect();
+    while wide
+        .last()
+        .is_some_and(|ch| *ch == b'\\' as u16 || *ch == b'/' as u16)
+    {
+        wide.pop();
+    }
+    wide.push(0);
+    let mut find_data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
+    // SAFETY: `wide` is NUL-terminated and `find_data` is writable storage.
+    let handle = unsafe { FindFirstFileW(wide.as_ptr(), &mut find_data) };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `handle` came from `FindFirstFileW` and is closed once here.
+    unsafe { FindClose(handle) };
+    let attrs = find_data.dwFileAttributes;
+    let reparse_tag =
+        ((attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0).then_some(find_data.dwReserved0);
+    let cloud_state = reparse_tag
+        .filter(|tag| crate::fs::is_cloud_reparse_tag(*tag))
+        .map(|tag| match cld_api().state_from_attr_tag {
+            Some(f) => unsafe { f(attrs, tag) },
+            None => CF_PLACEHOLDER_STATE_INVALID,
+        });
+    Ok(crate::fs::is_allowed_windows_entry(
+        WindowsEntryPolicy::WorkspaceLocalAccess,
+        attrs,
+        reparse_tag,
+        cloud_state,
+    ))
+}
+
+pub(crate) fn path_has_disallowed_reparse(path: &Path, metadata: &Metadata) -> bool {
+    path_has_disallowed_entry(path, metadata, WindowsEntryPolicy::StrictNoReparse)
+}
+
+pub(crate) fn path_has_disallowed_entry(
+    path: &Path,
+    metadata: &Metadata,
+    policy: WindowsEntryPolicy,
+) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    let attrs = metadata.file_attributes();
+    if attrs & (0x0000_1000 | 0x0004_0000 | 0x0040_0000) != 0 && !metadata_is_reparse(metadata) {
+        return true;
+    }
+    if !metadata_is_reparse(metadata) && policy == WindowsEntryPolicy::StrictNoReparse {
+        return false;
+    }
+    let mut flags = FILE_FLAG_OPEN_REPARSE_POINT;
+    if metadata.is_dir() {
+        flags |= FILE_FLAG_BACKUP_SEMANTICS;
+    }
+    let Ok(file) = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(flags)
+        .open(path)
+    else {
+        return true;
+    };
+    !handle_is_allowed(&file, policy).unwrap_or(false)
+}
+
 pub(crate) fn ensure_no_reparse_points(path: &Path) -> io::Result<()> {
+    ensure_path_policy(path, WindowsEntryPolicy::StrictNoReparse)
+}
+
+pub(crate) fn ensure_path_policy(path: &Path, leaf_policy: WindowsEntryPolicy) -> io::Result<()> {
     if !path.is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "path must be absolute",
         ));
     }
+    let ancestor_policy = match leaf_policy {
+        WindowsEntryPolicy::StrictNoReparse => WindowsEntryPolicy::StrictNoReparse,
+        WindowsEntryPolicy::WorkspaceTraverseDirectory
+        | WindowsEntryPolicy::WorkspaceLocalAccess => {
+            WindowsEntryPolicy::WorkspaceTraverseDirectory
+        }
+    };
+    let components: Vec<Component<'_>> = path.components().collect();
+    let last_idx = components.len().saturating_sub(1);
     let mut current = PathBuf::new();
-    for component in path.components() {
+    for (idx, component) in components.into_iter().enumerate() {
         match component {
             Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
                 current.push(component.as_os_str());
@@ -161,11 +395,25 @@ pub(crate) fn ensure_no_reparse_points(path: &Path) -> io::Result<()> {
         if matches!(component, Component::Prefix(_)) {
             continue;
         }
+        let policy = if idx == last_idx {
+            leaf_policy
+        } else {
+            ancestor_policy
+        };
         let metadata = std::fs::symlink_metadata(&current)?;
-        if metadata.file_type().is_symlink() || metadata_is_reparse(&metadata) {
+        if path_has_disallowed_entry(&current, &metadata, policy) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "path contains a reparse point",
+                "path contains a disallowed reparse point or placeholder",
+            ));
+        }
+        if policy == WindowsEntryPolicy::WorkspaceLocalAccess
+            && metadata.is_dir()
+            && !path_enumeration_allows_local(&current).unwrap_or(false)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "directory requires cloud recall for local enumeration",
             ));
         }
     }
@@ -173,11 +421,50 @@ pub(crate) fn ensure_no_reparse_points(path: &Path) -> io::Result<()> {
 }
 
 pub(crate) fn open_directory_no_reparse(path: &Path) -> io::Result<File> {
-    open_directory(path, FILE_READ_ATTRIBUTES)
+    // Attribute-only opens do not participate in NT share-access checks.
+    open_directory(
+        path,
+        FILE_READ_ATTRIBUTES | FILE_TRAVERSE,
+        WindowsEntryPolicy::StrictNoReparse,
+    )
 }
 
-fn open_directory(path: &Path, access: u32) -> io::Result<File> {
-    ensure_no_reparse_points(path)?;
+pub(crate) fn open_directory_no_reparse_with_access(path: &Path, access: u32) -> io::Result<File> {
+    open_directory(path, access, WindowsEntryPolicy::StrictNoReparse)
+}
+
+pub(crate) fn open_private_directory_root(path: &Path) -> io::Result<File> {
+    open_directory(
+        path,
+        FILE_READ_ATTRIBUTES | FILE_TRAVERSE | FILE_LIST_DIRECTORY,
+        WindowsEntryPolicy::StrictNoReparse,
+    )
+}
+
+pub(crate) fn mark_delete_on_close(file: &File) -> io::Result<()> {
+    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY: `file` owns a live Windows handle opened with DELETE access.
+    if unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle().cast(),
+            FileDispositionInfo,
+            (&info as *const FILE_DISPOSITION_INFO).cast(),
+            std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    } == 0
+    {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+pub(crate) fn open_workspace_directory_for_list(path: &Path) -> io::Result<File> {
+    open_workspace_path_by_components(path, WindowsEntryPolicy::WorkspaceLocalAccess)
+}
+
+fn open_directory(path: &Path, access: u32, policy: WindowsEntryPolicy) -> io::Result<File> {
+    ensure_path_policy(path, policy)?;
     let mut options = OpenOptions::new();
     options
         .access_mode(access)
@@ -187,18 +474,29 @@ fn open_directory(path: &Path, access: u32) -> io::Result<File> {
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
     let file = options.open(path)?;
     let metadata = file.metadata()?;
-    if !metadata.is_dir() || metadata_is_reparse(&metadata) {
+    if !metadata.is_dir() || !handle_is_allowed(&file, policy)? {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "path is not a non-reparse directory",
+            "path is not an allowed directory",
+        ));
+    }
+    if policy == WindowsEntryPolicy::WorkspaceLocalAccess
+        && !path_enumeration_allows_local(path).unwrap_or(false)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "directory requires cloud recall for local enumeration",
         ));
     }
     Ok(file)
 }
 
-/// Opens an absolute workspace root from its volume or share, one directory
+/// Opens an absolute workspace path from its volume or share, one directory
 /// at a time. No component below the volume or share is resolved by pathname.
-pub(crate) fn open_workspace_root(path: &Path) -> io::Result<File> {
+fn open_workspace_path_by_components(
+    path: &Path,
+    leaf_policy: WindowsEntryPolicy,
+) -> io::Result<File> {
     let invalid_path = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -218,17 +516,98 @@ pub(crate) fn open_workspace_root(path: &Path) -> io::Result<File> {
     }
     let mut anchor = PathBuf::from(prefix.as_os_str());
     anchor.push(std::path::MAIN_SEPARATOR_STR);
+    let tail: Vec<_> = components.collect();
+    if tail.is_empty() {
+        return open_directory(
+            &anchor,
+            FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE,
+            leaf_policy,
+        );
+    }
     let mut guards = vec![open_directory(
         &anchor,
-        FILE_READ_ATTRIBUTES | FILE_TRAVERSE,
+        FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE,
+        WindowsEntryPolicy::WorkspaceTraverseDirectory,
     )?];
-    for component in components {
+    let last_idx = tail.len() - 1;
+    for (idx, component) in tail.into_iter().enumerate() {
         let Component::Normal(name) = component else {
             return Err(invalid_path());
         };
-        guards.push(open_child_directory(guards.last().unwrap(), name)?);
+        let parent = guards.last().unwrap();
+        let next = if idx == last_idx && leaf_policy == WindowsEntryPolicy::WorkspaceLocalAccess {
+            open_child_directory_for_list(parent, name)?
+        } else {
+            open_child_directory(parent, name)?
+        };
+        guards.push(next);
     }
     Ok(guards.pop().unwrap())
+}
+
+/// Opens an absolute workspace root from its volume or share, one directory
+/// at a time. No component below the volume or share is resolved by pathname.
+pub(crate) fn open_workspace_root(path: &Path) -> io::Result<File> {
+    open_workspace_path_by_components(path, WindowsEntryPolicy::WorkspaceTraverseDirectory)
+}
+
+pub(crate) fn open_workspace_parent_directories(path: &Path) -> io::Result<Vec<File>> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "file path has no parent"))?;
+    let mut ancestors = parent
+        .ancestors()
+        .filter(|ancestor| ancestor.is_absolute())
+        .collect::<Vec<_>>();
+    ancestors.reverse();
+    ancestors
+        .into_iter()
+        .map(|dir| {
+            open_directory(
+                dir,
+                FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE,
+                WindowsEntryPolicy::WorkspaceTraverseDirectory,
+            )
+        })
+        .collect()
+}
+
+pub(crate) fn open_for_attributes_no_reparse(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+}
+
+pub(crate) fn open_for_attributes_deny_write(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    if !handle_is_allowed(&file, WindowsEntryPolicy::WorkspaceLocalAccess)? {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "path is not a locally available file",
+        ));
+    }
+    Ok(file)
+}
+
+pub(crate) fn file_is_regular_disk(file: &File) -> bool {
+    // SAFETY: `file` owns a valid Windows handle.
+    unsafe { GetFileType(file.as_raw_handle().cast()) == FILE_TYPE_DISK }
+}
+
+pub(crate) fn file_information(file: &File) -> io::Result<(RootFilesystemIdentity, u32, u32)> {
+    let info = by_handle_file_information(file)?;
+    let identity = RootFilesystemIdentity {
+        birth_time: None,
+        device: info.volume_serial_number as u64,
+        inode: ((info.file_index_high as u64) << 32) | info.file_index_low as u64,
+    };
+    Ok((identity, info.number_of_links, info.file_attributes))
 }
 
 pub(crate) fn add_open_reparse_point_flag(options: &mut OpenOptions) {
@@ -254,7 +633,7 @@ pub(crate) fn open_regular_no_reparse(path: &Path) -> io::Result<File> {
     add_open_reparse_point_flag(&mut options);
     let file = options.open(path)?;
     let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata_is_reparse(&metadata) {
+    if !metadata.is_file() || handle_has_disallowed_reparse(&file)? {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "path is not a non-reparse regular file",
@@ -275,7 +654,7 @@ pub(crate) fn open_atomic_snapshot_no_reparse(path: &Path) -> io::Result<File> {
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     let file = options.open(path)?;
     let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata_is_reparse(&metadata) {
+    if !metadata.is_file() || handle_has_disallowed_reparse(&file)? {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "path is not a non-reparse regular file",
@@ -293,7 +672,7 @@ pub(crate) fn reopen_regular_no_reparse_for_identity(path: &Path) -> io::Result<
     add_open_reparse_point_flag_with_read_write_share(&mut options);
     let file = options.open(path)?;
     let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata_is_reparse(&metadata) {
+    if !metadata.is_file() || handle_has_disallowed_reparse(&file)? {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "path is not a non-reparse regular file",
@@ -491,19 +870,24 @@ mod tests {
 
     #[test]
     fn activity_snapshot_allows_atomic_publish_without_changing_open_bytes() {
-        use std::io::{Read, Write};
+        use crate::fs::secure_delete::SecureDeletionRoot;
+        use std::io::Read;
 
         let temporary = tempfile::tempdir().unwrap();
-        let directory = open_directory_no_reparse(temporary.path()).unwrap();
-        let path = temporary.path().join("activity.json");
-        std::fs::write(&path, b"old").unwrap();
+        let root = SecureDeletionRoot::open(&temporary.path().canonicalize().unwrap()).unwrap();
+        let relative = Path::new("activities");
+        let directory = root.ensure_private_subdirectory(relative).unwrap();
+        let parent = root.absolute_path(relative).unwrap();
+        let path = parent.join("activity.json");
+        directory
+            .write_atomic(&parent, "activity.json", b"old", false)
+            .unwrap();
         let mut snapshot = open_atomic_snapshot_no_reparse(&path).unwrap();
         assert!(OpenOptions::new().write(true).open(&path).is_err());
 
-        let mut replacement = tempfile::NamedTempFile::new_in(temporary.path()).unwrap();
-        replacement.write_all(b"new").unwrap();
-        let published = replacement.persist(&path).unwrap();
-        drop(published);
+        directory
+            .write_atomic(&parent, "activity.json", b"new", true)
+            .unwrap();
         let mut retained = String::new();
         snapshot.read_to_string(&mut retained).unwrap();
         assert_eq!(retained, "old");
@@ -513,7 +897,6 @@ mod tests {
             .read_to_string(&mut reopened)
             .unwrap();
         assert_eq!(reopened, "new");
-        drop(directory);
     }
 
     #[test]
@@ -560,12 +943,17 @@ mod tests {
         std::fs::create_dir(&root).unwrap();
         let handle = open_directory_no_reparse(&root).unwrap();
         let identity = filesystem_identity(&handle).unwrap();
-        assert!(std::fs::rename(&root, &moved).is_err());
+        assert_eq!(
+            std::fs::rename(&root, &moved).unwrap_err().raw_os_error(),
+            Some(32)
+        );
         assert_eq!(filesystem_identity(&handle).unwrap(), identity);
         assert_eq!(
             filesystem_identity(&open_directory_no_reparse(&root).unwrap()).unwrap(),
             identity
         );
+        drop(handle);
+        std::fs::rename(&root, &moved).unwrap();
     }
 
     #[test]
@@ -624,5 +1012,49 @@ mod tests {
 
         assert!(ensure_no_reparse_points(&link).is_err());
         assert!(reopen_regular_no_reparse_for_identity(&link).is_err());
+    }
+
+    #[test]
+    fn for_each_directory_entry_streams_boundedly_without_clobbering_cursors() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        std::fs::create_dir(root.join("alpha")).unwrap();
+        std::fs::create_dir(root.join("beta")).unwrap();
+        std::fs::write(root.join("note.txt"), b"hello").unwrap();
+
+        // Fill more than one NT directory-query buffer so that a nested name
+        // lookup must preserve the outer cursor across subsequent queries.
+        let mut expected = vec!["alpha".to_owned(), "beta".to_owned(), "note.txt".to_owned()];
+        for number in 0..100 {
+            let name = format!("entry-{number:03}.txt");
+            std::fs::write(root.join(&name), b"").unwrap();
+            expected.push(name);
+        }
+        let dir = open_workspace_directory_for_list(root).unwrap();
+        let mut listed = Vec::new();
+        let completed = for_each_directory_entry(&dir, |entry| -> Result<_, ()> {
+            if listed.is_empty() {
+                open_child_directory_for_list(&dir, std::ffi::OsStr::new("alpha")).unwrap();
+            }
+            listed.push(entry.name.to_string_lossy().into_owned());
+            Ok(std::ops::ControlFlow::Continue(()))
+        })
+        .unwrap_or_else(|_| panic!("streaming enumeration failed"));
+        assert!(completed);
+        listed.sort();
+        expected.sort();
+        assert_eq!(listed, expected);
+
+        let mut bounded = Vec::new();
+        let early = for_each_directory_entry(&dir, |entry| -> Result<_, ()> {
+            bounded.push(entry.name.to_string_lossy().into_owned());
+            Ok(std::ops::ControlFlow::Break(()))
+        })
+        .unwrap_or_else(|_| panic!("bounded enumeration failed"));
+        assert!(!early);
+        assert_eq!(bounded.len(), 1);
+
+        let beta = open_child_directory_for_list(&dir, std::ffi::OsStr::new("beta")).unwrap();
+        assert!(filesystem_identity(&beta).is_ok());
     }
 }

@@ -28,8 +28,11 @@ A slot the preset does not declare, or a declared slot left empty, is refused
 with `preset_slot`. No preset file states a time zone: the program gets the
 user's zone when it is created. When the system zone has no readable name,
 the program gets a zone with the system's current offset, not UTC. The
-program keeps the preset id in `program.preset` for display. After creation
-it is ordinary data. A program saved by Bot keeps the preset id it names.
+program keeps the preset id in `program.preset` for display. When the saved brief
+and title still match the filled preset, the interface shows the title in the
+current language, using the original slot value. Edited titles are displayed as
+saved. Watch presets also localize their default titles. After creation the
+program is ordinary data. A program saved by Bot keeps the preset id it names.
 When Bot also passes `slots` to `learning_program_save`, the preset must be a
 bundled learning preset: the host fills its brief and subject through the same
 fill as `scheduled_task_from_preset`, and Bot gives no `prompt`. Bot's title,

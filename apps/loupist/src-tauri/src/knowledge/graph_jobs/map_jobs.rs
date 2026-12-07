@@ -308,7 +308,10 @@ fn claim_maps_in(
         &head.job_id,
         head.document.attempt_id.as_deref().unwrap_or_default(),
     )?;
-    if !ready_to_run(&latest(tx, &active, settings)?, &active) {
+    let current = latest(tx, &active, settings)?;
+    if !ready_to_run(&current, &active)
+        || super::super::graph_inference::controls_changed(&current, settings)
+    {
         return Ok(Vec::new());
     }
     let max = MAX_MAPS.saturating_sub(active_maps(tx, &head.loupist_id)?);
@@ -385,13 +388,13 @@ fn claim_maps_in(
             None
         } else {
             let Ok(available) =
-                allowance::world_remaining(&state, origin, settings.helper_provider.as_deref())
+                allowance::world_remaining(&state, origin, current.helper_provider.as_deref())
             else {
                 continue;
             };
             if available.saturating_add(daily_transfer) < grant
                 || (origin == allowance::WorldOrigin::Background
-                    && settings
+                    && current
                         .fast_model_route()
                         .is_some_and(|(p, _)| state.provider_holds.contains_key(p)))
             {
@@ -417,7 +420,7 @@ fn claim_maps_in(
         {
             job.document.map_funding = Some(MapFunding::Independent);
         }
-        let controls = budget(settings);
+        let controls = budget(&current);
         job.document.extraction.model_profile = controls.model_profile;
         job.document.extraction.thinking_level = controls.thinking_level;
         job.document.extraction.run_options = controls.run_options;

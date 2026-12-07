@@ -176,6 +176,8 @@ struct BrowserRecord {
     loading: bool,
     history: Option<(bool, bool)>,
     history_events: Option<tokio::sync::mpsc::UnboundedSender<BrowserTabEvent>>,
+    #[cfg(windows)]
+    history_token: Option<i64>,
 }
 
 impl BrowserRecord {
@@ -231,6 +233,8 @@ impl BrowserManager {
             loading: true,
             history: None,
             history_events: None,
+            #[cfg(windows)]
+            history_token: None,
         };
         let state = record.state(&tab_id);
         registry.tabs.insert(tab_id, record);
@@ -294,6 +298,17 @@ impl BrowserManager {
             }
         }
         false
+    }
+
+    #[cfg(windows)]
+    fn take_history_token(&self, tab_id: &str) -> Option<i64> {
+        self.registry
+            .lock()
+            .ok()?
+            .tabs
+            .get_mut(tab_id)?
+            .history_token
+            .take()
     }
 
     fn update_title(&self, tab_id: &str, title: &str) {
@@ -451,8 +466,12 @@ pub async fn browser_tab_open(
     let navigation_window = window.clone();
     let navigation_label = label.clone();
 
+    #[cfg(windows)]
+    let profile_dir = dunce::simplified(&state.browser.profile_dir).to_path_buf();
+    #[cfg(not(windows))]
+    let profile_dir = state.browser.profile_dir.clone();
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
-        .data_directory(state.browser.profile_dir.clone())
+        .data_directory(profile_dir)
         .incognito(false)
         .on_navigation(move |next| {
             let (allowed, reason) = navigation_policy(next);
@@ -570,8 +589,15 @@ pub async fn browser_tab_open(
     {
         Ok(snapshot) => Ok(snapshot),
         Err(error) => {
-            let _ = webview.close();
+            #[cfg(windows)]
+            if let Ok(Some(record)) = state.browser.remove(&tab_id) {
+                if let Some(token) = record.history_token {
+                    history::detach_history_token(token, &webview).await;
+                }
+            }
+            #[cfg(not(windows))]
             let _ = state.browser.remove(&tab_id);
+            let _ = webview.close();
             Err(error)
         }
     }
@@ -653,6 +679,10 @@ pub async fn browser_tab_close(
     let window = main_window(&webview)?;
     let label = state.browser.label(&request.tab_id)?;
     if let Some(webview) = window.get_webview(&label) {
+        #[cfg(windows)]
+        if let Some(token) = state.browser.take_history_token(&request.tab_id) {
+            history::detach_history_token(token, &webview).await;
+        }
         webview
             .close()
             .map_err(|error| CommandError::internal(error.to_string()))?;
@@ -672,6 +702,10 @@ pub async fn browser_tabs_reset(
     let window = main_window(&webview)?;
     for record in state.browser.reset()? {
         if let Some(webview) = window.get_webview(&record.label) {
+            #[cfg(windows)]
+            if let Some(token) = record.history_token {
+                history::detach_history_token(token, &webview).await;
+            }
             let _ = webview.close();
         }
     }

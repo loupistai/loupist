@@ -58,14 +58,14 @@ async function seed(context) {
     if ((await list.getAttribute("aria-checked")) !== "true") await list.click();
     await (await displayed(`${FOLLOWING} [role="combobox"]`)).setValue(ASSET);
     await (await displayed(`${FOLLOWING} [role="option"][data-kind="typed"][aria-label=${JSON.stringify(`Open ${ASSET}, already followed`)}]`)).click();
-    const page = await displayed(`section[aria-label=${JSON.stringify(`${ASSET} asset page`)}]`);
-    assert.equal((await page.$$('.asset-bot-card [role="switch"]')).length, 0, "AssetBotCard must not render preset switches");
-    const cardRow = await displayed(`.asset-bot-card [data-asset-task=${JSON.stringify(saved.id)}]`);
+    const page = await displayed(`aside[data-testid="asset-brief-drawer"][aria-label=${JSON.stringify(`${ASSET} brief`)}]`);
+    assert.equal((await page.$$('.asset-drawer-tracking [role="switch"]')).length, 0, "Agent Brief drawer must not render preset switches");
+    const cardRow = await displayed(`[data-testid="asset-brief-drawer"] [data-asset-task=${JSON.stringify(saved.id)}]`);
     // Its first run starts at once; editing waits for it so the save is not refused as busy.
     await waitForHost(() => host("scheduled_task_runs", { loupist_id: loupistId, task_id: saved.id }),
       (runs) => runs.length && runs.every(({ status }) => status !== "running"),
       { timeout: 100_000, message: "The program's first run did not finish" });
-    await (await cardRow.$("button.asset-bot-summary")).click();
+    await (await cardRow.$("button.asset-drawer-job-summary")).click();
     await displayed("#main-panel-schedule article:has([data-program-edit])");
     return saved;
   });

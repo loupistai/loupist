@@ -57,7 +57,7 @@ export function useShellNavigation({
   const { surface, dispatch: dispatchSurface, navigationEpoch, setTab: setSurfaceTab, goTo } = useAppSurface();
   const setTab = useCallback((next: AppTab) => guardProfileLeave(() => setSurfaceTab(next)), [guardProfileLeave, setSurfaceTab]);
   const { tab } = surface;
-  const surfaceKey = `${tab}:${Boolean(surface.loupistSettings)}:${surface.assetPage?.key ?? ""}:${surface.gallery}:${Boolean(surface.packReview)}`;
+  const surfaceKey = `${tab}:${Boolean(surface.loupistSettings)}:${surface.followingAsset?.key ?? ""}:${surface.gallery}:${Boolean(surface.packReview)}`;
   const mountedSurface = useRef<string | null>(null);
   useEffect(() => {
     // The first commit only records the restored page. A mount event would dismiss
@@ -159,7 +159,7 @@ export function useShellNavigation({
   const homeLoupistId = selectedLoupist?.id;
   const navigate = useCallback((destination: AppDestinationId) => guardProfileLeave(() => {
     setMemoryPage(null);
-    dispatchSurface({ type: "closeAssetPage" });
+    dispatchSurface({ type: "closeFollowingAsset" });
     // ⌘1 is Home: the Loupist's home Thread (`home-{id}` on the host), not the last topic Chat.
     if (destination === "chat" && homeLoupistId) setActiveThreadForLoupist(homeLoupistId, `home-${homeLoupistId}`);
     if (destination === "map" && homeLoupistId) {
@@ -175,7 +175,7 @@ export function useShellNavigation({
   const { open: openLens } = lens;
   const noteLocation = noteReaderOpen && noteTrail.at(-1)?.loupistId === selectedLoupistId ? noteTrail.at(-1) : undefined;
   useEffect(() => { setNoteTrail([]); setNoteReaderOpen(false); }, [selectedLoupistId]);
-  useEffect(() => { dispatchSurface({ type: "keepAssetPageFor", loupistId: selectedLoupistId }); }, [selectedLoupistId, dispatchSurface]);
+  useEffect(() => { dispatchSurface({ type: "keepFollowingAssetFor", loupistId: selectedLoupistId }); }, [selectedLoupistId, dispatchSurface]);
   useEffect(() => { setMemoryPage(current => current && current.loupistId !== selectedLoupistId ? null : current); }, [selectedLoupistId]);
   const [pageFromChat, setPageFromChat] = useState(false);
   const priorTab = useRef(tab);
@@ -187,38 +187,24 @@ export function useShellNavigation({
     else if (prior === "chat") setPageFromChat(true);
     else if (!CHAT_RETURN_TABS.has(prior)) setPageFromChat(false);
   }, [tab]);
-  const { assetPage } = surface;
-  const assetOpenerRef = useRef<HTMLElement | null>(null);
-  const restoreAssetFocusRef = useRef(false);
-  const closeAssetPage = useCallback((options?: { restoreFocus?: boolean }) => {
-    restoreAssetFocusRef.current = Boolean(options?.restoreFocus);
-    dispatchSurface({ type: "closeAssetPage" });
+  const { followingAsset } = surface;
+  const selectFollowingAsset = useCallback((target: AssetPageTarget | null) => {
+    if (!target) {
+      dispatchSurface({ type: "closeFollowingAsset" });
+      return;
+    }
+    if (target.loupistId !== selectedLoupistId) return;
+    setMemoryPage(null);
+    dispatchSurface({ type: "openFollowingAsset", target: { ...target, origin: tab === "following" ? "following" : undefined, key: Date.now() } });
+  }, [dispatchSurface, selectedLoupistId, tab]);
+  const closeFollowingAsset = useCallback(() => {
+    dispatchSurface({ type: "closeFollowingAsset" });
   }, [dispatchSurface]);
-  const assetPageKey = assetPage?.key;
-  const nameAssetPage = useCallback((name: string) => { if (assetPageKey !== undefined) dispatchSurface({ type: "nameAssetPage", key: assetPageKey, name }); }, [assetPageKey, dispatchSurface]);
   const openAssetPage = useCallback((target: AssetPageTarget) => guardProfileLeave(() => {
     if (target.loupistId !== selectedLoupistId) return;
-    if (!surface.assetPage && document.activeElement instanceof HTMLElement) {
-      assetOpenerRef.current = document.activeElement;
-    }
-    restoreAssetFocusRef.current = false;
     setMemoryPage(null);
-    dispatchSurface({ type: "openAssetPage", page: { ...target, origin: tab === "following" ? "following" : undefined, key: Date.now() } });
-  }), [guardProfileLeave, selectedLoupistId, surface.assetPage, dispatchSurface, tab]);
-  useEffect(() => {
-    if (surface.assetPage || surface.loupistSettings || surface.gallery || surface.packReview) return;
-    if (!restoreAssetFocusRef.current) return;
-    restoreAssetFocusRef.current = false;
-    const opener = assetOpenerRef.current;
-    assetOpenerRef.current = null;
-    requestAnimationFrame(() => {
-      if (opener?.isConnected && !opener.closest("[inert], [aria-hidden='true']")) {
-        opener.focus({ preventScroll: true });
-        return;
-      }
-      document.querySelector<HTMLElement>(".app-stage-view :is(button:not(:disabled), input:not(:disabled), [tabindex='0'], h1[tabindex='-1'])")?.focus({ preventScroll: true });
-    });
-  }, [surface.assetPage, surface.loupistSettings, surface.gallery, surface.packReview]);
+    dispatchSurface({ type: "openFollowingAsset", target: { ...target, origin: tab === "following" ? "following" : undefined, key: Date.now() } });
+  }), [guardProfileLeave, selectedLoupistId, dispatchSurface, tab]);
   const openPackReview = useCallback((result: PackOpenResult, use = false) => {
     closePackLink();
     clearDeepLink();
@@ -248,7 +234,7 @@ export function useShellNavigation({
     if (next.loupistId !== selectedLoupistId) return;
     if (next.surface === "lens") {
       if (next.recordId === SHARED_SECTION_ITEM) { openWhatItKnows(sharingReleaseVisible() ? next.recordId : undefined); return; }
-      setMemoryPage(null); setNoteReaderOpen(false); dispatchSurface({ type: "closeAssetPage" });
+      setMemoryPage(null); setNoteReaderOpen(false); dispatchSurface({ type: "closeFollowingAsset" });
       openLens(next); setTab("lens"); return;
     }
     if (next.surface === "note" && tab === "map" && !noteReaderOpen && !memoryPage) {
@@ -280,7 +266,7 @@ export function useShellNavigation({
   }, [pendingLearningLocation, selectedLoupistId, openMemory, openLens, startMapVisit]);
   const showLearnedMethod = async (loupistId: string, recordId: string) => {
     if (loupistId !== selectedLoupistId && !await selectLoupist(loupistId)) throw new Error("Loupist unavailable");
-    setNoteReaderOpen(false); setMemoryPage(null); dispatchSurface({ type: "closeAssetPage" });
+    setNoteReaderOpen(false); setMemoryPage(null); dispatchSurface({ type: "closeFollowingAsset" });
     setPendingLearningLocation({ loupistId, surface: "lens", recordId });
     setTab("lens");
   };
@@ -364,7 +350,7 @@ export function useShellNavigation({
     if (item.kind === "lineCrossed" && item.recordId) {
       if (!await selectLoupistFromNavigation(item.loupistId)) return;
       setMemoryPage(null);
-      dispatchSurface({ type: "openAssetPage", page: { loupistId: item.loupistId, assetId: item.recordId, name: item.title, key: Date.now() } });
+      dispatchSurface({ type: "openFollowingAsset", target: { loupistId: item.loupistId, assetId: item.recordId, name: item.title, key: Date.now() } });
       return;
     }
     if ((item.kind === "approval" || item.kind === "interactiveApproval" || item.kind === "question" || item.kind === "offer" || item.kind === "ask" || item.kind === "handoffQuestion") && item.chatId) {
@@ -422,7 +408,7 @@ export function useShellNavigation({
     marketplaceEntryId, setMarketplaceEntryId, permissionNoticeRequest, modelConnectTarget, consumeModelConnectTarget,
     openSettings, openModelSettings, loupistSettingsReturnFocus, memoryPage, setMemoryPage,
     inboxFocus, setInboxFocus, scheduledFocus, setScheduledFocus, showChat, mapVisit, memory, lens,
-    navigate, pageFromChat, assetPage, closeAssetPage, nameAssetPage, openAssetPage, openPackReview, landSharedLoupist,
+    navigate, pageFromChat, followingAsset, selectFollowingAsset, closeFollowingAsset, openAssetPage, openPackReview, landSharedLoupist,
     openKnowledgePage, backKnowledgePage, openLearnedMethod, openLoupistSettingsFor, selectLoupistFromNavigation,
     openPaletteMapNode, openPalettePrinciple, openPaletteThread, openScheduledResult, openAttention, changeSettingsSection, exitSettings,
     pendingLearningLocation,

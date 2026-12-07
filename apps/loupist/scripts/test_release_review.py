@@ -77,7 +77,9 @@ class ReviewTests(unittest.TestCase):
                     credentials.load_ephemeral(root)
                 handoff.chmod(0o600)
                 with patch.object(credentials, "run") as build:
-                    credentials.build(root, dry_run=True)
+                    credentials.build(
+                        credentials.updater_environment(root, dry_run=True)
+                    )
                 self.assertFalse(handoff.exists())
                 environment = build.call_args.kwargs["env"]
                 self.assertEqual(
@@ -174,9 +176,13 @@ class ReviewTests(unittest.TestCase):
                 ):
                     if failing:
                         with self.assertRaises(RuntimeError):
-                            credentials.build(root, dry_run=True)
+                            credentials.build(
+                                credentials.updater_environment(root, dry_run=True)
+                            )
                     else:
-                        credentials.build(root, dry_run=True)
+                        credentials.build(
+                            credentials.updater_environment(root, dry_run=True)
+                        )
                 self.assertFalse(handoff.exists())
 
     def test_notary_password_only_reaches_standard_input(self):
@@ -493,9 +499,13 @@ class ReviewTests(unittest.TestCase):
         self.assertIn('--app "$MOUNTED_APP" --dmg "$DMG"', workflow)
         self.assertIn("--require-distribution-trust", workflow)
         self.assertIn("'true' && 1 || 14", workflow)
-        retentions = re.findall(r"retention-days: (.+)", workflow)
-        self.assertEqual(len(retentions), 3)
-        self.assertTrue(all("'true' && 1 || 14" in value for value in retentions))
+        for step in workflow.split("\n      - "):
+            retention = re.search(r"retention-days: (.+)", step)
+            if retention:
+                if "if: needs.validate.outputs.dry_run == 'true'" in step:
+                    self.assertEqual(retention[1], "1")
+                else:
+                    self.assertIn("'true' && 1 || 14", retention[1])
         self.assertIn("macos_release_signing.py compare-reports", workflow)
         self.assertIn(
             "--expected signing-report.json --actual mounted-signing-report.json",

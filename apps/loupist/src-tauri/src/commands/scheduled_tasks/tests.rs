@@ -901,3 +901,54 @@ async fn run_now_confirmation_admits_a_held_learning_program_with_its_frozen_bud
         1
     );
 }
+
+#[test]
+fn preset_trigger_seeds_band_percent_only_for_price_band() {
+    use crate::scheduled_tasks::types::{TaskSubject, TaskWatch, WatchPreset};
+
+    let root = tempfile::tempdir().unwrap();
+    let state = AppState::for_test(root.path().join("app"));
+    let owner = "preset-args-owner";
+    crate::test_fixtures::create_folder_loupist(
+        &state.store,
+        owner,
+        &root.path().join("workspace"),
+    );
+    let asset = state
+        .store
+        .seed_followed_listing(owner, "005930", "KS", Some("Samsung Electronics"))
+        .unwrap();
+
+    let fact_watch = TaskWatch {
+        preset: Some(WatchPreset::FactChanges),
+        subjects: Some(vec![TaskSubject::Asset {
+            asset: asset.asset_id.clone(),
+        }]),
+        ..Default::default()
+    };
+    let fact_trigger =
+        preset_trigger(&state, owner, "world-change", &fact_watch, "Fact changes").unwrap();
+    assert!(
+        !fact_trigger.args.contains_key("band_percent"),
+        "fact-changes should not seed band_percent: {:?}",
+        fact_trigger.args
+    );
+    assert_eq!(
+        fact_trigger.args.get("asset_ids"),
+        Some(&serde_json::json!([asset.asset_id]))
+    );
+
+    let price_watch = TaskWatch {
+        preset: Some(WatchPreset::PriceMove),
+        subjects: Some(vec![TaskSubject::Asset {
+            asset: asset.asset_id,
+        }]),
+        ..Default::default()
+    };
+    let price_trigger =
+        preset_trigger(&state, owner, "price-band", &price_watch, "Price moves").unwrap();
+    assert_eq!(
+        price_trigger.args.get("band_percent"),
+        Some(&serde_json::json!(5))
+    );
+}

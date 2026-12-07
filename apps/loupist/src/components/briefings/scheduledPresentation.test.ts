@@ -1,6 +1,6 @@
 import i18n from "@/i18n";
 import { act } from "@testing-library/react";
-import { allowanceHeader, cadencePhrase, canApproveTrigger, editableSubjectChips, friendlyTimeZone, holdSentence, learnedOutcomeText, learnedThingCount, learningBudgetText, learningCapReached, learningPresetText, learningDefaultCadence, learningDepthText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, localCadenceLabel, metDryRunDays, relativeRun, runUndoText, runUsageText, runWording, SCHEDULE_SECTIONS, scheduleSection, scheduledTaskTitle, subjectChipModel, taskKindKey, taskRowOutcome, tellsYouKey, triggerArgumentRows, whenMetSummary } from "./scheduledPresentation";
+import { allowanceHeader, cadencePhrase, canApproveTrigger, editableSubjectChips, friendlyTimeZone, holdSentence, isTriggerArgRelevant, learnedOutcomeText, learnedThingCount, learningBudgetText, learningCapReached, learningPresetText, learningDefaultCadence, learningDepthText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, localCadenceLabel, localizeTriggerError, localizeTriggerReading, localizeTriggerSummary, metDryRunDays, relativeRun, runUndoText, runUsageText, runWording, SCHEDULE_SECTIONS, scheduleSection, scheduledModelRows, subjectChipModel, taskKindKey, taskRowOutcome, tellsYouKey, triggerArgumentRows, triggerAssetChips, whenMetSummary } from "./scheduledPresentation";
 import type { TaskTrigger } from "../../contracts/generated";
 import type { ScheduledTaskListItem } from "../../types";
 
@@ -39,11 +39,41 @@ it("describes the next run as today or tomorrow in the task time zone, across sp
   }
 });
 
-it("keeps a saved task name and localizes only the host defaults", () => {
-  expect(scheduledTaskTitle("briefing", "Briefings")).toBe("Briefing");
-  expect(scheduledTaskTitle("briefing", "Evening briefing", "evening")).toBe("Evening briefing");
-  expect(scheduledTaskTitle("briefing", "Monday research", "evening")).toBe("Monday research");
-  expect(scheduledTaskTitle("custom", "Supplier update")).toBe("Supplier update");
+it("filters inapplicable or empty trigger args, extracts asset chips, and structures model settings rows", () => {
+  expect(isTriggerArgRelevant("band_percent", 5, { preset: "fact-changes", scriptName: "world-change" })).toBe(false);
+  expect(isTriggerArgRelevant("band_percent", 5, { preset: "price-move", scriptName: "price-band" })).toBe(true);
+  expect(isTriggerArgRelevant("empty_str", "   ")).toBe(false);
+  expect(isTriggerArgRelevant("empty_arr", [])).toBe(false);
+  expect(isTriggerArgRelevant("empty_obj", {})).toBe(false);
+
+  const names = new Map([["asset-1", "Samsung Electronics"]]);
+  expect(triggerArgumentRows(
+    { band_percent: 5, asset_ids: ["asset-1"], blank: "", empty: [] },
+    names,
+    { scriptName: "world-change", preset: "fact-changes" },
+  )).toEqual([{ key: "asset_ids", label: "Assets", value: "Samsung Electronics" }]);
+
+  expect(triggerAssetChips("asset_ids", ["asset-1", "missing"], names)).toEqual(["Samsung Electronics", "Removed asset"]);
+  expect(triggerAssetChips("asset_ids", ["asset-1"], null)).toBeNull();
+  expect(triggerAssetChips("asset_names", ["NVDA", " "], names)).toEqual(["NVDA"]);
+
+  const rows = scheduledModelRows({
+    thinking_level: "",
+    run_options: {},
+    model_selection: {
+      model: { name: "GPT-5.6 Luna" },
+      is_default: true,
+      thinking_level: "medium",
+      thinking_levels: ["medium"],
+      run_controls: [{ id: "performance", label: "Speed", choices: [{ id: "standard", label: "Standard" }] }],
+      run_options: { performance: "standard" },
+    },
+  } as unknown as ScheduledTaskListItem);
+  expect(rows.map(r => [r.key, r.label, r.value])).toEqual([
+    ["model", "Model", "Auto (GPT-5.6 Luna)"],
+    ["effort", "Reasoning", "Medium (default)"],
+    ["speed", "Speed", "Standard (default)"],
+  ]);
 });
 
 it("shows a saved when-met line, a preset's locale line, or one generic line", () => {
@@ -202,6 +232,43 @@ it("names allowance, holds, learning outcomes and track-daily states", async () 
   }
 });
 
+it("filters inapplicable or empty trigger args, extracts asset chips, and structures model settings rows", () => {
+  expect(isTriggerArgRelevant("band_percent", 5, { preset: "fact-changes", scriptName: "world-change" })).toBe(false);
+  expect(isTriggerArgRelevant("band_percent", 5, { preset: "price-move", scriptName: "price-band" })).toBe(true);
+  expect(isTriggerArgRelevant("empty_str", "   ")).toBe(false);
+  expect(isTriggerArgRelevant("empty_arr", [])).toBe(false);
+  expect(isTriggerArgRelevant("empty_obj", {})).toBe(false);
+
+  const names = new Map([["asset-1", "Samsung Electronics"]]);
+  expect(triggerArgumentRows(
+    { band_percent: 5, asset_ids: ["asset-1"], blank: "", empty: [] },
+    names,
+    { scriptName: "world-change", preset: "fact-changes" },
+  )).toEqual([{ key: "asset_ids", label: "Assets", value: "Samsung Electronics" }]);
+
+  expect(triggerAssetChips("asset_ids", ["asset-1", "missing"], names)).toEqual(["Samsung Electronics", "Removed asset"]);
+  expect(triggerAssetChips("asset_ids", ["asset-1"], null)).toBeNull();
+  expect(triggerAssetChips("asset_names", ["NVDA", " "], names)).toEqual(["NVDA"]);
+
+  const rows = scheduledModelRows({
+    thinking_level: "",
+    run_options: {},
+    model_selection: {
+      model: { name: "GPT-5.6 Luna" },
+      is_default: true,
+      thinking_level: "medium",
+      thinking_levels: ["medium"],
+      run_controls: [{ id: "performance", label: "Speed", choices: [{ id: "standard", label: "Standard" }] }],
+      run_options: { performance: "standard" },
+    },
+  } as unknown as ScheduledTaskListItem);
+  expect(rows.map(r => [r.key, r.label, r.value])).toEqual([
+    ["model", "Model", "Auto (GPT-5.6 Luna)"],
+    ["effort", "Reasoning", "Medium (default)"],
+    ["speed", "Speed", "Standard (default)"],
+  ]);
+});
+
 it("names a time zone in words and drops the IANA id", () => {
   const named = friendlyTimeZone("Asia/Seoul", "en");
   expect(named).toMatch(/Korea(?:n)? Standard Time/);
@@ -254,4 +321,122 @@ it("computes trigger approval readiness and compact row outcomes for every task 
     .toEqual({ text: "Revenue rose 14%." });
   expect(taskRowOutcome(makeTask({ latest_run: { status: "failed", quiet: false, summary: "", started_at_ms: 100 } as never }), false))
     .toEqual({ text: "Couldn't finish this scheduled research", failed: true });
+});
+
+it("localizes saved Fact changes terms and the evaluation deadline error", async () => {
+  const summary = "A fact about 삼성전자 ended, is current again or is contradicted, or a Lens section went out of date";
+  const allFollowed = summary.replace("삼성전자", "every asset the user follows");
+  const custom = "A fact about 삼성전자 was corrected";
+  const timeout = "The check exceeded its evaluation time limit.";
+  expect(localizeTriggerSummary(summary, "fact-changes")).toBe(summary);
+  expect(localizeTriggerError(timeout)).toBe(timeout);
+
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  try {
+    expect(localizeTriggerSummary(summary, "fact-changes")).toBe("삼성전자에 관한 사실이 끝나거나, 다시 유효해지거나, 상충되거나, 렌즈 섹션이 오래되었을 때");
+    expect(localizeTriggerSummary(allFollowed, "fact-changes")).toMatch(/^모든 관심자산에 관한 사실/u);
+    expect(localizeTriggerSummary(custom, "fact-changes")).toBe(custom);
+    expect(localizeTriggerSummary(summary)).toBe(summary);
+    expect(localizeTriggerError(timeout)).toBe("점검 시간이 제한을 초과했습니다.");
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
+});
+
+it("localizes Fact changes terms clipped at the host's 160-character limit", async () => {
+  const assets = "Taiwan Semiconductor Manufacturing Company, Samsung Electronics Company Limited, SK Hynix Semiconductor Corporation";
+  const saved = `A fact about ${assets} ended, is current again or is c`;
+  const unicodeAssets = "𠮷".repeat(141);
+  const customAtLimit = `A fact about ${"x".repeat(147)}`;
+  expect([...saved]).toHaveLength(160);
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  try {
+    const terms = "에 관한 사실이 끝나거나, 다시 유효해지거나, 상충되거나, 렌즈 섹션이 오래되었을 때";
+    expect(localizeTriggerSummary(saved, "fact-changes")).toBe(assets + terms);
+    expect(localizeTriggerSummary(`A fact about ${unicodeAssets} ended`, "fact-changes")).toBe(unicodeAssets + terms);
+    expect(localizeTriggerSummary(customAtLimit, "fact-changes")).toBe(customAtLimit);
+    expect(localizeTriggerSummary(saved.slice(0, -1), "fact-changes")).toBe(saved.slice(0, -1));
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
+});
+
+it("localizes bundled English trigger readings cleanly in Korean without English leaks", async () => {
+  expect(localizeTriggerReading("No asset beyond the band")).toBe("No asset beyond the band");
+  const baseTrigger = {
+    script: { name: "price-band", version: 3, sha256: "ab" },
+    summary: "Price band", tools: [], args: {}, state: "on", script_state: {},
+    evaluations: [], counters: { today: { day: "2026-12-01", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false },
+    approved_versions: [], stale_after_days: 5, reads_per_check: 1,
+  } as unknown as TaskTrigger;
+  const bandTask = {
+    id: "t-ko", loupist_id: "l1", kind: "custom", title: "Watch", prompt: "", revision: 1, status: "active",
+    awaiting_confirmation: false, schedule: { kind: "once", at_ms: 0 }, target: { kind: "new_chat" },
+    model_profile_id: "m", thinking_level: "medium", run_options: {}, use_memory: true, update_memory: false,
+    next_run_at_ms: null, last_run_at_ms: null, created_at_ms: 0, updated_at_ms: 0, last_error: null, session_thread_id: null,
+    latest_run: null,
+    trigger: { ...baseTrigger, last: { at_ms: 500, scheduled_for_ms: 500, outcome: "not_met", reading: "No asset beyond the band", evidence: {}, version: 3, sha256: "ab", reads: 1, coalesced: false, ledger: [] } },
+  } as unknown as ScheduledTaskListItem;
+
+  const timeoutTask: ScheduledTaskListItem = {
+    ...bandTask,
+    trigger: { ...bandTask.trigger!, last: {
+      ...bandTask.trigger!.last!, outcome: "error", reading: "", error: "The check took more than 20 seconds.",
+    } },
+  };
+  expect(taskRowOutcome(timeoutTask, false)).toEqual({ text: "Error · The check took more than 20 seconds.", failed: true });
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  try {
+    expect(taskRowOutcome(timeoutTask, false)).toEqual({ text: "오류 · 확인에 20초 넘게 걸렸습니다.", failed: true });
+    expect(localizeTriggerReading("No asset beyond the band")).toBe("변동 기준을 넘은 자산 없음");
+    expect(localizeTriggerReading("No level crossed")).toBe("기준 가격을 넘은 자산 없음");
+    expect(localizeTriggerReading("No volume spike")).toBe("거래량 급증 없음");
+    expect(localizeTriggerReading("No new item")).toBe("새 항목 없음");
+    expect(localizeTriggerReading("No new fact")).toBe("새 사실 없음");
+    expect(localizeTriggerReading("Recorded the starting point")).toBe("기준 시점 기록됨");
+    expect(localizeTriggerReading("Recorded 3 listed items")).toBe("목록 항목 3건 기록됨");
+    expect(localizeTriggerReading("NVIDIA above 150")).toBe("NVIDIA 150 상향 돌파");
+    expect(localizeTriggerReading("삼성전자 below 60,000 · Unavailable: SK하이닉스")).toBe("삼성전자 60,000 하향 이탈 · 확인 불가: SK하이닉스");
+    expect(localizeTriggerReading("삼성전자 volume 2.4x its median")).toBe("삼성전자 거래량 중앙값 대비 2.4배");
+    expect(taskRowOutcome(bandTask, false)).toEqual({ text: "미충족 · 변동 기준을 넘은 자산 없음" });
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
+});
+
+it("filters inapplicable or empty trigger args, extracts asset chips, and structures model settings rows", () => {
+  expect(isTriggerArgRelevant("band_percent", 5, { preset: "fact-changes", scriptName: "world-change" })).toBe(false);
+  expect(isTriggerArgRelevant("band_percent", 5, { preset: "price-move", scriptName: "price-band" })).toBe(true);
+  expect(isTriggerArgRelevant("empty_str", "   ")).toBe(false);
+  expect(isTriggerArgRelevant("empty_arr", [])).toBe(false);
+  expect(isTriggerArgRelevant("empty_obj", {})).toBe(false);
+
+  const names = new Map([["asset-1", "Samsung Electronics"]]);
+  expect(triggerArgumentRows(
+    { band_percent: 5, asset_ids: ["asset-1"], blank: "", empty: [] },
+    names,
+    { scriptName: "world-change", preset: "fact-changes" },
+  )).toEqual([{ key: "asset_ids", label: "Assets", value: "Samsung Electronics" }]);
+
+  expect(triggerAssetChips("asset_ids", ["asset-1", "missing"], names)).toEqual(["Samsung Electronics", "Removed asset"]);
+  expect(triggerAssetChips("asset_ids", ["asset-1"], null)).toBeNull();
+  expect(triggerAssetChips("asset_names", ["NVDA", " "], names)).toEqual(["NVDA"]);
+
+  const rows = scheduledModelRows({
+    thinking_level: "",
+    run_options: {},
+    model_selection: {
+      model: { name: "GPT-5.6 Luna" },
+      is_default: true,
+      thinking_level: "medium",
+      thinking_levels: ["medium"],
+      run_controls: [{ id: "performance", label: "Speed", choices: [{ id: "standard", label: "Standard" }] }],
+      run_options: { performance: "standard" },
+    },
+  } as unknown as ScheduledTaskListItem);
+  expect(rows.map(r => [r.key, r.label, r.value])).toEqual([
+    ["model", "Model", "Auto (GPT-5.6 Luna)"],
+    ["effort", "Reasoning", "Medium (default)"],
+    ["speed", "Speed", "Standard (default)"],
+  ]);
 });

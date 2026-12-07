@@ -1,6 +1,7 @@
+import i18n from "@/i18n";
 import type { TFunction } from "i18next";
 import type { GraphClaim, TimePoint } from "../../contracts/knowledge";
-import { dateValue } from "../../knowledge/presentation";
+import { dateValue, timePointValue } from "../../knowledge/presentation";
 
 export type ClaimWords = "current" | "ended" | "disputed" | "withdrawn";
 
@@ -25,6 +26,13 @@ export function claimWords(claim: Pick<GraphClaim, "status" | "invalidAt">, now:
   if (claim.status === "disputed") return "disputed";
   if (validityEnded(claim, now)) return "ended";
   return "current";
+}
+
+/** The status shown next to a fact in the Agent Brief and Following highlight. */
+export function briefClaimStatusLabel(status: ClaimWords, invalidAt?: TimePoint | null): string | undefined {
+  if (status === "current") return undefined;
+  const label = i18n.t(`knowledge:map.claimStatus.${status}`);
+  return status === "ended" && invalidAt?.value ? `${label} (${timePointValue(invalidAt)})` : label;
 }
 
 const shown = (point: TimePoint | null | undefined) => point?.value ? dateValue(point.value) : undefined;

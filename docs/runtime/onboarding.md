@@ -17,8 +17,9 @@ Welcome requires acknowledgment of the AI notice and offers trusted folder impor
 Connect offers an AI account or Look around first. Back returns to the previous
 step, skipping Connect when already connected. Each step, forward or back, puts
 focus on its heading. Import opens Import a Loupist, named like Settings › Loupists'
-Import Loupist button. `onboarding/ConnectStep.tsx` shows
-Continue with ChatGPT first, then Continue with SuperGrok. Other ways to connect
+Import Loupist button. Connect shows ChatGPT, SuperGrok and Google Antigravity in
+the same sign-in rows as Settings. Selecting Google opens its client step.
+Escape closes that step and returns focus to the Google row. Other ways to connect
 scrolls inside the step and offers Anthropic (Claude requires an API key), OpenAI,
 Gemini, xAI, Upstage Solar and OpenRouter keys, a model on this Mac and a custom
 endpoint. Sign-in shows Open again and Cancel (also Escape), plus Copy the sign-in

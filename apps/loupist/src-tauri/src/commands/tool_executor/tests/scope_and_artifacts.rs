@@ -129,6 +129,8 @@ async fn foreign_scope_and_memory_off_are_refused_before_any_tool_runs() {
 #[cfg(unix)]
 #[tokio::test]
 async fn tool_executor_keeps_the_pinned_loupist_after_its_path_is_replaced() {
+    use crate::commands::tests::initialized_workspace;
+
     let temporary = tempfile::tempdir().unwrap();
     let root_a = temporary.path().join("loupist-a");
     let root_b = temporary.path().join("loupist-b");

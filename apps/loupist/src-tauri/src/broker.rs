@@ -62,10 +62,8 @@ pub const MAX_CHAT_TURN_QUESTIONS: u8 = 2;
 const MAX_CONCURRENT_CONNECTIONS: usize = 64;
 const RESPONSE_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const DELIVERY_ACK_TIMEOUT: Duration = Duration::from_secs(10);
-#[cfg(not(test))]
+// Authentication follows receipt of the complete first frame, up to 5 MiB.
 const AUTHENTICATION_READ_TIMEOUT: Duration = Duration::from_secs(2);
-#[cfg(test)]
-const AUTHENTICATION_READ_TIMEOUT: Duration = Duration::from_millis(100);
 
 type SharedTransactionCardinality = Arc<StdMutex<TransactionCardinality>>;
 type ConnectionFuture = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
@@ -444,7 +442,14 @@ pub enum BrokerError {
     KeychainBusy,
     #[error("{}", KEYCHAIN_UNAVAILABLE_MESSAGE)]
     KeychainUnavailable,
-    #[error("This connection's saved key needs the user's permission in macOS first.")]
+    #[error(
+        "{}",
+        if cfg!(windows) {
+            "This connection's saved key needs the user's permission in Windows Credential Manager first."
+        } else {
+            "This connection's saved key needs the user's permission in macOS first."
+        }
+    )]
     KeychainPermissionRequired,
     /// The read never reached its server (DNS, connect or no route). One host
     /// failing does not prove the device is offline, so the text names it.
@@ -1246,11 +1251,12 @@ where
                     .then(|| request.params.get("server_id").and_then(Value::as_str))
                     .flatten()
             });
+            let sanitized_params = trace_params_for_method(&request.method, &request.params);
             capture.begin(
                 request.call_id.as_deref(),
                 name,
                 component,
-                Some(&request.params),
+                Some(sanitized_params.as_ref()),
             )
         })
     } else {
@@ -1452,6 +1458,26 @@ fn new_broker_token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
+pub(crate) fn has_forbidden_control_bytes(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .any(|&byte| matches!(byte, 0..=8 | 11 | 12 | 14..=31 | 127))
+}
+
+pub(crate) fn validate_plain_text_bytes(field: &str, bytes: &[u8]) -> Result<(), BrokerError> {
+    if std::str::from_utf8(bytes).is_err() {
+        return Err(BrokerError::invalid(field, "Text must be valid UTF-8.")
+            .with_next("Encode the text as plain UTF-8 and retry."));
+    }
+    if has_forbidden_control_bytes(bytes) {
+        return Err(
+            BrokerError::invalid(field, "Text contains a disallowed control character.")
+                .with_next("Remove control characters and write the text again as plain UTF-8."),
+        );
+    }
+    Ok(())
+}
+
 /// Scan the bounded broker arguments once, before authority reservation or any
 /// executor side effect. Keep paths as borrowed segments and format only on error.
 fn validate_argument_text(arguments: &Value) -> Result<(), BrokerError> {
@@ -1460,8 +1486,7 @@ fn validate_argument_text(arguments: &Value) -> Result<(), BrokerError> {
         Index(usize),
     }
     fn forbidden(text: &str) -> bool {
-        text.bytes()
-            .any(|byte| matches!(byte, 0..=8 | 11 | 12 | 14..=31 | 127))
+        has_forbidden_control_bytes(text.as_bytes())
     }
     fn refusal(parts: &[Part<'_>], key: bool) -> BrokerError {
         let mut field = String::new();
@@ -1953,6 +1978,52 @@ fn secret_key(key: &str) -> bool {
     .any(|part| key.contains(part))
 }
 
+fn redacted_trace_key(key: &str) -> bool {
+    secret_key(key) || key.eq_ignore_ascii_case("content_base64")
+}
+
+fn decoded_base64_byte_len(encoded: &str) -> u64 {
+    let len = encoded.len();
+    if len == 0 {
+        return 0;
+    }
+    let padding = encoded.bytes().rev().take(2).filter(|&b| b == b'=').count();
+    ((len / 4).saturating_mul(3).saturating_sub(padding)) as u64
+}
+
+fn trace_params_for_method<'a>(method: &str, params: &'a Value) -> std::borrow::Cow<'a, Value> {
+    if method != "native.authorize" {
+        return std::borrow::Cow::Borrowed(params);
+    }
+    let mut sanitized = serde_json::Map::new();
+    if let Some(name) = params.get("name").and_then(Value::as_str) {
+        sanitized.insert("name".into(), json!(trace_text(name, 64)));
+    }
+    if let Some(io) = params.get("io").and_then(Value::as_object) {
+        let mut io_summary = serde_json::Map::new();
+        if let Some(op) = io.get("op").and_then(Value::as_str) {
+            io_summary.insert("op".into(), json!(trace_text(op, 64)));
+        }
+        if let Some(offset) = io.get("offset").and_then(Value::as_u64) {
+            io_summary.insert("offset".into(), json!(offset));
+        }
+        if let Some(max_bytes) = io.get("max_bytes").and_then(Value::as_u64) {
+            io_summary.insert("max_bytes".into(), json!(max_bytes));
+        }
+        if let Some(create_parents) = io.get("create_parents").and_then(Value::as_bool) {
+            io_summary.insert("create_parents".into(), json!(create_parents));
+        }
+        if let Some(encoded) = io.get("content_base64").and_then(Value::as_str) {
+            io_summary.insert(
+                "content_bytes".into(),
+                json!(decoded_base64_byte_len(encoded)),
+            );
+        }
+        sanitized.insert("io".into(), Value::Object(io_summary));
+    }
+    std::borrow::Cow::Owned(Value::Object(sanitized))
+}
+
 fn trace_redact(value: &Value, depth: usize) -> Value {
     if depth > 16 {
         return json!({"_truncated": true});
@@ -1966,7 +2037,7 @@ fn trace_redact(value: &Value, depth: usize) -> Value {
                 .map(|(key, value)| {
                     (
                         trace_text(key, 256),
-                        if secret_key(key) {
+                        if redacted_trace_key(key) {
                             json!("[REDACTED]")
                         } else {
                             trace_redact(value, depth + 1)

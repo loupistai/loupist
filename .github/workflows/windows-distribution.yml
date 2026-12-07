@@ -2,15 +2,36 @@ name: Loupist Windows x64 distribution
 
 on:
   workflow_call:
+    inputs:
+      signing_mode:
+        type: string
+        required: true
+        description: Release or rehearsal updater signing
+    secrets:
+      LOUPIST_UPDATER_PUBLIC_KEY:
+        required: true
+      LOUPIST_TAURI_SIGNING_PRIVATE_KEY:
+        required: true
+      LOUPIST_TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: true
   push:
     branches: [codex/joint-v0.2.0]
+  pull_request:
+    paths:
+      - 'apps/loupist/src-tauri/**'
+      - 'apps/loupist/scripts/**'
+      - 'apps/loupist/agent/**'
+      - 'apps/loupist/tauri*.json'
+      - '.github/workflows/windows-distribution.yml'
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   qualify:
     if: github.repository == 'loupistai/loupist'
+    environment: ${{ inputs.signing_mode == 'release' && 'release' || 'release-dry-run' }}
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -24,6 +45,7 @@ jobs:
       - uses: ./.github/actions/setup-toolchains
         with:
           node: "true"
+          cache-npm: "false"
           rust: "true"
           rust-targets: ${{ env.TARGET }}
           python: "true"
@@ -56,12 +78,46 @@ jobs:
           node --test agent/loupist-provider-extension.test.mjs
           agent/workspace-resources.test.mjs agent/workspace-tools.test.mjs
 
+      - name: Generate disposable Windows qualification key
+        if: ${{ !inputs.signing_mode }}
+        run: python apps/loupist/scripts/release_credentials.py ephemeral-updater
+
+      - name: Wait for the macOS rehearsal public key
+        if: inputs.signing_mode == 'rehearsal'
+        timeout-minutes: 45
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash apps/loupist/scripts/wait-for-rehearsal-artifact.sh rehearsal-public-key
+
+      - name: Download the public rehearsal key
+        if: inputs.signing_mode == 'rehearsal'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rehearsal-public-key-${{ github.run_attempt }}
+          path: rehearsal-key
+
+      - name: Configure the embedded Windows updater
+        shell: pwsh
+        env:
+          SIGNING_MODE: ${{ inputs.signing_mode || 'qualification' }}
+          RELEASE_PUBLIC_KEY: ${{ inputs.signing_mode == 'release' && secrets.LOUPIST_UPDATER_PUBLIC_KEY || '' }}
+        run: |
+          switch ($env:SIGNING_MODE) {
+            'release' { $env:LOUPIST_UPDATER_PUBLIC_KEY = $env:RELEASE_PUBLIC_KEY }
+            'rehearsal' { $env:LOUPIST_UPDATER_PUBLIC_KEY = (Get-Content rehearsal-key/updater.pub -Raw).Trim() }
+            'qualification' { } # ephemeral-updater exported the public key
+            default { throw "Unknown updater signing mode." }
+          }
+          $version = (Get-Content apps/loupist/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          python apps/loupist/scripts/create-release-config.py --platform windows --unsigned-windows --package-after-build --version $version --release-config apps/loupist/src-tauri/tauri.release.conf.json --output "$env:RUNNER_TEMP/windows-release.json"
+
       - name: Build the production NSIS installer
         working-directory: apps/loupist
         shell: pwsh
         run: >
           npm exec -- tauri build --features windows-distribution --target $env:TARGET --bundles nsis
-          --config src-tauri/tauri.package-smoke.conf.json -- --locked
+          --config "$env:RUNNER_TEMP/windows-release.json" -- --locked
 
       - name: Install and qualify the production-identity package
         shell: pwsh
@@ -73,18 +129,57 @@ jobs:
           $installer = $installers[0]
           $version = (Get-Content apps/loupist/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           & apps/loupist/scripts/check-windows-installer.ps1 -Installer $installer.FullName -ExpectedVersion $version -Distribution
-          $signature = (Get-AuthenticodeSignature -LiteralPath $installer.FullName).Status
-          if ($signature -ne 'NotSigned') { throw "Unexpected installer signature: $signature" }
           $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer.FullName).Hash.ToLowerInvariant()
-          Write-Host "Qualified Windows x64 installer: source $env:GITHUB_SHA, version $version, SHA-256 $digest, Authenticode $signature"
-          python apps/loupist/scripts/prepare-release-assets.py --platform windows --version $version --bundle-root (Split-Path $bundle) --output release-assets
+          Write-Host "Qualified Windows x64 installer: source $env:GITHUB_SHA, version $version, SHA-256 $digest, Authenticode NotSigned"
+          $name = "Loupist-$version-x86_64-pc-windows-msvc-setup.exe"
+          New-Item -ItemType Directory -Path qualified/nsis -Force | Out-Null
+          Move-Item -LiteralPath $installer.FullName -Destination "qualified/nsis/$name"
+
+      - name: Hand the installed rehearsal bytes to the macOS signer
+        if: inputs.signing_mode == 'rehearsal'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: rehearsal-installer-${{ github.run_attempt }}
+          path: qualified/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      - name: Sign the installed NSIS updater
+        if: inputs.signing_mode != 'rehearsal'
+        shell: pwsh
+        env:
+          SIGNING_MODE: ${{ inputs.signing_mode || 'qualification' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.signing_mode == 'release' && secrets.LOUPIST_TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.signing_mode == 'release' && secrets.LOUPIST_TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          $version = (Get-Content apps/loupist/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $installer = Get-Item "qualified/nsis/Loupist-$version-x86_64-pc-windows-msvc-setup.exe"
+          $options = @()
+          if ($env:SIGNING_MODE -ne 'release') { $options += '--dry-run' }
+          python apps/loupist/scripts/release_credentials.py sign-updater --version $version --archive $installer.FullName @options
+
+      - name: Verify the Windows updater against its embedded key
+        if: inputs.signing_mode != 'rehearsal'
+        shell: pwsh
+        run: |
+          $version = (Get-Content apps/loupist/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          python apps/loupist/scripts/prepare-release-assets.py --platform windows --version $version --bundle-root qualified --output release-assets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:LOUPIST_UPDATER_PUBLIC_KEY = (Get-Content "$env:RUNNER_TEMP/windows-release.json" -Raw | ConvertFrom-Json).plugins.updater.pubkey
+          node apps/loupist/scripts/verify-updater-signatures.mjs --version $version --assets release-assets --platform windows
 
       - name: Upload the installed and verified Windows package
+        if: inputs.signing_mode != 'rehearsal'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: loupist-windows-x64
-          path: release-assets/*-setup.exe
+          path: release-assets/*-setup.exe*
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
+      - name: Remove disposable signing credentials
+        if: always() && !inputs.signing_mode
+        shell: pwsh
+        run: Remove-Item "$env:RUNNER_TEMP/loupist-ephemeral" -Recurse -Force -ErrorAction SilentlyContinue

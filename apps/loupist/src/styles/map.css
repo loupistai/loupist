@@ -59,8 +59,9 @@
 .map-swatch.is-watching { background:transparent; border:1.5px dashed var(--gg-color-map-followed-ring); }
 .map-swatch.is-disputed { background:none; border:2px dashed var(--gg-color-map-edge-disputed); border-radius:var(--gg-radius-full); }
 .map-inspector { position:relative; z-index:var(--gg-z-panel); flex:none; width:var(--gg-size-inspector,360px); min-height:0; overflow:auto; padding:var(--gg-space-5); border-left:1px solid var(--gg-color-border-subtle); background:var(--gg-color-bg-raised); animation:map-inspector-in 180ms var(--gg-ease-out); }
+.map-inspector:has(> footer) { padding-bottom:0; }
 /* Sticky, not absolute: in WKWebView an absolute close scrolls with the sheet and the map clips it, so the control leaves the corner. */
-.map-inspector-close { position:sticky; top:var(--gg-space-2); z-index:var(--gg-z-sticky); float:right; margin-bottom:calc(-1 * var(--gg-size-control-sm)); }
+.map-inspector-close { position:sticky; top:var(--gg-space-2); z-index:var(--gg-z-sticky); float:right; margin-bottom:calc(-1 * var(--gg-size-control-sm)); background:var(--gg-color-bg-raised); border-radius:var(--gg-radius-sm); }
 .map-kind-chip { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding-right:20px; font-size:var(--gg-text-caption); color:var(--gg-color-text-secondary); }
 .map-kind-chip > span { background:var(--gg-color-bg-selected); border-radius:var(--gg-radius-full); padding:2px 6px; }
 .map-inspector h2 { font-size:var(--gg-text-title); line-height:var(--gg-leading-title); margin:12px 0; overflow-wrap:anywhere; }
@@ -110,7 +111,13 @@
 .map-relationship-lenses .map-relationship-relation { margin-right:var(--gg-space-1); }
 .map-relationship-more { margin-top:var(--gg-space-1); padding:0; border:0; background:transparent; color:var(--gg-color-accent-ink); font:inherit; font-size:var(--gg-text-meta); cursor:pointer; }
 .map-relationship-more:hover { text-decoration:underline; }
-.map-inspector footer { position:sticky; bottom:0; margin-top:var(--gg-space-4); padding:var(--gg-space-3) 0; border-top:1px solid var(--gg-color-border-subtle); background:var(--gg-color-bg-raised); }.map-inspector footer button { width:100%; height:auto; white-space:normal; }
+.map-inspector footer { position:sticky; bottom:0; margin-top:var(--gg-space-4); padding:var(--gg-space-3) 0 var(--gg-space-5); border-top:1px solid var(--gg-color-border-subtle); background:var(--gg-color-bg-raised); }
+.map-inspector footer button { width:100%; height:auto; white-space:normal; }
+.map-inspector footer > button + [data-claim-correct] { margin-block-start:var(--gg-space-2); }
+.map-claim-history { margin-top:var(--gg-space-3); padding-top:var(--gg-space-3); border-top:1px solid var(--gg-color-border-subtle); font-size:var(--gg-text-meta); line-height:var(--gg-leading-meta); }
+.map-claim-history > summary { cursor:pointer; font-size:var(--gg-text-control); font-weight:var(--gg-weight-medium); color:var(--gg-color-text-secondary); }
+.map-claim-history > summary:hover { color:var(--gg-color-text-primary); }
+.map-claim-history ul { margin:0 0 var(--gg-space-2); padding-inline-start:var(--gg-space-4); color:var(--gg-color-text-secondary); }
 /* Rows scrolled or tabbed into view stop above the sticky Ask bar (its padding, button and disclosure line), not under it. */
 .map-inspector { scroll-padding-bottom:calc(var(--gg-size-control-md) + var(--gg-space-7) + var(--gg-space-8)); }
 .map-empty { position:absolute; inset:var(--map-covered-top, 0px) var(--map-covered-right, 0px) var(--map-overlay-bottom, var(--map-covered-bottom, 0px)) var(--map-covered-left, 0px); display:flex; flex-direction:column; align-items:center; justify-content:center; padding:48px 20px; text-align:center; }.map-empty h2 { max-width:420px; }.map-empty p { max-width:44ch; }.map-empty h2 { font-size:var(--gg-text-heading); line-height:var(--gg-leading-heading); }.map-empty p { color:var(--gg-color-text-secondary); margin:12px 0 20px; line-height:var(--gg-leading-body); }.map-empty > div { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; }
@@ -408,7 +415,7 @@
 /* As a bottom sheet the kind and the name share one line and the content keeps most of the
    height, so the Relationships view is visible at 700×560; the footer scrolls with it. */
 @container map (max-width:900px) {
-  .map-inspector { height:72%; padding:var(--gg-space-3) var(--gg-space-4); }
+  .map-inspector, .map-inspector:has(> footer) { height:72%; padding:var(--gg-space-3) var(--gg-space-4); }
   .map-inspector .map-kind-chip { display:inline-flex; vertical-align:middle; margin-right:var(--gg-space-2); }
   .map-inspector h2, .map-workspace .map-inspector h2 { display:inline; margin:0; font-size:var(--gg-text-subtitle); vertical-align:middle; }
   .map-inspector-views { display:flex; width:fit-content; margin-top:var(--gg-space-2); }

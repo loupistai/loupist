@@ -23,6 +23,7 @@ import { LoupistChatItem } from "./LoupistChatItem";
 import { LoupistSwitcher } from "./LoupistSwitcher";
 import { SidebarResizeHandle } from "./SidebarResizeHandle";
 import { NeedsAttention } from "./NeedsAttention";
+import { isMacPlatform } from "../../lib/platform";
 import { eligibleResearchSessions, getLoupistChatList, RECENT_CHAT_COUNT, recentLoupistChats, type ResearchSessionFilter } from "./loupistNavigation";
 import { shortcutFor, tabShortcut } from "../../app/shortcuts";
 import { matchesSetting, normalizeSetting, settingTranslations, type SettingResult } from "../settings/settingSearch";
@@ -203,8 +204,8 @@ export function AppNavigation({
   if (tab === "settings") {
     return (
       <Sidebar className="app-navigation settings-navigation" collapsible={isMobile ? "offcanvas" : "none"} aria-label={i18n.t("app:appNavigation.settingsNavigation")}>
-        <SidebarHeader className="p-3" data-tauri-drag-region="deep">
-          <div className="navigation-toolbar" data-tauri-drag-region="deep" />
+        <SidebarHeader className="p-3" data-tauri-drag-region={isMacPlatform() ? "deep" : undefined}>
+          <div className="navigation-toolbar" data-tauri-drag-region={isMacPlatform() ? "deep" : undefined} />
           <div className="app-brand"><strong>{i18n.t("app:appNavigation.settings")}</strong></div>
           {attentionEntry}
           <div className="settings-search"><SearchIcon aria-hidden="true" />
@@ -249,8 +250,8 @@ export function AppNavigation({
 
   return (
     <Sidebar className="app-navigation" collapsible="icon" aria-label={i18n.t("app:appNavigation.applicationNavigation")}>
-      <SidebarHeader data-tauri-drag-region="deep">
-        <div className="navigation-toolbar" data-tauri-drag-region="deep" />
+      <SidebarHeader data-tauri-drag-region={isMacPlatform() ? "deep" : undefined}>
+        <div className="navigation-toolbar" data-tauri-drag-region={isMacPlatform() ? "deep" : undefined} />
         {selectedLoupist ? <LoupistSwitcher loupist={selectedLoupist} loupists={loupists} runningLoupists={runningLoupists} unreadCounts={unreadCounts} iconOnly={iconOnly} active={loupistSettingsOpen}
           onSelect={id => { onSelectLoupist(id); closeMobile(); }} onCreate={() => { onCreateLoupist(); closeMobile(); }} onSettings={() => { onLoupistSettings(); closeMobile(); }} /> : null}
         <Button variant="ghost" className="navigation-command navigation-search" aria-label={iconOnly ? i18n.t("app:shell.search") : undefined}

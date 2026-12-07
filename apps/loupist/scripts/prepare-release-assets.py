@@ -53,7 +53,13 @@ def main() -> int:
         copy(signature, arguments.output, updater_signature_name(updater_name))
     else:
         installer = exactly_one(arguments.bundle_root / "nsis", "*-setup.exe")
-        copy(installer, arguments.output, windows_installer_name(arguments.version))
+        name = windows_installer_name(arguments.version)
+        copy(installer, arguments.output, name)
+        copy(
+            installer.with_suffix(".exe.sig"),
+            arguments.output,
+            updater_signature_name(name),
+        )
     return 0
 
 

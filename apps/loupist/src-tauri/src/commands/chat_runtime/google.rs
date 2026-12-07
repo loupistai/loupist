@@ -75,48 +75,58 @@ pub(super) async fn start(
     // No user message is admitted until the requested account and model are live.
     let started = Instant::now();
     let mut client = provider::open(state, model, &mut cancel).await?;
-    let lock = ExecutionModelLock {
-        profile_id: turn.model_profile_id.clone(),
-        name: client.model.name.clone(),
-        provider: provider::PROVIDER.to_owned(),
-        model: client.model.id.clone(),
-        thinking_level: "off".into(),
-        run_options: BTreeMap::new(),
-    };
-    lock.validate()?;
-    let harness = AgentHarnessSnapshot {
-        schema: crate::agent_harness::HARNESS_SCHEMA.into(),
-        mode: "chat".into(),
-        skill_ids: vec![],
-        capability_ids: vec![],
-        digest: hex::encode(Sha256::digest(include_bytes!(
-            "../provider_runtimes/antigravity-agent.md"
-        ))),
-    };
-    let mut chat = expected.clone();
-    let user_id = new_id("message");
-    let answer_id = new_id("message");
-    let timestamp = now_ms();
-    chat.messages.push(
-        ChatMessage::plain_message(
-            user_id.clone(),
-            ChatRole::User,
-            ChatMessageStatus::Complete,
-            prompt,
-            timestamp,
-            None,
-        )
-        .map_err(map_internal)?,
-    );
-    chat.pi_session_cache = None;
-    chat.updated_at_ms = timestamp;
     let claim = registration.bot_inbox.as_deref();
-    saves::append_after_receipts(
-        state,
-        &expected,
-        &mut chat,
-        claim.map(|claim| (claim, user_id.as_str(), answer_id.as_str())),
-    )?;
+    let admitted = (|| -> Result<_, CommandError> {
+        let lock = ExecutionModelLock {
+            profile_id: turn.model_profile_id.clone(),
+            name: client.model.name.clone(),
+            provider: provider::PROVIDER.to_owned(),
+            model: client.model.id.clone(),
+            thinking_level: "off".into(),
+            run_options: BTreeMap::new(),
+        };
+        lock.validate()?;
+        let harness = AgentHarnessSnapshot {
+            schema: crate::agent_harness::HARNESS_SCHEMA.into(),
+            mode: "chat".into(),
+            skill_ids: vec![],
+            capability_ids: vec![],
+            digest: hex::encode(Sha256::digest(include_bytes!(
+                "../provider_runtimes/antigravity-agent.md"
+            ))),
+        };
+        let mut chat = expected.clone();
+        let user_id = new_id("message");
+        let answer_id = new_id("message");
+        let timestamp = now_ms();
+        chat.messages.push(
+            ChatMessage::plain_message(
+                user_id.clone(),
+                ChatRole::User,
+                ChatMessageStatus::Complete,
+                prompt,
+                timestamp,
+                None,
+            )
+            .map_err(map_internal)?,
+        );
+        chat.pi_session_cache = None;
+        chat.updated_at_ms = timestamp;
+        saves::append_after_receipts(
+            state,
+            &expected,
+            &mut chat,
+            claim.map(|claim| (claim, user_id.as_str(), answer_id.as_str())),
+        )?;
+        Ok((lock, harness, chat, user_id, answer_id))
+    })();
+    let (lock, harness, chat, user_id, answer_id) = match admitted {
+        Ok(parts) => parts,
+        Err(error) => {
+            let _ = client.close(true).await;
+            return Err(error);
+        }
+    };
     if let Some(claim) = claim {
         crate::chat::bot_inbox::publish_admitted(state, &turn.loupist_id, claim);
     }

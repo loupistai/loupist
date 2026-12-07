@@ -1,13 +1,37 @@
-import i18n from "@/i18n";
+import i18n, { resources } from "@/i18n";
 import { thinkingLabel, runChoiceLabel } from "../../lib/modelSelection";
+import { localizeTriggerReading } from "../../lib/scheduledLabels";
 import { connectionText } from "@/lib/connectionCopy";
+import { isWindowsPlatform } from "@/lib/platform";
 import type { ChatToolRefusal } from "../../contracts/chat";
 import type { SkippedTool } from "../../contracts/scheduled";
 import type { LearningBudget, LearningProgram, LearningScope, TaskTrigger, WatchPreset } from "../../contracts/generated";
 import { formatDate, formatDateTime, formatNumber, formatRelative, formatTime } from "@/i18n/format";
 import type { ScheduledCadence, ScheduledTaskListItem } from "../../types";
+import factChangesPreset from "../../../agent/watch-presets/fact-changes.json";
 
-export { editableSubjectChips, scheduledTaskTitle, subjectChipModel } from "../../lib/scheduledLabels";
+export { editableSubjectChips, localizeTriggerReading, scheduledTaskTitle, subjectChipModel } from "../../lib/scheduledLabels";
+
+const [factChangesPrefix, factChangesSuffix] = factChangesPreset.terms.split("{assets}") as [string, string];
+// presets.rs caps saved terms by Unicode code points.
+const PRESET_TERMS_LIMIT = 160;
+
+/** The host saves the bundled terms in English, with the selected asset names filled in. */
+export function localizeTriggerSummary(summary: string, preset?: WatchPreset | null): string {
+  if (preset !== "fact-changes" || !summary.startsWith(factChangesPrefix)) return summary;
+  let suffixLength = factChangesSuffix.length;
+  if (!summary.endsWith(factChangesSuffix)) {
+    if ([...summary].length !== PRESET_TERMS_LIMIT) return summary;
+    // Find the longest part of the template's ending that survived the cap.
+    suffixLength -= 1;
+    while (suffixLength > 1 && !summary.endsWith(factChangesSuffix.slice(0, suffixLength))) suffixLength -= 1;
+    if (suffixLength <= 1) return summary;
+  }
+  const assets = summary.slice(factChangesPrefix.length, summary.length - suffixLength);
+  return i18n.t("briefings:schedule.preset.factChanges.summary", {
+    assets: assets === "every asset the user follows" ? i18n.t("briefings:schedule.preset.factChanges.allFollowed") : assets,
+  });
+}
 
 /** Locale key a bundled check shows until a saved `when_met_summary` replaces it. */
 const PRESET_WHEN_MET_KEY = {
@@ -65,17 +89,64 @@ export function runWording(kind: string): "learning" | "custom" {
 }
 
 export type ArgumentRow = { key: string; label: string; value: string };
+type TriggerArgContext = { scriptName?: string | null; preset?: WatchPreset | null };
+
+/**
+ * Excludes empty values and legacy parameters that do not apply to the check
+ * script/preset (for example, `band_percent` persisted on older `fact-changes`
+ * / `world-change` checks).
+ */
+export function isTriggerArgRelevant(key: string, value: unknown, context?: TriggerArgContext): boolean {
+  if (value === null || value === undefined) return false;
+  if (typeof value === "string" && !value.trim()) return false;
+  if (Array.isArray(value) && value.length === 0) return false;
+  if (typeof value === "object" && !Array.isArray(value) && Object.keys(value as Record<string, unknown>).length === 0) return false;
+  if (key === "band_percent" && (
+    context?.preset === "fact-changes"
+    || context?.scriptName === "world-change"
+    || context?.scriptName === "fact-changes"
+  )) {
+    return false;
+  }
+  return true;
+}
+
+/** Extracts display labels for asset list arguments when resolved names are ready. */
+export function triggerAssetChips(
+  key: string,
+  raw: unknown,
+  names: ReadonlyMap<string, string> | null,
+): string[] | null {
+  if (key === "asset_ids") {
+    if (names === null) return null;
+    const ids = Array.isArray(raw) ? raw.flatMap(item => (typeof item === "string" && item.trim() ? [item] : [])) : [];
+    if (!ids.length) return null;
+    const removed = i18n.t("briefings:schedule.check.removedAsset");
+    return ids.map(id => names.get(id) ?? removed);
+  }
+  if (key === "asset_names") {
+    if (Array.isArray(raw)) {
+      const items = raw.flatMap(item => (typeof item === "string" && item.trim() ? [item.trim()] : []));
+      return items.length ? items : null;
+    }
+    if (typeof raw === "string" && raw.trim()) return [raw.trim()];
+  }
+  return null;
+}
 
 /** Label and value rows for a check's arguments. `asset_ids` use asset names. */
 export function triggerArgumentRows(
   args: Record<string, unknown>,
   names: ReadonlyMap<string, string> | null,
+  context?: TriggerArgContext,
 ): ArgumentRow[] {
-  return Object.entries(args).map(([key, value]) => ({
-    key,
-    label: key === "asset_ids" || key === "asset_names" ? i18n.t("briefings:schedule.check.assets") : key,
-    value: key === "asset_ids" ? assetIdList(value, names) : argumentValue(value),
-  }));
+  return Object.entries(args)
+    .filter(([key, value]) => isTriggerArgRelevant(key, value, context))
+    .map(([key, value]) => ({
+      key,
+      label: key === "asset_ids" || key === "asset_names" ? i18n.t("briefings:schedule.check.assets") : key,
+      value: key === "asset_ids" ? assetIdList(value, names) : argumentValue(value),
+    }));
 }
 
 function assetIdList(value: unknown, names: ReadonlyMap<string, string> | null) {
@@ -127,7 +198,7 @@ export function skippedSavedKeyNames(refusals: readonly ChatToolRefusal[] = []) 
 }
 
 export function skippedSavedKeyLabel(names: readonly string[] = []) {
-  return names.length ? i18n.t("briefings:skippedSavedKeys", { names: names.map(connectionText).join(", ") }) : null;
+  return names.length ? i18n.t(isWindowsPlatform() ? "briefings:skippedSavedKeysWindows" : "briefings:skippedSavedKeys", { names: names.map(connectionText).join(", ") }) : null;
 }
 
 export const weekdays = () => Array.from({ length: 7 }, (_, day) => formatDate(new Date(2023, 0, 1 + day), { weekday: "short", year: undefined, month: undefined, day: undefined }));
@@ -300,6 +371,17 @@ export function learningRowOutcome(task: LearningRunSnapshot, anotherRunning: bo
   return summary || null;
 }
 
+type TriggerErrorKey = keyof typeof resources.en.briefings.schedule.checkError;
+const hostTriggerErrors = new Map(Object.entries(resources.en.briefings.schedule.checkError)
+  .map(([key, message]) => [message, key as TriggerErrorKey] as const));
+
+/** Translate standard host errors, including those stored by earlier versions. */
+export function localizeTriggerError(error: string | null | undefined): string {
+  const message = error?.trim() ?? "";
+  const key = hostTriggerErrors.get(message);
+  return key ? i18n.t(`briefings:schedule.checkError.${key}`) : message;
+}
+
 /** One compact outcome line for any scheduled task row (learning, check, research, or briefing). */
 export function taskRowOutcome(
   task: ScheduledTaskListItem,
@@ -330,7 +412,7 @@ export function taskRowOutcome(
   const evaluation = task.trigger?.last;
   if (evaluation && (!task.latest_run || evaluation.at_ms > task.latest_run.started_at_ms)) {
     const label = i18n.t(`briefings:schedule.checkOutcome.${evaluation.outcome}`);
-    const reading = evaluation.reading?.trim() || (evaluation.outcome === "error" ? evaluation.error?.trim() : "");
+    const reading = localizeTriggerReading(evaluation.reading) || (evaluation.outcome === "error" ? localizeTriggerError(evaluation.error) : "");
     const text = reading ? `${label} · ${reading}` : label;
     return evaluation.outcome === "error" ? { text, failed: true } : { text };
   }
@@ -430,26 +512,50 @@ export function runsNewestFirst<T extends { started_at_ms: number; id?: string }
   return [...runs].sort((left, right) => right.started_at_ms - left.started_at_ms || (right.id ?? "").localeCompare(left.id ?? ""));
 }
 
-/** Only describe controls the host resolved against the current catalog. */
-export function scheduledModelSettings(task: ScheduledTaskListItem): string[] {
+export type ScheduledModelRow = { key: "model" | "effort" | "speed"; label: string; value: string; line: string };
+
+/** Resolves model, reasoning, and speed settings against the active catalog. */
+export function scheduledModelRows(task: ScheduledTaskListItem): ScheduledModelRow[] {
   const selection = task.model_selection;
   const name = selection?.model?.name ?? i18n.t(selection?.unavailable_reason === "no_connected_account"
     ? "chat:chatModelMenu.noAccount" : "chat:chatPendingQueue.unavailableModel");
-  const lines = [i18n.t("briefings:schedule.model", { model: selection?.is_default && selection.model
-    ? i18n.t("briefings:schedule.autoModel", { model: name }) : name })];
-  if (!selection?.model) return lines;
+  const modelValue = selection?.is_default && selection.model
+    ? i18n.t("briefings:schedule.autoModel", { model: name }) : name;
+  const rows: ScheduledModelRow[] = [{
+    key: "model",
+    label: i18n.t("briefings:schedule.modelLabel"),
+    value: modelValue,
+    line: i18n.t("briefings:schedule.model", { model: modelValue }),
+  }];
+  if (!selection?.model) return rows;
   const level = selection.thinking_level;
   const setting = (value: string, inherited: boolean) => inherited
     ? i18n.t("briefings:schedule.defaultValue", { value }) : value;
   if (selection.thinking_levels.length) {
     const value = level && selection.thinking_levels.includes(level)
       ? setting(thinkingLabel(level), !task.thinking_level) : i18n.t("briefings:schedule.unknownSetting");
-    lines.push(i18n.t("briefings:schedule.effort", { value }));
+    rows.push({
+      key: "effort",
+      label: i18n.t("briefings:schedule.effortLabel"),
+      value,
+      line: i18n.t("briefings:schedule.effort", { value }),
+    });
   }
   const speed = selection.run_controls.find(control => control.id === "performance");
   const choice = speed?.choices.find(option => option.id === selection.run_options.performance);
-  if (speed) lines.push(i18n.t("briefings:schedule.speed", {
-    value: choice ? setting(runChoiceLabel(speed, choice), !task.run_options?.performance) : i18n.t("briefings:schedule.unknownSetting"),
-  }));
-  return lines;
+  if (speed) {
+    const value = choice ? setting(runChoiceLabel(speed, choice), !task.run_options?.performance) : i18n.t("briefings:schedule.unknownSetting");
+    rows.push({
+      key: "speed",
+      label: i18n.t("briefings:schedule.speedLabel"),
+      value,
+      line: i18n.t("briefings:schedule.speed", { value }),
+    });
+  }
+  return rows;
+}
+
+/** Only describe controls the host resolved against the current catalog. */
+export function scheduledModelSettings(task: ScheduledTaskListItem): string[] {
+  return scheduledModelRows(task).map(row => row.line);
 }

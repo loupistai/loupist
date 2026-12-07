@@ -10,7 +10,7 @@ import { createReadStream } from "node:fs";
 import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
-import { TextDecoder } from "node:util";
+import { parseArgs, TextDecoder } from "node:util";
 
 const RELEASE_VERSION =
   /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$/;
@@ -172,34 +172,40 @@ async function verifyArtifact(publicKey, artifact, version) {
 }
 
 function argumentsFrom(argv) {
-  if (
-    argv.length !== 4 ||
-    argv[0] !== "--version" ||
-    argv[2] !== "--assets"
-  ) {
-    fail("usage: verify-updater-signatures.mjs --version X.Y.Z[-rc.N] --assets DIRECTORY");
+  const { values: { version, assets, platform } } = parseArgs({
+    args: argv,
+    options: {
+      version: { type: "string" },
+      assets: { type: "string" },
+      platform: { type: "string", default: "all" },
+    },
+  });
+  if (!assets || !["all", "macos", "windows"].includes(platform)) {
+    fail("usage: verify-updater-signatures.mjs --version VERSION --assets DIRECTORY [--platform all|macos|windows]");
   }
-  const version = argv[1];
   if (!RELEASE_VERSION.test(version)) {
     fail("release version must be canonical X.Y.Z or X.Y.Z-rc.N");
   }
-  return { version, assets: path.resolve(argv[3]) };
+  return { version, assets: path.resolve(assets), platform };
 }
 
 async function main() {
-  const { version, assets } = argumentsFrom(process.argv.slice(2));
+  const { version, assets, platform } = argumentsFrom(process.argv.slice(2));
   const encodedPublicKey = process.env.LOUPIST_UPDATER_PUBLIC_KEY?.trim();
   if (!encodedPublicKey) {
     fail("LOUPIST_UPDATER_PUBLIC_KEY is required");
   }
   const publicKey = parsePublicKey(encodedPublicKey);
-  const artifacts = [
-    `Loupist-${version}-darwin-aarch64.app.tar.gz`,
-  ];
-  for (const name of artifacts) {
-    await verifyArtifact(publicKey, path.join(assets, name), version);
+  const artifacts = {
+    macos: `Loupist-${version}-darwin-aarch64.app.tar.gz`,
+    windows: `Loupist-${version}-x86_64-pc-windows-msvc-setup.exe`,
+  };
+  for (const [target, name] of Object.entries(artifacts)) {
+    if (platform === "all" || platform === target) {
+      await verifyArtifact(publicKey, path.join(assets, name), version);
+      console.log(`Verified updater signature for ${name}.`);
+    }
   }
-  console.log("Verified macOS updater package against the configured public key.");
 }
 
 main().catch((error) => {

@@ -391,7 +391,7 @@ class SigningTests(unittest.TestCase):
                     (root / "certificate.pem").write_text("public certificate")
                 if "pkcs12" in args:
                     (root / "certificate.p12").write_bytes(b"fixture p12")
-                if "npm" in args:
+                if "generate" in args:
                     (root / "updater.key").write_text("private fixture")
                     (root / "updater.key.pub").write_text("public fixture")
                 return result()

@@ -2450,12 +2450,26 @@ pub(super) fn source_status_job(
     let job_id = tx
         .query_row(
             "WITH RECURSIVE source_jobs AS MATERIALIZED (
-               SELECT job_id, status, created_at_ms,
-                      json_extract(payload_json, '$.episodeKey') AS episode_key,
-                      json_extract(payload_json, '$.previousEpisodeKey') AS previous_key
-               FROM knowledge_graph_outbox
-               WHERE loupist_id = ?1
-                 AND json_extract(payload_json, '$.sourceBinding.sourceRecordId') = ?2
+               SELECT job_id, status, created_at_ms, episode_key, previous_key
+               FROM (
+                 SELECT o.job_id, o.status, o.created_at_ms,
+                        json_extract(o.payload_json, '$.episodeKey') AS episode_key,
+                        json_extract(o.payload_json, '$.previousEpisodeKey') AS previous_key,
+                        ROW_NUMBER() OVER (
+                          PARTITION BY COALESCE(json_extract(o.payload_json, '$.episodeKey'), o.job_id)
+                          ORDER BY o.created_at_ms DESC, o.job_id DESC
+                        ) AS ep_rank
+                 FROM knowledge_graph_outbox o
+                 LEFT JOIN knowledge_record_heads h
+                   ON h.record_id = ?2
+                 WHERE o.loupist_id = ?1
+                   AND json_extract(o.payload_json, '$.sourceBinding.sourceRecordId') = ?2
+                   AND (
+                     h.revision_id IS NULL
+                     OR json_extract(o.payload_json, '$.sourceBinding.sourceRevisionId') = h.revision_id
+                   )
+               )
+               WHERE ep_rank = 1
              ), parked(episode_key) AS (
                SELECT episode_key FROM source_jobs WHERE status IN ('paused_budget', 'reconcile_required', 'failed_extraction', 'failed_before_mutation')
                UNION
@@ -2468,6 +2482,7 @@ pub(super) fn source_status_job(
                SELECT 1 FROM parked WHERE parked.episode_key = source_jobs.previous_key
              )
              ORDER BY (status = 'running') DESC, (status = 'queued') DESC,
+                      (status = 'cancelled_before_start') ASC,
                       (status = 'price_data') ASC, (status = 'completed') ASC,
                       (status = 'reconciled_without_retry') ASC, created_at_ms DESC, job_id DESC
              LIMIT 1",

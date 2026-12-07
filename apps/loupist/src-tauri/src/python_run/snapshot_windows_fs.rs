@@ -23,17 +23,25 @@ use windows_sys::Win32::{
         OWNER_SECURITY_INFORMATION,
     },
     Storage::FileSystem::{
-        FileDispositionInfo, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo,
-        FileStreamInfo, GetDriveTypeW, GetFileInformationByHandle, GetFileInformationByHandleEx,
-        GetFileType, GetVolumeInformationByHandleW, SetFileInformationByHandle, SetFileTime,
-        BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_DISPOSITION_INFO,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO,
-        FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, FILE_STREAM_INFO, FILE_TRAVERSE, FILE_TYPE_DISK, READ_CONTROL,
+        FileBasicInfo, FileCaseSensitiveInfo, FileDispositionInfo, FileIdBothDirectoryInfo,
+        FileIdBothDirectoryRestartInfo, FileStreamInfo, GetDriveTypeW, GetFileInformationByHandle,
+        GetFileInformationByHandleEx, GetFileType, GetVolumeInformationByHandleW,
+        SetFileInformationByHandle, SetFileTime, BY_HANDLE_FILE_INFORMATION, DELETE,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_BASIC_INFO, FILE_CASE_SENSITIVE_INFO,
+        FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STREAM_INFO, FILE_TRAVERSE, FILE_TYPE_DISK,
+        FILE_WRITE_ATTRIBUTES, READ_CONTROL,
     },
 };
 
-use crate::fs::windows::{open_child_no_reparse, private_directory_security};
+use crate::fs::{
+    windows::{
+        handle_is_allowed, open_child_no_reparse, open_child_with_policy_case,
+        private_directory_security,
+    },
+    WindowsEntryPolicy,
+};
 
 const FILE_OPEN: u32 = 1;
 const FILE_CREATE: u32 = 2;
@@ -44,9 +52,9 @@ const DIR_SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Identity {
-    volume: u32,
+    pub(super) volume: u32,
     pub(super) index: u64,
-    created: u64,
+    pub(super) created: u64,
 }
 
 pub(super) struct Info {
@@ -87,6 +95,19 @@ pub(super) fn info(file: &File) -> io::Result<Info> {
 /// Hold the drive root and every ancestor during the operation. Name lookups
 /// below the volume root are relative to the exact preceding directory.
 pub(super) fn open_absolute(path: &Path) -> io::Result<Vec<File>> {
+    open_absolute_with_policy(path, WindowsEntryPolicy::StrictNoReparse)
+}
+
+/// Open an authorized workspace, scratch, or attachment path: traverse
+/// intermediate Cloud Files KFM folders while requiring local availability on the leaf.
+pub(super) fn open_workspace_absolute(path: &Path) -> io::Result<Vec<File>> {
+    open_absolute_with_policy(path, WindowsEntryPolicy::WorkspaceLocalAccess)
+}
+
+fn open_absolute_with_policy(
+    path: &Path,
+    leaf_policy: WindowsEntryPolicy,
+) -> io::Result<Vec<File>> {
     let mut components = path.components();
     let Some(Component::Prefix(prefix)) = components.next() else {
         return Err(invalid_path());
@@ -128,12 +149,43 @@ pub(super) fn open_absolute(path: &Path) -> io::Result<Vec<File>> {
     if filesystem[..5] != [b'N' as u16, b'T' as u16, b'F' as u16, b'S' as u16, 0] {
         return Err(invalid_path());
     }
+    let ancestor_policy = match leaf_policy {
+        WindowsEntryPolicy::StrictNoReparse => WindowsEntryPolicy::StrictNoReparse,
+        WindowsEntryPolicy::WorkspaceTraverseDirectory
+        | WindowsEntryPolicy::WorkspaceLocalAccess => {
+            WindowsEntryPolicy::WorkspaceTraverseDirectory
+        }
+    };
+    let rest: Vec<_> = components.collect();
+    if rest.is_empty() && !handle_is_allowed(&root, leaf_policy)? {
+        return Err(invalid_path());
+    }
+    let last_idx = rest.len().saturating_sub(1);
     let mut handles = vec![root];
-    for component in components {
+    for (idx, component) in rest.into_iter().enumerate() {
         let Component::Normal(name) = component else {
             return Err(invalid_path());
         };
-        handles.push(directory(handles.last().expect("volume handle"), name)?);
+        let policy = if idx == last_idx {
+            leaf_policy
+        } else {
+            ancestor_policy
+        };
+        // SAFETY: no security descriptor is supplied.
+        let child = unsafe {
+            open_child_with_policy_case(
+                handles.last().expect("volume handle"),
+                name,
+                DIR_READ,
+                DIR_SHARE,
+                FILE_OPEN,
+                FILE_DIRECTORY_FILE,
+                None,
+                policy,
+                false,
+            )?
+        };
+        handles.push(child);
     }
     Ok(handles)
 }
@@ -172,10 +224,88 @@ pub(super) fn safe_name(name: &str) -> bool {
     })
 }
 
+pub(super) fn directory_is_case_sensitive(directory: &File) -> io::Result<bool> {
+    const FILE_CS_FLAG_CASE_SENSITIVE_DIR: u32 = 0x0000_0001;
+    let mut info = FILE_CASE_SENSITIVE_INFO::default();
+    // SAFETY: `directory` owns a valid Windows handle and `info` is writable storage.
+    if unsafe {
+        GetFileInformationByHandleEx(
+            directory.as_raw_handle().cast(),
+            FileCaseSensitiveInfo,
+            (&mut info as *mut FILE_CASE_SENSITIVE_INFO).cast(),
+            size_of::<FILE_CASE_SENSITIVE_INFO>() as u32,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((info.Flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR) != 0)
+}
+
+pub(super) fn set_directory_case_sensitive(
+    directory: &File,
+    case_sensitive: bool,
+) -> io::Result<bool> {
+    const FILE_CS_FLAG_CASE_SENSITIVE_DIR: u32 = 0x0000_0001;
+    const ERROR_NOT_SUPPORTED: i32 = 50;
+    const ERROR_INVALID_FUNCTION: i32 = 1;
+    const ERROR_INVALID_PARAMETER: i32 = 87;
+    const ERROR_DIR_NOT_EMPTY: i32 = 145;
+
+    let is_unsupported = |err: &io::Error| {
+        err.kind() == io::ErrorKind::PermissionDenied
+            || matches!(
+                err.raw_os_error(),
+                Some(
+                    ERROR_NOT_SUPPORTED
+                        | ERROR_INVALID_FUNCTION
+                        | ERROR_INVALID_PARAMETER
+                        | ERROR_DIR_NOT_EMPTY
+                )
+            )
+    };
+    crate::python_run::apply_directory_case_sensitivity_with(
+        case_sensitive,
+        |enable| {
+            let mut info = FILE_CASE_SENSITIVE_INFO {
+                Flags: if enable {
+                    FILE_CS_FLAG_CASE_SENSITIVE_DIR
+                } else {
+                    0
+                },
+            };
+            // SAFETY: `directory` owns a valid Windows handle and `info` matches `FILE_CASE_SENSITIVE_INFO`.
+            if unsafe {
+                SetFileInformationByHandle(
+                    directory.as_raw_handle().cast(),
+                    FileCaseSensitiveInfo,
+                    (&mut info as *mut FILE_CASE_SENSITIVE_INFO).cast(),
+                    size_of::<FILE_CASE_SENSITIVE_INFO>() as u32,
+                )
+            } == 0
+            {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        },
+        || directory_is_case_sensitive(directory),
+        is_unsupported,
+    )
+}
+
 pub(super) fn directory(parent: &File, name: &OsStr) -> io::Result<File> {
+    directory_with_case(parent, name, false)
+}
+
+pub(super) fn directory_with_case(
+    parent: &File,
+    name: &OsStr,
+    case_sensitive: bool,
+) -> io::Result<File> {
     // SAFETY: no security descriptor is supplied.
     unsafe {
-        open_child_no_reparse(
+        open_child_with_policy_case(
             parent,
             name,
             DIR_READ,
@@ -183,29 +313,145 @@ pub(super) fn directory(parent: &File, name: &OsStr) -> io::Result<File> {
             FILE_OPEN,
             FILE_DIRECTORY_FILE,
             None,
+            WindowsEntryPolicy::StrictNoReparse,
+            case_sensitive,
         )
     }
 }
 
-pub(super) fn make_directory(parent: &File, name: &OsStr) -> io::Result<File> {
+pub(super) fn open_directory_for_case_update(
+    parent: &File,
+    name: &OsStr,
+    case_sensitive: bool,
+) -> io::Result<File> {
     // SAFETY: no security descriptor is supplied.
     unsafe {
-        open_child_no_reparse(
+        open_child_with_policy_case(
             parent,
             name,
-            DIR_READ,
+            DIR_READ | FILE_WRITE_ATTRIBUTES,
+            DIR_SHARE,
+            FILE_OPEN,
+            FILE_DIRECTORY_FILE,
+            None,
+            WindowsEntryPolicy::StrictNoReparse,
+            case_sensitive,
+        )
+    }
+}
+
+pub(super) fn make_directory_with_case(
+    parent: &File,
+    name: &OsStr,
+    requested_case_sensitive: bool,
+    parent_case_sensitive: bool,
+) -> io::Result<(File, bool)> {
+    // SAFETY: no security descriptor is supplied.
+    let dir = unsafe {
+        open_child_with_policy_case(
+            parent,
+            name,
+            DIR_READ | FILE_WRITE_ATTRIBUTES,
             DIR_SHARE,
             FILE_CREATE,
             FILE_DIRECTORY_FILE,
             None,
+            WindowsEntryPolicy::StrictNoReparse,
+            parent_case_sensitive,
+        )?
+    };
+    let case_sensitive = set_directory_case_sensitive(&dir, requested_case_sensitive)?;
+    Ok((dir, case_sensitive))
+}
+
+pub(super) fn open_entry(parent: &File, name: &OsStr, access: u32, share: u32) -> io::Result<File> {
+    open_entry_with_case(parent, name, access, share, false)
+}
+
+pub(super) fn open_entry_with_case(
+    parent: &File,
+    name: &OsStr,
+    access: u32,
+    share: u32,
+    case_sensitive: bool,
+) -> io::Result<File> {
+    // SAFETY: no security descriptor is supplied. Allow either object type so
+    // callers can distinguish a type collision from a missing file.
+    unsafe {
+        open_child_with_policy_case(
+            parent,
+            name,
+            access,
+            share,
+            FILE_OPEN,
+            0,
+            None,
+            WindowsEntryPolicy::StrictNoReparse,
+            case_sensitive,
         )
     }
 }
 
-pub(super) fn open_entry(parent: &File, name: &OsStr, access: u32, share: u32) -> io::Result<File> {
-    // SAFETY: no security descriptor is supplied. Allow either object type so
-    // callers can distinguish a type collision from a missing file.
-    unsafe { open_child_no_reparse(parent, name, access, share, FILE_OPEN, 0, None) }
+pub(super) fn open_host_entry(
+    parent: &File,
+    name: &OsStr,
+    access: u32,
+    share: u32,
+) -> io::Result<File> {
+    open_host_entry_with_case(parent, name, access, share, false)
+}
+
+pub(super) fn open_host_entry_with_case(
+    parent: &File,
+    name: &OsStr,
+    access: u32,
+    share: u32,
+    case_sensitive: bool,
+) -> io::Result<File> {
+    // SAFETY: no security descriptor is supplied. Require local availability
+    // while admitting hydrated OneDrive items and rejecting surrogate/offline items.
+    unsafe {
+        open_child_with_policy_case(
+            parent,
+            name,
+            access,
+            share,
+            FILE_OPEN,
+            0,
+            None,
+            WindowsEntryPolicy::WorkspaceLocalAccess,
+            case_sensitive,
+        )
+    }
+}
+
+pub(super) fn open_host_directory(parent: &File, name: &OsStr) -> io::Result<File> {
+    open_host_directory_with_case(parent, name, false)
+}
+
+pub(super) fn open_host_directory_with_case(
+    parent: &File,
+    name: &OsStr,
+    case_sensitive: bool,
+) -> io::Result<File> {
+    // SAFETY: no security descriptor is supplied.
+    unsafe {
+        open_child_with_policy_case(
+            parent,
+            name,
+            DIR_READ,
+            DIR_SHARE,
+            FILE_OPEN,
+            FILE_DIRECTORY_FILE,
+            None,
+            WindowsEntryPolicy::WorkspaceLocalAccess,
+            case_sensitive,
+        )
+    }
+}
+
+pub(super) fn handle_allows_local(file: &File) -> io::Result<bool> {
+    handle_is_allowed(file, WindowsEntryPolicy::WorkspaceLocalAccess)
 }
 
 pub(super) fn create_file(
@@ -213,9 +459,18 @@ pub(super) fn create_file(
     name: &OsStr,
     security: Option<&Security>,
 ) -> io::Result<File> {
+    create_file_with_case(parent, name, security, false)
+}
+
+pub(super) fn create_file_with_case(
+    parent: &File,
+    name: &OsStr,
+    security: Option<&Security>,
+    case_sensitive: bool,
+) -> io::Result<File> {
     // SAFETY: Security owns a valid aligned, self-relative descriptor.
     unsafe {
-        open_child_no_reparse(
+        open_child_with_policy_case(
             parent,
             name,
             GENERIC_WRITE | FILE_READ_ATTRIBUTES | READ_CONTROL | DELETE,
@@ -223,6 +478,8 @@ pub(super) fn create_file(
             FILE_CREATE,
             FILE_NON_DIRECTORY_FILE,
             security.map(|security| security.0.as_slice()),
+            WindowsEntryPolicy::StrictNoReparse,
+            case_sensitive,
         )
     }
 }
@@ -344,9 +601,16 @@ impl Staging {
 impl Drop for Staging {
     fn drop(&mut self) {
         // The retained root cannot be moved or rebound while cleaning the
-        // three WASI roots. Windows std removal does not follow reparse points.
-        for name in ["workspace", "attachments", "scratch"] {
-            let _ = std::fs::remove_dir_all(self.path.join(name));
+        // WASI roots and any child working directory (such as private_cwd).
+        if let Ok(entries) = std::fs::read_dir(&self.path) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    let _ = std::fs::remove_dir_all(path);
+                } else {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
         }
         if let (Some(parent), Some(name), Some(root)) =
             (self.parents.last(), self.path.file_name(), self.root.take())
@@ -426,6 +690,32 @@ pub(super) fn set_creation_time(file: &File, original: &File) -> io::Result<()> 
     };
     // SAFETY: file is live and time contains one initialized Windows FILETIME.
     if unsafe { SetFileTime(file.as_raw_handle().cast(), &time, ptr::null(), ptr::null()) } == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+pub(super) fn set_preserved_attributes(file: &File, preserved_attrs: u32) -> io::Result<()> {
+    let basic = FILE_BASIC_INFO {
+        FileAttributes: if preserved_attrs == 0 {
+            FILE_ATTRIBUTE_NORMAL
+        } else {
+            preserved_attrs
+        },
+        ..FILE_BASIC_INFO::default()
+    };
+    // SAFETY: `file` is live and `basic` is a writable FILE_BASIC_INFO struct;
+    // zeroed timestamps instruct Windows to leave existing timestamps unchanged.
+    if unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle().cast(),
+            FileBasicInfo,
+            (&basic as *const FILE_BASIC_INFO).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    } == 0
+    {
         Err(io::Error::last_os_error())
     } else {
         Ok(())

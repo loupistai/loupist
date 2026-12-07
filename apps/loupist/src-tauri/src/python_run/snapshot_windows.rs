@@ -19,7 +19,9 @@ use windows_sys::Win32::{
     Foundation::ERROR_CANT_ACCESS_FILE,
     Storage::FileSystem::{
         FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+        FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM,
+        FILE_SHARE_READ, FILE_SHARE_WRITE,
     },
 };
 
@@ -38,8 +40,21 @@ use super::{
     MAX_WRITABLE_DIRS, MAX_WRITEBACK_BYTES, MAX_WRITEBACK_FILES,
 };
 
-const OMIT_ATTRIBUTES: u32 =
+const GUEST_OMIT_ATTRIBUTES: u32 =
     FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+const HOST_OMIT_ATTRIBUTES: u32 = FILE_ATTRIBUTE_HIDDEN
+    | FILE_ATTRIBUTE_SYSTEM
+    | FILE_ATTRIBUTE_OFFLINE
+    | FILE_ATTRIBUTE_RECALL_ON_OPEN
+    | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+const FILE_ATTRIBUTE_NOT_CONTENT_INDEXED: u32 = 0x0000_2000;
+const FILE_ATTRIBUTE_NO_SCRUB_DATA: u32 = 0x0002_0000;
+const FILE_ATTRIBUTE_PINNED: u32 = 0x0008_0000;
+const PRESERVED_ATTRIBUTES: u32 = FILE_ATTRIBUTE_ARCHIVE
+    | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED
+    | FILE_ATTRIBUTE_NO_SCRUB_DATA
+    | FILE_ATTRIBUTE_PINNED;
+const BENIGN_ATTRIBUTES: u32 = FILE_ATTRIBUTE_NORMAL | PRESERVED_ATTRIBUTES;
 const RESERVED_OUTPUTS: &str = "outputs";
 
 #[derive(Debug)]
@@ -64,9 +79,10 @@ struct Source {
     output_name: String,
     files: BTreeMap<String, FileStamp>,
     dirs: BTreeMap<String, Identity>,
+    case_sensitive_dirs: BTreeMap<String, bool>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct FileStamp {
     identity: Identity,
     digest: [u8; 32],
@@ -146,11 +162,18 @@ struct ScanRoot<'a> {
 struct Scan {
     visited: usize,
     candidates: Vec<Candidate>,
+    guest_case_sensitive: BTreeMap<(usize, String), bool>,
 }
 
 pub(crate) fn prepare_sealed() -> Result<Prepared, PythonError> {
-    let prepared = Prepared::new()?;
-    prepared.guest_roots()?;
+    let prepared = Prepared::new(None)?;
+    let _ = prepared.guest_roots(false, false, false)?;
+    Ok(prepared)
+}
+
+pub(crate) fn prepare_sealed_with_fallback(fallback: &Path) -> Result<Prepared, PythonError> {
+    let prepared = Prepared::new(Some(fallback))?;
+    let _ = prepared.guest_roots(false, false, false)?;
     Ok(prepared)
 }
 
@@ -159,13 +182,45 @@ pub(crate) fn prepare(
     runtime: &Path,
     worker: &Path,
 ) -> Result<Prepared, PythonError> {
+    prepare_inner(roots, runtime, worker, None)
+}
+
+pub(crate) fn prepare_with_fallback(
+    roots: &NativeRoots,
+    runtime: &Path,
+    worker: &Path,
+    fallback: &Path,
+) -> Result<Prepared, PythonError> {
+    prepare_inner(roots, runtime, worker, Some(fallback))
+}
+
+fn prepare_inner(
+    roots: &NativeRoots,
+    runtime: &Path,
+    worker: &Path,
+    fallback: Option<&Path>,
+) -> Result<Prepared, PythonError> {
     let app = app_executable().map_err(snapshot_error)?;
     let (Some(install), Some(worker_directory)) = (app.parent(), worker.parent()) else {
         return Err(PythonError::failed("Python runtime is untrusted"));
     };
     let runtime = RuntimeProtection::new([install, runtime, worker_directory])?;
-    let staging = Staging::new().map_err(snapshot_error)?;
+    let staging = staging_with_fallback(fallback).map_err(snapshot_error)?;
     prepare_snapshot(roots, runtime, staging)
+}
+
+fn staging_with_fallback(fallback: Option<&Path>) -> io::Result<Staging> {
+    match Staging::new() {
+        Ok(staging) => Ok(staging),
+        Err(primary) => {
+            let Some(fallback) = fallback else {
+                return Err(primary);
+            };
+            let staging_root = fallback.join("staging");
+            std::fs::create_dir_all(&staging_root)?;
+            Staging::new_in(&staging_root)
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -215,8 +270,6 @@ fn prepare_snapshot(
     staging: Staging,
 ) -> Result<Prepared, PythonError> {
     let private_staging = fs::info(staging.root()).map_err(snapshot_error)?.identity;
-    let mut prepared = Prepared::with_staging(staging);
-    let [workspace, attachments, scratch] = prepared.guest_roots()?;
     let workspace_handles =
         open_grant(&roots.python_workspace, &roots.workspace).ok_or_else(|| {
             PythonError::failed("workspace changed while creating the snapshot; try again")
@@ -230,6 +283,30 @@ fn prepare_snapshot(
     }
     let host = workspace_handles.last().expect("workspace handle");
     let root = fs::info(host).map_err(snapshot_error)?.identity;
+    let root_case_sensitive = fs::directory_is_case_sensitive(host).map_err(snapshot_error)?;
+    let attachment_handles = open_grant(&roots.python_attachments, &roots.attachments);
+    let scratch_handles = open_grant(&roots.python_scratch, &roots.scratch);
+    let attachments_case_sensitive = attachment_handles
+        .as_ref()
+        .and_then(|handles| handles.last())
+        .and_then(|dir| fs::directory_is_case_sensitive(dir).ok())
+        .unwrap_or(false);
+    let scratch_case_sensitive = scratch_handles
+        .as_ref()
+        .and_then(|handles| handles.last())
+        .and_then(|dir| fs::directory_is_case_sensitive(dir).ok())
+        .unwrap_or(false);
+    let mut prepared = Prepared::with_staging(staging);
+    let (
+        [workspace, attachments, scratch],
+        [guest_workspace_cs, guest_attachments_cs, guest_scratch_cs],
+    ) = prepared.guest_roots(
+        root_case_sensitive,
+        attachments_case_sensitive,
+        scratch_case_sensitive,
+    )?;
+    let mut case_sensitive_dirs = BTreeMap::new();
+    case_sensitive_dirs.insert(String::new(), root_case_sensitive);
     let mut source = Source {
         roots: roots.clone(),
         root,
@@ -239,9 +316,8 @@ fn prepare_snapshot(
         output_name: RESERVED_OUTPUTS.into(),
         files: BTreeMap::new(),
         dirs: BTreeMap::new(),
+        case_sensitive_dirs,
     };
-    let attachment_handles = open_grant(&roots.python_attachments, &roots.attachments);
-    let scratch_handles = open_grant(&roots.python_scratch, &roots.scratch);
     let mut trees = vec![ScanRoot {
         kind: Root::Workspace,
         host,
@@ -249,18 +325,21 @@ fn prepare_snapshot(
         logical: &roots.workspace,
         directories: BTreeMap::new(),
     }];
-    for (kind, handles, guest, logical) in [
+    let mut tree_root_cs = vec![guest_workspace_cs];
+    for (kind, handles, guest, logical, guest_cs) in [
         (
             Root::Attachments,
             attachment_handles.as_ref(),
             &attachments,
             &roots.attachments,
+            guest_attachments_cs,
         ),
         (
             Root::Scratch,
             scratch_handles.as_ref(),
             &scratch,
             &roots.scratch,
+            guest_scratch_cs,
         ),
     ] {
         if let Some(handles) = handles.filter(|handles| {
@@ -275,9 +354,14 @@ fn prepare_snapshot(
                 logical,
                 directories: BTreeMap::new(),
             });
+            tree_root_cs.push(guest_cs);
         }
     }
     let mut scan = Scan::default();
+    for (index, root_guest_cs) in tree_root_cs.into_iter().enumerate() {
+        scan.guest_case_sensitive
+            .insert((index, String::new()), root_guest_cs);
+    }
     for (index, tree) in trees.iter_mut().enumerate() {
         let (host, guest) = (tree.host, tree.guest);
         scan.tree(
@@ -297,7 +381,13 @@ fn prepare_snapshot(
         .iter()
         .any(|name| name == RESERVED_OUTPUTS)
     {
-        fs::make_directory(&workspace, RESERVED_OUTPUTS.as_ref()).map_err(snapshot_error)?;
+        fs::make_directory_with_case(
+            &workspace,
+            RESERVED_OUTPUTS.as_ref(),
+            root_case_sensitive,
+            guest_workspace_cs,
+        )
+        .map_err(snapshot_error)?;
         prepared.writable.push(RESERVED_OUTPUTS.into());
     }
     prepared.writable.sort_unstable();
@@ -308,17 +398,17 @@ fn prepare_snapshot(
 
 fn open_grant(grant: &WindowsPythonGrant, logical: &Path) -> Option<Vec<File>> {
     let expected = grant.identity.as_ref()?;
-    let handles = fs::open_absolute(&grant.declared).ok()?;
+    let handles = fs::open_workspace_absolute(&grant.declared).ok()?;
     if &filesystem_identity(handles.last()?).ok()? != expected {
         return None;
     }
-    let logical_handles = fs::open_absolute(logical).ok()?;
+    let logical_handles = fs::open_workspace_absolute(logical).ok()?;
     (&filesystem_identity(logical_handles.last()?).ok()? == expected).then_some(handles)
 }
 
 impl Prepared {
-    fn new() -> Result<Self, PythonError> {
-        let staging = Staging::new().map_err(snapshot_error)?;
+    fn new(fallback: Option<&Path>) -> Result<Self, PythonError> {
+        let staging = staging_with_fallback(fallback).map_err(snapshot_error)?;
         Ok(Self::with_staging(staging))
     }
 
@@ -335,15 +425,45 @@ impl Prepared {
         }
     }
 
-    fn guest_roots(&self) -> Result<[File; 3], PythonError> {
-        let make = |name: &str| {
-            fs::make_directory(self.staging.root(), name.as_ref()).map_err(snapshot_error)
-        };
-        let workspace = make("workspace")?;
-        let attachments = make("attachments")?;
-        let scratch = make("scratch")?;
-        fs::make_directory(&scratch, "matplotlib".as_ref()).map_err(snapshot_error)?;
-        Ok([workspace, attachments, scratch])
+    fn guest_roots(
+        &self,
+        workspace_cs: bool,
+        attachments_cs: bool,
+        scratch_cs: bool,
+    ) -> Result<([File; 3], [bool; 3]), PythonError> {
+        let staging_cs = fs::directory_is_case_sensitive(self.staging.root()).unwrap_or(false);
+        let (workspace, guest_workspace_cs) = fs::make_directory_with_case(
+            self.staging.root(),
+            "workspace".as_ref(),
+            workspace_cs,
+            staging_cs,
+        )
+        .map_err(snapshot_error)?;
+        let (attachments, guest_attachments_cs) = fs::make_directory_with_case(
+            self.staging.root(),
+            "attachments".as_ref(),
+            attachments_cs,
+            staging_cs,
+        )
+        .map_err(snapshot_error)?;
+        let (scratch, guest_scratch_cs) = fs::make_directory_with_case(
+            self.staging.root(),
+            "scratch".as_ref(),
+            scratch_cs,
+            staging_cs,
+        )
+        .map_err(snapshot_error)?;
+        let _ = fs::make_directory_with_case(
+            &scratch,
+            "matplotlib".as_ref(),
+            scratch_cs,
+            guest_scratch_cs,
+        )
+        .map_err(snapshot_error)?;
+        Ok((
+            [workspace, attachments, scratch],
+            [guest_workspace_cs, guest_attachments_cs, guest_scratch_cs],
+        ))
     }
 
     fn omit(&mut self, path: String, subtree: bool) {
@@ -380,6 +500,8 @@ impl Prepared {
         };
         let guest =
             fs::directory(self.staging.root(), "workspace".as_ref()).map_err(writeback_error)?;
+        let host_root_cs = source.parent_is_case_sensitive("");
+        let guest_root_cs = fs::directory_is_case_sensitive(&guest).unwrap_or(false);
         for name in &self.writable {
             if report.truncated {
                 break;
@@ -391,11 +513,14 @@ impl Prepared {
             };
             source.sync_directory(
                 name,
+                "",
                 &source.roots.workspace.join(actual),
                 name.as_ref(),
                 actual.as_ref(),
                 host,
                 &guest,
+                host_root_cs,
+                guest_root_cs,
                 &mut report,
             )?;
         }
@@ -418,6 +543,7 @@ impl Scan {
         prepared: &mut Prepared,
     ) -> Result<(), PythonError> {
         let workspace_top = tree.kind == Root::Workspace && depth == 0;
+        let root_case_sensitive = source.case_sensitive_dirs.get("").copied().unwrap_or(true);
         let remaining = MAX_TREE_ENTRIES.saturating_sub(self.visited);
         let mut selected = BTreeMap::new();
         let mut outputs_file = false;
@@ -425,12 +551,20 @@ impl Scan {
             let Some(name) = entry.name.to_str().filter(|name| fs::safe_name(name)) else {
                 return true;
             };
-            let outputs = workspace_top && name.eq_ignore_ascii_case(RESERVED_OUTPUTS);
-            if outputs && entry.attrs & FILE_ATTRIBUTE_REPARSE_POINT == 0 && !entry.directory() {
+            let outputs = workspace_top
+                && if root_case_sensitive {
+                    name == RESERVED_OUTPUTS
+                } else {
+                    name.eq_ignore_ascii_case(RESERVED_OUTPUTS)
+                };
+            if outputs
+                && !entry.directory()
+                && entry.attrs & (HOST_OMIT_ATTRIBUTES | FILE_ATTRIBUTE_REPARSE_POINT) == 0
+            {
                 outputs_file = true;
                 return false;
             }
-            if entry.attrs & OMIT_ATTRIBUTES != 0 {
+            if entry.attrs & HOST_OMIT_ATTRIBUTES != 0 {
                 return true;
             }
             let logical = tree.logical.join(join(actual_parent, name));
@@ -452,8 +586,34 @@ impl Scan {
         if outputs_file {
             return Err(PythonError::failed("workspace outputs must be a directory; rename the outputs file before running Python"));
         }
+        let host_dir_cs = fs::directory_is_case_sensitive(host).unwrap_or(false);
+        let guest_dir_cs = *self
+            .guest_case_sensitive
+            .get(&(index, guest_parent.to_owned()))
+            .unwrap_or(&false);
+        if host_dir_cs && !guest_dir_cs {
+            let collisions = super::detect_case_collisions(selected.iter().map(
+                |((outputs_key, _, name), _)| {
+                    if workspace_top && !*outputs_key {
+                        RESERVED_OUTPUTS
+                    } else {
+                        name.as_str()
+                    }
+                },
+            ));
+            if !collisions.is_empty() {
+                return Err(PythonError::failed(
+                    "workspace contains filenames differing only by case, which the staging directory cannot represent",
+                ));
+            }
+        }
         for ((_, _, name), entry) in selected {
-            let outputs = workspace_top && name.eq_ignore_ascii_case(RESERVED_OUTPUTS);
+            let outputs = workspace_top
+                && if root_case_sensitive {
+                    name == RESERVED_OUTPUTS
+                } else {
+                    name.eq_ignore_ascii_case(RESERVED_OUTPUTS)
+                };
             let guest_name = if outputs { RESERVED_OUTPUTS } else { &name };
             let actual = join(actual_parent, &name);
             let guest_path = join(guest_parent, guest_name);
@@ -470,21 +630,25 @@ impl Scan {
             } else {
                 FILE_SHARE_READ
             };
-            let (opened, info) = match checked_entry(host, &name, fs::HOST_READ, share) {
-                Ok(pair)
-                    if pair.1.identity.index == entry.index
-                        && pair.1.directory() == entry.directory() =>
-                {
-                    pair
-                }
-                _ => {
-                    prepared.omit(
-                        omission(tree.kind, &guest_path, entry.directory()),
-                        entry.directory(),
-                    );
-                    continue;
-                }
-            };
+            let (opened, info) =
+                match checked_entry_with_case(host, &name, fs::HOST_READ, share, host_dir_cs) {
+                    Ok(pair)
+                        if pair.1.identity.index == entry.index
+                            && pair.1.directory() == entry.directory() =>
+                    {
+                        pair
+                    }
+                    _ => {
+                        prepared.omit(
+                            omission(tree.kind, &guest_path, entry.directory()),
+                            entry.directory(),
+                        );
+                        continue;
+                    }
+                };
+            if outputs && !info.directory() {
+                return Err(PythonError::failed("workspace outputs must be a directory; rename the outputs file before running Python"));
+            }
             if info.identity == source.private_staging
                 || source.runtime.identities.contains(&info.identity)
                 || (tree.kind == Root::Workspace && source.protected.contains(&info.identity))
@@ -509,22 +673,52 @@ impl Scan {
                 if outputs {
                     source.output_name.clone_from(&name);
                 }
-                let guest_child = match fs::make_directory(guest, guest_name.as_ref()) {
-                    Ok(dir) => dir,
+                let child_host_cs = fs::directory_is_case_sensitive(&opened).unwrap_or(false);
+                let (guest_child, child_guest_cs) = match fs::make_directory_with_case(
+                    guest,
+                    guest_name.as_ref(),
+                    child_host_cs,
+                    guest_dir_cs,
+                ) {
+                    Ok(pair) => pair,
                     Err(error)
                         if tree.kind == Root::Scratch
                             && actual == "matplotlib"
                             && error.kind() == io::ErrorKind::AlreadyExists =>
                     {
-                        fs::directory(guest, guest_name.as_ref()).map_err(snapshot_error)?
+                        let dir = fs::directory_with_case(guest, guest_name.as_ref(), guest_dir_cs)
+                            .map_err(snapshot_error)?;
+                        let current_cs = fs::directory_is_case_sensitive(&dir).unwrap_or(false);
+                        let cs = if current_cs != child_host_cs {
+                            let writable = fs::open_directory_for_case_update(
+                                guest,
+                                guest_name.as_ref(),
+                                guest_dir_cs,
+                            )
+                            .map_err(snapshot_error)?;
+                            fs::set_directory_case_sensitive(&writable, child_host_cs)
+                                .map_err(snapshot_error)?
+                        } else {
+                            current_cs
+                        };
+                        (dir, cs)
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                        prepared.omit(omission(tree.kind, &guest_path, true), true);
+                        continue;
                     }
                     Err(error) => return Err(snapshot_error(error)),
                 };
+                self.guest_case_sensitive
+                    .insert((index, guest_path.clone()), child_guest_cs);
                 if workspace_top {
                     prepared.writable.push(guest_name.to_owned());
                 }
                 if tree.kind == Root::Workspace {
                     source.dirs.insert(guest_path.clone(), info.identity);
+                    source
+                        .case_sensitive_dirs
+                        .insert(guest_path.clone(), child_host_cs);
                 }
                 tree.directories.insert(actual.clone(), info.identity);
                 self.tree(
@@ -583,21 +777,37 @@ impl Scan {
             let (parents, name) = parent_and_name(&item.actual);
             let mut held = Vec::new();
             let content = (|| {
-                let host = checked_parent(tree.host, parents, &tree.directories, &mut held)?;
+                let host = checked_parent(
+                    tree.host,
+                    parents,
+                    &tree.directories,
+                    (tree.kind == Root::Workspace).then_some(source),
+                    &mut held,
+                )?;
                 if !tree
                     .kind
                     .admits(&tree.logical.join(&item.actual), &source.roots)
                 {
                     return None;
                 }
-                let (file, info) =
-                    checked_entry(host, name, fs::HOST_READ, FILE_SHARE_READ).ok()?;
+                let host_parent_cs = fs::directory_is_case_sensitive(host).unwrap_or(false);
+                let (file, info) = checked_entry_with_case(
+                    host,
+                    name,
+                    fs::HOST_READ,
+                    FILE_SHARE_READ,
+                    host_parent_cs,
+                )
+                .ok()?;
                 if !info.regular || info.links != 1 || info.identity != item.identity {
                     return None;
                 }
                 let bytes = read_limited(&file, max).ok()?;
                 let after = fs::info(&file).ok()?;
-                (after.links == 1 && after.attrs & OMIT_ATTRIBUTES == 0).then_some(bytes)
+                (after.links == 1
+                    && after.attrs & HOST_OMIT_ATTRIBUTES == 0
+                    && fs::handle_allows_local(&file).unwrap_or(false))
+                .then_some(bytes)
             })();
             let Some(content) = content else {
                 prepared.omit(path, false);
@@ -606,12 +816,25 @@ impl Scan {
             let (parents, name) = parent_and_name(&item.guest);
             let mut held = Vec::new();
             let mut parent = tree.guest;
+            let mut guest_rel = String::new();
             for component in parents.split('/').filter(|name| !name.is_empty()) {
-                held.push(fs::directory(parent, component.as_ref()).map_err(snapshot_error)?);
+                let parent_cs = *self
+                    .guest_case_sensitive
+                    .get(&(item.root, guest_rel.clone()))
+                    .unwrap_or(&false);
+                guest_rel = join(&guest_rel, component);
+                held.push(
+                    fs::directory_with_case(parent, component.as_ref(), parent_cs)
+                        .map_err(snapshot_error)?,
+                );
                 parent = held.last().expect("guest directory");
             }
-            let mut output =
-                fs::create_file(parent, name.as_ref(), None).map_err(snapshot_error)?;
+            let leaf_guest_cs = *self
+                .guest_case_sensitive
+                .get(&(item.root, guest_rel))
+                .unwrap_or(&false);
+            let mut output = fs::create_file_with_case(parent, name.as_ref(), None, leaf_guest_cs)
+                .map_err(snapshot_error)?;
             output.write_all(&content).map_err(snapshot_error)?;
             let digest = hash(&content);
             prepared.untrusted_inputs |=
@@ -639,14 +862,28 @@ fn checked_parent<'a>(
     root: &'a File,
     relative: &str,
     expected: &BTreeMap<String, Identity>,
+    source: Option<&Source>,
     handles: &'a mut Vec<File>,
 ) -> Option<&'a File> {
     let mut name = String::new();
     for child in relative.split('/').filter(|name| !name.is_empty()) {
+        let parent_cs = source
+            .map(|s| s.parent_is_case_sensitive(&name))
+            .unwrap_or_else(|| {
+                fs::directory_is_case_sensitive(handles.last().unwrap_or(root)).unwrap_or(false)
+            });
         name = join(&name, child);
-        let opened = fs::directory(handles.last().unwrap_or(root), child.as_ref()).ok()?;
+        let opened = fs::open_host_directory_with_case(
+            handles.last().unwrap_or(root),
+            child.as_ref(),
+            parent_cs,
+        )
+        .ok()?;
         let info = fs::info(&opened).ok()?;
-        if expected.get(&name) != Some(&info.identity) || info.attrs & OMIT_ATTRIBUTES != 0 {
+        if expected.get(&name) != Some(&info.identity)
+            || info.attrs & HOST_OMIT_ATTRIBUTES != 0
+            || !fs::handle_allows_local(&opened).unwrap_or(false)
+        {
             return None;
         }
         handles.push(opened);
@@ -654,39 +891,116 @@ fn checked_parent<'a>(
     Some(handles.last().unwrap_or(root))
 }
 
-fn checked_entry(parent: &File, name: &str, access: u32, share: u32) -> io::Result<(File, Info)> {
-    let file = fs::open_entry(parent, name.as_ref(), access, share)?;
+fn checked_entry_with_case(
+    parent: &File,
+    name: &str,
+    access: u32,
+    share: u32,
+    case_sensitive: bool,
+) -> io::Result<(File, Info)> {
+    let file = fs::open_host_entry_with_case(parent, name.as_ref(), access, share, case_sensitive)?;
     let info = fs::info(&file)?;
-    if info.attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err(io::Error::from_raw_os_error(ERROR_CANT_ACCESS_FILE as i32));
-    }
-    if info.attrs & OMIT_ATTRIBUTES != 0 {
+    if info.attrs & HOST_OMIT_ATTRIBUTES != 0 {
         return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if !fs::handle_allows_local(&file)? {
+        return Err(io::Error::from_raw_os_error(ERROR_CANT_ACCESS_FILE as i32));
     }
     Ok((file, info))
 }
 
 impl Source {
-    fn writable_path(&self, target: &Path) -> bool {
-        !self.runtime.includes_path(target) && Root::Workspace.admits(target, &self.roots)
+    fn parent_is_case_sensitive(&self, parent_source_path: &str) -> bool {
+        // Fail closed: treat any unknown parent directory as case-sensitive.
+        self.case_sensitive_dirs
+            .get(parent_source_path)
+            .copied()
+            .unwrap_or(true)
+    }
+
+    fn dir_entry<'a>(
+        &'a self,
+        parent_source_path: &str,
+        name: &str,
+    ) -> Option<(&'a str, &'a Identity)> {
+        let exact = join(parent_source_path, name);
+        if let Some((key, identity)) = self.dirs.get_key_value(&exact) {
+            return Some((key.as_str(), identity));
+        }
+        if self.parent_is_case_sensitive(parent_source_path) {
+            return None;
+        }
+        let prefix = if parent_source_path.is_empty() {
+            String::new()
+        } else {
+            format!("{parent_source_path}/")
+        };
+        let lower = name.to_lowercase();
+        self.dirs
+            .range(prefix.clone()..)
+            .take_while(|(key, _)| key.starts_with(&prefix))
+            .find(|(key, _)| {
+                let rest = &key[prefix.len()..];
+                !rest.contains('/') && rest.to_lowercase() == lower
+            })
+            .map(|(key, identity)| (key.as_str(), identity))
+    }
+
+    fn file_entry(&self, parent_source_path: &str, name: &str) -> Option<(&str, &FileStamp)> {
+        let exact = join(parent_source_path, name);
+        if let Some((key, stamp)) = self.files.get_key_value(&exact) {
+            return Some((key, stamp));
+        }
+        if self.parent_is_case_sensitive(parent_source_path) {
+            return None;
+        }
+        let prefix = if parent_source_path.is_empty() {
+            String::new()
+        } else {
+            format!("{parent_source_path}/")
+        };
+        let lower = name.to_lowercase();
+        self.files
+            .range(prefix.clone()..)
+            .take_while(|(key, _)| key.starts_with(&prefix))
+            .find(|(key, _)| {
+                let rest = &key[prefix.len()..];
+                !rest.contains('/') && rest.to_lowercase() == lower
+            })
+            .map(|(key, stamp)| (key.as_str(), stamp))
+    }
+
+    fn writable_path(&self, target: &Path, snapshot_leaf: Option<&OsStr>) -> bool {
+        let classified = classify(target, &self.roots);
+        classified.class == PathClass::Workspace
+            && !self.runtime.includes_path(target)
+            && !self.runtime.includes_path(&classified.path)
+            && (classified.path == target
+                || snapshot_leaf.is_some_and(|leaf| {
+                    classified.path.parent() == target.parent()
+                        && classified.path.file_name() == Some(leaf)
+                }))
     }
 
     #[allow(clippy::too_many_arguments)] // Guest and host output names may differ in case.
     fn sync_directory(
         &self,
         path: &str,
+        source_parent: &str,
         target: &Path,
         guest_name: &OsStr,
         host_name: &OsStr,
         host_parent: &File,
         guest_parent: &File,
+        host_parent_cs: bool,
+        guest_parent_cs: bool,
         report: &mut WriteReport,
     ) -> Result<(), PythonError> {
         if path.split('/').count() > 32 {
             report.truncated = true;
             return Ok(());
         }
-        let guest = match fs::directory(guest_parent, guest_name) {
+        let guest = match fs::directory_with_case(guest_parent, guest_name, guest_parent_cs) {
             Ok(dir) => dir,
             Err(error) => {
                 report.conflict(
@@ -700,24 +1014,29 @@ impl Source {
                 return Ok(());
             }
         };
-        let expected = self.dirs.get(path);
-        let host = match fs::open_entry(
+        let guest_cs = fs::directory_is_case_sensitive(&guest).unwrap_or(false);
+        let expected_entry =
+            name_from_os(guest_name).and_then(|name| self.dir_entry(source_parent, name));
+        let expected = expected_entry.map(|(_, identity)| identity);
+        let source_path = expected_entry.map(|(key, _)| key).unwrap_or(path);
+        let host = match fs::open_host_entry_with_case(
             host_parent,
             host_name,
             fs::DIR_READ,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
+            host_parent_cs,
         ) {
             Ok(host) => {
                 let info = fs::info(&host).map_err(writeback_error)?;
-                let reason = if info.attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                let reason = if !fs::handle_allows_local(&host).unwrap_or(false) {
                     Some("symlink")
                 } else if !info.directory() {
                     Some("type")
-                } else if info.attrs & OMIT_ATTRIBUTES != 0
+                } else if info.attrs & HOST_OMIT_ATTRIBUTES != 0
                     || self.protected.contains(&info.identity)
                     || self.runtime.identities.contains(&info.identity)
                     || info.identity == self.private_staging
-                    || !self.writable_path(target)
+                    || !self.writable_path(target, None)
                 {
                     Some("protected")
                 } else if expected != Some(&info.identity) {
@@ -732,12 +1051,13 @@ impl Source {
                 host
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound && expected.is_none() => {
-                if !self.writable_path(target) {
+                if !self.writable_path(target, None) {
                     report.conflict(path, "protected");
                     return Ok(());
                 }
-                match fs::make_directory(host_parent, host_name) {
-                    Ok(host) => host,
+                match fs::make_directory_with_case(host_parent, host_name, guest_cs, host_parent_cs)
+                {
+                    Ok((host, _)) => host,
                     Err(error) => {
                         report.conflict(path, conflict_for(&error));
                         return Ok(());
@@ -749,6 +1069,7 @@ impl Source {
                 return Ok(());
             }
         };
+        let host_cs = fs::directory_is_case_sensitive(&host).unwrap_or(false);
         let mut entries = BTreeMap::new();
         let complete = fs::read_dir(&guest, |entry| {
             if report.visited == MAX_TREE_ENTRIES {
@@ -765,16 +1086,29 @@ impl Source {
             report.truncated = true;
             return Ok(());
         }
+        let collisions = if host_cs {
+            BTreeSet::new()
+        } else {
+            super::detect_case_collisions(entries.keys().map(String::as_str))
+        };
+        for name in &collisions {
+            report.conflict(&join(path, name), "case_collision");
+        }
+        let collision_folded: BTreeSet<String> =
+            collisions.iter().map(|n| n.to_lowercase()).collect();
         for (name, entry) in &entries {
             if report.truncated {
                 return Ok(());
+            }
+            if collisions.contains(name) {
+                continue;
             }
             let child_path = join(path, name);
             if entry.attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
                 report.conflict(&child_path, "symlink");
                 continue;
             }
-            if entry.attrs & OMIT_ATTRIBUTES != 0 {
+            if entry.attrs & GUEST_OMIT_ATTRIBUTES != 0 {
                 report.conflict(&child_path, "protected");
                 continue;
             }
@@ -782,25 +1116,47 @@ impl Source {
             if entry.directory() {
                 self.sync_directory(
                     &child_path,
+                    source_path,
                     &target,
                     name.as_ref(),
                     name.as_ref(),
                     &host,
                     &guest,
+                    host_cs,
+                    guest_cs,
                     report,
                 )?;
             } else {
-                self.sync_file(&child_path, name, &target, &host, &guest, entry, report)?;
+                self.sync_file(
+                    &child_path,
+                    source_path,
+                    name,
+                    &target,
+                    &host,
+                    &guest,
+                    host_cs,
+                    guest_cs,
+                    entry,
+                    report,
+                )?;
             }
         }
-        let prefix = format!("{path}/");
+        let dir_case_sensitive = self.parent_is_case_sensitive(source_path);
+        let prefix = format!("{source_path}/");
         for (child, _) in self
             .dirs
             .range(prefix.clone()..)
             .take_while(|(child, _)| child.starts_with(&prefix))
         {
             let rest = &child[prefix.len()..];
-            if !rest.contains('/') && !entries.contains_key(rest) {
+            let still_present = if dir_case_sensitive {
+                entries.contains_key(rest)
+            } else {
+                entries
+                    .keys()
+                    .any(|entry_name| entry_name.to_lowercase() == rest.to_lowercase())
+            };
+            if !rest.contains('/') && !still_present {
                 report.conflict(child, "directory_removed");
             }
         }
@@ -813,17 +1169,35 @@ impl Source {
                 break;
             }
             let rest = &child[prefix.len()..];
-            if rest.contains('/') || entries.contains_key(rest) {
+            if rest.contains('/')
+                || entries.contains_key(rest)
+                || collision_folded.contains(&rest.to_lowercase())
+            {
                 continue;
             }
-            // A case-only rename or short-name alias must never appear to be a
-            // deletion. Only absence confirmed by Windows lookup permits one.
-            if !fs::open_entry(&guest, rest.as_ref(), fs::HOST_READ, FILE_SHARE_READ)
+            if !dir_case_sensitive
+                // A case-only rename or short-name alias in a case-insensitive folder
+                // must never appear to be a deletion. Only confirmed absence permits one.
+                && !fs::open_entry_with_case(
+                    &guest,
+                    rest.as_ref(),
+                    fs::HOST_READ,
+                    FILE_SHARE_READ,
+                    guest_cs,
+                )
                 .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
             {
                 continue;
             }
-            self.delete_file(child, rest, &target.join(rest), &host, stamp, report)?;
+            self.delete_file(
+                child,
+                rest,
+                &target.join(rest),
+                &host,
+                host_cs,
+                stamp,
+                report,
+            )?;
         }
         Ok(())
     }
@@ -832,20 +1206,24 @@ impl Source {
     fn sync_file(
         &self,
         path: &str,
+        source_parent: &str,
         name: &str,
         target: &Path,
         host: &File,
         guest: &File,
+        host_cs: bool,
+        guest_cs: bool,
         entry: &fs::Entry,
         report: &mut WriteReport,
     ) -> Result<(), PythonError> {
-        let (guest_file, info) = match checked_entry(guest, name, fs::HOST_READ, FILE_SHARE_READ) {
-            Ok(pair) => pair,
-            Err(error) => {
-                report.conflict(path, conflict_for(&error));
-                return Ok(());
-            }
-        };
+        let (guest_file, info) =
+            match checked_entry_with_case(guest, name, fs::HOST_READ, FILE_SHARE_READ, guest_cs) {
+                Ok(pair) => pair,
+                Err(error) => {
+                    report.conflict(path, conflict_for(&error));
+                    return Ok(());
+                }
+            };
         if !info.regular || info.identity.index != entry.index {
             report.conflict(path, "replaced");
             return Ok(());
@@ -854,9 +1232,22 @@ impl Source {
             report.conflict(path, "hard_link");
             return Ok(());
         }
-        if !self.writable_path(target) {
-            let reparse = fs::open_entry(host, name.as_ref(), fs::HOST_READ, FILE_SHARE_READ)
-                .is_err_and(|error| is_reparse(&error));
+        let source_entry = self.file_entry(source_parent, name);
+        // NTFS canonicalizes an existing leaf to its on-disk spelling. Allow a
+        // guest case-only edit to resolve to the exact name admitted at snapshot
+        // time, in the same parent. validate_host still checks its ID and bytes.
+        let snapshot_leaf = source_entry
+            .filter(|_| !host_cs)
+            .and_then(|(key, _)| Path::new(key).file_name());
+        if !self.writable_path(target, snapshot_leaf) {
+            let reparse = fs::open_host_entry_with_case(
+                host,
+                name.as_ref(),
+                fs::HOST_READ,
+                FILE_SHARE_READ,
+                host_cs,
+            )
+            .is_err_and(|error| is_reparse(&error));
             report.conflict(path, if reparse { "symlink" } else { "protected" });
             return Ok(());
         }
@@ -869,45 +1260,51 @@ impl Source {
             Err(error) => return Err(writeback_error(error)),
         };
         if !fs::info(&guest_file)
-            .is_ok_and(|info| info.links == 1 && info.attrs & OMIT_ATTRIBUTES == 0)
+            .is_ok_and(|info| info.links == 1 && info.attrs & GUEST_OMIT_ATTRIBUTES == 0)
         {
             report.conflict(path, "hard_link");
             return Ok(());
         }
         let digest = hash(&bytes);
-        let stamp = self.files.get(path);
-        let existing = match checked_entry(host, name, fs::HOST_READ, FILE_SHARE_READ) {
-            Ok((file, info)) => {
-                if let Err(reason) = validate_host(&file, &info, stamp, false) {
-                    report.conflict(path, reason);
-                    return Ok(());
-                }
-                if stamp.is_some_and(|stamp| stamp.digest == digest) {
-                    return Ok(());
-                }
-                // Acquire a DELETE-capable guard and verify identity and bytes
-                // again after the sharing-mode transition.
-                drop(file);
-                let (file, info) = match checked_entry(host, name, fs::FILE_MUTATE, FILE_SHARE_READ)
-                {
-                    Ok(pair) => pair,
-                    Err(error) => {
-                        report.conflict(path, conflict_for(&error));
+        let stamp = source_entry.map(|(_, stamp)| stamp);
+        if stamp.is_some_and(|stamp| stamp.digest == digest) {
+            return Ok(());
+        }
+        let existing =
+            match checked_entry_with_case(host, name, fs::HOST_READ, FILE_SHARE_READ, host_cs) {
+                Ok((file, info)) => {
+                    if let Err(reason) = validate_host(&file, &info, stamp, false) {
+                        report.conflict(path, reason);
                         return Ok(());
                     }
-                };
-                if let Err(reason) = validate_host(&file, &info, stamp, true) {
-                    report.conflict(path, reason);
+                    // Acquire a DELETE-capable guard and verify identity and bytes
+                    // again after the sharing-mode transition.
+                    drop(file);
+                    let (file, info) = match checked_entry_with_case(
+                        host,
+                        name,
+                        fs::FILE_MUTATE,
+                        FILE_SHARE_READ,
+                        host_cs,
+                    ) {
+                        Ok(pair) => pair,
+                        Err(error) => {
+                            report.conflict(path, conflict_for(&error));
+                            return Ok(());
+                        }
+                    };
+                    if let Err(reason) = validate_host(&file, &info, stamp, true) {
+                        report.conflict(path, reason);
+                        return Ok(());
+                    }
+                    Some(file)
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound && stamp.is_none() => None,
+                Err(error) => {
+                    report.conflict(path, conflict_for(&error));
                     return Ok(());
                 }
-                Some(file)
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound && stamp.is_none() => None,
-            Err(error) => {
-                report.conflict(path, conflict_for(&error));
-                return Ok(());
-            }
-        };
+            };
         if !report.fits(bytes.len() as u64) {
             return Ok(());
         }
@@ -916,7 +1313,7 @@ impl Source {
                 .map_err(|_| PythonError::failed("workspace output trust could not be retained"))?;
         }
         let created = existing.is_none();
-        match publish(host, name, existing, &bytes)? {
+        match publish(host, name, existing, &bytes, host_cs)? {
             Published::Written => report.record(path, bytes.len() as u64, created),
             Published::BackupRetained => {
                 report.record(path, bytes.len() as u64, created);
@@ -927,20 +1324,28 @@ impl Source {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn delete_file(
         &self,
         path: &str,
         name: &str,
         target: &Path,
         host: &File,
+        host_cs: bool,
         stamp: &FileStamp,
         report: &mut WriteReport,
     ) -> Result<(), PythonError> {
-        if !self.writable_path(target) {
+        if !self.writable_path(target, None) {
             report.conflict(
                 path,
-                if fs::open_entry(host, name.as_ref(), fs::HOST_READ, FILE_SHARE_READ)
-                    .is_err_and(|error| is_reparse(&error))
+                if fs::open_host_entry_with_case(
+                    host,
+                    name.as_ref(),
+                    fs::HOST_READ,
+                    FILE_SHARE_READ,
+                    host_cs,
+                )
+                .is_err_and(|error| is_reparse(&error))
                 {
                     "symlink"
                 } else {
@@ -949,14 +1354,15 @@ impl Source {
             );
             return Ok(());
         }
-        let (file, info) = match checked_entry(host, name, fs::FILE_MUTATE, FILE_SHARE_READ) {
-            Ok(pair) => pair,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => {
-                report.conflict(path, conflict_for(&error));
-                return Ok(());
-            }
-        };
+        let (file, info) =
+            match checked_entry_with_case(host, name, fs::FILE_MUTATE, FILE_SHARE_READ, host_cs) {
+                Ok(pair) => pair,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => {
+                    report.conflict(path, conflict_for(&error));
+                    return Ok(());
+                }
+            };
         if let Err(reason) = validate_host(&file, &info, Some(stamp), true) {
             report.conflict(path, reason);
         } else if report.fits(0) {
@@ -993,17 +1399,22 @@ fn validate_host(
     if read_limited(file, MAX_FILE_BYTES).ok().as_deref().map(hash) != Some(stamp.digest) {
         return Err("host_changed");
     }
-    if !fs::info(file)
-        .is_ok_and(|current| current.links == 1 && current.attrs & OMIT_ATTRIBUTES == 0)
-    {
+    if !fs::info(file).is_ok_and(|current| {
+        current.links == 1
+            && current.attrs & HOST_OMIT_ATTRIBUTES == 0
+            && fs::handle_allows_local(file).unwrap_or(false)
+    }) {
         return Err("hard_link");
     }
     Ok(())
 }
 
 fn ordinary_metadata(file: &File, info: &Info) -> bool {
-    info.attrs & !(FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_NORMAL) == 0
-        && fs::only_primary_stream(file)
+    // Allow benign NTFS flags inherited on non-indexed drives and pinned files
+    // while rejecting readonly, hidden, system, reparse (including cloud
+    // placeholders so edits do not destroy OneDrive reparse state),
+    // compressed, encrypted, sparse, or dehydrated stubs.
+    info.attrs & !BENIGN_ATTRIBUTES == 0 && fs::only_primary_stream(file)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1023,6 +1434,7 @@ fn publish(
     name: &str,
     old: Option<File>,
     bytes: &[u8],
+    host_case_sensitive: bool,
 ) -> Result<Published, PythonError> {
     let security = match old.as_ref().map(Security::of_file).transpose() {
         Ok(security) => security,
@@ -1031,7 +1443,12 @@ fn publish(
     let id = uuid::Uuid::new_v4().simple().to_string();
     let temp = format!(".loupist-pywrite-{id}");
     let backup = format!(".loupist-pybackup-{id}");
-    let mut staged = match fs::create_file(parent, temp.as_ref(), security.as_ref()) {
+    let mut staged = match fs::create_file_with_case(
+        parent,
+        temp.as_ref(),
+        security.as_ref(),
+        host_case_sensitive,
+    ) {
         Ok(file) => file,
         Err(error) => return Ok(publish_failure("staging file creation", &error)),
     };
@@ -1063,8 +1480,22 @@ fn publish(
             if !ordinary_metadata(old, &info) {
                 return Ok(Published::Conflict("protected"));
             }
+            let preserved = info.attrs & PRESERVED_ATTRIBUTES;
             fs::set_creation_time(&staged, old).map_err(writeback_error)?;
-            let dir = fs::make_directory(parent, backup.as_ref()).map_err(writeback_error)?;
+            fs::set_preserved_attributes(&staged, preserved).map_err(writeback_error)?;
+            let Ok(staged_info) = fs::info(&staged) else {
+                return Ok(Published::Conflict("protected"));
+            };
+            if (staged_info.attrs & PRESERVED_ATTRIBUTES) != preserved {
+                return Ok(Published::Conflict("protected"));
+            }
+            let (dir, _) = fs::make_directory_with_case(
+                parent,
+                backup.as_ref(),
+                host_case_sensitive,
+                host_case_sensitive,
+            )
+            .map_err(writeback_error)?;
             let move_result = fs::rename(old, Some(&dir), name);
             backup_dir = Some(dir);
             if let Err(error) = move_result {
@@ -1158,6 +1589,14 @@ fn protected_identities(roots: &NativeRoots) -> BTreeSet<Identity> {
     if let Some(skills) = &roots.agent_skills {
         paths.push(skills.clone());
     }
+    if let Some(reserved) = &roots.agent_skills_reserved {
+        paths.push(reserved.clone());
+        if let Some(parent) = reserved.parent() {
+            if parent != roots.workspace {
+                paths.push(parent.to_path_buf());
+            }
+        }
+    }
     if let Some(home) = &roots.home {
         paths.push(home.clone());
         paths.extend(CREDENTIAL_HOME.iter().map(|(name, _)| home.join(name)));
@@ -1227,6 +1666,10 @@ fn omission(root: Root, path: &str, directory: bool) -> String {
         root.prefix(),
         if directory { "/" } else { "" }
     )
+}
+
+fn name_from_os(name: &OsStr) -> Option<&str> {
+    name.to_str()
 }
 
 fn parent_and_name(path: &str) -> (&str, &str) {

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "@/i18n";
 import { formatDate } from "@/i18n/format";
 import type { scheduledSessionOrigin } from "@/app/chatTitle";
-import type { LoupistBridge } from "@/types";
+import type { LoupistBridge, ScheduledTask } from "@/types";
 import { RunRecordRemoved, type ChatDestination } from "../../chat/navigation";
 import { scheduledTaskTitle } from "../briefings/scheduledPresentation";
 import { useOpen } from "../navigation/Open";
@@ -15,7 +15,7 @@ export function ScheduledSessionOrigin({ bridge, loupistId, origin: { turn, date
 }) {
   const { t } = useTranslation("app");
   const open = useOpen();
-  const [record, setRecord] = useState<{ title: string; fresh: boolean; present: boolean; hasRun: boolean } | null>(null);
+  const [record, setRecord] = useState<{ task: ScheduledTask; present: boolean; hasRun: boolean } | null>(null);
   useEffect(() => {
     let generation = 0;
     const refresh = async () => {
@@ -26,7 +26,7 @@ export function ScheduledSessionOrigin({ bridge, loupistId, origin: { turn, date
         const runs = task?.target.kind === "new_chat" ? await bridge.scheduledTaskRuns(request) : [];
         if (current === generation) {
           setRecord(previous => task ? {
-            title: task.title, fresh: task.target.kind === "new_chat", present: true,
+            task, present: true,
             hasRun: runs.some(run => run.run_id === turn.run_id),
           } : previous && { ...previous, present: false, hasRun: false });
         }
@@ -38,8 +38,8 @@ export function ScheduledSessionOrigin({ bridge, loupistId, origin: { turn, date
     const off = bridge.onInboxChanged(event => { if (event.loupistId === loupistId) void refresh(); });
     return () => { generation++; off(); };
   }, [bridge, loupistId, turn.task_id, turn.run_id]);
-  const title = scheduledTaskTitle(turn.task_kind, record?.title ?? turn.task_title);
-  const fresh = record?.fresh === true && !shared;
+  const title = scheduledTaskTitle(record?.task ?? { kind: turn.task_kind, title: turn.task_title });
+  const fresh = record?.task.target.kind === "new_chat" && !shared;
   const template = fresh ? t("loupistChatItem.fromRun", { title: titlePlaceholder, date: formatDate(Date.parse(date)) })
     : t("loupistChatItem.fromTask", { title: titlePlaceholder });
   const label = <ContextTitle template={template} title={title} />;

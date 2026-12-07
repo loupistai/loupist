@@ -121,7 +121,7 @@ pub(super) fn open_relative(
     path: &str,
     directory: bool,
 ) -> Result<File, CommandError> {
-    use crate::fs::windows::{open_child_directory, open_child_regular};
+    use crate::fs::windows::{open_child_directory_for_list, open_child_regular};
 
     if path == "." {
         if !directory {
@@ -133,7 +133,7 @@ pub(super) fn open_relative(
         root,
         path,
         if directory {
-            open_child_directory
+            open_child_directory_for_list
         } else {
             open_child_regular
         },
@@ -219,13 +219,20 @@ pub(crate) fn list(
     #[cfg(windows)]
     {
         use crate::fs::windows::{
-            filesystem_identity, open_directory_no_reparse, open_parent_directories_no_reparse,
+            filesystem_identity, open_workspace_directory_for_list,
+            open_workspace_parent_directories, path_enumeration_allows_local,
+            path_has_disallowed_entry,
         };
+        use crate::fs::WindowsEntryPolicy;
         // Windows directory handles omit delete sharing; retained ancestors stop
         // a rename/reparse replacement during this path-based directory walk.
-        let full = root.path().join(&path);
-        let _ancestors = open_parent_directories_no_reparse(&full).map_err(io_error)?;
-        let named = open_directory_no_reparse(&full).map_err(io_error)?;
+        let full = if path == "." {
+            root.path().to_path_buf()
+        } else {
+            root.path().join(&path)
+        };
+        let _ancestors = open_workspace_parent_directories(&full).map_err(io_error)?;
+        let named = open_workspace_directory_for_list(&full).map_err(io_error)?;
         if filesystem_identity(&directory).map_err(io_error)?
             != filesystem_identity(&named).map_err(io_error)?
         {
@@ -240,15 +247,23 @@ pub(crate) fn list(
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
-            let Ok(metadata) = std::fs::symlink_metadata(entry.path()) else {
+            let entry_path = entry.path();
+            let Ok(metadata) = std::fs::symlink_metadata(&entry_path) else {
                 continue;
             };
-            if crate::fs::windows::metadata_is_reparse(&metadata) {
+            if path_has_disallowed_entry(
+                &entry_path,
+                &metadata,
+                WindowsEntryPolicy::WorkspaceLocalAccess,
+            ) {
                 continue;
             }
             let kind = if metadata.is_file() {
                 "file"
             } else if metadata.is_dir() {
+                if !path_enumeration_allows_local(&entry_path).unwrap_or(false) {
+                    continue;
+                }
                 "directory"
             } else {
                 continue;

@@ -212,12 +212,18 @@ fn confirmation_dialog(
     }
 }
 
+#[cfg(any(target_os = "macos", windows, test))]
+fn confirmed_install_result(result: &rfd::MessageDialogResult, install_label: &str) -> bool {
+    matches!(result, rfd::MessageDialogResult::Custom(label) if label == install_label)
+        || *result == rfd::MessageDialogResult::Ok
+}
+
 /// Shows the confirmation attached to Loupist's window as a sheet, after
 /// bringing the window forward, so it cannot open behind other apps.
 #[cfg(any(target_os = "macos", windows))]
 #[cfg_attr(debug_assertions, allow(dead_code))]
 async fn confirm_install(app: &AppHandle, dialog: ConfirmationDialog) -> bool {
-    use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
+    use rfd::{AsyncMessageDialog, MessageButtons, MessageLevel};
     use tauri::Manager;
 
     let mut alert = AsyncMessageDialog::new()
@@ -234,7 +240,7 @@ async fn confirm_install(app: &AppHandle, dialog: ConfirmationDialog) -> bool {
         let _ = window.set_focus();
         alert = alert.set_parent(&window);
     }
-    alert.show().await == MessageDialogResult::Custom(dialog.install)
+    confirmed_install_result(&alert.show().await, &dialog.install)
 }
 
 /// The release date as RFC 3339 (UTC), which the renderer parses and shows
@@ -285,6 +291,366 @@ pub struct UpdateCoordinator {
     store: Arc<SqliteStore>,
 }
 
+const UPDATE_INSTALL_ERROR_FILE: &str = "update-install-error.txt";
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UpdateInstallErrorCode {
+    DrainFailed,
+    InstallerLaunchFailed,
+}
+
+impl UpdateInstallErrorCode {
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    const fn as_token(self) -> &'static str {
+        match self {
+            Self::DrainFailed => "drain_failed",
+            Self::InstallerLaunchFailed => "installer_launch_failed",
+        }
+    }
+
+    fn parse_token(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "drain_failed" => Some(Self::DrainFailed),
+            "installer_launch_failed" => Some(Self::InstallerLaunchFailed),
+            _ => None,
+        }
+    }
+
+    const fn message(self) -> &'static str {
+        match self {
+            Self::DrainFailed => "Could not pause active work before updating. Try again.",
+            Self::InstallerLaunchFailed => "Could not install the update. Try again.",
+        }
+    }
+}
+
+fn take_persisted_install_error(app_data_dir: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+
+    #[cfg(unix)]
+    {
+        use rustix::fs::{open, openat, statat, unlinkat, AtFlags, FileType, Mode, OFlags};
+        use std::os::unix::fs::MetadataExt;
+
+        let dir_fd = open(
+            app_data_dir,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .ok()?;
+        let stat = statat(
+            &dir_fd,
+            UPDATE_INSTALL_ERROR_FILE,
+            AtFlags::SYMLINK_NOFOLLOW,
+        )
+        .ok()?;
+        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+            return None;
+        }
+        let fd = openat(
+            &dir_fd,
+            UPDATE_INSTALL_ERROR_FILE,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .ok()?;
+        let file = std::fs::File::from(fd);
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() || meta.nlink() != 1 {
+            return None;
+        }
+        if meta.len() > 64 {
+            let _ = unlinkat(&dir_fd, UPDATE_INSTALL_ERROR_FILE, AtFlags::empty());
+            return None;
+        }
+        let mut text = String::new();
+        let read_ok = file.take(65).read_to_string(&mut text).is_ok();
+        let _ = unlinkat(&dir_fd, UPDATE_INSTALL_ERROR_FILE, AtFlags::empty());
+        if !read_ok {
+            return None;
+        }
+        UpdateInstallErrorCode::parse_token(&text).map(|code| code.message().to_owned())
+    }
+
+    #[cfg(windows)]
+    {
+        use std::ffi::OsStr;
+        const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
+        const FILE_GENERIC_READ: u32 = 0x8000_0000;
+        const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
+        const FILE_SHARE_READ: u32 = 0x0000_0001;
+        const DELETE: u32 = 0x0001_0000;
+        const FILE_OPEN: u32 = 1;
+        const FILE_NON_DIRECTORY_FILE: u32 = 0x40;
+
+        let dir = crate::fs::windows::open_directory_no_reparse(app_data_dir).ok()?;
+        // SAFETY: no security descriptor is passed; StrictNoReparse refuses symlinks/reparse points.
+        let file = unsafe {
+            crate::fs::windows::open_child_no_reparse(
+                &dir,
+                OsStr::new(UPDATE_INSTALL_ERROR_FILE),
+                FILE_GENERIC_READ | FILE_READ_ATTRIBUTES | DELETE,
+                FILE_SHARE_READ,
+                FILE_OPEN,
+                FILE_NON_DIRECTORY_FILE,
+                None,
+            )
+        }
+        .ok()?;
+        if !crate::fs::windows::file_is_regular_disk(&file) {
+            return None;
+        }
+        let (_, links, attrs) = crate::fs::windows::file_information(&file).ok()?;
+        let len = file.metadata().ok()?.len();
+        if (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 || links != 1 {
+            return None;
+        }
+        if len > 64 {
+            let _ = crate::fs::windows::mark_delete_on_close(&file);
+            return None;
+        }
+        let mut text = String::new();
+        let read_ok = (&file).take(65).read_to_string(&mut text).is_ok();
+        let _ = crate::fs::windows::mark_delete_on_close(&file);
+        if !read_ok {
+            return None;
+        }
+        UpdateInstallErrorCode::parse_token(&text).map(|code| code.message().to_owned())
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = app_data_dir;
+        None
+    }
+}
+
+#[cfg(any(windows, test))]
+fn persist_install_error(app_data_dir: &std::path::Path, code: UpdateInstallErrorCode) {
+    let _ = persist_install_error_with_stage(app_data_dir, code, |file, bytes| {
+        use std::io::Write;
+        file.write_all(bytes)?;
+        file.sync_all()
+    });
+}
+
+#[cfg(any(windows, test))]
+fn persist_install_error_with_stage(
+    app_data_dir: &std::path::Path,
+    code: UpdateInstallErrorCode,
+    mut stage: impl FnMut(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{
+            open, openat, renameat, statat, unlinkat, AtFlags, FileType, Mode, OFlags,
+        };
+
+        let dir_fd = open(
+            app_data_dir,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        let tmp_name = format!(
+            ".{UPDATE_INSTALL_ERROR_FILE}.{}.tmp",
+            uuid::Uuid::new_v4().simple()
+        );
+        let fd = openat(
+            &dir_fd,
+            &tmp_name,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_bits_truncate(0o600),
+        )?;
+        let mut file = std::fs::File::from(fd);
+        if let Err(err) = stage(&mut file, code.as_token().as_bytes()) {
+            drop(file);
+            let _ = unlinkat(&dir_fd, &tmp_name, AtFlags::empty());
+            return Err(err);
+        }
+        drop(file);
+        match statat(
+            &dir_fd,
+            UPDATE_INSTALL_ERROR_FILE,
+            AtFlags::SYMLINK_NOFOLLOW,
+        ) {
+            Ok(stat) if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile => {
+                let _ = unlinkat(&dir_fd, &tmp_name, AtFlags::empty());
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "existing update marker is not a regular file",
+                ));
+            }
+            Ok(_) => {}
+            Err(err) if err == rustix::io::Errno::NOENT => {}
+            Err(err) => {
+                let _ = unlinkat(&dir_fd, &tmp_name, AtFlags::empty());
+                return Err(err.into());
+            }
+        }
+        if let Err(err) = renameat(&dir_fd, &tmp_name, &dir_fd, UPDATE_INSTALL_ERROR_FILE) {
+            let _ = unlinkat(&dir_fd, &tmp_name, AtFlags::empty());
+            return Err(err.into());
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    {
+        use std::ffi::OsStr;
+        const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
+        const FILE_GENERIC_WRITE: u32 = 0x4000_0000;
+        const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
+        const FILE_SHARE_READ: u32 = 0x0000_0001;
+        const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+        const FILE_SHARE_DELETE: u32 = 0x0000_0004;
+        const DELETE: u32 = 0x0001_0000;
+        const FILE_OPEN: u32 = 1;
+        const FILE_CREATE: u32 = 2;
+        const FILE_NON_DIRECTORY_FILE: u32 = 0x40;
+
+        let dir = crate::fs::windows::open_directory_no_reparse(app_data_dir)?;
+        let tmp_name = format!(
+            ".{UPDATE_INSTALL_ERROR_FILE}.{}.tmp",
+            uuid::Uuid::new_v4().simple()
+        );
+        let mut tmp_file = unsafe {
+            crate::fs::windows::open_child_no_reparse(
+                &dir,
+                OsStr::new(&tmp_name),
+                FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES | DELETE,
+                FILE_SHARE_READ,
+                FILE_CREATE,
+                FILE_NON_DIRECTORY_FILE,
+                None,
+            )
+        }?;
+        if let Err(err) = stage(&mut tmp_file, code.as_token().as_bytes()) {
+            let _ = crate::fs::windows::mark_delete_on_close(&tmp_file);
+            return Err(err);
+        }
+        match unsafe {
+            crate::fs::windows::open_child_no_reparse(
+                &dir,
+                OsStr::new(UPDATE_INSTALL_ERROR_FILE),
+                FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                FILE_OPEN,
+                0,
+                None,
+            )
+        } {
+            Ok(existing) => {
+                let valid_target = crate::fs::windows::file_is_regular_disk(&existing)
+                    && crate::fs::windows::file_information(&existing).is_ok_and(
+                        |(_, links, attrs)| (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0 && links == 1,
+                    );
+                drop(existing);
+                if !valid_target {
+                    let _ = crate::fs::windows::mark_delete_on_close(&tmp_file);
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "existing update marker is not an unlinked regular file",
+                    ));
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                let _ = crate::fs::windows::mark_delete_on_close(&tmp_file);
+                return Err(err);
+            }
+        }
+        if let Err(err) = crate::fs::windows::rename_child_replace(
+            &tmp_file,
+            &dir,
+            OsStr::new(UPDATE_INSTALL_ERROR_FILE),
+        ) {
+            let _ = crate::fs::windows::mark_delete_on_close(&tmp_file);
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (app_data_dir, code, &mut stage);
+        Ok(())
+    }
+}
+
+#[cfg(any(windows, test))]
+fn validate_windows_installer_package(bytes: &[u8]) -> Result<(), &'static str> {
+    const MIN_PE_BYTES: usize = 1024;
+    if bytes.len() < MIN_PE_BYTES || !bytes.starts_with(b"MZ") {
+        return Err("Downloaded installer package is incomplete or invalid. Try again.");
+    }
+    let pe_offset =
+        u32::from_le_bytes([bytes[0x3c], bytes[0x3d], bytes[0x3e], bytes[0x3f]]) as usize;
+    if pe_offset < 0x40
+        || pe_offset
+            .checked_add(4)
+            .is_none_or(|end| end > bytes.len() || &bytes[pe_offset..end] != b"PE\0\0")
+    {
+        return Err("Downloaded installer package is incomplete or invalid. Try again.");
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+async fn finish_windows_install<S, SFut, I, R>(
+    updates: &UpdateCoordinator,
+    maintenance: crate::runs::maintenance::MaintenanceLease,
+    app_data_dir: Option<&std::path::Path>,
+    package: &[u8],
+    shutdown: S,
+    install: I,
+    restart: R,
+) -> Result<(), CommandError>
+where
+    S: FnOnce() -> SFut,
+    SFut: std::future::Future<Output = Result<(), CommandError>>,
+    I: FnOnce(&[u8]) -> Result<(), CommandError>,
+    R: FnOnce(),
+{
+    if let Err(reason) = validate_windows_installer_package(package) {
+        drop(maintenance);
+        updates.install_failed(reason, false);
+        return Err(CommandError::new("update_install_failed", reason));
+    }
+    if let Err(error) = shutdown().await {
+        // shutdown() latches exit_shutdown and may have stopped workers and
+        // database folders before failing: persist a closed error code, release
+        // maintenance, and restart rather than leaving a half-drained live app.
+        let code = UpdateInstallErrorCode::DrainFailed;
+        if let Some(dir) = app_data_dir {
+            persist_install_error(dir, code);
+        }
+        updates.install_failed(code.message(), false);
+        drop(maintenance);
+        restart();
+        return Err(error);
+    }
+    updates.restarting();
+    if install(package).is_err() {
+        let code = UpdateInstallErrorCode::InstallerLaunchFailed;
+        if let Some(dir) = app_data_dir {
+            persist_install_error(dir, code);
+        }
+        updates.install_failed(code.message(), false);
+        // Release the lease and relaunch cleanly because shutdown() has already
+        // closed workers and database folders; the relaunched app surfaces the error.
+        drop(maintenance);
+        restart();
+        return Err(CommandError::new(
+            "update_install_failed",
+            "update installation failed",
+        ));
+    }
+    drop(maintenance);
+    restart();
+    Ok(())
+}
+
 enum CheckTrigger<'a> {
     Launch(&'a tauri::PackageInfo),
     Automatic,
@@ -292,14 +658,33 @@ enum CheckTrigger<'a> {
 }
 
 impl UpdateCoordinator {
+    #[cfg(test)]
     pub fn new(store: Arc<SqliteStore>) -> Result<Self, CommandError> {
+        Self::new_optional(store, None)
+    }
+
+    pub fn new_in(
+        store: Arc<SqliteStore>,
+        app_data_dir: std::path::PathBuf,
+    ) -> Result<Self, CommandError> {
+        Self::new_optional(store, Some(app_data_dir))
+    }
+
+    fn new_optional(
+        store: Arc<SqliteStore>,
+        app_data_dir: Option<std::path::PathBuf>,
+    ) -> Result<Self, CommandError> {
         let schedule = store
             .get_update_schedule()
             .map_err(|error| CommandError::internal(error.to_string()))?
             .unwrap_or_default();
+        let error = app_data_dir
+            .as_deref()
+            .and_then(take_persisted_install_error);
         Ok(Self {
             inner: Arc::new(Mutex::new(UpdateRuntimeState {
                 schedule,
+                error,
                 ..UpdateRuntimeState::default()
             })),
             store,
@@ -936,24 +1321,48 @@ pub async fn update_install(
             }
         };
         state.updates.download_finished();
-        if update.install(package).is_err() {
+        #[cfg(windows)]
+        {
+            match finish_windows_install(
+                &state.updates,
+                maintenance,
+                Some(&state.artifacts.app_data_dir),
+                &package,
+                || state.shutdown(),
+                |bytes| {
+                    update.install(bytes).map_err(|_| {
+                        CommandError::new("update_install_failed", "update installation failed")
+                    })
+                },
+                || app.restart(),
+            )
+            .await
+            {
+                Ok(()) => unreachable!("app.restart exits before returning"),
+                Err(error) => Err(error),
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            if update.install(package).is_err() {
+                drop(maintenance);
+                state
+                    .updates
+                    .install_failed("Could not install the update. Try again.", false);
+                return Err(CommandError::new(
+                    "update_install_failed",
+                    "update installation failed",
+                ));
+            }
+            state.updates.restarting();
+            // Tauri can bypass the exit callback if it cannot request a restart
+            // through the event loop. Settle workers before asking it to restart.
+            if state.shutdown().await.is_err() {
+                eprintln!("Loupist shutdown did not finish draining work");
+            }
             drop(maintenance);
-            state
-                .updates
-                .install_failed("Could not install the update. Try again.", false);
-            return Err(CommandError::new(
-                "update_install_failed",
-                "update installation failed",
-            ));
+            app.restart();
         }
-        state.updates.restarting();
-        std::mem::forget(maintenance);
-        // Tauri can bypass the exit callback if it cannot request a restart
-        // through the event loop. Settle workers before asking it to restart.
-        if state.shutdown().await.is_err() {
-            eprintln!("Loupist shutdown did not finish draining work");
-        }
-        app.restart();
     }
 
     #[cfg(not(all(any(target_os = "macos", windows), not(debug_assertions))))]
@@ -1430,5 +1839,341 @@ mod tests {
         assert!(coordinator.fail_check(-1_000_000_000_000_000).is_err());
         assert_unchanged(&committed);
         assert_eq!(store.get_update_schedule().unwrap().unwrap(), committed);
+    }
+
+    #[test]
+    fn install_confirmation_accepts_custom_label_or_windows_ok_fallback() {
+        assert!(confirmed_install_result(
+            &rfd::MessageDialogResult::Custom("Install and restart".into()),
+            "Install and restart"
+        ));
+        assert!(confirmed_install_result(
+            &rfd::MessageDialogResult::Ok,
+            "Install and restart"
+        ));
+        assert!(!confirmed_install_result(
+            &rfd::MessageDialogResult::Custom("Cancel".into()),
+            "Install and restart"
+        ));
+        assert!(!confirmed_install_result(
+            &rfd::MessageDialogResult::Cancel,
+            "Install and restart"
+        ));
+    }
+
+    fn minimal_pe_bytes() -> Vec<u8> {
+        let mut bytes = vec![0u8; 2048];
+        bytes[0] = b'M';
+        bytes[1] = b'Z';
+        bytes[0x3c..0x40].copy_from_slice(&(0x80u32).to_le_bytes());
+        bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
+        bytes
+    }
+
+    #[tokio::test]
+    async fn windows_install_failure_releases_maintenance_persists_error_and_recovers() {
+        use crate::runs::maintenance::{
+            MaintenanceActivityKind, MaintenanceBlocker, MaintenanceCoordinator,
+        };
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let store = store_with_offer();
+        let data_dir = tempfile::tempdir().unwrap();
+        let updates =
+            UpdateCoordinator::new_in(store.clone(), data_dir.path().to_path_buf()).unwrap();
+        updates
+            .begin_check(CheckTrigger::Manual, CHECKED_AT)
+            .unwrap();
+        updates
+            .finish_check(Some(offer("0.1.10")), CHECKED_AT + 1)
+            .unwrap();
+        let maintenance = MaintenanceCoordinator::default();
+
+        // 1. Invalid installer bytes fail BEFORE shutdown without consuming maintenance.
+        let offer_id = updates
+            .snapshot(true, "0.1.9".into())
+            .unwrap()
+            .offer
+            .unwrap()
+            .offer_id;
+        updates.begin_install(&offer_id).unwrap();
+        let lease = maintenance.begin_update().unwrap();
+        let shutdown_called = Arc::new(AtomicBool::new(false));
+        let restart_called = Arc::new(AtomicBool::new(false));
+        let sc = shutdown_called.clone();
+        let rc = restart_called.clone();
+        let err = finish_windows_install(
+            &updates,
+            lease,
+            Some(data_dir.path()),
+            b"not-a-pe",
+            move || async move {
+                sc.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+            |_| Ok(()),
+            move || {
+                rc.store(true, Ordering::SeqCst);
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "update_install_failed");
+        assert!(!shutdown_called.load(Ordering::SeqCst));
+        assert!(!restart_called.load(Ordering::SeqCst));
+        assert!(maintenance
+            .admit_activity(MaintenanceBlocker {
+                id: "job-after-invalid".into(),
+                kind: "chat".into(),
+                label: "job".into(),
+            })
+            .is_ok());
+
+        // 2. Failed shutdown drain triggers irreversible recovery: persists DrainFailed,
+        // skips installer launch, releases maintenance, and calls restart().
+        updates
+            .begin_check(CheckTrigger::Manual, CHECKED_AT + 2)
+            .unwrap();
+        updates
+            .finish_check(Some(offer("0.1.10")), CHECKED_AT + 3)
+            .unwrap();
+        let offer_id = updates
+            .snapshot(true, "0.1.9".into())
+            .unwrap()
+            .offer
+            .unwrap()
+            .offer_id;
+        updates.begin_install(&offer_id).unwrap();
+        let lease = maintenance.begin_update().unwrap();
+        let install_called = Arc::new(AtomicBool::new(false));
+        let ic = install_called.clone();
+        let rc = restart_called.clone();
+        let drain_err = finish_windows_install(
+            &updates,
+            lease,
+            Some(data_dir.path()),
+            &minimal_pe_bytes(),
+            || async { Err(CommandError::internal("drain timed out")) },
+            move |_| {
+                ic.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+            move || {
+                rc.store(true, Ordering::SeqCst);
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(drain_err.code, "internal");
+        assert!(!install_called.load(Ordering::SeqCst));
+        assert!(restart_called.load(Ordering::SeqCst));
+        assert!(maintenance.begin_update().is_ok());
+        let recovered_drain =
+            UpdateCoordinator::new_in(store.clone(), data_dir.path().to_path_buf()).unwrap();
+        let drain_state = recovered_drain.snapshot(true, "0.1.9".into()).unwrap();
+        assert!(drain_state
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("pause active work")));
+        assert!(!data_dir.path().join(UPDATE_INSTALL_ERROR_FILE).exists());
+        restart_called.store(false, Ordering::SeqCst);
+
+        // 3. Post-drain installer launch failure persists error, clears Restarting,
+        // releases maintenance, requests restart, and next launch recovers & surfaces error.
+        updates
+            .begin_check(CheckTrigger::Manual, CHECKED_AT + 4)
+            .unwrap();
+        updates
+            .finish_check(Some(offer("0.1.10")), CHECKED_AT + 5)
+            .unwrap();
+        let offer_id = updates
+            .snapshot(true, "0.1.9".into())
+            .unwrap()
+            .offer
+            .unwrap()
+            .offer_id;
+        updates.begin_install(&offer_id).unwrap();
+        let lease = maintenance.begin_update().unwrap();
+        let rc = restart_called.clone();
+        let launch_err = finish_windows_install(
+            &updates,
+            lease,
+            Some(data_dir.path()),
+            &minimal_pe_bytes(),
+            || async { Ok(()) },
+            |_| {
+                Err(CommandError::new(
+                    "update_install_failed",
+                    "ShellExecuteW failed",
+                ))
+            },
+            move || {
+                rc.store(true, Ordering::SeqCst);
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(launch_err.code, "update_install_failed");
+        assert!(restart_called.load(Ordering::SeqCst));
+        assert!(maintenance
+            .admit_kind(MaintenanceActivityKind::KeychainMutation)
+            .is_ok());
+        assert_eq!(
+            updates.snapshot(true, "0.1.9".into()).unwrap().phase,
+            UpdatePhase::Idle
+        );
+
+        // Relaunch reads and clears persisted error so user can retry or run jobs.
+        let reloaded =
+            UpdateCoordinator::new_in(store.clone(), data_dir.path().to_path_buf()).unwrap();
+        let state = reloaded.snapshot(true, "0.1.9".into()).unwrap();
+        assert_eq!(state.phase, UpdatePhase::Idle);
+        assert!(state
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("Could not install")));
+        assert!(!data_dir.path().join(UPDATE_INSTALL_ERROR_FILE).exists());
+
+        // 4. Real partially-drained AppState recovery: failed shutdown closes stores,
+        // persists DrainFailed, triggers restart, and relaunch recovers + runs a new job.
+        let recovery_dir = tempfile::tempdir().unwrap();
+        let app_state = AppState::for_folder_test(recovery_dir.path().to_path_buf());
+        assert!(!app_state.store.folders_closed());
+        let _ = app_state
+            .exit_shutdown
+            .set(Err(CommandError::internal("simulated drain failure")));
+        app_state
+            .updates
+            .begin_check(CheckTrigger::Manual, CHECKED_AT + 6)
+            .unwrap();
+        app_state
+            .updates
+            .finish_check(Some(offer("0.1.10")), CHECKED_AT + 7)
+            .unwrap();
+        let offer_id = app_state
+            .updates
+            .snapshot(true, "0.1.9".into())
+            .unwrap()
+            .offer
+            .unwrap()
+            .offer_id;
+        app_state.updates.begin_install(&offer_id).unwrap();
+        let lease = app_state.maintenance.begin_update().unwrap();
+        let state_restart = Arc::new(AtomicBool::new(false));
+        let sr = state_restart.clone();
+        let err = finish_windows_install(
+            &app_state.updates,
+            lease,
+            Some(&app_state.artifacts.app_data_dir),
+            &minimal_pe_bytes(),
+            || app_state.shutdown(),
+            |_| Ok(()),
+            move || {
+                sr.store(true, Ordering::SeqCst);
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "internal");
+        assert!(state_restart.load(Ordering::SeqCst));
+        assert!(app_state.store.folders_closed());
+        assert!(app_state.maintenance.begin_update().is_ok());
+
+        app_state.close_for_restart_test();
+        let recovered = AppState::for_folder_test(recovery_dir.path().to_path_buf());
+        let recovered_snapshot = recovered.updates.snapshot(true, "0.1.9".into()).unwrap();
+        assert_eq!(recovered_snapshot.phase, UpdatePhase::Idle);
+        assert_eq!(
+            recovered_snapshot.error.as_deref(),
+            Some("Could not pause active work before updating. Try again.")
+        );
+        assert!(!recovery_dir.path().join(UPDATE_INSTALL_ERROR_FILE).exists());
+        assert!(recovered.maintenance.begin_update().is_ok());
+        let post_recovery_job = recovered
+            .register_run(
+                "post-recovery-job".into(),
+                "loupist".into(),
+                crate::runs::coordinator::RunKind::Chat,
+                crate::runs::coordinator::RunTarget::ChatThread("thread".into()),
+            )
+            .unwrap();
+        drop(post_recovery_job);
+    }
+
+    #[test]
+    fn persisted_install_error_rejects_symlinks_and_arbitrary_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join(UPDATE_INSTALL_ERROR_FILE);
+
+        // Arbitrary or oversized contents are ignored rather than surfaced verbatim.
+        std::fs::write(&marker, "arbitrary attacker message").unwrap();
+        assert_eq!(take_persisted_install_error(dir.path()), None);
+        assert!(!marker.exists());
+
+        std::fs::write(&marker, "x".repeat(256)).unwrap();
+        assert_eq!(take_persisted_install_error(dir.path()), None);
+        assert!(!marker.exists());
+
+        #[cfg(unix)]
+        {
+            let outside_secret = dir.path().join("outside-target.txt");
+            std::fs::write(&outside_secret, "drain_failed").unwrap();
+            std::os::unix::fs::symlink(&outside_secret, &marker).unwrap();
+
+            assert_eq!(take_persisted_install_error(dir.path()), None);
+            assert_eq!(
+                std::fs::read_to_string(&outside_secret).unwrap(),
+                "drain_failed"
+            );
+            assert!(std::fs::symlink_metadata(&marker)
+                .unwrap()
+                .file_type()
+                .is_symlink());
+
+            persist_install_error(dir.path(), UpdateInstallErrorCode::InstallerLaunchFailed);
+            assert_eq!(
+                std::fs::read_to_string(&outside_secret).unwrap(),
+                "drain_failed"
+            );
+        }
+    }
+
+    #[test]
+    fn persisted_install_error_failure_preserves_previous_marker_and_cleans_temp() {
+        let dir = tempfile::tempdir().unwrap();
+        persist_install_error(dir.path(), UpdateInstallErrorCode::DrainFailed);
+
+        let err = persist_install_error_with_stage(
+            dir.path(),
+            UpdateInstallErrorCode::InstallerLaunchFailed,
+            |_, _| Err(std::io::Error::other("simulated disk full")),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("simulated disk full"));
+
+        // Temporary staging file must be cleaned up and no `.tmp` left behind.
+        let leftover_tmp = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"));
+        assert!(!leftover_tmp);
+
+        // Previous valid marker must remain intact after failed replacement.
+        assert_eq!(
+            take_persisted_install_error(dir.path()),
+            Some(UpdateInstallErrorCode::DrainFailed.message().to_owned())
+        );
+
+        // Subsequent successful atomic replacement overwrites cleanly.
+        persist_install_error(dir.path(), UpdateInstallErrorCode::DrainFailed);
+        persist_install_error(dir.path(), UpdateInstallErrorCode::InstallerLaunchFailed);
+        assert_eq!(
+            take_persisted_install_error(dir.path()),
+            Some(
+                UpdateInstallErrorCode::InstallerLaunchFailed
+                    .message()
+                    .to_owned()
+            )
+        );
     }
 }

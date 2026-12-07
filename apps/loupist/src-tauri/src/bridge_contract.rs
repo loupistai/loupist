@@ -896,6 +896,7 @@ async fn command_signatures() {
     .await;
     let _: Result<crate::scoped_config::ConfigSnapshot, CommandError> =
         crate::commands::configuration::config_update(
+            any::<tauri::AppHandle>(),
             any::<crate::scoped_config::ConfigUpdateRequest>(),
             any(),
         )
@@ -1688,6 +1689,7 @@ async fn command_signatures() {
         crate::providers::connection::provider_disconnect(
             any::<crate::providers::connection::ProviderConnectionRequest>(),
             any(),
+            any::<tauri::AppHandle>(),
         )
         .await;
     let _: Result<crate::providers::catalog::ModelCatalogView, CommandError> =

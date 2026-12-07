@@ -331,7 +331,14 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
     };
     let mut output = File::create_new(&executable)?;
     control::copy_verified(OfficialClient::Agy, installed, &mut output).map_err(|e| {
-        io::Error::new(e.kind(), format!("Windows client digest verification: {e}"))
+        if e.kind() == io::ErrorKind::InvalidData {
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("Windows client digest verification: {e}"),
+            )
+        } else {
+            io::Error::new(e.kind(), format!("Windows client digest verification: {e}"))
+        }
     })?;
     drop(output);
     let package = Package::open(&name, account.is_none())?;

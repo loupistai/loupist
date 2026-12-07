@@ -1384,11 +1384,22 @@ impl KnowledgeWrite<'_> {
                 hold: None,
             });
         }
-        let reflected = match catalog::world_record(self.tx, loupist_id)? {
-            Some(world) => world_store::dependencies(self.tx, &world.record_id)?
+        let current_revision = match record.revision_id.as_deref() {
+            Some(revision_id) => Some(self.get_revision(loupist_id, revision_id)?),
+            None => None,
+        };
+        let reflected = match (
+            catalog::world_record(self.tx, loupist_id)?,
+            &current_revision,
+        ) {
+            (Some(world), Some(revision)) => world_store::dependencies(self.tx, &world.record_id)?
                 .iter()
-                .any(|dep| dep.record_id == record_id && dep.role == DependencyRole::WorldSource),
-            None => false,
+                .any(|dep| {
+                    dep.record_id == record_id
+                        && dep.role == DependencyRole::WorldSource
+                        && dep.revision_digest == revision.revision_digest
+                }),
+            _ => false,
         };
         if reflected {
             return Ok(SourceProcessing {
@@ -1401,8 +1412,8 @@ impl KnowledgeWrite<'_> {
             });
         }
         let mut content_status = Some("no_text");
-        if let Some(revision_id) = record.revision_id {
-            let revision = self.get_revision(loupist_id, &revision_id)?;
+        if let Some(revision) = current_revision {
+            let revision_id = revision.revision_id;
             let payload: SourceRecordPayload = serde_json::from_value(revision.payload)?;
             let text_spans = payload
                 .source

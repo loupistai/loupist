@@ -3,10 +3,14 @@
 //! much third-party text the model has seen (`docs/runtime/permissions.md`).
 //! Every decision is Allow or Refuse: nothing here asks the user.
 
-use std::path::{Component, Path, PathBuf};
+use std::{
+    ffi::OsString,
+    path::{Component, Path, PathBuf},
+};
 
 use serde_json::Value;
 
+pub(crate) mod anchored_io;
 pub mod search;
 
 const MAX_PATH_BYTES: usize = 8 * 1024;
@@ -60,11 +64,14 @@ impl NativeRequest {
         let object = params.as_object()?;
         if object
             .keys()
-            .any(|key| !matches!(key.as_str(), "name" | "path" | "input"))
+            .any(|key| !matches!(key.as_str(), "name" | "path" | "input" | "io"))
         {
             return None;
         }
         if object.get("input").is_some_and(|input| !input.is_object()) {
+            return None;
+        }
+        if object.get("io").is_some_and(|io| !io.is_object()) {
             return None;
         }
         let tool = NativeTool::parse(object.get("name")?.as_str()?)?;
@@ -78,6 +85,25 @@ impl NativeRequest {
         })
     }
 }
+
+#[derive(Clone, Debug)]
+pub(crate) struct BoundRootAnchor {
+    pub(crate) existing_dir: PathBuf,
+    pub(crate) identity: (u64, u64),
+    pub(crate) pending_tail: Vec<OsString>,
+    pub(crate) retained_dir: Option<std::sync::Arc<std::fs::File>>,
+    pub(crate) _retained_ancestors: Vec<std::sync::Arc<std::fs::File>>,
+}
+
+impl PartialEq for BoundRootAnchor {
+    fn eq(&self, other: &Self) -> bool {
+        self.existing_dir == other.existing_dir
+            && self.identity == other.identity
+            && self.pending_tail == other.pending_tail
+    }
+}
+
+impl Eq for BoundRootAnchor {}
 
 /// The folders one turn's policy is decided against, each with its existing
 /// part canonicalized. `home` is absent when the host has no home directory.
@@ -99,6 +125,13 @@ pub struct NativeRoots {
     pub home: Option<PathBuf>,
     /// Only the bundled agent skills directory, never its parent or prompt.
     pub agent_skills: Option<PathBuf>,
+    pub(crate) agent_skills_declared: Option<PathBuf>,
+    pub(crate) agent_skills_reserved: Option<PathBuf>,
+    pub(crate) agent_skills_identity: Option<(u64, u64)>,
+    pub(crate) workspace_anchor: Option<BoundRootAnchor>,
+    pub(crate) scratch_anchor: Option<BoundRootAnchor>,
+    pub(crate) attachments_anchor: Option<BoundRootAnchor>,
+    pub(crate) global_anchor: Option<BoundRootAnchor>,
     #[cfg(windows)]
     pub(crate) python_workspace: WindowsPythonGrant,
     #[cfg(windows)]
@@ -129,6 +162,18 @@ impl WindowsPythonGrant {
             identity,
         }
     }
+
+    fn bind_private(path: &Path) -> Self {
+        use crate::fs::windows::{filesystem_identity, open_private_directory_root};
+
+        let identity = open_private_directory_root(path)
+            .and_then(|root| filesystem_identity(&root))
+            .ok();
+        Self {
+            declared: path.to_path_buf(),
+            identity,
+        }
+    }
 }
 
 impl NativeRoots {
@@ -141,23 +186,150 @@ impl NativeRoots {
         attachments: &Path,
         home: Option<&Path>,
     ) -> Self {
+        let workspace_resolved = resolved(workspace);
+        let global_resolved = resolved(global);
+        let app_data_resolved = resolved(app_data);
+        let loupist_data_resolved = resolved(loupist_data);
+        // Never pre-canonicalize private scratch or attachment roots before
+        // binding; that would erase a symlink/junction before no-follow checks.
+        let scratch_anchor =
+            anchored_io::bind_private_root_anchor(scratch, &[(app_data, &app_data_resolved)], true);
+        let attachments_anchor = anchored_io::bind_private_root_anchor(
+            attachments,
+            &[
+                (loupist_data, &loupist_data_resolved),
+                (app_data, &app_data_resolved),
+            ],
+            false,
+        );
+        let scratch_path = scratch_anchor
+            .as_ref()
+            .map(anchor_target_path)
+            .unwrap_or_else(|| plain_path(lexical(scratch)));
+        let attachments_path = attachments_anchor
+            .as_ref()
+            .map(|anchor| anchor.existing_dir.clone())
+            .unwrap_or_else(|| plain_path(lexical(attachments)));
         Self {
             #[cfg(windows)]
             python_workspace: WindowsPythonGrant::bind(workspace),
             #[cfg(windows)]
-            python_scratch: WindowsPythonGrant::bind(scratch),
+            python_scratch: if scratch_anchor.is_some() {
+                WindowsPythonGrant::bind_private(scratch)
+            } else {
+                WindowsPythonGrant {
+                    declared: scratch.to_path_buf(),
+                    identity: None,
+                }
+            },
             #[cfg(windows)]
-            python_attachments: WindowsPythonGrant::bind(attachments),
-            workspace: resolved(workspace),
-            global: resolved(global),
-            app_data: resolved(app_data),
-            loupist_data: resolved(loupist_data),
-            scratch: resolved(scratch),
-            attachments: resolved(attachments),
+            python_attachments: if attachments_anchor.is_some() {
+                WindowsPythonGrant::bind_private(attachments)
+            } else {
+                WindowsPythonGrant {
+                    declared: attachments.to_path_buf(),
+                    identity: None,
+                }
+            },
+            workspace_anchor: anchored_io::bind_root_anchor(&workspace_resolved, false),
+            scratch_anchor,
+            attachments_anchor,
+            global_anchor: anchored_io::bind_root_anchor(&global_resolved, true),
+            workspace: workspace_resolved,
+            global: global_resolved,
+            app_data: app_data_resolved,
+            loupist_data: loupist_data_resolved,
+            scratch: scratch_path,
+            attachments: attachments_path,
             home: home.map(resolved),
             agent_skills: None,
+            agent_skills_declared: None,
+            agent_skills_reserved: None,
+            agent_skills_identity: None,
         }
     }
+
+    pub(crate) fn with_bound_workspace(
+        mut self,
+        bound: &crate::fs::loupist_root::BoundLoupistRoot,
+    ) -> Self {
+        let identity = bound.identity();
+        let retained = bound.clone_directory_file().ok().map(std::sync::Arc::new);
+        self.workspace_anchor = identity.as_ref().map(|id| BoundRootAnchor {
+            existing_dir: self.workspace.clone(),
+            identity: (id.device, id.inode),
+            pending_tail: Vec::new(),
+            retained_dir: retained,
+            _retained_ancestors: Vec::new(),
+        });
+        #[cfg(windows)]
+        {
+            self.python_workspace = WindowsPythonGrant {
+                declared: bound.path().to_path_buf(),
+                identity,
+            };
+        }
+        self
+    }
+
+    pub(crate) fn with_bound_scratch(
+        mut self,
+        declared: &Path,
+        guard: &crate::fs::secure_delete::PrivateDirectoryGuard,
+    ) -> Self {
+        let binding = bind_guard_root(declared, guard);
+        let id = binding.as_ref().map(|bound| bound.identity.clone());
+        self.scratch = binding
+            .as_ref()
+            .map(|bound| bound.canonical.clone())
+            .unwrap_or_else(|| plain_path(lexical(declared)));
+        self.scratch_anchor = binding.map(|bound| BoundRootAnchor {
+            existing_dir: bound.canonical,
+            identity: (bound.identity.device, bound.identity.inode),
+            pending_tail: Vec::new(),
+            retained_dir: Some(bound.file),
+            _retained_ancestors: bound.ancestors,
+        });
+        #[cfg(windows)]
+        {
+            self.python_scratch = WindowsPythonGrant {
+                declared: declared.to_path_buf(),
+                identity: id,
+            };
+        }
+        let _ = id;
+        self
+    }
+
+    pub(crate) fn with_bound_attachments(
+        mut self,
+        declared: &Path,
+        guard: Option<&crate::fs::secure_delete::PrivateDirectoryGuard>,
+    ) -> Self {
+        let binding = guard.and_then(|g| bind_guard_root(declared, g));
+        let id = binding.as_ref().map(|bound| bound.identity.clone());
+        self.attachments = binding
+            .as_ref()
+            .map(|bound| bound.canonical.clone())
+            .unwrap_or_else(|| plain_path(lexical(declared)));
+        self.attachments_anchor = binding.map(|bound| BoundRootAnchor {
+            existing_dir: bound.canonical,
+            identity: (bound.identity.device, bound.identity.inode),
+            pending_tail: Vec::new(),
+            retained_dir: Some(bound.file),
+            _retained_ancestors: bound.ancestors,
+        });
+        #[cfg(windows)]
+        {
+            self.python_attachments = WindowsPythonGrant {
+                declared: declared.to_path_buf(),
+                identity: id,
+            };
+        }
+        let _ = id;
+        self
+    }
+
     #[cfg(windows)]
     pub(crate) fn with_python_workspace(
         mut self,
@@ -172,9 +344,76 @@ impl NativeRoots {
     }
 
     pub fn with_agent_skills(mut self, root: &Path) -> Self {
-        self.agent_skills = Some(root.to_path_buf());
+        let declared = plain_path(lexical(root));
+        let canonical = resolved(root);
+        // Always retain both declared and resolved spellings so a failed bind
+        // never exposes the sibling instruction directory or a late-created
+        // skills directory as ordinary workspace content.
+        self.agent_skills_declared = Some(declared);
+        self.agent_skills_reserved = Some(canonical.clone());
+        let PathIdentity::Found(id) = existing_identity(&canonical) else {
+            self.agent_skills_identity = None;
+            self.agent_skills = None;
+            return self;
+        };
+        self.agent_skills_identity = Some(id);
+        self.agent_skills = Some(canonical);
         self
     }
+}
+
+fn anchor_target_path(anchor: &BoundRootAnchor) -> PathBuf {
+    anchor
+        .pending_tail
+        .iter()
+        .fold(anchor.existing_dir.clone(), |path, part| path.join(part))
+}
+
+struct BoundGuardRoot {
+    identity: crate::domain::RootFilesystemIdentity,
+    canonical: PathBuf,
+    file: std::sync::Arc<std::fs::File>,
+    ancestors: Vec<std::sync::Arc<std::fs::File>>,
+}
+
+fn bind_guard_root(
+    declared: &Path,
+    guard: &crate::fs::secure_delete::PrivateDirectoryGuard,
+) -> Option<BoundGuardRoot> {
+    let identity = guard.identity().ok()?;
+    let file = guard.try_clone_file().ok()?;
+    #[cfg(windows)]
+    let ancestors = guard
+        .clone_ancestor_files()
+        .ok()?
+        .into_iter()
+        .map(std::sync::Arc::new)
+        .collect();
+    #[cfg(not(windows))]
+    let ancestors = Vec::new();
+    let declared_lex = plain_path(lexical(declared));
+    #[cfg(windows)]
+    if crate::fs::windows::ensure_no_reparse_points(&declared_lex).is_err() {
+        return None;
+    }
+    let meta = std::fs::symlink_metadata(&declared_lex).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return None;
+    }
+    #[cfg(windows)]
+    if crate::fs::windows::metadata_is_reparse(&meta) {
+        return None;
+    }
+    let canonical = resolved(&declared_lex);
+    if existing_identity(&canonical) != PathIdentity::Found((identity.device, identity.inode)) {
+        return None;
+    }
+    Some(BoundGuardRoot {
+        identity,
+        canonical,
+        file: std::sync::Arc::new(file),
+        ancestors,
+    })
 }
 
 /// First match wins, in this order.
@@ -212,56 +451,104 @@ pub struct Classified {
 }
 
 pub fn classify(path: &Path, roots: &NativeRoots) -> Classified {
-    let path = if path.is_absolute() {
+    let raw = if path.is_absolute() {
         path.to_path_buf()
     } else {
         roots.workspace.join(path)
     };
+    let raw_lexical = plain_path(lexical(&raw));
     let declared_bundle = roots
-        .agent_skills
+        .agent_skills_declared
         .as_ref()
-        .is_some_and(|root| path.starts_with(root) || path.starts_with(resolved(root)));
-    let declared_git = git_dir(&lexical(&path), roots);
-    let declared_disabled_skill = disabled_skill_path(&lexical(&path), roots);
-    let Some(path) = resolve_links(&path) else {
+        .is_some_and(|declared| under_or_indeterminate(&raw_lexical, declared))
+        || roots
+            .agent_skills_reserved
+            .as_ref()
+            .is_some_and(|reserved| under_or_indeterminate(&raw_lexical, reserved))
+        || roots
+            .agent_skills
+            .as_ref()
+            .is_some_and(|canonical| under_or_indeterminate(&raw_lexical, canonical));
+    let declared_bundle_parent = !declared_bundle
+        && (roots
+            .agent_skills_declared
+            .as_ref()
+            .and_then(|declared| declared.parent())
+            .is_some_and(|parent| under_or_indeterminate(&raw_lexical, parent))
+            || roots
+                .agent_skills_reserved
+                .as_ref()
+                .and_then(|reserved| reserved.parent())
+                .is_some_and(|parent| under_or_indeterminate(&raw_lexical, parent))
+            || roots
+                .agent_skills
+                .as_ref()
+                .and_then(|canonical| canonical.parent())
+                .is_some_and(|parent| under_or_indeterminate(&raw_lexical, parent)));
+    let declared_git = git_dir(&raw_lexical, roots);
+    let declared_disabled_skill = disabled_skill_path(&raw_lexical, roots);
+    let Some(path) = resolve_links(&raw) else {
         return Classified {
             class: PathClass::Unresolvable,
-            path: lexical(&path),
+            path: raw_lexical,
         };
     };
-    let bundled = roots
-        .agent_skills
-        .as_ref()
-        .is_some_and(|root| under(&path, &resolved(root)));
+    let bundled = match (&roots.agent_skills, roots.agent_skills_identity) {
+        (Some(root), Some(id)) => matches!(
+            below_with_pinned_identity(&path, root, Some(id), existing_identity),
+            Containment::Inside(_)
+        ),
+        _ => false,
+    };
+    let reserved_bundle_or_parent = |candidate: &Path| -> bool {
+        roots.agent_skills_reserved.as_ref().is_some_and(|root| {
+            under_or_indeterminate(candidate, &resolved(root))
+                || root
+                    .parent()
+                    .is_some_and(|parent| under_or_indeterminate(candidate, &resolved(parent)))
+        }) || roots
+            .agent_skills
+            .as_ref()
+            .and_then(|root| root.parent())
+            .is_some_and(|root| under_or_indeterminate(candidate, &resolved(root)))
+    };
     let class = if declared_bundle && !bundled {
-        PathClass::Outside
+        if roots.agent_skills_identity.is_some() {
+            PathClass::Outside
+        } else {
+            PathClass::AppPrivate
+        }
     } else if credential(&path, roots.home.as_deref()) {
         PathClass::Credentials
     } else if declared_git
         || git_dir(&path, roots)
-        || under(&path, &resolved(&roots.workspace.join(".git")))
+        || under_or_indeterminate(&path, &resolved(&roots.workspace.join(".git")))
     {
         PathClass::GitDir
     } else if declared_disabled_skill || disabled_skill_path(&path, roots) {
         PathClass::AppPrivate
     } else if bundled {
         PathClass::BundledSkill
-    } else if roots
-        .agent_skills
-        .as_ref()
-        .and_then(|root| root.parent())
-        .is_some_and(|root| under(&path, &resolved(root)))
-    {
+    } else if declared_bundle_parent || reserved_bundle_or_parent(&path) {
         PathClass::AppPrivate
     } else if instruction_file(&path, roots) {
         PathClass::Instructions
-    } else if under(&path, &roots.scratch) {
+    } else if matches!(
+        below_with_bound_anchor(&path, roots.scratch_anchor.as_ref()),
+        Containment::Inside(_)
+    ) {
         PathClass::Scratch
-    } else if under(&path, &roots.attachments) {
+    } else if matches!(
+        below_with_bound_anchor(&path, roots.attachments_anchor.as_ref()),
+        Containment::Inside(_)
+    ) {
         PathClass::Attachments
     } else if app_private(&path, roots) || loupist_private(&path, roots) {
         PathClass::AppPrivate
-    } else if under(&path, &roots.workspace) {
+    } else if matches!(
+        below_with_bound_anchor(&path, roots.workspace_anchor.as_ref()),
+        Containment::Inside(_)
+    ) {
         PathClass::Workspace
     } else {
         PathClass::Outside
@@ -275,13 +562,19 @@ pub fn classify(path: &Path, roots: &NativeRoots) -> Classified {
 fn app_private(target: &Path, roots: &NativeRoots) -> bool {
     let nested_workspace =
         below(&roots.workspace, &roots.app_data).is_some_and(|parts| !parts.is_empty());
-    under(target, &roots.app_data) && !(nested_workspace && under(target, &roots.workspace))
+    under_or_indeterminate(target, &roots.app_data)
+        && !(nested_workspace
+            && matches!(
+                below_with_bound_anchor(target, roots.workspace_anchor.as_ref()),
+                Containment::Inside(_)
+            ))
 }
 
 /// The Loupist's data folder, except its Skills, which workspace discovery
 /// loads like any Skill folder.
 fn loupist_private(target: &Path, roots: &NativeRoots) -> bool {
-    under(target, &roots.loupist_data) && !under(target, &roots.loupist_data.join("skills"))
+    under_or_indeterminate(target, &roots.loupist_data)
+        && !under(target, &roots.loupist_data.join("skills"))
 }
 
 /// How much third-party text can steer this turn's model.
@@ -307,6 +600,8 @@ pub enum NativeRefusal {
     HardLink,
     /// A search rooted above the app data root would descend into it.
     SearchCoversAppData,
+    /// The target's metadata or identity could not be verified.
+    Inaccessible,
     /// The target's symlink chain loops or cannot be read.
     Unresolvable,
     /// A file outside the Loupist folder, scratch and this Chat's attachments.
@@ -328,7 +623,104 @@ pub enum NativeDecision {
     Refuse(NativeRefusal),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TargetProbe {
+    Missing,
+    NotADirectory,
+    Inaccessible,
+    Directory { dev: u64, ino: u64 },
+    RegularFile { dev: u64, ino: u64, nlink: u64 },
+    Other,
+}
+
+#[cfg(unix)]
+pub(crate) fn probe_target(path: &Path) -> TargetProbe {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => TargetProbe::RegularFile {
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+            nlink: metadata.nlink(),
+        },
+        Ok(metadata) if metadata.is_dir() => TargetProbe::Directory {
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+        },
+        Ok(_) => TargetProbe::Other,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => TargetProbe::Missing,
+        Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => {
+            TargetProbe::NotADirectory
+        }
+        Err(_) => TargetProbe::Inaccessible,
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn probe_target(path: &Path) -> TargetProbe {
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
+    const ERROR_DIRECTORY: i32 = 267;
+    let file = match crate::fs::windows::open_for_attributes_no_reparse(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return TargetProbe::Missing,
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotADirectory
+                || error.raw_os_error() == Some(ERROR_DIRECTORY) =>
+        {
+            return TargetProbe::NotADirectory
+        }
+        Err(_) => return TargetProbe::Inaccessible,
+    };
+    let Ok((identity, links, attrs)) = crate::fs::windows::file_information(&file) else {
+        return TargetProbe::Inaccessible;
+    };
+    if (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 {
+        return match crate::fs::windows::handle_is_allowed(
+            &file,
+            crate::fs::WindowsEntryPolicy::WorkspaceTraverseDirectory,
+        ) {
+            Ok(true) => TargetProbe::Directory {
+                dev: identity.device,
+                ino: identity.inode,
+            },
+            Ok(false) => TargetProbe::Other,
+            Err(_) => TargetProbe::Inaccessible,
+        };
+    }
+    match crate::fs::windows::handle_is_allowed(
+        &file,
+        crate::fs::WindowsEntryPolicy::WorkspaceLocalAccess,
+    ) {
+        Ok(true) => {
+            if crate::fs::windows::file_is_regular_disk(&file) {
+                TargetProbe::RegularFile {
+                    dev: identity.device,
+                    ino: identity.inode,
+                    nlink: links as u64,
+                }
+            } else {
+                TargetProbe::Other
+            }
+        }
+        Ok(false) => TargetProbe::Other,
+        Err(_) => TargetProbe::Inaccessible,
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn probe_target(_path: &Path) -> TargetProbe {
+    TargetProbe::Inaccessible
+}
+
 pub fn decide(request: &NativeRequest, roots: &NativeRoots, exposure: Exposure) -> NativeDecision {
+    decide_with_probe(request, roots, exposure, probe_target)
+}
+
+pub(crate) fn decide_with_probe(
+    request: &NativeRequest,
+    roots: &NativeRoots,
+    exposure: Exposure,
+    probe: impl Fn(&Path) -> TargetProbe,
+) -> NativeDecision {
     let Some(target) = request.target.as_deref() else {
         return NativeDecision::Refuse(NativeRefusal::AppPrivate);
     };
@@ -336,7 +728,7 @@ pub fn decide(request: &NativeRequest, roots: &NativeRoots, exposure: Exposure) 
     let tool = request.tool;
     if tool.searches()
         && !matches!(class, PathClass::Scratch | PathClass::Attachments)
-        && under(&roots.app_data, &path)
+        && under_or_indeterminate(&roots.app_data, &path)
     {
         return NativeDecision::Refuse(NativeRefusal::SearchCoversAppData);
     }
@@ -351,42 +743,35 @@ pub fn decide(request: &NativeRequest, roots: &NativeRoots, exposure: Exposure) 
         PathClass::Instructions if tool.writes() && exposure != Exposure::Clean => {
             NativeRefusal::InstructionsAfterUntrustedText
         }
-        PathClass::Scratch | PathClass::Workspace
-            if tool.writes() && exposure != Exposure::Clean && hard_linked(&path) =>
-        {
-            NativeRefusal::HardLinkAfterUntrustedText
-        }
         PathClass::BundledSkill
         | PathClass::Scratch
         | PathClass::Attachments
         | PathClass::Instructions
-        | PathClass::Workspace
-            if hard_linked(&path) =>
-        {
-            NativeRefusal::HardLink
-        }
-        PathClass::BundledSkill
-        | PathClass::Scratch
-        | PathClass::Attachments
-        | PathClass::Instructions
-        | PathClass::Workspace => {
-            return NativeDecision::AllowFile { resolved: path };
-        }
+        | PathClass::Workspace => match probe(&path) {
+            TargetProbe::RegularFile { nlink, .. } if nlink > 1 => {
+                if matches!(class, PathClass::Scratch | PathClass::Workspace)
+                    && tool.writes()
+                    && exposure != Exposure::Clean
+                {
+                    NativeRefusal::HardLinkAfterUntrustedText
+                } else {
+                    NativeRefusal::HardLink
+                }
+            }
+            TargetProbe::NotADirectory
+                if matches!(tool, NativeTool::Ls | NativeTool::Find | NativeTool::Grep) =>
+            {
+                return NativeDecision::AllowFile { resolved: path }
+            }
+            TargetProbe::NotADirectory | TargetProbe::Inaccessible | TargetProbe::Other => {
+                NativeRefusal::Inaccessible
+            }
+            TargetProbe::Missing
+            | TargetProbe::RegularFile { .. }
+            | TargetProbe::Directory { .. } => return NativeDecision::AllowFile { resolved: path },
+        },
     };
     NativeDecision::Refuse(refusal)
-}
-
-/// Whether the file has another name on disk. The path classes see one
-/// name; a hard link in a writable folder can be an instruction file.
-#[cfg(unix)]
-fn hard_linked(path: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.nlink() > 1)
-}
-
-#[cfg(not(unix))]
-fn hard_linked(_path: &Path) -> bool {
-    false
 }
 
 const ROOT_INSTRUCTIONS: &[&str] = &["AGENTS.override.md", "AGENTS.md", "CLAUDE.md"];
@@ -406,8 +791,15 @@ fn disabled_skill_path(target: &Path, roots: &NativeRoots) -> bool {
     }) || below(target, &roots.global)
         .and_then(|parts| parts.into_iter().next())
         .is_some_and(|name| named(&name, "skills"))
-        || roots.agent_skills.as_ref().is_some_and(|root| {
+        || roots.agent_skills_declared.as_ref().is_some_and(|root| {
             below(target, root)
+                .and_then(|parts| parts.into_iter().next())
+                .is_some_and(|name| named(&name, "skill-creator"))
+                || under_or_indeterminate(target, &root.join("skill-creator"))
+        })
+        || roots.agent_skills.as_ref().is_some_and(|root| {
+            below_with_pinned_identity(target, root, roots.agent_skills_identity, existing_identity)
+                .into_parts()
                 .and_then(|parts| parts.into_iter().next())
                 .is_some_and(|name| named(&name, "skill-creator"))
         })
@@ -420,32 +812,36 @@ fn disabled_skill_path(target: &Path, roots: &NativeRoots) -> bool {
 /// without case so that a case-insensitive volume cannot spell them past the
 /// rule; on a case-sensitive one that only refuses a few more writes.
 fn instruction_file(target: &Path, roots: &NativeRoots) -> bool {
-    let relative = |root: &Path| below(target, root);
     let skill_entry = |rest: &[String]| match rest {
         [file] => file.to_lowercase().ends_with(".md"),
         [.., file] => named(file, "SKILL.md"),
         [] => false,
     };
-    let workspace = relative(&roots.workspace).is_some_and(|parts| match parts.as_slice() {
-        [file] => ROOT_INSTRUCTIONS.iter().any(|name| named(file, name)),
-        [folder, file] if named(folder, ".loupist") => {
-            named(file, "AGENTS.md") || named(file, "config.toml")
-        }
-        [folder, skills, rest @ ..] => {
-            [".loupist", ".agents", ".pi"]
-                .iter()
-                .any(|name| named(folder, name))
-                && named(skills, "skills")
-                && skill_entry(rest)
-        }
-        _ => false,
-    });
-    workspace
-        || relative(&roots.global).is_some_and(|parts| match parts.as_slice() {
-            [file] => named(file, "AGENTS.md"),
-            [skills, ..] => named(skills, "skills"),
+    let workspace = below_with_bound_anchor(target, roots.workspace_anchor.as_ref())
+        .into_parts()
+        .is_some_and(|parts| match parts.as_slice() {
+            [file] => ROOT_INSTRUCTIONS.iter().any(|name| named(file, name)),
+            [folder, file] if named(folder, ".loupist") => {
+                named(file, "AGENTS.md") || named(file, "config.toml")
+            }
+            [folder, skills, rest @ ..] => {
+                [".loupist", ".agents", ".pi"]
+                    .iter()
+                    .any(|name| named(folder, name))
+                    && named(skills, "skills")
+                    && skill_entry(rest)
+            }
             _ => false,
-        })
+        });
+    workspace
+        || below_with_bound_anchor(target, roots.global_anchor.as_ref())
+            .into_parts()
+            .or_else(|| below(target, &roots.global))
+            .is_some_and(|parts| match parts.as_slice() {
+                [file] => named(file, "AGENTS.md"),
+                [skills, ..] => named(skills, "skills"),
+                _ => false,
+            })
 }
 
 /// Whether a workspace-relative path names an ordinary research file. Host
@@ -508,9 +904,13 @@ fn credential(target: &Path, home: Option<&Path>) -> bool {
         // spelling alone loses the protected home name after canonicalization.
         let real = resolved(&home.join(entry));
         let canonical = match reach {
-            Reach::Tree => under(target, &real),
+            Reach::Tree => under_or_indeterminate(target, &real),
             Reach::File => {
-                target == real || identity(target).is_some_and(|id| Some(id) == identity(&real))
+                target == real
+                    || matches!(
+                        (existing_identity(target), existing_identity(&real)),
+                        (PathIdentity::Found(a), PathIdentity::Found(b)) if a == b
+                    )
             }
         };
         canonical
@@ -553,30 +953,263 @@ fn git_dir(target: &Path, roots: &NativeRoots) -> bool {
 }
 
 fn under(target: &Path, root: &Path) -> bool {
-    below(target, root).is_some()
+    matches!(
+        below_with_identity(target, root, existing_identity),
+        Containment::Inside(_)
+    )
+}
+
+fn under_or_indeterminate(target: &Path, root: &Path) -> bool {
+    !matches!(
+        below_with_identity(target, root, existing_identity),
+        Containment::Outside
+    )
+}
+
+fn below_with_bound_anchor(target: &Path, anchor: Option<&BoundRootAnchor>) -> Containment {
+    let Some(anchor) = anchor else {
+        return Containment::Outside;
+    };
+    let containment = below_with_pinned_identity(
+        target,
+        &anchor.existing_dir,
+        Some(anchor.identity),
+        existing_identity,
+    );
+    if anchor.pending_tail.is_empty() {
+        return containment;
+    }
+    match containment {
+        Containment::Inside(parts) => {
+            let tail_len = anchor.pending_tail.len();
+            if parts.len() >= tail_len
+                && parts[..tail_len]
+                    .iter()
+                    .zip(&anchor.pending_tail)
+                    .all(|(part, expected)| OsString::from(part) == *expected)
+            {
+                Containment::Inside(parts[tail_len..].to_vec())
+            } else {
+                Containment::Outside
+            }
+        }
+        other => other,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PathIdentity {
+    Found((u64, u64)),
+    Missing,
+    Inaccessible,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Containment {
+    Inside(Vec<String>),
+    Outside,
+    Indeterminate,
+}
+
+impl Containment {
+    fn into_parts(self) -> Option<Vec<String>> {
+        match self {
+            Self::Inside(parts) => Some(parts),
+            Self::Outside | Self::Indeterminate => None,
+        }
+    }
 }
 
 /// `target`'s components below `root` when one of `target`'s ancestors is
-/// `root`: spelled the same, or the same existing folder by filesystem
-/// identity (`(dev, ino)`, like `fs/pinned_root.rs`). A firmlink or a case
-/// alias of a root therefore counts at whatever depth it spells the root, and
-/// a case variant that is a different folder, or none, does not.
+/// `root` by verified filesystem identity (never by case folding alone).
 pub(crate) fn below(target: &Path, root: &Path) -> Option<Vec<String>> {
+    below_with_identity(target, root, existing_identity).into_parts()
+}
+
+fn below_with_identity(
+    target: &Path,
+    root: &Path,
+    lookup: impl Fn(&Path) -> PathIdentity,
+) -> Containment {
+    below_with_pinned_identity(target, root, None, lookup)
+}
+
+pub(crate) fn below_with_pinned_identity(
+    target: &Path,
+    root: &Path,
+    pinned_identity: Option<(u64, u64)>,
+    lookup: impl Fn(&Path) -> PathIdentity,
+) -> Containment {
     if root.as_os_str().is_empty() {
-        return None;
+        return Containment::Outside;
     }
-    let root_parts = parts(root);
+    let root_components: Vec<Component<'_>> = root.components().collect();
+    let target_components: Vec<Component<'_>> = target.components().collect();
     let target_parts = parts(target);
-    let root_identity = identity(root);
-    for (depth, ancestor) in target.ancestors().enumerate() {
-        let rest = target_parts.len().checked_sub(depth)?;
-        if target_parts[..rest] == root_parts[..]
-            || (root_identity.is_some() && identity(ancestor) == root_identity)
-        {
-            return Some(target_parts[rest..].to_vec());
+
+    let root_id = lookup(root);
+    if let Some(expected_id) = pinned_identity {
+        match root_id {
+            PathIdentity::Found(actual) if actual == expected_id => {}
+            _ => return Containment::Indeterminate,
         }
     }
-    None
+    match root_id {
+        PathIdentity::Found(rid) => {
+            for (depth, ancestor) in target.ancestors().enumerate() {
+                let Some(rest) = target_components.len().checked_sub(depth) else {
+                    return Containment::Outside;
+                };
+                match lookup(ancestor) {
+                    PathIdentity::Found(aid) if aid == rid => {
+                        return Containment::Inside(target_parts[rest..].to_vec());
+                    }
+                    PathIdentity::Found(_) => {}
+                    PathIdentity::Inaccessible => {
+                        if components_potentially_equal(
+                            &target_components[..rest],
+                            &root_components,
+                        ) {
+                            return Containment::Indeterminate;
+                        }
+                    }
+                    PathIdentity::Missing => {}
+                }
+            }
+            Containment::Outside
+        }
+        PathIdentity::Inaccessible => {
+            for (depth, _) in target.ancestors().enumerate() {
+                let Some(rest) = target_components.len().checked_sub(depth) else {
+                    return Containment::Outside;
+                };
+                if components_potentially_equal(&target_components[..rest], &root_components) {
+                    return Containment::Indeterminate;
+                }
+            }
+            Containment::Outside
+        }
+        PathIdentity::Missing => {
+            // Walk up `root` to find its longest existing ancestor, then verify that
+            // ancestor by identity and compare all missing tail components strictly.
+            let mut root_ancestors = root.ancestors().enumerate();
+            let mut existing_match = None;
+            for (up, root_ancestor) in &mut root_ancestors {
+                if root_ancestor.as_os_str().is_empty() {
+                    break;
+                }
+                match lookup(root_ancestor) {
+                    PathIdentity::Found(eid) => {
+                        let keep = root_components.len().saturating_sub(up);
+                        existing_match = Some((eid, &root_components[keep..]));
+                        break;
+                    }
+                    PathIdentity::Inaccessible => return Containment::Indeterminate,
+                    PathIdentity::Missing => {}
+                }
+            }
+            if let Some((eid, tail)) = existing_match {
+                for (depth, ancestor) in target.ancestors().enumerate() {
+                    let Some(rest) = target_components.len().checked_sub(depth) else {
+                        return Containment::Outside;
+                    };
+                    match lookup(ancestor) {
+                        PathIdentity::Found(aid) if aid == eid => {
+                            let end = rest.saturating_add(tail.len());
+                            if end <= target_components.len()
+                                && components_exact_eq(&target_components[rest..end], tail)
+                            {
+                                return Containment::Inside(target_parts[end..].to_vec());
+                            }
+                            return if end <= target_components.len()
+                                && components_potentially_equal(&target_components[rest..end], tail)
+                            {
+                                Containment::Indeterminate
+                            } else {
+                                Containment::Outside
+                            };
+                        }
+                        PathIdentity::Inaccessible => {
+                            if rest <= root_components.len()
+                                && components_potentially_equal(
+                                    &target_components[..rest],
+                                    &root_components[..rest],
+                                )
+                            {
+                                return Containment::Indeterminate;
+                            }
+                        }
+                        PathIdentity::Found(_) | PathIdentity::Missing => {}
+                    }
+                }
+                Containment::Outside
+            } else {
+                for (depth, _) in target.ancestors().enumerate() {
+                    let Some(rest) = target_components.len().checked_sub(depth) else {
+                        return Containment::Outside;
+                    };
+                    if components_exact_eq(&target_components[..rest], &root_components) {
+                        return Containment::Inside(target_parts[rest..].to_vec());
+                    }
+                    if components_potentially_equal(&target_components[..rest], &root_components) {
+                        return Containment::Indeterminate;
+                    }
+                }
+                Containment::Outside
+            }
+        }
+    }
+}
+
+fn components_exact_eq(left: &[Component<'_>], right: &[Component<'_>]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right.iter())
+            .all(|(a, b)| component_exact_eq(*a, *b))
+}
+
+fn component_exact_eq(left: Component<'_>, right: Component<'_>) -> bool {
+    match (left, right) {
+        (Component::Prefix(a), Component::Prefix(b)) => prefix_eq(a.kind(), b.kind()),
+        _ => left == right,
+    }
+}
+
+fn prefix_eq(left: std::path::Prefix<'_>, right: std::path::Prefix<'_>) -> bool {
+    use std::path::Prefix;
+    match (left, right) {
+        (Prefix::Disk(a) | Prefix::VerbatimDisk(a), Prefix::Disk(b) | Prefix::VerbatimDisk(b)) => {
+            a.eq_ignore_ascii_case(&b)
+        }
+        (
+            Prefix::UNC(server_a, share_a) | Prefix::VerbatimUNC(server_a, share_a),
+            Prefix::UNC(server_b, share_b) | Prefix::VerbatimUNC(server_b, share_b),
+        ) => server_a.eq_ignore_ascii_case(server_b) && share_a == share_b,
+        _ => left == right,
+    }
+}
+
+fn components_potentially_equal(left: &[Component<'_>], right: &[Component<'_>]) -> bool {
+    left.len() == right.len()
+        && left.iter().zip(right.iter()).all(|(a, b)| {
+            #[cfg(windows)]
+            {
+                match (a, b) {
+                    (Component::Prefix(pa), Component::Prefix(pb)) => {
+                        prefix_eq(pa.kind(), pb.kind())
+                    }
+                    (Component::Normal(na), Component::Normal(nb)) => {
+                        na.to_string_lossy().to_lowercase() == nb.to_string_lossy().to_lowercase()
+                    }
+                    _ => a == b,
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                component_exact_eq(*a, *b)
+            }
+        })
 }
 
 fn parts(path: &Path) -> Vec<String> {
@@ -586,16 +1219,40 @@ fn parts(path: &Path) -> Vec<String> {
 }
 
 #[cfg(unix)]
-fn identity(path: &Path) -> Option<(u64, u64)> {
+fn existing_identity(path: &Path) -> PathIdentity {
     use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path)
-        .ok()
-        .map(|metadata| (metadata.dev(), metadata.ino()))
+    match std::fs::metadata(path) {
+        Ok(metadata) => PathIdentity::Found((metadata.dev(), metadata.ino())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => PathIdentity::Missing,
+        Err(_) => PathIdentity::Inaccessible,
+    }
 }
 
-#[cfg(not(unix))]
-fn identity(_path: &Path) -> Option<(u64, u64)> {
-    None
+#[cfg(windows)]
+fn existing_identity(path: &Path) -> PathIdentity {
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
+    let file = match crate::fs::windows::open_for_attributes_no_reparse(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return PathIdentity::Missing,
+        Err(_) => return PathIdentity::Inaccessible,
+    };
+    let Ok((identity, _, attrs)) = crate::fs::windows::file_information(&file) else {
+        return PathIdentity::Inaccessible;
+    };
+    let policy = if (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 {
+        crate::fs::WindowsEntryPolicy::WorkspaceTraverseDirectory
+    } else {
+        crate::fs::WindowsEntryPolicy::WorkspaceLocalAccess
+    };
+    match crate::fs::windows::handle_is_allowed(&file, policy) {
+        Ok(true) => PathIdentity::Found((identity.device, identity.inode)),
+        Ok(false) | Err(_) => PathIdentity::Inaccessible,
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn existing_identity(_path: &Path) -> PathIdentity {
+    PathIdentity::Missing
 }
 
 /// A root's resolved form; a root that cannot be resolved keeps its lexical form.
@@ -628,6 +1285,9 @@ pub fn resolve_links(path: &Path) -> Option<PathBuf> {
                 .symlink_metadata()
                 .is_ok_and(|metadata| metadata.file_type().is_symlink())
             {
+                #[cfg(windows)]
+                let target = normalize_windows_link_target(std::fs::read_link(existing).ok()?)?;
+                #[cfg(not(windows))]
                 let target = std::fs::read_link(existing).ok()?;
                 let parent = existing.parent()?.canonicalize().ok()?;
                 // `..` inside the link's target stays for the fold above, which
@@ -666,19 +1326,63 @@ fn lexical(path: &Path) -> PathBuf {
 }
 
 /// Windows canonical paths carry a verbatim prefix the extension's realpath
-/// does not; both sides compare plain paths.
+/// does not; both sides compare plain paths while preserving typed volume/device paths.
 fn plain_path(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
     {
-        let text = path.to_string_lossy();
-        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-            return PathBuf::from(format!(r"\\{rest}"));
-        }
-        if let Some(rest) = text.strip_prefix(r"\\?\") {
-            return PathBuf::from(rest);
+        if let Some(normalized) = strip_windows_dos_device_namespace(&path) {
+            return normalized;
         }
     }
     path
+}
+
+#[cfg(any(windows, test))]
+fn strip_windows_dos_device_namespace(target: &Path) -> Option<PathBuf> {
+    let text = target.to_str()?;
+    let rest = text
+        .strip_prefix(r"\\?\")
+        .or_else(|| text.strip_prefix(r"\??\"))?;
+    let bytes = rest.as_bytes();
+    if bytes.len() >= 4 && bytes[..4].eq_ignore_ascii_case(br"UNC\") {
+        // `bytes[..4]` is ASCII, so byte index 4 is always a UTF-8 boundary.
+        let unc_rest = &rest[4..];
+        let mut parts = unc_rest.splitn(3, ['\\', '/']);
+        let server = parts.next().unwrap_or("");
+        let share = parts.next().unwrap_or("");
+        if !server.is_empty() && !share.is_empty() {
+            return Some(PathBuf::from(format!(r"\\{unc_rest}")));
+        }
+        return None;
+    }
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+    {
+        return Some(PathBuf::from(rest));
+    }
+    None
+}
+
+#[cfg(any(windows, test))]
+fn normalize_windows_link_target(target: PathBuf) -> Option<PathBuf> {
+    let text = target.to_str()?;
+    if text.starts_with(r"\??\") || text.starts_with(r"\\?\") {
+        return strip_windows_dos_device_namespace(&target);
+    }
+    if text.starts_with(r"\\.\") || text.starts_with(r"//./") || text.starts_with(r"//?/") {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    if bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes.len() == 2 || !matches!(bytes[2], b'\\' | b'/'))
+    {
+        return None;
+    }
+    Some(target)
 }
 
 #[cfg(test)]
@@ -694,6 +1398,10 @@ mod tests {
     }
 
     fn fixture() -> Fixture {
+        workspace_fixture(false)
+    }
+
+    fn workspace_fixture(managed: bool) -> Fixture {
         let temporary = tempfile::tempdir().unwrap();
         let folder = |path: PathBuf| {
             std::fs::create_dir_all(&path).unwrap();
@@ -701,7 +1409,11 @@ mod tests {
         };
         let home = folder(temporary.path().join("home"));
         let app_data = folder(home.join("Library/Application Support/Loupist"));
-        let workspace = folder(home.join("Research"));
+        let workspace = folder(if managed {
+            app_data.join("loupists/portfolio-012345678abc")
+        } else {
+            home.join("Research")
+        });
         let loupist_data = folder(workspace.join(".loupist"));
         let runtime = app_data.join("loupists/loupist-a/pi-runtime");
         let scratch = folder(runtime.join("chat-a/temp"));
@@ -797,6 +1509,7 @@ mod tests {
             NativeDecision::Refuse(NativeRefusal::GitDir) => "refuse git_dir",
             NativeDecision::Refuse(NativeRefusal::HardLink) => "refuse hard_link_alias",
             NativeDecision::Refuse(NativeRefusal::SearchCoversAppData) => "refuse search",
+            NativeDecision::Refuse(NativeRefusal::Inaccessible) => "refuse inaccessible",
             NativeDecision::Refuse(NativeRefusal::Unresolvable) => "refuse unresolvable",
             NativeDecision::Refuse(NativeRefusal::Outside) => "refuse outside",
             NativeDecision::Refuse(NativeRefusal::InstructionsAfterUntrustedText) => {
@@ -853,15 +1566,8 @@ mod tests {
 
     #[test]
     fn managed_workspace_admits_content_but_keeps_app_state_private() {
-        let mut f = fixture();
-        let managed = f.roots.app_data.join("loupists/portfolio-012345678abc");
-        std::fs::rename(&f.roots.workspace, &managed).unwrap();
-        f.roots.workspace = managed.clone();
-        f.roots.loupist_data = managed.join(".loupist");
-        f.roots.attachments = f
-            .roots
-            .loupist_data
-            .join("loupists/loupist-a/attachments/chat-a");
+        let mut f = workspace_fixture(true);
+        let managed = f.roots.workspace.clone();
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(
@@ -1586,6 +2292,470 @@ mod tests {
             json!("read"),
         ] {
             assert_eq!(NativeRequest::parse(&malformed), None, "{malformed}");
+        }
+    }
+
+    #[test]
+    fn windows_link_target_and_agent_skills_normalization() {
+        assert_eq!(
+            normalize_windows_link_target(PathBuf::from(r"\??\C:\Users\junho\secret.txt")),
+            Some(PathBuf::from(r"C:\Users\junho\secret.txt"))
+        );
+        assert_eq!(
+            normalize_windows_link_target(PathBuf::from(r"\??\UNC\server\share\file.txt")),
+            Some(PathBuf::from(r"\\server\share\file.txt"))
+        );
+        assert_eq!(
+            normalize_windows_link_target(PathBuf::from(r"\??\unc\Server\Share\file.txt")),
+            Some(PathBuf::from(r"\\Server\Share\file.txt"))
+        );
+        for unsupported in [
+            r"\??\Volume{12345678-1234-1234-1234-123456789abc}\secret.txt",
+            r"\??\GLOBALROOT\Device\HarddiskVolume1\secret.txt",
+            r"\??\relative.txt",
+            r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\secret.txt",
+            r"\\.\PhysicalDrive0",
+        ] {
+            assert_eq!(
+                normalize_windows_link_target(PathBuf::from(unsupported)),
+                None,
+                "{unsupported}"
+            );
+        }
+        assert_eq!(
+            normalize_windows_link_target(PathBuf::from("relative/target.txt")),
+            Some(PathBuf::from("relative/target.txt"))
+        );
+        let f = fixture();
+        let bundled = f.roots.app_data.join("bundle/skills");
+        std::fs::create_dir_all(&bundled).unwrap();
+        let roots = f.roots.clone().with_agent_skills(&bundled);
+        assert_eq!(roots.agent_skills, Some(resolved(&bundled)));
+        assert_eq!(
+            roots.agent_skills_declared,
+            Some(plain_path(lexical(&bundled)))
+        );
+    }
+
+    #[test]
+    fn containment_requires_verified_identity_for_aliases_and_rejects_distinct_case_siblings() {
+        let root = Path::new("/vol/Research");
+        let alias = Path::new("/vol/RESEARCH/notes/plan.md");
+        let missing_leaf = Path::new("/vol/RESEARCH/new-dir/report.md");
+
+        // Ordinary case-insensitive alias shares the root's filesystem identity -> inside,
+        // and a missing leaf binds through that verified ancestor.
+        let alias_lookup = |path: &Path| {
+            if path == Path::new("/vol/Research") || path == Path::new("/vol/RESEARCH") {
+                PathIdentity::Found((1, 42))
+            } else if path == Path::new("/vol/RESEARCH/notes")
+                || path == Path::new("/vol/RESEARCH/notes/plan.md")
+            {
+                PathIdentity::Found((1, 100))
+            } else {
+                PathIdentity::Missing
+            }
+        };
+        assert_eq!(
+            below_with_identity(alias, root, alias_lookup),
+            Containment::Inside(vec!["notes".into(), "plan.md".into()])
+        );
+        assert_eq!(
+            below_with_identity(missing_leaf, root, alias_lookup),
+            Containment::Inside(vec!["new-dir".into(), "report.md".into()])
+        );
+
+        // Distinct sibling directories under a case-sensitive parent have different IDs -> outside!
+        let sibling_lookup = |path: &Path| {
+            if path == Path::new("/vol/Research") {
+                PathIdentity::Found((1, 42))
+            } else if path == Path::new("/vol/RESEARCH") {
+                PathIdentity::Found((1, 99))
+            } else if path == Path::new("/vol/RESEARCH/notes")
+                || path == Path::new("/vol/RESEARCH/notes/plan.md")
+            {
+                PathIdentity::Found((1, 100))
+            } else {
+                PathIdentity::Missing
+            }
+        };
+        assert_eq!(
+            below_with_identity(alias, root, sibling_lookup),
+            Containment::Outside
+        );
+        assert_eq!(
+            below_with_identity(missing_leaf, root, sibling_lookup),
+            Containment::Outside
+        );
+
+        // Inaccessible ancestor fails closed as Indeterminate (excluded from grants, protected in deny rules).
+        let inaccessible_lookup = |path: &Path| {
+            if path == Path::new("/vol/Research") {
+                PathIdentity::Found((1, 42))
+            } else if path == Path::new("/vol/RESEARCH") {
+                PathIdentity::Inaccessible
+            } else {
+                PathIdentity::Missing
+            }
+        };
+        assert!(matches!(
+            below_with_identity(missing_leaf, root, inaccessible_lookup),
+            Containment::Outside | Containment::Indeterminate
+        ));
+        assert!(!matches!(
+            below_with_identity(missing_leaf, root, inaccessible_lookup),
+            Containment::Inside(_)
+        ));
+    }
+
+    #[test]
+    fn metadata_verification_failure_is_refused_rather_than_treated_as_unlinked() {
+        let f = fixture();
+        let target = f.roots.workspace.join("notes/plan.md");
+        for tool in ["read", "write", "edit"] {
+            assert_eq!(
+                decide_with_probe(&request(tool, &target), &f.roots, Exposure::Clean, |_| {
+                    TargetProbe::Inaccessible
+                }),
+                NativeDecision::Refuse(NativeRefusal::Inaccessible),
+                "{tool}"
+            );
+            assert_eq!(
+                decide_with_probe(&request(tool, &target), &f.roots, Exposure::Clean, |_| {
+                    TargetProbe::Other
+                }),
+                NativeDecision::Refuse(NativeRefusal::Inaccessible),
+                "{tool}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bundled_skills_declared_alias_enforces_escape_and_sibling_boundaries() {
+        let f = fixture();
+        let real_install = f.roots.app_data.join("real-install/agent");
+        let real_skills = real_install.join("skills");
+        std::fs::create_dir_all(real_skills.join("lens")).unwrap();
+        std::fs::write(real_skills.join("lens/SKILL.md"), "skill").unwrap();
+        std::fs::write(real_install.join("SYSTEM.md"), "prompt").unwrap();
+        std::fs::write(real_install.join("AGENTS.md"), "prompt instructions").unwrap();
+
+        let alias_parent = f.roots.app_data.join("alias-install");
+        std::os::unix::fs::symlink(f.roots.app_data.join("real-install"), &alias_parent).unwrap();
+        let alias_skills = alias_parent.join("agent/skills");
+
+        let outside = f.roots.workspace.join("ordinary.txt");
+        std::fs::write(&outside, "outside workspace data").unwrap();
+        std::os::unix::fs::symlink(&outside, real_skills.join("lens/escape.md")).unwrap();
+
+        let roots = f.roots.clone().with_agent_skills(&alias_skills);
+        // Escape symlink accessed through either declared alias or resolved path is refused as Outside.
+        for escape in [
+            alias_skills.join("lens/escape.md"),
+            real_skills.join("lens/escape.md"),
+        ] {
+            assert_eq!(
+                classify(&escape, &roots).class,
+                PathClass::Outside,
+                "{}",
+                escape.display()
+            );
+            assert_eq!(
+                decided(&request("read", &escape), &roots, Exposure::Clean),
+                "refuse outside"
+            );
+        }
+        // Sibling prompt/instruction files stay AppPrivate through both spellings.
+        for sibling in [
+            alias_parent.join("agent/SYSTEM.md"),
+            real_install.join("SYSTEM.md"),
+            alias_parent.join("agent/AGENTS.md"),
+            real_install.join("AGENTS.md"),
+        ] {
+            assert_eq!(
+                classify(&sibling, &roots).class,
+                PathClass::AppPrivate,
+                "{}",
+                sibling.display()
+            );
+            assert_eq!(
+                decided(&request("read", &sibling), &roots, Exposure::Clean),
+                "refuse app_private"
+            );
+        }
+    }
+
+    #[test]
+    fn missing_deny_root_matches_exact_folds_when_applicable_and_rejects_distinct_siblings() {
+        let missing_deny = Path::new("/vol/Research/.loupist");
+        let exact = Path::new("/vol/Research/.loupist/secrets.json");
+        let case_variant = Path::new("/vol/Research/.LOUPIST/secrets.json");
+        let distinct_sibling_variant = Path::new("/vol/RESEARCH/.loupist/secrets.json");
+
+        let single_parent_lookup = |path: &Path| {
+            if path == Path::new("/vol/Research") {
+                PathIdentity::Found((1, 42))
+            } else if path == Path::new("/vol/RESEARCH") {
+                PathIdentity::Found((1, 99))
+            } else {
+                PathIdentity::Missing
+            }
+        };
+
+        assert_eq!(
+            below_with_identity(exact, missing_deny, single_parent_lookup),
+            Containment::Inside(vec!["secrets.json".into()])
+        );
+        let expected_variant = if cfg!(windows) {
+            Containment::Indeterminate
+        } else {
+            Containment::Outside
+        };
+        assert_eq!(
+            below_with_identity(case_variant, missing_deny, single_parent_lookup),
+            expected_variant
+        );
+        assert_eq!(
+            below_with_identity(distinct_sibling_variant, missing_deny, single_parent_lookup),
+            Containment::Outside
+        );
+    }
+
+    #[test]
+    fn windows_dos_device_normalization_handles_utf8_and_rejects_unrooted_targets() {
+        for (input, expected) in [
+            (r"\\?\C:\자료\보고서.xlsx", Some(r"C:\자료\보고서.xlsx")),
+            (r"\??\C:\자료", Some(r"C:\자료")),
+            (r"\\?\D:\αβ\file.txt", Some(r"D:\αβ\file.txt")),
+            (r"\\?\C:/자료/report.csv", Some(r"C:/자료/report.csv")),
+            (
+                r"\??\UNC\server\공유\자료.txt",
+                Some(r"\\server\공유\자료.txt"),
+            ),
+            (r"\\?\UNC\server\share", Some(r"\\server\share")),
+        ] {
+            assert_eq!(
+                normalize_windows_link_target(PathBuf::from(input)),
+                expected.map(PathBuf::from),
+                "{input}"
+            );
+        }
+
+        for rejected in [
+            r"\\?\C:",
+            r"\??\C:",
+            r"\??\C:relative.txt",
+            "C:",
+            "C:relative.txt",
+            r"\\?\UNC\",
+            r"\\?\UNC\server",
+            r"\??\UNC\server\",
+            r"\\?\UNC\자료",
+            r"\\?\UNC\\share\file",
+            r"\??\UNC\server\\file",
+            r"//./PhysicalDrive0",
+            r"//?/C:/secret.txt",
+        ] {
+            assert_eq!(
+                normalize_windows_link_target(PathBuf::from(rejected)),
+                None,
+                "{rejected}"
+            );
+        }
+    }
+
+    #[test]
+    fn missing_bundled_skills_root_fails_closed_even_if_created_later() {
+        let f = fixture();
+        let missing_skills = f.roots.app_data.join("late-bundle/skills");
+        let roots = f.roots.clone().with_agent_skills(&missing_skills);
+        assert_eq!(roots.agent_skills, None);
+        assert_eq!(
+            roots.agent_skills_declared,
+            Some(plain_path(lexical(&missing_skills)))
+        );
+        assert_eq!(roots.agent_skills_reserved, Some(resolved(&missing_skills)));
+        assert_eq!(roots.agent_skills_identity, None);
+
+        std::fs::create_dir_all(missing_skills.join("lens")).unwrap();
+        let later = missing_skills.join("lens/SKILL.md");
+        std::fs::write(&later, "skill").unwrap();
+        assert_eq!(classify(&later, &roots).class, PathClass::AppPrivate);
+        assert_eq!(
+            decided(&request("read", &later), &roots, Exposure::Clean),
+            "refuse app_private"
+        );
+    }
+
+    #[test]
+    fn failed_skills_binding_inside_workspace_keeps_sibling_prompt_and_late_skills_denied() {
+        let f = fixture();
+        let agent = f.roots.workspace.join("agent");
+        std::fs::create_dir_all(&agent).unwrap();
+        let sibling_system = agent.join("SYSTEM.md");
+        std::fs::write(&sibling_system, "locked prompt").unwrap();
+        let missing_skills = agent.join("skills");
+
+        let roots = f.roots.clone().with_agent_skills(&missing_skills);
+        assert_eq!(roots.agent_skills, None);
+        assert_eq!(roots.agent_skills_identity, None);
+
+        for tool in ["read", "write", "edit", "ls", "find", "grep"] {
+            assert_eq!(
+                classify(&sibling_system, &roots).class,
+                PathClass::AppPrivate
+            );
+            assert_eq!(
+                decided(&request(tool, &sibling_system), &roots, Exposure::Clean),
+                "refuse app_private",
+                "sibling SYSTEM.md must stay AppPrivate for {tool}"
+            );
+        }
+
+        // Creating the skills directory after failed bind still denies read and write.
+        std::fs::create_dir_all(missing_skills.join("lens")).unwrap();
+        let late_skill = missing_skills.join("lens/SKILL.md");
+        std::fs::write(&late_skill, "late skill").unwrap();
+        for tool in ["read", "write", "edit", "ls", "find", "grep"] {
+            assert_eq!(classify(&late_skill, &roots).class, PathClass::AppPrivate);
+            assert_eq!(
+                decided(&request(tool, &late_skill), &roots, Exposure::Clean),
+                "refuse app_private",
+                "late skills dir must stay AppPrivate for {tool}"
+            );
+        }
+
+        #[cfg(unix)]
+        {
+            let link_to_system = f.roots.workspace.join("notes/system-alias.md");
+            std::os::unix::fs::symlink(&sibling_system, &link_to_system).unwrap();
+            let link_to_skill = f.roots.workspace.join("notes/late-skill-alias.md");
+            std::os::unix::fs::symlink(&late_skill, &link_to_skill).unwrap();
+            for alias in [&link_to_system, &link_to_skill] {
+                assert_eq!(classify(alias, &roots).class, PathClass::AppPrivate);
+                assert_eq!(
+                    decided(&request("read", alias), &roots, Exposure::Clean),
+                    "refuse app_private"
+                );
+                assert_eq!(
+                    decided(&request("write", alias), &roots, Exposure::Clean),
+                    "refuse app_private"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn private_attachment_and_scratch_roots_stay_disabled_when_absent_and_refuse_symlinks() {
+        let temporary = tempfile::tempdir().unwrap();
+        let base = temporary
+            .path()
+            .canonicalize()
+            .unwrap_or_else(|_| temporary.path().to_path_buf());
+        let workspace = base.join("ws");
+        let app_data = base.join("app");
+        let loupist_data = base.join("loupist-data");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(app_data.join("loupists/l1/pi-runtime/chat-1")).unwrap();
+        std::fs::create_dir_all(loupist_data.join("loupists/l1/attachments")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret.txt"), "outside-secret").unwrap();
+
+        // 1. Absent attachment directory stays disabled for the entire turn even if created later.
+        let absent_attachments = loupist_data.join("loupists/l1/attachments/chat-none");
+        let scratch = app_data.join("loupists/l1/pi-runtime/chat-1/temp");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let roots_absent = NativeRoots::new(
+            &workspace,
+            &app_data,
+            &app_data,
+            &loupist_data,
+            &scratch,
+            &absent_attachments,
+            None,
+        );
+        assert!(roots_absent.attachments_anchor.is_none());
+        std::fs::create_dir_all(&absent_attachments).unwrap();
+        let late_file = absent_attachments.join("late.txt");
+        std::fs::write(&late_file, "late").unwrap();
+        assert_eq!(
+            classify(&late_file, &roots_absent).class,
+            PathClass::AppPrivate
+        );
+        assert_eq!(
+            decided(&request("read", &late_file), &roots_absent, Exposure::Clean),
+            "refuse app_private"
+        );
+
+        // 2. Valid pinned attachment directory admits reads and refuses writes.
+        let deletion_root =
+            crate::fs::secure_delete::SecureDeletionRoot::open(&loupist_data).unwrap();
+        let att_guard = deletion_root
+            .pin_existing_directory(Path::new("loupists/l1/attachments/chat-none"))
+            .unwrap()
+            .expect("created attachment dir must pin");
+        let roots_pinned = roots_absent
+            .clone()
+            .with_bound_attachments(&absent_attachments, Some(&att_guard));
+        assert_eq!(
+            classify(&late_file, &roots_pinned).class,
+            PathClass::Attachments
+        );
+        assert_eq!(
+            decided(&request("read", &late_file), &roots_pinned, Exposure::Clean),
+            "allow"
+        );
+        assert_eq!(
+            decided(
+                &request("write", &late_file),
+                &roots_pinned,
+                Exposure::Clean
+            ),
+            "refuse app_private"
+        );
+
+        // 3. Symlinked attachment or scratch directory never binds to the symlink destination.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let sym_attachments = loupist_data.join("loupists/l1/attachments/chat-sym");
+            let sym_scratch = app_data.join("loupists/l1/pi-runtime/chat-sym/temp");
+            std::fs::create_dir_all(sym_scratch.parent().unwrap()).unwrap();
+            symlink(&outside, &sym_attachments).unwrap();
+            symlink(&outside, &sym_scratch).unwrap();
+            let roots_sym = NativeRoots::new(
+                &workspace,
+                &app_data,
+                &app_data,
+                &loupist_data,
+                &sym_scratch,
+                &sym_attachments,
+                None,
+            );
+            assert!(roots_sym.attachments_anchor.is_none());
+            assert!(roots_sym.scratch_anchor.is_none());
+            assert_eq!(
+                classify(&outside.join("secret.txt"), &roots_sym).class,
+                PathClass::Outside
+            );
+            assert_eq!(
+                decided(
+                    &request("read", sym_attachments.join("secret.txt")),
+                    &roots_sym,
+                    Exposure::Clean
+                ),
+                "refuse outside"
+            );
+            assert_eq!(
+                decided(
+                    &request("write", sym_scratch.join("secret.txt")),
+                    &roots_sym,
+                    Exposure::Clean
+                ),
+                "refuse outside"
+            );
         }
     }
 }

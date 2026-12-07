@@ -3,6 +3,12 @@ name: Loupist Windows x64 QA
 on:
   push:
     branches: [codex/windows-x64-qa, codex/joint-v0.2.0]
+  pull_request:
+    paths:
+      - 'apps/loupist/src-tauri/**'
+      - 'apps/loupist/scripts/**'
+      - 'apps/loupist/agent/**'
+      - '.github/workflows/windows-compatibility.yml'
 
 permissions:
   contents: read
@@ -26,7 +32,7 @@ jobs:
         with:
           rust: "true"
           save-cache: "false"
-      - name: Run Windows workspace host regressions
+      - name: Run Windows host regressions
         working-directory: apps/loupist/src-tauri
         shell: pwsh
         run: |
@@ -43,10 +49,58 @@ jobs:
           $mt = Get-ChildItem "$kits/*/x64/mt.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           & $mt.FullName -nologo -manifest $manifest "-outputresource:$($test[0].FullName);#1"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $test[0].FullName python_run::snapshot:: python_run::supervise:: python_run::windows_runtime:: `
-            providers::custom::tests:: startup_removes_orphan_custom_status_rows_but_keeps_manifest_entries bounded_read_rejects_an_absent_file_below_a_junction `
-            commands::provider_runtimes:: support_launch_starts_on_the_manifest_bootstrap util::windows_reveal::tests:: commands::clipboard::windows::tests:: fs::workspace_files::tests:: python_run::workbook::tests:: exact_bytes_ single_process_job_refuses_descendants `
-            first_attachment_is_readable_in_the_same_turn_python_snapshot prepare_reuses_the_thread_and_wipe_keeps_only_the_runtime_directory
+          $filters = @(
+            'agent_harness::native_policy::tests::'
+            'app::tests::google_antigravity_offered_models_persist_visibility_through_catalog_view'
+            'app::tests::live_instance_lock_cannot_be_replaced'
+            'chat::execution_session::tests::prepare_reuses_the_thread_and_wipe_keeps_only_the_runtime_directory'
+            'commands::chat_runtime::tests::admission::first_attachment_is_readable_in_the_same_turn_python_snapshot'
+            'commands::clipboard::dib::tests::'
+            'commands::clipboard::windows::tests::'
+            'commands::export_trust::tests::'
+            'commands::provider_runtimes::'
+            'commands::tool_executor::tests::untrusted_text::a_clean_reply_allows_instruction_writes_after_an_earlier_untrusted_reply'
+            'commands::tool_executor::tests::untrusted_text::a_retained_news_dataset_queried_later_is_delimited_and_numeric_rows_are_not'
+            'commands::tool_executor::tests::untrusted_text::a_saved_user_provided_source_comes_back_delimited_and_pauses_commands'
+            'commands::tool_executor::tests::untrusted_text::a_saved_web_source_comes_back_delimited_and_pauses_commands_in_a_later_turn'
+            'commands::tool_executor::tests::untrusted_text::files_outside_the_loupist_folder_are_refused_with_a_way_forward'
+            'commands::tool_executor::tests::untrusted_text::saved_numeric_market_data_and_the_users_own_file_come_back_without_pausing'
+            'commands::tool_executor::tests::untrusted_text::web_text_reaches_the_model_delimited_and_pauses_commands_and_instruction_writes'
+            'commands::tool_executor::tests::workspace::'
+            'custom_connections::config::tests::'
+            'fs::artifact_trust::tests::'
+            'fs::loupist_root::windows_tests::'
+            'fs::secure_delete::tests::'
+            'fs::tests::'
+            'fs::windows::tests::'
+            'fs::workspace_document::tests::'
+            'fs::workspace_files::tests::'
+            'keychain_operation::tests::'
+            'mcp::tests::runtime_discovery_requires_the_manifest_lock_digest'
+            'pi::tests::'
+            'process_lease::tests::windows_tests::'
+            'providers::custom::tests::'
+            'providers::unknown::tests::startup_removes_orphan_custom_status_rows_but_keeps_manifest_entries'
+            'python_run::case_collision_tests::'
+            'python_run::snapshot::tests::'
+            'python_run::supervise::tests::'
+            'python_run::windows_runtime::tests::'
+            'python_run::workbook::tests::'
+            'scoped_config::tests::persisting_updates_over_existing_config_preserves_content_and_clears_temporary_attributes'
+            'sharing::commands::share::credential_scan_tests::'
+            'skills::tests::'
+            'updater::tests::'
+            'util::windows_reveal::tests::'
+            'web::browser::history::tests::'
+          )
+          $testNames = & $test[0].FullName --list | ForEach-Object {
+            if ($_ -cmatch '^(.+): test$') { $Matches[1] }
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($filter in $filters) {
+            if (-not ($testNames -clike "*$filter*")) { throw "No Windows tests match $filter." }
+          }
+          & $test[0].FullName @filters
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # Only the disposable runner's interactive clipboard is touched.
           Add-Type -AssemblyName System.Windows.Forms

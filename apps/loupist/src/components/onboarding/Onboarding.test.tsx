@@ -100,14 +100,14 @@ it("cancels OAuth, ignores its stale completion, and retries provider errors", a
   const cancel = vi.spyOn(bridge, "providerConnectCancel").mockResolvedValue();
   const user = await start(bridge);
   expect(screen.queryByRole("button", { name: "New Loupist" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+  await user.click(screen.getByRole("button", { name: /^Continue with ChatGPT/ }));
   expect(connect).toHaveBeenLastCalledWith("openai", expect.any(Function));
   expect(screen.getByRole("status")).toHaveTextContent("Finish signing in to ChatGPT in your browser");
   await user.click(screen.getByRole("button", { name: "Cancel" }));
   expect(cancel).toHaveBeenCalledTimes(1);
   await act(async () => { resolve(catalog); await pending; });
   expect(screen.queryByText(/Connected to/)).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+  await user.click(screen.getByRole("button", { name: /^Continue with ChatGPT/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Sign-in expired");
   await user.click(screen.getByRole("button", { name: "Try again" }));
   await createLoupist(user);

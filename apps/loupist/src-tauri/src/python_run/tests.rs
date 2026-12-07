@@ -743,8 +743,15 @@ fn writeback_admits_files_in_path_order_and_marks_only_overflow_at_the_file_cap(
 #[test]
 fn writeback_rechecks_new_paths_against_the_host_policy() {
     let mut fixture = sample();
-    fixture.roots.app_data = workspace(&fixture).join("notes/private");
-    fixture.roots.global = workspace(&fixture).join("notes/instructions");
+    fixture.roots = crate::agent_harness::native_policy::NativeRoots::new(
+        &fixture.roots.workspace,
+        &workspace(&fixture).join("notes/instructions"),
+        &workspace(&fixture).join("notes/private"),
+        &fixture.roots.loupist_data,
+        &fixture.roots.scratch,
+        &fixture.roots.attachments,
+        fixture.roots.home.as_deref(),
+    );
     let prepared = prepare(&fixture);
     for relative in [
         "notes/research.git/config",
@@ -1070,8 +1077,15 @@ fn managed_workspace_reads_input_and_copies_back_outputs_without_app_data() {
         .join("loupists/portfolio-012345678abc");
     fs::create_dir_all(managed.parent().unwrap()).unwrap();
     fs::rename(&fixture.roots.workspace, &managed).unwrap();
-    fixture.roots.workspace = managed;
-    fixture.roots.loupist_data = fixture.roots.workspace.join(".loupist");
+    fixture.roots = crate::agent_harness::native_policy::NativeRoots::new(
+        &managed,
+        &fixture.roots.global,
+        &fixture.roots.app_data,
+        &managed.join(".loupist"),
+        &fixture.roots.scratch,
+        &fixture.roots.attachments,
+        fixture.roots.home.as_deref(),
+    );
     let value = run_python(
         &fixture,
         r#"

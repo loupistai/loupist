@@ -244,7 +244,12 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
   if (!current) return error ? <div className="knowledge-settings-error"><p role="alert">{error}</p><Button type="button" variant="outline" onClick={() => setReload((value) => value + 1)}>{t("worldProcessingSettings.tryAgain")}</Button></div> : <p role="status">{t("worldProcessingSettings.openingWorldProcessingSettings")}</p>;
   const { draft, view, catalog } = current;
   const busy = action !== null || recovering;
-  const models = catalog.models.filter((model) => model.credential_source !== "missing" && catalog.providers.find((provider) => provider.id === model.provider)?.credential_source !== "missing");
+  const providersById = [...catalog.providers, ...catalog.custom_providers];
+  const models = catalog.models.filter((model) =>
+    model.provider !== "google-antigravity"
+    && model.credential_source !== "missing"
+    && providersById.find((provider) => provider.id === model.provider)?.credential_source !== "missing",
+  );
   const readinessLabel = view.readiness.status === "model_required" && !models.length ? t("worldProcessingSettings.waitingForAProvider") : worldReadinessLabels()[view.readiness.status];
   const readinessMessage = (view.readiness.note ? readinessNotes()[view.readiness.note] : null) || (!models.length ? t("worldProcessingSettings.noConnectedModelsConnectAProviderToStartProcessing") : null);
   const following = draft.worldModelChoice === "recommended";

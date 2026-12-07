@@ -39,10 +39,78 @@ pub(crate) fn open(url: &str) -> io::Result<()> {
         Ok(())
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        open_windows_url(url)
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         open::that(url)
     }
+}
+
+#[cfg(windows)]
+struct ComApartment(bool);
+
+#[cfg(windows)]
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe {
+                windows::Win32::System::Com::CoUninitialize();
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn open_windows_url(url: &str) -> io::Result<()> {
+    use windows::{
+        core::PCWSTR,
+        Win32::{
+            Foundation::RPC_E_CHANGED_MODE,
+            System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE},
+            UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        },
+    };
+
+    // Callers validate HTTP(S) URLs before reaching here. Keep wide encoding NUL-terminated.
+    let mut verb: Vec<u16> = "open".encode_utf16().collect();
+    verb.push(0);
+    let mut target: Vec<u16> = url.encode_utf16().collect();
+    if target.contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "URL contains a NUL byte",
+        ));
+    }
+    target.push(0);
+
+    let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    if init != RPC_E_CHANGED_MODE {
+        init.ok().map_err(io::Error::other)?;
+    }
+    let _guard = ComApartment(init.is_ok());
+
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(target.as_ptr()),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    let code = result.0 as usize;
+    if code <= 32 {
+        return Err(io::Error::other(format!(
+            "ShellExecuteW failed with code {code}: {}",
+            io::Error::last_os_error()
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]

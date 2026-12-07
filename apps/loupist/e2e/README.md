@@ -123,8 +123,9 @@ the Following asset sidebar and Bot draft handoff, Updates settings
 with a blocker, the update offer over Chat, and dismissal of a forwarded
 question from the Needs you worklist and its settled status in Bot. The same matrix runs in
 `sh apps/loupist/scripts/check.sh web --only chat-layout`. Successful cells
-record measurements and timings. Failed cells keep the first settled PNG and
-JSON beside the preview manifest under `apps/loupist/output/design/preview/`.
+record measurements and timings. Add `--scenarios following-few,asset-sidebar-contract`
+to check only those contracts across the same matrix. Failed cells keep the first
+settled PNG and JSON beside the preview manifest under `apps/loupist/output/design/preview/`.
 
 The cold-start report records `logoFirstPaintMs` only when the webview reports
 first contentful paint while the initial launch document is still visible.
@@ -137,7 +138,9 @@ The native smoke case seeds an ordinary local file and a populated session in
 a managed workspace in the isolated E2E profile. It exercises the slash, context and as-of
 popovers with WebDriver pointer actions at measured viewport coordinates in
 desktop English/light and minimum Korean/dark. At the minimum size it also
-checks the wrapped table in the seeded answer. The pointer actions prove WebView
+checks the wrapped table in the seeded answer. Geometry sampling uses animation
+frames or a 75 ms timer when WKWebView suspends frames in an occluded window.
+The pointer actions prove WebView
 targeting. Focused appearance and repaint belong to an owned-window capture and
 visual inspection during [release acceptance](../../../docs/release.md#candidate-update-qualification).
 
@@ -534,11 +537,11 @@ ends by running every case once. A new case follows these rules before it lands:
 
 | Case | Journey |
 | --- | --- |
-| `met-check` | macOS Apple Silicon (the scripted run). The followed asset's bot-delegated `AssetBotCard` pre-fills Bot's composer without sending, then reviews a proposed Fact changes check straight into Schedule, tests and turns it on, and Run now records where the feed stands. `e2e_fixture` (`seed: "ended-fact"`) publishes a Source dated today that ends a fact about that asset, and Run now meets the check: one run with the **Fixture learning model**, which reads the change again and cites its Source; Bot's post with the check's reading, its date and the data it read, then the run's explanation; Open shows the result, and its citation opens the Source at the passage in Evidence; the desktop notification is queued (`e2e_fixture` returns the queue, which an e2e build never hands to the OS). After a relaunch the post, the run and the met evaluation remain. Clicking the system notification stays in the release acceptance. |
+| `met-check` | macOS Apple Silicon (the scripted run). The followed asset's `AssetBriefDrawer` pre-fills Bot's composer without sending, then reviews a proposed Fact changes check straight into Schedule, tests and turns it on, and Run now records where the feed stands. `e2e_fixture` (`seed: "ended-fact"`) publishes a Source dated today that ends a fact about that asset, and Run now meets the check: one run with the **Fixture learning model**, which reads the change again and cites its Source; Bot's post with the check's reading, its date and the data it read, then the run's explanation; Open shows the result, and its citation opens the Source at the passage in Evidence; the desktop notification is queued (`e2e_fixture` returns the queue, which an e2e build never hands to the OS). After a relaunch the post, the run and the met evaluation remain. Clicking the system notification stays in the release acceptance. |
 | `answer-print` | The answer menu's Print on the knowledge fixture's saved answer: at `window.print` (the native panel the case stands in for) only the print sheet shows, with the answer and the AI notice and no controls, under the answer's title; `afterprint` removes the sheet and restores the window title. Saving the PDF stays in the release acceptance. |
 | `learning-off` | Loupist settings › Learning: the daily learning allowance refuses 5 (below one learning update) with its bound and keeps the saved value, then saves 0 and says learning runs are off. After a relaunch the field still reads 0 and says so, and the Loupist's configuration holds 0. |
 | `facts-left-out` | At launch the fixture adds a Source in Portuguese (amounts in BRL) whose World job finished and left out two facts whose figures are off by a magnitude (`LOUPIST_E2E_SCENARIOS=dropped-figures`). World's Library says on the Source's row that 2 facts were left out, and the Source reader says so beside its passage and lists each fact with the figure it stated. The figure check itself is the extraction's, covered by its Rust tests. |
-| `program-edit` | macOS Apple Silicon (the scripted first run). An `asset-daily` learning program on a followed asset appears on the bot-delegated `AssetBotCard` (with zero preset switches), finishes its first run with the **Fixture learning model**, and opens directly into Schedule from the card row. In Schedule the program editor (Edit) sets the depth to Deep and the time to another offered clock time, and Save closes it. After a relaunch the program's page shows the same Depth and When, and the editor opens on Deep and the saved time. |
+| `program-edit` | macOS Apple Silicon (the scripted first run). An `asset-daily` learning program on a followed asset appears in `AssetBriefDrawer` (with zero preset switches), finishes its first run with the **Fixture learning model**, and opens directly into Schedule from the drawer row. In Schedule the program editor (Edit) sets the depth to Deep and the time to another offered clock time, and Save closes it. After a relaunch the program's page shows the same Depth and When, and the editor opens on Deep and the saved time. |
 | `deep-research-defaults` | Save 60 minutes in Chat defaults, relaunch, and see 60 in the Deep Research chip. Change the default to 15 and verify it in a new draft. |
 | `lens-section-edit` | Edit Steps on the fixture Lens method, relaunch to see the saved text and Edited by you, and use Undo to recover the earlier text and authorship. |
 | `deep-research-continue` | macOS Apple Silicon. In English and Korean, choose a 15-minute chip, open the scripted plan, approve Start, Stop, and Continue in the same research session. Continue reads the saved checkpoint and finishes with a report. Keep learning carries the original question and report title to Bot. The localized Continue text and the stored limit and outcome survive relaunch. The Korean answer and both copy actions exclude a working note that stays in the timeline. |

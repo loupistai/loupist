@@ -197,6 +197,7 @@ while True:
             next_id: AtomicU64::new(1),
             host_context_file: None,
             broker_token: None,
+            _runtime: None,
         };
         timeout(Duration::from_secs(3), async {
             while !ready.is_file() {
@@ -896,4 +897,111 @@ async fn runtime_verification_does_not_block_the_async_worker() {
     assert!(futures_util::poll!(&mut verification).is_pending());
     release.send(()).unwrap();
     verification.await.unwrap();
+}
+
+#[test]
+fn runtime_tree_cache_detects_unexpected_files_added_after_initial_verification() {
+    let dir = tempfile::tempdir().unwrap();
+    let sub = dir.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::write(dir.path().join("entry.js"), b"console.log('ok');").unwrap();
+    std::fs::write(sub.join("helper.js"), b"export const ok = true;").unwrap();
+
+    let cache = PinnedRuntimeTreeCache::default();
+    let expected_digest = pi_runtime_tree_digest(&cache, dir.path()).unwrap().digest;
+
+    // First and second launches succeed cleanly with unchanged runtime directory.
+    assert!(verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest).is_ok());
+    assert!(verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest).is_ok());
+
+    // An extra benign file added before a later launch must still be detected & rejected.
+    std::fs::write(dir.path().join("unexpected-benign.txt"), b"added later").unwrap();
+    assert!(matches!(
+        verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest),
+        Err(PiError::UntrustedRuntime)
+    ));
+    assert!(
+        !cache
+            .files
+            .lock()
+            .unwrap()
+            .contains_key(&dir.path().join("unexpected-benign.txt")),
+        "cache must not retain entries from a rejected verification walk"
+    );
+}
+
+#[test]
+fn verified_runtime_tree_guard_does_not_mutate_directory_permissions_and_detects_tampering() {
+    let dir = tempfile::tempdir().unwrap();
+    let sub = dir.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::write(dir.path().join("entry.js"), b"console.log('ok');").unwrap();
+    std::fs::write(sub.join("helper.js"), b"export const ok = true;").unwrap();
+
+    #[cfg(unix)]
+    let (root_mode_before, sub_mode_before) = {
+        use std::os::unix::fs::PermissionsExt;
+        (
+            std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777,
+            std::fs::metadata(&sub).unwrap().permissions().mode() & 0o777,
+        )
+    };
+
+    let cache = PinnedRuntimeTreeCache::default();
+    let expected_digest = pi_runtime_tree_digest(&cache, dir.path()).unwrap().digest;
+
+    // Acquire overlapping guards without mutating directory permissions or ACLs.
+    let guard_a =
+        verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest).unwrap();
+    let guard_b =
+        verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest).unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777,
+            root_mode_before
+        );
+        assert_eq!(
+            std::fs::metadata(&sub).unwrap().permissions().mode() & 0o777,
+            sub_mode_before
+        );
+    }
+
+    drop(guard_a);
+    let guard_c =
+        verify_pinned_runtime_tree_with_cache(&cache, dir.path(), &expected_digest).unwrap();
+    drop(guard_b);
+    drop(guard_c);
+
+    // Permissions remain untouched regardless of guard lifetime.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777,
+            root_mode_before
+        );
+        assert_eq!(
+            std::fs::metadata(&sub).unwrap().permissions().mode() & 0o777,
+            sub_mode_before
+        );
+    }
+
+    // Live cache holds read-shared file handles on Windows, preventing overwrite until released.
+    #[cfg(windows)]
+    assert!(
+        std::fs::write(sub.join("helper.js"), b"export const ok = false;").is_err(),
+        "live runtime cache must hold non-writable handles on Windows"
+    );
+    drop(cache);
+
+    // Tampered file content is rejected on fresh verification.
+    std::fs::write(sub.join("helper.js"), b"export const ok = false;").unwrap();
+    let fresh_cache = PinnedRuntimeTreeCache::default();
+    assert!(matches!(
+        verify_pinned_runtime_tree_with_cache(&fresh_cache, dir.path(), &expected_digest),
+        Err(PiError::UntrustedRuntime)
+    ));
 }

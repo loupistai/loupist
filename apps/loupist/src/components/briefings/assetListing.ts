@@ -1,7 +1,9 @@
 import i18n, { type resources } from "@/i18n";
-import type { AssetReferenceFields } from "../../contracts/assets";
+import type { AssetPage, AssetReferenceFields } from "../../contracts/assets";
 import type { TaskSubject } from "../../contracts/generated/scheduled_tasks/types";
-import type { ScheduledTaskListItem } from "../../types";
+import type { ChatThread, ScheduledTaskListItem } from "../../types";
+import { readSentence } from "../assets/assetText";
+import { rowsFromFeed, worldChangeStatus } from "../assets/worldChanges";
 import { listingExchange } from "../assets/listingExchange";
 import { scheduledTaskTitle, unreadableTask } from "./scheduledPresentation";
 
@@ -37,8 +39,89 @@ export function listingLabel(language: string) {
   };
 }
 
-export function questionSubject(name: string, ticker?: string | null, exchange?: string | null) {
-  return ticker ? name + " (" + [ticker, exchange].filter(Boolean).join(", ") + ")" : name;
+/**
+ * Clean subject label for Chat drafts: includes the ticker in parentheses when distinct from
+ * the display name, without appending raw exchange codes (e.g. KP, KS, US).
+ */
+export function questionSubject(name: string, ticker?: string | null) {
+  const cleanName = name.trim();
+  const cleanTicker = ticker?.trim();
+  if (!cleanTicker) return cleanName;
+  if (cleanName.toLowerCase() === cleanTicker.toLowerCase()) return cleanName;
+  if (cleanName.toLowerCase().includes(`(${cleanTicker.toLowerCase()})`)) return cleanName;
+  return `${cleanName} (${cleanTicker})`;
+}
+
+/** Concise 1-line highlight of what the agent has learned about an asset, or null when none yet. */
+export function assetRowHighlight(page: AssetPage | null | undefined): string | null {
+  if (!page) return null;
+  if (page.read?.latestMove) {
+    const text = readSentence(page.read).text.trim();
+    if (text) return text;
+  }
+  const feedRows = rowsFromFeed(page.sinceRead?.changes ?? [], page.sinceRead?.lens ?? []);
+  const firstFeed = feedRows[0];
+  if (firstFeed) return [worldChangeStatus(firstFeed), firstFeed.proposition].filter(Boolean).join(" · ");
+  const firstReason = page.reasons[0]?.text?.trim();
+  return firstReason || null;
+}
+
+function matchesTicker(title: string, ticker: string): boolean {
+  const escaped = ticker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "iu").test(title);
+}
+
+/** Related non-home research sessions linked via notes, tasks, memory/evidence refs, or title. */
+export function relatedResearchSessions(
+  threads: readonly ChatThread[],
+  input: {
+    assetId: string;
+    name: string;
+    rawName?: string;
+    ticker?: string | null;
+    aliases?: readonly string[];
+    entityId?: string | null;
+    originChatIds?: readonly (string | undefined)[];
+    taskThreadIds?: readonly (string | null | undefined)[];
+    limit?: number;
+  },
+): ChatThread[] {
+  const linkedIds = new Set(
+    [...(input.originChatIds ?? []), ...(input.taskThreadIds ?? [])]
+      .filter((id): id is string => typeof id === "string" && id.trim().length > 0),
+  );
+  const nameNeedles = [...new Set(
+    [input.name, input.rawName, ...(input.aliases ?? [])]
+      .map(value => value?.trim().toLowerCase() ?? "")
+      .filter(value => value.length >= 2),
+  )];
+  const ticker = input.ticker?.trim() ?? "";
+  const entityId = input.entityId?.trim() ?? "";
+  const seen = new Set<string>();
+  const matched: ChatThread[] = [];
+  for (const thread of threads) {
+    if (thread.home || seen.has(thread.id)) continue;
+    const byId = linkedIds.has(thread.id);
+    const byMessage = !byId && thread.messages.some(message =>
+      message.memory_refs?.some(ref =>
+        Boolean(entityId) && (ref.knowledge?.objectId === entityId || ref.knowledge?.recordId === entityId),
+      ) || message.evidence_refs?.some(ref =>
+        ref.tool_name === "asset_page_read" && ref.excerpt.includes(input.assetId),
+      ),
+    );
+    const titleLower = thread.title.toLowerCase();
+    const byTitle = !byId && !byMessage && (
+      nameNeedles.some(needle => titleLower.includes(needle))
+      || (ticker.length >= 2 && matchesTicker(thread.title, ticker))
+    );
+    if (byId || byMessage || byTitle) {
+      seen.add(thread.id);
+      matched.push(thread);
+    }
+  }
+  return matched
+    .sort((left, right) => (Date.parse(right.updated_at) || 0) - (Date.parse(left.updated_at) || 0))
+    .slice(0, input.limit ?? 5);
 }
 
 const subjectAsset = (subject: TaskSubject) => "asset" in subject ? subject.asset : null;
@@ -101,20 +184,25 @@ function assetTaskRank(task: ScheduledTaskListItem) {
 export function assetTasksFor(
   assetId: string,
   tasks: readonly ScheduledTaskListItem[],
-  assetName?: string | null,
+  assetName?: string | readonly (string | null | undefined)[] | null,
 ): ScheduledTaskListItem[] {
-  const normalizedName = assetName?.trim().toLowerCase() || "";
+  const candidates = Array.isArray(assetName) ? assetName : [assetName];
+  const normalizedNames = new Set(
+    candidates
+      .map(value => (typeof value === "string" ? value.trim().toLowerCase() : ""))
+      .filter(Boolean),
+  );
   return tasks
     .filter(task => {
       if (unreadableTask(task) || task.declined_in_visit !== undefined || task.kind === "briefing" || task.status === "completed") {
         return false;
       }
       if (taskCovers(task, assetId)) return true;
-      return Boolean(normalizedName)
-        && Boolean(task.subjects?.some(subject => "name" in subject && subject.name.trim().toLowerCase() === normalizedName));
+      return normalizedNames.size > 0
+        && Boolean(task.subjects?.some(subject => "name" in subject && normalizedNames.has(subject.name.trim().toLowerCase())));
     })
     .sort((left, right) =>
       assetTaskRank(left) - assetTaskRank(right)
-      || scheduledTaskTitle(left.kind, left.title, left.edition, left.preset).localeCompare(scheduledTaskTitle(right.kind, right.title, right.edition, right.preset)),
+      || scheduledTaskTitle(left).localeCompare(scheduledTaskTitle(right)),
     );
 }

@@ -1,11 +1,11 @@
 /* Connecting a model provider (providers spec §2.1–§2.2): onboarding step 2, the waiting card and the connect sheet. */
 
 /* Ways to connect: grouped ghost rows, no logos. */
-.connect-ways { display: grid; min-width: 0; }
+.connect-ways, .connect-sign-in { display: grid; min-width: 0; }
+.onboarding-step .connect-group-label,
 .connect-group-label { margin: var(--gg-space-4) 0 var(--gg-space-1); color: var(--gg-color-text-tertiary); font-size: var(--gg-text-caption); line-height: var(--gg-leading-caption); font-weight: var(--gg-weight-medium); }
+.connect-sign-in > .connect-group-label { margin-top: 0; }
 .connect-ways > .connect-group-label:first-child { margin-top: 0; }
-/* Onboarding zeroes paragraph margins (.onboarding-step p); a later group still opens with space above it. */
-.connect-ways > .connect-group-label:not(:first-child) { margin-top: var(--gg-space-4); }
 .connect-row { display: flex; align-items: center; gap: var(--gg-space-3); width: 100%; min-height: 44px; padding: 0 var(--gg-space-3); border: 0; border-radius: var(--gg-radius-sm); background: transparent; color: var(--gg-color-text-primary); font: inherit; font-size: var(--gg-text-body); line-height: var(--gg-leading-body); text-align: left; cursor: pointer; transition: background-color var(--gg-motion-instant) var(--gg-ease-out); }
 .connect-row:hover:not(:disabled) { background: var(--gg-color-bg-hover); }
 .connect-row:focus-visible { outline: 2px solid var(--gg-color-focus); outline-offset: 2px; }
@@ -17,7 +17,7 @@
 .connect-row:hover:not(:disabled) .connect-row-note { color: var(--gg-color-text-secondary); }
 .connect-row-chevron { flex: none; width: 16px; height: 16px; color: var(--gg-color-text-secondary); }
 .connect-recommended { flex: none; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
-.connect-more { margin-top: var(--gg-space-3); }
+.connect-more, .connect-dev-help { margin-top: var(--gg-space-3); }
 .connect-more > .ui-disclosure-body { gap: 0; padding-top: 0; }
 
 /* Provider state: text plus an 8 px dot, never color alone. */
@@ -26,8 +26,6 @@
 .connect-state[data-state="needs_reconnect"] .connect-state-dot { background: var(--gg-color-warning); }
 .connect-state[data-state="disconnected"] .connect-state-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--gg-color-border-strong); }
 
-/* Onboarding step 2. */
-.connect-primary-block { display: grid; gap: var(--gg-space-2); }
 .onboarding-step .connect-meta,
 .connect-meta { margin: 0; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
 
@@ -131,7 +129,7 @@
 .connect-test-result[data-outcome="ok"] svg { color: var(--gg-color-positive); }
 .connect-test-models { display: block; min-width: 0; max-height: 240px; margin: 0; padding: 0; overflow-y: auto; border: 0; }
 
-/* 700×560: the primary button and waiting card stay above the fold; the ways scroll inside the step. */
+/* 700×560: sign-in rows and the waiting card stay above the fold; other ways scroll inside the step. */
 @media (max-width: 760px) {
   .onboarding-window[data-onboarding="2"] { padding-inline: var(--gg-space-4); }
 }

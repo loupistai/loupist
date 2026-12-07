@@ -144,7 +144,11 @@ export async function settleRendered(selectors) {
   let previous = measure();
   const deadline = performance.now() + 750;
   while (performance.now() < deadline) {
-    await new Promise(resolve => requestAnimationFrame(resolve));
+    // An occluded WKWebView can suspend frames while layout is measurable.
+    await new Promise(resolve => {
+      const frame = requestAnimationFrame(() => { clearTimeout(timer); resolve(); });
+      const timer = setTimeout(() => { cancelAnimationFrame(frame); resolve(); }, 75);
+    });
     const current = measure();
     if (current.length === previous.length && current.every((value, i) => Math.abs(value - previous[i]) <= .5)) return;
     previous = current;

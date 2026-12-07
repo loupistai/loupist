@@ -216,10 +216,11 @@ export function AttentionWorklist({ bridge, loupists = [], open, initialReview, 
       <DialogHeader><DialogTitle ref={title}>{detail ? ownerName(detail) : t("shell.needsAttention")}</DialogTitle></DialogHeader>
       <DialogBody>
         {incomplete && <p role="status">{t("attention.unavailable")}{unavailable.length > 0 && ` (${unavailable.join(", ")})`} <Button variant="link" onClick={() => refreshAttention(bridge)}>{i18n.t("briefings:retry")}</Button></p>}
-        {detail ? <div ref={reviewPanel}><ReviewCard item={detail} bridge={bridge} />
-          {review && <Button type="button" variant="ghost" onClick={() => setReview(undefined)}><ChevronLeftIcon />{t("shell.needsAttention")}</Button>}
+        {detail ? <div ref={reviewPanel} className="attention-review-panel">
+          {review && <Button type="button" variant="ghost" size="sm" className="attention-review-back" onClick={() => setReview(undefined)}><ChevronLeftIcon />{t("shell.needsAttention")}</Button>}
+          <ReviewCard item={detail} bridge={bridge} />
         </div> : <>
-          {items.length === 0 && !incomplete && <p role="status">{snapshot ? t("palette.nothingWaiting") : i18n.t("common:spinner.loading")}</p>}
+          {items.length === 0 && !incomplete && <p role="status" className="attention-worklist-empty">{snapshot ? t("palette.nothingWaiting") : i18n.t("common:spinner.loading")}</p>}
           <ul ref={list} className="attention-worklist-rows">{items.map((item, i) => <WorklistRow key={attentionKey(item)} item={item} owner={ownerName(item)}
             disabled={Boolean(error) || submitting.has(attentionKey(item)) || isAttentionUnavailable(snapshot, item)}
             onReview={() => select(item, i)} onDismiss={() => void dismiss(item, i)} />)}</ul>

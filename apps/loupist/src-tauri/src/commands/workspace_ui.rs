@@ -2,7 +2,9 @@
 //! their targets; the existing file, artifact and Memory readers
 //! recheck Loupist ownership when the renderer opens a restored tab.
 
-use std::{collections::BTreeSet, fs::File, io::Read, path::Path};
+#[cfg(not(windows))]
+use std::fs::File;
+use std::{collections::BTreeSet, io::Read, path::Path};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};

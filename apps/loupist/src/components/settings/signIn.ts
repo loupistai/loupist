@@ -115,7 +115,10 @@ export function useSignIn(bridge: SignInBridge, onConnected: (provider: string, 
     } catch (cause) {
       if (id !== operation.current) return;
       if (cancelled.current || commandErrorCode(cause) === "cancelled") { setState({ phase: "idle" }); return; }
-      const coded = commandErrorCode(cause) === "provider_connect_failed" ? errorText(cause) : null;
+      const code = commandErrorCode(cause);
+      const coded = code === "provider_connect_failed" ? errorText(cause)
+        : provider === "google-antigravity" && code === "provider_unavailable" ? "other"
+        : null;
       const reason = failure ?? (coded && FAILURES.has(coded) ? coded as ProviderConnectFailure : null);
       // Opening the browser is never an error of its own: the card offers the link instead.
       setState({ phase: "error", provider, reason: reason === "browser_failed" ? "other" : reason, message: reason ? null : errorText(cause) });

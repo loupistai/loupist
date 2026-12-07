@@ -136,7 +136,7 @@ describe("useChatHandoffs", () => {
     const setMemoryPage = vi.fn();
     const { result, setTab, setActiveThreadForLoupist } = renderHandoff({ dispatchSurface, setMemoryPage });
     act(() => { result.current.handoff.askInChat("Watch bitcoin.", "home-lou"); });
-    expect(dispatchSurface).toHaveBeenCalledWith({ type: "closeAssetPage" });
+    expect(dispatchSurface).toHaveBeenCalledWith({ type: "closeFollowingAsset" });
     expect(setMemoryPage).toHaveBeenCalledWith(null);
     expect(setActiveThreadForLoupist).toHaveBeenCalledWith("lou", "home-lou");
     expect(setTab).toHaveBeenCalledWith("chat");
@@ -393,9 +393,9 @@ describe("useChatHandoffs", () => {
       createThreadForLoupist: (...args) => actions.result.current.createThreadForLoupist(...args),
     });
     act(() => { result.current.handoff.lookBack({ loupistId: "lou", journalId: "j", judgment: "cash", createdAtMs: 1 }); });
-    act(() => { surface.result.current.dispatch({ type: "openAssetPage", page: { loupistId: "lou", assetId: "nvda", key: 1 } }); });
+    act(() => { surface.result.current.dispatch({ type: "openFollowingAsset", target: { loupistId: "lou", assetId: "nvda", key: 1 } }); });
     await act(async () => { fulfill({ id: "new", loupist_id: "lou" }); await Promise.resolve(); });
-    expect(surface.result.current.surface.assetPage?.assetId).toBe("nvda");
+    expect(surface.result.current.surface.followingAsset?.assetId).toBe("nvda");
     expect(active).not.toHaveBeenCalled();
     expect(setActiveThreadForLoupist).not.toHaveBeenCalled();
     expect(result.current.drafts.get(chatSessionKey("lou", "new")).pins).toHaveLength(1);

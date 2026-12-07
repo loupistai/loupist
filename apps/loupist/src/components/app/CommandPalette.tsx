@@ -33,7 +33,8 @@ const groupLabel = (group: PaletteGroup) => group === "bot" ? t("thread.title") 
 export type PaletteAction = { id: string; label: string; keys?: string; aliases?: readonly string[]; run: () => void };
 
 type Row = { key: string; group: PaletteGroup; label: string; caption?: string; marker?: string; run: () => void };
-type ScheduledResult = Pick<InboxItem, "runId" | "taskId" | "kind" | "title"> & { atMs: number; preset?: ScheduledTask["preset"] };
+type ScheduledResult = Pick<InboxItem, "runId" | "taskId" | "kind" | "title"> & { atMs: number }
+  & Partial<Pick<ScheduledTask, "edition" | "preset" | "program" | "prompt">>;
 type LoupistIndex = { nodes: KnowledgeMapNode[]; principles: { recordId: string; statement: string; title?: string }[]; scheduledResults: ScheduledResult[] };
 const EMPTY_INDEX: LoupistIndex = { nodes: [], principles: [], scheduledResults: [] };
 type Loaded = {
@@ -169,9 +170,12 @@ export function CommandPalette({ open, onOpenChange, bridge, loupists, selectedL
         if (!scheduledResults.length) return;
         void Promise.resolve().then(() => bridge.scheduledTasksList({ loupist_id: loupistId })).then((tasks) => {
           if (!live) return;
-          const presets = new Map(tasks.map((task) => [task.id, task.preset]));
-          const resultsWithPresets = scheduledResults.map((result) => ({ ...result, preset: presets.get(result.taskId) }));
-          setLoaded((current) => patchLoupistIndex(current, loupistId, { scheduledResults: resultsWithPresets }));
+          const byId = new Map(tasks.map((task) => [task.id, task]));
+          const titledResults = scheduledResults.map((result) => {
+            const task = byId.get(result.taskId);
+            return { ...result, edition: task?.edition, preset: task?.preset, program: task?.program, prompt: task?.prompt };
+          });
+          setLoaded((current) => patchLoupistIndex(current, loupistId, { scheduledResults: titledResults }));
         }, () => undefined);
       }, () => undefined);
     }
@@ -240,7 +244,7 @@ export function CommandPalette({ open, onOpenChange, bridge, loupists, selectedL
       }
       for (const result of index.scheduledResults) {
         const date = formatDate(result.atMs, { year: undefined, month: "short", day: "numeric" });
-        const title = scheduledTaskTitle(result.kind, result.title, undefined, result.preset);
+        const title = scheduledTaskTitle(result);
         if (matches(q, title, result.title, date)) all.push({ key: `result:${loupistId}:${result.runId}`, group: "scheduledResults", label: title, caption: `${name} · ${date}`, run: () => onOpenScheduledResult(loupistId, result.runId) });
       }
     }

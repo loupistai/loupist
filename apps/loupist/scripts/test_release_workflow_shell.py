@@ -91,6 +91,37 @@ def unguarded_empty_array_expansions(text: str) -> list[str]:
 
 
 class ReleaseWorkflowShellTests(unittest.TestCase):
+    def test_rehearsal_wait_is_scoped_to_the_run_and_attempt(self):
+        waiter = Path(__file__).with_name("wait-for-rehearsal-artifact.sh")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            gh = root / "gh"
+            gh.write_text(
+                "#!/bin/sh\n"
+                'test "$2" = "repos/owner/app/actions/runs/123/artifacts?name=rehearsal-installer-4" || exit 9\n'
+                'if [ "$FAIL_API" = yes ]; then exit 7; fi\n'
+                "if [ -e slept ]; then echo 1; else echo 0; fi\n"
+            )
+            sleep = root / "sleep"
+            sleep.write_text("#!/bin/sh\ntouch slept\n")
+            gh.chmod(0o755)
+            sleep.chmod(0o755)
+            env = dict(
+                os.environ,
+                PATH=f"{root}:{os.environ['PATH']}",
+                GITHUB_REPOSITORY="owner/app",
+                GITHUB_RUN_ID="123",
+                GITHUB_RUN_ATTEMPT="4",
+            )
+            for fail_api, expected in [("no", 0), ("yes", 7)]:
+                result = subprocess.run(
+                    ["bash", str(waiter), "rehearsal-installer"],
+                    cwd=root,
+                    env=dict(env, FAIL_API=fail_api),
+                    timeout=3,
+                )
+                self.assertEqual(result.returncode, expected)
+
     def test_release_scripts_do_not_use_backtick_substitution(self):
         for name in NAMES:
             with self.subTest(workflow=name):

@@ -93,8 +93,8 @@ export function followingScenarios({ base, select, until }: Helpers): PreviewSce
       id: "following-many", title: "Following 100 assets, scrolled, with the field pinned under the header", follows: MANY,
       landmark: () => document.querySelectorAll(`${PAGE} .following-row`).length === 100 ? select(`${PAGE} .following-search`) : null,
       enter: async () => {
-        const route = await until(() => document.querySelector<HTMLElement>(".following-route"), "Following route missing");
-        route.scrollTop = 1400;
+        const pane = await until(() => document.querySelector<HTMLElement>(".following-pane, .following-route"), "Following pane missing");
+        pane.scrollTop = 1400;
       },
     }),
     scenario({ id: "following-long-names", title: "Following: long names, one in a listing's capitals, end in an ellipsis", follows: LONG, landmark: rows(4) }),

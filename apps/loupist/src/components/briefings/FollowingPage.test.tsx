@@ -6,6 +6,8 @@ import { createOwnedMockChatBridge } from "../../test/mockChatFixture";
 import type { LoupistSummary, ScheduledTaskListItem } from "../../types";
 import { AssetPageOpenerProvider, type OpenAssetPage } from "../assets/assetOpener";
 import { App } from "../../App";
+import { providerName } from "../../lib/marketProviderName";
+import { OpenProvider } from "../navigation/Open";
 import { FollowingPage, type FollowingPageProps } from "./FollowingPage";
 
 type Setup = (bridge: MockLoupistBridge, loupist: LoupistSummary) => Promise<unknown> | void;
@@ -17,7 +19,13 @@ async function fixture(setup?: Setup, props: Partial<FollowingPageProps> = {}) {
   const lookup = vi.spyOn(bridge, "assetLookup");
   const followName = vi.spyOn(bridge, "assetFollowName");
   const openAsset = vi.fn<OpenAssetPage>();
-  const view = render(<AssetPageOpenerProvider value={openAsset}><FollowingPage bridge={bridge} loupist={loupist!} {...props} /></AssetPageOpenerProvider>);
+  const view = render(
+    <OpenProvider open={vi.fn(async () => undefined)}>
+      <AssetPageOpenerProvider value={openAsset}>
+        <FollowingPage bridge={bridge} loupist={loupist!} {...props} />
+      </AssetPageOpenerProvider>
+    </OpenProvider>,
+  );
   await screen.findByTestId("following-page");
   await waitFor(() => expect(document.querySelector("[data-following-loading]")).toBeNull());
   return { bridge, loupist: loupist!, openAsset, view, lookup, followName, user: userEvent.setup() };
@@ -35,7 +43,13 @@ const settle = () => act(() => new Promise(resolve => setTimeout(resolve, 300)))
 /** The line under the results for one lookup state, once it shows. */
 const lookupLine = (state: string) => waitFor(() => { const line = document.querySelector<HTMLElement>(`[data-lookup="${state}"]`); expect(line).not.toBeNull(); return line!; });
 
-afterEach(() => { cleanup(); Reflect.deleteProperty(window.navigator, "onLine"); });
+afterEach(async () => {
+  cleanup();
+  Reflect.deleteProperty(window.navigator, "onLine");
+  if (i18n.language !== "en") {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
+});
 
 it("lists each followed asset by its name and reference fields, or Name only, sorted by name", async () => {
   await fixture(bridge => {
@@ -51,9 +65,9 @@ it("lists each followed asset by its name and reference fields, or Name only, so
   expect(screen.getByTestId("following-page")).not.toHaveTextContent(/\$|%|Alerts|Watching|Kind/iu);
 });
 
-it("keeps row price inside the open target and exposes the draft actions through the keyboard menu", async () => {
+it("opens the Agent Brief drawer with price click, exposes direct row Ask Bot in EN/KO, and opens keyboard menu actions", async () => {
   const ask = vi.fn();
-  const { openAsset, user } = await fixture((bridge, owner) => {
+  const { openAsset, loupist, user } = await fixture((bridge, owner) => {
     const asset = bridge.assets.installAsset(NVIDIA);
     bridge.assets.installPrice(owner.id, asset.assetId, { price: {
       value: 100, currency: "USD", currencySource: "result", date: "20261204", provider: "kis",
@@ -63,17 +77,39 @@ it("keeps row price inside the open target and exposes the draft actions through
   const item = row("NVIDIA CORP");
   const price = await within(item).findByText("$100.00");
   await user.click(price);
-  expect(openAsset).toHaveBeenCalledOnce();
+  expect(openAsset).not.toHaveBeenCalled();
+  const drawer = await screen.findByTestId("asset-brief-drawer");
+  expect(item).toHaveAttribute("data-selected", "true");
+  expect(drawer.querySelector("table")).toBeNull();
+  expect(await within(drawer).findByRole("heading", { level: 2, name: "NVIDIA CORP" })).toBeVisible();
+
+  await user.click(within(drawer).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByTestId("asset-brief-drawer")).toBeNull());
+
+  const askRowButton = within(item).getByRole("button", { name: `Ask ${loupist.name}` });
+  await user.click(askRowButton);
+  expect(ask).toHaveBeenLastCalledWith(
+    "Give me a quick update on NVIDIA CORP (NVDA): latest news, key developments, and what to watch next.",
+  );
+
   const trigger = within(item).getByRole("button", { name: "More for NVIDIA CORP" });
-  await user.tab();
+  trigger.focus();
   expect(trigger).toHaveFocus();
   await user.keyboard("{Enter}{Escape}");
   await waitFor(() => expect(trigger).toHaveFocus());
   await user.keyboard("{Enter}");
-  const action = await screen.findByRole("menuitem", { name: "Ask Bot" });
+  const action = await screen.findByRole("menuitem", { name: "Set up change alert" });
   expect(action).toHaveFocus();
   await user.keyboard("{Enter}");
-  expect(ask).toHaveBeenCalledExactlyOnceWith("NVIDIA CORP (NVDA, US) ");
+  expect(ask).toHaveBeenLastCalledWith(
+    "Set up a schedule to alert me on notable price moves, disclosures, or major news for NVIDIA CORP (NVDA). Propose the cadence and thresholds first so I can review.",
+  );
+
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  await user.click(within(item).getByRole("button", { name: `${loupist.name}에게 묻기` }));
+  expect(ask).toHaveBeenLastCalledWith(
+    "NVIDIA CORP (NVDA) 최근 동향과 핵심 이슈, 앞으로 지켜볼 포인트를 간단히 정리해 줘.",
+  );
 });
 
 it("shows each available stored price beside its followed asset", async () => {
@@ -172,11 +208,40 @@ it.each([true, false])("refreshes a row when background setup settles (price ava
   expect(row("Zeta Instruments")).toHaveTextContent(i18n.t("briefings:following.nameLookup", { loupist: loupist.name }));
 });
 
-it("opens an asset page from a row by its id", async () => {
-  const { openAsset, loupist, user, bridge } = await fixture(bridge => { bridge.assets.installAsset(NVIDIA); });
-  const [asset] = await bridge.assetsList({ loupistId: loupist.id });
+it("opens the Agent Brief drawer from a row, shows its 1-line highlight, switches rows cleanly, and dismisses on outside click", async () => {
+  const { loupist, user, bridge } = await fixture((bridge, owner) => {
+    const nvda = bridge.assets.installAsset(NVIDIA);
+    const samsung = bridge.assets.installAsset({ name: "삼성전자", ticker: "005930", exchange: "KP" });
+    bridge.assets.install(owner.id, samsung.assetId, {
+      reasons: [{ journalId: "j-sam", text: "HBM3E qualification stays on schedule.", createdAtMs: 1, updatedAtMs: 1 }],
+      lines: [],
+      history: [],
+      entityId: null,
+      map: null,
+      priceSetupRunning: false,
+      revision: 1,
+    });
+    expect(nvda.assetId).toBeTruthy();
+  });
+  const [nvdaAsset] = (await bridge.assetsList({ loupistId: loupist.id })).filter(a => a.name === "NVIDIA CORP");
+  expect(await within(row("삼성전자")).findByText("HBM3E qualification stays on schedule.")).toBeVisible();
+
   await user.click(screen.getByRole("button", { name: /^NVIDIA CORP/u }));
-  expect(openAsset).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: asset!.assetId, name: "NVIDIA CORP" });
+  expect(row("NVIDIA CORP")).toHaveAttribute("data-selected", "true");
+  expect(nvdaAsset?.assetId).toBeTruthy();
+  const drawer = await screen.findByTestId("asset-brief-drawer");
+  expect(await within(drawer).findByRole("heading", { level: 2, name: "NVIDIA CORP" })).toBeVisible();
+  expect(drawer.querySelector("table")).toBeNull();
+
+  // Clicking another row updates the drawer while keeping the list intact.
+  await user.click(screen.getByRole("button", { name: /^삼성전자/u }));
+  expect(row("삼성전자")).toHaveAttribute("data-selected", "true");
+  expect(row("NVIDIA CORP")).not.toHaveAttribute("data-selected", "true");
+  expect(await within(screen.getByTestId("asset-brief-drawer")).findByRole("heading", { level: 2, name: "삼성전자" })).toBeVisible();
+
+  // Outside click on empty list space dismisses the drawer.
+  fireEvent.pointerDown(field());
+  await waitFor(() => expect(screen.queryByTestId("asset-brief-drawer")).toBeNull());
 });
 
 it("says when nothing is followed and focuses the field", async () => {
@@ -278,11 +343,11 @@ it("follows the text as typed by name alone, from the last option or with the ar
   expect(lookup).not.toHaveBeenCalled();
 });
 
-it.each([NVIDIA, { name: "NVIDIA CORP" }])("opens the followed asset from the exact-name typed option ($figi)", async asset => {
+it.each([NVIDIA, { name: "NVIDIA CORP" }])("opens the followed asset in the drawer from the exact-name typed option ($figi)", async asset => {
   const { bridge, followName, lookup, loupist, openAsset, user } = await fixture(bridge => {
     bridge.assets.installAsset(asset);
   });
-  const [existing] = await bridge.assetsList({ loupistId: loupist.id });
+  await bridge.assetsList({ loupistId: loupist.id });
   await user.type(field(), "  nvidia corp  ");
   const typed = options().at(-1);
   expect(typed).toHaveAttribute("data-kind", "typed");
@@ -291,24 +356,27 @@ it.each([NVIDIA, { name: "NVIDIA CORP" }])("opens the followed asset from the ex
   await user.keyboard("{ArrowUp}");
   expect(field()).toHaveAttribute("aria-activedescendant", typed!.id);
   await user.keyboard("{Enter}");
-  expect(openAsset).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: existing!.assetId, name: asset.name });
+  const drawer = await screen.findByTestId("asset-brief-drawer");
+  expect(await within(drawer).findByRole("heading", { level: 2, name: "NVIDIA CORP" })).toBeVisible();
+  expect(openAsset).not.toHaveBeenCalled();
   expect(followName).not.toHaveBeenCalled();
   expect(lookup).not.toHaveBeenCalled();
 });
 
-it.each(["삼전", "005930"])("reopens the same verified listing when its previous name or ticker is entered: %s", async query => {
+it.each(["삼전", "005930"])("reopens the same verified listing in the drawer when its previous name or ticker is entered: %s", async query => {
   Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => false });
   const { bridge, loupist, openAsset, user } = await fixture(async (bridge, owner) => {
     const listing = { ticker: "005930", exchange: "KP" };
     await bridge.assetFollowName({ loupistId: owner.id, name: "삼전", reference: listing });
     await bridge.assetFollowName({ loupistId: owner.id, name: "삼성전자", reference: { ...listing, figi: "BBG000FV67Q4" } });
   });
-  const [existing] = await bridge.assetsList({ loupistId: loupist.id });
   await user.type(field(), query);
   const typed = options().at(-1)!;
   expect(typed).toHaveAccessibleName("Open 삼성전자, already followed");
   await user.click(typed);
-  expect(openAsset).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: existing!.assetId, name: "삼성전자" });
+  const drawer = await screen.findByTestId("asset-brief-drawer");
+  expect(await within(drawer).findByRole("heading", { level: 2, name: "삼성전자" })).toBeVisible();
+  expect(openAsset).not.toHaveBeenCalled();
   expect(await bridge.assetsList({ loupistId: loupist.id })).toHaveLength(1);
 });
 
@@ -336,7 +404,7 @@ it("says no listing matched, keeps Follow as typed, and Ask Bot drafts the reque
   expect(await screen.findByText("No listing matched. OpenFIGI matches English names and tickers, such as Apple or AAPL. You can still follow it as typed.")).toBeVisible();
   expect(options().map(item => item.dataset.kind)).toEqual(["typed"]);
   await user.click(screen.getByRole("button", { name: "Ask Bot to follow it" }));
-  expect(onAskInChat).toHaveBeenCalledWith("Follow “Hanbit Heavy”.");
+  expect(onAskInChat).toHaveBeenCalledWith("Find and follow “Hanbit Heavy”, and check its latest price and recent updates.");
 });
 
 it("words each lookup failure with the one thing to do about it", async () => {
@@ -680,6 +748,7 @@ it("stops following at once, moving focus to the next row, then the field; a fai
   const unfollow = vi.spyOn(bridge, "assetUnfollowWithTrackDaily");
   await stopFollowing(user, "Alpha");
   await waitFor(() => expect(screen.queryByText("Alpha", { selector: ".following-name" })).toBeNull());
+  expect(document.querySelector('[aria-live="polite"]')).toHaveTextContent("Removed Alpha from Following.");
   expect(unfollow).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: expect.stringMatching(/^ast_[0-9a-f]{16}$/u), pause: undefined });
   await waitFor(() => expect(within(row("Beta")).getByRole("button", { name: /^Beta/u })).toHaveFocus());
   bridge.assets.unfollowFails = true;
@@ -698,6 +767,27 @@ it("reads the list again when the host says assets changed", async () => {
   expect(await screen.findByText("NVIDIA CORP", { selector: ".following-name" })).toBeVisible();
 });
 
+it("withholds verdict chips until latestMove exists and resolves Korean market provider ids", async () => {
+  const { view } = await fixture((bridge, loupist) => {
+    const asset = bridge.assets.installAsset(NVIDIA);
+    bridge.assets.install(loupist.id, asset.assetId, {
+      read: { verdict: "weakening", basis: "prose", current: null, latestMove: null } as never,
+      lines: [],
+      history: [],
+      reasons: [],
+      entityId: null,
+      map: null,
+      priceSetupRunning: false,
+      revision: 1,
+    });
+  });
+  await screen.findByText("NVIDIA CORP", { selector: ".following-name" });
+  expect(within(row("NVIDIA CORP")).queryByText("Weakening")).toBeNull();
+  view.unmount();
+  expect(providerName("krx.market-data")).toBe("KRX");
+  expect(providerName("koreainvestment.market-data")).toBe("Korea Investment & Securities");
+});
+
 describe("in the app", () => {
   it("opens from Bot's Add assets to follow card with the field focused, and Ask Bot drafts into the composer", async () => {
     const bridge = createOwnedMockChatBridge();
@@ -712,12 +802,12 @@ describe("in the app", () => {
     await waitFor(() => expect(field()).toHaveFocus());
     await user.type(field(), "Hanbit Heavy{Enter}");
     await user.click(await screen.findByRole("button", { name: "Ask Bot to follow it" }, { timeout: 2000 }));
-    await waitFor(() => expect(document.querySelector<HTMLTextAreaElement>("textarea[data-chat-composer]")?.value).toContain("Follow “Hanbit Heavy”."));
+    await waitFor(() => expect(document.querySelector<HTMLTextAreaElement>("textarea[data-chat-composer]")?.value).toContain("Find and follow “Hanbit Heavy”, and check its latest price and recent updates."));
     const [loupist] = await bridge.loupistList();
     expect(await bridge.assetsList({ loupistId: loupist!.id })).toEqual([]);
   });
 
-  it("restores focus to the invoking Following row when returning via Asset Back (including unavailable assets) (Finding 9)", async () => {
+  it("restores focus to the invoking Following row when dismissing the Agent Brief drawer (including unavailable assets) (Finding 9)", async () => {
     const bridge = createOwnedMockChatBridge();
     const asset = bridge.assets.installAsset(NVIDIA);
     const user = userEvent.setup();
@@ -727,30 +817,26 @@ describe("in the app", () => {
     const openBtn = await within(row("NVIDIA CORP")).findByRole("button", { name: /^NVIDIA CORP/u });
     openBtn.focus();
     await user.click(openBtn);
-    await screen.findByRole("heading", { level: 1, name: "NVIDIA CORP" });
-    const backBtn = await screen.findByRole("button", { name: "Back to Following" });
-    await user.click(backBtn);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Back to Following" })).toBeNull());
+    const drawer = await screen.findByTestId("asset-brief-drawer");
+    await within(drawer).findByRole("heading", { level: 2, name: "NVIDIA CORP" });
+    expect(drawer.querySelector("table")).toBeNull();
+    await user.click(within(drawer).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByTestId("asset-brief-drawer")).toBeNull());
     await waitFor(() => expect(within(row("NVIDIA CORP")).getByRole("button", { name: /^NVIDIA CORP/u })).toHaveFocus());
 
-    // Also verify unavailable asset Back restores focus cleanly.
+    // Also verify Escape dismissal on an unavailable asset restores focus cleanly.
     vi.spyOn(bridge, "assetPageGet").mockRejectedValueOnce({ code: "unknown_asset", message: "missing" });
     const rowBtn = within(row("NVIDIA CORP")).getByRole("button", { name: /^NVIDIA CORP/u });
     rowBtn.focus();
     await user.click(rowBtn);
-    const unresolved = await waitFor(() => {
-      const card = document.querySelector<HTMLElement>(".asset-unresolved");
-      expect(card).not.toBeNull();
-      return card!;
-    });
-    const errorBack = within(unresolved).getByRole("button", { name: "Back to the chat" });
-    await user.click(errorBack);
-    await waitFor(() => expect(document.querySelector(".asset-page-layer")).toBeNull());
+    await waitFor(() => expect(document.querySelector(".asset-unresolved")).not.toBeNull());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByTestId("asset-brief-drawer")).toBeNull());
     await waitFor(() => expect(within(row("NVIDIA CORP")).getByRole("button", { name: /^NVIDIA CORP/u })).toHaveFocus());
     expect(asset.assetId).toBeTruthy();
   });
 
-  it("does not show the collapsed header running dot when an asset layer covers a running Chat (Line-32 note)", async () => {
+  it("switches to Following with the Agent Brief drawer via Command Palette without showing the collapsed Chat running dot (Line-32 note)", async () => {
     const bridge = createOwnedMockChatBridge();
     const [owner] = await bridge.loupistList();
     const releaseStream = bridge.pauseChatStreams();
@@ -764,19 +850,20 @@ describe("in the app", () => {
     const banner = screen.getByRole("banner");
     await waitFor(() => expect(banner.querySelector(".app-header-status-dot")).toHaveAttribute("data-state", "active"));
 
-    // Open the Asset page over Chat via CommandPalette while Chat is still running.
+    // Open the asset in Following + drawer via CommandPalette while Chat is still running.
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const search = await screen.findByRole("combobox", { name: "Search" });
     await user.type(search, "NVIDIA");
     await user.click(await screen.findByRole("option", { name: /NVIDIA CORP/u }));
-    await screen.findByRole("heading", { level: 1, name: "NVIDIA CORP" });
+    const drawer = await screen.findByTestId("asset-brief-drawer");
+    await within(drawer).findByRole("heading", { level: 2, name: "NVIDIA CORP" });
 
-    // Asset layer covers Chat: collapsed dot must NOT appear beside the asset title.
+    // Following is active while Chat finishes in the background: collapsed dot must NOT appear beside the page title.
     await waitFor(() => expect(banner.querySelector(".app-header-status-dot")).toBeNull());
     expect(asset.assetId).toBeTruthy();
 
     releaseStream();
-    // The Bot keeps running behind the asset. Let it finish before jsdom is torn down.
+    // The Bot keeps running behind Following. Let it finish before jsdom is torn down.
     await waitFor(async () => {
       const items = await bridge.botInboxSnapshot({ loupist_id: owner!.id });
       expect(items[0]?.state).toBe("completed");

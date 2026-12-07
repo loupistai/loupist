@@ -55,7 +55,6 @@ pub struct ChatExecutionSession {
     directory_guard: Option<PrivateDirectoryGuard>,
     runtime_directory: PathBuf,
     runtime_directory_guard: Option<PrivateDirectoryGuard>,
-    #[cfg(windows)]
     _runtime_scratch_guard: PrivateDirectoryGuard,
     deletion_root: Arc<SecureDeletionRoot>,
     relative_directory: PathBuf,
@@ -90,7 +89,6 @@ impl ChatExecutionSession {
             directory_guard,
             runtime_directory,
             runtime_directory_guard,
-            #[cfg(windows)]
             _runtime_scratch_guard: deletion_root
                 .ensure_private_subdirectory(&relative_runtime_directory.join("temp"))?,
             deletion_root,
@@ -114,6 +112,10 @@ impl ChatExecutionSession {
     /// touching a user's folder before resource discovery is disabled.
     pub fn runtime_working_directory(&self) -> &Path {
         &self.runtime_directory
+    }
+
+    pub(crate) fn scratch_directory_guard(&self) -> &PrivateDirectoryGuard {
+        &self._runtime_scratch_guard
     }
 
     /// Builds the Pi session binding for an effective derived-session ID.
