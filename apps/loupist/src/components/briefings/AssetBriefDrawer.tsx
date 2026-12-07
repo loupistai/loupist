@@ -35,7 +35,7 @@ import { citationNumbers, readSentence, shortDay, SourceChips } from "../assets/
 import { connectionLabel } from "../assets/connectionName";
 import { listingExchange } from "../assets/listingExchange";
 import { rowsFromFeed, worldChangeStatus, type ChangeRow } from "../assets/worldChanges";
-import { orderEntityClaims } from "../map/claimFacts";
+import { briefClaimStatusLabel, claimWords, orderEntityClaims } from "../map/claimFacts";
 import { assetTasksFor, questionSubject, relatedResearchSessions, trackDailyFor } from "./assetListing";
 import { taskAttentionFor } from "./taskAttention";
 import { canApproveTrigger, localCadenceLabel, scheduledTaskTitle, taskRowOutcome } from "./scheduledPresentation";
@@ -54,6 +54,7 @@ type BriefItem = {
   id: string;
   text: string;
   change?: ChangeRow;
+  claim?: Pick<GraphClaim, "status" | "invalidAt">;
   date?: string;
   sourceLabel?: string;
   onOpenSource?: () => void;
@@ -676,6 +677,7 @@ function AssetBriefDrawerContent({
       pushItem({
         id: `claim:${claim.id}`,
         text: claim.proposition,
+        claim,
         date: claim.publicationTime?.value
           ? dateValue(claim.publicationTime.value)
           : claim.recordedAtMs
@@ -945,7 +947,8 @@ function AssetBriefDrawerContent({
             </div> : null}
             {briefItems.length > 0 ? <ul className="asset-drawer-facts">
               {briefItems.map(item => {
-                const status = item.change && worldChangeStatus(item.change);
+                const status = item.change ? worldChangeStatus(item.change)
+                  : item.claim && briefClaimStatusLabel(claimWords(item.claim, Date.now()), item.claim.invalidAt);
                 return <li key={item.id} className="asset-drawer-fact">
                   <p>{status ? <strong>{status} · </strong> : null}{item.text}</p>
                   {(item.date || item.onOpenSource || item.evidence?.length) ? <div className="asset-drawer-fact-meta">

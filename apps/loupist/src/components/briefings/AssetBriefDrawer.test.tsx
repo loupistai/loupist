@@ -7,6 +7,7 @@ import { mockSavedRead } from "../../bridge/mock/assets";
 import { MOCK_LOUPISTS } from "../../bridge/mock/fixtures";
 import { OpenProvider } from "../navigation/Open";
 import { installTasks } from "../../test/attention";
+import type { GraphClaim, GraphEdge } from "../../contracts/knowledge";
 import type { ChatThread, LoupistSummary, ScheduledTaskListItem } from "../../types";
 import { AssetBriefDrawer, openRequest } from "./AssetBriefDrawer";
 
@@ -242,6 +243,55 @@ describe("AssetBriefDrawer", () => {
     expect(rows[0]).toHaveTextContent(`${added} · ${proposition}`);
     expect(rows[1]).toHaveTextContent(`${ended} · ${proposition}`);
     expect(rows[2]).toHaveTextContent(`${disputed} · ${proposition}`);
+  });
+
+  it.each([
+    ["en", "Ended (Oct 1, 2024)", "Disputed", "Withdrawn", "Oct 22, 2024"],
+    ["ko", "종료 (2024년 10월 1일)", "출처 엇갈림", "철회", "2024년 10월 22일"],
+  ])("keeps World graph fact statuses with an empty change feed in %s", async (locale, ended, disputed, withdrawn, published) => {
+    await i18n.changeLanguage(locale);
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const asset = bridge.assets.installAsset(SAMSUNG);
+    const basePage = await bridge.assetPageGet({ loupistId: loupist.id, assetId: asset.assetId });
+    const { recordId, revisionId, revisionDigest } = (await bridge.knowledgeCatalog({ loupistId: loupist.id })).worlds[0]!;
+    const entityId = "ent-samsung";
+    vi.spyOn(bridge, "assetPageGet").mockResolvedValue({
+      ...basePage, entityId,
+      sinceRead: { counts: {}, changes: [], lens: [], pending: 0, failed: 0, capped: false, next: "" },
+    });
+    const endDate = { precision: "date", value: "2024-10-01" } as const;
+    const facts = [
+      { proposition: "Samsung supplies Hanul.", status: "active", invalidAt: null, label: "" },
+      { proposition: "Samsung supplies Morrow.", status: "active", invalidAt: endDate, label: ended },
+      { proposition: "Samsung supplies Alpine.", status: "disputed", invalidAt: endDate, label: disputed },
+      { proposition: "Samsung supplies Northwind.", status: "withdrawn", invalidAt: null, label: withdrawn },
+    ] as const;
+    const endpoints: GraphClaim["endpoints"] = [{ nodeId: entityId, role: "subject" }];
+    const edges: GraphEdge[] = facts.map(({ proposition, status, invalidAt }, index) => {
+      const claim: GraphClaim = {
+        id: `claim-${index}`, proposition, status, invalidAt, endpoints,
+        attribution: "Supplier filing", relation: "supplies", qualifiers: [], evidence: [],
+        recordedAtMs: null, publicationTime: { precision: "date", value: "2024-10-22" },
+        effectiveTime: null, validAt: null, expiredAt: null,
+      };
+      return { id: claim.id, relation: claim.relation, status, endpoints, claim };
+    });
+    vi.spyOn(bridge, "knowledgeWorldQuery").mockResolvedValue({
+      recordId, revisionId, revisionDigest, edges,
+      nodes: [{ id: entityId, name: "삼성전자", kind: "company", aliases: [], description: "", sourceRole: "", properties: {} }],
+      coverage: "sealed_snapshot", indexingState: "snapshot_only", nextCursor: null,
+      truncated: false, appliedCursor: null, originLabel: "", sourceTargets: {},
+      scan: { strategy: "scan", nodesScanned: 1, claimsScanned: edges.length },
+    });
+
+    render(<AssetBriefDrawer bridge={bridge} loupist={loupist} target={{ loupistId: loupist.id, assetId: asset.assetId }} onClose={vi.fn()} />);
+
+    const drawer = await screen.findByTestId("asset-brief-drawer");
+    for (const { proposition, label } of facts) {
+      const text = await within(drawer).findByText(proposition);
+      expect(text.textContent).toBe(label ? `${label} · ${proposition}` : proposition);
+      expect(within(text.closest("li")!).getByText(published)).toBeVisible();
+    }
   });
 
   it("renders Agent Brief content with World facts, sinceRead source chips, Verdict Undo, and View in World", async () => {

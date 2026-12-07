@@ -157,9 +157,9 @@ closing value stays unknown until a provider supplies a close.
 Both price surfaces read stored points solely for the previous-close comparison.
 
 The brief shows the World description, the latest read with its evidence and Undo
-when available, and up to four facts or changes with Sources. World changes carry their
-status. An ended fact includes its stated validity end date, and a disputed fact uses
-World's dispute label. While World is reading and there is no brief yet, the drawer shows
+when available, and up to four facts or changes with Sources. The brief uses the same
+status labels for World facts and changes, including the stated validity end date for
+ended facts. While World is reading and there is no brief yet, the drawer shows
 learning progress. Once idle, an empty brief offers an editable research draft. The drawer
 refreshes its stored read when World finishes building. View in World opens the matched
 entity with its full facts and history. Its link shows the supplier and customer counts

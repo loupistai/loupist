@@ -1,8 +1,8 @@
 import type { TFunction } from "i18next";
 import i18n from "@/i18n";
 import type { TimePoint } from "../../contracts/knowledge";
-import { dateValue, timePointValue } from "../../knowledge/presentation";
-import { validityLine } from "../map/claimFacts";
+import { dateValue } from "../../knowledge/presentation";
+import { briefClaimStatusLabel, validityLine } from "../map/claimFacts";
 
 export type PassageTarget = { recordId: string; revisionId?: string; spanId?: string; sourceId?: string };
 
@@ -113,11 +113,8 @@ export function worldChangeStatus(row: ChangeRow): string | undefined {
   switch (row.group) {
     case "added": return t("asOf.history.added");
     case "reopened": return t("asOf.history.reopened");
-    case "disagreement": return t("map.claimStatus.disputed");
-    case "ended": {
-      const label = t("map.claimStatus.ended");
-      return row.invalidAt?.value ? `${label} (${timePointValue(row.invalidAt)})` : label;
-    }
+    case "disagreement": return briefClaimStatusLabel("disputed");
+    case "ended": return briefClaimStatusLabel("ended", row.invalidAt);
     case "lens": return undefined;
   }
 }
