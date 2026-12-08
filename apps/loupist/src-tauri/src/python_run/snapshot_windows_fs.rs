@@ -117,7 +117,9 @@ fn open_absolute_with_policy(
     {
         return Err(invalid_path());
     }
-    let volume = PathBuf::from(prefix.as_os_str()).join(r"\");
+    let mut volume = OsString::from(prefix.as_os_str());
+    volume.push(r"\");
+    let volume = PathBuf::from(volume);
     let wide: Vec<_> = volume.as_os_str().encode_wide().chain(Some(0)).collect();
     // SAFETY: the supplied root path is NUL-terminated and live.
     if unsafe { GetDriveTypeW(wide.as_ptr()) } != 3 {
@@ -392,15 +394,6 @@ pub(super) fn open_entry_with_case(
     }
 }
 
-pub(super) fn open_host_entry(
-    parent: &File,
-    name: &OsStr,
-    access: u32,
-    share: u32,
-) -> io::Result<File> {
-    open_host_entry_with_case(parent, name, access, share, false)
-}
-
 pub(super) fn open_host_entry_with_case(
     parent: &File,
     name: &OsStr,
@@ -423,10 +416,6 @@ pub(super) fn open_host_entry_with_case(
             case_sensitive,
         )
     }
-}
-
-pub(super) fn open_host_directory(parent: &File, name: &OsStr) -> io::Result<File> {
-    open_host_directory_with_case(parent, name, false)
 }
 
 pub(super) fn open_host_directory_with_case(
@@ -452,14 +441,6 @@ pub(super) fn open_host_directory_with_case(
 
 pub(super) fn handle_allows_local(file: &File) -> io::Result<bool> {
     handle_is_allowed(file, WindowsEntryPolicy::WorkspaceLocalAccess)
-}
-
-pub(super) fn create_file(
-    parent: &File,
-    name: &OsStr,
-    security: Option<&Security>,
-) -> io::Result<File> {
-    create_file_with_case(parent, name, security, false)
 }
 
 pub(super) fn create_file_with_case(
@@ -779,7 +760,11 @@ pub(super) fn read_dir(directory: &File, mut visit: impl FnMut(Entry) -> bool) -
             let next = record.NextEntryOffset as usize;
             let room = if next == 0 { bytes - offset } else { next };
             let len = record.FileNameLength as usize;
-            if room > bytes - offset || len == 0 || len % 2 != 0 || NAME_OFFSET + len > room {
+            if room > bytes - offset
+                || len == 0
+                || !len.is_multiple_of(2)
+                || NAME_OFFSET + len > room
+            {
                 return Err(invalid_directory_data());
             }
             // SAFETY: the byte bounds above cover all name units. Windows emits

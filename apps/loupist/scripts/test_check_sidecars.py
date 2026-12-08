@@ -177,8 +177,7 @@ class OpenBBInventorySmokeTest(unittest.TestCase):
 
 class AntigravityPolicyTest(unittest.TestCase):
     controls = (
-        Path(__file__).resolve().parents[1]
-        / "src-tauri/src/commands/provider_runtimes"
+        Path(__file__).resolve().parents[1] / "src-tauri/src/commands/provider_runtimes"
     )
 
     def test_checked_in_policy_and_agent_meet_v2_contract(self):
@@ -191,7 +190,9 @@ class AntigravityPolicyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             settings = json.loads(
-                (self.controls / "antigravity-settings.json").read_text(encoding="utf-8")
+                (self.controls / "antigravity-settings.json").read_text(
+                    encoding="utf-8"
+                )
             )
             settings["permissions"]["deny"] = ["command(*)"]
             (root / "antigravity-settings.json").write_text(
@@ -212,7 +213,7 @@ class AntigravityPolicyTest(unittest.TestCase):
             )
             (root / "antigravity-agent.md").write_text(
                 (self.controls / "antigravity-agent.md").read_text(encoding="utf-8")
-                + "\nmcpServers: [\"loupist\"]\n",
+                + '\nmcpServers: ["loupist"]\n',
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(RuntimeError, "must omit mcpServers"):

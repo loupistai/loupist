@@ -345,7 +345,7 @@ impl BlobStore {
         }
         #[cfg(windows)]
         {
-            return self.write_file_windows(digest, bytes, None);
+            self.write_file_windows(digest, bytes, None)
         }
     }
 
@@ -434,7 +434,7 @@ impl BlobStore {
         }
         #[cfg(windows)]
         {
-            return self.read_file_windows(digest);
+            self.read_file_windows(digest)
         }
     }
 

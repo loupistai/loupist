@@ -55,6 +55,7 @@ pub(crate) enum McpToolEvent {
 pub(crate) struct McpBridgeConfig {
     pub policy: ToolPolicy,
     pub executor: Arc<dyn ToolExecutor>,
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub broker_dir: PathBuf,
     pub workspace_dir: PathBuf,
     pub enabled_capabilities: BTreeSet<String>,

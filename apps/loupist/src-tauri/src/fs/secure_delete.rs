@@ -927,6 +927,7 @@ fn remove_entry_windows(path: &Path) -> Result<(), CommandError> {
     }
     if metadata.permissions().readonly() {
         let mut permissions = metadata.permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
         permissions.set_readonly(false);
         fs::set_permissions(path, permissions).map_err(map_io)?;
         metadata = fs::symlink_metadata(path).map_err(map_io)?;

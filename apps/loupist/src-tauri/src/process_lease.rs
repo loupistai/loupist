@@ -14,6 +14,7 @@ pub(crate) use owned::HOST_PROCESS_GROUPS;
 #[cfg(unix)]
 pub(crate) use owned::{OwnedProcessGroup, ProcessGroups};
 
+#[cfg(unix)]
 use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 use sha2::{Digest, Sha256};
@@ -89,19 +90,23 @@ pub enum ProcessLeaseError {
     // group from a lease-filesystem failure.
     #[error("process lease I/O failed: {0}")]
     Io(#[source] io::Error),
+    #[cfg(unix)]
     #[error("process lease directory or record is not private and regular")]
     UnsafeFilesystemEntry,
+    #[cfg(unix)]
     #[error("process lease record is invalid")]
     InvalidRecord,
+    #[cfg(unix)]
     #[error("process lease limit was exceeded")]
     LimitExceeded,
     #[error("leased process identity does not match the live process")]
     IdentityMismatch,
+    #[cfg(unix)]
     #[error("a process group exists without a verifiable leased leader")]
     UnknownProcessGroup,
     #[error("leased process group did not stop")]
     StopTimeout,
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     #[error("process identity is unsupported on this platform")]
     UnsupportedPlatform,
 }
@@ -112,6 +117,7 @@ impl From<io::Error> for ProcessLeaseError {
     }
 }
 
+#[cfg(unix)]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProcessKind {
@@ -170,10 +176,9 @@ struct ObservedProcess {
 ///
 /// Dropping this value leaves the lease on disk. The owner or startup
 /// recovery removes it after the whole group is confirmed exited.
+#[cfg(unix)]
 pub struct ChildProcessLease {
-    #[cfg(unix)]
     directory: PathBuf,
-    #[cfg(unix)]
     file_name: String,
 }
 
@@ -409,6 +414,7 @@ impl Drop for ChildProcessJob {
     }
 }
 
+#[cfg(unix)]
 impl ChildProcessLease {
     pub fn register(
         directory: &Path,
@@ -417,49 +423,34 @@ impl ChildProcessLease {
         process_group_id: i32,
         expected_executable: &Path,
     ) -> Result<Self, ProcessLeaseError> {
-        #[cfg(unix)]
-        {
-            if leader_pid <= 1 || process_group_id != leader_pid {
-                return Err(ProcessLeaseError::InvalidRecord);
-            }
-            prepare_lease_directory(directory)?;
-            let observed = query_process(leader_pid)?
-                .filter(|process| !process.zombie)
-                .ok_or(ProcessLeaseError::IdentityMismatch)?;
-            if observed.identity.process_group_id != process_group_id {
-                return Err(ProcessLeaseError::IdentityMismatch);
-            }
-            require_expected_executable(expected_executable, &observed.identity.executable)?;
-
-            let nonce = Uuid::new_v4().simple().to_string();
-            let record = ProcessLeaseRecord {
-                schema: LEASE_SCHEMA,
-                nonce: nonce.clone(),
-                kind,
-                leader_pid,
-                process_group_id,
-                start: observed.identity.start,
-                executable: observed.identity.executable,
-            };
-            let file_name = lease_file_name(&nonce);
-            write_record_atomically(directory, &file_name, &record)?;
-            Ok(Self {
-                directory: directory.to_path_buf(),
-                file_name,
-            })
+        if leader_pid <= 1 || process_group_id != leader_pid {
+            return Err(ProcessLeaseError::InvalidRecord);
         }
-
-        #[cfg(not(unix))]
-        {
-            let _ = (
-                directory,
-                kind,
-                leader_pid,
-                process_group_id,
-                expected_executable,
-            );
-            Err(ProcessLeaseError::UnsupportedPlatform)
+        prepare_lease_directory(directory)?;
+        let observed = query_process(leader_pid)?
+            .filter(|process| !process.zombie)
+            .ok_or(ProcessLeaseError::IdentityMismatch)?;
+        if observed.identity.process_group_id != process_group_id {
+            return Err(ProcessLeaseError::IdentityMismatch);
         }
+        require_expected_executable(expected_executable, &observed.identity.executable)?;
+
+        let nonce = Uuid::new_v4().simple().to_string();
+        let record = ProcessLeaseRecord {
+            schema: LEASE_SCHEMA,
+            nonce: nonce.clone(),
+            kind,
+            leader_pid,
+            process_group_id,
+            start: observed.identity.start,
+            executable: observed.identity.executable,
+        };
+        let file_name = lease_file_name(&nonce);
+        write_record_atomically(directory, &file_name, &record)?;
+        Ok(Self {
+            directory: directory.to_path_buf(),
+            file_name,
+        })
     }
 }
 

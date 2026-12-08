@@ -50,7 +50,7 @@ fn stored_attachment(id: &str, filename: &str, media_type: &str, bytes: &[u8]) -
     }
 }
 
-fn pi_artifacts(
+pub(in crate::commands) fn pi_artifacts(
     executable: std::path::PathBuf,
     runtime_dir: std::path::PathBuf,
 ) -> crate::app::PiArtifacts {

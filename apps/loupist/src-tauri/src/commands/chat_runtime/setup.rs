@@ -2060,7 +2060,7 @@ impl TurnPrepLease {
 
 /// Reads that may overlap a commit, then give up. The first two tries stay
 /// immediate so a single overlapping write still settles on the next read.
-const PREP_ATTEMPTS: usize = 8;
+pub(in crate::commands) const PREP_ATTEMPTS: usize = 8;
 
 /// Only retry the reads that supply this envelope. Registration, inbox claim,
 /// transcript admission, attachment installation and provider launch each run once.
@@ -2446,7 +2446,7 @@ mod prep_permit_tests {
             chat_runtime::ChatEventSink,
             tests::{
                 chat,
-                chat_behavior::{install_chat_rpc_fixture, send_request},
+                chat_behavior::{pi_artifacts, send_request},
                 initialized_workspace, profile, seed_profile,
             },
         },
@@ -2536,11 +2536,10 @@ mod prep_permit_tests {
         let workspace = root.path().join("workspace");
         initialized_workspace(&workspace, "queued-cancel");
         let mut state = AppState::for_test(root.path().join("app"));
-        install_chat_rpc_fixture(
-            &mut state,
-            root.path(),
-            include_str!("../tests/fixtures/model_gone_pi.py"),
-        );
+        Arc::make_mut(&mut state.artifacts).pi = Some(pi_artifacts(
+            root.path().join("unused-pi"),
+            root.path().join("unused-runtime"),
+        ));
         let owner = format!("loupist-queued-cancel-{}", uuid::Uuid::new_v4().simple());
         let loupist = profile(&owner, &workspace, 1);
         seed_profile(&state.store, &loupist);
@@ -2626,11 +2625,10 @@ mod prep_permit_tests {
     async fn rejected_owner_validation_never_inserts_or_retains_a_permit_gate() {
         let root = tempfile::tempdir().unwrap();
         let mut state = AppState::for_test(root.path().join("app"));
-        install_chat_rpc_fixture(
-            &mut state,
-            root.path(),
-            include_str!("../tests/fixtures/model_gone_pi.py"),
-        );
+        Arc::make_mut(&mut state.artifacts).pi = Some(pi_artifacts(
+            root.path().join("unused-pi"),
+            root.path().join("unused-runtime"),
+        ));
 
         let invalid_owner = format!("invalid\0owner-{}", uuid::Uuid::new_v4().simple());
         let quarantined_owner = format!("quarantined-owner-{}", uuid::Uuid::new_v4().simple());

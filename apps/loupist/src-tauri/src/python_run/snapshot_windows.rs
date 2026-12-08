@@ -165,6 +165,7 @@ struct Scan {
     guest_case_sensitive: BTreeMap<(usize, String), bool>,
 }
 
+#[cfg(test)]
 pub(crate) fn prepare_sealed() -> Result<Prepared, PythonError> {
     let prepared = Prepared::new(None)?;
     let _ = prepared.guest_roots(false, false, false)?;
@@ -177,6 +178,7 @@ pub(crate) fn prepare_sealed_with_fallback(fallback: &Path) -> Result<Prepared, 
     Ok(prepared)
 }
 
+#[cfg(test)]
 pub(crate) fn prepare(
     roots: &NativeRoots,
     runtime: &Path,

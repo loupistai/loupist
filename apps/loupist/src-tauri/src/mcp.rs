@@ -547,6 +547,7 @@ pub struct McpLaunchConfig {
     pub executable: PathBuf,
     pub arguments: Vec<String>,
     pub private_working_dir: PathBuf,
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub lease_dir: PathBuf,
     /// Non-secret environment required by a bundled runtime. Credentials must
     /// be sent in `bootstrap` instead of process arguments or environment.

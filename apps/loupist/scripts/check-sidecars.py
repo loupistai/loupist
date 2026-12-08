@@ -1732,9 +1732,7 @@ def validate_antigravity_policy(controls: Path) -> None:
     if not isinstance(permissions, dict):
         raise RuntimeError("Antigravity policy must define permissions")
     if permissions.get("allow") != ["mcp(loupist/*)"]:
-        raise RuntimeError(
-            "Antigravity policy must allow only mcp(loupist/*)"
-        )
+        raise RuntimeError("Antigravity policy must allow only mcp(loupist/*)")
     if permissions.get("ask") != []:
         raise RuntimeError("Antigravity policy must keep ask empty")
     expected_deny = [
@@ -1745,9 +1743,7 @@ def validate_antigravity_policy(controls: Path) -> None:
         "execute_url(*)",
     ]
     if permissions.get("deny") != expected_deny:
-        raise RuntimeError(
-            "Antigravity policy must deny all built-in tools"
-        )
+        raise RuntimeError("Antigravity policy must deny all built-in tools")
     agent_text = (controls / "antigravity-agent.md").read_text(encoding="utf-8")
     if "mcpServers:" in agent_text:
         raise RuntimeError(

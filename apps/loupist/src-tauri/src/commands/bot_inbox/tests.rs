@@ -251,7 +251,8 @@ async fn bot_inbox_live_turns_follow_a_released_save_and_deliver_host_cards_firs
 #[tokio::test]
 async fn repeated_memory_conflicts_keep_the_inbox_input_until_one_successful_dispatch() {
     use crate::commands::{
-        chat_runtime::setup::context_probe, tests::chat_behavior::install_chat_rpc_fixture,
+        chat_runtime::setup::{context_probe, PREP_ATTEMPTS},
+        tests::chat_behavior::install_chat_rpc_fixture,
     };
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
@@ -297,7 +298,7 @@ async fn repeated_memory_conflicts_keep_the_inbox_input_until_one_successful_dis
     };
     bot_inbox::wake(&state, owner);
     let held = wait(BotInboxState::Held).await;
-    assert_eq!(reads.load(Ordering::SeqCst), 3);
+    assert_eq!(reads.load(Ordering::SeqCst), PREP_ATTEMPTS);
     assert_eq!(held.seq, submitted.seq);
     assert_eq!(held.preview.unwrap().prompt, "Same question.");
     assert_eq!(

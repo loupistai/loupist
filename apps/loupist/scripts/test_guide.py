@@ -57,7 +57,9 @@ class GuideFinderTests(unittest.TestCase):
         tabs = self.listed("browser tabs")
         self.assertIn("docs/ui/evidence-browser.md#evidence-and-the-browser", tabs)
         self.assertIn("docs/ui/workspace-panel.md#workspace-panel", tabs)
-        self.assertLessEqual(len([line for line in tabs if line != self.guide.MORE]), 12)
+        self.assertLessEqual(
+            len([line for line in tabs if line != self.guide.MORE]), 12
+        )
 
     def test_a_miss_still_names_the_code_search(self):
         with self.assertRaises(SystemExit) as raised:

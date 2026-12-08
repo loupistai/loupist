@@ -301,7 +301,7 @@ enum UpdateInstallErrorCode {
 }
 
 impl UpdateInstallErrorCode {
-    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    #[cfg(any(all(windows, not(debug_assertions)), test))]
     const fn as_token(self) -> &'static str {
         match self {
             Self::DrainFailed => "drain_failed",
@@ -426,7 +426,7 @@ fn take_persisted_install_error(app_data_dir: &std::path::Path) -> Option<String
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(all(windows, not(debug_assertions)), test))]
 fn persist_install_error(app_data_dir: &std::path::Path, code: UpdateInstallErrorCode) {
     let _ = persist_install_error_with_stage(app_data_dir, code, |file, bytes| {
         use std::io::Write;
@@ -435,7 +435,7 @@ fn persist_install_error(app_data_dir: &std::path::Path, code: UpdateInstallErro
     });
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(all(windows, not(debug_assertions)), test))]
 fn persist_install_error_with_stage(
     app_data_dir: &std::path::Path,
     code: UpdateInstallErrorCode,
@@ -578,7 +578,7 @@ fn persist_install_error_with_stage(
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(all(windows, not(debug_assertions)), test))]
 fn validate_windows_installer_package(bytes: &[u8]) -> Result<(), &'static str> {
     const MIN_PE_BYTES: usize = 1024;
     if bytes.len() < MIN_PE_BYTES || !bytes.starts_with(b"MZ") {
@@ -596,7 +596,7 @@ fn validate_windows_installer_package(bytes: &[u8]) -> Result<(), &'static str> 
     Ok(())
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(all(windows, not(debug_assertions)), test))]
 async fn finish_windows_install<S, SFut, I, R>(
     updates: &UpdateCoordinator,
     maintenance: crate::runs::maintenance::MaintenanceLease,

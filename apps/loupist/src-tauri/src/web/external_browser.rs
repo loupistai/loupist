@@ -564,7 +564,7 @@ fn registry_sz(
             Some(&mut size),
         )
     };
-    if status != ERROR_SUCCESS || !(2..=32 * 1024).contains(&size) || size % 2 != 0 {
+    if status != ERROR_SUCCESS || !(2..=32 * 1024).contains(&size) || !size.is_multiple_of(2) {
         return None;
     }
     let mut buffer = vec![0u16; (size / 2) as usize];
@@ -580,7 +580,7 @@ fn registry_sz(
             Some(&mut size),
         )
     };
-    if status != ERROR_SUCCESS || size < 2 || size % 2 != 0 {
+    if status != ERROR_SUCCESS || size < 2 || !size.is_multiple_of(2) {
         return None;
     }
     let units = ((size / 2) as usize).min(buffer.len());
