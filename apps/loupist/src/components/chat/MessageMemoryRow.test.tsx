@@ -40,7 +40,7 @@ it.each(skipReasons.flatMap(([reason, en, ko, next]) => [false, true].map(staged
   ] as const;
   const message: ChatMessage = { id: "answer", role: "assistant", status: "complete", content: "The answer.", created_at: new Date().toISOString(),
     memory_update: { status: "no_change", commitId: null, changes: [], skipReason: reason, discardedMemoryItems: staged ? [...items] : undefined },
-    number_checks: [{ text: "42", evidence_id: "ev_filing", link_index: 0, status: "not_found", kind: "passage" }],
+    number_checks: [{ text: "42", evidence_id: "ev_filing", link_index: 0, status: "differs", kind: "calculated" }],
   };
   const { unmount } = renderWithOpen(<MessageMemoryRow loupistId="loupist-a" message={message} />);
   try {

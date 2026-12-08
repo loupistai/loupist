@@ -1048,7 +1048,8 @@ describe("a paragraph that is only one link", () => {
     const article = view.container.querySelector("article")!;
     expect([...article.querySelectorAll(":scope > [data-turn-item]")].map((block) => block.getAttribute("data-turn-item"))).toEqual(["tools", "prose", "card"]);
     const chips = within(article.querySelector<HTMLElement>(':scope > [data-turn-item="prose"]')!).getAllByTestId("number-chip");
-    expect(chips.map((chip) => [chip.textContent, chip.getAttribute("data-status")])).toEqual([["14.8%", "matched"], ["15.1%", "differs"]]);
+    expect(chips.map((chip) => [chip.textContent, chip.getAttribute("data-status")])).toEqual([["14.8%", "matched"]]);
+    expect(article).toHaveTextContent("Margin was 14.8%, down from 15.1%.");
   });
 
   it("past the 200 checks Rust keeps, and a plain date citation, stay text as written", () => {
@@ -1078,9 +1079,10 @@ describe("a paragraph that is only one link", () => {
     expect(number_checks).toHaveLength(200);
     const { view } = renderAnswer(answer({ content, evidence_refs: [release], number_checks }));
     const [repeated, listed, again] = [...view.container.querySelectorAll<HTMLElement>(".message-content p")];
-    expect(within(repeated!).getAllByTestId("number-chip").map((chip) => chip.getAttribute("data-status"))).toEqual(["matched", "differs"]);
+    expect(within(repeated!).getAllByTestId("number-chip").map((chip) => chip.getAttribute("data-status"))).toEqual(["matched"]);
+    expect(repeated).toHaveTextContent("Margin was 0.5%, then 0.5%.");
     expect(within(listed!).getAllByTestId("number-chip")).toHaveLength(198);
-    expect(view.container.querySelectorAll('[data-testid="number-chip"]')).toHaveLength(200);
+    expect(view.container.querySelectorAll('[data-testid="number-chip"]')).toHaveLength(199);
     expect(within(again!).queryByTestId("number-chip")).toBeNull();
     expect(within(again!).getByRole("button", { name: /^0\.5% · Source \d+: Q3 2026 results release/u })).toHaveTextContent(/^0\.5%$/u);
   });
