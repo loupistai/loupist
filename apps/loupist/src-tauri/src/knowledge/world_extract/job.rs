@@ -25,8 +25,8 @@ use super::super::graph_jobs::{
 };
 use super::super::model::{
     AssertionLink, AssertionSources, AssertionWitness, GraphNode, PassageRange, StatedEnd,
-    TimePoint, TimePrecision, WorldTemporal, CONFLICTS_WITH_CLAIM, END_BASIS, SUPERSEDED_BY_CLAIM,
-    SUPERSEDED_BY_SPAN,
+    TimePoint, TimePrecision, WorldTemporal, CONFLICTS_WITH_CLAIM, END_BASIS, MAX_WORLD_CLAIMS,
+    MAX_WORLD_NODES, SUPERSEDED_BY_CLAIM, SUPERSEDED_BY_SPAN,
 };
 use super::super::world_episodes::{EndBasis, ReferenceBasis};
 use super::super::world_identity_log::{ClaimMove, ResolutionOrigin, Resolved};
@@ -919,8 +919,7 @@ pub(crate) fn world_is_full(nodes: usize, claims: usize) -> bool {
     fn reached(count: usize, limit: usize) -> bool {
         count.saturating_mul(100) >= limit.saturating_mul(95)
     }
-    reached(nodes, crate::knowledge::model::MAX_WORLD_NODES)
-        || reached(claims, crate::knowledge::model::MAX_WORLD_CLAIMS)
+    reached(nodes, MAX_WORLD_NODES) || reached(claims, MAX_WORLD_CLAIMS)
 }
 
 /// End an attempt that did not publish. With no paid attempt it can run again;
@@ -1920,7 +1919,7 @@ fn project_output(
             claims.insert(id.to_string(), claim.clone());
         }
     }
-    if nodes.len() > 10_000 || claims.len() > 10_000 {
+    if nodes.len() > MAX_WORLD_NODES || claims.len() > MAX_WORLD_CLAIMS {
         return Err(Stop::Rejected("World export exceeds its bounds"));
     }
     let mut node_rows: Vec<Value> = nodes.into_values().collect();

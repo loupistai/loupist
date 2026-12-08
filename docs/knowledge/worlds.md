@@ -382,9 +382,9 @@ code when the worker cannot run. Batch retry returns `allowance_changed` if
 the confirmed allowance differs from the current settings. Continuing a Source stopped at its request cap applies a fresh allowance at the configured per-Source limit. A queued Source held for plan limits or credit keeps its waiting status in the Library and is excluded from the active count.
 
 World jobs wait in each Loupist's folder database and survive restarts. The graph
-worker (`knowledge/graph_service.rs`) serves up to two Loupists at once. Each
+worker (`knowledge/graph_service.rs`) serves up to four Loupists at once. Each
 can run three extraction Maps and one ordered Reduce. A shared permit pool
-admits four paid calls across the lanes. Among jobs that can
+admits eight paid calls across the lanes. Among jobs that can
 run, a Try again, Continue or Read now attempt goes first, then jobs whose Source
 was saved in a Chat turn or by the user (`origin` `chat`), then background work,
 oldest first inside each class. The Source save stores the origin admitted for
@@ -998,7 +998,7 @@ the registered workspace binding and hold its lifecycle lock for the checkout.
 
 Full World reads use `Tier::All`. Extraction and due-ending scheduling request
 `Tier::Live`. Both scopes cover the same claims in Release A, which supports
-10,000 claims and 10,000 nodes per World. Connections takes its data from the
+100,000 claims and 50,000 nodes per World. Connections takes its data from the
 publication body. [Release gate for table-backed Worlds](../runtime/storage-authority.md#world-storage-release-gate)
 
 ### Retained World revisions and checkpoints

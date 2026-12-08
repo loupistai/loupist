@@ -342,11 +342,12 @@ fn identifier_keys(identifiers: &Identifiers) -> Vec<String> {
     keys
 }
 
-/// Bounds on one World in the derived index.
-const LOAD_NODES: usize = 10_000;
-const LOAD_CLAIMS: usize = 10_000;
+/// Bounds on one World in the derived index. Names and relationships follow the
+/// sealed World caps; cited spans stay a separate load bound.
+const LOAD_NODES: usize = super::model::MAX_WORLD_NODES;
+const LOAD_CLAIMS: usize = super::model::MAX_WORLD_CLAIMS;
 const LOAD_SPANS: usize = 5_000;
-/// A reference Source's retained text stays well under one graph episode (1 MB).
+/// A reference Source's retained text stays well under the World source text limit.
 const MAX_MATERIAL: usize = 512 * 1024;
 
 fn source_material(input: &WorldImport<'_>, source: &SourceRecord) -> Vec<u8> {

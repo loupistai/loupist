@@ -40,7 +40,7 @@ import { MockBotInbox } from "./mock/botInbox";
 
 /** The host's lowest learning allowance above 0 (a light update's hard budget) and its program cap. */
 const MOCK_LEARNING_MINIMUM = 26;
-const MOCK_LEARNING_CAP = 50;
+const MOCK_LEARNING_CAP = 150;
 import { mockUsageSummary } from "./mock/usage";
 
 /** The bundled Skills' own files, loaded on demand when a detail opens. */

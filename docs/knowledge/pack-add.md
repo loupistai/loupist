@@ -43,8 +43,8 @@ otherwise added. A relationship identical to one in World (relation, ends and
 proposition) adds the pack's Source to it. A pack `REPORTS` relationship with the same
 ends and period, the same unit and currency and another value is added as the pack's own
 disputed claim with the note "Differs from a value already in your World"; the user's own
-claims never change. The merged World must fit the derived index's load bounds (10,000
-names, 10,000 relationships, 5,000 cited spans). A load of the new snapshot into the
+claims never change. The merged World must fit the derived index's load bounds (50,000
+names, 100,000 relationships, 5,000 cited spans). A load of the new snapshot into the
 derived index is queued ahead of extraction ([Runs](../runtime/scheduled-runs.md#runs)), so the next
 extraction keeps the shared content.
 

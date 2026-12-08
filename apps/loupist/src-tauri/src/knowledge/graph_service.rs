@@ -95,10 +95,11 @@ struct Inner {
 }
 
 /// World jobs that run at once, each for a different Loupist.
-pub(crate) const MAX_WORLD_JOBS: usize = 2;
+pub(crate) const MAX_WORLD_JOBS: usize = 4;
 /// Paid World model calls in flight at once. Several jobs, and calls one
 /// episode sends together, share them, so a provider sees a bounded load.
-pub(crate) const MAX_WORLD_CALLS: usize = 4;
+/// The inference pool has one Pi worker slot for each of these calls.
+pub(crate) const MAX_WORLD_CALLS: usize = 8;
 /// A Loupist with a Chat turn this recent goes first.
 const ATTENTION_WINDOW_MS: i64 = 30 * 60 * 1000;
 

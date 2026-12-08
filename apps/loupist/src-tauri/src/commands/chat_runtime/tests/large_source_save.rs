@@ -136,7 +136,7 @@ async fn large_source_save_during_deep_turn() {
                 |r| r.get(0),
             )
             .unwrap();
-        // World extraction admits the short notice. The 1 MB graph text limit
+        // World extraction admits the short notice. The 4 MB graph text limit
         // leaves the eight full-length Sources available in Memory.
         assert_eq!(jobs, 1);
     }

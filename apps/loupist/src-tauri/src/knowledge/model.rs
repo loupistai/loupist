@@ -128,9 +128,9 @@ pub const DEFAULT_NODE_LIMIT: u32 = 25;
 pub const MAX_NODE_LIMIT: u32 = 100;
 pub const DEFAULT_BYTE_LIMIT: u32 = 262_144;
 pub const MAX_BYTE_LIMIT: u32 = 1_048_576;
-pub const MAX_WORLD_NODES: usize = 10_000;
+pub const MAX_WORLD_NODES: usize = 50_000;
 pub const MAX_WORLD_DEPENDENCIES: usize = 10_000;
-pub const MAX_WORLD_CLAIMS: usize = 10_000;
+pub const MAX_WORLD_CLAIMS: usize = 100_000;
 
 macro_rules! enum_str {
     ($ty:ident { $($variant:ident => $text:literal),+ $(,)? }) => {

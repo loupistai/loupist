@@ -1210,9 +1210,9 @@ fn blob_publication_rejects_symlink_parents_and_unverifiable_bytes() {
 fn world_size_caps_are_enforced() {
     let (_directory, store) = open_store();
     let record = create(&store, "loupist-cap", RecordKind::World, "Too many nodes");
-    let too_many = (0..=MAX_WORLD_NODES)
-        .map(|index| node(&format!("n{index}"), "n", "concept", BTreeMap::new()))
-        .collect();
+    // The length gate returns before it reads node ids, so one repeated node
+    // still proves the cap without building 50_000 distinct rows.
+    let too_many = vec![node("n", "n", "concept", BTreeMap::new()); MAX_WORLD_NODES + 1];
     let refused = store.seal_world(SealWorld {
         loupist_id: "loupist-cap".into(),
         record_id: record.record_id,

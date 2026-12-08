@@ -1832,36 +1832,37 @@ fn a_ranking_resolved_a_row_late_keeps_one_node_per_code_and_repairs_the_stored_
 #[test]
 fn a_full_world_pauses_before_any_inference_call() {
     use crate::knowledge::graph_jobs::JobFailureKind;
-    use crate::knowledge::model::{GraphNode, MAX_WORLD_NODES};
+    use crate::knowledge::model::{MAX_WORLD_CLAIMS, MAX_WORLD_NODES};
     use crate::knowledge::world_extract::job::world_is_full;
-    let mut fixture = Fixture::new();
     let count = MAX_WORLD_NODES - MAX_WORLD_NODES / 20;
     assert!(world_is_full(count, 0));
     assert!(!world_is_full(count - 1, 0));
-    let nodes = (0..count)
-        .map(|index| GraphNode {
-            id: format!("n{index}"),
-            name: format!("Firm {index}"),
-            aliases: Vec::new(),
-            description: String::new(),
-            kind: "Organization".into(),
-            source_role: "source".into(),
-            properties: Default::default(),
-        })
-        .collect();
+    let claim_count = MAX_WORLD_CLAIMS - MAX_WORLD_CLAIMS / 20;
+    assert!(world_is_full(0, claim_count));
+    assert!(!world_is_full(0, claim_count - 1));
+    let mut fixture = Fixture::new();
+    // The size gate counts projection rows. Pad those rows instead of sealing
+    // one node per slot: the 95% line is tens of thousands of nodes.
+    let world = fixture.world.clone();
     fixture
         .store
-        .seal_world(crate::knowledge::SealWorld {
-            loupist_id: LOUPIST.into(),
-            record_id: fixture.world.clone(),
-            expected_revision_id: Some(fixture.head()),
-            at_ms: AT,
-            nodes,
-            claims: Vec::new(),
-            annotations: Vec::new(),
-            dependencies: Vec::new(),
+        .transact(|write| {
+            let mut insert = write.tx.prepare(
+                "INSERT INTO knowledge_world_nodes
+                 (world_record_id, node_id, loupist_id, name, kind, body_json)
+                 VALUES (?1, ?2, ?3, 'Firm', 'Organization', '{}')",
+            )?;
+            for index in 0..count {
+                insert.execute(rusqlite::params![world, format!("n{index}"), LOUPIST])?;
+            }
+            Ok(())
         })
         .unwrap();
+    let (nodes, claims) = fixture
+        .store
+        .read(|read| crate::knowledge::world_store::live_size(read.tx, LOUPIST, &fixture.world))
+        .unwrap();
+    assert!(world_is_full(nodes, claims));
     let script = Arc::new(Mutex::new(Script::default()));
     let job = fixture.queue("Full world", "Acme reported revenue.");
     let finished = drive(&mut fixture, &job, &script, "fixture");

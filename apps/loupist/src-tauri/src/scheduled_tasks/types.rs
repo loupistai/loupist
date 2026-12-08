@@ -244,9 +244,9 @@ impl TaskWatch {
 }
 
 /// A Loupist's learning settings when its config states none.
-pub(crate) const DEFAULT_LEARNING_DAILY_REQUESTS: u32 = 400;
-pub(crate) const DEFAULT_LEARNING_PROGRAM_CAP: u32 = 40;
-pub(crate) const MAX_LEARNING_PROGRAM_CAP: u32 = 50;
+pub(crate) const DEFAULT_LEARNING_DAILY_REQUESTS: u32 = 1_000;
+pub(crate) const DEFAULT_LEARNING_PROGRAM_CAP: u32 = 80;
+pub(crate) const MAX_LEARNING_PROGRAM_CAP: u32 = 150;
 const MAX_LEARNING_BRIEF_BYTES: usize = 8 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]

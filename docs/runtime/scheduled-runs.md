@@ -313,7 +313,7 @@ New scheduled tasks are custom tasks or [learning programs](../knowledge/learnin
 A learning program keeps its depth, connection and web scope, and Memory
 save choices on its task. It opens a fresh Memory-enabled Chat for each run.
 Schedule shows the program's request budget and the usage recorded for each run.
-The default per-Loupist caps are 40 active programs and 400 learning requests per local day. Explicitly configured limits take precedence. A budget cancellation records
+The default per-Loupist caps are 80 active programs and 1,000 learning requests per local day. Explicitly configured limits take precedence. A configured program cap is from 1 to 150. A budget cancellation records
 an interrupted run with a cancelled budget outcome.
 
 The `morning-summary` starter in Schedule creates an ordinary recurring task at 08:00 in

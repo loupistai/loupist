@@ -75,7 +75,7 @@ const MIN_EPISODE_CALLS: u32 = 6;
 const HOST_INTERRUPTION_RETRIES: u8 = 2;
 /// Attempts that sent no paid call before the job ends without quarantine.
 const UNSENT_RETRIES: u8 = 3;
-const MAX_WORLD_SOURCE_TEXT_BYTES: usize = 1_000_000;
+const MAX_WORLD_SOURCE_TEXT_BYTES: usize = 4_000_000;
 
 /// One attempt's wall-clock allowance: every model wave at its full limit, and
 /// never less than the local operation budget.
