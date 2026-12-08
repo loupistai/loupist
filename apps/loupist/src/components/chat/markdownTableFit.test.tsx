@@ -16,18 +16,31 @@ const narrowMarkdown = [
   "| 디지털자산 | 이더리움네트워크수수료와가격의동행을긴문장으로확인합니다 | 이더리움 네트워크 활동과 수수료가 가격과 같이 움직이는지 봅니다 |",
 ].join("\n");
 
+const filingMarkdown = [
+  "| Filing identifier | Check | Status |",
+  "| --- | --- | --- |",
+  "| `filing_revision_consolidated_domestic_operating_margin_comparison_quarterly_verified_source_2026q3` | Margin note | Retained |",
+].join("\n");
+
 const wideMarkdown = [
   "| Consolidated source | Q3 2025 close | Q3 2026 close | Year over year | Operating margin | Inventory days | Unaudited note |",
   "| --- | ---: | ---: | ---: | ---: | ---: | --- |",
   "| Filing | 12,204.50 | 14,488.25 | +23.6% | 18.40% | 142 | Kept for the desk |",
 ].join("\n");
 
+/** Desktop chat column, and the column left beside the sidebar at 700×560. */
+const columnWidths = [760, 440];
+
 type TableGeometry = {
+  width: number;
   columns: number;
+  hasCode: boolean;
   overflows: boolean;
+  horizontalScroll: number;
   contentRight: number;
   tableRight: number;
   cellRights: number[];
+  clipped: number;
 };
 
 function chromeBinary(): string | null {
@@ -54,6 +67,7 @@ function decodeDomText(value: string) {
 function measureInChrome(markup: string): TableGeometry[] | null {
   const chrome = chromeBinary();
   if (!chrome) return null;
+  const sections = columnWidths.map((width) => `<section data-width="${width}" style="width:${width}px">${markup}</section>`).join("\n");
   const page = `<!doctype html>
 <html lang="en">
 <head>
@@ -61,25 +75,54 @@ function measureInChrome(markup: string): TableGeometry[] | null {
 <style>
 .whitespace-nowrap { white-space: nowrap; }
 .w-full { width: 100%; }
+.flex { display: flex; }
+.flex-col { flex-direction: column; }
+.overflow-x-auto { overflow-x: auto; }
+.overflow-y-auto { overflow-y: auto; }
+.font-mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 </style>
 <style>${tokens}</style>
 <style>${chat}</style>
 </head>
 <body>
-${markup}
+${sections}
 <script>
-const content = document.querySelector(".message-content");
-const contentRight = content.getBoundingClientRect().right;
-const report = [...document.querySelectorAll("[data-streamdown=table]")].map((table) => {
-  const frame = table.parentElement;
-  const cells = [...table.querySelectorAll("[data-streamdown=table-cell], [data-streamdown=table-header-cell]")];
-  return {
-    columns: table.rows[0].cells.length,
-    overflows: frame.scrollWidth > frame.clientWidth + 1,
-    contentRight,
-    tableRight: table.getBoundingClientRect().right,
-    cellRights: cells.map((cell) => cell.getBoundingClientRect().right),
-  };
+const report = [...document.querySelectorAll("section")].flatMap((section) => {
+  const width = Number(section.dataset.width);
+  return [...section.querySelectorAll("[data-streamdown=table]")].map((table) => {
+    const content = table.closest(".message-content");
+    const contentRight = content.getBoundingClientRect().right;
+    const frame = table.parentElement;
+    const cells = [...table.querySelectorAll("[data-streamdown=table-cell], [data-streamdown=table-header-cell]")];
+    const before = frame.scrollLeft;
+    frame.scrollLeft = frame.scrollWidth;
+    const horizontalScroll = frame.scrollLeft;
+    frame.scrollLeft = before;
+    let clipped = 0;
+    for (const cell of cells) {
+      const owner = cell.getBoundingClientRect();
+      const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+      for (let node; (node = walker.nextNode());) {
+        if (!node.textContent.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects()) {
+          if (rect.width && (rect.right > owner.right + 1 || rect.left < owner.left - 1)) clipped++;
+        }
+      }
+    }
+    return {
+      width,
+      columns: table.rows[0].cells.length,
+      hasCode: Boolean(table.querySelector("code")),
+      overflows: frame.scrollWidth > frame.clientWidth + 1,
+      horizontalScroll,
+      contentRight,
+      tableRight: table.getBoundingClientRect().right,
+      cellRights: cells.map((cell) => cell.getBoundingClientRect().right),
+      clipped,
+    };
+  });
 });
 const pre = document.createElement("pre");
 pre.id = "geom";
@@ -110,12 +153,15 @@ document.body.appendChild(pre);
   }
 }
 
-it("fits a 3-column Korean table inside the desktop chat column and still scrolls a wide one", async () => {
+it("fits a 3-column Korean table inside the chat column and still scrolls a wide one", async () => {
   const view = render(
-    <article className="message assistant" style={{ width: 760 }}>
+    <article className="message assistant">
       <div className="message-content">
         <div lang="ko">
           <MessageResponse mode="static">{narrowMarkdown}</MessageResponse>
+        </div>
+        <div lang="en">
+          <MessageResponse mode="static">{filingMarkdown}</MessageResponse>
         </div>
         <div lang="en">
           <MessageResponse mode="static">{wideMarkdown}</MessageResponse>
@@ -124,18 +170,23 @@ it("fits a 3-column Korean table inside the desktop chat column and still scroll
     </article>,
   );
   await waitFor(() => {
-    expect(view.container.querySelectorAll('[data-streamdown="table"]')).toHaveLength(2);
+    expect(view.container.querySelectorAll('[data-streamdown="table"]')).toHaveLength(3);
   });
   const tables = [...view.container.querySelectorAll<HTMLTableElement>('[data-streamdown="table"]')];
-  expect(tables.map((table) => table.rows[0]?.cells.length)).toEqual([3, 7]);
+  expect(tables.map((table) => table.rows[0]?.cells.length)).toEqual([3, 3, 7]);
   const narrow = tables[0]!;
-  const wide = tables[1]!;
+  const filing = tables[1]!;
+  const wide = tables[2]!;
   // jsdom lays out neither percentages nor :has(). These keywords come from the short-table rule.
   const narrowStyle = getComputedStyle(narrow);
-  expect(narrowStyle.tableLayout).toBe("fixed");
-  expect(narrowStyle.minWidth).toBe("0");
+  expect(narrowStyle.tableLayout).toBe("auto");
+  expect(narrowStyle.minWidth).toBe("min-content");
   expect(narrowStyle.overflowWrap).toBe("anywhere");
   expect(narrowStyle.wordBreak).toBe("break-word");
+  const cell = narrow.querySelector<HTMLElement>('[data-streamdown="table-cell"]');
+  expect(cell && getComputedStyle(cell).minWidth).toBe("8ch");
+  const code = filing.querySelector<HTMLElement>('[data-streamdown="inline-code"]');
+  expect(code && getComputedStyle(code).whiteSpace).toBe("nowrap");
   expect(narrow.textContent).toContain("첨단 공정과 패키징 수요가 실적에 어떻게 반영되는지 먼저 확인합니다");
   expect(narrow.textContent).toContain("이더리움네트워크수수료와가격의동행을긴문장으로확인합니다");
   expect(narrow.textContent).toContain("이더리움 네트워크 활동과 수수료가 가격과 같이 움직이는지 봅니다");
@@ -143,12 +194,23 @@ it("fits a 3-column Korean table inside the desktop chat column and still scroll
 
   const geometry = measureInChrome(view.container.innerHTML);
   if (!geometry) return;
-  const narrowBox = geometry.find((table) => table.columns === 3);
-  const wideBox = geometry.find((table) => table.columns === 7);
-  expect(narrowBox?.overflows).toBe(false);
-  expect(wideBox?.overflows).toBe(true);
-  expect(narrowBox!.tableRight).toBeLessThanOrEqual(narrowBox!.contentRight + 1);
-  for (const right of narrowBox!.cellRights) {
-    expect(right).toBeLessThanOrEqual(narrowBox!.contentRight + 1);
+  const box = (width: number, columns: number, hasCode: boolean) => geometry.find((table) => table.width === width && table.columns === columns && table.hasCode === hasCode);
+  for (const width of columnWidths) {
+    const korean = box(width, 3, false);
+    expect(korean?.overflows).toBe(false);
+    expect(korean?.horizontalScroll).toBe(0);
+    expect(korean?.clipped).toBe(0);
+    expect(korean!.tableRight).toBeLessThanOrEqual(korean!.contentRight + 1);
+    for (const right of korean!.cellRights) {
+      expect(right).toBeLessThanOrEqual(korean!.contentRight + 1);
+    }
+    const wideBox = box(width, 7, false);
+    expect(wideBox?.overflows).toBe(true);
+    expect(wideBox?.horizontalScroll).toBeGreaterThan(0);
+    expect(wideBox?.clipped).toBe(0);
   }
+  const filingBox = box(440, 3, true);
+  expect(filingBox?.overflows).toBe(true);
+  expect(filingBox?.horizontalScroll).toBeGreaterThan(0);
+  expect(filingBox?.clipped).toBe(0);
 });

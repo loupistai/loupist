@@ -503,11 +503,12 @@ svg foreignObject .katex:has(> math) {
   background: transparent;
 }
 
-/* Two to six columns wrap inside the chat column. Seven or more stay wide and scroll. */
+/* Fewer than seven columns fill the chat column and wrap. min-content lets a nowrap
+   filing identifier widen the table so the frame scrolls. Seven or more stay wide. */
 :is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown) [data-streamdown="table"] {
   width: 100%;
-  min-width: 0;
-  table-layout: fixed;
+  min-width: min-content;
+  table-layout: auto;
   border-collapse: collapse;
   font-size: var(--gg-text-control);
   line-height: var(--gg-leading-control);
@@ -540,14 +541,35 @@ svg foreignObject .katex:has(> math) {
   overflow-wrap: break-word;
 }
 
-/* A short table shares the column. max-content would ignore max-width and clip the last cells. */
-:is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown) [data-streamdown="table"]:not(:has(tr > :nth-child(7))) :is([data-streamdown="table-header-cell"], [data-streamdown="table-cell"]) {
+/* A short table shares the column. max-content would ignore max-width and clip the last cells.
+   8ch keeps three columns readable and still inside the narrow chat column.
+   A later rule gives seven-column tables their wide cell measure back. */
+:is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown) :is([data-streamdown="table-header-cell"], [data-streamdown="table-cell"]) {
   width: auto;
-  min-width: 0;
+  min-width: 8ch;
   max-width: none;
   white-space: normal;
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+/* A filing identifier stays one line. The column grows and the frame scrolls instead of breaking it. */
+:is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown) [data-streamdown="table"] [data-streamdown="inline-code"] {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+:is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown) [data-streamdown="table"]:has(tr > :nth-child(7)) :is([data-streamdown="table-header-cell"], [data-streamdown="table-cell"]) {
+  min-width: auto;
+  max-width: 36ch;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+:is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown) [data-streamdown="table"]:has(tr > :nth-child(7)) [data-streamdown="inline-code"] {
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 /* Ruled rows like the grid card: no cell boxes, no filled header (chat design change 10). */

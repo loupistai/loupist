@@ -14,6 +14,8 @@ The compact Memory footer counts applied and unsaved items. Expanding it shows i
 Research answers use the full conversation column for paragraphs, headings, lists, charts,
 cards and the footer. Markdown tables in Bot and research replies fill the column and grow
 vertically to show every row. Wide tables scroll horizontally inside their frame.
+A table of fewer than seven columns wraps inside the column; a long code identifier
+stays on one line, so that table still scrolls.
 In Lens pages, scheduled answers, artifact documents and workspace
 Markdown previews the same editorial Markdown and ruled tables fill the reader. Up to three
 adjacent numbered citations stay attached to up to two trailing graphemes of the word they
