@@ -1,11 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ForceGraphProps } from "react-force-graph-2d";
 import i18n from "../../i18n";
-import MapCanvas, { coverAlpha, FOCUS_FADE_MS, SCOPE_FADE_MS, SETTLE_MS, type MapCanvasControls, type MapCanvasLink } from "./MapCanvas";
+import MapCanvas, { coverAlpha, FOCUS_FADE_MS, IDLE_PAUSE_MS, SCOPE_FADE_MS, SETTLE_MS, type MapCanvasControls, type MapCanvasLink } from "./MapCanvas";
 import type { PositionedNode } from "./layout";
 // `log` records, in order, each render's redraw mode ("paused" lets the renderer stop drawing) and each camera call.
 // `moves` records how long each zoom the canvas asks for takes, in ms.
-const renderer = vi.hoisted(() => ({ props: null as ForceGraphProps<PositionedNode, MapCanvasLink> | null, center: { x: 0, y: 0 }, zoom: 1, renders: 0, log: [] as string[], moves: [] as number[] }));
+const renderer = vi.hoisted(() => ({ props: null as ForceGraphProps<PositionedNode, MapCanvasLink> | null, center: { x: 0, y: 0 }, zoom: 1, renders: 0, pauses: 0, resumes: 0, log: [] as string[], moves: [] as number[] }));
 vi.mock("react-force-graph-2d", async () => {
   const { forwardRef, useImperativeHandle } = await import("react");
   return { default: forwardRef((props: ForceGraphProps<PositionedNode, MapCanvasLink>, ref) => {
@@ -13,6 +13,8 @@ vi.mock("react-force-graph-2d", async () => {
     useImperativeHandle(ref, () => ({
       centerAt: (x?: number, y?: number) => { if (x !== undefined && y !== undefined) { renderer.center = { x, y }; renderer.log.push("center"); } return renderer.center; },
       zoom: (scale?: number, ms?: number) => { if (scale !== undefined) { renderer.zoom = scale; renderer.log.push("zoom"); renderer.moves.push(ms ?? 0); } return renderer.zoom; },
+      pauseAnimation: () => { renderer.pauses++; renderer.log.push("pauseAnimation"); },
+      resumeAnimation: () => { renderer.resumes++; renderer.log.push("resumeAnimation"); },
       graph2ScreenCoords: (x: number, y: number) => ({ x: x + 450, y: y + 350 }),
     }));
     return <canvas />;
@@ -698,4 +700,111 @@ it('opens on a finite camera while a name has no position yet, and frames it onc
   view.rerender(<MapCanvas {...props} nodes={[node('a', -100), node('b', 100), node('late', 40)]} />);
   expect(Number.isFinite(renderer.zoom)).toBe(true);
   expect(Number.isFinite(renderer.center.x)).toBe(true);
+});
+
+it('pauses force-graph animation loop once settled and resumes without React renders on pointer or zoom interaction', () => {
+  motion();
+  vi.useFakeTimers();
+  try {
+    renderer.pauses = 0;
+    renderer.resumes = 0;
+    render(<MapCanvas {...base} nodes={[node('a', -100), node('b', 100)]} scopeKey="idle-pause-resume" />);
+    expect(renderer.pauses).toBe(0);
+    // Once the opening settle completes, the final frame paints and the loop pauses.
+    act(() => { vi.advanceTimersByTime(SETTLE_MS + 100); });
+    act(() => { vi.advanceTimersByTime(40); });
+    expect(renderer.pauses).toBe(1);
+
+    const rendersBeforeInteraction = renderer.renders;
+    fireEvent.pointerMove(screen.getByTestId('map-canvas'));
+    expect(renderer.resumes).toBe(1);
+    expect(renderer.renders).toBe(rendersBeforeInteraction);
+    act(() => { vi.advanceTimersByTime(IDLE_PAUSE_MS - 10); });
+    expect(renderer.pauses).toBe(1);
+    act(() => { vi.advanceTimersByTime(10); });
+    expect(renderer.pauses).toBe(2);
+
+    // Wheel/zoom wakes again without causing React re-renders and pauses once idle.
+    act(() => { renderer.props!.onZoom?.({ x: 0, y: 0, k: 1.5 }); });
+    expect(renderer.resumes).toBe(2);
+    expect(renderer.renders).toBe(rendersBeforeInteraction);
+    act(() => { vi.advanceTimersByTime(IDLE_PAUSE_MS); });
+    expect(renderer.pauses).toBe(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('pauses immediately when hidden or inactive and resumes with repaint when visible and active again', () => {
+  reducedMotion();
+  vi.useFakeTimers();
+  let hidden = false;
+  vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+  try {
+    renderer.pauses = 0;
+    renderer.resumes = 0;
+    const view = render(<MapCanvas {...base} nodes={[node('a', -100), node('b', 100)]} scopeKey="visibility-active" />);
+    act(() => { vi.advanceTimersByTime(60); });
+    expect(renderer.pauses).toBe(1);
+
+    // Restoring visibility resumes + repaints and then pauses again after idle window.
+    hidden = true;
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(renderer.pauses).toBe(1);
+    hidden = false;
+    renderer.log.length = 0;
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(renderer.resumes).toBe(1);
+    expect(renderer.log).toContain('zoom');
+    act(() => { vi.advanceTimersByTime(60); });
+    expect(renderer.pauses).toBe(2);
+
+    // Hiding while awake pauses immediately without waiting out idle delay.
+    fireEvent.pointerMove(screen.getByTestId('map-canvas'));
+    expect(renderer.resumes).toBe(2);
+    hidden = true;
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(renderer.pauses).toBe(3);
+
+    // Becoming visible again restores; becoming inactive pauses immediately.
+    hidden = false;
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(renderer.resumes).toBe(3);
+    view.rerender(<MapCanvas {...base} active={false} nodes={[node('a', -100), node('b', 100)]} scopeKey="visibility-active" />);
+    expect(renderer.pauses).toBe(4);
+    view.rerender(<MapCanvas {...base} active={true} nodes={[node('a', -100), node('b', 100)]} scopeKey="visibility-active" />);
+    expect(renderer.resumes).toBe(4);
+    act(() => { vi.advanceTimersByTime(60); });
+    expect(renderer.pauses).toBe(5);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('wakes and repaints localized labels when UI language changes while idle and paused', async () => {
+  reducedMotion();
+  vi.useFakeTimers();
+  try {
+    await act(async () => { await i18n.changeLanguage('en'); });
+    renderer.pauses = 0;
+    renderer.resumes = 0;
+    const samsung = { ...node('samsung', -100), label: 'Samsung Electronics', localNames: ['삼성전자'] };
+    render(<MapCanvas {...base} nodes={[samsung, node('b', 100)]} scopeKey="language-wake" />);
+    act(() => { vi.advanceTimersByTime(60); });
+    expect(renderer.pauses).toBe(1);
+    expect(labelsAt(1)).toContain('Samsung Electronics');
+
+    renderer.log.length = 0;
+    await act(async () => { await i18n.changeLanguage('ko'); });
+    expect(renderer.resumes).toBe(1);
+    expect(renderer.log).toContain('zoom');
+    expect(renderer.log).toContain('resumeAnimation');
+    expect(labelsAt(1)).toContain('삼성전자');
+
+    act(() => { vi.advanceTimersByTime(60); });
+    expect(renderer.pauses).toBe(2);
+  } finally {
+    await act(async () => { await i18n.changeLanguage('en'); });
+    vi.useRealTimers();
+  }
 });

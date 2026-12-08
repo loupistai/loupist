@@ -41,7 +41,6 @@ mod grid;
 mod grid_tests;
 mod market;
 mod mcp_host;
-pub(crate) use mcp_host::prewarm_market_data;
 mod memory_reads;
 mod memory_saves;
 #[cfg(test)]

@@ -893,6 +893,7 @@ impl AppState {
                 },
             );
             self.mcp_pool.shutdown().await;
+            self.browser.shutdown().await;
             cancellation?;
             runs?;
             inference.map_err(|error| CommandError::internal(error.to_string()))?;

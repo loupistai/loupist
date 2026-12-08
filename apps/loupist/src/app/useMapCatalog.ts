@@ -4,6 +4,9 @@ import type { GraphProcessingView, KnowledgeCatalog, LoupistBridge } from "../ty
 import { worldProcessing } from "../knowledge/mapProcessing";
 import { errorMessage } from "../lib/errors";
 
+export const ACTIVE_PROGRESS_POLL_MS = 2_500;
+export const WAITING_PROGRESS_POLL_MS = 30_000;
+
 type CatalogSnapshot = {
   loupistId: string;
   catalog: KnowledgeCatalog | null;
@@ -57,12 +60,32 @@ export function useMapCatalog(bridge: LoupistBridge, loupistId: string | null, r
   const world = current?.world ?? null;
   const readiness = world?.readiness ?? null;
   const processing = useMemo(() => worldProcessing(catalog, readiness), [catalog, readiness]);
+  const intervalMs = processing.activity.kind === "building" ? ACTIVE_PROGRESS_POLL_MS : WAITING_PROGRESS_POLL_MS;
   useEffect(() => {
-    // Once both reads settle, pending work can start another progress poll.
+    // Once both reads settle, pending work can start another progress poll while visible.
     if (!processing.pending || settledCycle !== cycle) return;
-    const timer = setTimeout(() => setProgressPollKey(value => value + 1), 2_500);
-    return () => clearTimeout(timer);
-  }, [processing.pending, cycle, settledCycle]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      if (document.visibilityState === "hidden") return;
+      timer = setTimeout(() => setProgressPollKey(value => value + 1), intervalMs);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        clearTimeout(timer);
+        timer = undefined;
+      } else if (timer === undefined) {
+        setProgressPollKey(value => value + 1);
+      }
+    };
+    schedule();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [processing.pending, intervalMs, cycle, settledCycle]);
 
   // A chosen World model that became unavailable can go back to Recommended
   // from where World says so.

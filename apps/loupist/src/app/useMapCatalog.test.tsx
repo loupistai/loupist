@@ -1,7 +1,7 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, fireEvent, renderHook, waitFor } from "@testing-library/react";
 import { MockLoupistBridge } from "../bridge/mockBridge";
 import type { GraphProcessingView, KnowledgeCatalog } from "../types";
-import { useMapCatalog } from "./useMapCatalog";
+import { ACTIVE_PROGRESS_POLL_MS, useMapCatalog, WAITING_PROGRESS_POLL_MS } from "./useMapCatalog";
 
 afterEach(() => vi.useRealTimers());
 
@@ -63,12 +63,58 @@ it("waits for both reads before polling and keeps the last readiness when a poll
   expect(readCatalog).toHaveBeenCalledOnce();
   expect(readSettings).toHaveBeenCalledOnce();
 
-  await act(async () => resolveSettings(settings));
+  const readySettings: GraphProcessingView = {
+    ...settings,
+    readiness: { ...settings.readiness, status: "ready" },
+  };
+  await act(async () => resolveSettings(readySettings));
   await act(async () => vi.advanceTimersByTimeAsync(2_500));
   expect(readCatalog).toHaveBeenCalledTimes(2);
   expect(readSettings).toHaveBeenCalledTimes(2);
-  expect(result.current.processing.readiness).toBe(settings.readiness);
+  expect(result.current.processing.readiness).toBe(readySettings.readiness);
   expect(result.current.refreshKey).toBe(3);
   await act(async () => result.current.reload());
   expect(result.current.refreshKey).toBe(4);
+});
+
+it("pauses progress polling while hidden and uses slower fallback cadence when waiting", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const [owner] = await bridge.loupistList();
+  const request = { loupistId: owner!.id };
+  const [catalog, settings] = await Promise.all([
+    bridge.knowledgeCatalog(request),
+    bridge.knowledgeGraphSettingsGet(request),
+  ]);
+  const [source, ...otherSources] = catalog.sources;
+  const [object, ...otherObjects] = source!.objects;
+  const queued = { ...object!, processing: { jobId: object!.id, status: "queued", error: null } };
+  const pending = { ...catalog, sources: [{ ...source!, objects: [queued, ...otherObjects] }, ...otherSources] };
+  const waitingSettings: GraphProcessingView = {
+    ...settings,
+    readiness: { ...settings.readiness, status: "model_required", note: "awaiting_provider" },
+  };
+  vi.useFakeTimers();
+  const readCatalog = vi.spyOn(bridge, "knowledgeCatalog").mockResolvedValue(pending);
+  vi.spyOn(bridge, "knowledgeGraphSettingsGet").mockResolvedValue(waitingSettings);
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+
+  const { result, unmount } = renderHook(() => useMapCatalog(bridge, request.loupistId));
+  await act(async () => {});
+  expect(result.current.processing.pending).toBe(true);
+  expect(result.current.processing.activity.kind).toBe("waiting");
+  expect(readCatalog).toHaveBeenCalledTimes(1);
+
+  // Hidden: zero background polls even across a long idle duration.
+  await act(async () => vi.advanceTimersByTimeAsync(WAITING_PROGRESS_POLL_MS * 2));
+  expect(readCatalog).toHaveBeenCalledTimes(1);
+
+  // Returning to visible triggers an immediate refresh, then waits WAITING_PROGRESS_POLL_MS.
+  visibility.mockReturnValue("visible");
+  await act(async () => { fireEvent(document, new Event("visibilitychange")); });
+  expect(readCatalog).toHaveBeenCalledTimes(2);
+  await act(async () => vi.advanceTimersByTimeAsync(ACTIVE_PROGRESS_POLL_MS * 2));
+  expect(readCatalog).toHaveBeenCalledTimes(2);
+  await act(async () => vi.advanceTimersByTimeAsync(WAITING_PROGRESS_POLL_MS - ACTIVE_PROGRESS_POLL_MS * 2));
+  expect(readCatalog).toHaveBeenCalledTimes(3);
+  unmount();
 });

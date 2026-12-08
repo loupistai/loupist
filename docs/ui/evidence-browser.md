@@ -59,6 +59,8 @@ turn starts cold from SQLite. Sent images show as thumbnails that open one light
 
 Opening a native tab returns its back and forward availability. The host sends a `history_changed` event when either value changes. WebKitGTK observes changes to its back-forward list. macOS reads WKWebView’s history flags on navigation, load, title and traversal events. A same-document change on macOS can remain pending until the next callback. An unavailable native reading leaves both flags null.
 
+When switching chats, the departing panel queues its hide before a remounted panel can request new bounds for the same native tab. The host serializes each tab’s bounds and visibility changes through the registry update. A hidden child can be reaped after three idle minutes. Showing it clears the idle deadline before applying the native change.
+
 The chat title and reading pane receive the same responsive gutter. Their container query targets these descendants of `chat-workspace`, so a narrow chat beside a docked panel adapts even in a wide window. The resumed/stopping status stays in its own header row. Context belongs to the chat body below that row, so it cannot straddle the header boundary.
 
 Korean Markdown tables wrap body cells and headers between words. A token wider than its column can still wrap within that cell.
