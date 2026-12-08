@@ -24,6 +24,10 @@ const statusWithPhase = (
 
 const ACTIVE_INSTALL_PHASES = new Set<UpdateState["phase"]>(["downloading", "installing", "restarting"]);
 
+export function updatesManagedByStore(status: UpdateState | null): boolean {
+  return status?.supported === false && status.error === "microsoft_store_managed";
+}
+
 // A poll from the in-flight install may publish download progress and the blockers
 // it is waiting on. Idle or available snapshots keep the phase already on screen.
 function withInstallPoll(current: UpdateState | null, next: UpdateState): UpdateState | null {
@@ -115,7 +119,7 @@ export function useAppUpdate(bridge: LoupistBridge) {
   }, [bridge]);
 
   const checkForUpdates = useCallback(async () => {
-    if (acting.current) return;
+    if (acting.current || updatesManagedByStore(latestStatus.current)) return;
     acting.current = true;
     requestEpoch.current++;
     setActionPhase("checking");
@@ -201,7 +205,9 @@ export function useAppUpdate(bridge: LoupistBridge) {
     return () => window.clearInterval(interval);
   }, [refreshStatus, phase, waitingOnWork]);
 
-  const errorKey = actionError ?? statusError ?? (status?.error ? statusErrorKey(status.error) : null);
+  const errorKey = updatesManagedByStore(status)
+    ? null
+    : actionError ?? statusError ?? (status?.error ? statusErrorKey(status.error) : null);
   return {
     status,
     phase,

@@ -21,6 +21,18 @@ afterEach(async () => { await act(() => i18n.changeLanguage("en")); });
 const noNewerRelease = "No newer release is available.";
 const checked = { ...idle, last_checked_at_ms: 1_800_000_000_000 };
 
+it("shows Microsoft Store as the update source without installer controls or an alert", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  vi.spyOn(bridge, "updateStatus").mockResolvedValue({
+    ...idle, supported: false, error: "microsoft_store_managed",
+  });
+  render(<Updates bridge={bridge} />);
+  expect(await screen.findByRole("heading", { name: "Updates come from Microsoft Store" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Check for updates" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Install and restart" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
 it("shows checking until a relaunched check confirms a fresh offer", () => {
   const actions = { onCheck: vi.fn(), onInstall: vi.fn() };
   const { rerender } = render(

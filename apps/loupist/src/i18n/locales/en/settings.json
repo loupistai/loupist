@@ -381,6 +381,7 @@
     "loading": "Loading…",
     "availableVersion": "Available version",
     "automaticUpdatesAreUnavailable": "Automatic updates are unavailable",
+    "microsoftStoreManaged": "Updates come from Microsoft Store",
     "thisDevelopmentBuildDoesNotInstallUpdatesAutomatically": "This development build does not install updates automatically.",
     "loupistTerminalIsUpToDate": "Loupist is up to date",
     "noNewerReleaseIsAvailable": "No newer release is available.",

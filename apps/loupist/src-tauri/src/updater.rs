@@ -920,16 +920,92 @@ fn current_version(app: &AppHandle) -> String {
     app.package_info().version.to_string()
 }
 
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowsPackageIdentity {
+    Standalone,
+    Packaged,
+    Unknown,
+}
+
+#[cfg(windows)]
+impl WindowsPackageIdentity {
+    fn from_query(status: u32) -> Self {
+        use windows_sys::Win32::Foundation::{
+            APPMODEL_ERROR_NO_PACKAGE, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS,
+        };
+
+        match status {
+            APPMODEL_ERROR_NO_PACKAGE => Self::Standalone,
+            ERROR_INSUFFICIENT_BUFFER | ERROR_SUCCESS => Self::Packaged,
+            _ => Self::Unknown,
+        }
+    }
+
+    fn current() -> Self {
+        use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+
+        static IDENTITY: std::sync::OnceLock<WindowsPackageIdentity> = std::sync::OnceLock::new();
+        *IDENTITY.get_or_init(|| {
+            let mut length = 0;
+            // SAFETY: passing a null output buffer with zero length is the documented
+            // size query. A package reports the required capacity and needs no second call.
+            Self::from_query(unsafe {
+                GetCurrentPackageFullName(&mut length, std::ptr::null_mut())
+            })
+        })
+    }
+
+    #[cfg(any(test, not(debug_assertions)))]
+    fn allows_external_updater(self) -> bool {
+        self == Self::Standalone
+    }
+}
+
+#[cfg(all(any(target_os = "macos", windows), not(debug_assertions)))]
+pub(crate) fn enabled(plugins: &tauri::utils::config::PluginConfig, version: &str) -> bool {
+    #[cfg(windows)]
+    if !WindowsPackageIdentity::current().allows_external_updater() {
+        return false;
+    }
+    configured(plugins, version)
+}
+
 fn updater_supported(app: &AppHandle) -> bool {
     #[cfg(all(any(target_os = "macos", windows), not(debug_assertions)))]
     {
-        configured(&tauri::Manager::config(app).plugins, &current_version(app))
+        enabled(&tauri::Manager::config(app).plugins, &current_version(app))
     }
     #[cfg(not(all(any(target_os = "macos", windows), not(debug_assertions))))]
     {
         let _ = app;
         false
     }
+}
+
+fn update_status_snapshot(
+    app: &AppHandle,
+    coordinator: &UpdateCoordinator,
+    supported: bool,
+) -> Result<UpdateStateDto, CommandError> {
+    #[cfg(windows)]
+    if WindowsPackageIdentity::current() == WindowsPackageIdentity::Packaged {
+        // This notice uses the existing status diagnostic field. The renderer
+        // localizes it in the heading instead of displaying an error alert.
+        return Ok(UpdateStateDto {
+            supported: false,
+            current_version: current_version(app),
+            phase: UpdatePhase::Idle,
+            offer: None,
+            downloaded_bytes: 0,
+            total_bytes: None,
+            last_checked_at_ms: None,
+            next_auto_check_at_ms: None,
+            error: Some("microsoft_store_managed".into()),
+            blockers: Vec::new(),
+        });
+    }
+    coordinator.snapshot(supported, current_version(app))
 }
 
 #[cfg(any(test, all(any(target_os = "macos", windows), not(debug_assertions))))]
@@ -1150,9 +1226,7 @@ pub fn update_status(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<UpdateStateDto, CommandError> {
-    state
-        .updates
-        .snapshot(updater_supported(&app), current_version(&app))
+    update_status_snapshot(&app, &state.updates, updater_supported(&app))
 }
 
 async fn check_for_updates(
@@ -1199,7 +1273,7 @@ pub async fn update_check(
     state: State<'_, AppState>,
 ) -> Result<UpdateStateDto, CommandError> {
     if !updater_supported(&app) {
-        return state.updates.snapshot(false, current_version(&app));
+        return update_status_snapshot(&app, &state.updates, false);
     }
     state
         .updates
@@ -1410,6 +1484,34 @@ mod tests {
     use tauri::utils::config::PluginConfig;
 
     const CHECKED_AT: i64 = 1_800_000_000_000;
+
+    #[cfg(windows)]
+    #[test]
+    fn only_an_unpackaged_windows_process_can_use_the_external_updater() {
+        use windows_sys::Win32::Foundation::{
+            APPMODEL_ERROR_NO_PACKAGE, ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER,
+            ERROR_SUCCESS,
+        };
+
+        for (status, expected, allowed) in [
+            (
+                APPMODEL_ERROR_NO_PACKAGE,
+                WindowsPackageIdentity::Standalone,
+                true,
+            ),
+            (
+                ERROR_INSUFFICIENT_BUFFER,
+                WindowsPackageIdentity::Packaged,
+                false,
+            ),
+            (ERROR_SUCCESS, WindowsPackageIdentity::Packaged, false),
+            (ERROR_ACCESS_DENIED, WindowsPackageIdentity::Unknown, false),
+        ] {
+            let identity = WindowsPackageIdentity::from_query(status);
+            assert_eq!(identity, expected);
+            assert_eq!(identity.allows_external_updater(), allowed);
+        }
+    }
 
     fn package(version: &str) -> tauri::PackageInfo {
         tauri::PackageInfo {

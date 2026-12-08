@@ -138,6 +138,64 @@ Release workflows intentionally do not receive an administrative token, so the
 maintainer's authenticated, read-only audit is the release gate for that setting
 rather than adding a broader long-lived credential to every release job.
 
+## Windows x64 Microsoft Store package
+
+Build or extract the production Windows x64 payload for the intended release
+version. Packaging reads the installed layout, with release resources either
+beside the executable or together under `resources/`. For a matching Cargo
+release output, add `--from-cargo` to read this checkout's staged resources
+using the same Tauri release mapping as NSIS. Use the release build and resources
+from the same revision so the bundled runtime hashes match.
+
+Run from the repository root in a standard Windows user session with `uv` and
+Microsoft MakeAppx. The script finds MakeAppx on PATH or in the installed Windows
+SDK. You can also extract the complete `bin/<SDK version>/x64/` directory from
+the [Microsoft.Windows.SDK.BuildTools NuGet package](https://www.nuget.org/packages/Microsoft.Windows.SDK.BuildTools)
+into a user-owned folder and pass the executable with `--makeappx`. Keep the
+adjacent DLLs and assembly manifests with it.
+
+```powershell
+uv run --no-project apps/loupist/scripts/package-windows-msix.py `
+  --input-dir <built-directory> --version 0.2.2 --output-dir <output-directory> `
+  --makeappx <absolute-path-to-makeappx.exe>
+```
+
+The package uses version `X.Y.Z.0` and identity `JunhoYoon.Loupist` for Store
+product `9PNDL3CWJSB4` (PFN `JunhoYoon.Loupist_j07hk16nep1xe`). MakeAppx
+validates the manifest and writes the OPC content types and SHA-256 block map.
+The packer renders the four manifest logos from the Tauri icon, maps only release
+files, normalizes MakeAppx's ZIP timestamps, and writes an unsigned
+`Loupist-<version>-x64-store.msix`. Partner Center
+accepts MSIX uploads and Microsoft signs the distributable package. Verify local
+structure with `makeappx unpack /p <package> /d <fresh-directory>` and run Store
+ingestion and launch checks on the matching release payload. The packer
+requires the staged executable's PE file version to match the MSIX version.
+Pass `--allow-version-mismatch` only for a format rehearsal with an older binary.
+[MakeAppx](https://learn.microsoft.com/en-us/windows/msix/package/create-app-package-with-makeappx-tool) ·
+[MSIX upload](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/upload-app-packages) ·
+[App certification](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/app-certification-process)
+
+The application runs as a standard desktop process with `runFullTrust`. On
+Windows, Tauri resolves its resource directory beside the executable, so the Pi,
+OpenBB, WASI Python, agent, and model paths retain the release layout under the
+read-only WindowsApps directory. Runtime writes use per-user data. Tauri supplies
+WebView2 with a Local AppData user-data directory, where Windows may virtualize
+new data under the package family. Use a system with the Evergreen WebView2
+Runtime, including for Windows 10 qualification. The production library and
+instance lock are under the user's `.loupist` directory. The Antigravity adapter
+continues to create a separate AppContainer token and job for the optional
+installed client. Exercise that child launch and its grant and cleanup behavior
+from a Store-installed build.
+[Desktop Bridge runtime](https://learn.microsoft.com/en-us/windows/msix/desktop/desktop-to-uwp-behind-the-scenes) ·
+[WebView2 distribution](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
+
+`GetCurrentPackageFullName` gates both the host updater and its Tauri plugin.
+Package identity switches Settings → Updates to Microsoft Store and bypasses
+external update checks and installation. A standalone NSIS process has no
+package identity and continues to use the signed release feed. Check the packaged
+Start-menu launch, WebView2 profile, helper processes, `loupist:` protocol and
+Store update path on Windows before release.
+
 ## CI
 
 Pull requests and pushes to `main` run the affected web and Python contracts on

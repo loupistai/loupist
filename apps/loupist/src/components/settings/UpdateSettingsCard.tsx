@@ -19,6 +19,7 @@ import {
   releaseNotesUrl,
 } from "../updates/updateHelpers";
 import { UpdateProgressBar } from "../updates/UpdateProgressBar";
+import { updatesManagedByStore } from "./useAppUpdate";
 import type { UpdatePhase, UpdateState } from "../../types";
 import "../../styles/updates.css";
 
@@ -45,6 +46,7 @@ export function UpdateSettingsCard({
     [onOpenExternalUrl],
   );
   const { open: openReleaseNotes, failedUrl } = useExternalLink(openExternal);
+  const storeManaged = updatesManagedByStore(updateState);
 
   const offer = updateState?.supported === true ? updateState.offer : null;
   const released = offer?.published_at ? displayPublishedAt(offer.published_at) : null;
@@ -68,7 +70,9 @@ export function UpdateSettingsCard({
         <div className="update-header">
           <div className="update-header-main">
             <div className="update-title-row">
-              {updateState?.supported === false ? (
+              {storeManaged ? (
+                <h2 className="update-title">{i18n.t("settings:updateSettingsCard.microsoftStoreManaged")}</h2>
+              ) : updateState?.supported === false ? (
                 <>
                   <span className="update-status-dot update-status-dot-warning" aria-hidden="true" />
                   <h2 className="update-title">{i18n.t("settings:updateSettingsCard.automaticUpdatesAreUnavailable")}</h2>
@@ -124,7 +128,7 @@ export function UpdateSettingsCard({
               ) : (
                 <>
                   <span className="update-version-pill gg-num">{currentVersion}</span>
-                  {updateState?.supported === false ? (
+                  {storeManaged ? null : updateState?.supported === false ? (
                     <p className="update-subtitle">
                       {i18n.t("settings:updateSettingsCard.thisDevelopmentBuildDoesNotInstallUpdatesAutomatically")}
                     </p>
@@ -143,7 +147,7 @@ export function UpdateSettingsCard({
           </div>
 
           <div className="update-actions">
-            <Button
+            {storeManaged ? null : <Button
               type="button"
               variant="outline"
               size="sm"
@@ -157,7 +161,7 @@ export function UpdateSettingsCard({
               {phase === "checking"
                 ? i18n.t("settings:updateSettingsCard.checking")
                 : i18n.t("settings:updateSettingsCard.checkForUpdates")}
-            </Button>
+            </Button>}
             {offer ? (
               <Button
                 type="button"

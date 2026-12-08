@@ -123,7 +123,7 @@ pub fn run() {
     #[cfg(all(any(target_os = "macos", windows), not(feature = "e2e")))]
     let builder = builder.plugin(tauri_plugin_deep_link::init());
     #[cfg(all(any(target_os = "macos", windows), not(debug_assertions)))]
-    let builder = if updater::configured(&context.config().plugins, env!("CARGO_PKG_VERSION")) {
+    let builder = if updater::enabled(&context.config().plugins, env!("CARGO_PKG_VERSION")) {
         builder.plugin(tauri_plugin_updater::Builder::new().build())
     } else {
         builder
