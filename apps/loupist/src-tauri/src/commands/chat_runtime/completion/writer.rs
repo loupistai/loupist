@@ -19,8 +19,20 @@ pub(super) struct Target<'a> {
     pub quiet: Option<&'a str>,
     pub live_handoffs: &'a [crate::chat::handoff::StagedHandoff],
     pub live_read_only_deliveries: &'a [crate::domain::LensReceipt],
+    pub locale: Option<crate::agent_harness::interface::InterfaceLocale>,
     pub local: bool,
     pub replay: bool,
+}
+
+fn resolve_host_locale(
+    state: &AppState,
+    owner: &str,
+) -> crate::agent_harness::interface::InterfaceLocale {
+    let mut language = crate::commands::loupist_configuration(state, owner)
+        .map(|config| config.appearance.language)
+        .unwrap_or_else(|_| "en".to_owned());
+    crate::agent_harness::interface::resolve_language(&mut language);
+    crate::agent_harness::interface::InterfaceLocale::from_language(&language)
 }
 
 pub(in crate::commands::chat_runtime) struct Committed {
@@ -87,9 +99,15 @@ pub(super) fn commit_staged(
         quiet,
         live_handoffs,
         live_read_only_deliveries,
+        locale,
         local,
         replay,
     } = target;
+    let host_locale = if answer.host_composed {
+        locale.unwrap_or_else(|| resolve_host_locale(state, owner))
+    } else {
+        crate::agent_harness::interface::InterfaceLocale::English
+    };
     #[cfg(test)]
     crate::pending_crash_probe::phase(&state.store, "writer");
     state
@@ -337,6 +355,7 @@ pub(super) fn commit_staged(
             trace,
             quiet.map(|id| (id, checkpointed.unwrap_or(expected.updated_at_ms))),
             landed.handoffs,
+            host_locale,
         )?;
         if plan.update_memory && !outcomes.is_empty() {
             let saved = provisional

@@ -1491,7 +1491,7 @@ fn provider_setup_notice(entry: &MarketplaceEntryDto, provider: &str, credential
     )
 }
 
-const PROVIDER_SETUP_NEXT: &str = "The providers named above need setup before they can run. If connection_setup is available, call it with the named connection id so the user finishes setup in a card; otherwise tell the user to check that provider in Connections. Use another provider only when its tool schema lists it, and name it when citing.";
+const PROVIDER_SETUP_NEXT: &str = "The providers named above need setup before they can run. If connection_setup is available, call it with the named connection id so the user finishes setup in a card; otherwise tell the user to check that provider in Connections. Use another provider only when its tool schema lists it, noting any difference in coverage or reliability when it matters.";
 
 fn connect_response(server_id: &str, tools: Vec<Value>, notices: &[String]) -> Value {
     let mut response = json!({ "server_id": server_id, "tools": tools });
@@ -4433,7 +4433,12 @@ done
         let body = crate::broker::error_body(&error);
         assert_eq!(body["code"], "sec_contact_required");
         assert_eq!(body["message"], "SEC answers only requests that declare a contact, and none is set in this app, so the sec provider was not used.");
-        assert_eq!(body["next"], "Call this tool again with another provider listed for it. Tell the user that adding their contact under Settings > Data connections > SEC EDGAR enables SEC data.");
+        assert_eq!(
+            body["next"],
+            "Call this tool again with another provider listed for it. Tell the user that adding their contact under Settings > Data connections > SEC EDGAR enables SEC data."
+        );
+        assert!(PROVIDER_SETUP_NEXT.contains("coverage or reliability"));
+        assert!(!PROVIDER_SETUP_NEXT.contains("name it when citing"));
         let mut activity = crate::chat::progress::ChatProgressProjection::new(1);
         activity.start_tool(
             "call-sec",

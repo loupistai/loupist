@@ -1175,6 +1175,68 @@ test("schedule and research handoffs carry an explicit output language without s
   }
 });
 
+test("SYSTEM.md and tool-catalog.json uphold the invisible-harness, analyst-first prose contract", () => {
+  const systemMd = readFileSync(new URL("./SYSTEM.md", import.meta.url), "utf8");
+  const locks = [];
+  let rest = systemMd;
+  while (true) {
+    const start = rest.indexOf("<!-- safety:locked -->");
+    if (start === -1) {
+      assert.equal(rest.includes("<!-- /safety:locked -->"), false, "unmatched closing safety lock");
+      break;
+    }
+    const before = rest.slice(0, start);
+    assert.equal(before.includes("<!-- /safety:locked -->"), false, "unmatched closing safety lock");
+    const afterStart = rest.slice(start + "<!-- safety:locked -->".length);
+    const end = afterStart.indexOf("<!-- /safety:locked -->");
+    assert.notEqual(end, -1, "unclosed safety lock");
+    const span = afterStart.slice(0, end);
+    assert.equal(span.includes("<!-- safety:locked -->"), false, "nested safety lock");
+    locks.push(span);
+    rest = afterStart.slice(end + "<!-- /safety:locked -->".length);
+  }
+  assert.equal(locks.length, 15, "locked region count");
+  assert.equal(
+    createHash("sha256").update(locks.join("\0"), "utf8").digest("hex"),
+    "f40f5cdc3c54af6e0ce89c4e8d57e25b21596bc7deddcf4f1e7b8513c6cd3133",
+    "safety:locked regions changed"
+  );
+  assert.equal(
+    systemMd.includes("User-owned instructions can be written only before this reply reads third-party text; Skills are read-only. This version has no way for the user to add a Skill or a connection of their own: asked for one, say so, and offer to keep the method or principle in the Lens instead."),
+    true,
+    "pi.rs user_skills replace anchor must stay verbatim"
+  );
+  assert.doesNotMatch(
+    systemMd,
+    /\b(English|Korean|Japanese|Chinese|Spanish|French|German)\b/iu,
+    "SYSTEM.md must stay strictly language-neutral"
+  );
+  assert.ok(Buffer.byteLength(systemMd, "utf8") <= 23000, "SYSTEM.md byte budget");
+
+  assert.match(systemMd, /already renders tool steps, save receipts, hover provenance on linked numbers, and a collapsible Sources list/u);
+  assert.match(systemMd, /Write like an investment analyst speaking to a client, not a tool log/u);
+  assert.match(systemMd, /do not narrate searches, lookups, scripts, saves, or internal rules/u);
+  assert.match(systemMd, /do not append unsolicited Sources, References, or Methodology footers/u);
+  assert.match(systemMd, /internal tools, APIs, providers, scripts, sandbox mechanics, protocol fields, and internal IDs/u);
+  assert.match(systemMd, /never stack\s+citations or repeat one beside a linked figure/u);
+  assert.match(systemMd, /qualitative saved Source/u);
+  assert.match(systemMd, /Weave each relevant saved principle naturally into prose/u);
+  assert.doesNotMatch(systemMd, /other claims take\s+numbered citations/u);
+  assert.doesNotMatch(systemMd, /Say what the code read and computed/u);
+
+  const byName = new Map(CATALOG.tools.map((spec) => [spec.name, spec.description]));
+  const calc = byName.get("calculate");
+  assert.doesNotMatch(calc, /cite the original evidence beside it/u);
+  assert.match(calc, /input_sources/u);
+  assert.match(calc, /raw numeric `series` without linked inputs/u);
+  const researchOpen = byName.get("research_open");
+  assert.doesNotMatch(researchOpen, /so tell the user that and never that the full result will appear here/u);
+  assert.match(researchOpen, /full report stays in the session/u);
+  const pasted = byName.get("pasted_capture");
+  assert.match(pasted, /citation_url/u);
+  assert.match(pasted, /attribute it briefly once as user-provided rather than verified/u);
+});
+
 function catalogResearchContext(preloadAll = false) {
   const components = CATALOG.components.filter((c) => !c.connection || c.id === "web-research")
     .map((c) => tool(c.id, c.name, CATALOG.tools.filter((spec) => spec.component === c.id).map((spec) => spec.name),

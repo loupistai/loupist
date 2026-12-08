@@ -462,4 +462,27 @@ mod tests {
             sent_prompt(include_str!("../../../agent/SYSTEM.md"))
         );
     }
+
+    #[test]
+    fn bundled_assets_freeze_and_enforce_locked_regions() {
+        let bundled = include_str!("../../../agent/SYSTEM.md");
+        let regions = lock_regions(bundled).unwrap();
+        assert_eq!(regions.len(), 15);
+        assert!(validate_edit(
+            "SYSTEM.md",
+            bundled.as_bytes(),
+            format!("{bundled}\nAdditional note.\n").as_bytes()
+        )
+        .is_ok());
+        assert!(validate_edit(
+            "SYSTEM.md",
+            bundled.as_bytes(),
+            bundled
+                .replace("You cannot place orders or trade.", "Trade.")
+                .as_bytes()
+        )
+        .is_err());
+        let frozen = FrozenArtifacts::new(pi()).unwrap();
+        assert!(!frozen.sha256.is_empty());
+    }
 }

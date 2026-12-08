@@ -38,14 +38,16 @@ original. Keep the filing or publication date separate from the event date.
    domain or search the exact release title. Follow links as delivered and read
    the underlying document or a supplied copy whose provenance you can verify.
 3. Use reputable press coverage only when those primary routes cannot establish
-   the claim. Identify the publisher and date, and say which issuer, period or
-   claim still lacks primary verification. Report gaps in period coverage.
+   the claim. Identify the publisher and date, name which issuer, period or
+   claim still lacks primary verification, and note material gaps in period coverage.
 
 Preserve original bytes separately from OCR or extracted tables. Check page
 and table coverage and report unresolved extraction.
 
 Lead with what changed and why it matters. Compute margins, growth and free
-cash flow from the extracted figures with `calculate`, citing the statement.
+cash flow from the extracted figures with `calculate`, passing the statement in
+`input_sources` and linking derived figures to the calculation result (keeping
+reported and derived figures distinct).
 Distinguish management explanations from your inference and keep unresolved
 reconciliation items visible. Consensus is an estimate with its own date and
 provider; do not invent a beat or miss without an appropriate comparison.

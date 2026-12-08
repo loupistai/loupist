@@ -484,6 +484,7 @@ fn completed_chat_performance_survives_reload_and_matches_live_completion() {
                 Vec::new(),
                 None,
                 Vec::new(),
+                crate::agent_harness::interface::InterfaceLocale::English,
             )?);
             Ok(())
         })

@@ -40,7 +40,11 @@ prompt retains `safety:locked` annotations for review, but launch strips those
 comments while preserving every enclosed instruction.
 
 User-facing names are Bot, research session, World, Schedule and Market data
-platform. Answers, questions and scheduled prompts never use the name OpenBB. Internal tool names stay the same. An unattended comparison can use prose or a Markdown
+platform. Answers, questions and scheduled prompts never say OpenBB, ontology or
+schema, and keep internal tools, APIs, providers, scripts, sandbox mechanics,
+protocol fields and internal IDs out of prose unless asked (even when
+attribution or methodology is requested). Internal tool names stay the same in
+schemas and step records. An unattended comparison can use prose or a Markdown
 table, with the usual number links. Interactive research can also publish a
 checked table for sorting and export.
 
@@ -98,6 +102,21 @@ used to:
   notes state the research task, including any explicit request for an output
   language or bilingual format. They omit internal instructions about system
   voice, tone, register and default language.
+- **Analyst-first prose and provenance.** `SYSTEM.md` treats the UI's step
+  trail, save receipts, hover popovers on linked figures and collapsible
+  `Sources` list as the provenance layer, so replies read like an analyst
+  speaking directly to a client rather than a tool log. Default prose carries
+  no tool/script/save narration, no defensive rule-parroting, no parenthetical
+  provider or source tags, no raw URLs and no unsolicited `Sources`,
+  `References` or `Methodology` footers; entity, period or as-of date, unit and
+  basis sit inline, and missing data or conflicts state the gap and concrete
+  next step briefly. Material figures keep silent `[number + unit](#evidence-…)`
+  links at first mention per paragraph and in every table cell; non-numeric
+  claims take at most one quiet `#evidence-…` citation per distinct material
+  claim or qualitative saved Source not already anchored by a linked figure, and
+  never stack or repeat beside a linked figure. On explicit requests for
+  sources, links or methodology, provide readable titles, dates, formulas or
+  links while keeping internal tool/runtime identifiers private.
 - **Figures.** The prompt asks for numbers as a careful financial writer in the
   user's language would print them and fixes no digit counts. It names what the
   check depends on: amounts scaled with that language's own scale words and one
@@ -255,12 +274,13 @@ Followed-company context makes research relevant without narrowing investment
 judgment. It supplies identities and follow flags, never position size, cost or
 value; the agent neither infers nor asks for those private fields.
 
-For each relevant saved principle, the answer links its statement to its
-`lens:` target, cites the dated evidence, and explains in the answer's language
-whether the evidence meets the rule, conflicts with it or is insufficient. This
-includes the condition of a rule that names a trade action. Placement follows
-the question. Principles outrank methods and the standing perspective. Tool
-permissions and authority rules remain binding.
+For each relevant saved principle, the answer weaves its statement naturally
+into prose linked to its `lens:` target, cites the dated evidence, and explains
+in the answer's language whether the evidence meets the rule, conflicts with it
+or is insufficient, without adding a separate audit header or announcing a memory
+check. This includes the condition of a rule that names a trade action. Placement
+follows the question. Principles outrank methods and the standing perspective.
+Tool permissions and authority rules remain binding.
 
 An explicit request for a method page is filed only as that page, even when the
 rule is short; a standing rule without that request is one principle.

@@ -765,23 +765,162 @@ fn retain_staged_sources(
     Ok(retained)
 }
 
-fn setup_line(change: &crate::domain::SetupChange) -> String {
+fn setup_summary(
+    setup: &[crate::domain::SetupChange],
+    locale: crate::agent_harness::interface::InterfaceLocale,
+) -> String {
+    use crate::agent_harness::interface::InterfaceLocale;
     use crate::domain::SetupChange;
-    match change {
-        SetupChange::Followed { symbol, name, .. } => {
-            format!("Following {}.", name.as_deref().unwrap_or(symbol))
+    if setup.len() > 1 {
+        let followed_labels = setup
+            .iter()
+            .map(|change| match change {
+                SetupChange::Followed { symbol, name, .. } => {
+                    Some(name.as_deref().unwrap_or(symbol))
+                }
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>();
+        if let Some(names) = followed_labels.filter(|names| names.len() <= 3) {
+            return match locale {
+                InterfaceLocale::English => format!("Following {}.", names.join(", ")),
+                InterfaceLocale::Korean => format!("{} 팔로우를 시작했습니다.", names.join(", ")),
+            };
         }
-        SetupChange::Unfollowed { symbol, .. } => format!("Stopped following {symbol}."),
-        SetupChange::Focus { focus } => format!("Focus: {focus}."),
-        SetupChange::Tracks { kinds } => format!(
-            "Your World now also tracks {}.",
-            kinds
-                .iter()
-                .map(|kind| kind.label.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+        return match locale {
+            InterfaceLocale::English => format!("Updated {} settings.", setup.len()),
+            InterfaceLocale::Korean => format!("설정 {}건을 업데이트했습니다.", setup.len()),
+        };
     }
+    match &setup[0] {
+        SetupChange::Followed { symbol, name, .. } => {
+            let label = name.as_deref().unwrap_or(symbol);
+            match locale {
+                InterfaceLocale::English => format!("Following {label}."),
+                InterfaceLocale::Korean => format!("{label} 팔로우를 시작했습니다."),
+            }
+        }
+        SetupChange::Unfollowed { symbol, .. } => match locale {
+            InterfaceLocale::English => format!("Stopped following {symbol}."),
+            InterfaceLocale::Korean => format!("{symbol} 팔로우를 해제했습니다."),
+        },
+        SetupChange::Focus { focus } => match locale {
+            InterfaceLocale::English => format!("Updated focus: {focus}."),
+            InterfaceLocale::Korean => format!("관심 분야를 업데이트했습니다: {focus}."),
+        },
+        SetupChange::Tracks { kinds } => {
+            let labels = kinds
+                .iter()
+                .map(|kind| match locale {
+                    InterfaceLocale::English => kind.label.as_str(),
+                    InterfaceLocale::Korean => kind.label_ko.as_deref().unwrap_or(&kind.label),
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            match locale {
+                InterfaceLocale::English => format!("World now also tracks {labels}."),
+                InterfaceLocale::Korean => format!("World에 {labels} 추적을 추가했습니다."),
+            }
+        }
+    }
+}
+
+fn compose_host_outcome_summary(
+    changes: &[MemoryUpdateChange],
+    setup: &[crate::domain::SetupChange],
+    discarded_count: usize,
+    locale: crate::agent_harness::interface::InterfaceLocale,
+) -> String {
+    use crate::agent_harness::interface::InterfaceLocale;
+    use crate::domain::{SetupChange, PRICE_READ_CHANGE_KIND};
+
+    let has_follow_setup = setup
+        .iter()
+        .any(|change| matches!(change, SetupChange::Followed { .. }));
+    let remaining = changes
+        .iter()
+        .filter(|change| !(has_follow_setup && change.kind == PRICE_READ_CHANGE_KIND))
+        .collect::<Vec<_>>();
+    let (proposals, saved): (Vec<_>, Vec<_>) = remaining
+        .into_iter()
+        .partition(|change| change.operation == "proposed");
+
+    let changes_part = match (saved.len(), proposals.len()) {
+        (0, 0) => None,
+        (1, 0) if saved[0].kind == PRICE_READ_CHANGE_KIND => Some(match locale {
+            InterfaceLocale::English => {
+                format!("Updated price tracking for {}.", saved[0].title)
+            }
+            InterfaceLocale::Korean => {
+                format!("{} 시세 조회 설정을 저장했습니다.", saved[0].title)
+            }
+        }),
+        (1, 0) => Some(match locale {
+            InterfaceLocale::English => format!("Saved \"{}\".", saved[0].title),
+            InterfaceLocale::Korean => format!("\"{}\" 항목을 저장했습니다.", saved[0].title),
+        }),
+        (0, 1) => Some(match locale {
+            InterfaceLocale::English => {
+                format!("Proposed \"{}\" for your review.", proposals[0].title)
+            }
+            InterfaceLocale::Korean => {
+                format!(
+                    "\"{}\" 제안을 검토 대기 상태로 남겼습니다.",
+                    proposals[0].title
+                )
+            }
+        }),
+        (saved_count, 0) => Some(match locale {
+            InterfaceLocale::English => format!("Saved {saved_count} items."),
+            InterfaceLocale::Korean => format!("{saved_count}개 항목을 저장했습니다."),
+        }),
+        (0, proposal_count) => Some(match locale {
+            InterfaceLocale::English => {
+                format!("Prepared {proposal_count} proposals for your review.")
+            }
+            InterfaceLocale::Korean => {
+                format!("검토 대기 중인 제안 {proposal_count}건을 준비했습니다.")
+            }
+        }),
+        (saved_count, proposal_count) => Some(match locale {
+            InterfaceLocale::English => format!(
+                "Saved {saved_count} {} and prepared {proposal_count} {} for your review.",
+                if saved_count == 1 { "item" } else { "items" },
+                if proposal_count == 1 {
+                    "proposal"
+                } else {
+                    "proposals"
+                }
+            ),
+            InterfaceLocale::Korean => {
+                format!("{saved_count}개 항목을 저장하고 검토 대기 제안 {proposal_count}건을 준비했습니다.")
+            }
+        }),
+    };
+
+    let mut parts = Vec::new();
+    if !setup.is_empty() {
+        parts.push(setup_summary(setup, locale));
+    }
+    if let Some(changes_part) = changes_part {
+        parts.push(changes_part);
+    }
+    if discarded_count > 0 {
+        parts.push(match locale {
+            InterfaceLocale::English => format!(
+                "{discarded_count} {} could not be saved.",
+                if discarded_count == 1 {
+                    "item"
+                } else {
+                    "items"
+                }
+            ),
+            InterfaceLocale::Korean => {
+                format!("{discarded_count}개 항목은 저장하지 못했습니다.")
+            }
+        });
+    }
+    parts.join(" ")
 }
 
 /// Replace the just-written provisional Chat with finalized, canonical targets
@@ -801,6 +940,7 @@ pub(in crate::commands) fn write_chat_learning_report(
     trace_notes: Vec<crate::domain::ChatToolTraceEntry>,
     quiet_request: Option<(&str, i64)>,
     research_sessions: Vec<crate::domain::ResearchSessionRef>,
+    locale: crate::agent_harness::interface::InterfaceLocale,
 ) -> crate::store::StoreResult<crate::domain::ChatMessage> {
     let mut chat = provisional.clone();
     if let Some((run_id, previous)) = quiet_request {
@@ -839,36 +979,23 @@ pub(in crate::commands) fn write_chat_learning_report(
     });
     if message.host_composed {
         // Only receipts in this same atomic transaction can supply this answer.
-        let (changes, setup) = message
+        let (changes, setup, discarded_count) = message
             .memory_update
             .as_ref()
-            .map(|update| (update.changes.as_slice(), update.setup.as_slice()))
-            .unwrap_or((&[], &[]));
+            .map(|update| {
+                (
+                    update.changes.as_slice(),
+                    update.setup.as_slice(),
+                    update.discarded_memory_items.as_ref().map_or(0, Vec::len),
+                )
+            })
+            .unwrap_or((&[], &[], 0));
         if changes.is_empty() && setup.is_empty() {
             return Err(crate::store::StoreError::Invalid(
                 "No committed receipts for an empty answer".into(),
             ));
         }
-        message.content = changes
-            .iter()
-            .map(|change| {
-                if change.kind == crate::domain::PRICE_READ_CHANGE_KIND {
-                    return format!("Saved the price read for {}.", change.title);
-                }
-                format!(
-                    "Saved {}{}: {}.",
-                    change.kind,
-                    if change.operation == "proposed" {
-                        " proposal"
-                    } else {
-                        ""
-                    },
-                    change.title,
-                )
-            })
-            .chain(setup.iter().map(setup_line))
-            .collect::<Vec<_>>()
-            .join("\n");
+        message.content = compose_host_outcome_summary(changes, setup, discarded_count, locale);
     }
     if let Some(activity) = message
         .progress
@@ -898,4 +1025,192 @@ pub(in crate::commands) fn write_chat_learning_report(
         ));
     }
     Ok(completed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent_harness::interface::InterfaceLocale;
+    use crate::domain::{MapKind, SetupChange, PRICE_READ_CHANGE_KIND};
+
+    fn change(kind: &str, operation: &str, title: &str) -> MemoryUpdateChange {
+        MemoryUpdateChange {
+            world_job_id: None,
+            world_status: None,
+            knowledge: None,
+            record_id: format!("id-{title}"),
+            kind: kind.into(),
+            operation: operation.into(),
+            title: title.into(),
+            lesson: "Saved item.".into(),
+            basis: "Test basis".into(),
+            future_use: "Future reference".into(),
+            outcomes: Vec::new(),
+            user_provided: false,
+        }
+    }
+
+    #[test]
+    fn host_outcome_summary_is_concise_single_line_and_locale_aware() {
+        let follow = vec![SetupChange::Followed {
+            symbol: "HAESOL".into(),
+            market: Some("KRX".into()),
+            name: Some("Haesol".into()),
+        }];
+        let follow_with_price = vec![change(PRICE_READ_CHANGE_KIND, "create", "Haesol")];
+        assert_eq!(
+            compose_host_outcome_summary(&follow_with_price, &follow, 0, InterfaceLocale::English),
+            "Following Haesol."
+        );
+        assert_eq!(
+            compose_host_outcome_summary(&follow_with_price, &follow, 0, InterfaceLocale::Korean),
+            "Haesol 팔로우를 시작했습니다."
+        );
+
+        let tracks = vec![SetupChange::Tracks {
+            kinds: vec![MapKind {
+                name: "Supplier".into(),
+                label: "Supplier".into(),
+                label_ko: Some("공급사".into()),
+            }],
+        }];
+        assert_eq!(
+            compose_host_outcome_summary(&[], &tracks, 0, InterfaceLocale::English),
+            "World now also tracks Supplier."
+        );
+        assert_eq!(
+            compose_host_outcome_summary(&[], &tracks, 0, InterfaceLocale::Korean),
+            "World에 공급사 추적을 추가했습니다."
+        );
+
+        let single_saved = vec![change("Source", "create", "FY2025 Filing")];
+        let en_single =
+            compose_host_outcome_summary(&single_saved, &[], 0, InterfaceLocale::English);
+        assert_eq!(en_single, "Saved \"FY2025 Filing\".");
+        assert!(!en_single.contains("Saved Source:"));
+        assert_eq!(
+            compose_host_outcome_summary(&single_saved, &[], 0, InterfaceLocale::Korean),
+            "\"FY2025 Filing\" 항목을 저장했습니다."
+        );
+
+        let single_proposal = vec![change("Principle", "proposed", "Cash conversion rule")];
+        assert_eq!(
+            compose_host_outcome_summary(&single_proposal, &[], 0, InterfaceLocale::English),
+            "Proposed \"Cash conversion rule\" for your review."
+        );
+        assert_eq!(
+            compose_host_outcome_summary(&single_proposal, &[], 0, InterfaceLocale::Korean),
+            "\"Cash conversion rule\" 제안을 검토 대기 상태로 남겼습니다."
+        );
+
+        let many = vec![
+            change("Source", "create", "Doc A"),
+            change("Lens", "create", "Page B"),
+        ];
+        assert_eq!(
+            compose_host_outcome_summary(&many, &[], 0, InterfaceLocale::English),
+            "Saved 2 items."
+        );
+        assert_eq!(
+            compose_host_outcome_summary(&many, &[], 0, InterfaceLocale::Korean),
+            "2개 항목을 저장했습니다."
+        );
+
+        let mixed = vec![
+            change("Source", "create", "Doc A"),
+            change("Lens", "proposed", "Page B"),
+            change("Lens", "proposed", "Page C"),
+        ];
+        let mixed_en = compose_host_outcome_summary(&mixed, &[], 1, InterfaceLocale::English);
+        assert_eq!(
+            mixed_en,
+            "Saved 1 item and prepared 2 proposals for your review. 1 item could not be saved."
+        );
+        assert!(!mixed_en.contains('\n'));
+        let mixed_ko = compose_host_outcome_summary(&mixed, &[], 1, InterfaceLocale::Korean);
+        assert_eq!(
+            mixed_ko,
+            "1개 항목을 저장하고 검토 대기 제안 2건을 준비했습니다. 1개 항목은 저장하지 못했습니다."
+        );
+        assert!(!mixed_ko.contains('\n'));
+    }
+
+    #[test]
+    fn write_chat_learning_report_rejects_empty_host_composed_without_receipts_and_summarizes_when_committed(
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(temp.path().join("app"));
+        let owner = crate::test_fixtures::loupist_profile("loupist-host");
+        state.store.create_loupist(&owner).unwrap();
+        let mut chat = crate::commands::tests::chat("chat-host", &owner.id, 1);
+        state.store.create_chat(&chat).unwrap();
+
+        let mut host_msg = crate::test_fixtures::chat_message(
+            "reply-host",
+            crate::domain::ChatRole::Assistant,
+            "Finalizing saved Memory.",
+        );
+        host_msg.host_composed = true;
+        host_msg.execution_model = None;
+        chat.messages.push(host_msg);
+        chat.updated_at_ms = 20;
+
+        let empty_err = state.store.replace_chat_with(
+            &crate::commands::tests::chat("chat-host", &owner.id, 1),
+            &chat,
+            |tx| {
+                write_chat_learning_report(
+                    tx,
+                    &chat,
+                    "reply-host",
+                    true,
+                    Vec::new(),
+                    Vec::new(),
+                    None,
+                    Vec::new(),
+                    None,
+                    Vec::new(),
+                    None,
+                    Vec::new(),
+                    InterfaceLocale::Korean,
+                )?;
+                Ok(())
+            },
+        );
+        assert!(matches!(
+            empty_err,
+            Err(crate::store::StoreError::Invalid(_))
+        ));
+
+        let mut committed = None;
+        state
+            .store
+            .replace_chat_with(
+                &crate::commands::tests::chat("chat-host", &owner.id, 1),
+                &chat,
+                |tx| {
+                    committed = Some(write_chat_learning_report(
+                        tx,
+                        &chat,
+                        "reply-host",
+                        true,
+                        vec![change("Lens", "create", "Margin Note")],
+                        Vec::new(),
+                        None,
+                        Vec::new(),
+                        None,
+                        Vec::new(),
+                        None,
+                        Vec::new(),
+                        InterfaceLocale::Korean,
+                    )?);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        let completed = committed.unwrap();
+        assert!(completed.host_composed);
+        assert_eq!(completed.content, "\"Margin Note\" 항목을 저장했습니다.");
+        assert_eq!(completed.memory_update.as_ref().unwrap().changes.len(), 1);
+    }
 }

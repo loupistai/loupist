@@ -265,14 +265,9 @@ fn provider_note(providers: &[String], tool: &str) -> Option<String> {
     if !best_effort.is_empty() {
         let only = notes.is_empty();
         notes.push(format!(
-            "{} best effort{} (scraped website data that can break or be blocked){}",
+            "{} best effort{} (scraped website data that can break or be blocked)",
             best_effort.join(", "),
             if only { " only" } else { "" },
-            if only {
-                "; name the provider when citing"
-            } else {
-                ""
-            }
         ));
     }
     Some(format!("Providers: {}.", notes.join("; ")))
@@ -822,6 +817,10 @@ mod tests {
 
     #[test]
     fn provider_notes_limit_exchange_sources() {
+        assert_eq!(
+            provider_note(&["yfinance".into()], "equity_price_quote").unwrap(),
+            "Providers: yfinance best effort only (scraped website data that can break or be blocked)."
+        );
         assert_eq!(provider_note(&["tmx".into(), "cboe".into(), "yfinance".into()], "equity_price_quote").unwrap(),
             "Providers: cboe for US-listed symbols only; tmx for Toronto-listed symbols only; yfinance best effort (scraped website data that can break or be blocked).");
         assert!(provider_note(&["nasdaq".into()], "equity_price_quote")

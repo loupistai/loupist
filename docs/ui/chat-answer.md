@@ -9,7 +9,7 @@ open policy either: `TurnProvider` wraps it, and a step's page, a source row or 
 citation opens through the one `ChatDestination` path
 ([opening from chat](evidence-browser.md#opening-from-chat)).
 
-The compact Memory footer counts applied and unsaved items. Expanding it shows individual save outcomes. Expanding Sources shows citation details independently. A citation preview stays inside the transcript when an article is open beside it.
+The compact Memory footer counts applied and unsaved items. Expanding it shows individual save outcomes. Expanding Sources shows citation details independently. A citation preview stays inside the transcript when an article is open beside it. Because the step trail, `NumberChip` popovers, `Sources` drawer and `ChatReceipt` carry execution and provenance metadata, default answer prose omits tool logs, provider tags, raw URLs and duplicate source footers. When a turn ends with empty model prose and committed Memory or setup work, a host-composed reply writes one concise locale-aware outcome summary while leaving detailed item rows in `ChatReceipt` and keeping provisional commit text internal.
 
 Research answers use the full conversation column for paragraphs, headings, lists, charts,
 cards and the footer. Markdown tables in Bot and research replies fill the column and grow
