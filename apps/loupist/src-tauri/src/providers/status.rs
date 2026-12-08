@@ -388,6 +388,16 @@ pub fn live_credential_kind(state: &AppState, provider: &str) -> CredentialKind 
 }
 
 fn credential_kind_in(agent_dir: &std::path::Path, provider: &str) -> CredentialKind {
+    if provider == crate::commands::provider_runtimes::google::PROVIDER {
+        let connected = agent_dir
+            .parent()
+            .is_some_and(crate::commands::provider_runtimes::google::is_connected_in_app_dir);
+        return if connected {
+            CredentialKind::Plan
+        } else {
+            CredentialKind::None
+        };
+    }
     if crate::providers::custom::is_custom_id(provider) {
         let saved = crate::providers::catalog::provider_credential_kind(agent_dir, provider)
             .ok()

@@ -61,7 +61,27 @@ pub(super) async fn relaunch_on_auto(
         return Relaunch::Unchanged(Box::new(turn));
     }
     // A gone choice falls back to Auto with Auto's own controls.
+    let super::launch::PiTurnRuntime {
+        pi,
+        pi_events,
+        broker,
+        cache_seal,
+        ..
+    } = match turn.runtime {
+        super::launch::ChatTurnRuntime::Pi(pi_runtime) => *pi_runtime,
+        super::launch::ChatTurnRuntime::AntigravityAcp { .. } => {
+            return Relaunch::Unchanged(Box::new(turn));
+        }
+    };
     let Ok(mut execution) = turn.app_state.pi_execution("", "", &BTreeMap::new()) else {
+        turn.runtime = super::launch::ChatTurnRuntime::Pi(Box::new(super::launch::PiTurnRuntime {
+            pi,
+            pi_events,
+            broker,
+            cache_seal,
+            prompt_request_id: 0,
+            resumed: false,
+        }));
         return Relaunch::Unchanged(Box::new(turn));
     };
     let seed = *seed;
@@ -84,6 +104,14 @@ pub(super) async fn relaunch_on_auto(
             historical_images: &mut images,
         }),
     ) else {
+        turn.runtime = super::launch::ChatTurnRuntime::Pi(Box::new(super::launch::PiTurnRuntime {
+            pi,
+            pi_events,
+            broker,
+            cache_seal,
+            prompt_request_id: 0,
+            resumed: false,
+        }));
         return Relaunch::Unchanged(Box::new(turn));
     };
     material.admit(&turn.capture);
@@ -97,8 +125,7 @@ pub(super) async fn relaunch_on_auto(
 
     // Pi owns the session file: stop the failed child before the cold start
     // wipes it. From here a failure records the reply itself.
-    let failed = turn.pi;
-    let _ = shutdown_failed_chat_setup(failed, turn.turn_resources.pi_session_mut()).await;
+    let _ = shutdown_failed_chat_setup(pi, turn.turn_resources.pi_session_mut()).await;
     let started = start_on_auto(
         config,
         &execution,
@@ -114,7 +141,7 @@ pub(super) async fn relaunch_on_auto(
         Err((kind, error)) => {
             turn.on_event
                 .set_failure_kind(classify_turn_failure(&error, kind));
-            let _ = turn.broker.shutdown().await;
+            let _ = broker.shutdown().await;
             turn.capture.shutdown_mcp().await;
             crate::knowledge::world_store::clear_memo();
             TerminalReply {
@@ -131,16 +158,19 @@ pub(super) async fn relaunch_on_auto(
             return Relaunch::Settled;
         }
     };
-    turn.pi = pi;
-    turn.pi_events = pi_events;
-    turn.prompt_request_id = prompt_request_id;
-    turn.resumed = false;
+    turn.runtime = super::launch::ChatTurnRuntime::Pi(Box::new(super::launch::PiTurnRuntime {
+        pi,
+        pi_events,
+        broker,
+        cache_seal: PiCacheSeal {
+            derived_session_id: session_state.session_id,
+            sent_envelope_digest,
+            ..cache_seal
+        },
+        prompt_request_id,
+        resumed: false,
+    }));
     turn.provider_wait_started_at = Instant::now();
-    turn.cache_seal = PiCacheSeal {
-        derived_session_id: session_state.session_id,
-        sent_envelope_digest,
-        ..turn.cache_seal
-    };
     if let Some((_, record)) = turn
         .on_event
         .run_log

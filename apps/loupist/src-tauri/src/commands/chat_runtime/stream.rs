@@ -31,6 +31,67 @@ pub(super) struct StreamedChatTurn {
 /// Runs until Pi settles the turn, Stop wins, the watchdog fires or the
 /// event stream fails. Pi and its channels stay owned by `turn`.
 pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedChatTurn {
+    if matches!(
+        turn.runtime,
+        super::launch::ChatTurnRuntime::AntigravityAcp { .. }
+    ) {
+        let LaunchedChatTurn {
+            progress_started_at_ms,
+            provider_wait_started_at,
+            provider_idle_timeout,
+            ref mut result_links,
+            ref on_event,
+            run_id: ref task_run_id,
+            ref mut entity_links,
+            ref mut card_rx,
+            ref mut cancel,
+            runtime:
+                super::launch::ChatTurnRuntime::AntigravityAcp {
+                    ref mut client,
+                    ref prompt_blocks,
+                    ..
+                },
+            ref mut chat_controls,
+            ref mut activity_recorder,
+            ref capture,
+            ref app_state,
+            loupist_id: ref profile_id,
+            ref thread_id,
+            chat_started_at,
+            setup_ms,
+            ref mut carried_progress,
+            ref continue_plan_path,
+            ..
+        } = *turn
+        else {
+            unreachable!();
+        };
+        return super::acp_stream::stream_acp_turn(super::acp_stream::AcpStreamTurn {
+            progress_started_at_ms,
+            provider_wait_started_at,
+            provider_idle_timeout,
+            result_links,
+            on_event,
+            run_id: task_run_id,
+            entity_links,
+            card_rx,
+            cancel,
+            client: client.as_mut(),
+            prompt_blocks,
+            chat_controls,
+            activity_recorder,
+            capture: capture.as_ref(),
+            app_state,
+            loupist_id: profile_id,
+            thread_id,
+            chat_started_at,
+            setup_ms,
+            carried_progress,
+            continue_plan_path,
+        })
+        .await;
+    }
+
     let LaunchedChatTurn {
         progress_started_at_ms,
         provider_wait_started_at,
@@ -42,22 +103,29 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
         ref mut entity_links,
         ref mut card_rx,
         ref mut cancel,
-        ref mut pi,
+        runtime: super::launch::ChatTurnRuntime::Pi(ref mut pi_runtime),
         ref mut chat_controls,
-        ref mut pi_events,
         ref mut activity_recorder,
         ref capture,
         ref app_state,
         loupist_id: ref profile_id,
         ref thread_id,
-        prompt_request_id,
         chat_started_at,
         setup_ms,
-        resumed,
         ref mut carried_progress,
         ref continue_plan_path,
         ..
-    } = *turn;
+    } = *turn
+    else {
+        unreachable!();
+    };
+    let super::launch::PiTurnRuntime {
+        ref mut pi,
+        ref mut pi_events,
+        prompt_request_id,
+        resumed,
+        ..
+    } = **pi_runtime;
     let mut envelope_compacted = false;
     let mut content = String::new();
     let mut pending_tool_calls = std::collections::BTreeSet::new();
@@ -439,7 +507,11 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
     }
 }
 
-fn upsert_card(progress: &mut ChatProgressProjection, call_id: Option<&str>, card: CardUpdate) {
+pub(super) fn upsert_card(
+    progress: &mut ChatProgressProjection,
+    call_id: Option<&str>,
+    card: CardUpdate,
+) {
     match card {
         CardUpdate::Approval(approval) => progress.upsert_approval(call_id, approval),
         CardUpdate::Question(question) => progress.upsert_question(call_id, question),
@@ -447,7 +519,7 @@ fn upsert_card(progress: &mut ChatProgressProjection, call_id: Option<&str>, car
 }
 
 /// Catalog names for progress labels.
-fn asset_names(state: &AppState, loupist_id: &str) -> crate::chat::progress::AssetNames {
+pub(super) fn asset_names(state: &AppState, loupist_id: &str) -> crate::chat::progress::AssetNames {
     let rows = state
         .store
         .assets_list(loupist_id, false)

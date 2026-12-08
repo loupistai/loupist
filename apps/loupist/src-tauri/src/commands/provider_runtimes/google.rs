@@ -1,11 +1,8 @@
-//! Personal Antigravity sessions use the official agent's ACP pipe. Chat supplies
-//! text only; the runtime owns the account and its private profile.
+//! Personal Antigravity sessions use the official agent's ACP pipe and the
+//! turn-scoped Loupist MCP bridge; the runtime owns the account and its private profile.
 use super::acp::{Acp, GeminiModel};
+use crate::app::{AppState, CommandError};
 use crate::providers::support::ProviderSupportLease;
-use crate::{
-    app::{AppState, CommandError},
-    domain::ChatMessage,
-};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -55,6 +52,17 @@ pub(super) fn unconfirmed_exit(error: impl std::fmt::Display) -> io::Error {
 }
 
 impl Process {
+    pub(super) fn pid(&self) -> Option<u32> {
+        #[cfg(unix)]
+        {
+            self.child.id()
+        }
+        #[cfg(windows)]
+        {
+            None
+        }
+    }
+
     fn pipes(&mut self) -> io::Result<(Reader, Writer)> {
         #[cfg(unix)]
         {
@@ -129,30 +137,43 @@ impl Process {
 impl Client {
     pub(in crate::commands) async fn close(self, stop: bool) -> io::Result<()> {
         let Self {
-            wire,
+            mut wire,
             process,
             _account,
             support,
             ..
         } = self;
+        if !stop {
+            let _ = wire.close_session().await;
+        }
         drop(wire);
         let result = close_owned(process, stop, &support).await;
         drop(_account);
         result
     }
-    pub(in crate::commands) async fn prompt(
+
+    pub(in crate::commands) async fn send_prompt_blocks(
         &mut self,
-        messages: &[ChatMessage],
-        current: &str,
-        delta: impl FnMut(&str) -> io::Result<()>,
-    ) -> io::Result<()> {
-        self.wire.prompt(messages, current, delta).await
+        blocks: &[super::acp::AcpPromptBlock],
+    ) -> io::Result<u64> {
+        self.wire.send_prompt_blocks(blocks).await
+    }
+
+    pub(in crate::commands) async fn read_next_prompt_message(
+        &mut self,
+        prompt_id: u64,
+    ) -> io::Result<super::acp::AcpMessage> {
+        self.wire.read_next_prompt_message(prompt_id).await
+    }
+
+    pub(in crate::commands) async fn cancel_session(&mut self) -> io::Result<()> {
+        self.wire.cancel_session().await
     }
 }
 
 #[cfg(windows)]
 pub(super) async fn check_windows(path: &Path) -> io::Result<()> {
-    let process = super::windows::spawn(path.to_owned(), None, false)
+    let process = super::windows::spawn(path.to_owned(), None, false, None)
         .await
         .map_err(|e| io::Error::new(e.kind(), format!("Windows AppContainer preparation: {e}")))?;
     check_offline(process).await
@@ -179,11 +200,61 @@ pub(super) async fn check_offline(mut process: Process) -> io::Result<()> {
     result
 }
 
+pub(super) fn runtime_dir_in(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join("official-clients/google-personal")
+}
+
 pub(super) fn runtime_dir(state: &AppState) -> PathBuf {
-    state
-        .artifacts
-        .app_data_dir
-        .join("official-clients/google-personal")
+    runtime_dir_in(&state.artifacts.app_data_dir)
+}
+
+pub(crate) fn is_connected_in_app_dir(app_data_dir: &Path) -> bool {
+    models(&runtime_dir_in(app_data_dir)).is_ok_and(|models| !models.is_empty())
+}
+
+pub(crate) fn is_connected(state: &AppState) -> bool {
+    is_connected_in_app_dir(&state.artifacts.app_data_dir)
+}
+
+pub(crate) fn configured_models(
+    state: &AppState,
+) -> Vec<crate::providers::catalog::ConfiguredModel> {
+    let Ok(models) = models(&runtime_dir(state)) else {
+        return Vec::new();
+    };
+    models
+        .into_iter()
+        .map(|model| {
+            let mut thinking_levels: Vec<String> =
+                model.thinking_levels().map(str::to_owned).collect();
+            if thinking_levels.is_empty() {
+                thinking_levels.push("off".into());
+            }
+            let reasoning = thinking_levels.len() > 1;
+            let input = if model.supports_images {
+                vec!["text".into(), "image".into()]
+            } else {
+                vec!["text".into()]
+            };
+            crate::providers::catalog::ConfiguredModel {
+                id: format!("{PROVIDER}/{}", model.id),
+                name: model.name,
+                provider: PROVIDER.to_owned(),
+                model: model.id,
+                input,
+                reasoning,
+                context_window: model.context_window.unwrap_or(1_048_576),
+                max_tokens: model.max_tokens.unwrap_or(65_536),
+                thinking_levels,
+                thinking_level_map: model
+                    .thinking_level_map
+                    .into_iter()
+                    .map(|(level, value)| (level, Some(value)))
+                    .collect(),
+                run_controls: vec![],
+            }
+        })
+        .collect()
 }
 
 pub(in crate::commands) fn offered(state: &AppState, id: &str) -> bool {
@@ -224,10 +295,39 @@ pub(in crate::commands) fn validate_thinking_level<'a>(
     ))
 }
 
+#[cfg(test)]
 pub(in crate::commands) async fn open(
     state: &AppState,
     model_id: &str,
     thinking_level: &str,
+    cancel: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<Client, CommandError> {
+    open_inner(state, model_id, thinking_level, None, cancel).await
+}
+
+pub(in crate::commands) async fn open_for_turn(
+    state: &AppState,
+    model_id: &str,
+    thinking_level: &str,
+    system_prompt_append: String,
+    bridge: &crate::mcp_bridge::McpBridgeHandle,
+    cancel: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<Client, CommandError> {
+    open_inner(
+        state,
+        model_id,
+        thinking_level,
+        Some((system_prompt_append, bridge)),
+        cancel,
+    )
+    .await
+}
+
+async fn open_inner(
+    state: &AppState,
+    model_id: &str,
+    thinking_level: &str,
+    mcp: Option<(String, &crate::mcp_bridge::McpBridgeHandle)>,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<Client, CommandError> {
     let account = state
@@ -237,15 +337,46 @@ pub(in crate::commands) async fn open(
         .try_read_owned()
         .map_err(|_| CommandError::conflict("The Google connection is changing."))?;
     state.provider_support.ensure_google_process_stopped()?;
+    if *cancel.borrow() {
+        return Err(CommandError::conflict("The response was stopped"));
+    }
     let level = validate_thinking_level(state, model_id, thinking_level)?;
+    let mcp_socket = mcp
+        .as_ref()
+        .and_then(|(_, bridge)| bridge.socket_path_opt());
     // Windows process creation can finish in a blocking task after Stop. Keep
     // the account and run leases until that child has been observed and closed.
-    let mut process = spawn(state, false).await.map_err(|_| unavailable())?;
+    let mut process = spawn_with_mcp(state, false, mcp_socket)
+        .await
+        .map_err(|_| unavailable())?;
+    if let (Some((_, bridge)), Some(pid)) = (&mcp, process.pid()) {
+        bridge.set_peer_pid(pid);
+    }
+    let session_config =
+        mcp.as_ref().map(
+            |(system_prompt_append, bridge)| super::acp::SessionStartConfig {
+                cwd: process.workspace.clone(),
+                disable_built_in_tools: true,
+                mcp_servers: vec![super::acp::McpServerSpec {
+                    transport_type: "http".to_owned(),
+                    name: "loupist".to_owned(),
+                    url: bridge.mcp_url.clone(),
+                    headers: vec![super::acp::McpHeader {
+                        name: "Authorization".to_owned(),
+                        value: format!("Bearer {}", bridge.token),
+                    }],
+                }],
+                system_prompt_append: system_prompt_append.clone(),
+            },
+        );
     let handshake = async {
         let (reader, writer) = process.pipes()?;
         let mut wire = Acp::new(BufReader::new(reader), writer);
         wire.initialize().await?;
-        let choices = wire.start(&process.workspace).await?;
+        let choices = match &session_config {
+            Some(cfg) => wire.start_with_config(cfg).await?,
+            None => wire.start(&process.workspace).await?,
+        };
         let (model, thinking_level) = wire.configure(choices, model_id, level).await?;
         Ok::<_, io::Error>((wire, model, thinking_level))
     };
@@ -293,6 +424,14 @@ async fn close_owned(
 }
 
 async fn spawn(state: &AppState, login: bool) -> io::Result<Process> {
+    spawn_with_mcp(state, login, None).await
+}
+
+async fn spawn_with_mcp(
+    state: &AppState,
+    login: bool,
+    mcp_socket: Option<&Path>,
+) -> io::Result<Process> {
     #[cfg(all(test, unix))]
     {
         let binary = state
@@ -336,6 +475,7 @@ async fn spawn(state: &AppState, login: bool) -> io::Result<Process> {
             &state.artifacts.process_lease_dir,
             &runtime_dir(state),
             login,
+            mcp_socket,
         )
         .await
     }
@@ -345,11 +485,17 @@ async fn spawn(state: &AppState, login: bool) -> io::Result<Process> {
             .map(PathBuf::from)
             .ok_or_else(super::control::invalid)?;
         let installed = super::client_location(super::OfficialClient::Agy, &local, Some(&local));
-        super::windows::spawn(installed, Some(runtime_dir(state)), login).await
+        super::windows::spawn(
+            installed,
+            Some(runtime_dir(state)),
+            login,
+            mcp_socket.map(Path::to_path_buf),
+        )
+        .await
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = (state, login);
+        let _ = (state, login, mcp_socket);
         Err(io::Error::from(io::ErrorKind::Unsupported))
     }
 }
@@ -563,7 +709,84 @@ pub(crate) async fn connect(
             "The official Google Antigravity client could not finish connecting.",
         ));
     }
+    let _ = crate::providers::status::record(
+        state,
+        PROVIDER,
+        crate::providers::status::Trigger::Connected(
+            crate::providers::status::CredentialKind::Plan,
+        ),
+    );
     state.model_catalog_view()
+}
+
+pub(crate) async fn refresh_models(state: &AppState) -> Result<(), CommandError> {
+    let _account = state
+        .provider_support
+        .google_account
+        .try_read()
+        .map_err(|_| {
+            CommandError::conflict("Stop the active Google turn before refreshing models.")
+        })?;
+    state.provider_support.ensure_google_process_stopped()?;
+    if !is_connected(state) {
+        return Err(unavailable());
+    }
+    let offered = async {
+        let mut process = spawn(state, false).await?;
+        let discovered = async {
+            let (reader, writer) = process.pipes()?;
+            let mut wire = Acp::new(BufReader::new(reader), writer);
+            tokio::time::timeout(Duration::from_secs(15), wire.initialize())
+                .await
+                .map_err(|_| {
+                    io::Error::new(io::ErrorKind::TimedOut, "ACP initialize deadline")
+                })??;
+            let choices =
+                tokio::time::timeout(Duration::from_secs(15), wire.start(&process.workspace))
+                    .await
+                    .map_err(|_| {
+                        io::Error::new(io::ErrorKind::TimedOut, "ACP session/new deadline")
+                    })??;
+            tokio::time::timeout(Duration::from_secs(30), wire.discover_models(choices))
+                .await
+                .map_err(|_| {
+                    io::Error::new(io::ErrorKind::TimedOut, "ACP model discovery deadline")
+                })?
+        }
+        .await;
+        let _ = close_owned(process, discovered.is_err(), &state.provider_support).await;
+        discovered
+    }
+    .await
+    .map_err(|error| {
+        if error.kind() == io::ErrorKind::PermissionDenied {
+            CommandError::new(
+                "provider_unavailable",
+                "Sign in to Google Antigravity before refreshing models.",
+            )
+        } else {
+            unavailable()
+        }
+    })?;
+    let root = runtime_dir(state);
+    std::fs::create_dir_all(&root).map_err(crate::commands::map_internal)?;
+    let mut file = tempfile::NamedTempFile::new_in(&root).map_err(crate::commands::map_internal)?;
+    serde_json::to_writer(&mut file, &offered).map_err(crate::commands::map_internal)?;
+    if file
+        .as_file()
+        .metadata()
+        .map_err(crate::commands::map_internal)?
+        .len()
+        > MODEL_SNAPSHOT_LIMIT
+    {
+        return Err(crate::commands::map_internal(super::control::invalid()));
+    }
+    file.as_file()
+        .sync_all()
+        .map_err(crate::commands::map_internal)?;
+    file.persist(root.join("connected-models.json"))
+        .map_err(|error| crate::commands::map_internal(error.error))?;
+    Ok(())
 }
 
 pub(crate) fn forget(
@@ -575,6 +798,13 @@ pub(crate) fn forget(
         .try_write()
         .map_err(|_| CommandError::conflict("Stop the active Google turn before disconnecting."))?;
     invalidate_models(state).map_err(crate::commands::map_internal)?;
+    let _ = crate::providers::status::record(
+        state,
+        PROVIDER,
+        crate::providers::status::Trigger::Disconnected(crate::providers::status::used_by(
+            state, PROVIDER,
+        )),
+    );
     state.model_catalog_view()
 }
 
@@ -582,36 +812,6 @@ fn invalidate_models(state: &AppState) -> io::Result<()> {
     match std::fs::remove_file(runtime_dir(state).join("connected-models.json")) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         result => result,
-    }
-}
-
-pub(crate) fn append_models(
-    state: &AppState,
-    view: &mut crate::providers::catalog::ModelCatalogView,
-) {
-    use crate::providers::catalog::{ConfiguredModelView, CredentialSource};
-    if let Ok(models) = models(&runtime_dir(state)) {
-        for model in models {
-            let thinking_levels: Vec<_> = model.thinking_levels().map(str::to_owned).collect();
-            view.models.push(ConfiguredModelView {
-                id: format!("{PROVIDER}/{}", model.id),
-                name: model.name,
-                provider: PROVIDER.to_owned(),
-                model: model.id,
-                input: vec!["text".into()],
-                reasoning: thinking_levels.len() > 1,
-                context_window: 0,
-                max_tokens: 0,
-                thinking_levels,
-                thinking_level_map: model
-                    .thinking_level_map
-                    .into_iter()
-                    .map(|(level, value)| (level, Some(value)))
-                    .collect(),
-                run_controls: vec![],
-                credential_source: CredentialSource::Saved,
-            });
-        }
     }
 }
 

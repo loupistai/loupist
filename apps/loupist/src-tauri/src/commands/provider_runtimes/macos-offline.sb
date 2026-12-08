@@ -11,6 +11,8 @@
 (allow signal (target self))
 (allow network-bind network-inbound (local ip "localhost:*"))
 (allow network-outbound (remote ip "localhost:*"))
+(if (string? (param "MCP_SOCK"))
+  (allow network-outbound (literal (param "MCP_SOCK"))))
 (allow file-map-executable (literal (param "CLIENT")) (subpath "/System/Library") (subpath "/usr/lib"))
 (allow syscall*)
 (allow mach-bootstrap)

@@ -2,6 +2,7 @@
 """Offline ACP peer. Preserve only synthetic prompt blocks to check durable replay."""
 import json
 import pathlib
+import socket
 import sys
 import uuid
 
@@ -10,6 +11,7 @@ root = pathlib.Path(__file__).parent
 modern = (root / "thinking-config").exists()
 model = "fixture-fixed" if modern else "fixture-gemini"
 thought = "low"
+session_meta = {}
 
 
 def config_options():
@@ -26,23 +28,103 @@ def config_options():
     return options
 
 
+def extract_current_user_text(prompt_blocks):
+    text_blocks = [b["text"] for b in prompt_blocks if b.get("type") == "text"]
+    raw = text_blocks[-1] if text_blocks else ""
+    start_tag = "<current_user_message>\n"
+    end_tag = "\n</current_user_message>"
+    if start_tag in raw and end_tag in raw:
+        tail = raw.split(start_tag, 1)[1]
+        return tail.rsplit(end_tag, 1)[0]
+    return raw
+
+
+def call_unix_mcp(sock_path, token, rpc_id, method, params):
+    payload = json.dumps({
+        "jsonrpc": "2.0",
+        "id": rpc_id,
+        "method": method,
+        "params": params,
+    }).encode("utf-8")
+    req = (
+        f"POST /mcp HTTP/1.1\r\n"
+        f"Host: localhost\r\n"
+        f"Connection: close\r\n"
+        f"Content-Type: application/json\r\n"
+        f"Authorization: {token}\r\n"
+        f"Content-Length: {len(payload)}\r\n\r\n"
+    ).encode("utf-8") + payload
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.connect(sock_path)
+        s.sendall(req)
+        chunks = []
+        while True:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    raw = b"".join(chunks).decode("utf-8", "replace")
+    head, _, body = raw.partition("\r\n\r\n")
+    status_line = head.splitlines()[0] if head else ""
+    status_code = int(status_line.split()[1]) if len(status_line.split()) >= 2 else 0
+    return status_code, json.loads(body) if body else {}
+
+
+def emit_update(sess_id, update):
+    print(json.dumps({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {"sessionId": sess_id, "update": update},
+    }), flush=True)
+
+
 if sys.argv[1:] == ["--login"]:
     print("https://accounts.google.com/o/oauth2/auth?client_id=1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com&response_type=code&code_challenge_method=S256&code_challenge=" + "A"*43 + "&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback",flush=True)
     if sys.stdin.readline().strip() != "synthetic-approval":
         sys.exit(1)
     (root / "linked-fixture").touch()
     sys.exit(0)
+
 for line in sys.stdin:
     frame = json.loads(line)
     method = frame.get("method")
+    if method == "session/cancel":
+        continue
+    if method == "session/close":
+        if "id" in frame:
+            print(json.dumps({"jsonrpc": "2.0", "id": frame["id"], "result": {}}), flush=True)
+        continue
     if method == "initialize":
         assert frame["params"]["clientCapabilities"] in [{}, {"auth": {"terminal": True}}]
-        result = {"protocolVersion": 1, "authMethods": [{"id": "oauth-personal"}, {"id":"terminal-login","type":"terminal","args":["--login"]}]}
+        result = {
+            "protocolVersion": 1,
+            "agentCapabilities": {"promptCapabilities": {"image": True}},
+            "authMethods": [{"id": "oauth-personal"}, {"id":"terminal-login","type":"terminal","args":["--login"]}],
+        }
     elif method == "session/new":
         if (root / "session-refused").exists():
             sys.exit(1)
         assert (root / "linked-fixture").is_file()
-        assert frame["params"]["mcpServers"] == []
+        mcp_servers = frame["params"]["mcpServers"]
+        if mcp_servers != []:
+            assert len(mcp_servers) == 1
+            srv = mcp_servers[0]
+            assert srv["name"] == "loupist"
+            assert srv["type"] == "http"
+            assert srv["url"].startswith("unix://")
+            assert frame["params"].get("disableBuiltInTools") is True
+            append = frame["params"]["_meta"]["antigravity"]["systemPrompt"]["append"]
+            assert len(append) > 0
+            token = ""
+            for hdr in srv.get("headers", []):
+                if hdr.get("name", "").lower() == "authorization":
+                    token = hdr.get("value", "")
+            session_meta = {
+                "mcp_url": srv["url"],
+                "token": token,
+                "disable_built_in_tools": True,
+                "system_prompt_len": len(append),
+            }
         if modern:
             result = {"sessionId": session, "configOptions": config_options()}
         else:
@@ -65,25 +147,72 @@ for line in sys.stdin:
     elif method == "session/prompt":
         assert frame["params"]["sessionId"] == session
         prompt = frame["params"]["prompt"]
+        user_text = extract_current_user_text(prompt)
         with (root / "google-turns.jsonl").open("a") as output:
-            output.write(json.dumps({"session": session, "prompt": prompt, "model": model,
-                                     "thought": thought if model == "fixture-gemini" else None}) + "\n")
-        if prompt[-1]["text"] == "wait without text":
+            output.write(json.dumps({
+                "session": session,
+                "prompt": prompt,
+                "model": model,
+                "thought": thought if model == "fixture-gemini" else None,
+                "mcp": {k: v for k, v in session_meta.items() if k != "token"},
+            }) + "\n")
+        if user_text == "wait without text":
             for _ in sys.stdin:
                 pass
             break
-        if prompt[-1]["text"] == "wait for a synthetic stop":
-            print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {
-                "sessionId": session, "update": {"sessionUpdate": "agent_message_chunk",
-                "content": {"type": "text", "text": "text before Stop"}}}}), flush=True)
+        if user_text == "wait for a synthetic stop":
+            emit_update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "text before Stop"}})
             for _ in sys.stdin:
                 pass
             break
-        for token, text in [("obsolete-session", "late stale event"), (session, "Google fixture answered " + prompt[-1]["text"])]:
-            print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {
-                "sessionId": token, "update": {"sessionUpdate": "agent_message_chunk",
-                "content": {"type": "text", "text": text}}}}), flush=True)
+        if "exercise-mcp-tool" in user_text or "exercise-abort-tool" in user_text:
+            sock_path = session_meta["mcp_url"][len("unix://"):]
+            token = session_meta["token"]
+            emit_update(session, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "Using Loupist MCP tools"}})
+            sc, init_resp = call_unix_mcp(sock_path, token, 10, "initialize", {"protocolVersion": "2025-03-26"})
+            assert sc == 200 and init_resp["result"]["serverInfo"]["name"] == "loupist"
+            sc, list_resp = call_unix_mcp(sock_path, token, 11, "tools/list", {})
+            tool_names = [t["name"] for t in list_resp["result"]["tools"]]
+            assert "write" in tool_names and "note_save" in tool_names
+
+            call1 = "mcp-call-write"
+            emit_update(session, {"sessionUpdate": "tool_call", "toolCallId": call1, "title": "mcp_loupist_write", "kind": "tool", "rawInput": {"path": "google-note.txt"}})
+            sc, wresp = call_unix_mcp(sock_path, token, 12, "tools/call", {"name": "write", "arguments": {"path": "google-note.txt", "content": "written via mcp"}})
+            assert sc == 200 and wresp["result"]["isError"] is False
+            emit_update(session, {"sessionUpdate": "tool_call_update", "toolCallId": call1, "status": "completed", "rawOutput": {"ok": True}})
+
+            call2 = "mcp-call-note"
+            emit_update(session, {"sessionUpdate": "tool_call", "toolCallId": call2, "title": "mcp_loupist_note_save", "kind": "tool", "rawInput": {"title": "MCP Note"}})
+            sc, nresp = call_unix_mcp(sock_path, token, 13, "tools/call", {
+                "name": "note_save",
+                "arguments": {
+                    "workingNote": {
+                        "title": "MCP Note",
+                        "markdown": "Staged via Antigravity MCP.",
+                        "changeSummary": "Initial observation",
+                        "expectedResearchId": None,
+                    }
+                },
+            })
+            assert sc == 200 and nresp["result"]["isError"] is False, nresp
+            emit_update(session, {"sessionUpdate": "tool_call_update", "toolCallId": call2, "status": "completed", "rawOutput": {"ok": True}})
+            emit_update(session, {"sessionUpdate": "usage_update", "inputTokens": 120, "outputTokens": 45, "thoughtTokens": 10, "cachedReadTokens": 20})
+
+            if "exercise-abort-tool" in user_text:
+                emit_update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "partial before abort"}})
+                (root / "mcp-tool-ran").touch()
+                for _ in sys.stdin:
+                    pass
+                break
+
+            emit_update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Google fixture completed MCP tool turn."}})
+            result = {"stopReason": "end_turn"}
+            print(json.dumps({"jsonrpc": "2.0", "id": frame["id"], "result": result}), flush=True)
+            continue
+
+        for token, text in [("obsolete-session", "late stale event"), (session, "Google fixture answered " + user_text)]:
+            emit_update(token, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
         result = {"stopReason": "end_turn"}
     else:
-        raise RuntimeError("unexpected control")
+        raise RuntimeError(f"unexpected control: {method}")
     print(json.dumps({"jsonrpc": "2.0", "id": frame["id"], "result": result}), flush=True)

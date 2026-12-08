@@ -430,9 +430,15 @@ async fn google_bot_inbox_stops_before_text_delivers_one_card_and_resumes() {
         let receipt: serde_json::Value = serde_json::from_str(line).unwrap();
         assert_eq!(receipt["thought"], "extra");
     }
-    assert!(!transcript.contains("Card from another session"));
-    assert!(!transcript.contains(crate::domain::STOPPED_REPLY_CONTENT));
-    assert!(transcript.contains("answer from the resumed queue"));
+    let second_prompt =
+        serde_json::from_str::<serde_json::Value>(transcript.lines().nth(1).unwrap()).unwrap()
+            ["prompt"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    assert!(second_prompt.contains("Card from another session"));
+    assert!(second_prompt.contains(r#""status":"aborted""#));
+    assert!(second_prompt.contains("answer from the resumed queue"));
     // A queued draft retains its submitted branch until the user accepts a new one.
     bot_inbox::set_online(&state, false).unwrap();
     enqueue("queued before the history edit");

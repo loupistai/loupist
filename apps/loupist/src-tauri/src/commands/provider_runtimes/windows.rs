@@ -280,6 +280,7 @@ pub(super) async fn spawn(
     installed: PathBuf,
     account: Option<PathBuf>,
     login: bool,
+    _mcp_socket: Option<PathBuf>,
 ) -> io::Result<Process> {
     tokio::task::spawn_blocking(move || prepare(&installed, account.as_deref(), login))
         .await
@@ -391,28 +392,57 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
     guards.extend(open_parent_directories_no_reparse(&profile)?);
     guards.push(open_directory_no_reparse(&profile)?);
     guards.push(open_regular_no_reparse(&executable)?);
-    for (name, expected) in [
+    for (name, expected, legacy_v1) in [
         (
             "config/agents/loupist-chat/agent.md",
             include_bytes!("antigravity-agent.md").as_slice(),
+            super::acp::LEGACY_V1_AGENT_MD,
         ),
         (
             "antigravity-cli/settings.json",
             include_bytes!("antigravity-settings.json").as_slice(),
+            super::acp::LEGACY_V1_SETTINGS_JSON,
         ),
     ] {
-        use std::io::Read;
+        use std::io::{Read, Write};
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+        };
         let path = profile.join(name);
         guards.extend(open_parent_directories_no_reparse(&path)?);
         let file = open_regular_no_reparse(&path)?;
+        let max_len = expected.len().max(legacy_v1.len()) as u64 + 1;
         let mut actual = Vec::new();
-        (&file)
-            .take(expected.len() as u64 + 1)
-            .read_to_end(&mut actual)?;
-        if actual != expected {
+        (&file).take(max_len).read_to_end(&mut actual)?;
+        if actual == legacy_v1 {
+            drop(file);
+            let mut writable = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(&path)?;
+            let attrs = writable.metadata()?.file_attributes();
+            if attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(control::invalid());
+            }
+            writable.set_len(0)?;
+            writable.write_all(expected)?;
+            writable.sync_all()?;
+            drop(writable);
+            let verified = open_regular_no_reparse(&path)?;
+            let mut reread = Vec::new();
+            (&verified)
+                .take(expected.len() as u64 + 1)
+                .read_to_end(&mut reread)?;
+            if reread != expected {
+                return Err(control::invalid());
+            }
+            guards.push(verified);
+        } else if actual == expected {
+            guards.push(file);
+        } else {
             return Err(control::invalid());
         }
-        guards.push(file);
     }
     let mut native = launch(
         package,

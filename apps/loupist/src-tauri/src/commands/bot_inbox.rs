@@ -151,62 +151,57 @@ pub(super) fn submit(
     super::chat_runtime::setup::validate_deep_research(draft.deep_research)?;
     super::knowledge::validate_selected_references(&draft.pins)?;
     let attachments = prepare_chat_attachments(&draft.attachments)?;
-    let (model_profile_id, thinking_level, run_options) =
-        if let Some(model) = draft.model_profile_id.strip_prefix("google-antigravity/") {
-            if draft.plan_provider.is_some()
-                || !draft.run_options.is_empty()
-                || !attachments.is_empty()
-                || !draft.pins.is_empty()
-                || !draft.mentioned_connection_ids.is_empty()
-                || draft.as_of.is_some()
-                || draft.selected_artifact.is_some()
-                || draft.deep_research.is_some()
-            {
-                return Err(CommandError::invalid(
-                    "Choose an available Gemini model for a text-only message.",
-                ));
-            }
-            crate::commands::provider_runtimes::google::validate_thinking_level(
-                state,
-                model,
-                &draft.thinking_level,
-            )?;
-            (
-                draft.model_profile_id,
-                draft.thinking_level,
-                Default::default(),
-            )
+    let is_google_antigravity = draft.model_profile_id.starts_with(&format!(
+        "{}/",
+        crate::commands::provider_runtimes::google::PROVIDER
+    ));
+    if let Some(model) = draft.model_profile_id.strip_prefix(&format!(
+        "{}/",
+        crate::commands::provider_runtimes::google::PROVIDER
+    )) {
+        crate::commands::provider_runtimes::google::validate_thinking_level(
+            state,
+            model,
+            &draft.thinking_level,
+        )?;
+    }
+    let level = if draft.thinking_level.is_empty() {
+        if is_google_antigravity {
+            String::new()
         } else {
-            let level = if draft.thinking_level.is_empty() {
-                crate::providers::auto::research_level(state, &loupist_id, &draft.model_profile_id)?
-            } else {
-                draft.thinking_level
-            };
-            let choice = crate::providers::auto::admit(
-                state,
-                &draft.model_profile_id,
-                &level,
-                &draft.run_options,
-            )?;
-            if let Some(provider) = &draft.plan_provider {
-                if provider != "openai"
-                    || &choice.model.provider != provider
-                    || choice.model.id != draft.model_profile_id
-                    || crate::providers::catalog::saved_credential_kind(
-                        &state.pi_agent_data_dir()?,
-                        provider,
-                    )?
-                    .as_deref()
-                        != Some("oauth")
-                {
-                    return Err(CommandError::new(
-                        "provider_unavailable",
-                        "The selected ChatGPT subscription is unavailable.",
-                    ));
-                }
-            }
-            (choice.model.id, choice.thinking_level, choice.run_options)
-        };
+            crate::providers::auto::research_level(state, &loupist_id, &draft.model_profile_id)?
+        }
+    } else {
+        draft.thinking_level
+    };
+    let choice =
+        crate::providers::auto::admit(state, &draft.model_profile_id, &level, &draft.run_options)?;
+    if let Some(provider) = &draft.plan_provider {
+        if provider != "openai"
+            || &choice.model.provider != provider
+            || choice.model.id != draft.model_profile_id
+            || crate::providers::catalog::saved_credential_kind(
+                &state.pi_agent_data_dir()?,
+                provider,
+            )?
+            .as_deref()
+                != Some("oauth")
+        {
+            return Err(CommandError::new(
+                "provider_unavailable",
+                "The selected ChatGPT subscription is unavailable.",
+            ));
+        }
+    }
+    let (model_profile_id, thinking_level, run_options) = (
+        choice.model.id,
+        if is_google_antigravity && level.is_empty() {
+            String::new()
+        } else {
+            choice.thinking_level
+        },
+        choice.run_options,
+    );
     let thread_id = home::home_thread_id(&loupist_id);
     let branch = state
         .store

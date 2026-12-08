@@ -29,6 +29,22 @@ const MAX_MODEL_RUN_CONTROLS: usize = 16;
 pub const PI_THINKING_LEVELS: &[&str] =
     &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelBackendKind {
+    Pi,
+    AntigravityAcp,
+}
+
+impl ModelBackendKind {
+    pub fn for_provider(provider: &str) -> Self {
+        if provider == crate::commands::provider_runtimes::google::PROVIDER {
+            Self::AntigravityAcp
+        } else {
+            Self::Pi
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ConfiguredModel {
     pub id: String,
@@ -115,6 +131,10 @@ impl ExecutionModelLock {
 }
 
 impl ConfiguredModel {
+    pub fn backend(&self) -> ModelBackendKind {
+        ModelBackendKind::for_provider(&self.provider)
+    }
+
     pub fn validate(&self) -> Result<(), CommandError> {
         if !valid_model_profile_id(&self.id) {
             return Err(CommandError::invalid("Pi model key is invalid"));
@@ -501,7 +521,36 @@ pub(crate) fn known_provider(provider: &str) -> bool {
     provider_options()
         .iter()
         .any(|option| option.id == provider)
+        || provider == crate::commands::provider_runtimes::google::PROVIDER
         || crate::providers::custom::is_custom_id(provider)
+}
+
+/// First-class provider option metadata for `google-antigravity`.
+pub fn google_antigravity_provider_option(connected: bool) -> ModelProviderOption {
+    ModelProviderOption {
+        id: crate::commands::provider_runtimes::google::PROVIDER,
+        label: "Google Antigravity",
+        credential_label: "Google account",
+        description:
+            "Connect your personal Google subscription through the official Antigravity client.",
+        api_key: false,
+        oauth: None,
+        credential_source: if connected {
+            CredentialSource::Saved
+        } else {
+            CredentialSource::Missing
+        },
+        recommended: false,
+        group: ProviderGroup::SignIn,
+        console_url: None,
+        sign_in_flow: None,
+        billing_note: None,
+        status: ProviderStatusView::from_credential(if connected {
+            CredentialKind::Plan
+        } else {
+            CredentialKind::None
+        }),
+    }
 }
 
 /// The providers this build offers, in display order, from the bundled

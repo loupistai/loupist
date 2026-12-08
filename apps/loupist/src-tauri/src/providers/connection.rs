@@ -324,6 +324,7 @@ pub async fn provider_models(
     state: State<'_, AppState>,
 ) -> Result<ModelCatalogView, CommandError> {
     if request.provider == crate::commands::provider_runtimes::google::PROVIDER {
+        crate::commands::provider_runtimes::google::refresh_models(&state).await?;
         return state.model_catalog_view();
     }
     load_provider_models(&state, &request.provider).await

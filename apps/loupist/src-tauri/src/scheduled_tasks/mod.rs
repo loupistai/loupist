@@ -692,9 +692,9 @@ impl ScheduledSupervisor {
         let provider = definition.as_ref().and_then(|task| {
             let (id, effort, options) = run_settings(state, task);
             state
-                .pi_execution(&id, &effort, &options)
+                .chat_execution(&id, &effort, &options)
                 .ok()
-                .map(|execution| execution.model.provider)
+                .map(|execution| execution.model().provider.clone())
         });
         let scope = if let Some(task) = definition
             .filter(|task| task.watch.preset.is_some() && !task.awaiting_confirmation)

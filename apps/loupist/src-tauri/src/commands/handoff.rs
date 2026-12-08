@@ -102,16 +102,17 @@ pub(super) fn start_link(
         requested_level,
         options.run_options.as_ref(),
     )?;
-    let execution = state.pi_execution(&model_profile_id, &thinking_level, &run_options)?;
+    let execution = state.chat_execution(&model_profile_id, &thinking_level, &run_options)?;
     if options
         .model_profile_id
         .as_deref()
-        .is_some_and(|id| !crate::providers::auto::uses_default(id) && id != execution.model.id)
-        || requested_level.is_some_and(|level| level != execution.thinking_level)
+        .is_some_and(|id| !crate::providers::auto::uses_default(id) && id != execution.model().id)
+        || requested_level.is_some_and(|level| level != execution.thinking_level())
         || options.run_options.as_ref().is_some_and(|controls| {
+            let exec_options = execution.run_options();
             controls
                 .iter()
-                .any(|(key, choice)| execution.run_options.get(key) != Some(choice))
+                .any(|(key, choice)| exec_options.get(key) != Some(choice))
         })
     {
         return Err(CommandError::invalid(
@@ -127,9 +128,9 @@ pub(super) fn start_link(
         .transpose()?
         .flatten();
     let run = HandoffRun {
-        model_profile_id: execution.model.id,
-        thinking_level: execution.thinking_level,
-        run_options: execution.run_options,
+        model_profile_id: execution.model().id.clone(),
+        thinking_level: execution.thinking_level().to_owned(),
+        run_options: execution.run_options(),
         use_memory: options.use_memory.unwrap_or(defaults.use_memory),
         update_memory: options.update_memory.unwrap_or(defaults.update_memory),
     };
@@ -216,7 +217,7 @@ pub(crate) fn run_settings(
     };
     let run_options = match requested_options {
         Some(run_options) => run_options.clone(),
-        None => match state.model_catalog()?.resolve(&model_profile_id) {
+        None => match state.full_model_catalog()?.resolve(&model_profile_id) {
             Ok(model) if model.validate_run_options(&defaults.run_options).is_err() => model
                 .run_controls
                 .into_iter()
