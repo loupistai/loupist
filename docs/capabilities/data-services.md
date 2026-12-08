@@ -391,13 +391,14 @@ bundled runtime therefore has 120 s to start (custom MCP servers keep 30 s), and
 a start that runs out says market data was still starting, not that a request
 timed out. The pool (`mcp/pool.rs`) owns every start. A turn that finds a start
 with its authority under way waits for it instead of starting another, and a
-start whose turn stopped waiting stays for the next turn. Two seconds after
-launch the app starts one process for the first available Loupist whose enabled
-market-data grants map no saved key, so it never reads the keychain at launch;
-with no such grant nothing starts. A process that has served no turn may go to
-any Loupist whose authority matches; after its first turn it belongs to that
-Loupist. Unleased, it expires after the ordinary 8 idle minutes. App exit stops
-idle processes and aborts starts under way, which ends their process groups.
+start whose turn stopped waiting stays for the next turn. OpenBB starts lazily
+when a turn connects to a market-data tool rather than spawning at app launch. A
+fresh process that has served no turn may go to any Loupist whose authority
+matches; after its first turn it belongs to that Loupist. An active
+deadline-driven background reaper shuts down unleased fresh and idle processes
+after 8 idle minutes, even with zero subsequent pool operations. App exit stops
+the reaper, shuts down idle processes, and aborts starts under way, which ends
+their process groups.
 
 Successful acknowledged data reads can supply turn-local result references and
 Source material. Capability administration, Skill reads and result-list discovery

@@ -215,6 +215,15 @@ struct BrowserRegistry {
     reaper: Option<tokio::task::JoinHandle<()>>,
 }
 
+struct BoundsTransition {
+    tab_id: String,
+    label: String,
+    generation: u64,
+    visible: bool,
+    prev_visible: bool,
+    prev_hidden_since: Option<tokio::time::Instant>,
+}
+
 impl BrowserRegistry {
     fn earliest_hidden_deadline(&self, ttl: Duration) -> Option<tokio::time::Instant> {
         self.tabs
@@ -299,6 +308,86 @@ impl BrowserManager {
         let state = record.state(&tab_id);
         registry.tabs.insert(tab_id, record);
         Ok((state, registry.generation))
+    }
+
+    fn begin_set_bounds(
+        &self,
+        tab_id: &str,
+        visible: bool,
+    ) -> Result<BoundsTransition, CommandError> {
+        let transition = {
+            let mut registry = self
+                .registry
+                .lock()
+                .map_err(|_| CommandError::internal("browser registry lock was poisoned"))?;
+            let generation = registry.generation;
+            let record = registry
+                .tabs
+                .get_mut(tab_id)
+                .ok_or_else(|| CommandError::not_found("Browser tab"))?;
+            let transition = BoundsTransition {
+                tab_id: tab_id.to_owned(),
+                label: record.label.clone(),
+                generation,
+                visible,
+                prev_visible: record.visible,
+                prev_hidden_since: record.hidden_since,
+            };
+            if visible {
+                // Claim visibility atomically so the idle reaper cannot evict
+                // this tab while native bounds/show runs on the window.
+                record.visible = true;
+                record.hidden_since = None;
+            }
+            transition
+        };
+        if visible {
+            self.notify_change();
+        }
+        Ok(transition)
+    }
+
+    fn finish_set_bounds(
+        &self,
+        transition: BoundsTransition,
+        succeeded: bool,
+        now: tokio::time::Instant,
+    ) -> Result<bool, CommandError> {
+        let (notify, result) = {
+            let mut registry = self
+                .registry
+                .lock()
+                .map_err(|_| CommandError::internal("browser registry lock was poisoned"))?;
+            if !succeeded {
+                let mut notify = false;
+                let mut should_reap = false;
+                if transition.visible && registry.generation == transition.generation {
+                    if let Some(record) = registry.tabs.get_mut(&transition.tab_id) {
+                        record.visible = transition.prev_visible;
+                        record.hidden_since = transition.prev_hidden_since;
+                        notify = true;
+                        should_reap = !transition.prev_visible;
+                    }
+                }
+                (notify, Ok(should_reap))
+            } else if registry.generation != transition.generation {
+                (false, Err(CommandError::not_found("Browser tab")))
+            } else if let Some(record) = registry.tabs.get_mut(&transition.tab_id) {
+                if !transition.visible {
+                    record.visible = false;
+                    record.hidden_since.get_or_insert(now);
+                    (true, Ok(true))
+                } else {
+                    (false, Ok(false))
+                }
+            } else {
+                (false, Err(CommandError::not_found("Browser tab")))
+            }
+        };
+        if notify {
+            self.notify_change();
+        }
+        result
     }
 
     fn mark_visibility(&self, tab_id: &str, visible: bool, now: tokio::time::Instant) -> bool {
@@ -914,25 +1003,45 @@ pub async fn browser_tab_set_bounds(
 ) -> Result<(), CommandError> {
     let window = main_window(&webview)?;
     let bounds = constrained_bounds(&window, &request.bounds)?;
-    let webview = browser_webview(&window, &state.browser, &request.tab_id)?;
-    webview
+    let transition = state
+        .browser
+        .begin_set_bounds(&request.tab_id, request.visible)?;
+    let Some(webview) = window.get_webview(&transition.label) else {
+        if let Ok(true) =
+            state
+                .browser
+                .finish_set_bounds(transition, false, tokio::time::Instant::now())
+        {
+            state.browser.ensure_reaper_running(&window);
+        }
+        return Err(CommandError::not_found("Browser webview"));
+    };
+    let apply = webview
         .set_bounds(tauri::Rect {
             position: tauri::Position::Logical(LogicalPosition::new(bounds.x, bounds.y)),
             size: tauri::Size::Logical(LogicalSize::new(bounds.width, bounds.height)),
         })
-        .map_err(|error| CommandError::internal(error.to_string()))?;
-    if request.visible {
-        webview.show()
-    } else {
-        webview.hide()
+        .and_then(|_| {
+            if request.visible {
+                webview.show()
+            } else {
+                webview.hide()
+            }
+        });
+    if let Err(error) = apply {
+        if let Ok(true) =
+            state
+                .browser
+                .finish_set_bounds(transition, false, tokio::time::Instant::now())
+        {
+            state.browser.ensure_reaper_running(&window);
+        }
+        return Err(CommandError::internal(error.to_string()));
     }
-    .map_err(|error| CommandError::internal(error.to_string()))?;
-    state.browser.mark_visibility(
-        &request.tab_id,
-        request.visible,
-        tokio::time::Instant::now(),
-    );
-    if !request.visible {
+    if state
+        .browser
+        .finish_set_bounds(transition, true, tokio::time::Instant::now())?
+    {
         state.browser.ensure_reaper_running(&window);
     }
     Ok(())
@@ -1232,5 +1341,57 @@ mod tests {
             .await
             .expect("shutdown stopped sleeping browser reaper promptly");
         assert!(!manager.has_reaper());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn set_bounds_show_races_atomically_with_reaping_and_removal() {
+        let manager =
+            BrowserManager::with_idle_ttl(PathBuf::from("profile"), Duration::from_millis(50));
+        let url = validated_http_url("https://example.com").unwrap();
+        let (tab, _) = manager.reserve(&url).unwrap();
+        let now = tokio::time::Instant::now();
+        assert!(manager.mark_visibility(&tab.tab_id, false, now));
+        manager.ensure_reaper_with_closer(|_| async {});
+
+        // Winning show before the TTL expires claims visibility atomically so the
+        // reaper cannot evict the tab while native set_bounds/show runs.
+        let transition = manager
+            .begin_set_bounds(&tab.tab_id, true)
+            .expect("tab is still alive before TTL");
+        tokio::time::advance(Duration::from_millis(100)).await;
+        tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
+        assert!(manager.label(&tab.tab_id).is_ok());
+        assert!(!manager.has_reaper());
+
+        // Rolling back a failed show restores the hidden state and reaper deadline.
+        assert!(manager
+            .finish_set_bounds(transition, false, tokio::time::Instant::now())
+            .unwrap());
+        manager.ensure_reaper_with_closer(|_| async {});
+        assert!(manager.has_reaper());
+
+        // Once the reaper evicts the tab, showing it returns not_found instead of Ok.
+        tokio::time::advance(Duration::from_millis(10)).await;
+        tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
+        let err = match manager.begin_set_bounds(&tab.tab_id, true) {
+            Err(err) => err,
+            Ok(_) => panic!("reaped tab must reject set_bounds/show"),
+        };
+        assert_eq!(err.code.as_str(), "not_found");
+
+        // Concurrent removal/reset between begin_set_bounds and finish_set_bounds fails closed.
+        for visible in [true, false] {
+            let (tab_removed, _) = manager.reserve(&url).unwrap();
+            let in_flight = manager
+                .begin_set_bounds(&tab_removed.tab_id, visible)
+                .unwrap();
+            let _ = manager.reset().unwrap();
+            let err = manager
+                .finish_set_bounds(in_flight, true, tokio::time::Instant::now())
+                .unwrap_err();
+            assert_eq!(err.code.as_str(), "not_found");
+        }
     }
 }

@@ -780,3 +780,31 @@ it('pauses immediately when hidden or inactive and resumes with repaint when vis
     vi.useRealTimers();
   }
 });
+
+it('wakes and repaints localized labels when UI language changes while idle and paused', async () => {
+  reducedMotion();
+  vi.useFakeTimers();
+  try {
+    await act(async () => { await i18n.changeLanguage('en'); });
+    renderer.pauses = 0;
+    renderer.resumes = 0;
+    const samsung = { ...node('samsung', -100), label: 'Samsung Electronics', localNames: ['삼성전자'] };
+    render(<MapCanvas {...base} nodes={[samsung, node('b', 100)]} scopeKey="language-wake" />);
+    act(() => { vi.advanceTimersByTime(60); });
+    expect(renderer.pauses).toBe(1);
+    expect(labelsAt(1)).toContain('Samsung Electronics');
+
+    renderer.log.length = 0;
+    await act(async () => { await i18n.changeLanguage('ko'); });
+    expect(renderer.resumes).toBe(1);
+    expect(renderer.log).toContain('zoom');
+    expect(renderer.log).toContain('resumeAnimation');
+    expect(labelsAt(1)).toContain('삼성전자');
+
+    act(() => { vi.advanceTimersByTime(60); });
+    expect(renderer.pauses).toBe(2);
+  } finally {
+    await act(async () => { await i18n.changeLanguage('en'); });
+    vi.useRealTimers();
+  }
+});

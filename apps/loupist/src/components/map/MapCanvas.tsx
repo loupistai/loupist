@@ -694,11 +694,14 @@ function MapCanvas({ active = true, nodes, edges, scopeKey, selectedId, focalId,
   }, []);
   const prevPausable = useRef(pausable);
   const prevActive = useRef(active);
+  const prevLanguage = useRef(i18n.language);
   useEffect(() => {
     const becamePausable = pausable && !prevPausable.current;
     const becameActive = active && !prevActive.current;
+    const languageChanged = i18n.language !== prevLanguage.current;
     prevPausable.current = pausable;
     prevActive.current = active;
+    prevLanguage.current = i18n.language;
     if (!drawn) {
       clearTimeout(pauseTimer.current);
       pauseTimer.current = undefined;
@@ -713,12 +716,16 @@ function MapCanvas({ active = true, nodes, edges, scopeKey, selectedId, focalId,
       wakeLoopRef.current(0, false);
       return;
     }
-    wakeLoopRef.current(0, becamePausable || becameActive);
+    const cameraMoving = placedUntil.current > performance.now();
+    wakeLoopRef.current(
+      0,
+      !cameraMoving && (becamePausable || becameActive || languageChanged || animPaused.current),
+    );
   }, [
     drawn, active, pausable, data, palette, selectedId, hovered, hoveredEdge,
-    overlayIds, highlightIds, learnedIds, learningGlowIds, emphasisEdgeId,
+    overlayId, overlayIds, highlightIds, learnedIds, learningGlowIds, emphasisEdgeId,
     exportLabels, size.width, size.height, insets, visibleIds, replayAt,
-    compact, focalId,
+    compact, focalId, reduced, i18n.language,
   ]);
   const activeLink = (link: Link) => endpoint(link.source) === (hovered?.id ?? selectedId) || endpoint(link.target) === (hovered?.id ?? selectedId);
   useEffect(() => {

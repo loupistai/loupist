@@ -144,6 +144,8 @@ const normalizeBrowserAddress = (raw: string) => {
   return parsed.href;
 };
 
+const MAX_TRANSPARENT_REOPENS = 1;
+
 export function useNativeBrowserTabs({
   bridge,
   loupistId,
@@ -169,10 +171,18 @@ export function useNativeBrowserTabs({
     scopeRef.current = { loupistId, threadId, epoch: scopeRef.current.epoch + 1 };
   }
   const managedBrowserIdsRef = useRef(new Set<string>());
+  const autoReopenAttemptsRef = useRef(new Map<string, number>());
   const sentBoundsRef = useRef(new Map<string, string>());
   const boundsFrameRef = useRef<number | null>(null);
   const boundsSyncingRef = useRef(false);
   const boundsDirtyRef = useRef(false);
+  const [docHidden, setDocHidden] = useState(
+    () => typeof document !== "undefined" && document.hidden,
+  );
+  const onUpdateTabRef = useRef(onUpdateTab);
+  onUpdateTabRef.current = onUpdateTab;
+  const onOpenLinkRef = useRef(onOpenLink);
+  onOpenLinkRef.current = onOpenLink;
   const tabsRef = useRef(session.tabs);
   tabsRef.current = session.tabs;
   const surfaceRef = useRef({
@@ -196,7 +206,7 @@ export function useNativeBrowserTabs({
   }, [activeTab?.id, activeTab?.url]);
 
   useEffect(() => {
-    if (!open || !activeTab?.url || activeTab.native_id || activeTab.error) return;
+    if (docHidden || !open || !activeTab?.url || activeTab.native_id || activeTab.error) return;
     const epoch = scopeRef.current.epoch;
     const openingKey = `${epoch}:${activeTab.id}`;
     if (openingTabsRef.current.has(openingKey)) return;
@@ -213,13 +223,13 @@ export function useNativeBrowserTabs({
         (event) => {
           if (!stillOwned()) return;
           if (event.type === "open_requested") {
-            if (parseCredentialFreeHttpUrl(event.url)) onOpenLink(event.url);
+            if (parseCredentialFreeHttpUrl(event.url)) onOpenLinkRef.current(event.url);
             return;
           }
           const patch = browserEventPatch(event);
           if (!patch) return;
           if (beforeSnapshot) Object.assign(beforeSnapshot, patch);
-          onUpdateTab(localTabId, tab => tab.kind === "browser" ? { ...tab, ...patch } : tab);
+          onUpdateTabRef.current(localTabId, tab => tab.kind === "browser" ? { ...tab, ...patch } : tab);
         },
       )
       .then((native) => {
@@ -230,7 +240,7 @@ export function useNativeBrowserTabs({
         }
         const newerEvents = beforeSnapshot;
         beforeSnapshot = undefined;
-        onUpdateTab(localTabId, (tab) =>
+        onUpdateTabRef.current(localTabId, (tab) =>
           tab.kind === "browser"
             ? {
                 ...tab,
@@ -248,7 +258,7 @@ export function useNativeBrowserTabs({
       })
       .catch((cause) => {
         if (!stillOwned()) return;
-        onUpdateTab(localTabId, (tab) =>
+        onUpdateTabRef.current(localTabId, (tab) =>
           tab.kind === "browser"
             ? {
                 ...tab,
@@ -262,12 +272,11 @@ export function useNativeBrowserTabs({
   }, [
     activeTab,
     bridge,
+    docHidden,
     loupistId,
     menuOpen,
-    onUpdateTab,
     open,
     threadId,
-    onOpenLink,
   ]);
 
   const flushBounds = useCallback(async () => {
@@ -325,21 +334,41 @@ export function useNativeBrowserTabs({
             ].join(":");
             if (sentBoundsRef.current.get(request.tab_id) === key) return;
             sentBoundsRef.current.set(request.tab_id, key);
+            const localTab = currentTabs.find((tab) => tab.native_id === request.tab_id);
+            const epoch = scopeRef.current.epoch;
             try {
               await bridge.browserTabSetBounds(request);
+              if (localTab) {
+                autoReopenAttemptsRef.current.delete(`${epoch}:${localTab.id}`);
+              }
             } catch (cause) {
               if (sentBoundsRef.current.get(request.tab_id) === key) {
                 sentBoundsRef.current.delete(request.tab_id);
               }
               if (commandErrorCode(cause) === "not_found" && mountedRef.current) {
                 managedBrowserIdsRef.current.delete(request.tab_id);
-                const localTab = currentTabs.find((tab) => tab.native_id === request.tab_id);
                 if (localTab) {
-                  onUpdateTab(localTab.id, (tab) =>
-                    tab.kind === "browser" && tab.native_id === request.tab_id
-                      ? { ...tab, native_id: undefined, loading: request.visible }
-                      : tab,
-                  );
+                  const reopenKey = `${epoch}:${localTab.id}`;
+                  const attempts = autoReopenAttemptsRef.current.get(reopenKey) ?? 0;
+                  if (attempts < MAX_TRANSPARENT_REOPENS) {
+                    autoReopenAttemptsRef.current.set(reopenKey, attempts + 1);
+                    onUpdateTabRef.current(localTab.id, (tab) =>
+                      tab.kind === "browser" && tab.native_id === request.tab_id
+                        ? { ...tab, native_id: undefined, loading: request.visible, error: undefined }
+                        : tab,
+                    );
+                  } else {
+                    onUpdateTabRef.current(localTab.id, (tab) =>
+                      tab.kind === "browser" && tab.native_id === request.tab_id
+                        ? {
+                            ...tab,
+                            native_id: undefined,
+                            loading: false,
+                            error: t("useNativeBrowserTabs.couldNotOpenThisWebPage"),
+                          }
+                        : tab,
+                    );
+                  }
                 }
               }
             }
@@ -351,16 +380,29 @@ export function useNativeBrowserTabs({
     } finally {
       boundsSyncingRef.current = false;
     }
-  }, [bridge, onUpdateTab]);
+  }, [bridge]);
+
+  const flushBoundsNow = useCallback(() => {
+    if (boundsFrameRef.current !== null) {
+      window.cancelAnimationFrame(boundsFrameRef.current);
+      boundsFrameRef.current = null;
+    }
+    boundsDirtyRef.current = true;
+    void flushBounds();
+  }, [flushBounds]);
 
   const scheduleBounds = useCallback(() => {
+    if (typeof document !== "undefined" && document.hidden) {
+      flushBoundsNow();
+      return;
+    }
     boundsDirtyRef.current = true;
     if (boundsFrameRef.current !== null) return;
     boundsFrameRef.current = window.requestAnimationFrame(() => {
       boundsFrameRef.current = null;
       void flushBounds();
     });
-  }, [flushBounds]);
+  }, [flushBounds, flushBoundsNow]);
 
   useLayoutEffect(() => {
     scheduleBounds();
@@ -394,10 +436,17 @@ export function useNativeBrowserTabs({
   }, [hasBrowserTabs, open, scheduleBounds]);
 
   useEffect(() => {
-    if (!hasBrowserTabs || typeof document === "undefined") return;
-    document.addEventListener("visibilitychange", scheduleBounds);
-    return () => document.removeEventListener("visibilitychange", scheduleBounds);
-  }, [hasBrowserTabs, scheduleBounds]);
+    if (typeof document === "undefined") return;
+    const onVisibilityChange = () => {
+      const hidden = document.hidden;
+      setDocHidden(hidden);
+      if (!tabsRef.current.some((tab) => tab.kind === "browser")) return;
+      if (hidden) flushBoundsNow();
+      else scheduleBounds();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [flushBoundsNow, scheduleBounds]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -413,19 +462,15 @@ export function useNativeBrowserTabs({
 
   useEffect(
     () => () => {
-      if (boundsFrameRef.current !== null) {
-        window.cancelAnimationFrame(boundsFrameRef.current);
-        boundsFrameRef.current = null;
-      }
       surfaceRef.current = { ...surfaceRef.current, open: false };
-      boundsDirtyRef.current = true;
-      void flushBounds();
+      flushBoundsNow();
     },
-    [flushBounds],
+    [flushBoundsNow],
   );
 
   const navigateTo = async (url: string) => {
     if (!activeTab) return;
+    autoReopenAttemptsRef.current.delete(`${scopeRef.current.epoch}:${activeTab.id}`);
     if (openingTabsRef.current.has(`${scopeRef.current.epoch}:${activeTab.id}`)) return;
     try {
       onUpdateTab(activeTab.id, (tab) =>
@@ -492,7 +537,9 @@ export function useNativeBrowserTabs({
   };
 
   const performAction = async (action: "back" | "forward" | "reload") => {
-    if (!activeTab?.native_id) return;
+    if (!activeTab) return;
+    autoReopenAttemptsRef.current.delete(`${scopeRef.current.epoch}:${activeTab.id}`);
+    if (!activeTab.native_id) return;
     try {
       if (action === "reload") await bridge.browserTabReload(activeTab.native_id);
       else await bridge.browserTabHistory(activeTab.native_id, action);

@@ -5,7 +5,10 @@ import { scheduledRunFixture } from "../test/scheduledFixtures";
 import { useChatSessions } from "./useChatSessions";
 import { ACTIVE_POLL_MS, IDLE_POLL_MS, useScheduledRuns } from "./useScheduledRuns";
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 it("keeps a newer research revision when an earlier workspace request returns last", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
@@ -180,5 +183,137 @@ it("ignores a discovery response from the previous Loupist after switching", asy
   await act(async () => { resolveOld([scheduledRunFixture()]); await vi.advanceTimersByTimeAsync(0); });
   expect(select).not.toHaveBeenCalled();
   expect(watch).not.toHaveBeenCalled();
+  unmount();
+});
+
+it("does not let an earlier in-flight read clear a newer hidden inbox event", async () => {
+  vi.useFakeTimers();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  let visibilityState: DocumentVisibilityState = "visible";
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibilityState);
+  const initial = await bridge.loupistSelect("loupist-quality");
+  const baseThread = initial.threads[0];
+  const staleWorkspace = {
+    ...initial,
+    threads: [{ ...baseThread, title: "Stale before hidden inbox" }, ...initial.threads.slice(1)],
+  };
+  const freshWorkspace = {
+    ...initial,
+    threads: [{ ...baseThread, title: "Fresh after hidden inbox" }, ...initial.threads.slice(1)],
+  };
+  let resolveStale!: (value: typeof initial) => void;
+  const stalePromise = new Promise<typeof initial>((resolve) => { resolveStale = resolve; });
+  const select = vi.spyOn(bridge, "loupistSelect")
+    .mockReturnValueOnce(stalePromise)
+    .mockResolvedValue(freshWorkspace);
+  vi.spyOn(bridge, "scheduledTasksActivity").mockResolvedValue([]);
+  const listeners = new Set<(event: { loupistId: string }) => void>();
+  vi.spyOn(bridge, "onInboxChanged").mockImplementation((handler) => {
+    listeners.add(handler);
+    return () => { listeners.delete(handler); };
+  });
+
+  const { result, unmount } = renderHook(() => {
+    const chat = useChatSessions(bridge);
+    const runs = useScheduledRuns(bridge, "loupist-quality", chat);
+    return { chat, runs };
+  });
+
+  // Let mount's initial visibility poll settle before starting an overlapping read.
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+  // Start an in-flight read while visible.
+  let pendingRead!: Promise<Set<string>>;
+  act(() => {
+    pendingRead = result.current.runs.refreshThreads("loupist-quality");
+  });
+  expect(select).toHaveBeenCalledTimes(1);
+
+  // While the read is in flight, hide the window and emit a newer inbox event.
+  visibilityState = "hidden";
+  await act(async () => {
+    fireEvent(document, new Event("visibilitychange"));
+    for (const listener of listeners) listener({ loupistId: "loupist-quality" });
+    resolveStale(staleWorkspace);
+    await pendingRead;
+  });
+  expect(select).toHaveBeenCalledTimes(1);
+  expect(result.current.chat.threadsByLoupist["loupist-quality"]?.[0]?.title).toBe("Stale before hidden inbox");
+
+  // Returning to visible must detect the un-synced inbox version and re-read even with no scheduled task delta.
+  visibilityState = "visible";
+  await act(async () => {
+    fireEvent(document, new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(select).toHaveBeenCalledTimes(2);
+  expect(result.current.chat.threadsByLoupist["loupist-quality"]?.[0]?.title).toBe("Fresh after hidden inbox");
+  unmount();
+});
+
+it("retains hidden inbox updates for other cached profiles and refreshes on visibility restore or profile switch", async () => {
+  vi.useFakeTimers();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  let visibilityState: DocumentVisibilityState = "visible";
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibilityState);
+  const valueInitial = await bridge.loupistSelect("loupist-value");
+  const valueFirstUpdate = {
+    ...valueInitial,
+    threads: [{ ...valueInitial.threads[0], title: "Updated while hidden 1" }, ...valueInitial.threads.slice(1)],
+  };
+  const valueSecondUpdate = {
+    ...valueInitial,
+    threads: [{ ...valueInitial.threads[0], title: "Updated while hidden 2" }, ...valueInitial.threads.slice(1)],
+  };
+  vi.spyOn(bridge, "scheduledTasksActivity").mockResolvedValue([]);
+  const select = vi.spyOn(bridge, "loupistSelect")
+    .mockResolvedValueOnce(valueFirstUpdate)
+    .mockResolvedValue(valueSecondUpdate);
+  const listeners = new Set<(event: { loupistId: string }) => void>();
+  vi.spyOn(bridge, "onInboxChanged").mockImplementation((handler) => {
+    listeners.add(handler);
+    return () => { listeners.delete(handler); };
+  });
+
+  const { result, rerender, unmount } = renderHook(({ loupistId }) => {
+    const chat = useChatSessions(bridge);
+    useScheduledRuns(bridge, loupistId, chat);
+    return chat;
+  }, { initialProps: { loupistId: "loupist-quality" } });
+
+  act(() => result.current.hydrateThreadsForLoupist("loupist-value", valueInitial.threads));
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+  // Hidden inbox change for another cached profile defers read until visible.
+  visibilityState = "hidden";
+  await act(async () => {
+    fireEvent(document, new Event("visibilitychange"));
+    for (const listener of listeners) listener({ loupistId: "loupist-value" });
+    await vi.advanceTimersByTimeAsync(IDLE_POLL_MS);
+  });
+  expect(select).not.toHaveBeenCalled();
+
+  visibilityState = "visible";
+  await act(async () => {
+    fireEvent(document, new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(select).toHaveBeenCalledTimes(1);
+  expect(select).toHaveBeenLastCalledWith("loupist-value");
+  expect(result.current.threadsByLoupist["loupist-value"]?.[0]?.title).toBe("Updated while hidden 1");
+
+  // Switching directly to that profile after another hidden event refreshes it on entry.
+  visibilityState = "hidden";
+  await act(async () => {
+    fireEvent(document, new Event("visibilitychange"));
+    for (const listener of listeners) listener({ loupistId: "loupist-value" });
+  });
+  expect(select).toHaveBeenCalledTimes(1);
+
+  visibilityState = "visible";
+  rerender({ loupistId: "loupist-value" });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(select).toHaveBeenCalledTimes(2);
+  expect(result.current.threadsByLoupist["loupist-value"]?.[0]?.title).toBe("Updated while hidden 2");
   unmount();
 });

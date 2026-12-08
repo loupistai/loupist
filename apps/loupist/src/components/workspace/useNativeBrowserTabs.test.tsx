@@ -9,7 +9,10 @@ import { useNativeBrowserTabs } from "./useNativeBrowserTabs";
 const session: ChatWorkspaceSession = { tabs: [{ id: "local-browser", kind: "browser", url: "https://example.com/", title: "Example", loading: true }], active_tab_id: "local-browser" };
 const native: BrowserTabState = { tab_id: "native-browser", url: "https://example.com/", title: "Example", loading: false };
 const message = (key: keyof typeof resources.en.chat.useNativeBrowserTabs) => i18n.t(`chat:useNativeBrowserTabs.${key}`);
-afterEach(async () => { await i18n.changeLanguage("en"); });
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await i18n.changeLanguage("en");
+});
 function setup(bridge: MockLoupistBridge) {
   return renderHook(({ loupistId }) => {
     const [current, setSession] = useState(session);
@@ -316,5 +319,102 @@ describe("Native browser lifecycle", () => {
     await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(result.current.current.tabs[0]).toMatchObject({ native_id: reopened.tab_id, error: undefined }));
     await waitFor(() => expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ tab_id: reopened.tab_id, visible: true })));
+  });
+
+  it("keeps the selected native browser tab visible across ordinary re-renders with fresh inline callbacks", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    vi.spyOn(bridge, "browserTabOpen").mockResolvedValue(native);
+    const setBounds = vi.spyOn(bridge, "browserTabSetBounds").mockResolvedValue(undefined);
+    const view = renderHook(({ tick }) => {
+      const [current, setSession] = useState(session);
+      const active = current.tabs.find((tab) => tab.id === current.active_tab_id);
+      const browser = useNativeBrowserTabs({
+        bridge,
+        loupistId: "loupist-a",
+        threadId: "chat",
+        open: true,
+        session: current,
+        activeTab: active?.kind === "browser" ? active : undefined,
+        menuOpen: false,
+        placement: "side",
+        width: 600,
+        height: 400,
+        onUpdateTab: (id, update) => {
+          setSession((value) => ({ ...value, tabs: value.tabs.map((tab) => (tab.id === id ? update(tab) : tab)) }));
+        },
+        onOpenLink: () => undefined,
+      });
+      return { browser, current, tick };
+    }, { initialProps: { tick: 0 } });
+
+    await waitFor(() => expect(view.result.current.current.tabs[0]).toMatchObject({ native_id: native.tab_id }));
+    await waitFor(() => expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ tab_id: native.tab_id, visible: true })));
+    const callsBeforeRerender = setBounds.mock.calls.length;
+
+    view.rerender({ tick: 1 });
+    view.rerender({ tick: 2 });
+    await act(async () => { await new Promise(requestAnimationFrame); });
+    const callsDuringRerenders = setBounds.mock.calls.slice(callsBeforeRerender);
+    expect(callsDuringRerenders.some(([request]) => !request.visible)).toBe(false);
+
+    view.unmount();
+    expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ tab_id: native.tab_id, visible: false }));
+  });
+
+  it("delivers hide immediately without waiting on rAF when the document becomes hidden", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    vi.spyOn(bridge, "browserTabOpen").mockResolvedValue(native);
+    const setBounds = vi.spyOn(bridge, "browserTabSetBounds").mockResolvedValue(undefined);
+    let hidden = false;
+    vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    const { result } = setup(bridge);
+
+    await waitFor(() => expect(result.current.current.tabs[0]).toMatchObject({ native_id: native.tab_id }));
+    await waitFor(() => expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ tab_id: native.tab_id, visible: true })));
+
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 999);
+    try {
+      hidden = true;
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      await waitFor(() => expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ tab_id: native.tab_id, visible: false })));
+      expect(rafSpy).not.toHaveBeenCalled();
+    } finally {
+      rafSpy.mockRestore();
+    }
+  });
+
+  it("bounds transparent reopen on persistent not_found until an explicit user retry", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const open = vi.spyOn(bridge, "browserTabOpen")
+      .mockResolvedValueOnce({ ...native, tab_id: "native-1" })
+      .mockResolvedValueOnce({ ...native, tab_id: "native-2" })
+      .mockResolvedValueOnce({ ...native, tab_id: "native-3" });
+    const setBounds = vi.spyOn(bridge, "browserTabSetBounds")
+      .mockRejectedValueOnce({ code: "not_found", message: "missing 1" })
+      .mockRejectedValueOnce({ code: "not_found", message: "missing 2" })
+      .mockResolvedValue(undefined);
+    const { result } = setup(bridge);
+
+    await waitFor(() => expect(result.current.current.tabs[0]).toMatchObject({
+      native_id: undefined,
+      loading: false,
+      error: message("couldNotOpenThisWebPage"),
+    }));
+    expect(open).toHaveBeenCalledTimes(2);
+
+    // Extra animation frames must not trigger further auto-reopens once tripped.
+    for (let frame = 0; frame < 12; frame += 1) {
+      await act(async () => { await new Promise(requestAnimationFrame); });
+    }
+    expect(open).toHaveBeenCalledTimes(2);
+
+    // Explicit user retry clears the circuit breaker and recovers cleanly.
+    await act(async () => { await result.current.browser.retry(); });
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(result.current.current.tabs[0]).toMatchObject({
+      native_id: "native-3",
+      error: undefined,
+    }));
+    await waitFor(() => expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ tab_id: "native-3", visible: true })));
   });
 });
