@@ -13,14 +13,14 @@ afterEach(async () => {
   vi.restoreAllMocks();
   await i18n.changeLanguage("en");
 });
-function setup(bridge: MockLoupistBridge) {
+function setup(bridge: MockLoupistBridge, initial = session, threadId = "chat") {
   return renderHook(({ loupistId }) => {
-    const [current, setSession] = useState(session);
+    const [current, setSession] = useState(initial);
     const onUpdateTab = useCallback((id: string, update: (tab: ChatWorkspaceTab) => ChatWorkspaceTab) => {
       setSession((value) => ({ ...value, tabs: value.tabs.map((tab) => tab.id === id ? update(tab) : tab) }));
     }, []);
     const active = current.tabs.find((tab) => tab.id === current.active_tab_id);
-    const browser = useNativeBrowserTabs({ bridge, loupistId, threadId: "chat", open: true, session: current, activeTab: active?.kind === "browser" ? active : undefined, menuOpen: false, placement: "side", width: 600, height: 400, onUpdateTab, onOpenLink: vi.fn() });
+    const browser = useNativeBrowserTabs({ bridge, loupistId, threadId, open: true, session: current, activeTab: active?.kind === "browser" ? active : undefined, menuOpen: false, placement: "side", width: 600, height: 400, onUpdateTab, onOpenLink: vi.fn() });
     return { browser, current, setSession };
   }, { initialProps: { loupistId: "loupist-a" } });
 }
@@ -359,6 +359,37 @@ describe("Native browser lifecycle", () => {
 
     view.unmount();
     expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ tab_id: native.tab_id, visible: false }));
+  });
+
+  it("sends the departing panel's hide before the same tab is shown after a chat round trip", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const tab = {
+      id: "local-browser", kind: "browser" as const, native_id: native.tab_id,
+      url: native.url, title: native.title, loading: false,
+    };
+    const retained = { tabs: [tab], active_tab_id: tab.id };
+    let finishFirstShow!: () => void;
+    let finishHide!: () => void;
+    const firstShow = new Promise<void>((resolve) => { finishFirstShow = resolve; });
+    const hide = new Promise<void>((resolve) => { finishHide = resolve; });
+    const setBounds = vi.spyOn(bridge, "browserTabSetBounds")
+      .mockReturnValueOnce(firstShow)
+      .mockImplementation(({ visible }) => visible ? Promise.resolve() : hide);
+    const visibilityCalls = () => setBounds.mock.calls.map(([request]) => request.visible);
+
+    const firstPanel = setup(bridge, retained, "chat-a");
+    await waitFor(() => expect(visibilityCalls()).toEqual([true]));
+    firstPanel.unmount();
+    setup(bridge, { tabs: [] }, "chat-b").unmount();
+    setup(bridge, retained, "chat-a");
+    await act(async () => { await new Promise(requestAnimationFrame); });
+    expect(visibilityCalls()).toEqual([true]);
+
+    await act(async () => finishFirstShow());
+    expect(visibilityCalls()).toEqual([true, false]);
+
+    await act(async () => finishHide());
+    expect(visibilityCalls()).toEqual([true, false, true]);
   });
 
   it("delivers hide immediately without waiting on rAF when the document becomes hidden", async () => {

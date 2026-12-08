@@ -9,6 +9,7 @@ import {
 } from "react";
 import type {
   BrowserBounds,
+  BrowserTabBoundsRequest,
   BrowserTabEvent,
   BrowserUrlError,
   LoupistBridge,
@@ -146,6 +147,25 @@ const normalizeBrowserAddress = (raw: string) => {
 
 const MAX_TRANSPARENT_REOPENS = 1;
 
+const pendingBounds = new WeakMap<LoupistBridge, Map<string, Promise<void>>>();
+
+async function sendBounds(bridge: LoupistBridge, request: BrowserTabBoundsRequest) {
+  let byTab = pendingBounds.get(bridge);
+  if (!byTab) {
+    byTab = new Map();
+    pendingBounds.set(bridge, byTab);
+  }
+  const previous = byTab.get(request.tab_id);
+  const send = () => bridge.browserTabSetBounds(request);
+  const current = previous ? previous.then(send, send) : send();
+  byTab.set(request.tab_id, current);
+  try {
+    await current;
+  } finally {
+    if (byTab.get(request.tab_id) === current) byTab.delete(request.tab_id);
+  }
+}
+
 export function useNativeBrowserTabs({
   bridge,
   loupistId,
@@ -279,119 +299,126 @@ export function useNativeBrowserTabs({
     threadId,
   ]);
 
+  const syncBounds = useCallback(async (hide = false) => {
+    const bounds = viewportRef.current
+      ? browserBounds(viewportRef.current)
+      : lastBoundsRef.current;
+    lastBoundsRef.current = bounds;
+
+    const currentTabs = tabsRef.current.flatMap((tab) =>
+      tab.kind === "browser" && tab.native_id ? [tab] : [],
+    );
+    const currentIds = new Set(currentTabs.map((tab) => tab.native_id!));
+    const removedIds = [...managedBrowserIdsRef.current].filter(
+      (tabId) => !currentIds.has(tabId),
+    );
+    managedBrowserIdsRef.current = currentIds;
+
+    const surface = surfaceRef.current;
+    const occluded =
+      surface.menuOpen ||
+      hasFloatingOverlay(viewportRef.current) ||
+      (typeof document !== "undefined" && document.hidden);
+    const requests = [
+      ...currentTabs.map((tab) => ({
+        tab_id: tab.native_id!,
+        bounds,
+        visible:
+          !hide &&
+          surface.open &&
+          tab.id === surface.activeTabId &&
+          !occluded,
+      })),
+      ...removedIds.map((tab_id) => ({
+        tab_id,
+        bounds,
+        visible: false,
+      })),
+    ];
+
+    await Promise.all(
+      requests.map(async (request) => {
+        const key = [
+          request.bounds.x,
+          request.bounds.y,
+          request.bounds.width,
+          request.bounds.height,
+          // Page zoom can move the native child viewport even when the slot keeps its CSS size.
+          window.innerWidth,
+          window.innerHeight,
+          request.visible ? 1 : 0,
+        ].join(":");
+        if (sentBoundsRef.current.get(request.tab_id) === key) return;
+        sentBoundsRef.current.set(request.tab_id, key);
+        const localTab = currentTabs.find((tab) => tab.native_id === request.tab_id);
+        const epoch = scopeRef.current.epoch;
+        try {
+          await sendBounds(bridge, request);
+          if (localTab) {
+            autoReopenAttemptsRef.current.delete(`${epoch}:${localTab.id}`);
+          }
+        } catch (cause) {
+          if (sentBoundsRef.current.get(request.tab_id) === key) {
+            sentBoundsRef.current.delete(request.tab_id);
+          }
+          if (commandErrorCode(cause) === "not_found" && mountedRef.current) {
+            managedBrowserIdsRef.current.delete(request.tab_id);
+            if (localTab) {
+              const reopenKey = `${epoch}:${localTab.id}`;
+              const attempts = autoReopenAttemptsRef.current.get(reopenKey) ?? 0;
+              if (attempts < MAX_TRANSPARENT_REOPENS) {
+                autoReopenAttemptsRef.current.set(reopenKey, attempts + 1);
+                onUpdateTabRef.current(localTab.id, (tab) =>
+                  tab.kind === "browser" && tab.native_id === request.tab_id
+                    ? { ...tab, native_id: undefined, loading: request.visible, error: undefined }
+                    : tab,
+                );
+              } else {
+                onUpdateTabRef.current(localTab.id, (tab) =>
+                  tab.kind === "browser" && tab.native_id === request.tab_id
+                    ? {
+                        ...tab,
+                        native_id: undefined,
+                        loading: false,
+                        error: t("useNativeBrowserTabs.couldNotOpenThisWebPage"),
+                      }
+                    : tab,
+                );
+              }
+            }
+          }
+        }
+      }),
+    );
+
+    for (const tabId of removedIds) sentBoundsRef.current.delete(tabId);
+  }, [bridge]);
+
   const flushBounds = useCallback(async () => {
     if (boundsSyncingRef.current) return;
     boundsSyncingRef.current = true;
     try {
-      while (boundsDirtyRef.current) {
+      while (mountedRef.current && boundsDirtyRef.current) {
         boundsDirtyRef.current = false;
-        const bounds = viewportRef.current
-          ? browserBounds(viewportRef.current)
-          : lastBoundsRef.current;
-        lastBoundsRef.current = bounds;
-
-        const currentTabs = tabsRef.current.flatMap((tab) =>
-          tab.kind === "browser" && tab.native_id ? [tab] : [],
-        );
-        const currentIds = new Set(currentTabs.map((tab) => tab.native_id!));
-        const removedIds = [...managedBrowserIdsRef.current].filter(
-          (tabId) => !currentIds.has(tabId),
-        );
-        managedBrowserIdsRef.current = currentIds;
-
-        const surface = surfaceRef.current;
-        const occluded =
-          surface.menuOpen ||
-          hasFloatingOverlay(viewportRef.current) ||
-          (typeof document !== "undefined" && document.hidden);
-        const requests = [
-          ...currentTabs.map((tab) => ({
-            tab_id: tab.native_id!,
-            bounds,
-            visible:
-              surface.open &&
-              tab.id === surface.activeTabId &&
-              !occluded,
-          })),
-          ...removedIds.map((tab_id) => ({
-            tab_id,
-            bounds,
-            visible: false,
-          })),
-        ];
-
-        await Promise.all(
-          requests.map(async (request) => {
-            const key = [
-              request.bounds.x,
-              request.bounds.y,
-              request.bounds.width,
-              request.bounds.height,
-              // Page zoom can move the native child viewport even when the slot keeps its CSS size.
-              window.innerWidth,
-              window.innerHeight,
-              request.visible ? 1 : 0,
-            ].join(":");
-            if (sentBoundsRef.current.get(request.tab_id) === key) return;
-            sentBoundsRef.current.set(request.tab_id, key);
-            const localTab = currentTabs.find((tab) => tab.native_id === request.tab_id);
-            const epoch = scopeRef.current.epoch;
-            try {
-              await bridge.browserTabSetBounds(request);
-              if (localTab) {
-                autoReopenAttemptsRef.current.delete(`${epoch}:${localTab.id}`);
-              }
-            } catch (cause) {
-              if (sentBoundsRef.current.get(request.tab_id) === key) {
-                sentBoundsRef.current.delete(request.tab_id);
-              }
-              if (commandErrorCode(cause) === "not_found" && mountedRef.current) {
-                managedBrowserIdsRef.current.delete(request.tab_id);
-                if (localTab) {
-                  const reopenKey = `${epoch}:${localTab.id}`;
-                  const attempts = autoReopenAttemptsRef.current.get(reopenKey) ?? 0;
-                  if (attempts < MAX_TRANSPARENT_REOPENS) {
-                    autoReopenAttemptsRef.current.set(reopenKey, attempts + 1);
-                    onUpdateTabRef.current(localTab.id, (tab) =>
-                      tab.kind === "browser" && tab.native_id === request.tab_id
-                        ? { ...tab, native_id: undefined, loading: request.visible, error: undefined }
-                        : tab,
-                    );
-                  } else {
-                    onUpdateTabRef.current(localTab.id, (tab) =>
-                      tab.kind === "browser" && tab.native_id === request.tab_id
-                        ? {
-                            ...tab,
-                            native_id: undefined,
-                            loading: false,
-                            error: t("useNativeBrowserTabs.couldNotOpenThisWebPage"),
-                          }
-                        : tab,
-                    );
-                  }
-                }
-              }
-            }
-          }),
-        );
-
-        for (const tabId of removedIds) sentBoundsRef.current.delete(tabId);
+        await syncBounds();
       }
     } finally {
       boundsSyncingRef.current = false;
     }
-  }, [bridge]);
+  }, [syncBounds]);
 
-  const flushBoundsNow = useCallback(() => {
+  const flushBoundsNow = useCallback((hide = false) => {
     if (boundsFrameRef.current !== null) {
       window.cancelAnimationFrame(boundsFrameRef.current);
       boundsFrameRef.current = null;
     }
-    boundsDirtyRef.current = true;
-    void flushBounds();
-  }, [flushBounds]);
+    boundsDirtyRef.current = !hide;
+    if (hide) void syncBounds(true);
+    else void flushBounds();
+  }, [flushBounds, syncBounds]);
 
   const scheduleBounds = useCallback(() => {
+    if (!mountedRef.current) return;
     if (typeof document !== "undefined" && document.hidden) {
       flushBoundsNow();
       return;
@@ -460,13 +487,11 @@ export function useNativeBrowserTabs({
     };
   }, [activeTab?.id, scheduleBounds]);
 
-  useEffect(
-    () => () => {
-      surfaceRef.current = { ...surfaceRef.current, open: false };
-      flushBoundsNow();
-    },
-    [flushBoundsNow],
-  );
+  useLayoutEffect(() => () => {
+    // Queue the departing panel’s hide before a replacement panel can submit
+    // bounds, even when this panel is still waiting for an earlier reply.
+    flushBoundsNow(true);
+  }, [flushBoundsNow]);
 
   const navigateTo = async (url: string) => {
     if (!activeTab) return;

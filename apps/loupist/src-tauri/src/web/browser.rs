@@ -176,6 +176,7 @@ pub struct BrowserTabBoundsRequest {
 #[derive(Clone, Debug)]
 struct BrowserRecord {
     label: String,
+    bounds_lock: Arc<tokio::sync::Mutex<()>>,
     url: String,
     title: String,
     loading: bool,
@@ -295,6 +296,7 @@ impl BrowserManager {
         let tab_id = Uuid::new_v4().to_string();
         let record = BrowserRecord {
             label: format!("browser-{tab_id}"),
+            bounds_lock: Arc::new(tokio::sync::Mutex::new(())),
             url: url.as_str().to_owned(),
             title: url.host_str().unwrap_or("Web page").to_owned(),
             loading: true,
@@ -345,6 +347,35 @@ impl BrowserManager {
             self.notify_change();
         }
         Ok(transition)
+    }
+
+    async fn set_bounds(
+        &self,
+        tab_id: &str,
+        visible: bool,
+        apply: impl AsyncFnOnce(&str) -> Result<(), CommandError>,
+        ensure_reaper: impl FnOnce(),
+    ) -> Result<(), CommandError> {
+        let bounds_lock = self
+            .registry
+            .lock()
+            .map_err(|_| CommandError::internal("browser registry lock was poisoned"))?
+            .tabs
+            .get(tab_id)
+            .ok_or_else(|| CommandError::not_found("Browser tab"))?
+            .bounds_lock
+            .clone();
+        // Keep the native dispatch and registry update in the same order
+        // when two panel mounts submit bounds for the same child.
+        let _bounds_guard = bounds_lock.lock().await;
+        let transition = self.begin_set_bounds(tab_id, visible)?;
+        let result = apply(&transition.label).await;
+        let finished =
+            self.finish_set_bounds(transition, result.is_ok(), tokio::time::Instant::now());
+        if matches!(finished, Ok(true)) {
+            ensure_reaper();
+        }
+        result.and(finished.map(|_| ()))
     }
 
     fn finish_set_bounds(
@@ -1002,49 +1033,35 @@ pub async fn browser_tab_set_bounds(
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
     let window = main_window(&webview)?;
-    let bounds = constrained_bounds(&window, &request.bounds)?;
-    let transition = state
+    state
         .browser
-        .begin_set_bounds(&request.tab_id, request.visible)?;
-    let Some(webview) = window.get_webview(&transition.label) else {
-        if let Ok(true) =
-            state
-                .browser
-                .finish_set_bounds(transition, false, tokio::time::Instant::now())
-        {
-            state.browser.ensure_reaper_running(&window);
-        }
-        return Err(CommandError::not_found("Browser webview"));
-    };
-    let apply = webview
-        .set_bounds(tauri::Rect {
-            position: tauri::Position::Logical(LogicalPosition::new(bounds.x, bounds.y)),
-            size: tauri::Size::Logical(LogicalSize::new(bounds.width, bounds.height)),
-        })
-        .and_then(|_| {
-            if request.visible {
-                webview.show()
-            } else {
-                webview.hide()
-            }
-        });
-    if let Err(error) = apply {
-        if let Ok(true) =
-            state
-                .browser
-                .finish_set_bounds(transition, false, tokio::time::Instant::now())
-        {
-            state.browser.ensure_reaper_running(&window);
-        }
-        return Err(CommandError::internal(error.to_string()));
-    }
-    if state
-        .browser
-        .finish_set_bounds(transition, true, tokio::time::Instant::now())?
-    {
-        state.browser.ensure_reaper_running(&window);
-    }
-    Ok(())
+        .set_bounds(
+            &request.tab_id,
+            request.visible,
+            async |label| {
+                let bounds = constrained_bounds(&window, &request.bounds)?;
+                let webview = window
+                    .get_webview(label)
+                    .ok_or_else(|| CommandError::not_found("Browser webview"))?;
+                webview
+                    .set_bounds(tauri::Rect {
+                        position: tauri::Position::Logical(LogicalPosition::new(
+                            bounds.x, bounds.y,
+                        )),
+                        size: tauri::Size::Logical(LogicalSize::new(bounds.width, bounds.height)),
+                    })
+                    .and_then(|_| {
+                        if request.visible {
+                            webview.show()
+                        } else {
+                            webview.hide()
+                        }
+                    })
+                    .map_err(|error| CommandError::internal(error.to_string()))
+            },
+            || state.browser.ensure_reaper_running(&window),
+        )
+        .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1341,6 +1358,68 @@ mod tests {
             .await
             .expect("shutdown stopped sleeping browser reaper promptly");
         assert!(!manager.has_reaper());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remounted_panel_show_keeps_native_tab_visible_past_idle_ttl() {
+        let manager = BrowserManager::new(PathBuf::from("profile"));
+        let url = validated_http_url("https://example.com").unwrap();
+        let (tab, _) = manager.reserve(&url).unwrap();
+        let now = tokio::time::Instant::now();
+        assert!(manager.mark_visibility(&tab.tab_id, true, now));
+        let native_visible = std::cell::Cell::new(true);
+        let (finish_hide, hide_finished) = tokio::sync::oneshot::channel();
+
+        // Chat A leaves for B. The native child is hidden, but the hide command
+        // has yet to commit its registry update.
+        let mut hide = std::pin::pin!(manager.set_bounds(
+            &tab.tab_id,
+            false,
+            async |_| {
+                native_visible.set(false);
+                hide_finished.await.unwrap();
+                Ok(())
+            },
+            || {},
+        ));
+        tokio::select! {
+            biased;
+            result = &mut hide => panic!("hide completed before release: {result:?}"),
+            () = std::future::ready(()) => {}
+        }
+        assert!(!native_visible.get());
+
+        // Chat A remounts and asks to show the same native child.
+        let mut show = std::pin::pin!(manager.set_bounds(
+            &tab.tab_id,
+            true,
+            async |_| {
+                native_visible.set(true);
+                Ok(())
+            },
+            || {},
+        ));
+        let early_show = tokio::select! {
+            biased;
+            result = &mut show => Some(result),
+            () = std::future::ready(()) => None,
+        };
+        finish_hide.send(()).unwrap();
+        hide.await.unwrap();
+        let overlapped = early_show.is_some();
+        match early_show {
+            Some(result) => result.unwrap(),
+            None => show.await.unwrap(),
+        }
+
+        assert!(native_visible.get());
+        let ttl = DEFAULT_HIDDEN_TAB_IDLE_TTL;
+        let mut registry = manager.registry.lock().unwrap();
+        assert!(registry.take_expired_hidden(ttl, now + ttl).is_empty());
+        let record = &registry.tabs[&tab.tab_id];
+        assert!(record.visible);
+        assert!(record.hidden_since.is_none());
+        assert!(!overlapped);
     }
 
     #[tokio::test(start_paused = true)]
