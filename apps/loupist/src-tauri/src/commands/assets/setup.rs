@@ -17,7 +17,6 @@ use crate::{
     },
     domain::{ChatFailureKind, ChatSession, MemoryPolicy},
     knowledge::assets::saved_read,
-    pi::execution::PiExecutionConfig,
     runs::coordinator::RunKind,
     scoped_config::{self, ConfigScope, ResolvedChatConfig},
 };
@@ -349,9 +348,9 @@ where
         use_memory: true,
         update_memory: true,
         as_of: None,
-        model_profile_id: execution.model.id,
-        thinking_level: execution.thinking_level,
-        run_options: execution.run_options,
+        model_profile_id: execution.model().id.clone(),
+        thinking_level: execution.thinking_level().to_owned(),
+        run_options: execution.run_options(),
         mentioned_connection_ids: Vec::new(),
         attachments: Vec::new(),
         pins: Vec::new(),
@@ -440,7 +439,7 @@ where
 fn setup_execution(
     state: &AppState,
     defaults: ResolvedChatConfig,
-) -> Result<PiExecutionConfig, (CommandError, SetupFailure)> {
+) -> Result<crate::app::ResolvedExecution, (CommandError, SetupFailure)> {
     let mut model = defaults.model_profile_id.unwrap_or_default();
     let mut thinking = defaults.thinking_level.unwrap_or_default();
     let mut run_options = defaults.run_options;
@@ -451,23 +450,35 @@ fn setup_execution(
         (model, thinking, run_options) = (auto.model.id, auto.thinking_level, auto.run_options);
     }
     let execution = state
-        .pi_execution(&model, &thinking, &run_options)
+        .chat_execution(&model, &thinking, &run_options)
         .map_err(|error| {
             let failure = SetupFailure::from_command(&error);
             (error, failure)
         })?;
-    // A configured model can still be present after its account signs out.
-    let credential = state
-        .pi_agent_data_dir()
-        .and_then(|dir| {
-            crate::providers::catalog::provider_credential_kind(&dir, &execution.model.provider)
-        })
-        .map_err(|error| (error, SetupFailure::AiAccount))?;
-    if credential.is_none() {
-        return Err((
-            CommandError::new("signed_out", "Connect an AI account."),
-            SetupFailure::AiAccount,
-        ));
+    match &execution {
+        crate::app::ResolvedExecution::Pi(pi) => {
+            // A configured model can still be present after its account signs out.
+            let credential = state
+                .pi_agent_data_dir()
+                .and_then(|dir| {
+                    crate::providers::catalog::provider_credential_kind(&dir, &pi.model.provider)
+                })
+                .map_err(|error| (error, SetupFailure::AiAccount))?;
+            if credential.is_none() {
+                return Err((
+                    CommandError::new("signed_out", "Connect an AI account."),
+                    SetupFailure::AiAccount,
+                ));
+            }
+        }
+        crate::app::ResolvedExecution::AntigravityAcp { .. } => {
+            if !crate::commands::provider_runtimes::google::is_connected(state) {
+                return Err((
+                    CommandError::new("signed_out", "Connect an AI account."),
+                    SetupFailure::AiAccount,
+                ));
+            }
+        }
     }
     Ok(execution)
 }

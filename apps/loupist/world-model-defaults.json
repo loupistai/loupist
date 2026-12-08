@@ -168,5 +168,18 @@
         "thinking_level": "low"
       }
     ]
+  },
+  {
+    "provider": "google-antigravity",
+    "models": [
+      {
+        "id": "gemini-4-hydrogen",
+        "thinking_level": "low"
+      },
+      {
+        "id": "gemini-4-neon",
+        "thinking_level": "low"
+      }
+    ]
   }
 ]

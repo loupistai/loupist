@@ -10,6 +10,7 @@ import { worldReadinessLabels } from "../../knowledge/worldReadiness";
 import { sourceHold, sourceHoldLine, type SourceHold } from "../../knowledge/mapProcessing";
 import { sourceTitle } from "../../knowledge/hostSource";
 import { ContinueStoppedSources, hasStoppedSources, useSourceRetry } from "./SourceRetry";
+import { supportsIsolatedInference } from "../../chat/providerManifest";
 import { errorMessage } from "../../lib/errors";
 import { formatNumber } from "@/i18n/format";
 import type { GraphProcessingSettings, GraphProcessingView, GraphReadinessNote, KeepAwakeStatus, KnowledgeRecordSummary, LoupistBridge, ModelCatalog } from "../../types";
@@ -246,7 +247,7 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
   const busy = action !== null || recovering;
   const providersById = [...catalog.providers, ...catalog.custom_providers];
   const models = catalog.models.filter((model) =>
-    model.provider !== "google-antigravity"
+    supportsIsolatedInference(model.provider)
     && model.credential_source !== "missing"
     && providersById.find((provider) => provider.id === model.provider)?.credential_source !== "missing",
   );

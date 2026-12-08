@@ -2,11 +2,11 @@
 //! then persist and emit exactly one terminal reply: stopped, completed (with
 //! its Memory transaction, receipts and artifacts) or failed.
 use super::completion::{commit_completed_turn, CompletedTurn};
-use super::launch::{LaunchedChatTurn, PiCacheSeal};
+use super::launch::{ChatTurnRuntime, LaunchedChatTurn, PiCacheSeal};
 use super::progress::publish_settled_answer;
 use super::stream::StreamedChatTurn;
 use super::*;
-use crate::{broker::ToolBrokerHandle, chat::activity::ActivityRecorder};
+use crate::chat::activity::ActivityRecorder;
 
 pub(super) async fn finalize_chat_turn(mut turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
     reject_queued_chat_controls(&mut turn.chat_controls);
@@ -76,31 +76,26 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
         should_generate_title,
         memory_revision,
         message_id: task_message_id,
-        broker,
         execution_model,
         update_memory: task_update_memory,
         use_memory: task_use_memory,
         harness,
-        cache_seal,
         mut turn_resources,
-        resumed,
         setup_ms,
         chat_started_at,
-        prompt_request_id: _,
         thread_id,
         loupist_id: task_loupist_id,
         app_state,
         capture,
         activity_recorder,
-        mut pi_events,
         chat_controls: _chat_controls,
-        pi,
+        runtime,
         cancel: _cancel,
         card_rx: _card_rx,
-        entity_links: _entity_links,
+        entity_links,
         run_id: task_run_id,
         on_event,
-        result_links: _result_links,
+        result_links,
         provider_idle_timeout: _,
         provider_wait_started_at: _,
         progress_started_at_ms: _,
@@ -151,12 +146,9 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
         aborted,
         completed: &mut completed,
         failure: &mut failure,
-        pi,
-        pi_events: &mut pi_events,
-        broker,
+        runtime,
         capture: capture.as_ref(),
         turn_resources: &mut turn_resources,
-        cache_seal,
         harness: &harness,
         execution_model: &execution_model,
         task_use_memory,
@@ -164,6 +156,14 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
         envelope_compacted,
     })
     .await;
+    // An HTTP response can reach ACP while its receipt is still committing.
+    // Shutdown joined those handlers, so the final link channels are now settled.
+    for (call_id, evidence_id) in result_links.try_iter() {
+        progress.attach_result(&call_id, &evidence_id);
+    }
+    for (call_id, ids) in entity_links.try_iter() {
+        progress.attach_entities(&call_id, &ids);
+    }
     crate::knowledge::world_store::clear_memo();
     let reply = TerminalReply {
         state: &app_state,
@@ -216,7 +216,7 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
             failure: &mut failure,
             content: std::mem::take(&mut content),
             instructions,
-            sealed_cache,
+            sealed_cache: sealed_cache.as_ref().map(|(cache, _)| cache.clone()),
             task_pins: &task_pins,
             task_update_memory,
             should_generate_title,
@@ -226,7 +226,7 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
             first_text_ms,
             answer_text_ms,
             generation_ms,
-            resumed,
+            resumed: sealed_cache.as_ref().is_some_and(|(_, resumed)| *resumed),
             token_usage,
         })
         .await;
@@ -297,12 +297,9 @@ struct SettleTurn<'a> {
     aborted: bool,
     completed: &'a mut bool,
     failure: &'a mut Option<String>,
-    pi: PiProcess,
-    pi_events: &'a mut tokio::sync::broadcast::Receiver<PiEvent>,
-    broker: ToolBrokerHandle,
+    runtime: ChatTurnRuntime,
     capture: &'a ToolCapture,
     turn_resources: &'a mut ChatTurnResources,
-    cache_seal: PiCacheSeal,
     harness: &'a AgentHarnessSnapshot,
     execution_model: &'a ExecutionModelLock,
     task_use_memory: bool,
@@ -311,8 +308,9 @@ struct SettleTurn<'a> {
 }
 
 /// Publishes pending narration, records usage and unfinished activity, then
-/// stops Pi, the broker and MCP. Returns the Pi cache this turn may seal.
-async fn settle_turn_runtime(turn: SettleTurn<'_>) -> (Option<PiSessionCache>, bool) {
+/// stops Pi/Antigravity, the broker and MCP. Returns the optional Pi cache
+/// and resumed flag when Pi settled cleanly.
+async fn settle_turn_runtime(turn: SettleTurn<'_>) -> (Option<(PiSessionCache, bool)>, bool) {
     let SettleTurn {
         on_event,
         task_run_id,
@@ -325,29 +323,18 @@ async fn settle_turn_runtime(turn: SettleTurn<'_>) -> (Option<PiSessionCache>, b
         aborted,
         completed,
         failure,
-        pi,
-        pi_events,
-        broker,
+        runtime,
         capture,
         turn_resources,
-        cache_seal,
         harness,
         execution_model,
         task_use_memory,
         task_update_memory,
         envelope_compacted,
     } = turn;
-    let PiCacheSeal {
-        connector_authority_cacheable: task_connector_authority_cacheable,
-        connector_authority_sha256: task_connector_authority_sha256,
-        runtime_policy_sha256,
-        runtime_surface_sha256,
-        derived_session_id: task_derived_session_id,
-        sent_envelope_digest,
-    } = cache_seal;
 
     // Abort, timeout, and failure leave the loop without waiting out the
-    // narration window. Publish that text before Pi shutdown.
+    // narration window. Publish that text before runtime shutdown.
     publish_progress(on_event, task_run_id, progress, commentary);
     if token_usage.input > 0 || token_usage.output > 0 || token_usage.cache_read > 0 {
         if let Some((_, record)) = on_event
@@ -393,77 +380,115 @@ async fn settle_turn_runtime(turn: SettleTurn<'_>) -> (Option<PiSessionCache>, b
     if let Some(reason) = failure.as_deref() {
         crate::pi::trace_e2e_failure("turn", reason);
     }
-    // Warm replay skips SQLite's bounded, trust-aware bootstrap.
-    let cache_entries = if *completed && !aborted && !capture.turn_taint.approval_tainted() {
-        read_pi_entries(&pi, pi_events, None).await.ok()
-    } else {
-        None
-    };
-    let pi_process_group_id = pi_process_group_id(&pi);
-    let pi_stopped = if *completed && !aborted {
-        pi.shutdown_settled().await
-    } else {
-        pi.shutdown(Duration::from_secs(2)).await
-    }
-    .is_ok();
-    if !pi_stopped {
-        if let Err(error) =
-            record_unconfirmed_pi_stop(turn_resources.pi_session(), pi_process_group_id)
-        {
-            // Without a durable quarantine we cannot safely finalize this turn.
-            // Fail before committing, instead of appending an error after a saved reply.
-            on_event.set_failure_kind(ChatFailureKind::StoreFailed);
-            *completed = false;
-            *failure = Some(error.message);
+    match runtime {
+        ChatTurnRuntime::Pi(pi_runtime) => {
+            let super::launch::PiTurnRuntime {
+                pi,
+                mut pi_events,
+                broker,
+                cache_seal,
+                resumed,
+                ..
+            } = *pi_runtime;
+            let PiCacheSeal {
+                connector_authority_cacheable: task_connector_authority_cacheable,
+                connector_authority_sha256: task_connector_authority_sha256,
+                runtime_policy_sha256,
+                runtime_surface_sha256,
+                derived_session_id: task_derived_session_id,
+                sent_envelope_digest,
+            } = cache_seal;
+            // Warm replay skips SQLite's bounded, trust-aware bootstrap.
+            let cache_entries = if *completed && !aborted && !capture.turn_taint.approval_tainted()
+            {
+                read_pi_entries(&pi, &mut pi_events, None).await.ok()
+            } else {
+                None
+            };
+            let pi_process_group_id = pi_process_group_id(&pi);
+            let pi_stopped = if *completed && !aborted {
+                pi.shutdown_settled().await
+            } else {
+                pi.shutdown(Duration::from_secs(2)).await
+            }
+            .is_ok();
+            if !pi_stopped {
+                if let Err(error) =
+                    record_unconfirmed_pi_stop(turn_resources.pi_session(), pi_process_group_id)
+                {
+                    // Without a durable quarantine we cannot safely finalize this turn.
+                    // Fail before committing, instead of appending an error after a saved reply.
+                    on_event.set_failure_kind(ChatFailureKind::StoreFailed);
+                    *completed = false;
+                    *failure = Some(error.message);
+                }
+            }
+            // A Pi child owns the JSONL. Only publish a cursor after it has
+            // acknowledged a settled shutdown, otherwise a still-running child
+            // could append after the cursor is sealed.
+            let connector_authority_unchanged = cache_entries.is_some()
+                && pi_stopped
+                && task_connector_authority_cacheable
+                && connector_authority_still_current(
+                    app_state,
+                    task_loupist_id,
+                    &task_connector_authority_sha256,
+                )
+                .await;
+            let sealed_cache = connector_authority_unchanged
+                .then(|| {
+                    cache_entries.and_then(|entries| {
+                        let cache_scope = PiSessionCacheScope {
+                            harness_digest: &harness.digest,
+                            runtime_policy_sha256: &runtime_policy_sha256,
+                            runtime_surface_sha256: &runtime_surface_sha256,
+                            connector_authority_sha256: &task_connector_authority_sha256,
+                            memory_access_enabled: task_use_memory,
+                            memory_update_enabled: task_update_memory,
+                            execution_model,
+                        };
+                        cache_from_entries(entries, &cache_scope, &task_derived_session_id).map(
+                            |mut cache| {
+                                cache.context_envelope_sha256 = sent_envelope_digest.clone();
+                                cache.context_envelope_stale = envelope_compacted;
+                                cache
+                            },
+                        )
+                    })
+                })
+                .flatten();
+            let broker_settled = broker.shutdown().await.is_ok();
+            let mcp_settled = tokio::time::timeout(Duration::from_secs(10), capture.shutdown_mcp())
+                .await
+                .is_ok();
+            // Pi owns the JSONL session file. Stop it before wiping an incomplete
+            // run so a still-draining child cannot recreate a cache we just removed.
+            if (aborted || !*completed) && pi_stopped {
+                let _ = turn_resources.pi_session_mut().wipe();
+            }
+            let runtime_settled = activity_settled && broker_settled && mcp_settled && pi_stopped;
+            let reusable = runtime_settled && !capture.turn_taint.approval_tainted();
+            (
+                sealed_cache.filter(|_| reusable).map(|c| (c, resumed)),
+                runtime_settled,
+            )
+        }
+        ChatTurnRuntime::AntigravityAcp {
+            client, mcp_bridge, ..
+        } => {
+            let acp_stopped = tokio::time::timeout(
+                Duration::from_secs(5),
+                (*client).close(aborted || !*completed),
+            )
+            .await
+            .is_ok_and(|res| res.is_ok());
+            mcp_bridge.shutdown().await;
+            let mcp_settled = tokio::time::timeout(Duration::from_secs(10), capture.shutdown_mcp())
+                .await
+                .is_ok();
+            (None, activity_settled && mcp_settled && acp_stopped)
         }
     }
-    // A Pi child owns the JSONL. Only publish a cursor after it has
-    // acknowledged a settled shutdown, otherwise a still-running child
-    // could append after the cursor is sealed.
-    let connector_authority_unchanged = cache_entries.is_some()
-        && pi_stopped
-        && task_connector_authority_cacheable
-        && connector_authority_still_current(
-            app_state,
-            task_loupist_id,
-            &task_connector_authority_sha256,
-        )
-        .await;
-    let sealed_cache = connector_authority_unchanged
-        .then(|| {
-            cache_entries.and_then(|entries| {
-                let cache_scope = PiSessionCacheScope {
-                    harness_digest: &harness.digest,
-                    runtime_policy_sha256: &runtime_policy_sha256,
-                    runtime_surface_sha256: &runtime_surface_sha256,
-                    connector_authority_sha256: &task_connector_authority_sha256,
-                    memory_access_enabled: task_use_memory,
-                    memory_update_enabled: task_update_memory,
-                    execution_model,
-                };
-                cache_from_entries(entries, &cache_scope, &task_derived_session_id).map(
-                    |mut cache| {
-                        cache.context_envelope_sha256 = sent_envelope_digest.clone();
-                        cache.context_envelope_stale = envelope_compacted;
-                        cache
-                    },
-                )
-            })
-        })
-        .flatten();
-    let broker_settled = broker.shutdown().await.is_ok();
-    let mcp_settled = tokio::time::timeout(Duration::from_secs(10), capture.shutdown_mcp())
-        .await
-        .is_ok();
-    // Pi owns the JSONL session file. Stop it before wiping an incomplete
-    // run so a still-draining child cannot recreate a cache we just removed.
-    if (aborted || !*completed) && pi_stopped {
-        let _ = turn_resources.pi_session_mut().wipe();
-    }
-    let runtime_settled = activity_settled && broker_settled && mcp_settled && pi_stopped;
-    // A broker request can still raise the flag while the turn shuts down.
-    let reusable = runtime_settled && !capture.turn_taint.approval_tainted();
-    (sealed_cache.filter(|_| reusable), runtime_settled)
 }
 
 async fn connector_authority_still_current(state: &AppState, loupist_id: &str, seal: &str) -> bool {

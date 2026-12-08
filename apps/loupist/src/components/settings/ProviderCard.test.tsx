@@ -96,6 +96,33 @@ it("shows one plan-limit notice with Manage usage, then a dated last-limit line 
   expect(old.card).not.toHaveTextContent("Last reached its limit");
 });
 
+it("routes Google Antigravity through its own sheet and hides Manage usage without a usage page", async () => {
+  const user = userEvent.setup();
+  const google = (statusOverrides: Partial<ProviderStatusView>, source: ModelProviderOption["credential_source"] = "saved"): ModelProviderOption =>
+    option("google-antigravity", {
+      label: "Google Antigravity", api_key: false, oauth: null, sign_in_flow: null, billing_note: null, group: "sign_in",
+      credential_source: source, status: status(statusOverrides),
+    });
+
+  const disconnected = renderCard({ option: google({ state: "disconnected", credential_kind: "none", connected_at_ms: null, used_by: { schedules: 1, chat_default: false, world_models: 0 } }, "missing") });
+  expect(disconnected.card).toHaveAttribute("data-state", "disconnected");
+  await user.click(within(disconnected.card).getByRole("button", { name: "Connect" }));
+  expect(disconnected.onConnect).toHaveBeenCalledWith({ kind: "google-antigravity" });
+  document.body.innerHTML = "";
+
+  const reconnect = renderCard({ option: google({ state: "needs_reconnect" }) });
+  expect(reconnect.card).toHaveAttribute("data-state", "needs_reconnect");
+  await user.click(within(reconnect.card).getByRole("button", { name: "Reconnect Google Antigravity" }));
+  expect(reconnect.onConnect).toHaveBeenCalledWith({ kind: "google-antigravity" });
+  document.body.innerHTML = "";
+
+  const limited = renderCard({ option: google({ notice: { kind: "plan_limit", at_ms: NOW } }) });
+  expect(within(limited.card).getByRole("status")).toHaveAttribute("data-notice", "plan_limit");
+  expect(within(limited.card).getByRole("status")).toHaveTextContent(/Reached its plan limit/u);
+  expect(within(limited.card).queryByRole("button", { name: "Manage usage" })).toBeNull();
+  expect(limited.onOpenUsage).not.toHaveBeenCalled();
+});
+
 it("offers Connect and Remove for a disconnected account that schedules still use", async () => {
   const user = userEvent.setup();
   const { card, onConnect, onRemove } = renderCard({ option: option("openai", { credential_source: "missing", status: status({ state: "disconnected", credential_kind: "none", connected_at_ms: null, used_by: { schedules: 2, chat_default: false, world_models: 0 } }) }) });

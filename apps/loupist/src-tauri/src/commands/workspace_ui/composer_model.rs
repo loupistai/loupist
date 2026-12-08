@@ -404,8 +404,8 @@ mod tests {
 
         let selection = ComposerModelSelection {
             plan_provider: None,
-            model_profile_id: "model-a".into(),
-            thinking_level: "high".into(),
+            model_profile_id: "google-antigravity/fixture-gemini".into(),
+            thinking_level: "xhigh".into(),
             run_options: BTreeMap::new(),
         };
         // The second child's write fails after the first reference is staged.
@@ -503,7 +503,7 @@ mod tests {
         };
         let second = ComposerModelSelection {
             plan_provider: None,
-            model_profile_id: "model-b".into(),
+            model_profile_id: "google-antigravity/fixture-gemini".into(),
             thinking_level: "low".into(),
             run_options: BTreeMap::new(),
         };

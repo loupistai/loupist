@@ -1,12 +1,13 @@
 //! One Chat turn, in phases: `setup` admits the run and appends the user
 //! turn, `launch` starts the broker and Pi, `stream` runs the event loop and
 //! `finalize` (with `completion`) settles Pi and records the terminal reply.
+mod acp_launch;
+mod acp_stream;
 mod answer;
 mod completion;
 mod controls;
 pub(crate) mod deep_research;
 mod finalize;
-mod google;
 mod launch;
 mod model_gone;
 pub(crate) mod pending_save;
@@ -982,18 +983,6 @@ async fn send_chat_inner(
     state: &AppState,
     admission: Option<ChatAdmission>,
 ) -> Result<RunStarted, ChatStartError> {
-    if request
-        .turn
-        .model_profile_id
-        .starts_with("google-antigravity/")
-    {
-        return google::start(request, on_event, state, admission)
-            .await
-            .map_err(|error| ChatStartError {
-                phase: ChatStartPhase::Model,
-                error,
-            });
-    }
     crate::app::off_main_thread(state, crate::marketplace::reconcile_credential_presence)
         .await
         .map_err(|error| ChatStartError {
@@ -1033,7 +1022,7 @@ async fn send_chat_inner(
             phase: ChatStartPhase::Model,
             error,
         })?;
-    let admitted = match setup::admit_chat_turn(request, on_event, state, admission)? {
+    let admitted = match setup::admit_chat_turn_async(request, on_event, state, admission).await? {
         ControlFlow::Continue(admitted) => admitted,
         ControlFlow::Break(settled) => return Ok(settled),
     };

@@ -1202,8 +1202,8 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     const all = await this.modelCatalogGet();
     const catalog = { ...all, models: all.models.filter((model) => worldDefaults.some((entry) => entry.provider === model.provider) && model.input.includes("text") && model.credential_source !== "missing" && all.providers.some((provider) => provider.id === model.provider && provider.credential_source !== "missing")) };
     const selection = worldDefaults.flatMap((entry) => entry.models.map((candidate) => {
-      const model = catalog.models.find((item) => item.provider === entry.provider && item.model === candidate.id && item.thinking_levels.includes(candidate.thinking_level) && !catalog.hidden_model_profile_ids?.includes(item.id));
-      return model ? { model_profile_id: model.id, thinking_level: candidate.thinking_level, run_options: defaultRunOptions(model) } : null;
+      const model = catalog.models.find((item) => item.provider === entry.provider && item.model === candidate.id && (item.thinking_levels.includes(candidate.thinking_level) || (item.provider === "google-antigravity" && item.thinking_levels.length > 0)) && !catalog.hidden_model_profile_ids?.includes(item.id));
+      return model ? { model_profile_id: model.id, thinking_level: model.thinking_levels.includes(candidate.thinking_level) ? candidate.thinking_level : model.thinking_levels[0]!, run_options: defaultRunOptions(model) } : null;
     })).find(Boolean) ?? null;
     return { catalog, selection };
   }

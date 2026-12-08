@@ -8,6 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { formatDate, formatDateTime, formatNumber } from "../../i18n/format";
 import { useTranslation } from "../../i18n";
 import { providerShortName } from "../../chat/providerNames";
+import { hasUsagePage } from "../../chat/providerManifest";
 import type { OpenRouterQuota, UsageTotals } from "../../contracts/generated";
 import type { ConfiguredModel, ModelProviderOption, ProviderStatusView } from "../../types";
 import type { ConnectSheetTarget } from "./ConnectSheet";
@@ -25,9 +26,10 @@ const hostOf = (address: string) => {
   try { return new URL(address).host; } catch { return address; }
 };
 
-/** How a card reconnects: a plan signs in again, a key opens its key sheet, an endpoint opens its form. */
+/** How a card reconnects: Antigravity opens its own sheet, a plan signs in again, a key opens its key sheet, an endpoint opens its form. */
 export function reconnectTarget(option: ModelProviderOption): ConnectSheetTarget {
   if (option.custom) return { kind: "custom", edit: option.custom };
+  if (option.id === "google-antigravity") return { kind: "google-antigravity" };
   const kind = option.status.credential_kind;
   const signIn = kind === "plan" || ((kind === "none" || kind === "environment") && Boolean(option.sign_in_flow));
   return { kind: "provider", provider: option.id, method: signIn && option.oauth ? "sign_in" : "api_key" };
@@ -121,7 +123,8 @@ export function ProviderCard({ canReload = true, searchControls = false, option,
   const removeLabel = t(option.custom ? "modelSettingsPanel.customRemoveLabel" : "modelSettingsPanel.disconnectLabel", { label: title });
   // Only the account that owns the Chat default names it.
   const chatUses = chatModel ? t("providers.chatDefault", { model: chatModel.name }) : null;
-  const canReconnect = Boolean(option.custom || option.api_key || option.oauth);
+  const canReconnect = Boolean(option.custom || option.api_key || option.oauth || option.id === "google-antigravity");
+  const usagePage = hasUsagePage(option.id);
   const reconnectText = option.api_key && !option.oauth && !option.custom ? t("providers.changeKey") : t("providers.reconnectEllipsis");
   return (
     <li>
@@ -134,13 +137,13 @@ export function ProviderCard({ canReload = true, searchControls = false, option,
         {plan && option.billing_note === "chatgpt_plan" ? <p className="provider-card-body" data-plan-line="chatgpt">
           {t("providers.usingPlan")}
           {/* While the plan-limit notice offers Manage usage, the plan line does not repeat it. */}
-          {notice?.kind === "plan_limit" ? null : <><span aria-hidden="true"> · </span>
+          {notice?.kind === "plan_limit" || !usagePage ? null : <><span aria-hidden="true"> · </span>
           <button type="button" className="connect-link" onClick={() => onOpenUsage(option.id)}>{t("providers.manageUsage")}<ExternalLinkIcon aria-hidden="true" /></button></>}
         </p> : null}
         {notice ? <div className="provider-card-row" data-tone="warning" role="status" data-notice={notice.kind}>
           <p>{notice.kind === "plan_limit" ? t("providers.noticePlanLimit", { dateTime: formatDateTime(notice.at_ms) })
             : notice.kind === "plan_not_eligible" ? t("providers.noticeNotEligible") : t("providers.noticeNoCredit")}</p>
-          {notice.kind === "plan_limit" ? <Button type="button" size="sm" variant="ghost" onClick={() => onOpenUsage(option.id)}>{t("providers.manageUsage")}<ExternalLinkIcon aria-hidden="true" /></Button>
+          {notice.kind === "plan_limit" && usagePage ? <Button type="button" size="sm" variant="ghost" onClick={() => onOpenUsage(option.id)}>{t("providers.manageUsage")}<ExternalLinkIcon aria-hidden="true" /></Button>
             : notice.kind === "plan_not_eligible" ? <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={() => onConnect({ kind: "provider", provider: "openai", method: "api_key" })}>{t("providers.useApiKey")}</Button> : null}
         </div> : lastLimit !== null ? <p className="provider-card-meta">{t("providers.lastLimit", { date: formatDate(lastLimit) })}</p> : null}
         {loadError ? <Alert variant="destructive"><AlertTitle>{t("modelSettingsPanel.loadModelsErrorTitle", { provider: title })}</AlertTitle><AlertDescription>{loadError}

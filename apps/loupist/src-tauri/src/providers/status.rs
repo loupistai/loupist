@@ -382,12 +382,25 @@ fn update_row(
 /// The credential Pi holds for a built-in or custom provider, read without secrets.
 pub fn live_credential_kind(state: &AppState, provider: &str) -> CredentialKind {
     match state.pi_agent_data_dir() {
-        Ok(agent_dir) => credential_kind_in(&agent_dir, provider),
+        Ok(agent_dir) => credential_kind_in(&agent_dir, &state.artifacts.app_data_dir, provider),
         Err(_) => CredentialKind::None,
     }
 }
 
-fn credential_kind_in(agent_dir: &std::path::Path, provider: &str) -> CredentialKind {
+fn credential_kind_in(
+    agent_dir: &std::path::Path,
+    app_data_dir: &std::path::Path,
+    provider: &str,
+) -> CredentialKind {
+    if provider == crate::commands::provider_runtimes::google::PROVIDER {
+        let connected =
+            crate::commands::provider_runtimes::google::is_connected_in_app_dir(app_data_dir);
+        return if connected {
+            CredentialKind::Plan
+        } else {
+            CredentialKind::None
+        };
+    }
     if crate::providers::custom::is_custom_id(provider) {
         let saved = crate::providers::catalog::provider_credential_kind(agent_dir, provider)
             .ok()
@@ -425,7 +438,13 @@ pub fn custom_kind(base_url: &str) -> CredentialKind {
 
 /// Applies one trigger, persists it and emits `provider-status` when the view changed.
 pub fn record(state: &AppState, provider: &str, trigger: Trigger) -> Result<(), CommandError> {
-    let released = record_in(&state.store, &state.pi_agent_data_dir()?, provider, trigger)?;
+    let released = record_in(
+        &state.store,
+        &state.pi_agent_data_dir()?,
+        &state.artifacts.app_data_dir,
+        provider,
+        trigger,
+    )?;
     if released {
         // Held World processing and method learning resume.
         state.graph.wake();
@@ -438,6 +457,7 @@ pub fn record(state: &AppState, provider: &str, trigger: Trigger) -> Result<(), 
 pub fn record_in(
     store: &crate::store::SqliteStore,
     agent_dir: &std::path::Path,
+    app_data_dir: &std::path::Path,
     provider: &str,
     trigger: Trigger,
 ) -> Result<bool, CommandError> {
@@ -459,7 +479,10 @@ pub fn record_in(
     }
     emit(
         provider,
-        view(next.as_ref(), credential_kind_in(agent_dir, provider)),
+        view(
+            next.as_ref(),
+            credential_kind_in(agent_dir, app_data_dir, provider),
+        ),
     );
     Ok(current
         .as_ref()
@@ -498,6 +521,21 @@ pub fn decorate(
     catalog: &mut crate::providers::catalog::ModelCatalogView,
 ) -> Result<BTreeMap<String, ProviderStatusRow>, CommandError> {
     let mut rows = load_all(state)?;
+    // Personal-client models disappear on disconnect. Keep the account card
+    // while the disconnected status names a chosen World, schedule or Chat default.
+    let google = crate::commands::provider_runtimes::google::PROVIDER;
+    if rows
+        .get(google)
+        .is_some_and(|row| row.state == ProviderState::Disconnected)
+        && !catalog
+            .providers
+            .iter()
+            .any(|provider| provider.id == google)
+    {
+        catalog
+            .providers
+            .push(crate::providers::catalog::google_antigravity_provider_option(false));
+    }
     let now = crate::commands::now_ms();
     let unsettled = |row: Option<&ProviderStatusRow>| {
         row.is_none_or(|row| {

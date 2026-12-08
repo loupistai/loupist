@@ -31,6 +31,7 @@ mod local_time;
 mod market_calendar;
 mod marketplace;
 mod mcp;
+mod mcp_bridge;
 #[cfg(test)]
 mod pending_crash_probe;
 mod pi;

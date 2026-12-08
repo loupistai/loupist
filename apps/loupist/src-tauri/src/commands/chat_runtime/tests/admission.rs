@@ -643,7 +643,7 @@ fn admission_uses_model_only_preferences_across_disconnect_and_reconnect() {
                 assert_eq!(turn.surface, surface);
                 assert_eq!(turn.configured_model.id, model);
                 assert_eq!(
-                    turn.pi_execution.run_options,
+                    turn.execution.run_options(),
                     BTreeMap::from([("performance".into(), "standard".into())])
                 );
             }
@@ -927,8 +927,8 @@ mod stored_default_fallback {
             let turn = fixture.admit(request);
             (
                 turn.configured_model.id,
-                turn.pi_execution.thinking_level,
-                turn.pi_execution.run_options["performance"].clone(),
+                turn.execution.thinking_level().to_owned(),
+                turn.execution.run_options()["performance"].clone(),
             )
         };
         // Chat: the renderer sends what the configuration snapshot resolved,
