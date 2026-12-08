@@ -360,7 +360,7 @@ impl McpProcessPool {
     /// same authority has started or is starting. Nothing waits for it; a turn
     /// leases it through `lease_fresh`, and unleased it expires like any idle
     /// process. Returns whether a start began.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn prewarm<F>(&self, key: &McpPoolKey, start: F) -> bool
     where
         F: Future<Output = McpStartResult> + Send + 'static,
@@ -515,22 +515,22 @@ impl McpProcessPool {
         });
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn idle_count(&self) -> usize {
         self.inner.lock().await.idle.len()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn fresh_count(&self) -> usize {
         self.inner.lock().await.fresh.len()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn starting_count(&self) -> usize {
         self.inner.lock().await.starting.len()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn has_reaper(&self) -> bool {
         self.inner
             .lock()

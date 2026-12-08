@@ -414,14 +414,14 @@ pub(super) async fn launch_chat_turn(
     }
     #[cfg(feature = "eval-harness")]
     let eval_appearance = envelope.appearance.clone();
-    let turn_envelope = match build_turn_envelope(
+    let turn_envelope = match Box::pin(build_turn_envelope(
         envelope,
         state,
         &profile,
         request.use_memory,
         &surface,
         &capture,
-    )
+    ))
     .await
     {
         Ok(envelope) => envelope,
@@ -514,12 +514,14 @@ pub(super) async fn launch_chat_turn(
         turn_resources.pi_session().pi_session_id(),
         || uuid::Uuid::new_v4().to_string(),
     );
-    let (pi, pi_events, execution_model, session_state, resumed) = match launch_chat_pi_resuming(
-        pi_config.clone(),
-        &pi_execution,
-        turn_resources.pi_session_mut(),
-        resume,
-        &mut cancel,
+    let (pi, pi_events, execution_model, session_state, resumed) = match Box::pin(
+        launch_chat_pi_resuming(
+            pi_config.clone(),
+            &pi_execution,
+            turn_resources.pi_session_mut(),
+            resume,
+            &mut cancel,
+        ),
     )
     .await
     {

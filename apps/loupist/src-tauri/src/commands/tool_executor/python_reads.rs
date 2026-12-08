@@ -305,8 +305,7 @@ impl AppToolExecutor {
             .native
             .roots()
             .ok_or_else(|| BrokerError::Execution("Python execution is unavailable".into()))?;
-        self.run_with_ledger(policy, request, roots, delivery_id, true)
-            .await
+        Box::pin(self.run_with_ledger(policy, request, roots, delivery_id, true)).await
     }
 
     pub(in crate::commands) async fn test_python_script(
@@ -328,7 +327,7 @@ impl AppToolExecutor {
         HOST_PYTHON_READ
             .scope(
                 (),
-                self.run_with_ledger(&policy, request, &roots, "", false),
+                Box::pin(self.run_with_ledger(&policy, request, &roots, "", false)),
             )
             .await
     }
@@ -511,12 +510,12 @@ impl AppToolExecutor {
                         match HOST_PYTHON_READ
                             .scope(
                                 (),
-                                reader.refresh_check_price(
+                                Box::pin(reader.refresh_check_price(
                                     &policy,
                                     Value::Object(provider_call.arguments.clone()),
                                     &check,
                                     now,
-                                ),
+                                )),
                             )
                             .await
                         {

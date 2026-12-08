@@ -952,3 +952,116 @@ fn preset_trigger_seeds_band_percent_only_for_price_band() {
         Some(&serde_json::json!(5))
     );
 }
+
+#[test]
+fn scheduled_task_from_preset_fits_on_default_tokio_worker_stack() {
+    use tauri::Manager;
+
+    let root = tempfile::tempdir().unwrap();
+    let (state, asset_id) = asset_daily_fixture(&root);
+    let request = serde_json::from_value::<PresetCommand>(serde_json::json!({
+        "loupistId": "loupist-a",
+        "preset": "asset-daily",
+        "subjects": [{ "asset": asset_id }]
+    }))
+    .unwrap();
+
+    // Verify the debug future sizes stay well under 16 KiB so Tokio's 2 MiB
+    // worker stack has generous headroom even through Tauri's IPC wrapper.
+    const MAX_FUTURE_BYTES: usize = 16 * 1024;
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    app.manage(state);
+
+    // Execute the full command on a multi-threaded Tokio worker with Tokio's
+    // default 2 MiB thread stack (matching the Tauri runtime in debug builds).
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .thread_stack_size(2 * 1024 * 1024)
+        .enable_all()
+        .build()
+        .unwrap();
+    let handle = app.handle().clone();
+    let request_for_task = request.clone();
+    let task = rt.block_on(async move {
+        tokio::spawn(async move {
+            scheduled_task_from_preset(request_for_task, handle.state())
+                .await
+                .unwrap()
+        })
+        .await
+        .unwrap()
+    });
+    assert_eq!(task.kind, TaskKind::Learning);
+    assert_eq!(task.status, TaskStatus::Active);
+    assert_eq!(
+        service::runs(&app.state(), "loupist-a", &task.id)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let app_state = app.state::<AppState>();
+    let open_fut = open_preset(request.clone(), &app_state);
+    let open_size = std::mem::size_of_val(&open_fut);
+    let cmd_fut = scheduled_task_from_preset(request, app.state());
+    let cmd_size = std::mem::size_of_val(&cmd_fut);
+    let run_now_cmd_fut = scheduled_task_run_now(
+        RunNowRequest {
+            loupist_id: "loupist-a".into(),
+            task_id: "task-1".into(),
+            confirm: Some(false),
+        },
+        app.state(),
+    );
+    let run_now_cmd_size = std::mem::size_of_val(&run_now_cmd_fut);
+    let run_now_fut = service::run_now(&app_state, "loupist-a", "task-1", false);
+    let run_now_size = std::mem::size_of_val(&run_now_fut);
+    let dispatch_fut = app_state
+        .scheduled
+        .dispatch(&app_state, "loupist-a", "task-1", false);
+    let dispatch_size = std::mem::size_of_val(&dispatch_fut);
+    let dispatch_manual_fut =
+        app_state
+            .scheduled
+            .dispatch_manual(&app_state, "loupist-a", "task-1", false);
+    let dispatch_manual_size = std::mem::size_of_val(&dispatch_manual_fut);
+    let offer_fut = crate::commands::cards::bot_offer_accept(
+        crate::commands::cards::OfferRequest {
+            snapshot_epoch: None,
+            snapshot_revision: None,
+            loupist_id: "loupist-a".into(),
+            offer_id: "offer-1".into(),
+        },
+        app.state(),
+    );
+    let offer_size = std::mem::size_of_val(&offer_fut);
+    let send_fut = crate::commands::chat_runtime::send_chat(
+        crate::commands::tests::chat_behavior::send_request(
+            "run-size",
+            "loupist-a",
+            "chat-size",
+            "hello",
+        ),
+        crate::commands::chat_runtime::ChatEventSink::new(|_| Ok(())),
+        &app_state,
+        None,
+    );
+    let send_size = std::mem::size_of_val(&send_fut);
+    for (name, size) in [
+        ("open_preset", open_size),
+        ("scheduled_task_from_preset", cmd_size),
+        ("scheduled_task_run_now", run_now_cmd_size),
+        ("service::run_now", run_now_size),
+        ("ScheduledSupervisor::dispatch", dispatch_size),
+        ("ScheduledSupervisor::dispatch_manual", dispatch_manual_size),
+        ("bot_offer_accept", offer_size),
+        ("send_chat", send_size),
+    ] {
+        assert!(
+            size <= MAX_FUTURE_BYTES,
+            "{name} future is too large: {size} bytes (limit {MAX_FUTURE_BYTES})"
+        );
+    }
+}

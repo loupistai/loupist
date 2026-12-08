@@ -25,7 +25,7 @@ pub(super) async fn finalize_chat_turn(mut turn: LaunchedChatTurn, streamed: Str
                 deep.outcome == crate::domain::DeepResearchOutcome::Limit,
             )
         });
-    settle_chat_turn(turn, streamed).await;
+    Box::pin(settle_chat_turn(turn, streamed)).await;
 
     let Some((state, loupist_id, thread_id, message_id, reached_limit)) = notification else {
         return;
@@ -134,7 +134,7 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
             }),
         });
     }
-    let (sealed_cache, runtime_settled) = settle_turn_runtime(SettleTurn {
+    let (sealed_cache, runtime_settled) = Box::pin(settle_turn_runtime(SettleTurn {
         on_event: &on_event,
         task_run_id: &task_run_id,
         app_state: &app_state,
@@ -154,7 +154,7 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
         task_use_memory,
         task_update_memory,
         envelope_compacted,
-    })
+    }))
     .await;
     // An HTTP response can reach ACP while its receipt is still committing.
     // Shutdown joined those handlers, so the final link channels are now settled.
@@ -205,7 +205,7 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
             }
         }
     } else if completed {
-        let committed = commit_completed_turn(CompletedTurn {
+        let committed = Box::pin(commit_completed_turn(CompletedTurn {
             reply: &reply,
             task_loupist_id: &task_loupist_id,
             execution_model: &execution_model,
@@ -228,7 +228,7 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
             generation_ms,
             resumed: sealed_cache.as_ref().is_some_and(|(_, resumed)| *resumed),
             token_usage,
-        })
+        }))
         .await;
         if committed.is_break() {
             return;

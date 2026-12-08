@@ -4415,10 +4415,6 @@ for symbol in ("AMD", "AVGO"):
         assert_eq!(symbols, BTreeSet::from(["AMD".into(), "AVGO".into()]));
     }
 
-    /// A market-data server for host refreshes: SEC filings for MORR (a 10-K on
-    /// the first call, then a new 10-Q too), an income read that fails, closes,
-    /// and `etf_info` that knows only the fund QQQF.
-    #[cfg(unix)]
     /// SEC's five-year Apple income statement as the bundled runtime returned
     /// it on 2026-11-23: about 60 KiB of XBRL source tags in
     /// `extra.results_metadata` ahead of the periods. Delivered compacted, the
@@ -4491,6 +4487,7 @@ for symbol in ("AMD", "AVGO"):
         wait_for_exit_marker(&spawned.exited).await;
     }
 
+    #[cfg(unix)]
     const SEC_STATEMENT_SCRIPT: &str = r#"
 trap 'printf exited > "$MCP_TEST_EXITED"' EXIT
 while IFS= read -r line; do
@@ -4510,6 +4507,10 @@ while IFS= read -r line; do
 done
 "#;
 
+    /// A market-data server for host refreshes: SEC filings for MORR (a 10-K on
+    /// the first call, then a new 10-Q too), an income read that fails, closes,
+    /// and `etf_info` that knows only the fund QQQF.
+    #[cfg(unix)]
     const ASSET_REFRESH_SCRIPT: &str = r#"
 trap 'printf exited > "$MCP_TEST_EXITED"' EXIT
 tool() { printf '{"name":"%s","description":"%s","inputSchema":{"type":"object","properties":{"symbol":{"type":"string"},"limit":{"type":"integer"},"start_date":{"type":"string"},"period":{"type":"string"},"provider":{"type":"string","enum":["sec"]}}},"annotations":{"readOnlyHint":true,"destructiveHint":false}}' "$1" "$1"; }

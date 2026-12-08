@@ -442,7 +442,7 @@ pub(super) fn admit_chat_turn(
     commit_staged_chat_turn(state, staged, None, &mut phase)
         .map_err(|(error, _)| ChatStartError { phase, error })
         .map(|flow| match flow {
-            ControlFlow::Continue(admitted) => ControlFlow::Continue(admitted),
+            ControlFlow::Continue(admitted) => ControlFlow::Continue(*admitted),
             ControlFlow::Break((settled, _)) => ControlFlow::Break(settled),
         })
 }
@@ -452,7 +452,7 @@ pub(super) async fn admit_chat_turn_async(
     on_event: ChatEventSink,
     state: &AppState,
     admission: Option<ChatAdmission>,
-) -> Result<ControlFlow<RunStarted, AdmittedChatTurn>, ChatStartError> {
+) -> Result<ControlFlow<RunStarted, Box<AdmittedChatTurn>>, ChatStartError> {
     let mut phase = ChatStartPhase::Request;
     let admitted_setup =
         validate_and_admit_chat_turn(request.into(), on_event, state, admission, &mut phase)
@@ -526,7 +526,7 @@ pub(super) async fn admit_chat_turn_async(
             on_event: &staged.on_event,
             cancel: &mut staged.cancel,
         };
-        match super::acp_launch::preopen_acp_turn(params).await {
+        match Box::pin(super::acp_launch::preopen_acp_turn(params)).await {
             Ok(preopened) => Some(Box::new(preopened)),
             Err(error) => {
                 if let Some(pending) = staged.pending_attachments {
@@ -658,7 +658,7 @@ fn validate_and_admit_chat_turn(
     state: &AppState,
     admission: Option<ChatAdmission>,
     phase: &mut ChatStartPhase,
-) -> Result<AdmittedTurnSetup, CommandError> {
+) -> Result<Box<AdmittedTurnSetup>, CommandError> {
     // Resolve the eval/live override before admission, events, scratch files
     // or a durable user message. Launch must not discover this failure after
     // starting the broker.
@@ -811,7 +811,7 @@ fn validate_and_admit_chat_turn(
         .get_loupist(&request.loupist_id)
         .map_err(map_store)?
         .ok_or_else(|| CommandError::not_found("Loupist"))?;
-    Ok(AdmittedTurnSetup {
+    Ok(Box::new(AdmittedTurnSetup {
         #[cfg(feature = "eval-harness")]
         pi_agent_data_dir,
         request,
@@ -830,11 +830,16 @@ fn validate_and_admit_chat_turn(
         pi_artifacts,
         configured_model,
         profile,
-    })
+    }))
 }
 
 fn stage_admitted_chat_turn(
-    AdmittedTurnSetup {
+    admitted_setup: Box<AdmittedTurnSetup>,
+    state: &AppState,
+    phase: &mut ChatStartPhase,
+    prep_lease: Option<TurnPrepLease>,
+) -> Result<Box<StagedChatTurn>, CommandError> {
+    let AdmittedTurnSetup {
         #[cfg(feature = "eval-harness")]
         pi_agent_data_dir,
         mut request,
@@ -853,11 +858,7 @@ fn stage_admitted_chat_turn(
         pi_artifacts,
         configured_model,
         profile,
-    }: AdmittedTurnSetup,
-    state: &AppState,
-    phase: &mut ChatStartPhase,
-    prep_lease: Option<TurnPrepLease>,
-) -> Result<StagedChatTurn, CommandError> {
+    } = *admitted_setup;
     let memo_on_early_exit = admission.memo_on_early_exit;
     let inbox = admission.bot_inbox;
     let untrusted_context = admission.untrusted_text;
@@ -1371,7 +1372,7 @@ fn stage_admitted_chat_turn(
     };
     let assistant_message_id = new_id("message");
     let current_message = (surface.interactive() && !host_handoff).then(|| prompt.clone());
-    Ok(StagedChatTurn {
+    Ok(Box::new(StagedChatTurn {
         memo_on_early_exit,
         #[cfg(feature = "eval-harness")]
         pi_agent_data_dir,
@@ -1449,16 +1450,18 @@ fn stage_admitted_chat_turn(
         continue_title,
         pending_user_message,
         prep_lease,
-    })
+    }))
 }
 
 type PreopenedAcp = Option<Box<super::acp_launch::PreopenedAcpTurn>>;
-type CommitStagedOutcome =
-    Result<ControlFlow<(RunStarted, PreopenedAcp), AdmittedChatTurn>, (CommandError, PreopenedAcp)>;
+type CommitStagedOutcome = Result<
+    ControlFlow<(RunStarted, PreopenedAcp), Box<AdmittedChatTurn>>,
+    (CommandError, PreopenedAcp),
+>;
 
 fn commit_staged_chat_turn(
     state: &AppState,
-    staged: StagedChatTurn,
+    staged: Box<StagedChatTurn>,
     preopened_acp: PreopenedAcp,
     phase: &mut ChatStartPhase,
 ) -> CommitStagedOutcome {
@@ -1526,7 +1529,7 @@ fn commit_staged_chat_turn(
         continue_title,
         pending_user_message,
         prep_lease,
-    } = staged;
+    } = *staged;
     *phase = ChatStartPhase::Transcript;
     chat.messages.push(pending_user_message);
     chat.memory_policy = MemoryPolicy {
@@ -1633,7 +1636,7 @@ fn commit_staged_chat_turn(
             preopened_acp,
         )));
     }
-    Ok(ControlFlow::Continue(AdmittedChatTurn {
+    Ok(ControlFlow::Continue(Box::new(AdmittedChatTurn {
         memo_on_early_exit,
         #[cfg(feature = "eval-harness")]
         pi_agent_data_dir,
@@ -1698,7 +1701,7 @@ fn commit_staged_chat_turn(
         continue_plan_path,
         continue_title,
         assistant_message_id,
-    }))
+    })))
 }
 
 struct ReadTurnContext {

@@ -731,7 +731,7 @@ impl McpSession {
     }
 
     /// A bundled start with an injected startup bound, for tests.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn spawn_with_startup_timeout(
         config: McpLaunchConfig,
         startup_timeout: Duration,

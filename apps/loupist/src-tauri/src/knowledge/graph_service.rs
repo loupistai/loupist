@@ -1292,13 +1292,13 @@ impl Inner {
         ordered: bool,
     ) -> (bool, KnowledgeResult<Option<String>>) {
         let attempt_id = job.document.attempt_id.clone().expect("acquired attempt");
-        let future = self.run_world_phase(
+        let future = Box::pin(self.run_world_phase(
             knowledge,
             job,
             selected.settings.clone(),
             selected.auth_mode.clone(),
             followed,
-        );
+        ));
         let result = run_live_attempt(&self.live_attempts, attempt_id, future).await;
         (ordered, result)
     }

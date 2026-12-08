@@ -929,7 +929,7 @@ pub(crate) async fn send_chat(
     record.task_id = task_id;
     *on_event.run_log.lock().unwrap_or_else(|e| e.into_inner()) =
         Some((state.store.clone(), record));
-    send_chat_inner(request, on_event.clone(), state, admission)
+    Box::pin(send_chat_inner(request, on_event.clone(), state, admission))
         .await
         .map_err(|failure| {
             if let Some((store, mut record)) = on_event
@@ -1022,7 +1022,11 @@ async fn send_chat_inner(
             phase: ChatStartPhase::Model,
             error,
         })?;
-    let admitted = match setup::admit_chat_turn_async(request, on_event, state, admission).await? {
+    let admitted = match Box::pin(setup::admit_chat_turn_async(
+        request, on_event, state, admission,
+    ))
+    .await?
+    {
         ControlFlow::Continue(admitted) => admitted,
         ControlFlow::Break(settled) => return Ok(settled),
     };
@@ -1032,13 +1036,13 @@ async fn send_chat_inner(
     } else {
         live_credential_kind(state, &provider)
     };
-    let mut launched = match launch::launch_chat_turn(admitted, state)
+    let mut launched = match Box::pin(launch::launch_chat_turn(*admitted, state))
         .await
         .map_err(|error| ChatStartError {
             phase: ChatStartPhase::Launch,
             error,
         })? {
-        ControlFlow::Continue(launched) => launched,
+        ControlFlow::Continue(launched) => Box::new(launched),
         ControlFlow::Break(settled) => return Ok(settled),
     };
     let run_id = launched.run_id.clone();
@@ -1047,32 +1051,32 @@ async fn send_chat_inner(
         .set_usage_account(&provider, credential_kind);
     tauri::async_runtime::spawn(async move {
         let _funding = funding;
-        let mut streamed = stream::stream_chat_turn(&mut launched).await;
+        let mut streamed = Box::pin(stream::stream_chat_turn(&mut launched)).await;
         if model_gone::retryable(&launched, &streamed) {
-            launched = match model_gone::relaunch_on_auto(launched, credential_kind).await {
-                model_gone::Relaunch::Retried(relaunched) => {
-                    let mut relaunched = *relaunched;
-                    // The renderer's progress continues in sequence.
-                    relaunched.carried_progress = Some(streamed.progress);
-                    if relaunched.execution_model.provider != provider {
-                        let kind = live_credential_kind(
-                            &relaunched.app_state,
-                            &relaunched.execution_model.provider,
-                        );
+            launched =
+                match Box::pin(model_gone::relaunch_on_auto(*launched, credential_kind)).await {
+                    model_gone::Relaunch::Retried(mut relaunched) => {
+                        // The renderer's progress continues in sequence.
+                        relaunched.carried_progress = Some(streamed.progress);
+                        if relaunched.execution_model.provider != provider {
+                            let kind = live_credential_kind(
+                                &relaunched.app_state,
+                                &relaunched.execution_model.provider,
+                            );
+                            relaunched
+                                .on_event
+                                .set_usage_account(&relaunched.execution_model.provider, kind);
+                        }
+                        streamed = Box::pin(stream::stream_chat_turn(&mut relaunched)).await;
                         relaunched
-                            .on_event
-                            .set_usage_account(&relaunched.execution_model.provider, kind);
                     }
-                    streamed = stream::stream_chat_turn(&mut relaunched).await;
-                    relaunched
-                }
-                model_gone::Relaunch::Unchanged(unchanged) => *unchanged,
-                model_gone::Relaunch::Settled => return,
-            };
+                    model_gone::Relaunch::Unchanged(unchanged) => unchanged,
+                    model_gone::Relaunch::Settled => return,
+                };
         }
         let surface = launched.capture.surface.clone();
         let (state, loupist_id) = (launched.app_state.clone(), launched.loupist_id.clone());
-        finalize::finalize_chat_turn(launched, streamed).await;
+        Box::pin(finalize::finalize_chat_turn(*launched, streamed)).await;
         if let Some(surface) = surface {
             surface.after_turn(&state, &loupist_id);
         }

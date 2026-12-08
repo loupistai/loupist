@@ -397,7 +397,7 @@ impl McpAdapter {
         let _ = self.notifications.send(note);
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn registered_tool_names(&self) -> Vec<String> {
         let state = self
             .state

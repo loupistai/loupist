@@ -695,7 +695,7 @@ async fn replay(
         as_of: None,
         display_currency: None,
     };
-    let result = executor.replay_price_call(&policy, call, max_age).await;
+    let result = Box::pin(executor.replay_price_call(&policy, call, max_age)).await;
     executor.host_shutdown().await;
     result
 }

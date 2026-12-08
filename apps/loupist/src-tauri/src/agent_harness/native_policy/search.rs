@@ -571,6 +571,7 @@ pub fn snapshot(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn test_roots(temporary: &tempfile::TempDir) -> NativeRoots {
         let workspace = temporary.path().join("workspace");
         let app_data = temporary.path().join("app");

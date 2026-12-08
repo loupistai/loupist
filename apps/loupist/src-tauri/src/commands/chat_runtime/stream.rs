@@ -67,30 +67,32 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
         else {
             unreachable!();
         };
-        return super::acp_stream::stream_acp_turn(super::acp_stream::AcpStreamTurn {
-            progress_started_at_ms,
-            provider_wait_started_at,
-            provider_idle_timeout,
-            result_links,
-            on_event,
-            run_id: task_run_id,
-            entity_links,
-            card_rx,
-            cancel,
-            client: client.as_mut(),
-            tool_events: &mut mcp_bridge.tool_events,
-            prompt_blocks,
-            chat_controls,
-            activity_recorder,
-            capture: capture.as_ref(),
-            app_state,
-            loupist_id: profile_id,
-            thread_id,
-            chat_started_at,
-            setup_ms,
-            carried_progress,
-            continue_plan_path,
-        })
+        return Box::pin(super::acp_stream::stream_acp_turn(
+            super::acp_stream::AcpStreamTurn {
+                progress_started_at_ms,
+                provider_wait_started_at,
+                provider_idle_timeout,
+                result_links,
+                on_event,
+                run_id: task_run_id,
+                entity_links,
+                card_rx,
+                cancel,
+                client: client.as_mut(),
+                tool_events: &mut mcp_bridge.tool_events,
+                prompt_blocks,
+                chat_controls,
+                activity_recorder,
+                capture: capture.as_ref(),
+                app_state,
+                loupist_id: profile_id,
+                thread_id,
+                chat_started_at,
+                setup_ms,
+                carried_progress,
+                continue_plan_path,
+            },
+        ))
         .await;
     }
 

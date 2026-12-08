@@ -1697,7 +1697,7 @@ pub(crate) fn session_states(
         .collect())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64", debug_assertions))]
 pub(crate) fn running(
     state: &AppState,
     loupist_id: &str,
