@@ -1,7 +1,7 @@
 import i18n from "@/i18n";
 import type { AssetEvidence } from "../../contracts/assets";
 import { citationNumbers, moveSentence } from "./assetText";
-import { localAssetName } from "./assetName";
+import { isAllCapsBrokerName, localAssetName, normalizeCompanyKey, stripKoreanCorporateTag } from "./assetName";
 
 afterEach(async () => { await i18n.changeLanguage("en"); });
 
@@ -35,4 +35,40 @@ it("uses the Korean name for a Korean listing in Korean, and the followed name o
   expect(localAssetName({ name: "Hanul Precision", assetId: "a1" }, { nodes, pages }, "en")).toBe("Hanul Precision");
   // Matched by name when the page has no entity yet.
   expect(localAssetName({ name: "Hanul Precision", symbol: "HNP", market: "KS" }, { nodes }, "ko")).toBe("한울정밀");
+});
+
+it("resolves ALL-CAPS broker names with legal suffixes cleanly across Korean and English surfaces", () => {
+  const nodes = [
+    { id: "e-hanmi", kind: "entity" as const, label: "Hanmi Semiconductor", localNames: ["한미반도체(주)", "한미반도체"] },
+    { id: "e-semco", kind: "entity" as const, label: "Samsung Electro-Mechanics", localNames: ["삼성전기"] },
+    { id: "e-skh", kind: "entity" as const, label: "SK Hynix", localNames: ["SK하이닉스"] },
+  ];
+  expect(normalizeCompanyKey("HANMI SEMICONDUCTOR CO LTD")).toBe("hanmi semiconductor");
+  expect(normalizeCompanyKey("SAMSUNG ELECTRO-MECHANICS CO")).toBe("samsung electro mechanics");
+  expect(normalizeCompanyKey("SK HYNIX INC")).toBe("sk hynix");
+  expect(stripKoreanCorporateTag("한미반도체(주)")).toBe("한미반도체");
+  expect(isAllCapsBrokerName("HANMI SEMICONDUCTOR CO LTD")).toBe(true);
+  expect(isAllCapsBrokerName("AMD")).toBe(false);
+
+  // Korean UI with KR-listed ALL-CAPS broker names and NO explicit entityId yet:
+  expect(localAssetName({ name: "HANMI SEMICONDUCTOR CO LTD", symbol: "042700", market: "KP" }, { nodes }, "ko")).toBe("한미반도체");
+  expect(localAssetName({ name: "SAMSUNG ELECTRO-MECHANICS CO", symbol: "009150", market: "KP" }, { nodes }, "ko")).toBe("삼성전기");
+  expect(localAssetName({ name: "SK HYNIX INC", symbol: "000660", market: "KP" }, { nodes }, "ko")).toBe("SK하이닉스");
+
+  // Strips (주) when that is the only Hangul localName:
+  const corpTagOnly = [{ id: "e-hanmi-tag", kind: "entity" as const, label: "Hanmi Semiconductor", localNames: ["한미반도체(주)"] }];
+  expect(localAssetName({ name: "HANMI SEMICONDUCTOR CO LTD", symbol: "042700", market: "KS" }, { nodes: corpTagOnly }, "ko")).toBe("한미반도체");
+
+  // Shared entityIds cache lets left-list rows match right-drawer canonical names even before name matching:
+  expect(localAssetName({ name: "HANMI SEMICONDUCTOR CO LTD", assetId: "ast-hanmi", symbol: "042700", market: "KP" }, {
+    nodes,
+    entityIds: { "ast-hanmi": "e-hanmi" },
+  }, "ko")).toBe("한미반도체");
+
+  // English UI upgrades shouting ALL-CAPS broker names only when a mixed-case canonical entity label exists.
+  const withAllCapsNvda = [...nodes, { id: "e-nvda", kind: "entity" as const, label: "NVIDIA" }];
+  expect(localAssetName({ name: "HANMI SEMICONDUCTOR CO LTD", symbol: "042700", market: "KP" }, { nodes: withAllCapsNvda }, "en")).toBe("Hanmi Semiconductor");
+  expect(localAssetName({ name: "SK HYNIX INC", symbol: "000660", market: "KP" }, { nodes: withAllCapsNvda }, "en")).toBe("SK Hynix");
+  expect(localAssetName({ name: "NVIDIA CORP", symbol: "NVDA", market: "US" }, { nodes: withAllCapsNvda }, "en")).toBe("NVIDIA CORP");
+  expect(localAssetName({ name: "AMD", symbol: "AMD", market: "US" }, { nodes: withAllCapsNvda }, "en")).toBe("AMD");
 });

@@ -65,7 +65,7 @@ it("lists each followed asset by its name and reference fields, or Name only, so
   expect(screen.getByTestId("following-page")).not.toHaveTextContent(/\$|%|Alerts|Watching|Kind/iu);
 });
 
-it("opens the Agent Brief drawer with price click, exposes direct row Ask Bot in EN/KO, and opens keyboard menu actions", async () => {
+it("opens the Agent Brief drawer with price click, keeps Ask Bot focused in the drawer and row overflow menu in EN/KO, and opens keyboard menu actions", async () => {
   const ask = vi.fn();
   const { openAsset, loupist, user } = await fixture((bridge, owner) => {
     const asset = bridge.assets.installAsset(NVIDIA);
@@ -75,6 +75,9 @@ it("opens the Agent Brief drawer with price click, exposes direct row Ask Bot in
     } });
   }, { onAskInChat: ask });
   const item = row("NVIDIA CORP");
+  expect(item.querySelector(".following-ask-btn")).toBeNull();
+  expect(within(item).queryByRole("button", { name: `Ask ${loupist.name}` })).toBeNull();
+
   const price = await within(item).findByText("$100.00");
   await user.click(price);
   expect(openAsset).not.toHaveBeenCalled();
@@ -82,15 +85,14 @@ it("opens the Agent Brief drawer with price click, exposes direct row Ask Bot in
   expect(item).toHaveAttribute("data-selected", "true");
   expect(drawer.querySelector("table")).toBeNull();
   expect(await within(drawer).findByRole("heading", { level: 2, name: "NVIDIA CORP" })).toBeVisible();
-
-  await user.click(within(drawer).getByRole("button", { name: "Close" }));
-  await waitFor(() => expect(screen.queryByTestId("asset-brief-drawer")).toBeNull());
-
-  const askRowButton = within(item).getByRole("button", { name: `Ask ${loupist.name}` });
-  await user.click(askRowButton);
+  await user.click(within(drawer).getByRole("button", { name: `Ask ${loupist.name}` }));
   expect(ask).toHaveBeenLastCalledWith(
     "Give me a quick update on NVIDIA CORP (NVDA): latest news, key developments, and what to watch next.",
   );
+
+  await user.click(within(drawer).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByTestId("asset-brief-drawer")).toBeNull());
+  await waitFor(() => expect(within(item).getByRole("button", { name: /^NVIDIA CORP/u })).toHaveFocus());
 
   const trigger = within(item).getByRole("button", { name: "More for NVIDIA CORP" });
   trigger.focus();
@@ -98,15 +100,23 @@ it("opens the Agent Brief drawer with price click, exposes direct row Ask Bot in
   await user.keyboard("{Enter}{Escape}");
   await waitFor(() => expect(trigger).toHaveFocus());
   await user.keyboard("{Enter}");
-  const action = await screen.findByRole("menuitem", { name: "Set up change alert" });
-  expect(action).toHaveFocus();
+  const askItem = await screen.findByRole("menuitem", { name: `Ask ${loupist.name}` });
+  expect(askItem).toHaveFocus();
   await user.keyboard("{Enter}");
+  expect(ask).toHaveBeenLastCalledWith(
+    "Give me a quick update on NVIDIA CORP (NVDA): latest news, key developments, and what to watch next.",
+  );
+
+  await user.click(trigger);
+  const delegateItem = await screen.findByRole("menuitem", { name: "Set up change alert" });
+  await user.click(delegateItem);
   expect(ask).toHaveBeenLastCalledWith(
     "Set up a schedule to alert me on notable price moves, disclosures, or major news for NVIDIA CORP (NVDA). Propose the cadence and thresholds first so I can review.",
   );
 
   await act(async () => { await i18n.changeLanguage("ko"); });
-  await user.click(within(item).getByRole("button", { name: `${loupist.name}에게 묻기` }));
+  await user.click(within(item).getByRole("button", { name: "NVIDIA CORP 더 보기" }));
+  await user.click(await screen.findByRole("menuitem", { name: `${loupist.name}에게 묻기` }));
   expect(ask).toHaveBeenLastCalledWith(
     "NVIDIA CORP (NVDA) 최근 동향과 핵심 이슈, 앞으로 지켜볼 포인트를 간단히 정리해 줘.",
   );
@@ -281,7 +291,7 @@ it("follows a picked listing with its fields as the reference, clears the field 
   await user.type(field(), "apple{Enter}");
   await user.click(await screen.findByRole("option", { name: "Follow APPLE INC, AAPL · US · Common Stock" }));
   expect(followName).toHaveBeenCalledWith({ loupistId: loupist.id, name: "APPLE INC", reference: { figi: "BBG000B9XRY4", ticker: "AAPL", exchange: "US", securityType: "Common Stock" } });
-  await waitFor(() => expect(row("APPLE INC")).toBeVisible());
+  await waitFor(() => expect(row("Apple")).toBeVisible());
   expect(field()).toHaveValue("");
   expect(field()).toHaveFocus();
   expect(screen.getByText(`Following APPLE INC. ${loupist.name} looks for its price.`)).toBeInTheDocument();
@@ -323,9 +333,9 @@ it("localizes generic listing labels and accessible names while saving the provi
     await user.click(country);
     const { name, ...reference } = domestic;
     expect(followName).toHaveBeenCalledWith({ loupistId: loupist.id, name, reference });
-    expect(row(name).querySelector(".following-identity")).toHaveTextContent("005930 · 대한민국");
+    expect(row("삼성전자").querySelector(".following-identity")).toHaveTextContent("005930 · 대한민국");
     await act(async () => { await i18n.changeLanguage("en"); });
-    expect(row(name).querySelector(".following-identity")).toHaveTextContent("005930 · South Korea");
+    expect(row("Samsung Electronics").querySelector(".following-identity")).toHaveTextContent("005930 · South Korea");
   } finally {
     cleanup();
     await i18n.changeLanguage("en");
@@ -786,6 +796,93 @@ it("withholds verdict chips until latestMove exists and resolves Korean market p
   view.unmount();
   expect(providerName("krx.market-data")).toBe("KRX");
   expect(providerName("koreainvestment.market-data")).toBe("Korea Investment & Securities");
+});
+
+it("unifies canonical Korean display names and avatar monograms across left list and right drawer for ALL-CAPS KR stocks", async () => {
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  const { user } = await fixture(async bridge => {
+    bridge.assets.installAsset({ name: "HANMI SEMICONDUCTOR CO LTD", ticker: "042700", exchange: "KP" });
+    bridge.assets.installAsset({ name: "SK HYNIX INC", ticker: "000660", exchange: "KP" });
+    const map = await bridge.knowledgeMap({ loupistId: (await bridge.loupistList())[0]!.id, maxNodes: 1000 });
+    vi.spyOn(bridge, "knowledgeMap").mockResolvedValue({
+      ...map,
+      nodes: [
+        { id: "e-hanmi", kind: "entity", label: "Hanmi Semiconductor", localNames: ["한미반도체(주)", "한미반도체"], entityKind: "Organization", degree: 1, watched: true },
+        { id: "e-skh", kind: "entity", label: "SK Hynix", localNames: ["SK하이닉스"], entityKind: "Organization", degree: 1, watched: true },
+      ],
+    });
+  });
+
+  const hanmiRow = row("한미반도체");
+  const skRow = row("SK하이닉스");
+  expect(hanmiRow.querySelector(".market-tile")?.textContent).toBe("한");
+  expect(skRow.querySelector(".market-tile")?.textContent).toBe("SK");
+  expect(screen.queryByText(/HANMI SEMICONDUCTOR/u)).toBeNull();
+  expect(screen.queryByText(/SK HYNIX INC/u)).toBeNull();
+
+  await user.click(hanmiRow.querySelector<HTMLButtonElement>("button.following-open")!);
+  const drawer = await screen.findByTestId("asset-brief-drawer");
+  expect(await within(drawer).findByRole("heading", { level: 2, name: "한미반도체" })).toBeVisible();
+  expect(drawer.querySelector(".market-tile")?.textContent).toBe("한");
+});
+
+it("renders 3rd-line highlights and canonical names on initial paint without late pop-in, and renders synchronously from cache across tab remounts", async () => {
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  const bridge = createOwnedMockChatBridge();
+  const [loupist] = await bridge.loupistList() as LoupistSummary[];
+  const hanmi = bridge.assets.installAsset({ name: "HANMI SEMICONDUCTOR CO LTD", ticker: "042700", exchange: "KP" });
+  const map = await bridge.knowledgeMap({ loupistId: loupist!.id, maxNodes: 1000 });
+  vi.spyOn(bridge, "knowledgeMap").mockResolvedValue({
+    ...map,
+    nodes: [{ id: "e-hanmi", kind: "entity", label: "Hanmi Semiconductor", localNames: ["한미반도체"], entityKind: "Organization", degree: 1, watched: true }],
+  });
+  const basePage = await bridge.assetPageGet({ loupistId: loupist!.id, assetId: hanmi.assetId });
+  const hydratedPage = {
+    ...basePage,
+    entityId: "e-hanmi",
+    sinceRead: {
+      counts: { added: 1 },
+      changes: [{ kind: "added", claimId: "c1", proposition: "SK Hynix Inc. (000660, 00164770) HBM4 supply expanded." }],
+      lens: [],
+      pending: 0,
+      failed: 0,
+      capped: false,
+      next: "",
+    },
+  };
+
+  let resolvePage!: (value: typeof hydratedPage) => void;
+  const pageDeferred = new Promise<typeof hydratedPage>(resolve => { resolvePage = resolve; });
+  vi.spyOn(bridge, "assetPageGet").mockReturnValueOnce(pageDeferred);
+
+  const view = render(
+    <OpenProvider open={vi.fn(async () => undefined)}>
+      <FollowingPage bridge={bridge} loupist={loupist!} />
+    </OpenProvider>,
+  );
+
+  // While assetPageGet is still pending, bare rows must not flash without their 3rd-line highlight.
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  expect(document.querySelectorAll(".following-row")).toHaveLength(0);
+
+  // Resolving hydration paints the row with its canonical name AND cleaned 3rd-line preview in the same commit.
+  resolvePage(hydratedPage);
+  await waitFor(() => expect(document.querySelectorAll(".following-row")).toHaveLength(1));
+  const renderedRow = row("한미반도체");
+  expect(within(renderedRow).getByText("추가 · SK Hynix Inc. HBM4 supply expanded.")).toBeVisible();
+  view.unmount();
+
+  // Remounting after tab switch renders row, Korean name, and 3rd-line preview synchronously on frame 0 even while refresh is pending.
+  vi.spyOn(bridge, "assetsList").mockImplementation(() => new Promise(() => {}));
+  vi.spyOn(bridge, "assetPageGet").mockImplementation(() => new Promise(() => {}));
+  render(
+    <OpenProvider open={vi.fn(async () => undefined)}>
+      <FollowingPage bridge={bridge} loupist={loupist!} />
+    </OpenProvider>,
+  );
+  expect(document.querySelector("[data-following-loading]")).toBeNull();
+  expect(row("한미반도체")).toBeVisible();
+  expect(within(row("한미반도체")).getByText("추가 · SK Hynix Inc. HBM4 supply expanded.")).toBeVisible();
 });
 
 describe("in the app", () => {

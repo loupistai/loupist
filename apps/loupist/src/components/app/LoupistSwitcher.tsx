@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronsUpDownIcon, PlusIcon, Settings2Icon } from "lucide-react";
 import i18n, { useTranslation } from "@/i18n";
 import { formatNumber } from "@/i18n/format";
@@ -29,6 +29,9 @@ export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCoun
   useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [tooltipOpen, setTooltipOpen] = useState(false);
+  useEffect(() => {
+    setTooltipOpen(false);
+  }, [loupist.id, iconOnly]);
   const { label, distinction } = loupistIdentity(loupist, loupists);
   const focus = distinction || loupist.philosophy.trim();
   // Unread scheduled results for the current Loupist show on its Schedule row; the switcher marks the others.

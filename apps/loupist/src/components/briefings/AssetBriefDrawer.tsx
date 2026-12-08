@@ -29,13 +29,14 @@ import { ConvertedAmount } from "../market/ConvertedAmount";
 import { PriceText } from "../market/PriceText";
 import { priceAsOf, statedDate } from "../market/priceAsOf";
 import { priceChange } from "../market/pricePoints";
-import { useAssetNames } from "../assets/assetName";
+import { useAssetNames, rememberAssetEntities } from "../assets/assetName";
 import { VerdictChip } from "../assets/VerdictChip";
 import { citationNumbers, readSentence, shortDay, SourceChips } from "../assets/assetText";
 import { connectionLabel } from "../assets/connectionName";
 import { listingExchange } from "../assets/listingExchange";
 import { rowsFromFeed, worldChangeStatus, type ChangeRow } from "../assets/worldChanges";
 import { briefClaimStatusLabel, claimWords, orderEntityClaims } from "../map/claimFacts";
+import { formatLargeAmountsInText, isRedundantBriefItem, parseWorldSummary } from "./briefFormat";
 import { assetTasksFor, questionSubject, relatedResearchSessions, trackDailyFor } from "./assetListing";
 import { taskAttentionFor } from "./taskAttention";
 import { canApproveTrigger, localCadenceLabel, scheduledTaskTitle, taskRowOutcome } from "./scheduledPresentation";
@@ -43,6 +44,8 @@ import { UnfollowDailyDialog } from "./UnfollowDailyDialog";
 
 const t = i18n.getFixedT(null, "assets");
 const MAX_BRIEF_ITEMS = 4;
+const INITIAL_BRIEF_BULLETS = 4;
+const AUTO_EXPAND_BULLET_CAP = 5;
 
 type WorldBriefState = {
   entityId: string;
@@ -134,7 +137,7 @@ function AssetBriefDrawerContent({
   onTasksChanged,
 }: AssetBriefDrawerProps) {
   const { t: tBriefings } = useTranslation("briefings");
-  useTranslation(["assets", "common", "chat", "knowledge"]);
+  const { i18n: { language } } = useTranslation(["assets", "common", "chat", "knowledge"]);
   const go = useGo();
   const { open: openBrowser, failedUrl } = useExternalLink(onOpenLink ?? (url => bridge.openExternalUrl(url)));
   const loupistId = loupist.id;
@@ -149,6 +152,7 @@ function AssetBriefDrawerContent({
   const [points, setPoints] = useState<AssetPricePoint[] | null>(null);
   const [worldBrief, setWorldBrief] = useState<WorldBriefState | null>(null);
   const [worldSettled, setWorldSettled] = useState(false);
+  const [briefExpanded, setBriefExpanded] = useState(false);
 
   const [tasksList, setTasksList] = useState<ScheduledTaskListItem[] | null>(null);
   const [tasksFailed, setTasksFailed] = useState(false);
@@ -225,6 +229,7 @@ function AssetBriefDrawerContent({
       .then(loaded => {
         if (!live) return;
         confirmed.current = loaded.asset.assetId;
+        rememberAssetEntities(bridge, loupistId, { [loaded.asset.assetId]: loaded.entityId ?? null });
         setPage(loaded);
         if (changedWhileOpening.current) {
           changedWhileOpening.current = false;
@@ -366,7 +371,14 @@ function AssetBriefDrawerContent({
   const ticker = page ? assetTicker(page.asset) : null;
   const exchange = page?.asset.reference?.exchange?.trim() || null;
   const name = page
-    ? names({ name: page.asset.name, assetId: page.asset.assetId, symbol: ticker ?? undefined, market: exchange, entityId: page.entityId })
+    ? names({
+        name: page.asset.name,
+        assetId: page.asset.assetId,
+        symbol: ticker ?? undefined,
+        market: exchange,
+        entityId: page.entityId,
+        aliases: page.asset.reference?.aliases,
+      })
     : target.name ?? target.ticker ?? "";
   const busy = checking || Boolean(page?.priceSetupRunning);
 
@@ -502,7 +514,9 @@ function AssetBriefDrawerContent({
     if (!page) return;
     setActionError(null);
     try {
-      setPage(await bridge.assetEntitySet({ loupistId, assetId: page.asset.assetId, entityId: null }));
+      const next = await bridge.assetEntitySet({ loupistId, assetId: page.asset.assetId, entityId: null });
+      rememberAssetEntities(bridge, loupistId, { [next.asset.assetId]: next.entityId ?? null });
+      setPage(next);
       onChanged?.();
     } catch {
       setActionError(t("error.unlink"));
@@ -628,6 +642,10 @@ function AssetBriefDrawerContent({
 
   const activeWorld = page?.entityId && worldBrief?.entityId === page.entityId ? worldBrief : null;
   const worldDescription = activeWorld?.entity?.description?.trim() || null;
+  const parsedSummary = useMemo(
+    () => parseWorldSummary(worldDescription, language),
+    [worldDescription, language],
+  );
 
   const briefItems = useMemo((): BriefItem[] => {
     if (!page) return [];
@@ -651,6 +669,7 @@ function AssetBriefDrawerContent({
       const text = row.group === "lens" && row.sourceTitle && row.sourceTitle !== row.proposition
         ? `${row.sourceTitle} · ${row.proposition}`
         : row.proposition;
+      if (row.group === "added" && isRedundantBriefItem(text, worldDescription)) continue;
       pushItem({
         id: `feed:${row.id}`,
         text,
@@ -672,6 +691,8 @@ function AssetBriefDrawerContent({
     }
 
     for (const { claim, sourceTargets } of activeWorld?.claims ?? []) {
+      const isPlainActive = claim.status === "active" && !claim.invalidAt;
+      if (isPlainActive && isRedundantBriefItem(claim.proposition, worldDescription)) continue;
       const evidence = claim.evidence.find(binding => binding.spanId && sourceTargets[binding.spanId]);
       const sourceTarget = evidence?.spanId ? sourceTargets[evidence.spanId] : undefined;
       pushItem({
@@ -702,7 +723,7 @@ function AssetBriefDrawerContent({
     }
 
     return items;
-  }, [activeWorld, go, loupistId, onOpenSource, page]);
+  }, [activeWorld, go, loupistId, onOpenSource, page, worldDescription]);
 
   const closeButton = <Button type="button" variant="ghost" size="icon-sm" className="asset-drawer-close" aria-label={i18n.t("common:sheet.close")} onClick={onClose}>
     <XIcon aria-hidden="true" />
@@ -743,7 +764,7 @@ function AssetBriefDrawerContent({
           {onAsk ? <Button type="button" size="sm" onClick={() => onAsk(t("drawer.drafts.ask", { subject }))}>
             {t("drawer.askButton", { loupist: loupist.name })}
           </Button> : null}
-          <Button type="button" variant="outline" size="sm" aria-pressed={followed} disabled={followPending}
+          <Button type="button" variant="outline" size="sm" className="asset-drawer-follow-btn" data-followed={followed || undefined} aria-pressed={followed} disabled={followPending}
             aria-disabled={(followed && tasksList === null && !tasksFailed && !unfollowPartialPaused) || undefined}
             onClick={followed ? requestUnfollow : () => void follow()}>
             <StarIcon aria-hidden="true" fill={followed ? "currentColor" : "none"} />
@@ -812,8 +833,12 @@ function AssetBriefDrawerContent({
   const quoteChange = price && points ? priceChange(price, points, exchange) : null;
   const pendingCount = page.sinceRead?.pending ?? 0;
   const worldBuilding = mapProcessing?.kind === "building" || pendingCount > 0;
-  const hasBriefContent = Boolean(worldDescription || read?.latestMove || briefItems.length > 0);
+  const hasBriefContent = Boolean(parsedSummary.prose || parsedSummary.bullets.length > 0 || read?.latestMove || briefItems.length > 0);
   const readSummary = read ? readSentence(read) : null;
+  const clampedBullets = parsedSummary.bullets.length > AUTO_EXPAND_BULLET_CAP && !briefExpanded;
+  const visibleBullets = clampedBullets ? parsedSummary.bullets.slice(0, INITIAL_BRIEF_BULLETS) : parsedSummary.bullets;
+  const hiddenBulletCount = parsedSummary.bullets.length - visibleBullets.length;
+  const hasChangeFeedItems = briefItems.some(item => Boolean(item.change));
 
   return renderDrawerShell(
     <>
@@ -937,7 +962,25 @@ function AssetBriefDrawerContent({
           </div>
 
           {hasBriefContent ? <>
-            {worldDescription ? <p className="asset-drawer-summary">{worldDescription}</p> : null}
+            {parsedSummary.prose ? <p className="asset-drawer-summary">{parsedSummary.prose}</p> : null}
+            {visibleBullets.length > 0 ? <div className="asset-drawer-summary-block">
+              <ul className="asset-drawer-bullets">
+                {visibleBullets.map((bullet, index) => <li key={index} className="asset-drawer-bullet">
+                  {bullet.lead ? <strong className="asset-drawer-bullet-lead">{bullet.lead}: </strong> : null}
+                  <span>{bullet.text}</span>
+                </li>)}
+              </ul>
+              {parsedSummary.bullets.length > AUTO_EXPAND_BULLET_CAP ? <Button
+                type="button"
+                variant="link"
+                size="sm"
+                className="asset-drawer-expand-btn"
+                aria-expanded={briefExpanded}
+                onClick={() => setBriefExpanded(open => !open)}
+              >
+                {briefExpanded ? t("drawer.showLessBrief") : t("drawer.showFullBrief", { count: hiddenBulletCount })}
+              </Button> : null}
+            </div> : null}
             {read?.latestMove && readSummary ? <div className="asset-drawer-read">
               <p className="asset-drawer-summary">
                 {readSummary.text}
@@ -945,22 +988,33 @@ function AssetBriefDrawerContent({
               </p>
               {read.undoMoveId ? <Button type="button" variant="link" size="sm" className="asset-drawer-undo" onClick={() => void undo(read.undoMoveId!)}>{t("verdict.undo")}</Button> : null}
             </div> : null}
-            {briefItems.length > 0 ? <ul className="asset-drawer-facts">
-              {briefItems.map(item => {
-                const status = item.change ? worldChangeStatus(item.change)
-                  : item.claim && briefClaimStatusLabel(claimWords(item.claim, Date.now()), item.claim.invalidAt);
-                return <li key={item.id} className="asset-drawer-fact">
-                  <p>{status ? <strong>{status} · </strong> : null}{item.text}</p>
-                  {(item.date || item.onOpenSource || item.evidence?.length) ? <div className="asset-drawer-fact-meta">
-                    {item.date ? <span>{item.date}</span> : null}
-                    {item.onOpenSource ? <button type="button" className="asset-drawer-source-chip" onClick={item.onOpenSource}>
-                      {item.sourceLabel || t("drawer.openSource")}
-                    </button> : null}
-                    {item.evidence?.length ? <SourceChips evidence={item.evidence} numbers={numbers} onOpen={openEvidence} /> : null}
-                  </div> : null}
-                </li>;
-              })}
-            </ul> : null}
+            {briefItems.length > 0 ? <div className="asset-drawer-facts-block">
+              <h4 className="asset-drawer-facts-heading">{t(hasChangeFeedItems ? "drawer.recentChangesTitle" : "drawer.keyFactsTitle")}</h4>
+              <ul className="asset-drawer-facts">
+                {briefItems.map(item => {
+                  const status = item.change ? worldChangeStatus(item.change)
+                    : item.claim && briefClaimStatusLabel(claimWords(item.claim, Date.now()), item.claim.invalidAt);
+                  const statusTone = item.change
+                    ? item.change.group
+                    : item.claim
+                      ? claimWords(item.claim, Date.now())
+                      : undefined;
+                  return <li key={item.id} className="asset-drawer-fact">
+                    <p className="asset-drawer-fact-text">
+                      {status ? <><span className="asset-drawer-status-pill" data-tone={statusTone}>{status}</span><span className="sr-only"> · </span></> : null}
+                      {formatLargeAmountsInText(item.text, language)}
+                    </p>
+                    {(item.date || item.onOpenSource || item.evidence?.length) ? <div className="asset-drawer-fact-meta">
+                      {item.date ? <span>{item.date}</span> : null}
+                      {item.onOpenSource ? <button type="button" className="asset-drawer-source-chip" onClick={item.onOpenSource}>
+                        {item.sourceLabel || t("drawer.openSource")}
+                      </button> : null}
+                      {item.evidence?.length ? <SourceChips evidence={item.evidence} numbers={numbers} onOpen={openEvidence} /> : null}
+                    </div> : null}
+                  </li>;
+                })}
+              </ul>
+            </div> : null}
             {pendingCount > 0 ? <p className="asset-drawer-muted" role="status">{t("drawer.briefPending", { name, count: pendingCount, formattedCount: formatNumber(pendingCount) })}</p> : null}
           </> : worldBuilding ? <div className="asset-drawer-learning-status" role="status">
             <div className="asset-drawer-learning-head">

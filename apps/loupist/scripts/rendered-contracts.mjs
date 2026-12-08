@@ -990,18 +990,17 @@ export const renderedScenarios = new Map([
       const box = sel => row.querySelector(sel).getBoundingClientRect();
       const bounds = row.getBoundingClientRect();
       const edge = document.elementFromPoint(bounds.left + 2, bounds.top + 4);
-      const askBox = row.querySelector(".following-ask-btn")?.getBoundingClientRect();
       return {
         edgeOpensAsset: row.querySelector("button.following-open").contains(edge),
         narrow: pane.getBoundingClientRect().width,
         wrapped: box(".following-quote").top >= box(".following-names").bottom,
         menuAtTop: box('[aria-haspopup="menu"]').top < box(".following-names").bottom,
-        askFits: !askBox || askBox.right <= bounds.right + 1,
+        noClutterAskBtn: !row.querySelector(".following-ask-btn"),
         overflow: pane.scrollWidth - pane.clientWidth,
       };
     }, list);
     assert.equal(layout.narrow, 520);
-    assert.ok(layout.edgeOpensAsset && layout.wrapped && layout.menuAtTop && layout.askFits && layout.overflow <= 1, JSON.stringify(layout));
+    assert.ok(layout.edgeOpensAsset && layout.wrapped && layout.menuAtTop && layout.noClutterAskBtn && layout.overflow <= 1, JSON.stringify(layout));
     const hanul = list + ' [data-ticker="HNP"] .following-open';
     await probe({ kind: "hit", root: hanul });
     const pane = list + " .following-pane";

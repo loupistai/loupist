@@ -177,7 +177,7 @@ export const botScenarios: PreviewScenario[] = [
         kind: "learning" as const,
         title: ko ? "NVIDIA 렌즈 업데이트 · 주 2회" : "NVIDIA Lens Update · Twice Weekly",
         prompt: ko
-          ? "한국어 격식체로 작업하십시오. 대상은 이 학습 프로그램에 연결된 기존 Lens 주제 페이지 「NVIDIA」입니다. 먼저 해당 페이지를 정확히 읽고 새 증거와 날짜를 기준으로 업데이트를 제안하십시오."
+          ? "이 학습 프로그램에 연결된 기존 Lens 주제 페이지 「NVIDIA」를 최신 상태로 유지합니다. 공시, 공급망 동향, 분기 실적 자료를 점검한 뒤 기존 페이지와 대조해 새 증거와 날짜 기준으로 업데이트를 제안합니다."
           : "Track NVIDIA Lens changes across filings, supply chain updates, and quarterly disclosures. Compare new evidence against the existing page before proposing updates.",
         schedule,
         target: { kind: "new_chat" as const },

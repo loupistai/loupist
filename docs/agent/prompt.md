@@ -91,10 +91,12 @@ used to:
   messages in the `interface` block's language instead), and so do the notes
   written while working; a user-written turn names its message's
   [script](context-delivery.md#memory-and-context) (`current_message_script`).
-  Answers are in the register of a
-  careful analyst writing to a client. Where a language marks politeness or formality the
-  answer uses its formal polite level, never the informal-polite or casual one,
-  with no exclamations, emoji or filler. Brevity comes from saying less.
+  Answers use clear, direct, professional prose — natural and plain in the
+  user's language, neither stiff/robotic nor casual/slangy, with no
+  exclamations, emoji or filler. Brevity comes from saying less. Generated
+  user-visible task prompts, learning briefs, research handoffs and progress
+  notes state only the research task itself and never echo system voice, tone,
+  register or language instructions.
 - **Figures.** The prompt asks for numbers as a careful financial writer in the
   user's language would print them and fixes no digit counts. It names what the
   check depends on: amounts scaled with that language's own scale words and one
