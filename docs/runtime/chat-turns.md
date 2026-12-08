@@ -182,6 +182,15 @@ An orderly quit drains a direct commit that already owns completion. After a
 crash, an uncommitted answer follows stopped-turn recovery and a committed one
 reopens as complete.
 
+#### Receipt bounds
+
+A reply's receipt lists each non-price Memory change the turn could stage.
+Exceeding `MAX_MEMORY_UPDATE_CHANGES` (106) in `domain/chat.rs` refuses the
+receipt and drops the turn's whole save. Items a save leaves out are capped by
+`MAX_DISCARDED_MEMORY_ITEMS` (32), and each title by 160 characters
+(`MAX_DISCARDED_MEMORY_TITLE_CHARS`). Figure-check replay copy stays in
+[Number checks](../analysis/number-checks.md#when-a-number-is-missing).
+
 For turns using Memory save admission, Chat stores the generated answer, checked
 numbers, and published artifacts before waiting to save Memory. The live saving state
 separates remaining storage work from writing the reply. The save waits in FIFO

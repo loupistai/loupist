@@ -5,14 +5,16 @@ Static tool names, routes and evidence rules live in the catalog and `SYSTEM.md`
 ## Tool contracts and turn preparation
 
 `agent/tool-catalog.json` owns static names, broker routes, Memory permission
-classes, component membership, schemas and descriptions. Its `progress` metadata
-is for Chat presentation, not model input. Each tool step in `ChatProgress` carries the
-host's `toolName`; the renderer recognizes steps by it (a `chart_publish` step reserves
-a chart card, a `grid_publish` step a table card) and shows a step whose label is that
-tool's catalog wording in the interface language from `toolProgress` in the Chat locale
-files. The English entries must equal the catalog, so a tool that gains progress labels
-needs both locales; labels the host composes itself (`Opened {connection}`, `Reading
-{host}`) stay as sent. Rust derives the permitted surface;
+classes, component membership, schemas and descriptions.
+
+| Contract | Keep in step |
+| --- | --- |
+| Catalog progress wording | `progress` is Chat presentation, not model input. The English `toolProgress` string equals the catalog wording. |
+| Both Chat locales | A tool that gains progress labels needs `toolProgress` in `en/chat.json` and `ko/chat.json`. |
+| `world_changes` | The same Memory-read row as `world_read`. `toolProgress.world_changes` repeats the `world_read` strings in both locales. |
+| Plugin labels | Host-composed labels (`Opened {connection}`, `Reading {host}`) stay as sent. A bundled plugin display name is sent as composed text and has no locale key. |
+
+Each tool step in `ChatProgress` carries the host's `toolName`; the renderer recognizes steps by it (a `chart_publish` step reserves a chart card, a `grid_publish` step a table card). Rust derives the permitted surface;
 service handlers independently validate arguments, ownership and evidence.
 Bot Home has three core waiting-item tools. `attention_list` returns the owner's
 open proposals, checks, handoffs, offers, questions and watch alerts without
@@ -28,9 +30,6 @@ proposal remains subject to confirmation.
 Host-handled `as_of` treats null as absent and rejects other non-string values;
 non-null optional `world_read` revision, span and center-node IDs must be bounded
 strings.
-`world_changes` is the same Memory-read row as `world_read`. Its progress labels
-match `world_read`, so `toolProgress.world_changes` in both Chat locales must
-repeat those English strings.
 The runtime profile advertises a native finance tool only when its vendor's exact
 capability is enabled; `defillama_read` requires `defillama.tvl`.
 Each execution checks the Chat's live database binding without loading its

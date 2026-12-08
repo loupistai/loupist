@@ -191,7 +191,7 @@ text looks like a credential; the refusal is a tool refusal with reason
 
 ## Code
 
-- Memory writes / World: `src-tauri/src/knowledge/`, `src-tauri/src/commands/knowledge.rs`, `src-tauri/src/commands/memory_updates.rs`
+- Memory writes / World: `src-tauri/src/knowledge/`, `src-tauri/src/commands/knowledge.rs`, `src-tauri/src/commands/records.rs` (`chat_memory_set_aside`), `src-tauri/src/commands/tool_executor.rs`
 
 A retained original and a filed subject page are separate receipts: with saving
 on, named or attached originals used for answer facts become Sources, and

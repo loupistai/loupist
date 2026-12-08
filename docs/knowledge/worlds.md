@@ -677,18 +677,19 @@ and possibly published work keeps its status; calls already spent stay recorded 
 the row and none is sent again. The pass reads each waiting span once per process,
 changes nothing when run again, and logs only how many jobs left the queue.
 
-### Keeping the Mac awake
+### Keeping the computer awake
 
 Loupist settings → World building offers one application-wide choice, off by default:
-keep this Mac awake during World building (`keep_awake` in the host
-`application_settings` row, read once at startup). Rust holds a single
+keep this computer awake while World is being built (`keep_awake` in the host
+`application_settings` row, read once at startup). The control is hidden when the
+platform reports the choice unsupported. On a Mac, Rust holds a single
 `PreventUserIdleSystemSleep` IOKit assertion exactly while the choice is on, World
 jobs are running and the Mac is not on battery or UPS power; an unknown power source
 counts as AC (`power.rs`). The display may still sleep and closing the lid still
 sleeps the Mac. While the hold is wanted the graph worker re-checks the power source
 every minute, so unplugging releases it; a queue that cannot move on its own
 (stalled, blocked, waiting for a provider) releases it too, and shutdown drops it.
-The panel shows "Keeping this Mac awake · n sources left" while it holds. Work cut
+The panel shows "Keeping this computer awake · n sources left" while it holds. Work cut
 off by sleep with the choice off resumes as [interruptions](#queue-and-interruptions)
 describe. Other platforms report the choice as unsupported and the panel hides it.
 

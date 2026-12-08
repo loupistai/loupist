@@ -129,7 +129,7 @@ Unspecified costs produce a before-cost result. Prices without total-return adju
 
 ## Code
 
-- Calculations and sensitivity ranges: `src-tauri/src/calculations/`, `src-tauri/src/commands/tool_executor/sensitivity.rs`, `src-tauri/src/domain/answer_checks.rs`, `src/components/assets/SensitivityCard.tsx`, `src/components/assets/sensitivityText.ts`
+- Calculations and DCF grids: `src-tauri/src/calculations/` (`DcfGrid` and `ReverseDcf` in `src-tauri/src/calculations.rs`), `src-tauri/src/domain/answer_checks.rs`
 
 A figure cited to a Python step opens **Show the math**. The step lists the
 code, admitted reads and output. **Run again on the same data** starts the

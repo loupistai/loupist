@@ -15,8 +15,9 @@ names use `loupist`. The configured GitHub repository is `loupistai/loupist`.
 | Current task state | Its author and receiver, in the PR or handoff message | On switching sessions or transferring unfinished work. Keep durable decisions in the owning guide section. |
 
 Search with `python3 scripts/guide.py <topic>`. It returns up to twelve section
-addresses from Git-visible guides, including new uncommitted pages. When a title
-misses, search the body with `rg`. Run `python3 scripts/guide.py --check` after
+addresses from Git-visible guides, heading matches first and then section text.
+When more sections match, it says to pass fewer words. When nothing matches,
+search the code with `rg`. Run `python3 scripts/guide.py --check` after
 changing routes. Every gate and CI run checks it too. Inspect Git-visible new files with
 `git ls-files -o --exclude-standard` and review their contents before commit. Keep private notes, plans and task state outside the repository, and run artifacts
 in the ignored `output/`. Setup in a clean checkout uses the guidance at that revision.
@@ -34,6 +35,16 @@ Check only reviewed entry points into Git: `.cursor/worktrees.json`,
 `.cursor/environment.json`, `.codex/environments/environment.toml` and the
 cloud-only setup hook in `.claude/settings.json`. Tool-local permissions, chat
 histories, other hooks and personal skills belong to their developer.
+
+## When changing X, also check Y
+
+| When you change | Also check |
+| --- | --- |
+| A provider row, sign-in, or manifest capability (`isolated_inference`, native search) | `provider-manifest.json`; `world-model-defaults.json` and frozen `providers/world_defaults_earlier.json`; `world_defaults::new_settings` (`commands/loupist.rs`); `an_earlier_list_chose` (`providers/world_defaults.rs`, called from `knowledge/graph_jobs.rs`); Settings and onboarding `ProviderWays`; both Chat locales. Owning pages: [Providers](../runtime/providers.md), [World building model](../knowledge/world-search.md#world-building-model). |
+| A Tauri command or its request/response | `command_signatures` and `generate_handler!` (`bridge_contract.rs`, `lib.rs`); regenerate contracts, do not hand-edit `src/contracts/generated/`; `tauriBridge.ts` and `mockBridge.ts` in the same change. Owning page: [Bridge contracts](tests.md#bridge-contracts). |
+| Native browser tabs or workspace restore | `useNativeBrowserTabs`; `useWorkspacePanel` calls `browserTabsReset` before it reads saved tabs; `BrowserManager::reset` / `browser_tabs_reset` closes the child webviews. Owning pages: [Workspace panel](../ui/workspace-panel.md), [Evidence and the browser](../ui/evidence-browser.md). |
+| Tool catalog `progress` text, or a bundled plugin display name | English catalog string; `toolProgress` in `en/chat.json` and `ko/chat.json`. `world_changes` repeats `world_read`. Plugin display names are sent as composed text and have no locale key. Owning page: [Tool catalog](../agent/tools.md). |
+| A Chat save, Memory receipt, or figure warning | `MAX_MEMORY_UPDATE_CHANGES` (106) refuses the whole save; `MAX_DISCARDED_MEMORY_ITEMS` (32) and title length 160 (`domain/chat.rs`). Figure `comparisonReplay` copy is `figureWarning` in both Chat locales. Owning pages: [Receipt bounds](../runtime/chat-turns.md#receipt-bounds), [Number checks](../analysis/number-checks.md#when-a-number-is-missing). |
 
 ## Code cleanup
 

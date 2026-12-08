@@ -1,6 +1,6 @@
 # Repository guide
 
-`python3 scripts/guide.py <words>` searches titles and paths, then section text if needed.
+`python3 scripts/guide.py <words>` returns at most twelve sections, heading matches first, then section text.
 Open one result with `python3 scripts/guide.py 'path#heading'`. For an
 implementation term, use `rg -n '<term>' docs apps/loupist/src apps/loupist/src-tauri/src`.
 

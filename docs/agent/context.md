@@ -2,7 +2,7 @@
 
 Rust seals context in a fixed order with byte bounds. The Loupist's saved followed list supplies identities only. Delivery under a cutoff is in [Context delivery](context-delivery.md).
 
-## Memory and context
+## Sealed bounds
 
 What a turn may save, and how it should discover evidence before answering, is in [Context delivery](context-delivery.md#memory-and-context). The bounds below are what Rust actually seals.
 

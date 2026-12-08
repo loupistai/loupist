@@ -67,10 +67,27 @@ def headings(path):
     return result
 
 
+LIMIT = 12
+MORE = "More sections match. Pass fewer, more specific words."
+
+
+def term_in(term, text):
+    """Substring match. A trailing s is optional (`tabs` matches `tab`) once the stem has three letters."""
+    if term in text:
+        return True
+    return len(term) >= 4 and term.endswith("s") and term[:-1] in text
+
+
+def present(ranked):
+    shown = [ref for _, ref in sorted(ranked)[:LIMIT]]
+    if len(ranked) > LIMIT:
+        shown.append(MORE)
+    return shown
+
+
 def find_sections(guides, query):
     terms = query.lower().replace("-", " ").split()
-    found = []
-    body_matches = []
+    hits = []
     for path in guides:
         sections = list(headings(path).items())
         for n, (anchor, (start, level, title)) in enumerate(sections):
@@ -78,20 +95,34 @@ def find_sections(guides, query):
             haystack = f"{path.as_posix().lower()} {label}".replace("-", " ")
             ref = f"{path.as_posix()}#{anchor}"
             index = path.parent == Path("docs")
-            if all(term in haystack for term in terms):
-                rank = (-sum(term in label for term in terms), index, level)
-                found.append((rank, ref))
+            label_hits = sum(term_in(term, label) for term in terms)
+            if all(term_in(term, haystack) for term in terms):
+                # Heading matches sort ahead of body matches. Within each group, more title words win.
+                hits.append(((0, -label_hits, index, level), ref))
             else:
                 # Attribute body hits to the nearest heading, without returning the page.
                 end = sections[n + 1][1][0] if n + 1 < len(sections) else None
                 body = " ".join(lines(path)[start:end]).lower()
-                if all(term in body for term in terms):
-                    body_matches.append(((0, index, level), ref))
-    hits = found or body_matches
+                if all(term_in(term, body) for term in terms):
+                    hits.append(((1, -label_hits, index, level), ref))
     if not hits:
         raise SystemExit("No matching section. Search the code with rg -n.")
-    for _, ref in sorted(hits)[:12]:
+    for ref in present(hits):
         print(ref)
+
+
+def readable_guides(files):
+    guides = {
+        p
+        for p in files
+        if p.suffix == ".md" and p.parts[0] == "docs"
+    } | EXTERNAL_GUIDES
+    # Do not follow a guide symlink into another checkout or private host files.
+    return {
+        p
+        for p in guides
+        if p in files and (ROOT / p).is_file() and (ROOT / p).resolve() == ROOT / p
+    }
 
 
 def read_section(guides, ref):
@@ -158,12 +189,7 @@ def main():
         for p in files
         if p.suffix == ".md" and p.parts[0] == "docs"
     } | EXTERNAL_GUIDES
-    # Do not follow a guide symlink into another checkout or private host files.
-    readable = {
-        p
-        for p in guides
-        if p in files and (ROOT / p).is_file() and (ROOT / p).resolve() == ROOT / p
-    }
+    readable = readable_guides(files)
     if args.check and readable != guides:
         invalid = sorted(str(p) for p in guides - readable)
         raise SystemExit("Missing or linked guide: " + ", ".join(invalid))
