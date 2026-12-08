@@ -367,6 +367,90 @@ class ReleaseAssetsContractTest(unittest.TestCase):
         write_json(receipt, sealed)
         self.refused("product acceptance candidate-set digest", *verify)
 
+    def test_stable_vm_receipt_binds_disclosure_evidence_and_candidate(self):
+        profile = json.loads(self.profile.read_text())
+        team = "ABCDE12345"
+        profile["macos_signing"].update(mode="developer-id", team_id=team)
+        write_json(self.profile, profile)
+        report = json.loads(self.report.read_text())
+        report["macos_signing"].update(
+            mode="developer-id",
+            team_id=team,
+            notarized=True,
+            designated_requirement=(
+                'identifier "com.monarchjuno.loupist" and anchor apple generic and '
+                "certificate 1[field.1.2.840.113635.100.6.2.6] and "
+                "certificate leaf[field.1.2.840.113635.100.6.1.13] and "
+                f"certificate leaf[subject.OU] = {team}"
+            ),
+        )
+        write_json(self.report, report)
+        assets = self.assemble()
+        metadata = ["--release-metadata", assets / "RELEASE-METADATA.json"]
+        receipt = self.root / "qualification.json"
+        digest = sha256(assets / "SHA256SUMS")
+        verify = [
+            "release-qualification.py",
+            "verify",
+            *QUALIFY,
+            *metadata,
+            "--receipt",
+            receipt,
+        ]
+        for method, disclosure in [
+            ("candidate-in-virtual-machine", "None."),
+            ("staged-signed-migration", "Public native update pending."),
+        ]:
+            with self.subTest(method=method):
+                self.script(
+                    "release-qualification.py",
+                    "write",
+                    *QUALIFY,
+                    *metadata,
+                    "--previous-tag",
+                    "v0.0.0",
+                    "--update-check",
+                    method,
+                    "--product-acceptance",
+                    "clean-virtual-machine",
+                    "--unperformed-checks",
+                    disclosure,
+                    "--macos-evidence-url",
+                    "https://example.org/update",
+                    "--macos-product-acceptance-evidence-url",
+                    "https://example.org/install",
+                    "--macos-candidate-set-sha256",
+                    digest,
+                    "--output",
+                    receipt,
+                )
+                self.script(*verify)
+                sealed = json.loads(receipt.read_text())
+                update = sealed["platforms"]["macos-aarch64"]
+                for key, value, message in [
+                    ("candidate_set_sha256", "0" * 64, "candidate-set digest"),
+                    (
+                        "evidence_url",
+                        "https://user@example.org/update",
+                        "credential-free",
+                    ),
+                ]:
+                    write_json(
+                        receipt,
+                        {
+                            **sealed,
+                            "platforms": {"macos-aarch64": {**update, key: value}},
+                        },
+                    )
+                    self.refused(message, *verify)
+                write_json(receipt, {**sealed, "unperformed_checks": ""})
+                self.refused(
+                    "disclosure"
+                    if method == "staged-signed-migration"
+                    else "unperformed checks",
+                    *verify,
+                )
+
     def test_promotion_verifies_qualification_and_live_product_refs(self) -> None:
         text = QUALIFICATION.split("\n  promote:\n", 1)[1]
         self.assertIn(

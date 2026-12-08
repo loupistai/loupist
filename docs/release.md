@@ -195,7 +195,7 @@ ordinary reopen. Record this as `staged-signed-migration` with
 `public_native_update: pending`. The normal clean Mac, Windows installed-app,
 signature, provenance and protected reviewer checks still apply.
 
-Dispatch the reviewed verifier from the immutable operations tag
+For that release, dispatch the reviewed verifier from the immutable operations tag
 `v0.2.0-qualification.1`. It accepts only the original product tag, source,
 producer, draft and sealed asset set. This operations tag creates no packages.
 After publication, use a separate disposable guest with the signed predecessor
@@ -243,10 +243,10 @@ developer's daily-use machine or on a production network.
    credential-free HTTPS evidence for the macOS candidate.
 6. Copy `release_run_id` and `candidate_release_id` from the publish job summary
    on the successful Loupist Release run that staged the draft. Dispatch
-   `release-qualification.yml` from the draft tag, or from
-   `v0.2.0-qualification.1` for the staged 0.2.0 migration, with those IDs, the installed
-   predecessor, and the macOS evidence, digest, methods and disclosure. macOS
-   preflight uses the assembled artifact retained by that staging run. Review
+   `release-qualification.yml` from the draft tag with those IDs, the installed
+   predecessor, the measured Windows installer digest, and the evidence URLs,
+   candidate digest, methods and disclosure. The macOS preflight uses the
+   assembled artifact retained by that staging run. Review
    its same-attempt receipt in the summary before approving `stable-release`.
 7. After the 14-day assembled artifact expires, the workflow offers the
    protected recovery job. Approve `release-qualification` to let its Ubuntu job
@@ -255,6 +255,15 @@ developer's daily-use machine or on a production network.
    If a failed-job retry would reuse a receipt or recovery download from an
    earlier attempt, rerun all jobs or dispatch the same immutable tag again.
 
+If the signed draft predates the reviewed qualification workflow, tag the merged
+operations commit on `main` as `vX.Y.Z-qualification.N` (N starts at 1).
+The operations commit must descend from the annotated product tag and differ
+only in the eight operations files allowed by the workflow. Dispatch from the
+operations tag with the original product tag as `candidate_tag`. For the sealed
+`v0.2.1` draft, use `v0.2.1-qualification.1`, release run `47943503965` and
+draft ID `473077261`. The release build excludes operations tags. Stable tags
+that include this workflow support both VM methods directly.
+
 Qualification schema 3 binds the installed Windows x64 acceptance URL and its measured installer SHA-256 to the release metadata. The macOS update and product acceptance records apply to the full candidate set. The receipt records the channel and signing mode, method and result
 (`passed`, `not_performed`, or `staged_migration_passed`) for each check, evidence URLs, the sealed candidate
 digest, and one plain-text `unperformed_checks` line. It never labels a substitute
@@ -262,24 +271,26 @@ RC update as a test of the candidate. The workflow prints the receipt in its sum
 
 | Input | Allowed values |
 | --- | --- |
-| `update_check` | `candidate-on-isolated-machine`, `candidate-in-virtual-machine`, `staged-signed-migration` (0.2.0 only), `not-performed-on-candidate` |
+| `update_check` | `candidate-on-isolated-machine`, `candidate-in-virtual-machine`, `staged-signed-migration`, `not-performed-on-candidate` |
 | `product_acceptance` | `clean-isolated-machine`, `clean-virtual-machine`, `separate-user-account`, `not-performed` |
 
-`channel: stable` requires the first value of each choice. Beta requires product
-acceptance; it can record an unperformed candidate update with an explicit
-explanation. If an RC was published, substitute evidence can cover a real
-RC-to-RC update before promotion. For a direct stable draft, describe any
-substitute check you performed and disclose any omission. For stable v0.2.0, a clean Apple Silicon VM qualifies for both the Developer ID
-product install and the genuine signed v0.1.13 in-app upgrade. Record the VM
-method for each check, identify the exact signed builds and sealed asset digest,
-and reopen the candidate to confirm the predecessor’s saved data persists.
-Other stable versions retain the isolated-machine requirement. An evidence URL
-is required for each performed check. An unperformed update may carry a
-substitute evidence URL or be empty. Beta always requires a non-empty
-`unperformed_checks` line, including an explicit statement when no checks were
-omitted. The approved v0.2.0 VM checks count as performed when both receipts are present.
-Other methods require a disclosure whenever either choice differs from its first value. A VM records its
-actual method, never isolated-machine.
+Stable releases require both the update and clean product checks. For a
+`developer-id` stable release, either check can run on a disposable Apple
+Silicon VM. Record `clean-virtual-machine` for a clean VM install and
+`candidate-in-virtual-machine` for a genuine in-app upgrade. For a staged
+migration, install the verified signed updater payload over the predecessor on
+the VM, reopen the app and verify saved data. Pair `staged-signed-migration`
+with `clean-virtual-machine` and disclose the pending public native update.
+After promotion, verify the native update from the public feed before release
+completion. Self-signed stable releases require both isolated-machine methods.
+
+Supply a credential-free HTTPS evidence URL for each performed check. Include
+one plain-text disclosure line whenever either method uses a VM or a check is
+omitted. Use `None.` only when every check was performed. Beta requires product
+acceptance and a disclosure line even when all checks were performed. For an
+unperformed Beta update, record any substitute evidence (such as an RC-to-RC
+update) and explain what remains untested.
+
 For Beta promotion the current draft title must end in `(Beta)` and its body must
 contain the whole explanation line, allowing whitespace normalization and the
 `- Not checked:` presentation prefix; a substring does not qualify. RC notes say
@@ -288,7 +299,7 @@ Edit the stable draft notes before qualification and promotion. The promotion
 job publishes the existing candidate bytes. End-to-end verification requires a
 real draft and an approved promotion.
 
-For direct Beta qualification, resolve Latest before the update check and keep
+For a draft with a published stable predecessor, resolve Latest before the update check and keep
 the tag you installed in `predecessor`.
 
 ```sh
@@ -299,12 +310,11 @@ predecessor=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
 After both checks pass in an isolated macOS VM, set `tag` to the draft tag,
 `digest` to the digest from step 1 and the evidence URL variables to the records
 from steps 2 and 5. Use `None.` for `unperformed_checks` only if no checks were
-omitted, and put that same line in the Beta draft notes.
+omitted. For Beta, put that same line in the draft notes. Set `qualification_ref`
+to the reviewed operations tag when qualifying an older signed draft.
 
 ```sh
-qualification_ref="$tag"
-if [ "$update_check" = staged-signed-migration ]; then qualification_ref=v0.2.0-qualification.1; fi
-gh workflow run release-qualification.yml --repo "$repo" --ref "$qualification_ref" \
+gh workflow run release-qualification.yml --repo "$repo" --ref "${qualification_ref:-$tag}" \
   -f "candidate_tag=$tag" -f "predecessor_tag=$predecessor" \
   -f "release_run_id=$release_run_id" -f "candidate_release_id=$candidate_release_id" \
   -f "macos_candidate_set_sha256=$digest" \

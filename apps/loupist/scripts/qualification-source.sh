@@ -20,8 +20,23 @@ if [[ "$GITHUB_REF_NAME" == v0.2.0-qualification.1 ]]; then
   source=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/10707f905b4b43196c9414639632029a1819ccb4" --jq '.object.sha')
   test "$source" = 8494aabd7d5b4364ab2d4521a934de12823a7478
   echo "$source"
+elif [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-qualification\.[1-9][0-9]*$ ]]; then
+  test "${GITHUB_REF_NAME%-qualification.*}" = "$CANDIDATE_TAG"
+  # The remote operations tag (annotated or lightweight) must still select this checkout.
+  operations_commit=$(git ls-remote --exit-code origin "$GITHUB_REF" "$GITHUB_REF^{}" |
+    awk -v ref="$GITHUB_REF" '
+      $2 == ref { tag=$1; tags++ }
+      $2 == ref "^{}" { peeled=$1; peels++ }
+      END { if (tags != 1 || peels > 1) exit 1; print (peels ? peeled : tag) }
+    ')
+  test "$operations_commit" = "$(git rev-parse HEAD)"
+  api="repos/$GITHUB_REPOSITORY/git"
+  object=$(gh api "$api/ref/tags/$CANDIDATE_TAG" --jq 'select(.object.type == "tag") | .object.sha')
+  [[ "$object" =~ ^[0-9a-f]{40}$ ]] || exit 1
+  source=$(gh api "$api/tags/$object" --jq 'select(.object.type == "commit") | .object.sha')
+  [[ "$source" =~ ^[0-9a-f]{40}$ ]] || exit 1
+  echo "$source"
 else
   test "$GITHUB_REF_NAME" = "$CANDIDATE_TAG"
-  test "$UPDATE_METHOD" != staged-signed-migration
   git rev-parse HEAD
 fi

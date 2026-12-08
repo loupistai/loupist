@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       candidate_tag:
-        description: Stable product tag. Select its matching ref, or the approved v0.2.0 qualification ref for staged migration.
+        description: Stable product tag. Select that tag or its reviewed vMAJOR.MINOR.PATCH-qualification.N ref.
         required: true
         type: string
       release_run_id:
