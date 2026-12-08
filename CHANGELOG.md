@@ -9,7 +9,7 @@
 - Chat can still ask a question that needs an answer while a reply is being written. Charts, tables, documents, proposals, and other result cards appear after the prose finishes.
 - Checked numbers stay in the sentence without a question mark or an orange dashed mark. A data source can name its own units, including Korea Investment & Securities figures in millions of won.
 - Answers lead with the result. They leave out tool narration and a repeated source list. Verified figures still open their detail, and sources remain in the Sources drawer. One Bot reply can open up to 12 research sessions.
-- A World can hold 50,000 nodes and 100,000 claims. Background work runs up to four jobs and eight model calls at once. Learning allows 1,000 requests a day, and one World source can be 4 MB.
+- A World can hold 50,000 nodes and 100,000 claims. Its saved snapshot stays under 900 MB, below SQLite's 1 GB limit. Background work runs up to four jobs and eight model calls at once. Learning allows 1,000 requests a day, and one World source can be 4 MB.
 - Windows x64 can ship as a Microsoft Store package. When the Store installed Loupist, updates stay with the Store.
 
 ## 0.2.1 - 2026-12-08

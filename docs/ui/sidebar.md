@@ -68,7 +68,9 @@ an earlier turn leads to the specific connection and tool. Allowing or denying
 that tool clears its pending reviews for the same Loupist. Live questions,
 forwarded questions, task proposals and dated observations keep their own IDs.
 A scope that temporarily cannot be read retains its last known rows and is
-marked unavailable. The sidebar count, worklist, inline controls and turn
+marked unavailable. The sidebar count keeps that number with a plus. The worklist
+says some requests could not be updated. The button's name says the count is last
+known. The sidebar count, worklist, inline controls and turn
 Activity read the same committed snapshot. Returning to the window refreshes
 that snapshot while the live listener stays attached. A provider status change also
 refreshes the snapshot so an open Schedule shows the model that will run and whether

@@ -692,7 +692,8 @@ characters inspected, then dropped) into typed kinds: `plan_limit`,
 `plan_not_eligible`, `out_of_credit`, `model_gone`,
 `needs_reconnect`, `rate_limited`, `offline`, `provider_unavailable` and
 `context_too_long`. Exact plan and account codes match before the generic 429 and
-403 patterns, so a plan limit never enters the busy retry and an ineligible plan
+403 patterns, and ChatGPT's subscription-sharing usage-limit prose matches that
+same plan limit, so a plan limit never enters the busy retry and an ineligible plan
 never reads as a sign-in problem. A stored kind this build does not know reads as
 `other`. No provider text reaches the renderer. A busy key or local account counts down
 and retries by itself twice, then says "try again later". The wait is the provider's own

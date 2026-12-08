@@ -71,6 +71,8 @@ impl ProviderFailure {
         // cannot be shared into "reconnect".
         if any(&[
             "subscription_sharing_usage_limit_exceeded",
+            // Pi turns the same ChatGPT refusal into a sentence, with no JSON code.
+            "subscription sharing usage limit",
             "usage_limit_reached",
             "usage_not_included",
         ]) {
@@ -357,6 +359,10 @@ mod tests {
             // Sign in with ChatGPT (SIWC) on api.openai.com.
             (
                 "429 OpenAI API error: {\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\",\"message\":\"Rate limit for org-abc123\"}}\nCheck your ChatGPT usage: https://chatgpt.com/settings/usage",
+                ProviderFailure::PlanLimit,
+            ),
+            (
+                "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.",
                 ProviderFailure::PlanLimit,
             ),
             (

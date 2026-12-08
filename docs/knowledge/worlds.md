@@ -562,10 +562,10 @@ identity: an old worker cannot record calls or publish after reclamation.
   `failed_extraction`. It records `failure.kind` and does not quarantine the World
   or become `reconciled_without_retry`.
 - **The World is nearly full**: before the first paid call, a head that already
-  holds at least 95% of the node limit or the claim limit pauses as `paused_budget`
-  with `failure.kind` `world_full`. The later hard limit still applies. Resume does
-  not clear this pause; only Try again checks the limit again, and no model call
-  is made while the head is still that full.
+  holds at least 95% of the node limit, the claim limit, or the 900 MB snapshot
+  limit pauses as `paused_budget` with `failure.kind` `world_full`. The later hard
+  limit still applies. Resume does not clear this pause; only Try again checks the
+  limit again, and no model call is made while the head is still that full.
 
 A queued Source span also waits on the local-day allowance (`scheduled_tasks::allowance`).
 An automatic episode can start with six daily calls left, or with fewer when
@@ -998,8 +998,10 @@ the registered workspace binding and hold its lifecycle lock for the checkout.
 
 Full World reads use `Tier::All`. Extraction and due-ending scheduling request
 `Tier::Live`. Both scopes cover the same claims in Release A, which supports
-100,000 claims and 50,000 nodes per World. Connections takes its data from the
-publication body. [Release gate for table-backed Worlds](../runtime/storage-authority.md#world-storage-release-gate)
+100,000 claims and 50,000 nodes per World. The sealed snapshot must also stay
+under 900 MB (`MAX_WORLD_SNAPSHOT_BYTES`), below SQLite's 1 GB bind ceiling, so a
+legal node count cannot fail at bind time with `SQLITE_TOOBIG`. Connections takes
+its data from the publication body. [Release gate for table-backed Worlds](../runtime/storage-authority.md#world-storage-release-gate)
 
 ### Retained World revisions and checkpoints
 

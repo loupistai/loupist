@@ -495,6 +495,7 @@ fn e2e_provider_failure_detail(message: &str) -> &'static str {
             &["auth storage lock", "failed to acquire auth storage lock"],
             "credential_store_lock",
         ),
+        (&["subscription sharing usage limit"], "plan_limit"),
         (
             &["oauth refresh failed", "openai codex token refresh error"],
             "oauth_refresh",

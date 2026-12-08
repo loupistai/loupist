@@ -26,7 +26,7 @@ use super::super::graph_jobs::{
 use super::super::model::{
     AssertionLink, AssertionSources, AssertionWitness, GraphNode, PassageRange, StatedEnd,
     TimePoint, TimePrecision, WorldTemporal, CONFLICTS_WITH_CLAIM, END_BASIS, MAX_WORLD_CLAIMS,
-    MAX_WORLD_NODES, SUPERSEDED_BY_CLAIM, SUPERSEDED_BY_SPAN,
+    MAX_WORLD_NODES, MAX_WORLD_SNAPSHOT_BYTES, SUPERSEDED_BY_CLAIM, SUPERSEDED_BY_SPAN,
 };
 use super::super::world_episodes::{EndBasis, ReferenceBasis};
 use super::super::world_identity_log::{ClaimMove, ResolutionOrigin, Resolved};
@@ -344,9 +344,9 @@ where
     let owner = job.loupist_id.clone();
     let full = match blocking(store, settings, move |store, _| {
         store.read(|read| {
-            let (nodes, claims) =
+            let (nodes, claims, snapshot_bytes) =
                 crate::knowledge::world_store::live_size(read.tx, &owner, &world)?;
-            Ok(world_is_full(nodes, claims))
+            Ok(world_is_full(nodes, claims, snapshot_bytes))
         })
     })
     .await
@@ -914,12 +914,14 @@ fn suspended(wall_started: SystemTime, started: Instant) -> bool {
     wall.saturating_sub(started.elapsed()) > SUSPEND_GAP
 }
 
-/// The head already holds at least 95% of the node or claim limit.
-pub(crate) fn world_is_full(nodes: usize, claims: usize) -> bool {
+/// The head already holds at least 95% of the node, claim, or snapshot-byte limit.
+pub(crate) fn world_is_full(nodes: usize, claims: usize, snapshot_bytes: usize) -> bool {
     fn reached(count: usize, limit: usize) -> bool {
         count.saturating_mul(100) >= limit.saturating_mul(95)
     }
-    reached(nodes, MAX_WORLD_NODES) || reached(claims, MAX_WORLD_CLAIMS)
+    reached(nodes, MAX_WORLD_NODES)
+        || reached(claims, MAX_WORLD_CLAIMS)
+        || reached(snapshot_bytes, MAX_WORLD_SNAPSHOT_BYTES)
 }
 
 /// End an attempt that did not publish. With no paid attempt it can run again;

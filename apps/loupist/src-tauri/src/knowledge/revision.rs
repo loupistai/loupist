@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use super::authority::{require_edit, require_record, OwnedRecordState};
 use super::canonical::{canonical_string, from_json, revision_digest, to_value};
 use super::error::{KnowledgeError, KnowledgeResult};
 use super::model::{
     mint_id, validate_digest, validate_knowledge_id, validate_optional_knowledge_id, validate_time,
-    EvidenceRevision, RecordKind, RecordRevision,
+    EvidenceRevision, RecordKind, RecordRevision, MAX_WORLD_SNAPSHOT_BYTES,
 };
 
 #[derive(Debug, Clone)]
@@ -109,6 +109,21 @@ pub(super) fn normalize_dependencies(
     Ok(normalized)
 }
 
+/// Refuse a World snapshot before SQLite binds it. The product cap stays under
+/// the default 1_000_000_000-byte ceiling, and a connection can set a lower
+/// `SQLITE_LIMIT_LENGTH` for tests.
+pub(super) fn ensure_world_snapshot_fits(
+    connection: &Connection,
+    bytes: usize,
+) -> KnowledgeResult<()> {
+    let sqlite_limit = connection.limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH)?;
+    let under_sqlite = usize::try_from(sqlite_limit).unwrap_or(0).saturating_sub(1);
+    if bytes > MAX_WORLD_SNAPSHOT_BYTES.min(under_sqlite) {
+        return Err(KnowledgeError::Invalid("world snapshot is too large"));
+    }
+    Ok(())
+}
+
 pub(super) fn current_head(
     tx: &Transaction<'_>,
     record_id: &str,
@@ -145,6 +160,9 @@ pub(super) fn publish_revision(
     let digest = revision_digest(module.kind, payload, &dependencies)?;
     let revision_id = mint_id("rev");
     let payload_json = canonical_string(payload);
+    if module.kind == RecordKind::World {
+        ensure_world_snapshot_fits(tx, payload_json.len())?;
+    }
     let dependency_json = canonical_string(&to_value(&dependencies)?);
     // The transaction replaces the current document atomically. Readers never
     // observe a missing head, and rollback restores the previous body in full.

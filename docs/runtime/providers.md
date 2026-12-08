@@ -199,7 +199,9 @@ files left by an interrupted process before another support operation starts.
 While a provider needs reconnect or carries a notice, World processing and method
 learning wait on it. Background inference records its outcomes too: Pi passes the
 provider's error text (at most 8,192 characters) to Rust only for this
-classification, and a completed call clears the hold. For a plan limit or out of
+classification, and a completed call clears the hold. ChatGPT's subscription-sharing
+usage limit is the same plan limit when Pi reports it as prose instead of the
+`subscription_sharing_usage_limit_exceeded` code. For a plan limit or out of
 credit, one background attempt per 30-minute window
 (`PROBE_WINDOW_MS`, claimed once in `provider_probe`) lets an account that
 recovered on its own clear; a reconnect or an ineligible plan waits for the user.

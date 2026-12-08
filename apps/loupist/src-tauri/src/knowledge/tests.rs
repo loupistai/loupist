@@ -1227,6 +1227,115 @@ fn world_size_caps_are_enforced() {
 }
 
 #[test]
+fn world_snapshot_byte_cap_refuses_before_sqlite_toobig() {
+    let (_directory, store) = open_store();
+    let record = create(&store, "loupist-bytes", RecordKind::World, "Wide nodes");
+    let wide_node = |id: &str| {
+        let wide = "w".repeat(4_000);
+        let mut properties = BTreeMap::new();
+        for index in 0..6 {
+            properties.insert(format!("p{index}"), Value::String(wide.clone()));
+        }
+        let mut row = node(id, "Firm", "concept", properties);
+        row.description = wide;
+        row
+    };
+    let publish = |record_id: &str, expected: Option<String>, nodes: Vec<GraphNode>| {
+        store.seal_world(SealWorld {
+            loupist_id: "loupist-bytes".into(),
+            record_id: record_id.to_string(),
+            expected_revision_id: expected,
+            at_ms: AT,
+            nodes,
+            claims: Vec::new(),
+            annotations: Vec::new(),
+            dependencies: Vec::new(),
+        })
+    };
+    let snapshot_bytes = |record_id: &str| {
+        store
+            .read(|write| {
+                write
+                    .tx
+                    .query_row(
+                        "SELECT length(CAST(snapshot_json AS BLOB))
+                         FROM knowledge_world_snapshots WHERE record_id = ?1",
+                        [record_id],
+                        |row| row.get(0),
+                    )
+                    .map_err(KnowledgeError::from)
+            })
+            .unwrap()
+    };
+    let one = publish(&record.record_id, None, vec![wide_node("n0")]).expect("one node");
+    let one_bytes: i64 = snapshot_bytes(&record.record_id);
+    let two = publish(
+        &record.record_id,
+        Some(one.revision_id),
+        vec![wide_node("n0"), wide_node("n1")],
+    )
+    .expect("two nodes");
+    let two_bytes: i64 = snapshot_bytes(&record.record_id);
+    let marginal = two_bytes - one_bytes;
+    // 42_000 nodes is still under the 50_000 node cap. The serialized snapshot
+    // of that many wide nodes crosses both the product cap and SQLite's ceiling.
+    let projected = u128::try_from(one_bytes).unwrap() + u128::try_from(marginal).unwrap() * 41_999;
+    assert!(
+        projected > 1_000_000_000,
+        "projected {projected} from {one_bytes} + {marginal}"
+    );
+    assert!(projected > u128::try_from(MAX_WORLD_SNAPSHOT_BYTES).unwrap());
+
+    store
+        .transact(|write| {
+            write.tx.set_limit(
+                rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH,
+                i32::try_from(two_bytes).unwrap(),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let small_record = create(&store, "loupist-small", RecordKind::World, "Small");
+    store
+        .seal_world(SealWorld {
+            loupist_id: "loupist-small".into(),
+            record_id: small_record.record_id,
+            expected_revision_id: None,
+            at_ms: AT,
+            nodes: vec![node("n", "n", "concept", BTreeMap::new())],
+            claims: Vec::new(),
+            annotations: Vec::new(),
+            dependencies: Vec::new(),
+        })
+        .expect("a small snapshot still fits under the lowered ceiling");
+    let refused = publish(
+        &record.record_id,
+        Some(two.revision_id.clone()),
+        vec![wide_node("n0"), wide_node("n1")],
+    );
+    assert!(
+        matches!(
+            refused,
+            Err(KnowledgeError::Invalid("world snapshot is too large"))
+        ),
+        "{refused:?}"
+    );
+    let head: String = store
+        .read(|write| {
+            write
+                .tx
+                .query_row(
+                    "SELECT revision_id FROM knowledge_record_heads WHERE record_id = ?1",
+                    [&record.record_id],
+                    |row| row.get(0),
+                )
+                .map_err(KnowledgeError::from)
+        })
+        .unwrap();
+    assert_eq!(head, two.revision_id);
+}
+
+#[test]
 fn lens_wiki_links_are_owned_follow_current_heads_and_exclude_code() {
     let (_directory, store) = open_store();
     let b = method(&store, "loupist-a", "B", "An independent method");

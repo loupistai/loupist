@@ -1832,14 +1832,17 @@ fn a_ranking_resolved_a_row_late_keeps_one_node_per_code_and_repairs_the_stored_
 #[test]
 fn a_full_world_pauses_before_any_inference_call() {
     use crate::knowledge::graph_jobs::JobFailureKind;
-    use crate::knowledge::model::{MAX_WORLD_CLAIMS, MAX_WORLD_NODES};
+    use crate::knowledge::model::{MAX_WORLD_CLAIMS, MAX_WORLD_NODES, MAX_WORLD_SNAPSHOT_BYTES};
     use crate::knowledge::world_extract::job::world_is_full;
     let count = MAX_WORLD_NODES - MAX_WORLD_NODES / 20;
-    assert!(world_is_full(count, 0));
-    assert!(!world_is_full(count - 1, 0));
+    assert!(world_is_full(count, 0, 0));
+    assert!(!world_is_full(count - 1, 0, 0));
     let claim_count = MAX_WORLD_CLAIMS - MAX_WORLD_CLAIMS / 20;
-    assert!(world_is_full(0, claim_count));
-    assert!(!world_is_full(0, claim_count - 1));
+    assert!(world_is_full(0, claim_count, 0));
+    assert!(!world_is_full(0, claim_count - 1, 0));
+    let snapshot_bytes = MAX_WORLD_SNAPSHOT_BYTES - MAX_WORLD_SNAPSHOT_BYTES / 20;
+    assert!(world_is_full(0, 0, snapshot_bytes));
+    assert!(!world_is_full(0, 0, snapshot_bytes - 1));
     let mut fixture = Fixture::new();
     // The size gate counts projection rows. Pad those rows instead of sealing
     // one node per slot: the 95% line is tens of thousands of nodes.
@@ -1858,11 +1861,11 @@ fn a_full_world_pauses_before_any_inference_call() {
             Ok(())
         })
         .unwrap();
-    let (nodes, claims) = fixture
+    let (nodes, claims, snapshot_bytes) = fixture
         .store
         .read(|read| crate::knowledge::world_store::live_size(read.tx, LOUPIST, &fixture.world))
         .unwrap();
-    assert!(world_is_full(nodes, claims));
+    assert!(world_is_full(nodes, claims, snapshot_bytes));
     let script = Arc::new(Mutex::new(Script::default()));
     let job = fixture.queue("Full world", "Acme reported revenue.");
     let finished = drive(&mut fixture, &job, &script, "fixture");
