@@ -1,6 +1,7 @@
 use super::*;
 use crate::commands::tool_executor::StagedSource;
 use crate::domain::{KnowledgeReference, MemoryUpdateChange};
+use std::collections::BTreeSet;
 
 #[derive(Default)]
 pub(in crate::commands) struct SavedTurn {
@@ -828,21 +829,19 @@ fn setup_summary(
 fn compose_host_outcome_summary(
     changes: &[MemoryUpdateChange],
     setup: &[crate::domain::SetupChange],
+    newly_followed_assets: &BTreeSet<String>,
     discarded_count: usize,
     locale: crate::agent_harness::interface::InterfaceLocale,
 ) -> String {
     use crate::agent_harness::interface::InterfaceLocale;
-    use crate::domain::{SetupChange, PRICE_READ_CHANGE_KIND};
+    use crate::domain::PRICE_READ_CHANGE_KIND;
 
-    let has_follow_setup = setup
+    let (proposals, saved): (Vec<_>, Vec<_>) = changes
         .iter()
-        .any(|change| matches!(change, SetupChange::Followed { .. }));
-    let remaining = changes
-        .iter()
-        .filter(|change| !(has_follow_setup && change.kind == PRICE_READ_CHANGE_KIND))
-        .collect::<Vec<_>>();
-    let (proposals, saved): (Vec<_>, Vec<_>) = remaining
-        .into_iter()
+        .filter(|change| {
+            !(change.kind == PRICE_READ_CHANGE_KIND
+                && newly_followed_assets.contains(&change.record_id))
+        })
         .partition(|change| change.operation == "proposed");
 
     let changes_part = match (saved.len(), proposals.len()) {
@@ -933,8 +932,9 @@ pub(in crate::commands) fn write_chat_learning_report(
     save_learning: bool,
     changes: Vec<MemoryUpdateChange>,
     skipped_kinds: Vec<crate::domain::MapKind>,
-    discarded_memory_items: Option<Vec<crate::domain::DiscardedMemoryItem>>,
+    discarded_memory_items: Vec<crate::domain::DiscardedMemoryItem>,
     setup: Vec<crate::domain::SetupChange>,
+    newly_followed_assets: &BTreeSet<String>,
     performance: Option<crate::domain::ChatPerformance>,
     // Run-log entries the commit itself produced (an asset read it could not save).
     trace_notes: Vec<crate::domain::ChatToolTraceEntry>,
@@ -964,8 +964,11 @@ pub(in crate::commands) fn write_chat_learning_report(
         }
     }
     let changed = !changes.is_empty() || !setup.is_empty();
+    let discarded_count = discarded_memory_items.len();
     message.memory_update = save_learning.then(|| crate::domain::MemoryUpdateResult {
-        discarded_memory_items,
+        discarded_memory_items: crate::commands::tool_executor::bounded_discarded_memory(
+            discarded_memory_items,
+        ),
         skip_reason: None,
         status: if changed {
             crate::domain::MemoryUpdateStatus::Applied
@@ -979,23 +982,23 @@ pub(in crate::commands) fn write_chat_learning_report(
     });
     if message.host_composed {
         // Only receipts in this same atomic transaction can supply this answer.
-        let (changes, setup, discarded_count) = message
+        let (changes, setup) = message
             .memory_update
             .as_ref()
-            .map(|update| {
-                (
-                    update.changes.as_slice(),
-                    update.setup.as_slice(),
-                    update.discarded_memory_items.as_ref().map_or(0, Vec::len),
-                )
-            })
-            .unwrap_or((&[], &[], 0));
+            .map(|update| (update.changes.as_slice(), update.setup.as_slice()))
+            .unwrap_or((&[], &[]));
         if changes.is_empty() && setup.is_empty() {
             return Err(crate::store::StoreError::Invalid(
                 "No committed receipts for an empty answer".into(),
             ));
         }
-        message.content = compose_host_outcome_summary(changes, setup, discarded_count, locale);
+        message.content = compose_host_outcome_summary(
+            changes,
+            setup,
+            newly_followed_assets,
+            discarded_count,
+            locale,
+        );
     }
     if let Some(activity) = message
         .progress
@@ -1058,15 +1061,31 @@ mod tests {
             name: Some("Haesol".into()),
         }];
         let follow_with_price = vec![change(PRICE_READ_CHANGE_KIND, "create", "Haesol")];
+        let followed = BTreeSet::from([follow_with_price[0].record_id.clone()]);
         assert_eq!(
-            compose_host_outcome_summary(&follow_with_price, &follow, 0, InterfaceLocale::English),
+            compose_host_outcome_summary(
+                &follow_with_price,
+                &follow,
+                &followed,
+                0,
+                InterfaceLocale::English
+            ),
             "Following Haesol."
         );
         assert_eq!(
-            compose_host_outcome_summary(&follow_with_price, &follow, 0, InterfaceLocale::Korean),
+            compose_host_outcome_summary(
+                &follow_with_price,
+                &follow,
+                &followed,
+                0,
+                InterfaceLocale::Korean
+            ),
             "Haesol 팔로우를 시작했습니다."
         );
 
+        let summary = |changes: &[MemoryUpdateChange], setup: &[SetupChange], count, locale| {
+            compose_host_outcome_summary(changes, setup, &BTreeSet::new(), count, locale)
+        };
         let tracks = vec![SetupChange::Tracks {
             kinds: vec![MapKind {
                 name: "Supplier".into(),
@@ -1075,31 +1094,30 @@ mod tests {
             }],
         }];
         assert_eq!(
-            compose_host_outcome_summary(&[], &tracks, 0, InterfaceLocale::English),
+            summary(&[], &tracks, 0, InterfaceLocale::English),
             "World now also tracks Supplier."
         );
         assert_eq!(
-            compose_host_outcome_summary(&[], &tracks, 0, InterfaceLocale::Korean),
+            summary(&[], &tracks, 0, InterfaceLocale::Korean),
             "World에 공급사 추적을 추가했습니다."
         );
 
         let single_saved = vec![change("Source", "create", "FY2025 Filing")];
-        let en_single =
-            compose_host_outcome_summary(&single_saved, &[], 0, InterfaceLocale::English);
+        let en_single = summary(&single_saved, &[], 0, InterfaceLocale::English);
         assert_eq!(en_single, "Saved \"FY2025 Filing\".");
         assert!(!en_single.contains("Saved Source:"));
         assert_eq!(
-            compose_host_outcome_summary(&single_saved, &[], 0, InterfaceLocale::Korean),
+            summary(&single_saved, &[], 0, InterfaceLocale::Korean),
             "\"FY2025 Filing\" 항목을 저장했습니다."
         );
 
         let single_proposal = vec![change("Principle", "proposed", "Cash conversion rule")];
         assert_eq!(
-            compose_host_outcome_summary(&single_proposal, &[], 0, InterfaceLocale::English),
+            summary(&single_proposal, &[], 0, InterfaceLocale::English),
             "Proposed \"Cash conversion rule\" for your review."
         );
         assert_eq!(
-            compose_host_outcome_summary(&single_proposal, &[], 0, InterfaceLocale::Korean),
+            summary(&single_proposal, &[], 0, InterfaceLocale::Korean),
             "\"Cash conversion rule\" 제안을 검토 대기 상태로 남겼습니다."
         );
 
@@ -1108,11 +1126,11 @@ mod tests {
             change("Lens", "create", "Page B"),
         ];
         assert_eq!(
-            compose_host_outcome_summary(&many, &[], 0, InterfaceLocale::English),
+            summary(&many, &[], 0, InterfaceLocale::English),
             "Saved 2 items."
         );
         assert_eq!(
-            compose_host_outcome_summary(&many, &[], 0, InterfaceLocale::Korean),
+            summary(&many, &[], 0, InterfaceLocale::Korean),
             "2개 항목을 저장했습니다."
         );
 
@@ -1121,13 +1139,13 @@ mod tests {
             change("Lens", "proposed", "Page B"),
             change("Lens", "proposed", "Page C"),
         ];
-        let mixed_en = compose_host_outcome_summary(&mixed, &[], 1, InterfaceLocale::English);
+        let mixed_en = summary(&mixed, &[], 1, InterfaceLocale::English);
         assert_eq!(
             mixed_en,
             "Saved 1 item and prepared 2 proposals for your review. 1 item could not be saved."
         );
         assert!(!mixed_en.contains('\n'));
-        let mixed_ko = compose_host_outcome_summary(&mixed, &[], 1, InterfaceLocale::Korean);
+        let mixed_ko = summary(&mixed, &[], 1, InterfaceLocale::Korean);
         assert_eq!(
             mixed_ko,
             "1개 항목을 저장하고 검토 대기 제안 2건을 준비했습니다. 1개 항목은 저장하지 못했습니다."
@@ -1166,8 +1184,9 @@ mod tests {
                     true,
                     Vec::new(),
                     Vec::new(),
-                    None,
                     Vec::new(),
+                    Vec::new(),
+                    &BTreeSet::new(),
                     None,
                     Vec::new(),
                     None,
@@ -1196,8 +1215,9 @@ mod tests {
                         true,
                         vec![change("Lens", "create", "Margin Note")],
                         Vec::new(),
-                        None,
                         Vec::new(),
+                        Vec::new(),
+                        &BTreeSet::new(),
                         None,
                         Vec::new(),
                         None,

@@ -9,6 +9,7 @@ use crate::domain::{
 use crate::knowledge::{BlobStore, KnowledgeError};
 use crate::store::{StoreError, StoreResult};
 use rusqlite::Transaction;
+use std::collections::BTreeSet;
 use std::slice;
 
 #[derive(Default)]
@@ -22,6 +23,7 @@ pub(super) struct Landed {
     pub handoffs: Vec<crate::domain::ResearchSessionRef>,
     pub opened_handoffs: Vec<String>,
     pub follows_changed: bool,
+    pub newly_followed_assets: BTreeSet<String>,
 }
 
 fn knowledge_error(error: KnowledgeError) -> CommandError {
@@ -290,6 +292,9 @@ pub(super) fn apply(
                     landed_follows.insert(asset.asset_id.as_str());
                 }
                 if let Some(change) = change {
+                    if follow {
+                        out.newly_followed_assets.insert(asset.asset_id.clone());
+                    }
                     out.setup.push(change);
                     out.follows_changed = true;
                     if let Some(item) = out.outcomes.last_mut() {

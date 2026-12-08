@@ -504,12 +504,20 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
     } else {
         None
     };
+    // Asset pages change only with Memory saving on and never under an as-of date.
+    let asset_work = task_update_memory && !capture.as_of_turn();
+    let staged_price_reads = if asset_work {
+        snapshot!(capture.staged_price_reads)
+    } else {
+        Vec::new()
+    };
     let has_staged_memory = task_update_memory
         && (!saved_principles.is_empty()
             || !saved_sources.is_empty()
             || !saved_filings.is_empty()
             || saved_setup.is_some()
-            || saved_research.is_some());
+            || saved_research.is_some()
+            || !staged_price_reads.is_empty());
     if host_composed && !has_staged_memory {
         *failure = Some("Pi settled without an assistant message".into());
     } else {
@@ -622,8 +630,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         } else {
             None
         };
-        // Asset pages change only with Memory saving on and never under an as-of date.
-        let asset_work = task_update_memory && !capture.as_of_turn();
         let saved_theses = if asset_work {
             snapshot!(capture.staged_theses)
         } else {
@@ -635,11 +641,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
             Vec::new()
         };
         let unattended = capture.unattended_run_id.is_some();
-        let staged_price_reads = if asset_work {
-            snapshot!(capture.staged_price_reads)
-        } else {
-            Vec::new()
-        };
         let tool_trace = on_event.tool_trace.snapshot();
         let interactive = capture.surface.as_ref().is_some_and(|s| s.interactive());
         // Keep Chat authority and the reader lease through the ordinary CAS.
@@ -656,7 +657,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                 .is_none_or(|(edits, _)| edits.is_empty())
             && saved_theses.is_empty()
             && saved_vocabulary.is_empty()
-            && staged_price_reads.is_empty()
             && citation_reads.is_empty()
             && !tool_trace.truncated
             && !used_memory_tool(&tool_trace)

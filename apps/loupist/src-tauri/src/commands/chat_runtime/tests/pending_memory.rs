@@ -40,9 +40,23 @@ pub(super) async fn commit_test_reply(
         .unwrap());
     let pending = Arc::new(tokio::sync::Notify::new());
     let queued = pending.clone();
+    let host_summary = Arc::new(std::sync::Mutex::new(None));
+    let emitted_summary = host_summary.clone();
     // An interactive reply's stream ends with its stored answer while the
     // save waits on its own; another reply's stream reports the wait itself.
     let sink = ChatEventSink::new(move |event| {
+        if let ChatStreamEvent::Completed {
+            host_composed: true,
+            final_text,
+            ..
+        } = &event
+        {
+            assert!(emitted_summary
+                .lock()
+                .unwrap()
+                .replace(final_text.clone())
+                .is_none());
+        }
         if matches!(
             event,
             ChatStreamEvent::Saving {
@@ -111,6 +125,12 @@ pub(super) async fn commit_test_reply(
         .into_iter()
         .find(|message| message.id == reply.message_id)
         .expect("the completed reply should still be stored");
+    if message.host_composed {
+        assert_eq!(
+            host_summary.lock().unwrap().as_deref(),
+            Some(message.content.as_str())
+        );
+    }
     let activity = message
         .progress
         .as_ref()
@@ -914,21 +934,7 @@ async fn one_refused_item_is_left_out_and_the_rest_of_the_turn_saves() {
         .staged_principles
         .lock()
         .await
-        .push(crate::commands::tool_executor::StagedPrinciple {
-            ack_ref: None,
-            record_id: format!("rec_{}", uuid::Uuid::new_v4().simple()),
-            expected_revision_id: Some(format!("rev_{}", uuid::Uuid::new_v4().simple())),
-            input: crate::knowledge::PrincipleInput {
-                kind: None,
-                title: None,
-                statement: "Check cash flow in both years".into(),
-                why: None,
-                example: None,
-                origin: "settings".into(),
-                origin_chat_id: None,
-                origin_message_id: None,
-            },
-        });
+        .push(stale_principle_edit("Check cash flow in both years".into()));
     let message = commit_test_reply(
         &fixture.executor.state,
         &fixture.chat,
@@ -959,4 +965,68 @@ async fn one_refused_item_is_left_out_and_the_rest_of_the_turn_saves() {
         Some(crate::domain::MemorySaveSkipReason::Invalid)
     );
     assert_eq!(source_records(&fixture), 1);
+}
+
+fn stale_principle_edit(statement: String) -> crate::commands::tool_executor::StagedPrinciple {
+    crate::commands::tool_executor::StagedPrinciple {
+        ack_ref: None,
+        record_id: format!("rec_{}", uuid::Uuid::new_v4().simple()),
+        expected_revision_id: Some(format!("rev_{}", uuid::Uuid::new_v4().simple())),
+        input: crate::knowledge::PrincipleInput {
+            kind: None,
+            title: None,
+            statement,
+            why: None,
+            example: None,
+            origin: "settings".into(),
+            origin_chat_id: None,
+            origin_message_id: None,
+        },
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn completion_counts_all_thirty_three_refusals_with_bounded_receipt_details() {
+    let mut fixture = PendingMemoryFixture::new("Save the capacity note and revise my rules.");
+    Arc::get_mut(&mut fixture.executor.capture)
+        .unwrap()
+        .interface_locale = Some(crate::agent_harness::interface::InterfaceLocale::English);
+    fixture
+        .stage(
+            ToolMethod::NoteSave,
+            json!({"workingNote": {
+                "title": "Capacity checks",
+                "markdown": "Compare design and operating capacity.",
+                "changeSummary": "Kept the capacity checks."
+            }}),
+        )
+        .await;
+    fixture
+        .executor
+        .capture
+        .staged_principles
+        .lock()
+        .await
+        .extend((1..=33).map(|index| stale_principle_edit(format!("Refused rule {index}"))));
+
+    let message = commit_test_reply(
+        &fixture.executor.state,
+        &fixture.chat,
+        &fixture.executor.capture,
+        "",
+        None::<fn()>,
+    )
+    .await;
+    assert!(message.host_composed);
+    assert_eq!(
+        message.content,
+        "Saved \"Capacity checks\". 33 items could not be saved."
+    );
+    let update = message.memory_update.unwrap();
+    assert_eq!(update.status, MemoryUpdateStatus::Applied);
+    assert_eq!(update.changes.len(), 1);
+    assert_eq!(
+        update.discarded_memory_items.unwrap().len(),
+        crate::domain::MAX_DISCARDED_MEMORY_ITEMS
+    );
 }

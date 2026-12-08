@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    agent_harness::interface::InterfaceLocale,
     broker::{ToolExecutor as _, ToolMethod, ToolPolicy},
     chat::surface::ChatSurface,
     commands::assets::{replay_current, with_assets},
@@ -68,7 +69,14 @@ enum CompetingWrite {
     Price,
 }
 
-async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: CompetingWrite) {
+struct PriceReadFixture {
+    _root: tempfile::TempDir,
+    chat: crate::domain::ChatSession,
+    executor: AppToolExecutor,
+    policy: ToolPolicy,
+}
+
+fn price_read_fixture(locale: Option<InterfaceLocale>) -> PriceReadFixture {
     use crate::commands::tests::{profile, seed_profile};
 
     let root = tempfile::tempdir().unwrap();
@@ -109,6 +117,7 @@ async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: 
         .unwrap();
     let mut capture = ToolCapture::default();
     capture.surface = Some(ChatSurface::Bot);
+    capture.interface_locale = locale;
     let executor = AppToolExecutor {
         state: state.clone(),
         capture: Arc::new(capture),
@@ -129,6 +138,128 @@ async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: 
         as_of: None,
         display_currency: None,
     };
+    PriceReadFixture {
+        _root: root,
+        chat,
+        executor,
+        policy,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn completion_summarizes_an_empty_price_only_reply_in_both_locales() {
+    assert_price_completion(
+        false,
+        InterfaceLocale::English,
+        "Updated price tracking for Birch.",
+    )
+    .await;
+    assert_price_completion(
+        false,
+        InterfaceLocale::Korean,
+        "Birch 시세 조회 설정을 저장했습니다.",
+    )
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn completion_summarizes_following_alder_and_saving_birch_price() {
+    assert_price_completion(
+        true,
+        InterfaceLocale::English,
+        "Following Alder. Updated price tracking for Birch.",
+    )
+    .await;
+}
+
+async fn assert_price_completion(follow_alder: bool, locale: InterfaceLocale, summary: &str) {
+    let PriceReadFixture {
+        _root,
+        chat,
+        executor,
+        policy,
+    } = price_read_fixture(Some(locale));
+    let state = &executor.state;
+    let owner = &policy.loupist_id;
+    let birch = state
+        .store
+        .asset_follow_name(
+            owner,
+            "Birch",
+            Some(serde_json::from_value(json!({"ticker": "990184"})).unwrap()),
+            crate::commands::assets::wire::AssetReferenceOrigin::User,
+            now_ms(),
+        )
+        .unwrap();
+    let alder = if follow_alder {
+        let staged = executor
+            .execute(
+                &policy,
+                ToolMethod::LoupistSetup,
+                json!({"follow": [{"name": "Alder"}]}),
+            )
+            .await
+            .unwrap();
+        Some(staged["follow"][0]["assetId"].as_str().unwrap().to_owned())
+    } else {
+        None
+    };
+    let request =
+        json!({"symbol":"990184","market":"kospi","start":"2026-03-03","end":"2026-03-04"});
+    cache_krx(
+        &executor,
+        &policy,
+        &request,
+        json!([{"close":"73400","date":"2026-03-03","currency":"KRW"}]),
+    );
+    let quote = read_krx(&executor, &policy, request).await;
+    executor
+        .execute(
+            &policy,
+            ToolMethod::PriceReadSave,
+            json!({
+                "assetId": birch.asset_id,
+                "citation_url": quote["citation_url"],
+                "fields": {"rows":"/data/bars","value":"/close","date":"/date","currency":"/currency"},
+            }),
+        )
+        .await
+        .unwrap();
+
+    let message =
+        super::pending_memory::commit_test_reply(state, &chat, &executor.capture, "", None::<fn()>)
+            .await;
+    assert!(message.host_composed);
+    assert_eq!(message.content, summary);
+    let update = message.memory_update.unwrap();
+    assert_eq!(update.status, crate::domain::MemoryUpdateStatus::Applied);
+    assert_eq!(update.setup.len(), usize::from(follow_alder));
+    assert_eq!(update.changes.len(), 1);
+    assert_eq!(update.changes[0].record_id, birch.asset_id);
+    if let Some(alder) = alder {
+        let followed = state.store.asset_by_id(owner, &alder).unwrap().unwrap();
+        assert!(followed.followed_at_ms.is_some());
+    }
+    with_assets(state, owner, false, |tx| {
+        let price = saved_read::load(tx, owner, &birch.asset_id)?
+            .unwrap()
+            .price
+            .unwrap();
+        assert_eq!(price.value, 73_400.0);
+        Ok(())
+    })
+    .unwrap();
+}
+
+async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: CompetingWrite) {
+    let PriceReadFixture {
+        _root,
+        chat,
+        executor,
+        policy,
+    } = price_read_fixture(None);
+    let state = &executor.state;
+    let loupist = policy.loupist_id.as_str();
     let asset_id = if conflict == CompetingWrite::Price {
         state
             .store
@@ -196,7 +327,7 @@ async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: 
     }
 
     let message = super::pending_memory::commit_test_reply(
-        &state,
+        state,
         &chat,
         &executor.capture,
         "I followed Noeul Paper and saved its price read.",
@@ -214,14 +345,14 @@ async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: 
                     .unwrap();
                 assert_ne!(competing.asset_id, asset_id);
                 let context =
-                    crate::agent_harness::followed_context_for(&state, loupist, None).unwrap();
+                    crate::agent_harness::followed_context_for(state, loupist, None).unwrap();
                 assert_eq!(context["assets"][0]["price_read"], "none");
             }
             if conflict == CompetingWrite::Price {
                 let (asset, mut other) =
                     executor.capture.staged_price_reads.try_lock().unwrap()[0].clone();
                 other.price.value = 75_600.0;
-                with_assets(&state, loupist, true, |tx| {
+                with_assets(state, loupist, true, |tx| {
                     crate::knowledge::assets::ensure_asset_page(tx, loupist, &asset, now_ms())?;
                     saved_read::save(tx, loupist, &other)?;
                     Ok(())
@@ -261,7 +392,7 @@ async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: 
             .asset_by_id(loupist, asset_id)
             .unwrap()
             .is_none());
-        with_assets(&state, loupist, false, |tx| {
+        with_assets(state, loupist, false, |tx| {
             assert!(saved_read::load(tx, loupist, asset_id)?.is_none());
             assert!(crate::knowledge::assets::list_pages(tx, loupist)?.is_empty());
             Ok(())
@@ -282,7 +413,7 @@ async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: 
             Some(crate::domain::MemorySaveSkipReason::Conflict)
         );
         assert!(update.changes.is_empty());
-        with_assets(&state, loupist, false, |tx| {
+        with_assets(state, loupist, false, |tx| {
             assert_eq!(
                 saved_read::load(tx, loupist, asset_id)?
                     .unwrap()
@@ -304,7 +435,7 @@ async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: 
     );
     assert!(asset.followed_at_ms.is_some());
     assert_eq!(update.setup.len(), 1);
-    with_assets(&state, loupist, false, |tx| {
+    with_assets(state, loupist, false, |tx| {
         let stored =
             saved_read::load(tx, loupist, asset_id)?.expect("the acknowledged read must commit");
         let price = stored.price.unwrap();
@@ -326,7 +457,7 @@ async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: 
     assert_eq!(update.changes[0].record_id, asset_id);
     assert_eq!(update.changes[0].title, "Noeul Paper");
 
-    let context = crate::agent_harness::followed_context_for(&state, loupist, None).unwrap();
+    let context = crate::agent_harness::followed_context_for(state, loupist, None).unwrap();
     assert!(context["assets"][0].get("price_read").is_none());
     cache_krx(
         &executor,
@@ -334,10 +465,10 @@ async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: 
         &quote_request,
         json!([{"close":"73900","date":"2026-03-04","currency":"KRW"}]),
     );
-    replay_current(&state, loupist, asset_id, Some(30))
+    replay_current(state, loupist, asset_id, Some(30))
         .await
         .unwrap();
-    with_assets(&state, loupist, false, |tx| {
+    with_assets(state, loupist, false, |tx| {
         let points = saved_read::points(tx, loupist, asset_id)?;
         let latest = points.last().unwrap();
         assert_eq!(latest.date, "2026-03-04");

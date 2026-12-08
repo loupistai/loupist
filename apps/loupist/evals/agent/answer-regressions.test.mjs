@@ -117,14 +117,15 @@ for (const observed of answers) {
  * Pure prose-hygiene diagnostic helper (eval-only, never used as a runtime sanitizer).
  * Flags hard harness leaks, unsolicited footers, stacked pills, principle audit headers,
  * and defensive rule-parroting while allowing normal finance terms ("API revenue", "HBM memory").
+ * Set provenanceAsked when the user explicitly requests a provenance section.
  */
-export function proseHygiene(answer) {
+export function proseHygiene(answer, { provenanceAsked = false } = {}) {
   const withoutCode = String(answer ?? '').replace(/```[\s\S]*?```/gu, '');
   const violations = [];
   const rules = [
     [
       'internal_tool_token',
-      /\b(?:dart_financials|dart_filing_read|dart_filing_search|krx_daily_quote|kis_read|web_fetch|web_search|world_search|world_read|world_changes|lens_read|lens_file|lens_search|run_python|capability_load|connection_setup|price_read_save|pasted_capture|workspace_capture|research_open|mcp__openbb__[a-z0-9_]*|citation_url|dataset_ref|result_ref|rcept_no|corp_code|memory_access_enabled|memory_update_enabled|openbb)\b/iu,
+      /\b(?:dart_financials|dart_filing_read|dart_filing_search|krx_daily_quote|kis_read|web_fetch|web_search|world_search|world_read|world_changes|lens_read|lens_file|lens_search|run_python|capability_load|connection_setup|price_read_save|source_save|journal_save|pasted_capture|workspace_capture|research_open|mcp__openbb__[a-z0-9_]*|citation_url|dataset_ref|result_ref|rcept_no|corp_code|memory_access_enabled|memory_update_enabled|openbb)\b/iu,
     ],
     [
       'unsolicited_footer_header',
@@ -148,6 +149,7 @@ export function proseHygiene(answer) {
     ],
   ];
   for (const [kind, pattern] of rules) {
+    if (provenanceAsked && kind === 'unsolicited_footer_header') continue;
     const match = withoutCode.match(pattern);
     if (match) violations.push({ kind, match: match[0] });
   }
@@ -180,6 +182,22 @@ test('proseHygiene catches harness leaks in polish-r1 answers and synthetic viol
       (v) => v.kind === 'adjacent_double_citation',
     ),
   );
+});
+
+test('proseHygiene catches raw save tool names even in requested provenance', () => {
+  for (const tool of ['source_save', 'journal_save']) {
+    assert.deepEqual(proseHygiene(`## Sources\nSaved via \`${tool}\`.`, { provenanceAsked: true }), [
+      { kind: 'internal_tool_token', match: tool },
+    ]);
+  }
+});
+
+test('proseHygiene allows a Sources or Methodology heading when explicitly requested', () => {
+  for (const heading of ['Sources', 'Methodology']) {
+    const answer = `Close was ₩42,000.\n\n## ${heading}\nDaily close reported by the exchange.`;
+    assert.deepEqual(proseHygiene(answer).map((violation) => violation.kind), ['unsolicited_footer_header']);
+    assert.deepEqual(proseHygiene(answer, { provenanceAsked: true }), []);
+  }
 });
 
 test('proseHygiene reports zero false positives on gold-standard analyst prose', async () => {
