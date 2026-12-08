@@ -2510,6 +2510,9 @@ async fn google_antigravity_runs_mcp_tools_commits_and_drops_staged_saves_on_abo
     let temp = tempfile::tempdir().unwrap();
     let workspace = temp.path().join("workspace");
     initialized_workspace(&workspace, "google-mcp");
+    for path in ["first-source.txt", "second-source.txt"] {
+        fs::write(workspace.join(path), format!("Evidence from {path}")).unwrap();
+    }
     let app = temp.path().join("app");
     let state = AppState::for_persistent_test(app);
     let fixtures = install_google_fixture(&state);
@@ -2573,6 +2576,37 @@ async fn google_antigravity_runs_mcp_tools_commits_and_drops_staged_saves_on_abo
         reply.execution_model.as_ref().unwrap().thinking_level,
         "xhigh"
     );
+    let evidence_items: Vec<_> = reply
+        .progress
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            crate::chat::progress::ChatProgressItem::Tool {
+                tool_name,
+                target,
+                result_ids,
+                ..
+            } if tool_name.as_deref() == Some("workspace_capture") => {
+                Some((target.as_deref(), result_ids))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(evidence_items.len(), 2);
+    for path in ["first-source.txt", "second-source.txt"] {
+        let evidence = reply
+            .evidence_refs
+            .iter()
+            .find(|item| item.title == path)
+            .unwrap();
+        let (_, ids) = evidence_items
+            .iter()
+            .find(|(target, _)| *target == Some(path))
+            .unwrap();
+        assert_eq!(ids.as_slice(), std::slice::from_ref(&evidence.id));
+    }
     let perf = reply.performance.as_ref().unwrap();
     assert_eq!(perf.input_tokens, 120);
     assert_eq!(perf.output_tokens, 55);

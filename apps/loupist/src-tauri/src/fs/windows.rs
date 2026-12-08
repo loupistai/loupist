@@ -25,7 +25,7 @@ use crate::{domain::RootFilesystemIdentity, fs::WindowsEntryPolicy};
 
 mod private;
 mod relative;
-pub(crate) use private::private_directory_security;
+pub(crate) use private::{private_directory_security, security_descriptor};
 pub(crate) use relative::{
     create_child_directory, for_each_directory_entry, open_child_directory,
     open_child_directory_for_list, open_child_directory_no_reparse, open_child_for_probe,

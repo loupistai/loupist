@@ -38,6 +38,20 @@ pub(crate) struct McpConnectionTool {
     pub input_schema: Value,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) enum McpToolEvent {
+    Started {
+        call_id: String,
+        name: String,
+        input: Value,
+    },
+    Finished {
+        call_id: String,
+        failed: bool,
+        output: Value,
+    },
+}
+
 pub(crate) struct McpBridgeConfig {
     pub policy: ToolPolicy,
     pub executor: Arc<dyn ToolExecutor>,
@@ -49,6 +63,7 @@ pub(crate) struct McpBridgeConfig {
 }
 
 pub(crate) struct McpBridgeHandle {
+    pub tool_events: tokio::sync::mpsc::Receiver<McpToolEvent>,
     pub mcp_url: String,
     pub socket_path: PathBuf,
     pub token: String,
@@ -63,7 +78,9 @@ impl McpBridgeHandle {
         let token = new_broker_token();
         let session_id = new_broker_token();
         let broker = Arc::new(InProcessBroker::new(config.policy, config.executor));
+        let (tool_events_tx, tool_events) = tokio::sync::mpsc::channel(16);
         let adapter = McpAdapter::new(
+            tool_events_tx,
             broker,
             config.workspace_dir,
             config.enabled_capabilities,
@@ -126,6 +143,7 @@ impl McpBridgeHandle {
         };
 
         Ok(Self {
+            tool_events,
             mcp_url,
             socket_path,
             token,
@@ -150,14 +168,8 @@ impl McpBridgeHandle {
 
     pub(crate) async fn shutdown(mut self) {
         let _ = self.shutdown.send(true);
-        if let Some(mut task) = self.task.take() {
-            if tokio::time::timeout(std::time::Duration::from_secs(2), &mut task)
-                .await
-                .is_err()
-            {
-                task.abort();
-                let _ = task.await;
-            }
+        if let Some(task) = self.task.take() {
+            let _ = task.await;
         }
         #[cfg(unix)]
         if !self.socket_path.as_os_str().is_empty() {
@@ -169,9 +181,7 @@ impl McpBridgeHandle {
 impl Drop for McpBridgeHandle {
     fn drop(&mut self) {
         let _ = self.shutdown.send(true);
-        if let Some(task) = self.task.take() {
-            task.abort();
-        }
+        // The listener owns the handlers and settles their pending deliveries.
         #[cfg(unix)]
         if !self.socket_path.as_os_str().is_empty() {
             let _ = std::fs::remove_file(&self.socket_path);
@@ -215,10 +225,11 @@ mod tests {
     use crate::broker::{BrokerError, ToolMethod};
     use async_trait::async_trait;
     use serde_json::json;
-    #[cfg(unix)]
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     struct MockExecutor {
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Notify,
         calls: std::sync::Mutex<Vec<(String, Value, String)>>,
         committed: std::sync::Mutex<Vec<String>>,
         discarded: std::sync::Mutex<Vec<String>>,
@@ -227,6 +238,8 @@ mod tests {
     impl MockExecutor {
         fn new() -> Self {
             Self {
+                entered: Default::default(),
+                release: Default::default(),
                 calls: std::sync::Mutex::new(Vec::new()),
                 committed: std::sync::Mutex::new(Vec::new()),
                 discarded: std::sync::Mutex::new(Vec::new()),
@@ -265,6 +278,10 @@ mod tests {
                 params.clone(),
                 delivery_id.to_owned(),
             ));
+            if params["query"] == "delayed" {
+                self.entered.notify_one();
+                self.release.notified().await;
+            }
             if method == ToolMethod::NativeAuthorize {
                 if params
                     .get("path")
@@ -318,7 +335,7 @@ mod tests {
         auth: Option<&str>,
         extra_headers: &[(&str, &str)],
         body: &str,
-    ) -> (u16, String) {
+    ) -> (u16, String, String) {
         let mut stream = tokio::net::UnixStream::connect(sock).await.unwrap();
         let mut req = format!(
             "{method} /mcp HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
@@ -343,7 +360,7 @@ mod tests {
             .and_then(|l| l.split_whitespace().nth(1))
             .and_then(|s| s.parse::<u16>().ok())
             .unwrap_or(0);
-        (code, resp_body.to_owned())
+        (code, resp_body.to_owned(), head.to_owned())
     }
 
     #[cfg(unix)]
@@ -354,7 +371,8 @@ mod tests {
         auth: Option<&str>,
         body: &str,
     ) -> (u16, String) {
-        send_unix_http_headers(sock, method, host, auth, &[], body).await
+        let (status, body, _) = send_unix_http_headers(sock, method, host, auth, &[], body).await;
+        (status, body)
     }
 
     #[cfg(unix)]
@@ -408,7 +426,7 @@ mod tests {
         assert_eq!(code, 403);
 
         // Origin header check -> 403 (anti-CSRF)
-        let (code, _) = send_unix_http_headers(
+        let (code, _, _) = send_unix_http_headers(
             &handle.socket_path,
             "POST",
             "localhost",
@@ -433,11 +451,12 @@ mod tests {
         assert_eq!(code, 401);
 
         // Valid initialize -> 200
-        let (code, body) = send_unix_http(
+        let (code, body, headers) = send_unix_http_headers(
             &handle.socket_path,
             "POST",
             "localhost",
             Some(&format!("Bearer {}", handle.token)),
+            &[],
             &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}).to_string(),
         )
         .await;
@@ -445,12 +464,25 @@ mod tests {
         let parsed: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(parsed["result"]["serverInfo"]["name"], "loupist");
 
+        let session = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("Mcp-Session-Id: "))
+            .unwrap();
+        let auth = format!("Bearer {}", handle.token);
+        for (headers, expected) in [(vec![], 400), (vec![("Mcp-Session-Id", "wrong")], 404)] {
+            let (status, _, _) = send_unix_http_headers(&handle.socket_path, "POST", "localhost", Some(&auth), &headers,
+                &json!({"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"web_search","arguments":{}}}).to_string()).await;
+            assert_eq!(status, expected);
+        }
+        assert!(executor.calls.lock().unwrap().is_empty());
+
         // tools/list returns web_search and workspace tools, never disabled charts
-        let (code, body) = send_unix_http(
+        let (code, body, _) = send_unix_http_headers(
             &handle.socket_path,
             "POST",
             "localhost",
             Some(&format!("Bearer {}", handle.token)),
+            &[("Mcp-Session-Id", session)],
             &json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}).to_string(),
         )
         .await;
@@ -468,11 +500,12 @@ mod tests {
         assert!(!names.contains(&"chart_publish"));
 
         // tools/call web_search -> 200 non-error
-        let (code, body) = send_unix_http(
+        let (code, body, _) = send_unix_http_headers(
             &handle.socket_path,
             "POST",
             "localhost",
             Some(&format!("Bearer {}", handle.token)),
+            &[("Mcp-Session-Id", session)],
             &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"web_search","arguments":{"query":"AAPL"}}}).to_string(),
         )
         .await;
@@ -481,11 +514,12 @@ mod tests {
         assert_eq!(res["result"]["isError"], false);
 
         // Staged save commits delivery only on Ok
-        let (code, body) = send_unix_http(
+        let (code, body, _) = send_unix_http_headers(
             &handle.socket_path,
             "POST",
             "localhost",
             Some(&format!("Bearer {}", handle.token)),
+            &[("Mcp-Session-Id", session)],
             &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"note_save","arguments":{"note":"x"}}}).to_string(),
         )
         .await;
@@ -495,11 +529,12 @@ mod tests {
         assert_eq!(executor.committed.lock().unwrap().len(), 2);
 
         // Protected path refusal flows through NativeAuthorize -> isError=true
-        let (code, body) = send_unix_http(
+        let (code, body, _) = send_unix_http_headers(
             &handle.socket_path,
             "POST",
             "localhost",
             Some(&format!("Bearer {}", handle.token)),
+            &[("Mcp-Session-Id", session)],
             &json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"read","arguments":{"path":".loupist/secret"}}}).to_string(),
         )
         .await;
@@ -508,6 +543,114 @@ mod tests {
         assert_eq!(read_res["result"]["isError"], true);
 
         handle.shutdown().await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_joins_delayed_rpc_before_returning() {
+        let tmp = tempfile::tempdir().unwrap();
+        let executor = Arc::new(MockExecutor::new());
+        let handle = McpBridgeHandle::start(McpBridgeConfig {
+            policy: test_policy(false, false),
+            executor: executor.clone(),
+            broker_dir: tmp.path().join("broker"),
+            workspace_dir: tmp.path().to_owned(),
+            enabled_capabilities: BTreeSet::from(["web-research".into()]),
+            preloaded_capabilities: BTreeSet::new(),
+            initial_mcp_tools: vec![],
+        })
+        .await
+        .unwrap();
+        handle.set_peer_pid(std::process::id());
+        let auth = format!("Bearer {}", handle.token);
+        let (_, _, headers) = send_unix_http_headers(
+            &handle.socket_path,
+            "POST",
+            "localhost",
+            Some(&auth),
+            &[],
+            r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#,
+        )
+        .await;
+        let session = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("Mcp-Session-Id: "))
+            .unwrap();
+        let mut peer = tokio::net::UnixStream::connect(&handle.socket_path)
+            .await
+            .unwrap();
+        let body = r#"{"jsonrpc":"2.0","method":"tools/call","id":2,"params":{"name":"web_search","arguments":{"query":"delayed"}}}"#;
+        let request = format!("POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: {auth}\r\nMcp-Session-Id: {session}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        peer.write_all(request.as_bytes()).await.unwrap();
+        executor.entered.notified().await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), handle.shutdown())
+            .await
+            .unwrap();
+        assert_eq!(executor.discarded.lock().unwrap().len(), 1);
+        executor.release.notify_one();
+        let mut response = Vec::new();
+        peer.read_to_end(&mut response).await.unwrap();
+        assert!(response.is_empty());
+        assert!(executor.committed.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn http_receipt_commits_after_response_write_and_discards_on_disconnect() {
+        for disconnect in [true, false] {
+            let executor = Arc::new(MockExecutor::new());
+            let broker = Arc::new(InProcessBroker::new(
+                test_policy(true, true),
+                executor.clone(),
+            ));
+            let (events, _events_rx) = tokio::sync::mpsc::channel(16);
+            let adapter = McpAdapter::new(
+                events,
+                broker,
+                PathBuf::new(),
+                BTreeSet::from(["memory-save".into()]),
+                BTreeSet::new(),
+                vec![],
+            );
+            let (_shutdown, shutdown_rx) = watch::channel(false);
+            // A one-byte transport window prevents completion of write_all until
+            // this peer reads the remainder. No sleep or scheduler ordering is needed.
+            let (server, mut peer) = tokio::io::duplex(1);
+            let handler = tokio::spawn(async move {
+                http_server::handle_http_connection(
+                    tokio::io::BufStream::new(server),
+                    &adapter,
+                    "test",
+                    "session",
+                    None,
+                    shutdown_rx,
+                )
+                .await
+            });
+            let body = r#"{"jsonrpc":"2.0","method":"tools/call","id":1,"params":{"name":"note_save","arguments":{}}}"#;
+            let request = format!("POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer test\r\nMcp-Session-Id: session\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            peer.write_all(request.as_bytes()).await.unwrap();
+            assert_eq!(peer.read_u8().await.unwrap(), b'H');
+            let id = executor.calls.lock().unwrap()[0].2.clone();
+            assert!(executor.committed.lock().unwrap().is_empty());
+            if disconnect {
+                drop(peer);
+                assert!(handler.await.unwrap().is_err());
+                assert!(executor.committed.lock().unwrap().is_empty());
+                assert_eq!(*executor.discarded.lock().unwrap(), [id]);
+            } else {
+                let mut response = String::new();
+                peer.read_to_string(&mut response).await.unwrap();
+                assert!(response.starts_with("TTP/1.1 200 OK"));
+                let (_, body) = response.split_once("\r\n\r\n").unwrap();
+                assert_eq!(
+                    serde_json::from_str::<Value>(body).unwrap()["result"]["isError"],
+                    false
+                );
+                handler.await.unwrap().unwrap();
+                assert_eq!(*executor.committed.lock().unwrap(), [id]);
+                assert!(executor.discarded.lock().unwrap().is_empty());
+            }
+        }
     }
 
     #[cfg(unix)]
@@ -521,7 +664,9 @@ mod tests {
         enabled.insert("charts".into());
 
         let broker = Arc::new(InProcessBroker::new(test_policy(false, false), executor));
-        let adapter = adapter::McpAdapter::new(broker, ws, enabled, BTreeSet::new(), vec![]);
+        let (events, _rx) = tokio::sync::mpsc::channel(16);
+        let adapter =
+            adapter::McpAdapter::new(events, broker, ws, enabled, BTreeSet::new(), vec![]);
 
         // Enabled component tools are exposed eagerly for Antigravity compatibility
         assert!(adapter
@@ -535,7 +680,7 @@ mod tests {
 
         // Disabled component tool stays hidden/denied
         let outcome = adapter
-            .handle_rpc(json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"dart_filings_list","arguments":{}}}))
+            .handle_rpc(json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"dart_filings_list","arguments":{}}}), &mut adapter.delivery())
             .await;
         let adapter::DispatchOutcome::Response(resp) = outcome else {
             panic!("expected response");
@@ -544,7 +689,7 @@ mod tests {
 
         // capability_load confirms loaded component cleanly
         let outcome = adapter
-            .handle_rpc(json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"capability_load","arguments":{"id":"charts"}}}))
+            .handle_rpc(json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"capability_load","arguments":{"id":"charts"}}}), &mut adapter.delivery())
             .await;
         let adapter::DispatchOutcome::Response(resp) = outcome else {
             panic!("expected response");

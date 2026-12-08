@@ -49,6 +49,7 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
                 super::launch::ChatTurnRuntime::AntigravityAcp {
                     ref mut client,
                     ref prompt_blocks,
+                    ref mut mcp_bridge,
                     ..
                 },
             ref mut chat_controls,
@@ -77,6 +78,7 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
             card_rx,
             cancel,
             client: client.as_mut(),
+            tool_events: &mut mcp_bridge.tool_events,
             prompt_blocks,
             chat_controls,
             activity_recorder,

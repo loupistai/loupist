@@ -92,10 +92,10 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
         runtime,
         cancel: _cancel,
         card_rx: _card_rx,
-        entity_links: _entity_links,
+        entity_links,
         run_id: task_run_id,
         on_event,
-        result_links: _result_links,
+        result_links,
         provider_idle_timeout: _,
         provider_wait_started_at: _,
         progress_started_at_ms: _,
@@ -156,6 +156,14 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
         envelope_compacted,
     })
     .await;
+    // An HTTP response can reach ACP while its receipt is still committing.
+    // Shutdown joined those handlers, so the final link channels are now settled.
+    for (call_id, evidence_id) in result_links.try_iter() {
+        progress.attach_result(&call_id, &evidence_id);
+    }
+    for (call_id, ids) in entity_links.try_iter() {
+        progress.attach_entities(&call_id, &ids);
+    }
     crate::knowledge::world_store::clear_memo();
     let reply = TerminalReply {
         state: &app_state,

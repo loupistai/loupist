@@ -6,7 +6,6 @@
 use std::{
     collections::HashSet,
     path::{Component, Path, PathBuf},
-    sync::Arc,
 };
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine};
@@ -17,7 +16,7 @@ use crate::{
     agent_harness::native_policy::anchored_io::{
         MAX_BROKERED_READ_BYTES, MAX_BROKERED_WRITE_BYTES,
     },
-    broker::{InProcessBroker, ToolMethod},
+    broker::{BrokerDelivery, ToolMethod},
 };
 
 use super::catalog::{McpToolDescriptor, ToolTarget};
@@ -125,7 +124,7 @@ pub(crate) fn workspace_tool_descriptors() -> Vec<McpToolDescriptor> {
 }
 
 pub(crate) async fn execute_workspace_tool(
-    broker: &Arc<InProcessBroker>,
+    broker: &mut BrokerDelivery<'_>,
     workspace_dir: &Path,
     name: &str,
     arguments: Value,
@@ -148,7 +147,7 @@ pub(crate) async fn execute_workspace_tool(
 }
 
 async fn execute_read(
-    broker: &Arc<InProcessBroker>,
+    broker: &mut BrokerDelivery<'_>,
     workspace_dir: &Path,
     arguments: Value,
     call_id: Option<&str>,
@@ -260,7 +259,7 @@ async fn execute_read(
 }
 
 async fn execute_write(
-    broker: &Arc<InProcessBroker>,
+    broker: &mut BrokerDelivery<'_>,
     workspace_dir: &Path,
     arguments: Value,
     call_id: Option<&str>,
@@ -337,7 +336,7 @@ async fn execute_write(
 }
 
 async fn execute_edit(
-    broker: &Arc<InProcessBroker>,
+    broker: &mut BrokerDelivery<'_>,
     workspace_dir: &Path,
     arguments: Value,
     call_id: Option<&str>,
@@ -491,7 +490,7 @@ async fn execute_edit(
 }
 
 async fn execute_ls(
-    broker: &Arc<InProcessBroker>,
+    broker: &mut BrokerDelivery<'_>,
     workspace_dir: &Path,
     arguments: Value,
     call_id: Option<&str>,
@@ -570,7 +569,7 @@ async fn execute_ls(
 }
 
 async fn execute_find(
-    broker: &Arc<InProcessBroker>,
+    broker: &mut BrokerDelivery<'_>,
     workspace_dir: &Path,
     arguments: Value,
     call_id: Option<&str>,
@@ -647,7 +646,7 @@ async fn execute_find(
 }
 
 async fn execute_grep(
-    broker: &Arc<InProcessBroker>,
+    broker: &mut BrokerDelivery<'_>,
     workspace_dir: &Path,
     arguments: Value,
     call_id: Option<&str>,
@@ -833,7 +832,7 @@ async fn execute_grep(
 }
 
 async fn read_anchored_chunks(
-    broker: &Arc<InProcessBroker>,
+    broker: &mut BrokerDelivery<'_>,
     resolved_path: &str,
     grant_id: &str,
     identity: &mut Option<Value>,

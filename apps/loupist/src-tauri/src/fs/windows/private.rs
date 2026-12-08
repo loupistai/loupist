@@ -12,10 +12,11 @@ use windows_sys::Win32::{
 /// descendants that inherit its ACL from creation.
 pub(crate) fn private_directory_security() -> io::Result<Vec<usize>> {
     let sid = crate::broker::current_user_sid_string()?;
-    let acl: Vec<_> = format!("O:{sid}D:P(A;OICI;GA;;;SY)(A;OICI;GA;;;{sid})")
-        .encode_utf16()
-        .chain([0])
-        .collect();
+    security_descriptor(&format!("O:{sid}D:P(A;OICI;GA;;;SY)(A;OICI;GA;;;{sid})"))
+}
+
+pub(crate) fn security_descriptor(sddl: &str) -> io::Result<Vec<usize>> {
+    let acl: Vec<_> = sddl.encode_utf16().chain([0]).collect();
     let mut descriptor = ptr::null_mut();
     let mut bytes = 0;
     // SAFETY: acl is NUL-terminated and both outputs point to writable storage.

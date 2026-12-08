@@ -76,16 +76,7 @@ pub(in crate::commands) enum AcpPromptBlock {
 pub(in crate::commands) enum AcpEvent {
     TextDelta(String),
     ThoughtDelta,
-    ToolCallStart {
-        tool_call_id: String,
-        title: String,
-        raw_input: Value,
-    },
-    ToolCallUpdate {
-        tool_call_id: String,
-        status: String,
-        raw_output: Value,
-    },
+    Tool(crate::mcp_bridge::McpToolEvent),
     UsageUpdate {
         input_tokens: Option<u64>,
         output_tokens: Option<u64>,
@@ -492,33 +483,12 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
                             return Err(invalid());
                         }
                     }
-                    Some("tool_call") => {
+                    Some("tool_call" | "tool_call_update") => {
                         if !allow_tool_calls {
                             return Err(invalid());
                         }
-                        let tool_call_id =
-                            update["toolCallId"].as_str().unwrap_or_default().to_owned();
-                        let title = update["title"].as_str().unwrap_or_default().to_owned();
-                        let raw_input = update.get("rawInput").cloned().unwrap_or(Value::Null);
-                        return Ok(RpcStep::Event(AcpEvent::ToolCallStart {
-                            tool_call_id,
-                            title,
-                            raw_input,
-                        }));
-                    }
-                    Some("tool_call_update") => {
-                        if !allow_tool_calls {
-                            return Err(invalid());
-                        }
-                        let tool_call_id =
-                            update["toolCallId"].as_str().unwrap_or_default().to_owned();
-                        let status = update["status"].as_str().unwrap_or_default().to_owned();
-                        let raw_output = update.get("rawOutput").cloned().unwrap_or(Value::Null);
-                        return Ok(RpcStep::Event(AcpEvent::ToolCallUpdate {
-                            tool_call_id,
-                            status,
-                            raw_output,
-                        }));
+                        // Built-ins are disabled. The host MCP bridge reports actual invocations
+                        // with the same identity it passes to the evidence recorder.
                     }
                     Some("usage_update") => {
                         let input_tokens = update["inputTokens"]

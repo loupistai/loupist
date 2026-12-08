@@ -12,6 +12,7 @@ use crate::commands::provider_runtimes::{
     acp::{AcpEvent, AcpMessage, AcpPromptBlock, AcpStopReason},
     google::Client,
 };
+use crate::mcp_bridge::McpToolEvent;
 use crate::pi::response::AssistantTurnCapture;
 
 pub(super) struct AcpStreamTurn<'a> {
@@ -25,6 +26,7 @@ pub(super) struct AcpStreamTurn<'a> {
     pub card_rx: &'a mut CardReceiver,
     pub cancel: &'a mut tokio::sync::watch::Receiver<bool>,
     pub client: &'a mut Client,
+    pub tool_events: &'a mut tokio::sync::mpsc::Receiver<McpToolEvent>,
     pub prompt_blocks: &'a [AcpPromptBlock],
     pub chat_controls: &'a mut ChatControlReceiver,
     pub activity_recorder: &'a mut ActivityRecorder,
@@ -51,6 +53,7 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
         cancel,
         client,
         prompt_blocks,
+        tool_events,
         chat_controls,
         activity_recorder,
         capture,
@@ -67,7 +70,8 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
     let mut assistant_message_open = false;
     let mut current_message_text = String::new();
     let mut pending_tool_calls = std::collections::BTreeSet::new();
-    let mut tool_names = std::collections::HashMap::<String, String>::new();
+    let mut deferred_results = Vec::new();
+    let mut deferred_entities = Vec::new();
     let mut successful_tool_calls = 0usize;
     let mut assistant_capture = AssistantTurnCapture::default();
     let mut completed = false;
@@ -171,14 +175,24 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
             budget_timer.as_mut().reset(budget.deadline());
         }
 
-        while let Ok((call_id, evidence_id)) = result_links.try_recv() {
-            progress.attach_result(&call_id, &evidence_id);
+        deferred_results.extend(result_links.try_iter());
+        deferred_results.retain(|(call_id, evidence_id)| {
+            if !progress.has_tool(call_id) {
+                return true;
+            }
+            progress.attach_result(call_id, evidence_id);
             publish_progress(on_event, task_run_id, &mut progress, &mut commentary);
-        }
-        while let Ok((call_id, ids)) = entity_links.try_recv() {
-            progress.attach_entities(&call_id, &ids);
+            false
+        });
+        deferred_entities.extend(entity_links.try_iter());
+        deferred_entities.retain(|(call_id, ids)| {
+            if !progress.has_tool(call_id) {
+                return true;
+            }
+            progress.attach_entities(call_id, ids);
             publish_progress(on_event, task_run_id, &mut progress, &mut commentary);
-        }
+            false
+        });
         while let Ok((call_id, card)) = card_rx.try_recv() {
             upsert_card(&mut progress, call_id.as_deref(), card);
             publish_progress(on_event, task_run_id, &mut progress, &mut commentary);
@@ -234,7 +248,13 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
                 }
                 None => cards_open = false,
             },
-            msg = client.read_next_prompt_message(prompt_id) => {
+            msg = async {
+                tokio::select! {
+                    biased;
+                    Some(tool) = tool_events.recv() => Ok(AcpMessage::Event(AcpEvent::Tool(tool))),
+                    msg = client.read_next_prompt_message(prompt_id) => msg,
+                }
+            } => {
                 let now = Instant::now();
                 let synthetic = match &msg {
                     Ok(AcpMessage::Event(AcpEvent::TextDelta(_)))
@@ -244,7 +264,7 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
                             "assistantMessageEvent": { "type": "text_delta" }
                         }),
                     }),
-                    Ok(AcpMessage::Event(AcpEvent::ToolCallStart { tool_call_id, .. })) => {
+                    Ok(AcpMessage::Event(AcpEvent::Tool(McpToolEvent::Started { call_id: tool_call_id, .. }))) => {
                         Ok(PiEvent::Rpc {
                             payload: serde_json::json!({
                                 "type": "tool_execution_start",
@@ -252,22 +272,10 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
                             }),
                         })
                     }
-                    Ok(AcpMessage::Event(AcpEvent::ToolCallUpdate {
-                        tool_call_id,
-                        status,
-                        ..
-                    })) => {
-                        let event_type = if matches!(
-                            status.as_str(),
-                            "completed" | "failed" | "cancelled" | "error"
-                        ) {
-                            "tool_execution_end"
-                        } else {
-                            "tool_execution_update"
-                        };
+                    Ok(AcpMessage::Event(AcpEvent::Tool(McpToolEvent::Finished { call_id: tool_call_id, .. }))) => {
                         Ok(PiEvent::Rpc {
                             payload: serde_json::json!({
-                                "type": event_type,
+                                "type": "tool_execution_end",
                                 "toolCallId": tool_call_id
                             }),
                         })
@@ -339,11 +347,7 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
                             }
                         }
                     }
-                    Ok(AcpMessage::Event(AcpEvent::ToolCallStart {
-                        tool_call_id,
-                        title,
-                        raw_input,
-                    })) => {
+                    Ok(AcpMessage::Event(AcpEvent::Tool(McpToolEvent::Started { call_id: tool_call_id, name: stripped, input: args }))) => {
                         if assistant_message_open {
                             let mut answer = AnswerStream {
                                 content: &mut content,
@@ -371,14 +375,7 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
                             assistant_message_open = false;
                         }
                         assistant_capture.observe_tool_call();
-                        let stripped = strip_mcp_tool_prefix(&title).to_owned();
                         pending_tool_calls.insert(tool_call_id.clone());
-                        tool_names.insert(tool_call_id.clone(), stripped.clone());
-                        let args = if raw_input.is_object() {
-                            raw_input
-                        } else {
-                            serde_json::json!({})
-                        };
                         on_event.tool_trace.observe_start(&tool_call_id, &stripped, &args);
                         let started_at = now_ms();
                         let input_path = args.get("path").and_then(Value::as_str);
@@ -407,48 +404,39 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
                         }
                         publish_progress(on_event, task_run_id, &mut progress, &mut commentary);
                     }
-                    Ok(AcpMessage::Event(AcpEvent::ToolCallUpdate {
-                        tool_call_id,
-                        status,
-                        raw_output,
-                    })) => {
-                        let is_terminal = matches!(
-                            status.as_str(),
-                            "completed" | "failed" | "cancelled" | "error"
-                        );
-                        if is_terminal {
-                            let failed = matches!(status.as_str(), "failed" | "cancelled" | "error");
-                            pending_tool_calls.remove(&tool_call_id);
-                            if !failed {
-                                successful_tool_calls += 1;
-                            }
-                            on_event.tool_trace.observe_end(&tool_call_id, failed, &raw_output);
-                            if let Err(error) = activity_recorder.finish(
-                                &tool_call_id,
-                                &raw_output,
-                                failed,
-                                now_ms(),
-                            ) {
-                                failure = Some(error.message);
-                                let _ = client.cancel_session().await;
-                                break;
-                            }
-                            let trace = on_event.tool_trace.snapshot();
-                            let error = trace
-                                .entries
-                                .iter()
-                                .rev()
-                                .find(|entry| entry.call_id.as_deref() == Some(&tool_call_id))
-                                .and_then(|entry| entry.error.as_ref());
-                            progress.finish_tool_result(
-                                &tool_call_id,
-                                failed,
-                                now_ms(),
-                                &raw_output,
-                                error,
-                            );
-                            publish_progress(on_event, task_run_id, &mut progress, &mut commentary);
+                    Ok(AcpMessage::Event(AcpEvent::Tool(McpToolEvent::Finished {
+                        call_id: tool_call_id, failed, output: raw_output,
+                    }))) => {
+                        pending_tool_calls.remove(&tool_call_id);
+                        if !failed {
+                            successful_tool_calls += 1;
                         }
+                        on_event.tool_trace.observe_end(&tool_call_id, failed, &raw_output);
+                        if let Err(error) = activity_recorder.finish(
+                            &tool_call_id,
+                            &raw_output,
+                            failed,
+                            now_ms(),
+                        ) {
+                            failure = Some(error.message);
+                            let _ = client.cancel_session().await;
+                            break;
+                        }
+                        let trace = on_event.tool_trace.snapshot();
+                        let error = trace
+                            .entries
+                            .iter()
+                            .rev()
+                            .find(|entry| entry.call_id.as_deref() == Some(&tool_call_id))
+                            .and_then(|entry| entry.error.as_ref());
+                        progress.finish_tool_result(
+                            &tool_call_id,
+                            failed,
+                            now_ms(),
+                            &raw_output,
+                            error,
+                        );
+                        publish_progress(on_event, task_run_id, &mut progress, &mut commentary);
                     }
                     Ok(AcpMessage::Event(AcpEvent::UsageUpdate {
                         input_tokens,
@@ -622,13 +610,6 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
         commentary,
         envelope_compacted: false,
     }
-}
-
-pub(crate) fn strip_mcp_tool_prefix(title: &str) -> &str {
-    title
-        .strip_prefix("mcp_loupist_")
-        .or_else(|| title.strip_prefix("mcp_loupist:"))
-        .unwrap_or(title)
 }
 
 fn map_acp_error(error: std::io::Error) -> String {

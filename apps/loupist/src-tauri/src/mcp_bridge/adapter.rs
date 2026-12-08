@@ -9,20 +9,21 @@ use std::{
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
-use crate::broker::{InProcessBroker, ToolMethod};
+use crate::broker::{BrokerDelivery, InProcessBroker, ToolMethod};
 
 use super::{
     catalog::{
         activate_component_tools, descriptor_from_external, initial_descriptors,
         unloaded_component_for_tool, McpToolDescriptor, ToolTarget,
     },
-    workspace_mcp, McpConnectionTool,
+    workspace_mcp, McpConnectionTool, McpToolEvent,
 };
 
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 const DEFAULT_PROTOCOL_VERSION: &str = "2025-03-26";
 
 pub(crate) struct McpAdapter {
+    events: tokio::sync::mpsc::Sender<McpToolEvent>,
     broker: Arc<InProcessBroker>,
     workspace_dir: PathBuf,
     enabled_capabilities: BTreeSet<String>,
@@ -42,6 +43,7 @@ pub(crate) enum DispatchOutcome {
 
 impl McpAdapter {
     pub(crate) fn new(
+        events: tokio::sync::mpsc::Sender<McpToolEvent>,
         broker: Arc<InProcessBroker>,
         workspace_dir: PathBuf,
         enabled_capabilities: BTreeSet<String>,
@@ -56,6 +58,7 @@ impl McpAdapter {
         );
         let (notifications, _) = broadcast::channel(32);
         Arc::new(Self {
+            events,
             broker,
             workspace_dir,
             enabled_capabilities,
@@ -71,7 +74,15 @@ impl McpAdapter {
         self.notifications.subscribe()
     }
 
-    pub(crate) async fn handle_rpc(&self, message: Value) -> DispatchOutcome {
+    pub(crate) fn delivery(&self) -> BrokerDelivery<'_> {
+        self.broker.delivery()
+    }
+
+    pub(crate) async fn handle_rpc(
+        &self,
+        message: Value,
+        delivery: &mut BrokerDelivery<'_>,
+    ) -> DispatchOutcome {
         let Some(obj) = message.as_object() else {
             return DispatchOutcome::Response(jsonrpc_error(
                 Value::Null,
@@ -102,7 +113,7 @@ impl McpAdapter {
             "initialize" => Ok(handle_initialize(&params)),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(self.handle_tools_list()),
-            "tools/call" => self.handle_tools_call(&params).await,
+            "tools/call" => self.handle_tools_call(&params, delivery).await,
             other => Err((-32601, format!("Method '{other}' is not supported."))),
         };
 
@@ -135,7 +146,11 @@ impl McpAdapter {
         json!({ "tools": tools })
     }
 
-    async fn handle_tools_call(&self, params: &Value) -> Result<Value, (i64, String)> {
+    async fn handle_tools_call(
+        &self,
+        params: &Value,
+        delivery: &mut BrokerDelivery<'_>,
+    ) -> Result<Value, (i64, String)> {
         let Some(name) = params.get("name").and_then(Value::as_str) else {
             return Err((-32602, "Invalid params: missing tool 'name'.".to_owned()));
         };
@@ -162,11 +177,30 @@ impl McpAdapter {
                 .map(|descriptor| descriptor.target.clone())
         };
 
+        let Some(target) = target else {
+            if let Some(component) = unloaded_component_for_tool(name, &self.enabled_capabilities) {
+                return Ok(format_broker_error(json!({
+                    "code": "method_denied",
+                    "message": format!("Tool '{name}' belongs to component '{component}', which is not loaded yet."),
+                    "retryable": true,
+                    "next": format!("Call capability_load with id '{component}' before calling '{name}'.")
+                })));
+            }
+            return Err((-32602, format!("Unknown or unavailable tool '{name}'.")));
+        };
         let call_id = format!("mcp-{}", uuid::Uuid::new_v4().simple());
+        let _ = self
+            .events
+            .send(McpToolEvent::Started {
+                call_id: call_id.clone(),
+                name: name.to_owned(),
+                input: arguments.clone(),
+            })
+            .await;
         let outcome = match target {
-            Some(ToolTarget::Workspace) => {
+            ToolTarget::Workspace => {
                 workspace_mcp::execute_workspace_tool(
-                    &self.broker,
+                    delivery,
                     &self.workspace_dir,
                     name,
                     arguments,
@@ -174,20 +208,18 @@ impl McpAdapter {
                 )
                 .await
             }
-            Some(ToolTarget::CapabilityLoad) => {
-                self.execute_capability_load(&arguments, Some(&call_id))
+            ToolTarget::CapabilityLoad => {
+                self.execute_capability_load(delivery, &arguments, Some(&call_id))
                     .await
             }
-            Some(ToolTarget::Broker { method }) => self
-                .broker
+            ToolTarget::Broker { method } => delivery
                 .call(method, arguments, Some(&call_id))
                 .await
                 .map(format_broker_success),
-            Some(ToolTarget::ExternalMcp {
+            ToolTarget::ExternalMcp {
                 server_id,
                 mcp_name,
-            }) => self
-                .broker
+            } => delivery
                 .call(
                     ToolMethod::McpCall,
                     json!({
@@ -199,30 +231,29 @@ impl McpAdapter {
                 )
                 .await
                 .map(format_broker_success),
-            None => {
-                if let Some(component) =
-                    unloaded_component_for_tool(name, &self.enabled_capabilities)
-                {
-                    Err(json!({
-                        "code": "method_denied",
-                        "message": format!("Tool '{name}' belongs to component '{component}', which is not loaded yet."),
-                        "retryable": true,
-                        "next": format!("Call capability_load with id '{component}' before calling '{name}'.")
-                    }))
-                } else {
-                    return Err((-32602, format!("Unknown or unavailable tool '{name}'.")));
-                }
-            }
         };
 
-        Ok(match outcome {
+        let result = match outcome {
             Ok(mcp_result) => mcp_result,
-            Err(error_body) => format_broker_error(error_body),
-        })
+            Err(error_body) => {
+                delivery.discard().await;
+                format_broker_error(error_body)
+            }
+        };
+        let _ = self
+            .events
+            .send(McpToolEvent::Finished {
+                call_id,
+                failed: result["isError"] == true,
+                output: result.clone(),
+            })
+            .await;
+        Ok(result)
     }
 
     async fn execute_capability_load(
         &self,
+        delivery: &mut BrokerDelivery<'_>,
         arguments: &Value,
         call_id: Option<&str>,
     ) -> Result<Value, Value> {
@@ -269,8 +300,7 @@ impl McpAdapter {
         }
 
         // Fall back to dynamic MCP connection / server id through `mcp.connect`.
-        let connect_result = self
-            .broker
+        let connect_result = delivery
             .call(ToolMethod::McpConnect, json!({ "server_id": id }), call_id)
             .await?;
 

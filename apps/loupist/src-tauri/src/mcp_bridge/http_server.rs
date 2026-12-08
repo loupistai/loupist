@@ -14,6 +14,7 @@ use tokio::{
 use super::adapter::{DispatchOutcome, McpAdapter};
 
 const MAX_HEADER_BYTES: usize = 32 * 1024;
+const MAX_CONNECTIONS: usize = 32;
 const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
 
 #[cfg(unix)]
@@ -25,11 +26,13 @@ pub(crate) async fn serve_unix(
     expected_peer_pid: Arc<AtomicU32>,
     mut shutdown: watch::Receiver<bool>,
 ) {
+    let mut handlers = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
             biased;
             _ = wait_shutdown(&mut shutdown) => break,
-            accepted = listener.accept() => {
+            _ = handlers.join_next(), if !handlers.is_empty() => {},
+            accepted = listener.accept(), if handlers.len() < MAX_CONNECTIONS => {
                 let Ok((stream, _)) = accepted else {
                     break;
                 };
@@ -41,7 +44,7 @@ pub(crate) async fn serve_unix(
                 let token = token.clone();
                 let session_id = session_id.clone();
                 let conn_shutdown = shutdown.clone();
-                tokio::spawn(async move {
+                handlers.spawn(async move {
                     let _ = handle_http_connection(
                         stream,
                         &adapter,
@@ -55,6 +58,8 @@ pub(crate) async fn serve_unix(
             }
         }
     }
+    drop(listener);
+    while handlers.join_next().await.is_some() {}
 }
 
 #[cfg(windows)]
@@ -66,11 +71,13 @@ pub(crate) async fn serve_tcp(
     session_id: String,
     mut shutdown: watch::Receiver<bool>,
 ) {
+    let mut handlers = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
             biased;
             _ = wait_shutdown(&mut shutdown) => break,
-            accepted = listener.accept() => {
+            _ = handlers.join_next(), if !handlers.is_empty() => {},
+            accepted = listener.accept(), if handlers.len() < MAX_CONNECTIONS => {
                 let Ok((stream, peer)) = accepted else {
                     break;
                 };
@@ -82,7 +89,7 @@ pub(crate) async fn serve_tcp(
                 let token = token.clone();
                 let session_id = session_id.clone();
                 let conn_shutdown = shutdown.clone();
-                tokio::spawn(async move {
+                handlers.spawn(async move {
                     let _ = handle_http_connection(
                         stream,
                         &adapter,
@@ -96,6 +103,8 @@ pub(crate) async fn serve_tcp(
             }
         }
     }
+    drop(listener);
+    while handlers.join_next().await.is_some() {}
 }
 
 async fn wait_shutdown(shutdown: &mut watch::Receiver<bool>) {
@@ -177,7 +186,7 @@ struct HttpRequestHead {
     headers: HashMap<String, String>,
 }
 
-async fn handle_http_connection<S>(
+pub(super) async fn handle_http_connection<S>(
     stream: S,
     adapter: &McpAdapter,
     expected_token: &str,
@@ -191,157 +200,192 @@ where
     let (read_half, mut writer) = tokio::io::split(stream);
     let mut reader = BufReader::new(read_half);
     loop {
-        let head = tokio::select! {
-            biased;
-            _ = wait_shutdown(&mut shutdown) => return Ok(()),
-            res = read_http_head(&mut reader) => match res {
-                Ok(Some(head)) => head,
-                Ok(None) => return Ok(()),
-                Err(HttpParseError::PayloadTooLarge) => {
-                    write_simple_response(&mut writer, "413 Payload Too Large", "Payload too large", true).await?;
-                    return Ok(());
-                }
-                Err(HttpParseError::BadRequest) => {
-                    write_simple_response(&mut writer, "400 Bad Request", "Bad request", true).await?;
-                    return Ok(());
-                }
-                Err(HttpParseError::Io(err)) => return Err(err),
-            }
-        };
-
-        let close_after = head
-            .headers
-            .get("connection")
-            .is_some_and(|v| v.eq_ignore_ascii_case("close"));
-
-        if head.headers.contains_key("origin") {
-            write_simple_response(&mut writer, "403 Forbidden", "Origin not allowed", true).await?;
-            return Ok(());
-        }
-
-        if !valid_host_header(head.headers.get("host").map(String::as_str), required_port) {
-            write_simple_response(&mut writer, "403 Forbidden", "Invalid Host", true).await?;
-            return Ok(());
-        }
-
-        if !valid_bearer_auth(
-            head.headers.get("authorization").map(String::as_str),
+        let mut delivery = adapter.delivery();
+        let response = respond(
+            &mut reader,
+            &mut writer,
+            adapter,
+            &mut delivery,
             expected_token,
-        ) {
-            write_simple_response(&mut writer, "401 Unauthorized", "Unauthorized", true).await?;
-            return Ok(());
-        }
-
-        let body = match read_http_body(&mut reader, &mut writer, &head.headers).await {
-            Ok(body) => body,
-            Err(HttpParseError::PayloadTooLarge) => {
-                write_simple_response(
-                    &mut writer,
-                    "413 Payload Too Large",
-                    "Payload too large",
-                    true,
-                )
-                .await?;
-                return Ok(());
-            }
-            Err(HttpParseError::BadRequest) => {
-                write_simple_response(&mut writer, "400 Bad Request", "Bad request", true).await?;
-                return Ok(());
-            }
-            Err(HttpParseError::Io(err)) => return Err(err),
+            session_id,
+            required_port,
+        );
+        let result = tokio::select! {
+            biased;
+            _ = wait_shutdown(&mut shutdown) => None,
+            result = response => Some(result),
         };
-
-        let path = head.target.split('?').next().unwrap_or("");
-        if path != "/mcp" {
-            write_simple_response(&mut writer, "404 Not Found", "Not found", close_after).await?;
-            if close_after {
-                return Ok(());
-            }
-            continue;
-        }
-
-        if let Some(client_session) = head.headers.get("mcp-session-id") {
-            if !crate::broker::constant_time_eq(client_session.as_bytes(), session_id.as_bytes()) {
-                write_simple_response(&mut writer, "404 Not Found", "Unknown session", close_after)
-                    .await?;
-                if close_after {
+        match result {
+            Some(Ok(keep_alive)) => {
+                // Every response writer has completed write_all and flush.
+                delivery.commit().await.map_err(io::Error::other)?;
+                if !keep_alive {
                     return Ok(());
                 }
-                continue;
             }
-        }
-
-        match head.method.as_str() {
-            "POST" => {
-                let parsed: serde_json::Value = match serde_json::from_slice(&body) {
-                    Ok(v) => v,
-                    Err(_) => {
-                        write_json_response(
-                            &mut writer,
-                            "400 Bad Request",
-                            session_id,
-                            &serde_json::json!({
-                                "jsonrpc": "2.0",
-                                "id": serde_json::Value::Null,
-                                "error": { "code": -32700, "message": "Parse error" }
-                            })
-                            .to_string(),
-                            close_after,
-                        )
-                        .await?;
-                        if close_after {
-                            return Ok(());
-                        }
-                        continue;
-                    }
-                };
-                match adapter.handle_rpc(parsed).await {
-                    DispatchOutcome::Response(value) => {
-                        let body = value.to_string();
-                        write_json_response(&mut writer, "200 OK", session_id, &body, close_after)
-                            .await?;
-                    }
-                    DispatchOutcome::Accepted => {
-                        write_accepted_response(&mut writer, session_id, close_after).await?;
-                    }
-                }
+            interrupted => {
+                delivery.discard().await;
+                return interrupted.transpose().map(|_| ());
             }
-            "GET" => {
-                serve_sse_notifications(
-                    &mut writer,
-                    session_id,
-                    adapter.subscribe_notifications(),
-                    shutdown.clone(),
-                )
-                .await?;
-                return Ok(());
-            }
-            "DELETE" => {
-                write_accepted_response(&mut writer, session_id, true).await?;
-                return Ok(());
-            }
-            _ => {
-                write_simple_response(
-                    &mut writer,
-                    "405 Method Not Allowed",
-                    "Method not allowed",
-                    close_after,
-                )
-                .await?;
-            }
-        }
-
-        if close_after {
-            return Ok(());
         }
     }
+}
+
+/// Writes and flushes one response. The caller settles its broker receipt.
+async fn respond<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+    reader: &mut BufReader<R>,
+    writer: &mut W,
+    adapter: &McpAdapter,
+    delivery: &mut crate::broker::BrokerDelivery<'_>,
+    expected_token: &str,
+    session_id: &str,
+    required_port: Option<u16>,
+) -> io::Result<bool> {
+    let head = match read_http_head(reader).await {
+        Ok(Some(head)) => head,
+        Ok(None) => return Ok(false),
+        Err(HttpParseError::PayloadTooLarge) => {
+            write_simple_response(writer, "413 Payload Too Large", "Payload too large", true)
+                .await?;
+            return Ok(false);
+        }
+        Err(HttpParseError::BadRequest) => {
+            write_simple_response(writer, "400 Bad Request", "Bad request", true).await?;
+            return Ok(false);
+        }
+        Err(HttpParseError::Io(err)) => return Err(err),
+    };
+    let close_after = head
+        .headers
+        .get("connection")
+        .is_some_and(|v| v.eq_ignore_ascii_case("close"));
+
+    if head.headers.contains_key("origin") {
+        write_simple_response(writer, "403 Forbidden", "Origin not allowed", true).await?;
+        return Ok(false);
+    }
+
+    if !valid_host_header(head.headers.get("host").map(String::as_str), required_port) {
+        write_simple_response(writer, "403 Forbidden", "Invalid Host", true).await?;
+        return Ok(false);
+    }
+
+    if !valid_bearer_auth(
+        head.headers.get("authorization").map(String::as_str),
+        expected_token,
+    ) {
+        write_simple_response(writer, "401 Unauthorized", "Unauthorized", true).await?;
+        return Ok(false);
+    }
+
+    let body = match read_http_body(reader, writer, &head.headers).await {
+        Ok(body) => body,
+        Err(HttpParseError::PayloadTooLarge) => {
+            write_simple_response(writer, "413 Payload Too Large", "Payload too large", true)
+                .await?;
+            return Ok(false);
+        }
+        Err(HttpParseError::BadRequest) => {
+            write_simple_response(writer, "400 Bad Request", "Bad request", true).await?;
+            return Ok(false);
+        }
+        Err(HttpParseError::Io(err)) => return Err(err),
+    };
+
+    let path = head.target.split('?').next().unwrap_or("");
+    if path != "/mcp" {
+        write_simple_response(writer, "404 Not Found", "Not found", close_after).await?;
+        return Ok(!close_after);
+    }
+
+    if let Some(client_session) = head.headers.get("mcp-session-id") {
+        if !crate::broker::constant_time_eq(client_session.as_bytes(), session_id.as_bytes()) {
+            write_simple_response(writer, "404 Not Found", "Unknown session", close_after).await?;
+            return Ok(!close_after);
+        }
+    }
+
+    let has_session = head.headers.contains_key("mcp-session-id");
+    if !has_session && head.method != "POST" {
+        write_simple_response(writer, "400 Bad Request", "Missing session", close_after).await?;
+        return Ok(!close_after);
+    }
+    match head.method.as_str() {
+        "POST" => {
+            let parsed: serde_json::Value = match serde_json::from_slice(&body) {
+                Ok(v) => v,
+                Err(_) if !has_session => {
+                    write_simple_response(
+                        writer,
+                        "400 Bad Request",
+                        "Invalid session request",
+                        close_after,
+                    )
+                    .await?;
+                    return Ok(!close_after);
+                }
+                Err(_) => {
+                    write_json_response(
+                        writer,
+                        "400 Bad Request",
+                        session_id,
+                        &serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": serde_json::Value::Null,
+                            "error": { "code": -32700, "message": "Parse error" }
+                        })
+                        .to_string(),
+                        close_after,
+                    )
+                    .await?;
+                    return Ok(!close_after);
+                }
+            };
+            if !has_session
+                && !(parsed["method"] == "initialize"
+                    && parsed["jsonrpc"] == "2.0"
+                    && !parsed["id"].is_null())
+            {
+                write_simple_response(writer, "400 Bad Request", "Missing session", close_after)
+                    .await?;
+                return Ok(!close_after);
+            }
+            match adapter.handle_rpc(parsed, delivery).await {
+                DispatchOutcome::Response(value) => {
+                    let body = value.to_string();
+                    write_json_response(writer, "200 OK", session_id, &body, close_after).await?;
+                }
+                DispatchOutcome::Accepted => {
+                    write_accepted_response(writer, session_id, close_after).await?;
+                }
+            }
+        }
+        "GET" => {
+            serve_sse_notifications(writer, session_id, adapter.subscribe_notifications()).await?;
+            return Ok(false);
+        }
+        "DELETE" => {
+            write_accepted_response(writer, session_id, true).await?;
+            return Ok(false);
+        }
+        _ => {
+            write_simple_response(
+                writer,
+                "405 Method Not Allowed",
+                "Method not allowed",
+                close_after,
+            )
+            .await?;
+        }
+    }
+
+    Ok(!close_after)
 }
 
 async fn serve_sse_notifications<W: AsyncWrite + Unpin>(
     writer: &mut W,
     session_id: &str,
     mut rx: broadcast::Receiver<String>,
-    mut shutdown: watch::Receiver<bool>,
 ) -> io::Result<()> {
     let head = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\nMcp-Session-Id: {session_id}\r\n\r\n"
@@ -349,22 +393,18 @@ async fn serve_sse_notifications<W: AsyncWrite + Unpin>(
     writer.write_all(head.as_bytes()).await?;
     writer.flush().await?;
     loop {
-        tokio::select! {
-            biased;
-            _ = wait_shutdown(&mut shutdown) => break,
-            msg = rx.recv() => match msg {
-                Ok(data) => {
-                    let event = format!("event: message\ndata: {data}\n\n");
-                    if writer.write_all(event.as_bytes()).await.is_err() {
-                        break;
-                    }
-                    if writer.flush().await.is_err() {
-                        break;
-                    }
+        match rx.recv().await {
+            Ok(data) => {
+                let event = format!("event: message\ndata: {data}\n\n");
+                if writer.write_all(event.as_bytes()).await.is_err() {
+                    break;
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(broadcast::error::RecvError::Closed) => break,
+                if writer.flush().await.is_err() {
+                    break;
+                }
             }
+            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Closed) => break,
         }
     }
     Ok(())

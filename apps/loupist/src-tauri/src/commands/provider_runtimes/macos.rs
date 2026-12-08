@@ -162,20 +162,20 @@ fn personal_profile(root: &Path) -> io::Result<std::path::PathBuf> {
         let mut bytes = Vec::new();
         (&f).take(max_len).read_to_end(&mut bytes)?;
         if bytes == legacy_v1 {
-            let mut writable = std::fs::OpenOptions::new()
-                .write(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                .open(&path)?;
-            let wmeta = writable.metadata()?;
-            if !wmeta.is_file() || wmeta.dev() != meta.dev() || wmeta.ino() != meta.ino() {
+            use std::io::Write;
+            let parent = path.parent().ok_or_else(super::control::invalid)?;
+            let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+            staged.write_all(expected)?;
+            staged.as_file().sync_all()?;
+            let current = std::fs::symlink_metadata(&path)?;
+            if current.dev() != meta.dev()
+                || current.ino() != meta.ino()
+                || path.canonicalize()? != path
+            {
                 return Err(super::control::invalid());
             }
-            use std::io::Write;
-            writable.set_len(0)?;
-            writable.write_all(expected)?;
-            writable.sync_all()?;
-            drop(writable);
-            drop(f);
+            staged.persist(&path)?;
+            std::fs::File::open(parent)?.sync_all()?;
             let verified = std::fs::OpenOptions::new()
                 .read(true)
                 .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -232,8 +232,13 @@ mod tests {
         std::fs::write(&agent_path, super::super::acp::LEGACY_V1_AGENT_MD).unwrap();
         std::fs::write(&settings_path, super::super::acp::LEGACY_V1_SETTINGS_JSON).unwrap();
 
+        use std::io::Read;
+        let mut old_settings = std::fs::File::open(&settings_path).unwrap();
         let opened = personal_profile(&root).unwrap();
         assert_eq!(opened, vendor);
+        let mut retained = Vec::new();
+        old_settings.read_to_end(&mut retained).unwrap();
+        assert_eq!(retained, super::super::acp::LEGACY_V1_SETTINGS_JSON);
         assert_eq!(
             std::fs::read(&agent_path).unwrap(),
             include_bytes!("antigravity-agent.md").as_slice()

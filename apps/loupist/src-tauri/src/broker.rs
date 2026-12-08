@@ -2439,8 +2439,53 @@ impl InProcessBroker {
         &self.policy
     }
 
+    pub(crate) fn delivery(&self) -> BrokerDelivery<'_> {
+        BrokerDelivery {
+            broker: self,
+            pending: Default::default(),
+        }
+    }
+}
+
+/// All broker operations contributing to one HTTP response share its receipt.
+pub(crate) struct BrokerDelivery<'a> {
+    broker: &'a InProcessBroker,
+    pending: std::collections::VecDeque<(String, TransactionReservation)>,
+}
+
+impl BrokerDelivery<'_> {
+    pub(crate) async fn discard(&mut self) {
+        while let Some((id, _)) = self.pending.back() {
+            self.broker
+                .executor
+                .discard_delivery(&self.broker.policy, id)
+                .await;
+            self.pending.pop_back();
+        }
+    }
+
+    pub(crate) async fn commit(mut self) -> Result<(), BrokerError> {
+        while let Some((id, reservation)) = self.pending.pop_front() {
+            if let Err(error) = self
+                .broker
+                .executor
+                .commit_delivery(&self.broker.policy, &id)
+                .await
+            {
+                self.broker
+                    .executor
+                    .discard_delivery(&self.broker.policy, &id)
+                    .await;
+                self.discard().await;
+                return Err(error);
+            }
+            reservation.commit();
+        }
+        Ok(())
+    }
+
     pub(crate) async fn call(
-        &self,
+        &mut self,
         method: ToolMethod,
         params: Value,
         call_id: Option<&str>,
@@ -2454,7 +2499,7 @@ impl InProcessBroker {
         };
         let method_name = method.as_str();
         let trace = if method != ToolMethod::NativeDeliveredText {
-            self.executor.tool_trace().map(|capture| {
+            self.broker.executor.tool_trace().map(|capture| {
                 let spec = tools::TOOL_CATALOG.tools.iter().find(|tool| {
                     tool.name == method_name || tool.method.as_deref() == Some(method_name)
                 });
@@ -2483,6 +2528,7 @@ impl InProcessBroker {
             None
         };
 
+        let previous = self.pending.len();
         let result: Result<(Value, Option<u64>), BrokerError> = async {
             if method != ToolMethod::NativeDeliveredText {
                 validate_argument_text(&params).map_err(|error| {
@@ -2493,47 +2539,31 @@ impl InProcessBroker {
                     }
                 })?;
             }
-            self.executor.enforce_turn_policy(method, &params)?;
-            enforce_policy(&self.policy, method)?;
-            tools::enforce_run_budget(&self.policy, method, &params, call_id_owned.as_deref())
-                .await?;
-            let reservation =
-                TransactionReservation::reserve(self.cardinality.clone(), method, &self.policy)?;
-            let delivery_id = new_broker_token();
-            let value = match self
+            self.broker.executor.enforce_turn_policy(method, &params)?;
+            enforce_policy(&self.broker.policy, method)?;
+            tools::enforce_run_budget(
+                &self.broker.policy,
+                method,
+                &params,
+                call_id_owned.as_deref(),
+            )
+            .await?;
+            let reservation = TransactionReservation::reserve(
+                self.broker.cardinality.clone(),
+                method,
+                &self.broker.policy,
+            )?;
+            let id = new_broker_token();
+            self.pending.push_back((id.clone(), reservation));
+            let value = self
+                .broker
                 .executor
-                .execute_attributed(&self.policy, method, params, &delivery_id, call_id_owned)
-                .await
-            {
-                Ok(value) => value,
-                Err(error) => {
-                    self.executor
-                        .discard_delivery(&self.policy, &delivery_id)
-                        .await;
-                    drop(reservation);
-                    return Err(error);
-                }
-            };
+                .execute_attributed(&self.broker.policy, method, params, &id, call_id_owned)
+                .await?;
             let result_bytes = trace_result_size(&value);
             if result_bytes.is_none_or(|n| n as usize > MAX_FRAME_BYTES) {
-                self.executor
-                    .discard_delivery(&self.policy, &delivery_id)
-                    .await;
-                drop(reservation);
                 return Err(BrokerError::FrameTooLarge);
             }
-            if let Err(error) = self
-                .executor
-                .commit_delivery(&self.policy, &delivery_id)
-                .await
-            {
-                self.executor
-                    .discard_delivery(&self.policy, &delivery_id)
-                    .await;
-                drop(reservation);
-                return Err(error);
-            }
-            reservation.commit();
             Ok((value, result_bytes))
         }
         .await;
@@ -2546,6 +2576,14 @@ impl InProcessBroker {
                 Ok(value)
             }
             Err(error) => {
+                // A compound tool (e.g. grep) can skip a failed file read and continue.
+                if let Some((id, _)) = self.pending.get(previous) {
+                    self.broker
+                        .executor
+                        .discard_delivery(&self.broker.policy, id)
+                        .await;
+                    self.pending.pop_back();
+                }
                 let body = error_body(&error);
                 if let Some(trace) = trace {
                     let traced = trace_error(&body, error.trace_reason());

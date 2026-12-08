@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Offline ACP peer. Preserve only synthetic prompt blocks to check durable replay."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import pathlib
 import socket
@@ -39,7 +40,7 @@ def extract_current_user_text(prompt_blocks):
     return raw
 
 
-def call_unix_mcp(sock_path, token, rpc_id, method, params):
+def call_unix_mcp(sock_path, token, rpc_id, method, params, session_id=None):
     payload = json.dumps({
         "jsonrpc": "2.0",
         "id": rpc_id,
@@ -52,7 +53,8 @@ def call_unix_mcp(sock_path, token, rpc_id, method, params):
         f"Connection: close\r\n"
         f"Content-Type: application/json\r\n"
         f"Authorization: {token}\r\n"
-        f"Content-Length: {len(payload)}\r\n\r\n"
+        + (f"Mcp-Session-Id: {session_id}\r\n" if session_id else "")
+        + f"Content-Length: {len(payload)}\r\n\r\n"
     ).encode("utf-8") + payload
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.connect(sock_path)
@@ -67,7 +69,8 @@ def call_unix_mcp(sock_path, token, rpc_id, method, params):
     head, _, body = raw.partition("\r\n\r\n")
     status_line = head.splitlines()[0] if head else ""
     status_code = int(status_line.split()[1]) if len(status_line.split()) >= 2 else 0
-    return status_code, json.loads(body) if body else {}
+    issued_session = next((h.split(": ", 1)[1] for h in head.splitlines() if h.lower().startswith("mcp-session-id: ")), None)
+    return status_code, json.loads(body) if body else {}, issued_session
 
 
 def emit_update(sess_id, update):
@@ -169,21 +172,35 @@ for line in sys.stdin:
             sock_path = session_meta["mcp_url"][len("unix://"):]
             token = session_meta["token"]
             emit_update(session, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "Using Loupist MCP tools"}})
-            sc, init_resp = call_unix_mcp(sock_path, token, 10, "initialize", {"protocolVersion": "2025-03-26"})
+            sc, init_resp, mcp_session = call_unix_mcp(sock_path, token, 10, "initialize", {"protocolVersion": "2025-03-26"})
             assert sc == 200 and init_resp["result"]["serverInfo"]["name"] == "loupist"
-            sc, list_resp = call_unix_mcp(sock_path, token, 11, "tools/list", {})
+            sc, list_resp, _ = call_unix_mcp(sock_path, token, 11, "tools/list", {}, mcp_session)
             tool_names = [t["name"] for t in list_resp["result"]["tools"]]
             assert "write" in tool_names and "note_save" in tool_names
 
             call1 = "mcp-call-write"
             emit_update(session, {"sessionUpdate": "tool_call", "toolCallId": call1, "title": "mcp_loupist_write", "kind": "tool", "rawInput": {"path": "google-note.txt"}})
-            sc, wresp = call_unix_mcp(sock_path, token, 12, "tools/call", {"name": "write", "arguments": {"path": "google-note.txt", "content": "written via mcp"}})
+            sc, wresp, _ = call_unix_mcp(sock_path, token, 12, "tools/call", {"name": "write", "arguments": {"path": "google-note.txt", "content": "written via mcp"}}, mcp_session)
             assert sc == 200 and wresp["result"]["isError"] is False
             emit_update(session, {"sessionUpdate": "tool_call_update", "toolCallId": call1, "status": "completed", "rawOutput": {"ok": True}})
 
+            if "exercise-mcp-tool" in user_text:
+                paths = ["first-source.txt", "second-source.txt"]
+                for i, path in enumerate(paths):
+                    emit_update(session, {"sessionUpdate": "tool_call", "toolCallId": f"vendor-{i}", "title": "mcp_loupist_workspace_capture", "rawInput": {"path": path}})
+                with ThreadPoolExecutor(2) as pool:
+                    futures = [pool.submit(call_unix_mcp, sock_path, token, 20+i, "tools/call",
+                                           {"name": "workspace_capture", "arguments": {"path": path}}, mcp_session)
+                               for i, path in reversed(list(enumerate(paths)))]
+                    for future in futures:
+                        status, response, _ = future.result()
+                        assert status == 200 and not response["result"]["isError"], response
+                for i in range(len(paths)):
+                    emit_update(session, {"sessionUpdate": "tool_call_update", "toolCallId": f"vendor-{i}", "status": "completed"})
+
             call2 = "mcp-call-note"
             emit_update(session, {"sessionUpdate": "tool_call", "toolCallId": call2, "title": "mcp_loupist_note_save", "kind": "tool", "rawInput": {"title": "MCP Note"}})
-            sc, nresp = call_unix_mcp(sock_path, token, 13, "tools/call", {
+            sc, nresp, _ = call_unix_mcp(sock_path, token, 13, "tools/call", {
                 "name": "note_save",
                 "arguments": {
                     "workingNote": {
@@ -193,7 +210,7 @@ for line in sys.stdin:
                         "expectedResearchId": None,
                     }
                 },
-            })
+            }, mcp_session)
             assert sc == 200 and nresp["result"]["isError"] is False, nresp
             emit_update(session, {"sessionUpdate": "tool_call_update", "toolCallId": call2, "status": "completed", "rawOutput": {"ok": True}})
             emit_update(session, {"sessionUpdate": "usage_update", "inputTokens": 120, "outputTokens": 45, "thoughtTokens": 10, "cachedReadTokens": 20})
