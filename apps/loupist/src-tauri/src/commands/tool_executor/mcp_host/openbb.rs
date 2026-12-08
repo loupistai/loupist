@@ -12,12 +12,91 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Map, Value};
 
-use crate::mcp::McpTool;
+use crate::{
+    finance_data::is_market_percent_field,
+    knowledge::numbers::{self, Candidate, Printed},
+    mcp::McpTool,
+};
 
 use super::point_in_time::dated_route;
 use crate::commands::tool_executor::market::MAX_AGE_SECONDS_LIMIT;
 
-pub(super) const OPENBB_SERVER_ID: &str = "openbb";
+pub(in crate::commands::tool_executor) const OPENBB_SERVER_ID: &str = "openbb";
+
+const SERIES_TOOL: &str = "economy_fred_series";
+const RESULTS_PATH: &str = "/structuredContent/results";
+
+fn series_field_units(body: &Value) -> Map<String, Value> {
+    body.pointer("/extra/results_metadata")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(series, metadata)| {
+            let unit = metadata["units"].as_str()?.trim();
+            (!unit.is_empty()).then(|| (series.clone(), json!(unit)))
+        })
+        .collect()
+}
+
+pub(super) fn declare_field_units(tool: &str, payload: &mut Value) {
+    let Some(body) = payload
+        .get_mut("structuredContent")
+        .filter(|body| body.is_object())
+    else {
+        return;
+    };
+    if body.get("field_units").is_some() {
+        return;
+    }
+    let mut units = Map::new();
+    if tool == SERIES_TOOL {
+        units = series_field_units(body);
+    } else {
+        let results = &body["results"];
+        let rows = results
+            .as_array()
+            .map_or_else(|| std::slice::from_ref(results), Vec::as_slice);
+        for key in rows.iter().filter_map(Value::as_object).flat_map(Map::keys) {
+            if is_market_percent_field(key) {
+                units.entry(key.clone()).or_insert_with(|| json!("%"));
+            }
+        }
+    }
+    if !units.is_empty() {
+        body["field_units"] = Value::Object(units);
+    }
+}
+
+/// Read observations from the connector's real result rows. Older revisions
+/// supply the same field-unit contract through their retained series metadata.
+pub(in crate::commands::tool_executor) fn observation_candidates(
+    runtime: &str,
+    tool: &str,
+    payload: &Value,
+    printed: Option<&Printed>,
+) -> Option<Vec<Candidate>> {
+    if runtime != OPENBB_SERVER_ID || tool != SERIES_TOOL {
+        return None;
+    }
+    let Some(rows) = payload.pointer(RESULTS_PATH).and_then(Value::as_array) else {
+        return Some(Vec::new());
+    };
+    let body = &payload["structuredContent"];
+    let legacy;
+    let units = match body.get("field_units").and_then(Value::as_object) {
+        Some(units) => units,
+        None => {
+            legacy = series_field_units(body);
+            &legacy
+        }
+    };
+    Some(numbers::dated_observations(
+        rows,
+        RESULTS_PATH,
+        units,
+        printed,
+    ))
+}
 
 /// Activated when a turn first connects, so a common first question needs no
 /// discovery round. Names absent from the granted inventory are ignored.
@@ -742,6 +821,50 @@ pub(super) const COMPANY_NEWS_UNAVAILABLE: &str =
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn connector_results_declare_series_and_percentage_units() {
+        let path = "/structuredContent/field_units";
+        let mut fred = serde_json::json!({"structuredContent": {
+            "extra": {"results_metadata": {
+                "GDP": {"units": " Billions of Dollars "}, "INDEX": {"units": "Index"},
+                "MISSING": {"units": " "}
+            }},
+            "results": [{"date": "2024-10-01", "GDP": 29929.552}]
+        }});
+        super::declare_field_units(super::SERIES_TOOL, &mut fred);
+        assert_eq!(
+            fred.pointer(path).unwrap(),
+            &serde_json::json!({"GDP": "Billions of Dollars", "INDEX": "Index"})
+        );
+        // Once supplied, the generic declaration governs observation checks.
+        fred["structuredContent"]["extra"] = serde_json::Value::Null;
+        let printed =
+            crate::knowledge::numbers::parse_printed("29.929552 trillion dollars").unwrap();
+        let candidates = super::observation_candidates(
+            super::OPENBB_SERVER_ID,
+            super::SERIES_TOOL,
+            &fred,
+            Some(&printed),
+        )
+        .unwrap();
+        assert_eq!(
+            candidates[0].unit,
+            crate::knowledge::numbers::Unit::Amount(1e9)
+        );
+        assert_eq!(
+            candidates[0].place,
+            crate::knowledge::numbers::Place::Pointer("/structuredContent/results/0/GDP".into())
+        );
+        let mut quote = serde_json::json!({"structuredContent": {
+            "results": [{"dividend_yield_pct": 2.5, "current_ratio": 1.3}]
+        }});
+        super::declare_field_units("equity_price_quote", &mut quote);
+        assert_eq!(
+            quote.pointer(path).unwrap(),
+            &serde_json::json!({"dividend_yield_pct": "%"})
+        );
+    }
+
     use super::*;
 
     fn tool(name: &str, description: &str, schema: Value) -> McpTool {

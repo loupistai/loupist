@@ -304,6 +304,15 @@ def find_module_assignment(tree: ast.Module, name: str, operation_id: str) -> as
     return values[0]
 
 
+# The KIS API descriptions for FHPTJ04160001 and FHPTJ04400000 specify
+# million won for these amounts. The pbmn spelling alone gives no unit:
+# price and chart operations can use it for ordinary won amounts.
+MILLION_KRW_OPERATIONS = {
+    "domestic_stock.investor_trade_by_stock_daily",
+    "domestic_stock.foreign_institution_total",
+}
+
+
 def extract_response_contract(
     source: Path,
     product: str,
@@ -381,6 +390,12 @@ def extract_response_contract(
     ):
         fail(f"{operation_id}: NUMERIC_COLUMNS must be a static string list")
 
+    field_units = {
+        field: "KRW million"
+        for field in sorted(set(allowed_fields))
+        if operation_id in MILLION_KRW_OPERATIONS and field.endswith("_pbmn")
+    }
+
     # The official checks use one mapping for every DataFrame returned by an
     # operation. They do not declare container-specific field membership, so the
     # only faithful allowlist is the operation-wide union below.
@@ -393,6 +408,7 @@ def extract_response_contract(
         "complete": True,
         "unknown_fields": "drop",
         "identity_checks": [],
+        **({"field_units": field_units} if field_units else {}),
     }
 
 

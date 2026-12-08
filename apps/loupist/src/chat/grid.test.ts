@@ -53,8 +53,8 @@ describe("grid answers", () => {
     expect(sortedRows(grid, { column: 1, direction: "asc" })).toEqual([1, 0, 2]);
   });
 
-  it("counts linked cells and the numbers to check", () => {
-    expect(gridCounts(grid)).toEqual({ linked: 4, toCheck: 1 });
+  it("counts verified figures and reports differences", () => {
+    expect(gridCounts(grid)).toMatchObject({ linked: 3, differences: [{ text: "5.92%", status: "differs" }] });
   });
 
   it("copies tab-separated rows with empty cells blank", () => {

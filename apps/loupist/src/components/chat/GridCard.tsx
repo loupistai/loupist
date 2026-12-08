@@ -12,7 +12,7 @@ import { Spinner } from "@/components/ui/spinner";
 import type { AssetsGrid, ChatArtifactRef, ChatArtifactView, ChatEvidenceRef, ConflictGrid, GridColumn, GridEmptyCell, GridRow, GridValueCell } from "../../types";
 import { sameBlock, type GridBlock } from "../../chat/chartBlocks";
 import { GRID_SCHEMA } from "../../contracts/chat";
-import { citationNumber } from "../../chat/numberChecks";
+import { citationNumber, isVerifiedFigure } from "../../chat/numberChecks";
 import { citationLabel, evidencePresentation, evidenceTitle, sourceIdentityLabel } from "../../chat/evidence";
 import { emptyReason, gridCounts, gridCsv, gridMarkdown, gridTsv, gridDecimals, isValueCell, nextSort, shownCheck, sortedRows, type GridSort } from "../../chat/grid";
 import { exportFileName, utf8Bytes } from "../../chat/exportChat";
@@ -25,7 +25,7 @@ import { CitedNote } from "./CitedNote";
 import { citedPlainText } from "../../chat/citedText";
 import { CLOSE_DELAY_MS } from "./useEvidencePopover";
 import { useGo, useOpenProps } from "../navigation/Open";
-import { useConversationScroll } from "../ai-elements/conversation";
+import { FigureWarnings } from "./FigureWarnings";
 import { savedAssetTarget } from "../../chat/navigation";
 import { useAssetPageOpener } from "../assets/assetOpener";
 import type { AssetPageTarget } from "../../contracts/assets";
@@ -54,7 +54,7 @@ const shortDate = (value: string) => formatDate(Date.parse(`${value}T00:00:00Z`)
 function ValueCell({ cell, decimals, asset, evidenceRefs, asOf }: { cell: GridValueCell; decimals?: number; asset?: string; evidenceRefs: readonly ChatEvidenceRef[]; asOf?: string }) {
   const evidence = evidenceRefs.find((item) => item.id === cell.evidence_id);
   const check = shownCheck(cell, decimals);
-  if (!evidence) return <span className="gg-num">{check.text}</span>;
+  if (!evidence || !isVerifiedFigure(check)) return <span className="gg-num">{check.text}</span>;
   return <NumberChip check={check} evidence={evidence} evidenceRefs={evidenceRefs} asOf={asOf} asset={asset}>{check.text}</NumberChip>;
 }
 
@@ -266,7 +266,6 @@ export type GridCardProps = {
 export function GridCard({ title, grid, evidenceRefs, onExport, onAsk, askDisabled, filled = false, loupistId, artifact }: GridCardProps) {
   useTranslation("chat");
   const go = useGo();
-  const conversation = useConversationScroll();
   const scope = useChatExecution();
   // In an answer the chat's opener; in Work, outside any chat, the shell's asset page opener.
   const shellOpen = useAssetPageOpener();
@@ -277,7 +276,6 @@ export function GridCard({ title, grid, evidenceRefs, onExport, onAsk, askDisabl
   const { state: copyState, copy: copyText } = useCopyFeedback(copyId);
   const copied = copyState === "copied";
   const [saveFailed, setSaveFailed] = useState<"csv" | "md" | null>(null);
-  const card = useRef<HTMLElement>(null);
   const scroll = useScrollEdges(grid.columns.length, grid.rows.length, grid);
   const shared = useMemo(() => sharedPeriod(grid), [grid]);
   const names = useAssetNames(scope?.bridge, scope?.loupistId ?? "", Boolean(scope));
@@ -296,15 +294,6 @@ export function GridCard({ title, grid, evidenceRefs, onExport, onAsk, askDisabl
     } catch {
       setSaveFailed(kind);
     }
-  };
-  const firstToCheck = () => {
-    const chip = card.current?.querySelector<HTMLButtonElement>('[data-number-check="check"]');
-    if (!chip) return;
-    // The thread stays at the number, not at its end.
-    conversation?.holdScrollPosition();
-    const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    chip.scrollIntoView?.({ block: "center", inline: "center", behavior: reduced ? "auto" : "smooth" });
-    chip.click();
   };
   const sortLabel = (column: number) => sort?.column !== column ? t("grid.sortNone") : sort.direction === "desc" ? t("grid.sortDesc") : t("grid.sortAsc");
   // A measure's own period and basis, unless every measure shares them and the header says them once.
@@ -384,7 +373,7 @@ export function GridCard({ title, grid, evidenceRefs, onExport, onAsk, askDisabl
     </tbody>
   </table>;
 
-  return <section ref={card} className="grid-card" data-layout="assets" data-filled={filled || undefined} aria-label={t("grid.label", { title })}>
+  return <section className="grid-card" data-layout="assets" data-filled={filled || undefined} aria-label={t("grid.label", { title })}>
     <header className="grid-card-header">
       <div className="grid-card-heading">
         <h3 className="grid-card-title" title={title}>{title}</h3>
@@ -402,7 +391,10 @@ export function GridCard({ title, grid, evidenceRefs, onExport, onAsk, askDisabl
     <div className="grid-card-foot">
       <p className="grid-card-caption">
         <span className="gg-num">{t("grid.caption", { rows: formatNumber(grid.rows.length), columns: formatNumber(grid.columns.length), linked: formatNumber(counts.linked) })}</span>
-        {counts.toCheck ? <> · <button type="button" className="grid-card-check" onClick={firstToCheck}>{t("grid.toCheck", { count: counts.toCheck, formattedCount: formatNumber(counts.toCheck) })}</button></> : null}
+        {counts.differences.length ? <> · <FigureWarnings message={{ number_checks: counts.differences, evidence_refs: evidenceRefs }}
+          label={t("grid.toCheck", { count: counts.differences.length, formattedCount: formatNumber(counts.differences.length) })}>
+          <button type="button" className="grid-card-check">{t("grid.toCheck", { count: counts.differences.length, formattedCount: formatNumber(counts.differences.length) })}</button>
+        </FigureWarnings></> : null}
         {grid.as_of ? <> · <span>{t("grid.knownAsOf", { date: asOfDate(grid.as_of) })}</span></> : null}
       </p>
       {/* Columns hidden past the right edge: say how many and scroll to them. */}

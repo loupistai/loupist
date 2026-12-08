@@ -140,6 +140,18 @@ it("keeps the recorded field and printed precision when the saved JSON excerpt e
   expect(selected.querySelector("mark")).toHaveTextContent("30.0200");
 });
 
+it("opens a verified cell with its exact pointer when an earlier row has the same value", () => {
+  const excerpt = JSON.stringify({ rows: [{ total: "-201100" }, { total: "-201100" }] });
+  const evidence = evidenceFixture({ excerpt });
+  renderWithOpen(<WorkspaceEvidence evidence={evidence} step={{ label: "", cell: {
+    pointer: "/rows/1/total", key: "total", value: "-201100",
+  } }} />);
+  const selected = screen.getByText("In the source").closest("section")!;
+  expect(selected).toHaveTextContent("/rows/1/total");
+  expect(selected.querySelector("mark")).toHaveTextContent("-201100");
+  expect(screen.getByText(excerpt, { selector: "pre" })).toBeVisible();
+});
+
 it("renders the retained filing table with its cited cell still marked", () => {
   const start = filingPassage.indexOf("$167,045");
   renderWithOpen(<WorkspaceEvidence evidence={evidenceFixture({ excerpt: filingPassage, excerpt_match: { start, end: start + 8 } })} />);

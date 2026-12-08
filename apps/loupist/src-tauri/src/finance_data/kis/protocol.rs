@@ -508,7 +508,7 @@ fn normalize_kis_pages(
     if returned == 0 {
         return Err(FinanceDataError::NoData(KIS_SOURCE_ID));
     }
-    let data = json!({
+    let mut data = json!({
         "operation": {
             "id": prepared.operation.id,
             "product": prepared.operation.product,
@@ -517,11 +517,27 @@ fn normalize_kis_pages(
         },
         "response": response
     });
+    declare_kis_field_units(&mut data, prepared.operation);
     Ok(KisNormalized {
         data,
         returned,
         dropped_unknown_fields,
     })
+}
+
+pub(in crate::finance_data) fn declare_kis_field_units(data: &mut Value, operation: &KisOperation) {
+    if !data.is_object() || data.get("field_units").is_some() {
+        return;
+    }
+    let mut units = operation.response.field_units.clone();
+    for field in &operation.response.allowed_fields {
+        if crate::finance_data::percent_fields::is_kis_percent_field(field) {
+            units.entry(field.clone()).or_insert_with(|| "%".into());
+        }
+    }
+    if !units.is_empty() {
+        data["field_units"] = json!(units);
+    }
 }
 
 fn kis_provenance(

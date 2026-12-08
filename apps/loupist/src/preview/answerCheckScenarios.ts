@@ -75,7 +75,7 @@ const marginCheck = (text: string, status: NumberCheck["status"] = "matched", un
   ] },
 });
 const dataCheck = (text: string, concept: string, value: string, row: number): NumberCheck => ({
-  link_index: 1, text, evidence_id: DART.id, kind: "data", status: "rounded", exact: value, pointer: `/facts/${row}/value`,
+  link_index: row + 1, text, evidence_id: DART.id, kind: "data", status: "rounded", exact: value, pointer: `/facts/${row}/value`,
   fields: [{ key: "corp_name", value: "Solsup Foods" }, { key: "canonical_concept", value: concept }, { key: "period", value: "FY2025" }, { key: "value", value, matched: true }],
 });
 
@@ -100,7 +100,7 @@ function numberAnswer(variant: Variant): ChatMessage {
   const guide = variant === "context" ? { ...guidance(), excerpt: guidanceLead(), excerpt_truncated: true } : guidance();
   const margin = variant === "differs" ? "8.5%" : "8.4%";
   const link = (text: string, evidence: ChatEvidenceRef) => `[${text}](#evidence-${evidence.id})`;
-  const content = variant === "grid"
+  let content = variant === "grid"
     ? ko()
       ? `현재 주가는 앞으로 5년간 연 ${link("4.1%", REVERSE)}~${link("7.8%", REVERSE)} 성장을 가정한 값입니다. WACC와 영구성장률에 따라 달라지는 범위입니다.`
       : `Today’s price implies growth of ${link("4.1%", REVERSE)} to ${link("7.8%", REVERSE)} a year for five years, depending on the discount rate and terminal growth.`
@@ -126,6 +126,18 @@ function numberAnswer(variant: Variant): ChatMessage {
       ? { link_index: 4, text: "9.1%", evidence_id: guide.id, kind: "passage", status: "matched", context: { text: guidanceText(), ...spanOf(guidanceText(), "9.1%") } }
       : { link_index: 4, text: "9.1%", evidence_id: guide.id, kind: "passage", status: "matched", span: spanOf(guide.excerpt, "9.1%") },
   ];
+  if (variant === "differs") {
+    const unlinkedId = "ev_missing";
+    content += `
+
+| ${ko() ? "추정치" : "Estimate"} | ${ko() ? "전망" : "Forecast"} |
+| --- | --- |
+| ${link("13.2%", guide)} | [14.3%](#evidence-${unlinkedId}) |`;
+    checks.push(
+      { link_index: 6, text: "13.2%", evidence_id: guide.id, kind: "passage", status: "not_found" },
+      { link_index: 7, text: "14.3%", evidence_id: unlinkedId, kind: "passage", status: "unlinked" },
+    );
+  }
   return {
     id: "solsup-answer", role: "assistant", status: "complete", created_at: "2026-03-18T06:01:00Z", content,
     evidence_refs: variant === "grid" ? [DART, REVERSE] : [DART, guide, MARGIN, GROWTH],
@@ -317,11 +329,11 @@ export function answerCheckScenarios({ base, select, until, click, clickMapActio
     // The excerpt lacks the number; the host's context from the full result is shown with the number marked.
     chatScenario("chat-number-passage-context", "A number matched outside the excerpt shows its marked context", '.number-chip-popover[data-kind="passage"] mark', "context", root => pin(root, () => "9.1%")),
     chatScenario("chat-number-data-popover", "A data number shows its matched row", '.number-chip-popover[data-kind="data"] mark', "chips", root => pin(root, revenueText)),
-    chatScenario("chat-number-differs", "A calculation that differs from the answer is marked", '.number-chip-popover .number-chip-status[data-status="differs"]', "differs", async root => {
+    chatScenario("chat-number-differs", "A calculation difference opens from the answer receipt", ".figure-warning-list", "differs", async root => {
       await answerLoaded(root);
-      // Bot counts the figures to check on the answer's trace line, not in the receipt.
-      reveal(await until(() => select('[data-bot-message] .bot-trace-check'), "The trace line did not count the number to check"));
-      await pin(root, () => "8.5%");
+      const trigger = await until(() => root.querySelector<HTMLButtonElement>('[data-trace="check"]'), "No calculation differences control");
+      reveal(trigger);
+      trigger.click();
     }),
     chatScenario("chat-number-unlinked-input", "An input without a source says so", ".number-chip-popover .number-chip-unlinked", "unlinked", root => pin(root, () => "8.4%")),
     chatScenario("chat-number-grid", "A reverse DCF number is a grid, not one value", ".number-chip-popover .number-chip-grid", "grid", root => pin(root, () => "4.1%")),

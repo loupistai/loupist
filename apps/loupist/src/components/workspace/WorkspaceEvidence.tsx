@@ -16,22 +16,6 @@ import { providerName } from "@/lib/marketProviderName";
 
 const t = i18n.getFixedT(null, "chat");
 
-/**
- * The matched data cell in a retained structured excerpt (`"value": "452312000000"`),
- * from a number check's field. Only the printed key and value are searched for;
- * nothing is recomputed.
- */
-export function evidenceCellParts(excerpt: string, cell: { key: string; value: string } | undefined) {
-  if (!cell) return null;
-  const key = JSON.stringify(cell.key);
-  for (const printed of [JSON.stringify(cell.value), cell.value]) {
-    const needle = `${key}: ${printed}`;
-    const at = excerpt.indexOf(needle);
-    if (at >= 0) return { before: excerpt.slice(0, at), match: needle, after: excerpt.slice(at + needle.length) };
-  }
-  return null;
-}
-
 const readableTime = (value: string) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : formatDateTime(date);
@@ -52,10 +36,12 @@ export function WorkspaceEvidence({ evidence, step, onRevealStep }: {
   const [awayFromPassage, setAwayFromPassage] = useState(false);
   const memoryText = useMemoryPreview(evidence);
   const sampleText = useMemoryPreview(evidence, evidence.model_delivery?.excerpt ?? "");
-  // A number's "Open in Evidence" marks its data cell; a passage keeps its host-selected match.
-  const selected = comparisonPassage(evidence.excerpt, step?.comparison);
-  const excerptParts = step?.comparison ? (step.comparison.span ? selected : null)
-    : memoryText === null ? evidenceExcerptParts(evidence) ?? evidenceCellParts(evidence.excerpt, step?.cell) : null;
+  // The host's pointer and value identify a cell even when the excerpt clips its row.
+  const cell = memoryText === null ? step?.cell : undefined;
+  const selected = comparisonPassage(evidence.excerpt, step?.comparison)
+    ?? (cell ? { before: `${cell.pointer}\n`, match: cell.value, after: "" } : null);
+  const excerptParts = selected ? (step?.comparison?.span ? selected : null)
+    : memoryText === null ? evidenceExcerptParts(evidence) : null;
   const marks = excerptParts ? [{ start: excerptParts.before.length, end: excerptParts.before.length + excerptParts.match.length }] : undefined;
   useEffect(() => {
     setAwayFromPassage(false);

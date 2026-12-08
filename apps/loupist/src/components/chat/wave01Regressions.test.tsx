@@ -481,10 +481,10 @@ describe("Wave 0/1 regressions", () => {
         />
       </TooltipProvider>,
     );
-    const warningBtn = screen.getByRole("button", { name: /1 number to check/iu });
+    const warningBtn = screen.getByRole("button", { name: /1 difference/iu });
     expect(warningBtn).toBeVisible();
     await userEvent.click(warningBtn);
-    const dialog = await screen.findByRole("dialog", { name: /1 number to check/iu });
+    const dialog = await screen.findByRole("dialog", { name: /1 difference/iu });
     expect(within(dialog).getByText("Q3 Release")).toBeVisible();
     expect(within(dialog).getByText("$40B")).toBeVisible();
   });

@@ -383,7 +383,7 @@ async fn cited_inputs_are_read_in_their_own_unit_not_the_amount_unit() {
                 provider: Some("KIS".into()),
             },
             &json!({"symbol": "990221"}),
-            json!({"data": {"output": {"stck_prpr": "41200", "prdy_ctrt": "5.20",
+            json!({"data": {"field_units": {"prdy_ctrt": "%"}, "output": {"stck_prpr": "41200", "prdy_ctrt": "5.20",
                 "lstn_stcn": "12345678", "mksc_shrn_iscd": "990221"}}}),
             vec![],
             None,

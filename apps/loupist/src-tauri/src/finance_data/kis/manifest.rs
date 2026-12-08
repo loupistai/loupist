@@ -207,6 +207,8 @@ pub(in crate::finance_data) struct KisResponseContract {
     pub(in crate::finance_data) complete: bool,
     pub(in crate::finance_data) unknown_fields: KisUnknownFieldPolicy,
     pub(in crate::finance_data) identity_checks: Vec<Value>,
+    #[serde(default)]
+    pub(in crate::finance_data) field_units: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
@@ -216,6 +218,15 @@ pub(in crate::finance_data) enum KisUnknownFieldPolicy {
 }
 
 impl KisManifest {
+    pub(in crate::finance_data) fn bundled() -> Result<&'static Self, FinanceDataError> {
+        static MANIFEST: std::sync::OnceLock<KisManifest> = std::sync::OnceLock::new();
+        if let Some(manifest) = MANIFEST.get() {
+            return Ok(manifest);
+        }
+        let manifest = Self::parse(KIS_MANIFEST_JSON)?;
+        Ok(MANIFEST.get_or_init(|| manifest))
+    }
+
     pub(in crate::finance_data) fn parse(encoded: &str) -> Result<Self, FinanceDataError> {
         if hex::encode(Sha256::digest(encoded.as_bytes())) != KIS_MANIFEST_SHA256 {
             return Err(FinanceDataError::Configuration(
@@ -551,6 +562,10 @@ pub(in crate::finance_data) fn validate_kis_response_contract(
             !valid_kis_parameter_name(field)
                 || field.len() > 128
                 || field.chars().any(char::is_control)
+        })
+        || response.field_units.iter().any(|(field, unit)| {
+            response.allowed_fields.binary_search(field).is_err()
+                || crate::knowledge::numbers::declared_field_unit(unit).is_none()
         })
         || response.field_scope != "operation_union"
         || response.source != expected_source

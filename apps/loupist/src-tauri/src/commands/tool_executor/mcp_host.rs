@@ -1,6 +1,6 @@
 mod custom;
 mod errors;
-mod openbb;
+pub(super) mod openbb;
 mod point_in_time;
 
 use self::errors::{
@@ -878,6 +878,9 @@ impl AppToolExecutor {
         let payload = if plan.control_tool {
             payload
         } else {
+            if request.server_id == openbb::OPENBB_SERVER_ID {
+                openbb::declare_field_units(&request.tool_name, &mut payload);
+            }
             let reused = retained.is_some();
             let compact = !super::python_reads::nested() && payload.to_string().len() > 16 * 1024;
             let (reference, fetched_at) = match retained {

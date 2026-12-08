@@ -449,5 +449,16 @@ default, every tool parameter that upstream documents as blank (`공란`) but gi
 default: Rust refuses a required parameter with an empty value, so these were otherwise
 unusable (`fid_org_adj_prc` in `investor_trade_by_stock_daily`). `--review-holdings`
 applies both reviews to the existing `--output` catalog, without an upstream checkout.
+For stock-level daily investor flows and the foreign/institution stock
+aggregate, the KIS API describes trading amounts in millions of won. The
+generator records the reviewed amount fields in `response.field_units`. The
+adapter places the amount declarations and reviewed percentage fields in
+`data.field_units` alongside the original response. When an older retained KIS
+read lacks this map, the number checker projects units from its operation in
+the bundled catalog for both retained dataset reads and decoded saved Sources.
+The projection preserves the original dataset revision and saved Source text.
+See [Number checks](../analysis/number-checks.md#number-checks) for the structured
+evidence contract.
+
 Rust pins the catalog's SHA-256 (`KIS_MANIFEST_SHA256` in `finance_data.rs`), so update
 that pin with a reviewed catalog change.

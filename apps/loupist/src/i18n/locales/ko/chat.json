@@ -446,7 +446,7 @@
     "mapTracks": "이제 월드가 {{list}}도 추적합니다",
     "journalNotSaved": "저널 항목을 저장하지 못했습니다",
     "kindNotAdded": "{{name}}: 월드에 추가하지 않았습니다",
-    "numbersToCheck_other": "확인할 숫자 {{formattedCount}}개",
+    "numbersToCheck_other": "계산과 다른 숫자 {{formattedCount}}개",
     "learned_other": "새로 배운 것 {{formattedCount}}개",
     "ideas_other": "아이디어 {{formattedCount}}개",
     "usedPages_other": "페이지 {{formattedCount}}개 사용",
@@ -1855,33 +1855,23 @@
     "technicalOriginal": "원문 데이터"
   },
   "figureWarning": {
-    "explanation": "Loupist가 인용된 각 수치를 자료와 대조했습니다. 다음 수치는 확인하지 못했습니다.",
+    "explanation": "다음 숫자는 계산 결과와 다릅니다.",
     "calculation": "계산 결과",
     "answer": "답변의 값",
     "source": "자료의 값",
     "result": "계산 결과의 값",
     "openSource": "자료 열기",
     "openStep": "계산 단계 열기",
-    "legacyStep": "계산 결과에서 이 값을 확인하지 못했습니다.",
-    "missingStep": "계산 결과에 이 값이 나오지 않았습니다.",
     "replay": {
       "retainedPassage": "이 값은 이 출처의 저장된 구간에 없습니다.",
       "evidenceUnavailable": "이 숫자의 근거는 더 이상 저장되어 있지 않습니다."
-    },
-    "reasons": {
-      "digits_differ": "두 수치가 다릅니다.",
-      "scale_conflict": "숫자는 같지만 표시 단위가 다릅니다.",
-      "sign_conflict": "부호가 다릅니다.",
-      "incompatible_unit": "자료의 수치는 다른 종류의 양을 나타냅니다.",
-      "no_candidate": "자료에서 이 값을 찾지 못했습니다."
     },
     "short": {
       "digits_differ": "수치 불일치",
       "scale_conflict": "표시 단위 불일치",
       "sign_conflict": "부호 불일치",
       "incompatible_unit": "수치 종류 불일치",
-      "no_candidate": "값을 찾지 못함",
-      "legacy": "확인되지 않음"
+      "no_candidate": "값을 찾지 못함"
     },
     "scales": {
       "0": "일 단위",
@@ -1912,7 +1902,6 @@
     "incompatibleCurrency": "자료는 이 금액을 {{sourceCurrency}}(으)로, 답변은 {{answerCurrency}}(으)로 적었습니다.",
     "labelCalculated": "{{value}}, 계산값. 계산 보기",
     "labelSourced": "{{value}}, 출처: {{source}}",
-    "labelUnmatched": "{{value}}, {{source}}에서 확인되지 않음",
     "inputs": "입력값",
     "calculatedHere": "이 컴퓨터에서 계산함",
     "notLinked": "출처와 연결되지 않음",
@@ -1926,9 +1915,7 @@
     "openEvidence": "출처에서 열기",
     "published": "{{date}} 발행",
     "filedFetched": "{{provider}} · {{filed}} 공시 · {{fetched}} 조회",
-    "notFound": "이 숫자가 인용한 자료에 그대로 나오지 않습니다. 자료를 확인하십시오.",
     "unlinked": "이 답변에는 이 숫자에 연결된 출처가 없습니다.",
-    "differs": "계산 결과는 {{nearest}}인데, 답변에는 {{shown}}(으)로 적혀 있습니다.",
     "matchedScaleConversion": "자료와 일치: {{sourceValue}}{{currency}} ({{scale}}(으)로 표시)",
     "unstatedSourceScale": "자료의 숫자와 일치합니다. 이 구간에는 자료의 단위가 적혀 있지 않습니다.",
     "unstatedAnswerScale": "자료의 숫자와 일치합니다. 답변에는 단위가 적혀 있지 않습니다.",
@@ -2049,9 +2036,9 @@
       "notChecked": "확인 안 함"
     },
     "emptySpoken": "{{asset}}, {{measure}}: {{reason}}",
-    "caption": "자산 {{rows}}개 × 항목 {{columns}}개 · 출처 있는 값 {{linked}}개",
-    "toCheck_one": "확인할 숫자 {{formattedCount}}개",
-    "toCheck_other": "확인할 숫자 {{formattedCount}}개",
+    "caption": "자산 {{rows}}개 × 항목 {{columns}}개 · 확인한 숫자 {{linked}}개",
+    "toCheck_one": "계산과 다른 숫자 {{formattedCount}}개",
+    "toCheck_other": "계산과 다른 숫자 {{formattedCount}}개",
     "moreColumns_one": "{{formattedCount}}개 더",
     "moreColumns_other": "{{formattedCount}}개 더",
     "moreColumnsLabel_one": "항목 {{formattedCount}}개 더 보기",
@@ -2536,7 +2523,7 @@
     "minutes": "{{m}}분 {{s}}초",
     "figuresChecked_other": "숫자 {{formattedCount}}개 확인",
     "sources_other": "출처 {{formattedCount}}",
-    "toCheck_other": "확인할 숫자 {{formattedCount}}개",
+    "toCheck_other": "계산과 다른 숫자 {{formattedCount}}개",
     "traceLabel": "이 답변의 출처와 확인한 숫자",
     "openSourcesHint": "확인한 숫자와 출처 보기",
     "greeting": {

@@ -1002,6 +1002,28 @@ export const renderedScenarios = new Map([
     if (cell.size === "700x560") assert.ok(rows.horizontalScroll > 0, "Wide chat tables must still scroll sideways");
     await probe({ kind: "container", root: ".chat-reading-pane" });
   }],
+  ["chat-number-differs", async ({ js, wait, cell }) => {
+    await wait(".figure-warning-list");
+    const state = await js(() => {
+      const reply = document.querySelector('[data-bot-message]:has([data-trace="check"])');
+      const cells = [...reply.querySelectorAll("table td")].map(node => ({
+        value: node.textContent.trim(),
+        controls: node.querySelectorAll("button, a, [role=button]").length,
+        decoration: getComputedStyle(node).textDecorationLine,
+      }));
+      return {
+        cells,
+        summary: reply.querySelector('[data-trace="sources"]')?.textContent,
+        chips: reply.querySelectorAll('button[data-testid="number-chip"]').length,
+        detail: document.querySelector(".figure-warning-list").textContent,
+      };
+    });
+    assert.deepEqual(state.cells, ["13.2%", "14.3%"].map(value => ({ value, controls: 0, decoration: "none" })));
+    assert.equal(state.chips, 4);
+    assert.match(state.summary, cell.locale === "ko" ? /숫자 4개 확인/u : /4 figures checked/u);
+    assert.match(state.detail, /8.5%/u);
+    assert.match(state.detail, /8.42%/u);
+  }],
   ["chat-grid-card", async ({ probe, wait }) => {
     const card = '.grid-card[data-layout="assets"]';
     const firstRow = `${card} tbody tr:first-child`;
