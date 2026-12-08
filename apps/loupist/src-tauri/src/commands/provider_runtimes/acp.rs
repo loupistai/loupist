@@ -1,8 +1,9 @@
 //! One official agent process owns one ACP session. A new turn starts with
 //! session/new; prior conversation text is projected by the Chat host.
 use crate::domain::{ChatMessage, ChatMessageStatus, ChatRole};
+use crate::providers::catalog::PI_THINKING_LEVELS;
 use serde_json::{json, Value};
-use std::{io, path::Path};
+use std::{collections::BTreeMap, io, path::Path};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Populate only a newly created application-owned vendor profile. The
@@ -24,6 +25,8 @@ pub(in crate::commands) fn initialize_profile(root: &Path) -> io::Result<()> {
 pub(in crate::commands) struct GeminiModel {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub thinking_level_map: BTreeMap<String, String>,
 }
 
 impl GeminiModel {
@@ -48,14 +51,115 @@ impl GeminiModel {
         Some(Self {
             id: id.to_owned(),
             name: name.to_owned(),
+            thinking_level_map: BTreeMap::new(),
+        })
+    }
+
+    pub(super) fn thinking_levels(&self) -> impl Iterator<Item = &'static str> + '_ {
+        let fixed = self.thinking_level_map.is_empty();
+        PI_THINKING_LEVELS.iter().copied().filter(move |&level| {
+            if fixed {
+                level == "off"
+            } else {
+                self.thinking_level_map.contains_key(level)
+            }
         })
     }
 }
 
 pub(in crate::commands) struct SessionModels {
-    pub offered: Vec<GeminiModel>,
+    offered: Vec<GeminiModel>,
     current: String,
     config_id: Option<String>,
+    thought: Option<ThoughtLevel>,
+}
+
+#[derive(PartialEq, Eq)]
+struct ConfigValue {
+    id: String,
+    value: String,
+}
+
+struct ThoughtLevel {
+    current: ConfigValue,
+    levels: BTreeMap<String, String>,
+}
+
+fn model_option(options: &[Value]) -> Option<&Value> {
+    options
+        .iter()
+        .find(|opt| opt["category"] == "model" || opt["id"] == "model")
+}
+
+fn select_options(items: &[Value]) -> impl Iterator<Item = &Value> {
+    items.iter().flat_map(|item| {
+        item["options"]
+            .as_array()
+            .map_or_else(|| std::slice::from_ref(item), Vec::as_slice)
+    })
+}
+
+fn canonical_level(level: &str) -> Option<&'static str> {
+    let level = level.to_ascii_lowercase();
+    let level = match level.as_str() {
+        "none" | "disabled" => "off",
+        "extra" | "extra high" | "extra-high" | "extra_high" => "xhigh",
+        level => level,
+    };
+    PI_THINKING_LEVELS.iter().copied().find(|&key| key == level)
+}
+
+impl ThoughtLevel {
+    fn from_response(response: &Value) -> Option<Self> {
+        let options = response["configOptions"].as_array()?;
+        let is_thought = |tag: &Value| {
+            matches!(
+                tag.as_str(),
+                Some(
+                    "thought_level"
+                        | "thinking_level"
+                        | "reasoning_effort"
+                        | "reasoning"
+                        | "thinking"
+                )
+            )
+        };
+        let option = options
+            .iter()
+            .find(|opt| is_thought(&opt["category"]))
+            .or_else(|| options.iter().find(|opt| is_thought(&opt["id"])))?;
+        if option["type"] != "select" {
+            return None;
+        }
+        let token = |value: &str| {
+            !value.is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
+        };
+        let id = option["id"].as_str().filter(|value| token(value))?;
+        let current = option["currentValue"].as_str()?;
+        let mut levels = BTreeMap::new();
+        for item in select_options(option["options"].as_array()?) {
+            let Some(value) = item["value"].as_str().filter(|value| token(value)) else {
+                continue;
+            };
+            if let Some(level) =
+                canonical_level(value).or_else(|| item["name"].as_str().and_then(canonical_level))
+            {
+                levels
+                    .entry(level.to_owned())
+                    .or_insert_with(|| value.to_owned());
+            }
+        }
+        if levels.len() < 2 || !levels.values().any(|value| value == current) {
+            return None;
+        }
+        Some(Self {
+            current: ConfigValue {
+                id: id.to_owned(),
+                value: current.to_owned(),
+            },
+            levels,
+        })
+    }
 }
 
 impl SessionModels {
@@ -72,11 +176,9 @@ impl SessionModels {
             }
         }
         let mut offered = Vec::new();
-        let config = response["configOptions"].as_array().and_then(|options| {
-            options
-                .iter()
-                .find(|opt| opt["category"] == "model" || opt["id"] == "model")
-        });
+        let config = response["configOptions"]
+            .as_array()
+            .and_then(|options| model_option(options));
         let (current, config_id) = if let Some(opt) = config {
             collect(opt["options"].as_array().ok_or_else(invalid)?, &mut offered);
             (
@@ -99,6 +201,7 @@ impl SessionModels {
             offered,
             current: current.ok_or_else(invalid)?.to_owned(),
             config_id,
+            thought: ThoughtLevel::from_response(response),
         })
     }
 }
@@ -162,6 +265,7 @@ pub(in crate::commands) struct Acp<R, W> {
     started: bool,
     prompted: bool,
     selected_model: Option<String>,
+    selected_thought: Option<ConfigValue>,
 }
 
 fn invalid() -> io::Error {
@@ -185,6 +289,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
             started: false,
             prompted: false,
             selected_model: None,
+            selected_thought: None,
         }
     }
 
@@ -244,12 +349,18 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
                         }
                         Some("config_option_update") => {
                             if let Some(options) = update["configOptions"].as_array() {
-                                if let Some(model) = options
-                                    .iter()
-                                    .find(|opt| opt["category"] == "model" || opt["id"] == "model")
-                                {
+                                if let Some(model) = model_option(options) {
                                     if model["currentValue"].as_str()
                                         != self.selected_model.as_deref()
+                                    {
+                                        return Err(invalid());
+                                    }
+                                }
+                                if let Some(thought) = &self.selected_thought {
+                                    if options
+                                        .iter()
+                                        .find(|opt| opt["id"] == thought.id)
+                                        .is_none_or(|opt| opt["currentValue"] != thought.value)
                                     {
                                         return Err(invalid());
                                     }
@@ -360,41 +471,128 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         SessionModels::from_response(&opened)
     }
 
-    pub(in crate::commands) async fn select_model(
-        &mut self,
-        available: &SessionModels,
-        model: &GeminiModel,
-    ) -> io::Result<()> {
-        if !available.offered.contains(model) {
-            return Err(invalid());
-        }
-        if available.current == model.id {
-            self.selected_model = Some(model.id.clone());
-            return Ok(());
-        }
+    async fn set_config(&mut self, config_id: &str, value: &str) -> io::Result<Value> {
         let session = self.session.as_deref().ok_or_else(invalid)?;
-        if let Some(config_id) = available.config_id.as_deref() {
-            let result = self
-                .request(
-                    "session/set_config_option",
-                    json!({"sessionId":session,"configId":config_id,"value":model.id}),
-                    |_| Ok(()),
-                )
-                .await?;
-            let after = SessionModels::from_response(&result)?;
-            if after.current != model.id {
+        self.request(
+            "session/set_config_option",
+            json!({"sessionId":session,"configId":config_id,"value":value}),
+            |_| Ok(()),
+        )
+        .await
+    }
+
+    async fn select_model(
+        &mut self,
+        choices: &mut SessionModels,
+        model_id: &str,
+    ) -> io::Result<GeminiModel> {
+        let model = choices
+            .offered
+            .iter()
+            .find(|model| model.id == model_id)
+            .ok_or_else(invalid)?
+            .clone();
+        if choices.current != model_id {
+            if let Some(config_id) = choices.config_id.as_deref() {
+                let result = self.set_config(config_id, model_id).await?;
+                let after = SessionModels::from_response(&result)?;
+                if after.current != model_id {
+                    return Err(invalid());
+                }
+                *choices = after;
+            } else {
+                let session = self.session.as_deref().ok_or_else(invalid)?;
+                let result = self
+                    .request(
+                        "session/set_model",
+                        json!({"sessionId":session,"modelId":model_id}),
+                        |_| Ok(()),
+                    )
+                    .await?;
+                choices.current = model_id.to_owned();
+                choices.thought = ThoughtLevel::from_response(&result);
+            }
+        }
+        Ok(model)
+    }
+
+    pub(super) async fn discover_models(
+        &mut self,
+        mut choices: SessionModels,
+    ) -> io::Result<Vec<GeminiModel>> {
+        let mut models = choices.offered.clone();
+        // A current model without a thinking picker may be followed by one
+        // that has it. Visit each advertised Gemini model's ACP config.
+        if choices.config_id.is_some() || choices.thought.is_some() {
+            for model in &mut models {
+                self.select_model(&mut choices, &model.id).await?;
+                if let Some(thought) = choices.thought.take() {
+                    model.thinking_level_map = thought.levels;
+                }
+            }
+        }
+        Ok(models)
+    }
+
+    pub(super) async fn configure(
+        &mut self,
+        mut choices: SessionModels,
+        model_id: &str,
+        level: Option<&str>,
+    ) -> io::Result<(GeminiModel, String)> {
+        let model = self.select_model(&mut choices, model_id).await?;
+        let level = self.select_thinking(&choices, level).await?;
+        self.selected_model = Some(model.id.clone());
+        Ok((model, level))
+    }
+
+    async fn select_thinking(
+        &mut self,
+        choices: &SessionModels,
+        requested: Option<&str>,
+    ) -> io::Result<String> {
+        let unavailable = || {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "The selected Gemini thinking level is unavailable.",
+            )
+        };
+        let Some(thought) = &choices.thought else {
+            return if requested.is_none() {
+                Ok("off".into())
+            } else {
+                Err(unavailable())
+            };
+        };
+        let (level, value) = if let Some(level) = requested {
+            (level, thought.levels.get(level).ok_or_else(unavailable)?)
+        } else {
+            let (level, value) = thought
+                .levels
+                .iter()
+                .find(|(_, value)| **value == thought.current.value)
+                .ok_or_else(invalid)?;
+            (level.as_str(), value)
+        };
+        let chosen = ConfigValue {
+            id: thought.current.id.clone(),
+            value: value.clone(),
+        };
+        if chosen != thought.current {
+            let result = self.set_config(&chosen.id, &chosen.value).await?;
+            let options = result["configOptions"].as_array().ok_or_else(invalid)?;
+            if choices.config_id.is_some()
+                && model_option(options).is_none_or(|opt| opt["currentValue"] != choices.current)
+            {
                 return Err(invalid());
             }
-        } else {
-            self.request(
-                "session/set_model",
-                json!({"sessionId":session,"modelId":model.id}),
-                |_| Ok(()),
-            )
-            .await?;
+            let updated = ThoughtLevel::from_response(&result).ok_or_else(invalid)?;
+            if updated.current != chosen || updated.levels.get(level) != Some(value) {
+                return Err(invalid());
+            }
         }
-        self.selected_model = Some(model.id.clone());
-        Ok(())
+        self.selected_thought = Some(chosen);
+        Ok(level.to_owned())
     }
 
     pub(in crate::commands) async fn prompt(
@@ -444,6 +642,41 @@ mod tests {
         assert!(!authentication_required(
             &json!({"code":-32601,"message":"Authentication required"})
         ));
+    }
+
+    #[test]
+    fn thought_options_map_advertised_values_and_ignore_unrecognized_choices() {
+        let response = json!({"configOptions":[{
+            "category":"thought_level","id":"provider-effort","type":"select",
+            "currentValue":"effort-3",
+            "options":[
+                {"group":"Available","name":"Available","options":[
+                    {"value":"MINIMAL","name":"Minimal"},
+                    {"value":"effort-3","name":"Extra"}
+                ]},
+                {"value":"unexpected","name":"Unlimited"}
+            ]
+        }]});
+        let thought = ThoughtLevel::from_response(&response).unwrap();
+        assert_eq!(thought.current.id, "provider-effort");
+        assert_eq!(thought.current.value, "effort-3");
+        assert_eq!(
+            thought.levels,
+            BTreeMap::from([
+                ("minimal".into(), "MINIMAL".into()),
+                ("xhigh".into(), "effort-3".into()),
+            ])
+        );
+        let mut alternate = response.clone();
+        alternate["configOptions"][0]["category"] = Value::Null;
+        alternate["configOptions"][0]["id"] = json!("thinking_level");
+        assert!(ThoughtLevel::from_response(&alternate).is_some());
+        let mut fixed = alternate.clone();
+        fixed["configOptions"][0]["options"] = json!([{"value":"effort-3","name":"Extra"}]);
+        assert!(ThoughtLevel::from_response(&fixed).is_none());
+        alternate["configOptions"][0]["currentValue"] = json!("unexpected");
+        assert!(ThoughtLevel::from_response(&alternate).is_none());
+        assert!(ThoughtLevel::from_response(&json!({"configOptions":[]})).is_none());
     }
 
     #[test]
@@ -562,10 +795,7 @@ mod tests {
             .prompt(&messages, "user-1", |_| Ok(()))
             .await
             .is_err());
-        client
-            .select_model(&models, &models.offered[0])
-            .await
-            .unwrap();
+        client.configure(models, "id-g", None).await.unwrap();
         let mut collected = String::new();
         client
             .prompt(&messages, "user-1", |chunk| {

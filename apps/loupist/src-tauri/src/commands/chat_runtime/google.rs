@@ -22,7 +22,6 @@ pub(super) async fn start(
         || !turn.mentioned_connection_ids.is_empty()
         || !turn.run_options.is_empty()
         || turn.plan_provider.is_some()
-        || !matches!(turn.thinking_level.as_str(), "" | "off")
     {
         return Err(CommandError::invalid("Google Antigravity supports text messages in Chat. Remove attachments and tools or select another model."));
     }
@@ -74,7 +73,7 @@ pub(super) async fn start(
     }
     // No user message is admitted until the requested account and model are live.
     let started = Instant::now();
-    let mut client = provider::open(state, model, &mut cancel).await?;
+    let mut client = provider::open(state, model, &turn.thinking_level, &mut cancel).await?;
     let claim = registration.bot_inbox.as_deref();
     let admitted = (|| -> Result<_, CommandError> {
         let lock = ExecutionModelLock {
@@ -82,7 +81,7 @@ pub(super) async fn start(
             name: client.model.name.clone(),
             provider: provider::PROVIDER.to_owned(),
             model: client.model.id.clone(),
-            thinking_level: "off".into(),
+            thinking_level: client.thinking_level.clone(),
             run_options: BTreeMap::new(),
         };
         lock.validate()?;

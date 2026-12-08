@@ -2175,6 +2175,130 @@ pub(in crate::commands) async fn link_google_fixture(
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 #[tokio::test]
+async fn google_chat_runtime_restores_model_specific_thinking_and_checks_it_before_prompt() {
+    use crate::commands::{
+        chat_runtime::{send_chat, ChatEventSink},
+        provider_runtimes::google,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = temp.path().join("workspace");
+    initialized_workspace(&workspace, "thinking");
+    let app = temp.path().join("app");
+    let state = AppState::for_persistent_test(app.clone());
+    let fixtures = install_google_fixture(&state);
+    fs::write(fixtures.join("thinking-config"), []).unwrap();
+    let view = link_google_fixture(&state).await.unwrap();
+    let gemini = view
+        .models
+        .iter()
+        .find(|model| model.model == "fixture-gemini")
+        .unwrap();
+    let fixed = view
+        .models
+        .iter()
+        .find(|model| model.model == "fixture-fixed")
+        .unwrap();
+    assert_eq!(gemini.provider, google::PROVIDER);
+    assert!(gemini.reasoning);
+    assert_eq!(gemini.thinking_levels, ["low", "xhigh"]);
+    assert_eq!(gemini.thinking_level_map["xhigh"].as_deref(), Some("extra"));
+    assert!(!fixed.reasoning);
+    assert_eq!(fixed.thinking_levels, ["off"]);
+    assert!(fixed.thinking_level_map.is_empty());
+    let owner = profile("loupist-thinking", &workspace, 1);
+    seed_profile(state.store.as_ref(), &owner);
+    let thread = chat("chat-thinking", &owner.id, 1);
+    state.store.create_chat(&thread).unwrap();
+    state.close_after_turns_for_restart_test().await;
+    let reopened = AppState::for_persistent_test(app);
+    let restored = reopened.model_catalog_view().unwrap();
+    let restored = restored
+        .models
+        .iter()
+        .find(|model| model.id == gemini.id)
+        .unwrap();
+    assert_eq!(restored.thinking_level_map, gemini.thinking_level_map);
+    let request = |id: &str, model: &str, level: &str| ChatSendRequest {
+        model_profile_id: model.into(),
+        thinking_level: level.into(),
+        ..send_request(id, &owner.id, &thread.id, "synthetic thinking question")
+    };
+    let send = |id, model, level| {
+        send_chat(
+            request(id, model, level),
+            ChatEventSink::new(|_| Ok(())),
+            &reopened,
+            None,
+        )
+    };
+    for (id, model, level) in [
+        ("thinking-unknown", gemini.id.as_str(), "future"),
+        ("thinking-not-offered", gemini.id.as_str(), "high"),
+        ("thinking-fixed-invalid", fixed.id.as_str(), "high"),
+    ] {
+        let error = send(id, model, level).await.unwrap_err();
+        assert_eq!(error.code, "invalid_request");
+    }
+    let retired = fixtures.join("thinking-retired");
+    fs::write(&retired, []).unwrap();
+    let error = send("thinking-stale", &gemini.id, "xhigh")
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "invalid_request");
+    fs::remove_file(retired).unwrap();
+    let not_applied = fixtures.join("thinking-not-applied");
+    fs::write(&not_applied, []).unwrap();
+    let error = send("thinking-not-applied", &gemini.id, "xhigh")
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "provider_unavailable");
+    fs::remove_file(not_applied).unwrap();
+    assert!(!fixtures.join("google-turns.jsonl").exists());
+    assert!(reopened
+        .store
+        .get_chat(&thread.id)
+        .unwrap()
+        .unwrap()
+        .messages
+        .is_empty());
+    for (id, model, level) in [
+        ("thinking-selected", gemini.id.as_str(), "xhigh"),
+        ("thinking-default", gemini.id.as_str(), ""),
+        ("thinking-fixed", fixed.id.as_str(), "off"),
+    ] {
+        send(id, model, level).await.unwrap();
+        drain(&reopened).await;
+    }
+    let chat = reopened.store.get_chat(&thread.id).unwrap().unwrap();
+    let answers: Vec<_> = chat
+        .messages
+        .iter()
+        .filter_map(|message| message.execution_model.as_ref())
+        .collect();
+    assert_eq!(
+        answers
+            .iter()
+            .map(|lock| lock.thinking_level.as_str())
+            .collect::<Vec<_>>(),
+        ["xhigh", "low", "off"]
+    );
+    for lock in answers {
+        lock.validate().unwrap();
+    }
+    let receipts: Vec<serde_json::Value> = fs::read_to_string(fixtures.join("google-turns.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(receipts.len(), 3);
+    assert_eq!(receipts[0]["thought"], "extra");
+    assert_eq!(receipts[1]["thought"], "low");
+    assert_eq!(receipts[2]["model"], "fixture-fixed");
+    assert!(receipts[2]["thought"].is_null());
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+#[tokio::test]
 async fn research_chat_switches_from_google_to_chatgpt_and_back_after_restart() {
     use crate::commands::{
         chat_runtime::{send_chat, ChatEventSink},
@@ -2331,15 +2455,19 @@ async fn research_chat_switches_from_google_to_chatgpt_and_back_after_restart() 
     assert!(!google::offered(&reopened, "fixture-gemini"));
     fs::remove_file(fixtures.join("session-refused")).unwrap();
     let (_cancel_sender, mut cancel) = tokio::sync::watch::channel(false);
-    assert!(google::open(&reopened, "fixture-gemini", &mut cancel)
-        .await
-        .is_err());
+    assert!(
+        google::open(&reopened, "fixture-gemini", "off", &mut cancel)
+            .await
+            .is_err()
+    );
     link_google_fixture(&reopened).await.unwrap();
     assert!(google::offered(&reopened, "fixture-gemini"));
     reopened.provider_support.mark_google_shutdown_unconfirmed();
-    assert!(google::open(&reopened, "fixture-gemini", &mut cancel)
-        .await
-        .is_err());
+    assert!(
+        google::open(&reopened, "fixture-gemini", "off", &mut cancel)
+            .await
+            .is_err()
+    );
     assert!(link_google_fixture(&reopened).await.is_err());
     google::forget(&reopened).unwrap();
     assert!(send_chat(

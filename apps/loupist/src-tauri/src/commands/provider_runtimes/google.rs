@@ -23,10 +23,12 @@ type Writer = tokio::fs::File;
 type Wire = Acp<BufReader<Reader>, Writer>;
 
 pub(crate) const PROVIDER: &str = "google-antigravity";
+const MODEL_SNAPSHOT_LIMIT: u64 = 64 * 1024;
 
 pub(in crate::commands) struct Client {
     wire: Wire,
     pub model: GeminiModel,
+    pub thinking_level: String,
     process: Process,
     _account: tokio::sync::OwnedRwLockReadGuard<()>,
     support: crate::providers::support::ProviderSupportCoordinator,
@@ -195,9 +197,37 @@ pub(crate) fn has_offered_profile(state: &AppState, model_profile_id: &str) -> b
         .is_some_and(|id| offered(state, id))
 }
 
+fn unavailable() -> CommandError {
+    CommandError::new(
+        "provider_unavailable",
+        "Connect the official Google Antigravity client and choose an available Gemini model.",
+    )
+}
+
+pub(in crate::commands) fn validate_thinking_level<'a>(
+    state: &AppState,
+    model_id: &str,
+    level: &'a str,
+) -> Result<Option<&'a str>, CommandError> {
+    let model = models(&runtime_dir(state))
+        .ok()
+        .and_then(|models| models.into_iter().find(|model| model.id == model_id))
+        .ok_or_else(unavailable)?;
+    if level.is_empty() || (level == "off" && model.thinking_level_map.is_empty()) {
+        return Ok(None);
+    }
+    if model.thinking_levels().any(|known| known == level) {
+        return Ok(Some(level));
+    }
+    Err(CommandError::invalid(
+        "The selected Gemini thinking level is unavailable.",
+    ))
+}
+
 pub(in crate::commands) async fn open(
     state: &AppState,
     model_id: &str,
+    thinking_level: &str,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<Client, CommandError> {
     let account = state
@@ -207,15 +237,7 @@ pub(in crate::commands) async fn open(
         .try_read_owned()
         .map_err(|_| CommandError::conflict("The Google connection is changing."))?;
     state.provider_support.ensure_google_process_stopped()?;
-    let unavailable = || {
-        CommandError::new(
-            "provider_unavailable",
-            "Connect the official Google Antigravity client and choose an available Gemini model.",
-        )
-    };
-    if !offered(state, model_id) {
-        return Err(unavailable());
-    }
+    let level = validate_thinking_level(state, model_id, thinking_level)?;
     // Windows process creation can finish in a blocking task after Stop. Keep
     // the account and run leases until that child has been observed and closed.
     let mut process = spawn(state, false).await.map_err(|_| unavailable())?;
@@ -224,25 +246,24 @@ pub(in crate::commands) async fn open(
         let mut wire = Acp::new(BufReader::new(reader), writer);
         wire.initialize().await?;
         let choices = wire.start(&process.workspace).await?;
-        let model = choices
-            .offered
-            .iter()
-            .find(|model| model.id == model_id)
-            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?
-            .clone();
-        wire.select_model(&choices, &model).await?;
-        Ok::<_, io::Error>((wire, model))
+        let (model, thinking_level) = wire.configure(choices, model_id, level).await?;
+        Ok::<_, io::Error>((wire, model, thinking_level))
     };
     let result = tokio::select! {
         biased;
         _ = cancel.changed() => Err(CommandError::conflict("The response was stopped")),
-        result = tokio::time::timeout(Duration::from_secs(30), handshake) =>
-            result.ok().and_then(Result::ok).ok_or_else(unavailable),
+        result = tokio::time::timeout(Duration::from_secs(30), handshake) => match result {
+            Ok(Ok(configured)) => Ok(configured),
+            Ok(Err(error)) if error.kind() == io::ErrorKind::InvalidInput =>
+                Err(CommandError::invalid(error.to_string())),
+            _ => Err(unavailable()),
+        },
     };
     match result {
-        Ok((wire, model)) => Ok(Client {
+        Ok((wire, model, thinking_level)) => Ok(Client {
             wire,
             model,
+            thinking_level,
             process,
             _account: account,
             support: state.provider_support.clone(),
@@ -336,7 +357,7 @@ async fn spawn(state: &AppState, login: bool) -> io::Result<Process> {
 pub(super) fn models(root: &Path) -> io::Result<Vec<GeminiModel>> {
     let bytes = crate::fs::artifact_trust::read_private_regular_file_bounded(
         &root.join("connected-models.json"),
-        64 * 1024,
+        MODEL_SNAPSHOT_LIMIT,
     )
     .map_err(io::Error::other)?;
     Ok(serde_json::from_slice(&bytes)?)
@@ -510,7 +531,8 @@ pub(crate) async fn connect(
             let (reader, writer) = p.pipes()?;
             let mut wire = Acp::new(BufReader::new(reader), writer);
             wire.initialize().await?;
-            Ok(wire.start(&p.workspace).await?.offered)
+            let choices = wire.start(&p.workspace).await?;
+            wire.discover_models(choices).await
         })
         .await?;
         if lease.is_cancelled() {
@@ -520,6 +542,9 @@ pub(crate) async fn connect(
         std::fs::create_dir_all(&root)?;
         let mut file = tempfile::NamedTempFile::new_in(&root)?;
         serde_json::to_writer(&mut file, &offered)?;
+        if file.as_file().metadata()?.len() > MODEL_SNAPSHOT_LIMIT {
+            return Err(super::control::invalid());
+        }
         file.as_file().sync_all()?;
         file.persist(root.join("connected-models.json"))
             .map_err(|error| error.error)?;
@@ -567,20 +592,61 @@ pub(crate) fn append_models(
     use crate::providers::catalog::{ConfiguredModelView, CredentialSource};
     if let Ok(models) = models(&runtime_dir(state)) {
         for model in models {
+            let thinking_levels: Vec<_> = model.thinking_levels().map(str::to_owned).collect();
             view.models.push(ConfiguredModelView {
                 id: format!("{PROVIDER}/{}", model.id),
                 name: model.name,
                 provider: PROVIDER.to_owned(),
                 model: model.id,
                 input: vec!["text".into()],
-                reasoning: false,
+                reasoning: thinking_levels.len() > 1,
                 context_window: 0,
                 max_tokens: 0,
-                thinking_levels: vec!["off".into()],
-                thinking_level_map: Default::default(),
+                thinking_levels,
+                thinking_level_map: model
+                    .thinking_level_map
+                    .into_iter()
+                    .map(|(level, value)| (level, Some(value)))
+                    .collect(),
                 run_controls: vec![],
                 credential_source: CredentialSource::Saved,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn v021_connected_models_still_open_the_catalog_without_a_thinking_picker() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::for_persistent_test(temp.path().join("profile"));
+        let root = runtime_dir(&state);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut snapshot = tempfile::NamedTempFile::new_in(&root).unwrap();
+        snapshot
+            .write_all(br#"[{"id":"gemini-fixture-high","name":"Gemini Fixture (High)"}]"#)
+            .unwrap();
+        snapshot
+            .persist(root.join("connected-models.json"))
+            .unwrap();
+        let catalog = state.model_catalog_view().unwrap();
+        let model = catalog
+            .models
+            .iter()
+            .find(|model| model.provider == PROVIDER)
+            .unwrap();
+        assert_eq!(model.id, "google-antigravity/gemini-fixture-high");
+        assert_eq!(model.thinking_levels, ["off"]);
+        assert!(!model.reasoning);
+        assert!(model.thinking_level_map.is_empty());
+        assert_eq!(
+            validate_thinking_level(&state, &model.model, "off").unwrap(),
+            None
+        );
+        assert!(validate_thinking_level(&state, &model.model, "high").is_err());
     }
 }

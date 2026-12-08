@@ -341,17 +341,18 @@ async fn google_bot_inbox_stops_before_text_delivers_one_card_and_resumes() {
     let owner = "google-bot-queue";
     create_folder_loupist(&state.store, owner, &root.path().join("workspace"));
     let fixtures = install_google_fixture(&state);
+    std::fs::write(fixtures.join("thinking-config"), []).unwrap();
     let catalog = link_google_fixture(&state).await.unwrap();
     let model = catalog
         .models
         .iter()
-        .find(|m| m.provider == "google-antigravity")
+        .find(|m| m.provider == "google-antigravity" && m.reasoning)
         .unwrap();
     let enqueue = |prompt: &str| {
         let mut entry = request(owner, &uuid::Uuid::new_v4().to_string(), true);
         entry.draft.as_of = None;
         entry.draft.model_profile_id = model.id.clone();
-        entry.draft.thinking_level = "off".into();
+        entry.draft.thinking_level = "xhigh".into();
         entry.draft.prompt = prompt.into();
         submit(&state, entry).unwrap()
     };
@@ -425,6 +426,10 @@ async fn google_bot_inbox_stops_before_text_delivers_one_card_and_resumes() {
     wait(1, BotInboxState::Completed).await;
     let transcript = std::fs::read_to_string(prompts).unwrap();
     assert_eq!(transcript.lines().count(), 2);
+    for line in transcript.lines() {
+        let receipt: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(receipt["thought"], "extra");
+    }
     assert!(!transcript.contains("Card from another session"));
     assert!(!transcript.contains(crate::domain::STOPPED_REPLY_CONTENT));
     assert!(transcript.contains("answer from the resumed queue"));

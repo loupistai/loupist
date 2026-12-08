@@ -153,9 +153,7 @@ pub(super) fn submit(
     let attachments = prepare_chat_attachments(&draft.attachments)?;
     let (model_profile_id, thinking_level, run_options) =
         if let Some(model) = draft.model_profile_id.strip_prefix("google-antigravity/") {
-            if !crate::commands::provider_runtimes::google::offered(state, model)
-                || draft.plan_provider.is_some()
-                || !matches!(draft.thinking_level.as_str(), "" | "off")
+            if draft.plan_provider.is_some()
                 || !draft.run_options.is_empty()
                 || !attachments.is_empty()
                 || !draft.pins.is_empty()
@@ -168,7 +166,16 @@ pub(super) fn submit(
                     "Choose an available Gemini model for a text-only message.",
                 ));
             }
-            (draft.model_profile_id, "off".to_owned(), Default::default())
+            crate::commands::provider_runtimes::google::validate_thinking_level(
+                state,
+                model,
+                &draft.thinking_level,
+            )?;
+            (
+                draft.model_profile_id,
+                draft.thinking_level,
+                Default::default(),
+            )
         } else {
             let level = if draft.thinking_level.is_empty() {
                 crate::providers::auto::research_level(state, &loupist_id, &draft.model_profile_id)?
