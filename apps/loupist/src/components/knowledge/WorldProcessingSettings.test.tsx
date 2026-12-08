@@ -89,6 +89,52 @@ it("shows the recommended Hydrogen model for a standalone Antigravity account", 
     .toHaveTextContent("Recommended (Gemini Hydrogen)");
 });
 
+it("lists isolated World models and leaves out API-key, OpenRouter and custom endpoints", async () => {
+  const props = setup();
+  const catalog = await props.bridge.modelCatalogGet();
+  const base = catalog.models[0]!;
+  const row = (provider: string, name: string) => ({
+    ...base, provider, id: `${provider}/${name}`, model: name, name, credential_source: "saved" as const,
+  });
+  const account = (id: string) => ({ ...catalog.providers[0]!, id, label: id, credential_source: "saved" as const });
+  vi.spyOn(props.bridge, "modelCatalogGet").mockResolvedValue({
+    ...catalog,
+    models: [
+      row("openai", "GPT-5.6 Luna"),
+      row("google", "Gemini API"),
+      row("openrouter", "OpenRouter mix"),
+      row("custom-desk", "Desk model"),
+      row("google-antigravity", "Gemini Hydrogen"),
+    ],
+    providers: [account("openai"), account("google"), account("openrouter"), account("google-antigravity")],
+    custom_providers: [{
+      id: "custom-desk", name: "Desk", base_url: "https://example.test/v1", api: "openai-completions",
+      model_ids: ["desk"], credential_source: "saved", status: catalog.providers[0]!.status,
+    }],
+  });
+  render(<WorldProcessingSettings {...props} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: /World building model/ }));
+  expect(screen.getByRole("menuitemradio", { name: "GPT-5.6 Luna" })).toBeInTheDocument();
+  expect(screen.getByRole("menuitemradio", { name: "Gemini Hydrogen" })).toBeInTheDocument();
+  expect(screen.queryByRole("menuitemradio", { name: "Gemini API" })).toBeNull();
+  expect(screen.queryByRole("menuitemradio", { name: "OpenRouter mix" })).toBeNull();
+  expect(screen.queryByRole("menuitemradio", { name: "Desk model" })).toBeNull();
+});
+
+it("names a saved provider that cannot build a World in the background", async () => {
+  const props = setup();
+  const view = await props.bridge.knowledgeGraphSettingsGet({ loupistId: props.loupistId });
+  vi.spyOn(props.bridge, "knowledgeGraphSettingsGet").mockResolvedValue({
+    ...view,
+    settings: { ...view.settings, enrichmentEnabled: true, worldModelChoice: "chosen", helperModelProfileId: "google/gemini" },
+    readiness: { status: "model_unavailable", note: "isolation_unsupported", modelName: "Gemini API", providerName: "Google Gemini", authKind: "api_key" },
+  });
+  render(<WorldProcessingSettings {...props} />);
+  const readiness = await screen.findByLabelText("World building readiness");
+  expect(within(readiness).getByText("This provider does not support background World building.")).toBeVisible();
+});
+
 it("offers provider management when there are no connected models and lets Recommended wait for one", async () => {
   const props = setup();
   vi.spyOn(props.bridge, "modelCatalogGet").mockResolvedValue({ models: [], providers: [], custom_providers: [], hidden_model_profile_ids: [], model_notice: null });
@@ -180,9 +226,13 @@ it("fixes a chosen model, even the recommended one, and goes back to Recommended
 
 it("reads Recommended with no eligible account, in both languages", async () => {
   const props = setup();
-  // Only an endpoint the World list does not name is connected.
+  // A connected isolated model that is not the recommended profile still opens the picker.
   const catalog = await props.bridge.modelCatalogGet();
-  vi.spyOn(props.bridge, "modelCatalogGet").mockResolvedValue({ ...catalog, models: [{ ...catalog.models[0], id: "my-server/local", provider: "my-server", model: "local", name: "Local model" }] });
+  vi.spyOn(props.bridge, "modelCatalogGet").mockResolvedValue({
+    ...catalog,
+    models: [{ ...catalog.models[0]!, id: "groq/llama", provider: "groq", model: "llama", name: "Local model" }],
+    providers: catalog.providers.map(item => item.id === "groq" ? { ...item, credential_source: "saved" as const } : item),
+  });
   render(<WorldProcessingSettings {...props} />);
   const control = await screen.findByRole("button", { name: /World building model/ });
   expect(control).toHaveTextContent(/^Recommended$/);

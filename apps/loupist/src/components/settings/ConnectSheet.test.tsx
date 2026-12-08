@@ -238,10 +238,10 @@ const connectedGoogleCatalog = (catalog: ModelCatalog): ModelCatalog => ({
 });
 
 it.each([
-  { locale: "en", connected: false, group: "Sign in", label: googleLabel, state: "Connected", note: "Connect your personal Google subscription for Chat, research, and schedules (requires the official Antigravity client)." },
-  { locale: "en", connected: true, group: "Sign in", label: googleLabel, state: "Connected", note: "Connect your personal Google subscription for Chat, research, and schedules (requires the official Antigravity client)." },
-  { locale: "ko", connected: false, group: "로그인", label: "Google Antigravity로 계속하기", state: "연결됨", note: "개인 Google 구독으로 채팅, 리서치 및 예약 작업을 연결합니다(공식 Antigravity 클라이언트 필요)." },
-  { locale: "ko", connected: true, group: "로그인", label: "Google Antigravity로 계속하기", state: "연결됨", note: "개인 Google 구독으로 채팅, 리서치 및 예약 작업을 연결합니다(공식 Antigravity 클라이언트 필요)." },
+  { locale: "en", connected: false, group: "Sign in", label: googleLabel, state: "Connected", note: "Connect your personal Google subscription for Chat, research, schedules, and World building (requires the official Antigravity client)." },
+  { locale: "en", connected: true, group: "Sign in", label: googleLabel, state: "Connected", note: "Connect your personal Google subscription for Chat, research, schedules, and World building (requires the official Antigravity client)." },
+  { locale: "ko", connected: false, group: "로그인", label: "Google Antigravity로 계속하기", state: "연결됨", note: "개인 Google 구독으로 채팅, 리서치, 예약 작업 및 월드 구성을 연결합니다(공식 Antigravity 클라이언트 필요)." },
+  { locale: "ko", connected: true, group: "로그인", label: "Google Antigravity로 계속하기", state: "연결됨", note: "개인 Google 구독으로 채팅, 리서치, 예약 작업 및 월드 구성을 연결합니다(공식 Antigravity 클라이언트 필요)." },
 ])("shows a Google sign-in row in $locale with connected=$connected", async ({ locale, connected, group, label, state, note }) => {
   await i18n.changeLanguage(locale);
   try {
@@ -341,7 +341,7 @@ it("disconnects a connected Google account and shows a retryable failure if disc
   vi.spyOn(bridge, "providerRuntimeFiles").mockResolvedValue(["agy"]);
   await user.click(googleRow(sheet));
   expect(within(sheet).getByText("Connected")).toBeVisible();
-  expect(within(sheet).getByText(/Connected for Chat, research, workspace tools, and schedules/)).toBeVisible();
+  expect(within(sheet).getByText(/Connected for Chat, research, World building, workspace tools, and schedules/)).toBeVisible();
   expect(await within(sheet).findByRole("button", { name: "Reconnect or switch account" })).toBeEnabled();
   const disconnect = within(sheet).getByRole("button", { name: "Disconnect" });
   await user.click(disconnect);

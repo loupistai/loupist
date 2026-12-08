@@ -2944,6 +2944,9 @@ mod tests {
         );
         assert_eq!(usage_url("anthropic"), None);
         assert_eq!(usage_url("groq"), None);
+        assert_eq!(usage_url("google-antigravity"), None);
+        assert_eq!(usage_url("google"), None);
+        assert_eq!(usage_url("openrouter"), None);
         assert_eq!(
             console_url("openai"),
             Some("https://platform.openai.com/api-keys")

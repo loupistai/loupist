@@ -821,4 +821,68 @@ pub(super) mod tests {
             "account_waiting"
         );
     }
+
+    #[tokio::test]
+    async fn a_stored_model_without_isolated_inference_names_isolation_unsupported() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(root.path().join("app"));
+        sign_in(&state, &["openai", "google", "openrouter"]);
+        offer(
+            &state,
+            &[
+                ("openai", "gpt-6-luna"),
+                ("google", "gemini-3.5-flash"),
+                ("openrouter", "mix"),
+                ("custom-desk", "local"),
+            ],
+        );
+        let loupist_id = create(&state, root.path(), "research").await;
+        let choose_profile = |profile: &str| {
+            with_loupist_knowledge(&state, &loupist_id, |tx, _| {
+                let mut settings = crate::knowledge::load_settings(tx, &loupist_id)?;
+                let (provider, model) = profile.split_once('/').unwrap();
+                settings.world_model_choice = Chosen;
+                settings.helper_provider = Some(provider.to_owned());
+                settings.helper_model = Some(model.to_owned());
+                settings.helper_model_profile_id = Some(profile.to_owned());
+                crate::knowledge::store_settings(tx, &loupist_id, &settings)
+            })
+            .unwrap();
+        };
+        for profile in [
+            "google/gemini-3.5-flash",
+            "openrouter/mix",
+            "custom-desk/local",
+        ] {
+            choose_profile(profile);
+            assert_eq!(
+                note(&state, &loupist_id),
+                json("model_unavailable", "isolation_unsupported"),
+                "{profile}"
+            );
+        }
+        // Antigravity models come from the connected-model snapshot. A Pi
+        // catalog row is dropped before readiness, so it would look missing.
+        let account = state
+            .artifacts
+            .app_data_dir
+            .join("official-clients/google-personal");
+        fs::create_dir_all(&account).unwrap();
+        let snapshot = account.join("connected-models.json");
+        crate::fs::artifact_trust::ensure_private_regular_file(&snapshot).unwrap();
+        fs::write(
+            snapshot,
+            r#"[{"id":"gemini-4-hydrogen","name":"Gemini Hydrogen"}]"#,
+        )
+        .unwrap();
+        choose_profile("google-antigravity/gemini-4-hydrogen");
+        let (status, readiness_note) = note(&state, &loupist_id);
+        assert_ne!(readiness_note, serde_json::json!("isolation_unsupported"));
+        assert_ne!(status, serde_json::json!("model_unavailable"));
+        choose_profile("xai/grok-4.3");
+        assert_eq!(
+            note(&state, &loupist_id),
+            json("model_unavailable", "model_unavailable")
+        );
+    }
 }

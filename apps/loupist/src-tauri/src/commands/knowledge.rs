@@ -964,6 +964,9 @@ fn graph_settings_view(
         .and_then(|models| models.recommend(Some(loupist_id)));
     let follows_list =
         settings.world_model_choice == crate::knowledge::WorldModelChoice::Recommended;
+    let unsupported_isolation = model.as_ref().is_some_and(|model| {
+        !crate::providers::inference::supports_isolated_inference(&model.provider)
+    });
     let ready = model.as_ref().and_then(|model| {
         crate::providers::inference::ProviderInferenceService::from_state(state)
             .ok()?
@@ -981,9 +984,7 @@ fn graph_settings_view(
         "paused"
     } else if settings.helper_model_profile_id.is_none() {
         "model_required"
-    } else if model.as_ref().is_none_or(|model| {
-        !crate::providers::inference::supports_isolated_inference(&model.provider)
-    }) {
+    } else if model.is_none() || unsupported_isolation {
         "model_unavailable"
     } else if !state.graph.runtime_available() {
         "runtime_unavailable"
@@ -1012,6 +1013,9 @@ fn graph_settings_view(
                 "runtime_unavailable" => Some(ReadinessNote::RuntimeUnavailable),
                 "model_required" if follows_list => Some(ReadinessNote::AwaitingProvider),
                 "model_required" => Some(ReadinessNote::ChooseModel),
+                "model_unavailable" if unsupported_isolation => Some(ReadinessNote::Provider(
+                    crate::providers::inference::UnreadyReason::IsolationUnsupported,
+                )),
                 "model_unavailable" => Some(ReadinessNote::ModelUnavailable),
                 "provider_disconnected" => Some(
                     ready

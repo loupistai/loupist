@@ -30,6 +30,26 @@ impl From<io::Error> for Failure {
     }
 }
 
+/// Cleanup always runs. A failed request keeps its own failure; a cleanup
+/// error replaces the reply only when the request itself succeeded.
+fn after_close(
+    inference: Result<Value, Failure>,
+    cleanup: io::Result<()>,
+) -> Result<Value, Failure> {
+    match inference {
+        Err(failure) => {
+            if let Err(error) = cleanup {
+                eprintln!(
+                    "Loupist could not close the isolated Google session ({})",
+                    error.kind()
+                );
+            }
+            Err(failure)
+        }
+        Ok(body) => cleanup.map(|()| body).map_err(Failure::from),
+    }
+}
+
 fn parse_object(text: &str, validator: &jsonschema::Validator) -> Result<Value, Failure> {
     let text = text.trim();
     let text = if let Some(fenced) = text.strip_prefix("```") {
@@ -81,8 +101,8 @@ pub(crate) async fn run(
         let (reader, writer) = match process.pipes() {
             Ok(pipes) => pipes,
             Err(err) => {
-                close_owned(process, true, support).await?;
-                return Err(err.into());
+                let cleanup = close_owned(process, true, support).await;
+                return after_close(Err(err.into()), cleanup);
             }
         };
         let mut wire = Acp::new(BufReader::new(reader), writer);
@@ -106,8 +126,8 @@ pub(crate) async fn run(
         }
         let _ = tokio::time::timeout(Duration::from_millis(250), wire.close_session()).await;
         drop(wire);
-        close_owned(process, result.is_err(), support).await?;
-        result
+        let failed = result.is_err();
+        after_close(result, close_owned(process, failed, support).await)
     }
     .await;
     match result {
@@ -206,9 +226,56 @@ async fn exchange(
                     value["cost"] = json!({"total":cost,"totalFromProvider":true});
                 }
             }
-            AcpMessage::Event(AcpEvent::Tool(_)) => return Err(Failure(Kind::ContentType, None)),
-            AcpMessage::Event(AcpEvent::ThoughtDelta) | AcpMessage::Ignored => {}
+            // Tool updates fail in the reader while tools are disabled, so they
+            // never arrive here. The variant stays so the match is exhaustive.
+            AcpMessage::Event(AcpEvent::ThoughtDelta | AcpEvent::Tool(_)) | AcpMessage::Ignored => {
+            }
         }
     }
     parse_object(&text, validator)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{after_close, Failure};
+    use crate::pi::provider_failure::ProviderFailure;
+    use crate::providers::inference::InferenceFailureKind as Kind;
+    use std::io;
+
+    #[test]
+    fn a_failed_close_keeps_plan_limit_and_timeout() {
+        let close_failed = || Err(io::Error::other("close failed"));
+        let plan = after_close(
+            Err(Failure(
+                Kind::ProviderFailure,
+                Some(ProviderFailure::PlanLimit),
+            )),
+            close_failed(),
+        )
+        .unwrap_err();
+        assert_eq!(plan.0, Kind::ProviderFailure);
+        assert_eq!(plan.1, Some(ProviderFailure::PlanLimit));
+
+        let timed = after_close(Err(Failure(Kind::TimedOut, None)), close_failed()).unwrap_err();
+        assert_eq!(timed.0, Kind::TimedOut);
+        assert_eq!(timed.1, None);
+
+        let reconnect = after_close(
+            Err(Failure(
+                Kind::ProviderFailure,
+                Some(ProviderFailure::NeedsReconnect),
+            )),
+            Err(io::Error::new(io::ErrorKind::TimedOut, "unconfirmed")),
+        )
+        .unwrap_err();
+        assert_eq!(reconnect.1, Some(ProviderFailure::NeedsReconnect));
+
+        let cancelled =
+            after_close(Err(Failure(Kind::Cancelled, None)), close_failed()).unwrap_err();
+        assert_eq!(cancelled.0, Kind::Cancelled);
+
+        let cleanup = after_close(Ok(serde_json::json!({"ok": true})), close_failed()).unwrap_err();
+        assert_eq!(cleanup.0, Kind::ProviderFailure);
+        assert_eq!(cleanup.1, None);
+    }
 }

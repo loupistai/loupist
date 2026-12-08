@@ -39,11 +39,17 @@ launch (`gemini-3.5-flash-lite` on `google`); the extension answers each support
 command before any model request, so it is never called, and its key variable
 gets a non-secret placeholder.
 
-Adding a featured provider is one manifest entry. The remaining per-provider
+Adding a provider that can build Worlds touches the manifest
+(`isolated_inference`), [`world-model-defaults.json`](../../apps/loupist/world-model-defaults.json),
+the frozen [`world_defaults_earlier.json`](../../apps/loupist/src-tauri/src/providers/world_defaults_earlier.json),
+`world_defaults::new_settings`, `an_earlier_list_chose`, Settings and Onboarding
+`ProviderWays`, and the English and Korean locales. The remaining per-provider
 code is a native-search adapter (registered in `agent/loupist-native-search.mjs`
 and listed in `agent_harness.rs`, which a test requires), localized row copy
 (without it a row shows the manifest's label or name) and any provider-specific
-sign-in code in the provider extension.
+sign-in code in the provider extension. `google-antigravity` is not a manifest
+row; its isolated ACP session already supports World building
+([World building model](../knowledge/world-search.md#world-building-model)).
 
 ## Shared providers and World processing
 

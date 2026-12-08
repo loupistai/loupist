@@ -11,6 +11,8 @@ type ManifestProvider = {
   group?: string;
   names?: { key?: string; sign_in?: string };
   api_key?: { featured_row?: number };
+  sign_in?: { usage_url?: string };
+  isolated_inference?: boolean;
 };
 
 const providers: readonly ManifestProvider[] = manifest.providers;
@@ -32,6 +34,18 @@ export const KEY_NAMES: Readonly<Record<string, string>> = {
   ...names(provider => provider.names?.key),
   ...Object.fromEntries(manifest.presets.map(preset => [preset.id, preset.name])),
 };
+
+/** The manifest's sign-in usage page. Absent means the card must not offer Manage usage. */
+export const hasUsagePage = (providerId: string) =>
+  providers.some(provider => provider.id === providerId && Boolean(provider.sign_in?.usage_url));
+
+/**
+ * Isolated World inference. `google-antigravity` is not a manifest row; Rust
+ * admits it beside providers whose manifest entry sets `isolated_inference`.
+ */
+export const supportsIsolatedInference = (providerId: string) =>
+  providerId === "google-antigravity"
+  || providers.some(provider => provider.id === providerId && provider.isolated_inference === true);
 
 const UPSTAGE_BASE_URL = manifest.presets.find(preset => preset.id === "upstage")?.base_url;
 
