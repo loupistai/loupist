@@ -15,6 +15,8 @@ import { useOnline } from "../../app/useOnline";
 import { attentionKey, isAttentionUnavailable, submitAttention, useAttentionState } from "../../app/useAttention";
 import { commandErrorCode } from "@/lib/errors";
 import { providerName } from "@/lib/marketProviderName";
+import { PanelResizeHandle } from "../ui/PanelResizeHandle";
+import { useResizablePanel } from "../ui/useResizablePanel";
 import { Button } from "../ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
@@ -68,6 +70,7 @@ export type AssetBriefDrawerProps = {
   bridge: LoupistBridge;
   loupist: LoupistSummary;
   target: AssetPageTarget;
+  dockedShellWidth?: number;
   threads?: readonly ChatThread[];
   tasks?: readonly ScheduledTaskListItem[];
   mapProcessing?: WorldProcessing["activity"];
@@ -122,6 +125,7 @@ function AssetBriefDrawerContent({
   bridge,
   loupist,
   target,
+  dockedShellWidth,
   threads = [],
   tasks: tasksProp,
   mapProcessing,
@@ -145,6 +149,14 @@ function AssetBriefDrawerContent({
   const drawerRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
+  const panelId = useId();
+  const { width, handleProps } = useResizablePanel({
+    panelKey: "followingAssetBrief",
+    defaultWidth: 420,
+    minWidth: 380,
+    maxWidth: Math.min(960, (dockedShellWidth ?? 0) - 520),
+    enabled: dockedShellWidth !== undefined,
+  });
 
   const [page, setPage] = useState<AssetPageData | null>(null);
   const [failure, setFailure] = useState<"load" | "unknown" | "ambiguous" | null>(null);
@@ -792,10 +804,14 @@ function AssetBriefDrawerContent({
 
   const renderDrawerShell = (body: React.ReactNode, busyAttr?: boolean) => <>
     <div className="asset-brief-backdrop" aria-hidden="true" onClick={onClose} />
-    <aside ref={drawerRef} className="asset-brief-drawer" data-testid="asset-brief-drawer"
+    <aside ref={drawerRef} id={panelId} className="asset-brief-drawer" data-testid="asset-brief-drawer"
+      style={dockedShellWidth === undefined ? undefined : { width }}
       aria-label={t("drawer.label", { name })} aria-busy={busyAttr || undefined}>
-      {renderHeader()}
-      {body}
+      <PanelResizeHandle label={t("drawer.resize")} controls={panelId} {...handleProps} />
+      <div className="asset-brief-scroll">
+        {renderHeader()}
+        {body}
+      </div>
     </aside>
   </>;
 

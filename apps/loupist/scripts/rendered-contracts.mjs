@@ -1134,7 +1134,7 @@ export const renderedScenarios = new Map([
     await wait(list, false);
     await wait(tooltip, false);
   }],
-  ["asset-sidebar-contract", async ({ probe, scroll, click, wait, js, cell }) => {
+  ["asset-sidebar-contract", async ({ probe, scroll, click, wait, js, cell, key, resize }) => {
     const drawer = '[data-testid="asset-brief-drawer"]';
     await wait('[data-testid="asset-schedule-draft"]');
     const { content: assetName } = await probe({ kind: "copy", root: `${drawer} .asset-drawer-title h2` });
@@ -1142,7 +1142,42 @@ export const renderedScenarios = new Map([
     await probe({ kind: "copy", root: `${drawer} .asset-drawer-quote [data-price-date]` });
     const drawerContainer = await probe({ kind: "container", root: drawer });
     const listPane = await probe({ kind: "container", root: ".following-pane" });
-    if (cell.size === "1280x820") assert.ok(drawerContainer.bounds.left >= listPane.bounds.right - 1, "Drawer must sit beside the Following list on desktop");
+    const separator = drawer + ' [role="separator"]';
+    const desktop = cell.size === "1280x820";
+    if (desktop) {
+      assert.ok(drawerContainer.bounds.left >= listPane.bounds.right - 1, "Drawer must sit beside the Following list on desktop");
+      await click(separator);
+      await key("End", 35);
+      const maxWidth = Number(await js(s => document.querySelector(s).getAttribute("aria-valuemax"), separator));
+      const expanded = await probe({ kind: "container", root: drawer });
+      const remaining = await probe({ kind: "container", root: ".following-pane" });
+      assert.equal(Math.round(expanded.bounds.right - expanded.bounds.left), maxWidth);
+      assert.ok(remaining.bounds.right - remaining.bounds.left >= 519, "The docked list retains its reading width");
+      await resize(700, 560);
+    }
+    await wait(".following-pane[inert]");
+    await wait(separator, false);
+    const narrow = await js(() => {
+      const shell = document.querySelector(".following-shell");
+      const panel = document.querySelector(".asset-brief-drawer").getBoundingClientRect();
+      const bounds = shell.getBoundingClientRect();
+      return {
+        fits: panel.left >= bounds.left - 1 && panel.right <= bounds.right + 1,
+        sheetWidth: panel.width,
+        shellWidth: bounds.width,
+        listWidth: document.querySelector(".following-pane").getBoundingClientRect().width,
+        overflow: shell.scrollWidth - shell.clientWidth,
+      };
+    });
+    assert.ok(narrow.fits && narrow.overflow <= 1, JSON.stringify(narrow));
+    assert.equal(Math.round(narrow.sheetWidth), Math.round(Math.min(440, narrow.shellWidth)));
+    assert.equal(Math.round(narrow.listWidth), Math.round(narrow.shellWidth));
+    if (desktop) {
+      await resize(1280, 820);
+      await wait(separator);
+      await click(separator);
+      await key("Enter", 13);
+    }
     for (const root of [`${drawer} .asset-drawer-brief`, `${drawer} .asset-drawer-tracking`, `${drawer} .asset-drawer-world-link`]) {
       await probe({ kind: "container", root });
       await probe({ kind: "copy", root });
@@ -1154,7 +1189,7 @@ export const renderedScenarios = new Map([
         scrollWidth: el.scrollWidth,
         clientWidth: el.clientWidth,
       };
-    }, drawer);
+    }, drawer + " .asset-brief-scroll");
     assert.equal(drawerMetrics.hasFigures, false, "Agent Brief Drawer must not render a Figures matrix");
     assert.ok(drawerMetrics.scrollWidth <= drawerMetrics.clientWidth + 1, `Agent Brief Drawer overflows horizontally: ${JSON.stringify(drawerMetrics)}`);
     for (const button of [`${drawer} .asset-drawer-world-link button`, `${drawer} .asset-drawer-actions button:first-child`]) {

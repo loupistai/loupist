@@ -66,6 +66,38 @@ afterEach(async () => {
 });
 
 describe("AssetBriefDrawer", () => {
+  it("resizes the docked brief by dragging or keyboard and resets its saved width", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const asset = bridge.assets.installAsset(NVIDIA);
+    const props = { bridge, loupist, target: { loupistId: loupist.id, assetId: asset.assetId }, onClose: vi.fn() };
+    const pref = "loupist.panelWidth.followingAssetBrief";
+    const { rerender } = render(<AssetBriefDrawer {...props} dockedShellWidth={1200} />);
+    const drawer = screen.getByTestId("asset-brief-drawer");
+    await within(drawer).findByRole("heading", { name: NVIDIA.name });
+    const handle = within(drawer).getByRole("separator", { name: "Resize asset brief" });
+    expect(handle).toHaveAttribute("aria-controls", drawer.id);
+    const pointer = (el: Element | Window, type: string, clientX: number) =>
+      fireEvent(el, Object.assign(new MouseEvent(type, { clientX, bubbles: true }), { pointerId: 1 }));
+    pointer(handle, "pointerdown", 650);
+    pointer(window, "pointermove", 550);
+    await waitFor(() => expect(drawer).toHaveStyle({ width: "520px" }));
+    pointer(window, "pointerup", 550);
+    expect(localStorage.getItem(pref)).toBe("520");
+    expect(props.onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    expect(drawer).toHaveStyle({ width: "544px" });
+    rerender(<AssetBriefDrawer {...props} />);
+    expect(within(drawer).queryByRole("separator")).toBeNull();
+    expect(drawer.style.width).toBe("");
+    rerender(<AssetBriefDrawer {...props} dockedShellWidth={900} />);
+    expect(drawer).toHaveStyle({ width: "380px" });
+    rerender(<AssetBriefDrawer {...props} dockedShellWidth={1200} />);
+    expect(drawer).toHaveStyle({ width: "544px" });
+    fireEvent.doubleClick(handle);
+    expect(drawer).toHaveStyle({ width: "420px" });
+    expect(localStorage.getItem(pref)).toBeNull();
+  });
+
   it("keeps the Korean display name while stored asset and alias reads settle", async () => {
     await act(async () => { await i18n.changeLanguage("ko"); });
     const bridge = new MockLoupistBridge({ delay_ms: 0 });

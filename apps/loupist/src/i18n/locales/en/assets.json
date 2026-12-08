@@ -9,6 +9,7 @@
     "unfollowed": "Removed {{name}} from Following."
   },
   "drawer": {
+    "resize": "Resize asset brief",
     "label": "{{name}} brief",
     "moreActions": "More options for {{name}}",
     "askButton": "Ask {{loupist}}",

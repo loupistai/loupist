@@ -117,7 +117,8 @@ export function FollowingPage({
   const [assetNames, setAssetNames] = useState<AssetNameData>(() => initialCache?.assetNames ?? {});
 
   const shellRef = useRef<HTMLDivElement>(null);
-  const [overlay, setOverlay] = useState(false);
+  const [shellWidth, setShellWidth] = useState(0);
+  const overlay = shellWidth < DRAWER_DOCK_MIN_WIDTH;
   const [internalSelectedAsset, setInternalSelectedAsset] = useState<AssetPageTarget | null>(null);
   const activeTarget = selectedAsset !== undefined ? selectedAsset : internalSelectedAsset;
   const drawerTarget = activeTarget && (!activeTarget.loupistId || activeTarget.loupistId === loupistId) ? activeTarget : null;
@@ -127,7 +128,7 @@ export function FollowingPage({
   useLayoutEffect(() => {
     const shell = shellRef.current;
     if (!drawerOpen || !shell) return;
-    const fitDrawer = () => setOverlay(shell.getBoundingClientRect().width < DRAWER_DOCK_MIN_WIDTH);
+    const fitDrawer = () => setShellWidth(shell.getBoundingClientRect().width);
     fitDrawer();
     const observer = new ResizeObserver(fitDrawer);
     observer.observe(shell);
@@ -767,6 +768,7 @@ export function FollowingPage({
       bridge={bridge}
       loupist={loupist}
       target={drawerTarget}
+      dockedShellWidth={overlay ? undefined : shellWidth}
       threads={threads}
       tasks={tasks}
       mapProcessing={mapProcessing}

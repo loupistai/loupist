@@ -9,6 +9,7 @@
     "unfollowed": "{{name}}을(를) 관심 자산에서 뺐습니다."
   },
   "drawer": {
+    "resize": "자산 브리핑 너비 조절",
     "label": "{{name}} 브리프",
     "moreActions": "{{name}} 추가 옵션",
     "askButton": "{{loupist}}에게 묻기",

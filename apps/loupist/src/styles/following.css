@@ -278,10 +278,20 @@ button.following-open:focus-visible { outline-offset: -2px !important; }
   display: none;
 }
 .asset-brief-drawer {
+  position: relative;
   box-sizing: border-box;
   flex: none;
   width: clamp(380px, 40cqi, 460px);
   max-width: 100%;
+  height: 100%;
+  border-left: 1px solid var(--gg-color-border-subtle);
+  background: var(--gg-color-bg-raised);
+  color: var(--gg-color-text-primary);
+  box-shadow: var(--gg-shadow-lg);
+  animation: asset-drawer-in var(--gg-motion-normal) var(--gg-ease-out);
+}
+.asset-brief-scroll {
+  box-sizing: border-box;
   height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
@@ -289,11 +299,13 @@ button.following-open:focus-visible { outline-offset: -2px !important; }
   flex-direction: column;
   gap: var(--gg-space-5);
   padding: var(--gg-space-5);
-  border-left: 1px solid var(--gg-color-border-subtle);
-  background: var(--gg-color-bg-raised);
-  color: var(--gg-color-text-primary);
-  box-shadow: var(--gg-shadow-lg);
-  animation: asset-drawer-in var(--gg-motion-normal) var(--gg-ease-out);
+}
+.asset-brief-drawer > .panel-resize-handle,
+.asset-brief-drawer > .panel-resize-handle::after {
+  left: 0;
+}
+.asset-brief-drawer > .panel-resize-handle:not([hidden]) + .asset-brief-scroll {
+  padding-inline-start: var(--gg-size-control-sm);
 }
 @keyframes asset-drawer-in {
   from { opacity: 0; transform: translateX(16px); }

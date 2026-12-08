@@ -60,7 +60,10 @@ price. Below 900 px of Following width, the brief overlays the list and the cove
 controls leave the keyboard and accessibility order. Dismissing the brief returns focus
 to the selected row's trigger when it is visible. The focused control draws the row's only
 focus outline. When the brief is docked, selecting a different row
-switches the brief in place.
+switches the brief in place. Drag its left edge or use the arrow keys on the separator
+to resize it. Home and End select the minimum and maximum. Double-click or press
+Enter to reset its saved width to 420 px. Resizing reserves at least 520 px for
+the list. The overlay keeps its own width.
 
 Each row shows the name, ticker and listing, with a security type for listings other than
 common stock. World aliases come from the selected Loupist and stay visible while
