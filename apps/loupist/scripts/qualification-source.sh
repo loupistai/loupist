@@ -23,12 +23,13 @@ if [[ "$GITHUB_REF_NAME" == v0.2.0-qualification.1 ]]; then
 elif [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-qualification\.[1-9][0-9]*$ ]]; then
   test "${GITHUB_REF_NAME%-qualification.*}" = "$CANDIDATE_TAG"
   # The remote operations tag (annotated or lightweight) must still select this checkout.
-  git ls-remote --exit-code origin "$GITHUB_REF" "$GITHUB_REF^{}" |
-    awk -v ref="$GITHUB_REF" -v head="$(git rev-parse HEAD)" '
+  operations_commit=$(git ls-remote --exit-code origin "$GITHUB_REF" "$GITHUB_REF^{}" |
+    awk -v ref="$GITHUB_REF" '
       $2 == ref { tag=$1; tags++ }
       $2 == ref "^{}" { peeled=$1; peels++ }
-      END { exit !(tags == 1 && peels <= 1 && (peels ? peeled : tag) == head) }
-    '
+      END { if (tags != 1 || peels > 1) exit 1; print (peels ? peeled : tag) }
+    ')
+  test "$operations_commit" = "$(git rev-parse HEAD)"
   api="repos/$GITHUB_REPOSITORY/git"
   object=$(gh api "$api/ref/tags/$CANDIDATE_TAG" --jq 'select(.object.type == "tag") | .object.sha')
   [[ "$object" =~ ^[0-9a-f]{40}$ ]] || exit 1
