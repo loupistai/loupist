@@ -244,7 +244,7 @@ describe("GridCard asset names", () => {
     expect(scroll.holdScrollPosition).toHaveBeenCalledOnce();
   });
 
-  it("opens a staged table's names while the answer streams and after the host saves it", async () => {
+  it("opens a table's names when the finished answer is saving and after the host saves it", async () => {
     const user = userEvent.setup({ skipHover: true });
     const view = (digest: string): ChatArtifactView => ({
       artifact: { id: "grid-1", chat_session_id: "chat", kind: "grid", title: "Revenue", current_revision: 1, created_at_ms: 0, updated_at_ms: 0 },
@@ -262,6 +262,8 @@ describe("GridCard asset names", () => {
       <ChatMessageCard message={message} loupistId="loupist-a" chatId="chat" loupistName="Loupist" onReadAttachment={vi.fn()} />
     </ChatExecutionProvider></TooltipProvider>;
     const { open, rerender } = renderWithOpen(answer(streaming));
+    expect(screen.queryByRole("table", { name: "Revenue" })).toBeNull();
+    rerender(answer({ ...streaming, memorySaving: { run_id: "run", waiting_for_other_chat: true } }));
     const table = await screen.findByRole("table", { name: "Revenue" });
     await user.click(within(table).getByRole("button", { name: "Berkshire Hathaway" }));
     rerender(answer({ ...streaming, status: "complete", created_at: host, artifact_refs: [{ artifact_id: "grid-1", revision: 1, kind: "grid", title: "Revenue", digest: "c".repeat(64) }] }));

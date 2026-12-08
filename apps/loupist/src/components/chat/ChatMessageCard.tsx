@@ -66,7 +66,7 @@ import { HandoffStatus, LearningHandoffPost, useResolvedLearningHandoff } from "
 import { learningHandoffPrompt } from "../../chat/learningHandoff";
 import { forwardedQuestion, handoffResolutionId } from "../../chat/handoffResolution";
 import { ChatArtifactBlock } from "./ChatArtifactBlock";
-import { chartBlocks, gridBlocks, sameBlock, type ChartBlock } from "../../chat/chartBlocks";
+import { chartBlocks, gridBlocks, type ChartBlock } from "../../chat/chartBlocks";
 import { connectionSetupBlocks } from "../../chat/connectionSetupBlocks";
 import { ConnectionSetupCard } from "./ConnectionSetupCard";
 import { ChatGridBlock } from "./GridCard";
@@ -81,6 +81,7 @@ import { ChatErrorState, type ProviderErrorAction } from "./ChatErrorState";
 import { AsOfNote } from "./AsOfNote";
 import { AsOfTag } from "./ComposerAsOf";
 import { ResearchSessionLink, type ResearchSessionLinkProps } from "./ThreadLink";
+import { ThreadCards } from "./ThreadCards";
 import type { LoupistAvatarId } from "../../contracts/loupist";
 import { BotHandoffOpening, HandoffNote } from "./HandoffNote";
 import { DeepResearchAfter, DeepResearchPlanLink } from "./DeepResearchControls";
@@ -394,6 +395,8 @@ function ChatMessageCardComponent({
   const surface = useChatSurface();
   // Bot draws the Loupist's answer as a message from a person: its face, its name, bubbles, one quiet working line.
   const bot = surface.kind === "bot" && message.role === "assistant";
+  // Keep an answer that began in a bubble from rewrapping when its cards arrive.
+  const [startedLive] = useState(() => view.footer.kind === "live");
   const article = useRef<HTMLElement>(null);
   /** Where the turn's blocks are direct children: the article, or Bot's message column. */
   const blocks = useRef<HTMLDivElement>(null);
@@ -417,9 +420,10 @@ function ChatMessageCardComponent({
   // eslint-disable-next-line react-hooks/exhaustive-deps -- one request opens the sheet once.
   }, [bot, revealedRequest]);
   const settled = view.footer.kind === "settled" ? view.footer : null;
-  const handoffPrompt = bot ? learningHandoffPrompt(message) : undefined;
-  const isLearningHandoff = Boolean(bot && (message.learning_question || handoffPrompt !== undefined));
-  const handoffId = bot ? handoffResolutionId(message) : undefined;
+  const settledMessage = settled && message.role === "assistant" ? message : null;
+  const handoffPrompt = bot && settledMessage ? learningHandoffPrompt(settledMessage) : undefined;
+  const isLearningHandoff = Boolean(bot && settledMessage && (settledMessage.learning_question || handoffPrompt !== undefined));
+  const handoffId = bot && settledMessage ? handoffResolutionId(settledMessage) : undefined;
   const { outcome: handoffOutcome, settledAt } = forwardedQuestion(snapshot, loupistId, handoffId);
   const questionStart = handoffId && !isLearningHandoff ? message.content.lastIndexOf("\n\n") : -1;
   const resolvedHandoff = useResolvedLearningHandoff(
@@ -451,20 +455,20 @@ function ChatMessageCardComponent({
     const delivered = deliveredFiles(message.content, workspacePath);
     return writtenPaths.filter((path) => delivered.has(path));
   }, [writtenPaths, message.content, workspacePath]);
-  // Charts render as cards in the answer; documents stay in the outputs row and open the panel.
   // A setup card, a failed chart or a failed table offers the question again; it fills the composer and never sends.
   const askAgainNow = useCallback(() => { if (onFillComposer && previousQuestion) onFillComposer(previousQuestion); }, [onFillComposer, previousQuestion]);
   const askAgain = onFillComposer && previousQuestion ? askAgainNow : undefined;
-  const charts = useMemo(() => chartBlocks(message), [message]);
-  // Grid answers and conflict cards render in the answer too, after its charts.
-  const grids = useMemo(() => gridBlocks(message), [message]);
-  const connectionSetups = useMemo(() => connectionSetupBlocks(message), [message]);
+  const [charts, grids] = useMemo(() => {
+    if (!settledMessage) return [[], []];
+    return [chartBlocks(settledMessage).filter(block => block.kind !== "building"), gridBlocks(settledMessage).filter(block => block.kind !== "building")];
+  }, [settledMessage]);
+  const connectionSetups = useMemo(() => settledMessage ? connectionSetupBlocks(settledMessage) : [], [settledMessage]);
   // The settled answer as written, for its outline.
   const answerSegment = view.segments.find((segment) => segment.kind === "prose" && segment.tone === "answer");
   const answerText = complete && answerSegment?.kind === "prose" ? answerSegment.text : null;
-  const markdownDocuments = (message.artifact_refs ?? []).filter((artifact) => artifact.kind === "markdown");
+  const markdownDocuments = (settledMessage?.artifact_refs ?? []).filter((artifact) => artifact.kind === "markdown");
   // Match the finished deep research report by exact (artifact_id, revision, digest), preserving all other documents/revisions.
-  const deep = message.role === "assistant" && settled ? parseDeepReply(message.deep) : undefined;
+  const deep = settledMessage ? parseDeepReply(settledMessage.deep) : undefined;
   const report = deep?.outcome === "finished" ? markdownDocuments.at(-1) : undefined;
   const sameArtifactRef = (left: ChatArtifactRef, right: ChatArtifactRef) =>
     left.artifact_id === right.artifact_id && left.revision === right.revision && left.digest === right.digest;
@@ -489,12 +493,6 @@ function ChatMessageCardComponent({
     <ProseSegment key={segment.key} text={segment.text} streaming={segment.streaming} tone={segment.tone} short={segment.short} checks={segment.checks}
       // A note a tool call followed shows what it received at once, so the ledger under it never moves.
       halted={halted || saving || segment.tone === "note"} paused={stopping} onDrained={segment.tone === "answer" ? releaseCommit : undefined} workspacePath={workspacePath} />;
-  const cardBlocks = (tool: "chart_publish" | "grid_publish") => tool === "chart_publish" ? charts : grids;
-  const placedSteps = new Set(view.segments.flatMap((segment) => segment.kind === "card" ? [segment.itemId] : []));
-  const renderBlock = (tool: "chart_publish" | "grid_publish", block: ChartBlock, key: string) => tool === "chart_publish"
-    ? <ChatArtifactBlock key={key} block={block} onAsk={onAskArtifact} askDisabled={askArtifactDisabled} asOf={message.as_of} onAskAgain={askAgain} />
-    : <ChatGridBlock key={key} block={block} onAsk={onAskArtifact} askDisabled={askArtifactDisabled} onAskAgain={askAgain} />;
-
   const prefix = answerSlice && !answerSlice.isFinalSegment;
   const showWork = !answerSlice || answerSlice.first;
   const transcript: ReactNode[] = [];
@@ -518,13 +516,6 @@ function ChatMessageCardComponent({
           transcript.push(<TurnLedger key={segment.key} segment={segment} focusItemId={progressFocus} asOf={message.as_of}
             revealedResult={segment.evidence.some(e => e.id === revealedResult?.id) ? revealedResult : undefined} />);
           continue;
-        case "card": {
-          // The card stands where its publish step started; the frame keeps its place as it fills.
-          const block = cardBlocks(segment.tool).find((entry) => entry.stepId === segment.itemId);
-          const tool = segment.tool;
-          transcript.push(<TurnCard key={segment.key} block={block} render={(shown) => renderBlock(tool, shown, segment.key)} />);
-          continue;
-        }
         case "question":
           if (bridge) transcript.push(<TurnBlock key={segment.key} kind="ask">
             <QuestionCards questions={[segment.question]} bridge={bridge} loupistId={loupistId} />
@@ -554,9 +545,6 @@ function ChatMessageCardComponent({
     }
     if (!prefix && customConnections && bridge && connectionRefusals.length) transcript.push(<ApprovalCards key="refusals" messageId={message.id} approvals={[]} refusals={connectionRefusals} bridge={bridge} loupistId={loupistId} />);
   }
-  // A card no step names (an answer stored before steps were kept) follows the answer, as before.
-  const unplaced = (blocks: ChartBlock[]) => blocks.filter((block) => !block.stepId || !placedSteps.has(block.stepId));
-
   if (prefix) return (
     <article ref={article} data-answer-id={message.id} data-answer-segment="prefix" data-turn-message="" className={`message assistant ${message.status ?? ""}`}>
       {transcript}
@@ -564,24 +552,11 @@ function ChatMessageCardComponent({
   );
   if (message.role === "user" && message.scheduled) return <ScheduledTurn message={message} />;
 
-  // A question or committed task is reviewable even while the surrounding prose is streaming.
-  const allReceipts = scheduleReceipts ?? message.schedule_receipts ?? [];
-  const visibleReceipts = bot && view.footer.kind === "live"
-    ? allReceipts.filter(receipt => "question" in receipt || snapshot?.tasks.some(task => task.loupist_id === loupistId
-      && (task.id === receipt.task_id || task.confirmed_proposal_id === receipt.task_id))
-      || snapshot?.resolved.some(row => row.item.kind === "proposal" && row.item.loupistId === loupistId
-        && row.item.recordId === receipt.task_id && row.item.expectedRevision === receipt.revision))
-    : allReceipts;
-  const hasShelf = Boolean(
-    visibleReceipts.length
-    || (!bot && deepAfterRow)
-    || deliveredPaths.length
-    || documents.length,
-  );
-  const deliverableShelf = hasShelf ? (
-    <div className="message-deliverable-shelf">
-      {message.role === "assistant" && visibleReceipts.length > 0 ? (
-        <MessageSchedules receipts={visibleReceipts} onChangeDraft={onFillComposer} />
+  const receipts = settledMessage ? scheduleReceipts ?? settledMessage.schedule_receipts ?? [] : [];
+  const deliverableShelf = settledMessage && (receipts.length > 0 || (!bot && deepAfterRow) || deliveredPaths.length > 0 || documents.length > 0) ? (
+    <TurnBlock kind="card" className="message-deliverable-shelf">
+      {receipts.length > 0 ? (
+        <MessageSchedules receipts={receipts} onChangeDraft={onFillComposer} />
       ) : null}
       {!bot ? deepAfterRow : null}
       <DeliveredFiles paths={deliveredPaths}
@@ -596,16 +571,22 @@ function ChatMessageCardComponent({
           ))}
         </div>
       ) : null}
-    </div>
+    </TurnBlock>
   ) : null;
 
   const extras = <>
-      {unplaced(charts).map((block) => renderBlock("chart_publish", block, block.key))}
-      {bridge ? connectionSetups.map((block) => <ConnectionSetupCard key={block.key} bridge={bridge} loupistId={loupistId} entryId={block.entryId}
-        onAskAgain={askAgain} />) : null}
-      {unplaced(grids).map((block) => renderBlock("grid_publish", block, block.key))}
-
-      {researchSessions?.map(session => <ResearchSessionLink key={session.chatId} {...session} />)}
+      {settledMessage ? <>
+        <TurnArtifacts blocks={charts} render={block =>
+          <ChatArtifactBlock block={block} onAsk={onAskArtifact} askDisabled={askArtifactDisabled} asOf={message.as_of} onAskAgain={askAgain} />} />
+        <TurnArtifacts blocks={grids} render={block =>
+          <ChatGridBlock block={block} onAsk={onAskArtifact} askDisabled={askArtifactDisabled} onAskAgain={askAgain} />} />
+      </> : null}
+      {bridge ? connectionSetups.map(block => <TurnBlock key={block.key} kind="card">
+        <ConnectionSetupCard bridge={bridge} loupistId={loupistId} entryId={block.entryId} onAskAgain={askAgain} />
+      </TurnBlock>) : null}
+      {settledMessage ? researchSessions?.map(session => <TurnBlock key={session.chatId} kind="card">
+        <ResearchSessionLink {...session} />
+      </TurnBlock>) : null}
       {deliverableShelf}
 
       {/* Sent images are thumbnails above the text (SentImages); other files stay as rows. */}
@@ -622,6 +603,9 @@ function ChatMessageCardComponent({
         </div>
       )}
   </>;
+  const threadCards = settledMessage && (settledMessage.offers?.length || settledMessage.ask) ? <TurnBlock kind="card">
+    <ThreadCards message={settledMessage} bridge={bridge} loupistId={loupistId} loupistName={loupistName} />
+  </TurnBlock> : null;
   // The saving line holds the receipt's place in the settled row; the receipt takes it when the save ends.
   const memoryRow = message.role === "assistant" ? <ReplySaveSlot
     announce={message.saveGeneration !== undefined || Boolean(message.pendingSave || message.pendingSaveReason)}
@@ -701,13 +685,8 @@ function ChatMessageCardComponent({
     const openActivity = () => openActivitySheet({ messageId: message.id });
     const checks = message.number_checks ?? [];
     const toCheck = checks.filter(needsChecking).length;
-    const hasAttachedCard = Boolean(
-      visibleReceipts.length
-      || researchSessions?.length
-      || message.offers?.length
-      || message.ask,
-    );
-    return (
+    const hasAttachedCard = !startedLive && Boolean(settledMessage && (receipts.length || researchSessions?.length || threadCards));
+    return <>
       <article ref={article} data-message-id={message.id} data-latest={latest || undefined} data-entering={entering || undefined} data-turn-message="" data-bot-message="" data-has-card={hasAttachedCard || undefined} data-phase={message.role === "assistant" ? phase : undefined}
         className={`message ${message.role} ${message.status ?? ""}`}>
         {/* The face opens what the Loupist did for this answer; it turns while the reply runs. */}
@@ -743,7 +722,8 @@ function ChatMessageCardComponent({
           {nextSteps}
         </div>
       </article>
-    );
+      {threadCards}
+    </>;
   }
 
   const sourcesCount = settled?.sources.length ?? 0;
@@ -752,7 +732,7 @@ function ChatMessageCardComponent({
     : "";
   const useDockedSources = panelOpen && !overlay && sourcesOpen.available;
 
-  return (
+  return <>
     <article ref={article} data-message-id={message.id} data-latest={latest || undefined} data-entering={entering || undefined} data-turn-message="" data-phase={message.role === "assistant" ? phase : undefined}
       data-answer-id={answerSlice ? message.id : undefined} data-answer-segment={answerSlice ? "final" : undefined} data-steer-state={steerState}
       className={`message ${message.role} ${message.status ?? ""}`}>
@@ -819,41 +799,43 @@ function ChatMessageCardComponent({
         {onLaterVersion ? <button type="button" className="message-version-link" onClick={onLaterVersion}>{t("chatBranch.laterVersion")}</button> : null}
       </div> : null}
     </article>
-  );
+    {threadCards}
+  </>;
 }
 
 /** A block of the turn (a card, a question, an approval) that rises in when it arrives while the reader watches. */
-function TurnBlock({ kind, leaving = false, blockRef, children }: { kind: "card" | "ask"; leaving?: boolean; blockRef?: Ref<HTMLDivElement>; children: ReactNode }) {
+function TurnBlock({ kind, className, blockRef, leaving = false, children }: {
+  kind: "card" | "ask"; className?: string; blockRef?: Ref<HTMLDivElement>; leaving?: boolean; children: ReactNode;
+}) {
   const arrived = useArrived();
-  return <div ref={blockRef} className="turn-block" data-turn-item={kind} data-enter={(arrived && !leaving) || undefined}
+  return <div ref={blockRef} className={className ? `turn-block ${className}` : "turn-block"} data-turn-item={kind} data-enter={(arrived && !leaving) || undefined}
     data-leaving={leaving ? "" : undefined} aria-hidden={leaving || undefined} inert={leaving || undefined}>{children}</div>;
 }
 
-/** A card's exit (`--gg-motion-fast`): a card the stopped reply takes away fades out where it stood. */
 export const CARD_LEAVE_MS = MOTION.fast;
 
-/**
- * A card where its publish step started. When its block goes away (the reply
- * stopped while it was preparing, or before the card it had filled was saved),
- * the same frame the reader saw, drawn as it was, fades out in place and is then
- * removed (DIRECTION 5.7); under reduced motion it is hidden at once. The turn
- * keeps the height it had when the card began to leave (`--turn-hold`), so the
- * scroll range never shrinks under the reader and the page does not snap.
- */
-function TurnCard({ block, render }: { block: ChartBlock | undefined; render: (block: ChartBlock) => ReactNode }) {
-  const [last, setLast] = useState(block);
-  if (block && (!last || !sameBlock(block, last))) setLast(block);
-  const leaving = !block && last ? last : undefined;
-  const frame = useRef<HTMLDivElement>(null);
+/** A staged artifact shown during Memory saving may be discarded. Let it leave in place and keep the scroll range. */
+function TurnArtifacts({ blocks, render }: { blocks: ChartBlock[]; render: (block: ChartBlock) => ReactNode }) {
+  const [previous, setPrevious] = useState(blocks);
+  const [shown, setShown] = useState(blocks);
+  const current = new Map(blocks.map(block => [block.key, block]));
+  const firstLeaving = shown.find(block => !current.has(block.key));
+  if (previous !== blocks) {
+    setPrevious(blocks);
+    // Preserve the order of the displayed frames until all of their exit animations finish.
+    const frames = new Map(shown.map(block => [block.key, block]));
+    for (const block of blocks) frames.set(block.key, block);
+    setShown(firstLeaving ? [...frames.values()] : blocks);
+  }
+  const leavingFrame = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!leaving) return undefined;
-    holdTurnHeight(frame.current);
-    const timer = window.setTimeout(() => setLast(undefined), CARD_LEAVE_MS);
+    if (!leavingFrame.current) return undefined;
+    holdTurnHeight(leavingFrame.current);
+    const timer = window.setTimeout(() => setShown(blocks), CARD_LEAVE_MS);
     return () => window.clearTimeout(timer);
-  }, [leaving]);
-  const shown = block ?? leaving;
-  // One element whether shown or leaving, so the drawn card is kept, never mounted again for its exit.
-  return shown ? <TurnBlock kind="card" leaving={!block} blockRef={frame}>{render(shown)}</TurnBlock> : null;
+  }, [blocks]);
+  return shown.map(block => <TurnBlock key={block.key} kind="card" leaving={!current.has(block.key)}
+    blockRef={block.key === firstLeaving?.key ? leavingFrame : undefined}>{render(block)}</TurnBlock>);
 }
 
 /** The outline and details triggers arrive at commit; the meta row already has their height. */

@@ -595,7 +595,6 @@ export function ChatConversation({
           ) : message.host_composed && (message.offers?.length || message.ask) ? (
             <ThreadCards host message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} />
           ) : (
-            <>
             <ChatMessageCard
               bridge={bridge}
               active={active}
@@ -649,8 +648,6 @@ export function ChatConversation({
               onDeepKeepLearning={message.deep && !message.schedule_receipts?.some(isLearningHandoffQuestion) ? keepLearning(index) : undefined}
               deepKeepLearningBlocked={keepLearningBlocked}
             />
-            {primary && (message.offers?.length || message.ask) ? <ThreadCards message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} /> : null}
-            </>
           )}
           {(message.delivery || message.handoff) && (message.offers?.length || message.ask)
             ? <ThreadCards message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} /> : null}
