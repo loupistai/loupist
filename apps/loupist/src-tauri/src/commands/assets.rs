@@ -663,6 +663,7 @@ fn project_price(
     saved_read::complete_currency(
         &mut price,
         quoted_currency,
+        saved_read::requested_symbol(&call.arguments, &payload),
         korean_listing.as_ref().or(listing),
     );
     Ok(price)

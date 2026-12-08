@@ -16,10 +16,14 @@ Profile instructions apply with Memory on or off, including Briefings. An empty
 current instructions block supersedes older copies in the conversation.
 
 With Memory on, setup checks the folder and catalog while it assembles the turn.
-If a commit overlaps those reads, the host can rebuild them twice under the
-original binding and permissions. An invalidated binding or permission, or a
-conflict that persists across all three reads, returns `turn_preparation_conflict`
-and leaves the input available for retry. The host admits the message and starts the provider once the reads agree.
+One turn per Loupist assembles that context at a time and keeps the turn until
+its user message and last-model write commit, so sibling research handoffs do
+not commit between the stamps. If some other commit still overlaps those reads,
+the host rebuilds them under the original binding and permissions. The first two
+tries are immediate; later tries wait briefly, up to eight reads. An invalidated
+binding or permission returns `turn_preparation_conflict` immediately. A conflict
+that is still moving after the bounded retry returns the same error and leaves
+the input available for retry. The host admits the message and starts the provider once the reads agree.
 
 The system prefix precedes conversation messages. Rust seals the resources below;
 Pi renders them in this order. Installed Skill bodies load only when selected/read.

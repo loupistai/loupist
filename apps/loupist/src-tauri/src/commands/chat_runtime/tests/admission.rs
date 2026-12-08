@@ -349,6 +349,104 @@ fn memory_admission_does_not_recover_across_a_revoked_connector_grant() {
 }
 
 #[test]
+fn simultaneous_research_handoffs_prepare_without_turn_preparation_conflict() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    let fixture = AdmissionFixture::new();
+    fixture.connect(&[("openai-codex", Some("fixture"))]);
+    let reads = std::sync::Arc::new(AtomicUsize::new(0));
+    let seen = std::sync::Arc::clone(&reads);
+    let once = AtomicBool::new(false);
+    let (start_tx, start_rx) = std::sync::mpsc::channel::<()>();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let start_tx = Mutex::new(Some(start_tx));
+    let done_rx = Mutex::new(done_rx);
+    let owner = fixture.profile.id.clone();
+    let writer_state = fixture.state.clone();
+    let writer = std::thread::spawn(move || {
+        start_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("a research handoff should reach workspace context");
+        for index in 0..4 {
+            let db = writer_state.store.lock_loupist(&owner).unwrap();
+            db.execute(
+                "INSERT INTO app_settings (id, data_json) VALUES (?1, ?2)",
+                (format!("handoff-overlap-{index}"), "1"),
+            )
+            .unwrap();
+        }
+        done_tx.send(()).unwrap();
+    });
+    let _probe = setup::context_probe::install(&fixture.state, move |_state, _owner, _thread| {
+        seen.fetch_add(1, Ordering::SeqCst);
+        if once
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            start_tx.lock().unwrap().take().unwrap().send(()).unwrap();
+            done_rx
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .expect("overlapping commits should finish while context is open");
+        }
+    });
+    let requests = (0..3)
+        .map(|index| {
+            let mut request = fixture.request(
+                &format!("handoff-run-{index}"),
+                &format!("handoff-research-{index}"),
+                "openai-codex/fixture",
+            );
+            request.use_memory = true;
+            request
+        })
+        .collect::<Vec<_>>();
+    let results = std::thread::scope(|scope| {
+        let mut joins = Vec::new();
+        for request in requests {
+            let state = &fixture.state;
+            joins.push(scope.spawn(move || {
+                setup::admit_chat_turn(request, ChatEventSink::new(|_| Ok(())), state, None)
+                    .map(|_| ())
+                    .map_err(|error| {
+                        serde_json::to_value(error.user_error()).unwrap()["code"]
+                            .as_str()
+                            .unwrap_or("unknown")
+                            .to_owned()
+                    })
+            }));
+        }
+        joins
+            .into_iter()
+            .map(|join| join.join().expect("handoff thread panicked"))
+            .collect::<Vec<_>>()
+    });
+    writer.join().expect("overlap writer panicked");
+    assert!(
+        reads.load(Ordering::SeqCst) >= 4,
+        "an overlapping commit during workspace context should force one rebuild"
+    );
+    for (index, result) in results.iter().enumerate() {
+        assert!(
+            result.is_ok(),
+            "session {index} failed with {}",
+            result.as_ref().unwrap_err()
+        );
+        let saved = fixture
+            .state
+            .store
+            .get_chat(&format!("handoff-research-{index}"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.messages.len(), 1, "session {index}");
+        assert_eq!(saved.messages[0].role, ChatRole::User);
+    }
+}
+
+#[test]
 fn interactive_send_keeps_the_flat_strict_wire_with_an_optional_retry() {
     use crate::commands::types::InteractiveChatSendRequest;
     let mut wire = json!({

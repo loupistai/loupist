@@ -250,6 +250,7 @@ impl AppToolExecutor {
         saved_read::complete_currency(
             &mut price,
             quoted_currency.as_deref(),
+            saved_read::requested_symbol(&current.arguments, &payload),
             asset.reference.as_ref().map(|reference| &reference.fields),
         );
         let market = asset

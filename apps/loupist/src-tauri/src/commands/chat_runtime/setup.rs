@@ -586,6 +586,9 @@ struct StagedChatTurn {
     continue_plan_path: Option<String>,
     continue_title: Option<String>,
     pending_user_message: ChatMessage,
+    /// Held from the stable context read through the user-message and last-model
+    /// commits, so a sibling research handoff does not commit between the stamps.
+    prep_lease: Option<TurnPrepLease>,
 }
 
 fn prepare_staged_chat_turn(
@@ -992,21 +995,24 @@ fn prepare_staged_chat_turn(
             .join("attachments"),
     )?;
     let as_of = request.as_of.clone();
-    let ReadTurnContext {
-        expected_chat,
-        chat,
-        continue_plan_path,
-        continue_title,
-        retry_context,
-        selected_artifact,
-        host_memory,
-        followed,
-        selected_references,
-        working_context,
-        bot_memory,
-        standing_preferences,
-        left_out,
-    } = read_stable_context(
+    let (
+        ReadTurnContext {
+            expected_chat,
+            chat,
+            continue_plan_path,
+            continue_title,
+            retry_context,
+            selected_artifact,
+            host_memory,
+            followed,
+            selected_references,
+            working_context,
+            bot_memory,
+            standing_preferences,
+            left_out,
+        },
+        prep_lease,
+    ) = read_stable_context(
         state,
         &profile.id,
         request.use_memory,
@@ -1337,6 +1343,7 @@ fn prepare_staged_chat_turn(
         continue_plan_path,
         continue_title,
         pending_user_message,
+        prep_lease,
     })
 }
 
@@ -1413,6 +1420,7 @@ fn commit_staged_chat_turn(
         continue_plan_path,
         continue_title,
         pending_user_message,
+        prep_lease,
     } = staged;
     *phase = ChatStartPhase::Transcript;
     chat.messages.push(pending_user_message);
@@ -1480,11 +1488,13 @@ fn commit_staged_chat_turn(
     let should_generate_title =
         chat.takes_reply_title() && (continue_from.is_none() || continue_title.is_some());
     let model_lock = execution.model_lock();
-    if state
-        .store
-        .set_loupist_last_model_profile(&profile.id, &configured_model.id, timestamp)
-        .is_err()
-    {
+    let model_profile_saved =
+        state
+            .store
+            .set_loupist_last_model_profile(&profile.id, &configured_model.id, timestamp);
+    // The sibling handoff may read now. Its stamps cannot see this commit mid-read.
+    drop(prep_lease);
+    if model_profile_saved.is_err() {
         on_event.set_failure_kind(ChatFailureKind::StoreFailed);
         return Ok(ControlFlow::Break((
             persist_or_emit_failed_chat_with_stop_precedence(
@@ -1781,6 +1791,61 @@ fn read_turn_context(
     })
 }
 
+/// One workspace-context assembly per Loupist. The permit stays alive until the
+/// turn drops it, after that turn's user message and last-model write. A mutex
+/// guard is not `Send`, and this permit is held across the ACP await.
+struct TurnPrepGate {
+    held: std::sync::Mutex<bool>,
+    wait: std::sync::Condvar,
+}
+
+struct TurnPrepLease {
+    gate: std::sync::Arc<TurnPrepGate>,
+}
+
+impl Drop for TurnPrepLease {
+    fn drop(&mut self) {
+        let mut held = self
+            .gate
+            .held
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        *held = false;
+        self.gate.wait.notify_one();
+    }
+}
+
+impl TurnPrepLease {
+    fn acquire(owner: &str) -> Self {
+        static GATES: std::sync::LazyLock<
+            std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<TurnPrepGate>>>,
+        > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+        let gate = {
+            let mut gates = GATES.lock().unwrap_or_else(|error| error.into_inner());
+            std::sync::Arc::clone(gates.entry(owner.to_owned()).or_insert_with(|| {
+                std::sync::Arc::new(TurnPrepGate {
+                    held: std::sync::Mutex::new(false),
+                    wait: std::sync::Condvar::new(),
+                })
+            }))
+        };
+        let mut held = gate.held.lock().unwrap_or_else(|error| error.into_inner());
+        while *held {
+            held = gate
+                .wait
+                .wait(held)
+                .unwrap_or_else(|error| error.into_inner());
+        }
+        *held = true;
+        drop(held);
+        Self { gate }
+    }
+}
+
+/// Reads that may overlap a commit, then give up. The first two tries stay
+/// immediate so a single overlapping write still settles on the next read.
+const PREP_ATTEMPTS: usize = 8;
+
 /// Only retry the reads that supply this envelope. Registration, inbox claim,
 /// transcript admission, attachment installation and provider launch each run once.
 fn read_stable_context(
@@ -1789,9 +1854,9 @@ fn read_stable_context(
     use_memory: bool,
     mut still_authorized: impl FnMut() -> Result<bool, CommandError>,
     mut read: impl FnMut() -> Result<ReadTurnContext, CommandError>,
-) -> Result<ReadTurnContext, CommandError> {
+) -> Result<(ReadTurnContext, Option<TurnPrepLease>), CommandError> {
     if !use_memory {
-        return read();
+        return Ok((read()?, None));
     }
     let conflict = || {
         CommandError::new(
@@ -1799,8 +1864,14 @@ fn read_stable_context(
             "Memory changed while preparing this turn. Start the turn again.",
         )
     };
+    let lease = TurnPrepLease::acquire(owner);
     let mut before = setup_read_stamp(state, owner)?;
-    for attempt in 0..3 {
+    for attempt in 0..PREP_ATTEMPTS {
+        if attempt > 2 {
+            std::thread::sleep(std::time::Duration::from_millis(
+                20 * u64::try_from(attempt - 2).unwrap_or(1),
+            ));
+        }
         if attempt > 0 && !still_authorized()? {
             return Err(conflict());
         }
@@ -1822,7 +1893,7 @@ fn read_stable_context(
         }
         let after = setup_read_stamp(state, owner)?;
         if before.unchanged(&after) {
-            return value;
+            return value.map(|context| (context, Some(lease)));
         }
         if before.binding != after.binding {
             return Err(conflict());

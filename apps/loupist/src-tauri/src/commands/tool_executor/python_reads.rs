@@ -1203,6 +1203,7 @@ impl AppToolExecutor {
         saved_read::complete_currency(
             &mut price,
             stored.read.quoted_currency.as_deref(),
+            saved_read::requested_symbol(&recipe.arguments, &payload),
             asset.reference.as_ref().map(|reference| &reference.fields),
         );
         let latest = saved_read::point(&price, Some(market)).ok_or_else(no_data)?;

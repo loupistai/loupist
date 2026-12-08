@@ -503,14 +503,23 @@ svg foreignObject .katex:has(> math) {
   background: transparent;
 }
 
-/* A wide table scrolls inside its frame instead of squeezing columns; figures never split. */
+/* Two to six columns wrap inside the chat column. Seven or more stay wide and scroll. */
 :is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown) [data-streamdown="table"] {
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: var(--gg-text-control);
   line-height: var(--gg-leading-control);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+:is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown) [data-streamdown="table"]:has(tr > :nth-child(7)) {
+  width: max-content;
+  min-width: 100%;
+  table-layout: auto;
   overflow-wrap: normal;
   word-break: normal;
 }
@@ -531,18 +540,31 @@ svg foreignObject .katex:has(> math) {
   overflow-wrap: break-word;
 }
 
+/* A short table shares the column. max-content would ignore max-width and clip the last cells. */
+:is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown) [data-streamdown="table"]:not(:has(tr > :nth-child(7))) :is([data-streamdown="table-header-cell"], [data-streamdown="table-cell"]) {
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 /* Ruled rows like the grid card: no cell boxes, no filled header (chat design change 10). */
 :is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown) [data-streamdown="table-header-cell"] {
   background: transparent;
   border-bottom-color: var(--gg-color-border-default);
   color: var(--gg-color-text-secondary);
   font-weight: var(--gg-weight-medium);
+}
+
+/* Wide financial headers stay on one line. A shorter table wraps its headers with the cells. */
+:is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown) [data-streamdown="table"]:has(tr > :nth-child(7)) [data-streamdown="table-header-cell"] {
   white-space: nowrap;
 }
 
-/* Keep Korean words together in headers and cells, with a fallback for long tokens. */
-:is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown)
-  :is([data-streamdown="table-header-cell"], [data-streamdown="table-cell"]):lang(ko) {
+/* Keep Korean words together on a wide table. A shorter table breaks long phrases so the last column stays in view. */
+:is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown) [data-streamdown="table"]:has(tr > :nth-child(7)) :is([data-streamdown="table-header-cell"], [data-streamdown="table-cell"]):lang(ko) {
   word-break: keep-all;
   overflow-wrap: break-word;
   white-space: normal;
