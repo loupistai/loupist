@@ -95,8 +95,9 @@ used to:
   user's language, neither stiff/robotic nor casual/slangy, with no
   exclamations, emoji or filler. Brevity comes from saying less. Generated
   user-visible task prompts, learning briefs, research handoffs and progress
-  notes state only the research task itself and never echo system voice, tone,
-  register or language instructions.
+  notes state the research task, including any explicit request for an output
+  language or bilingual format. They omit internal instructions about system
+  voice, tone, register and default language.
 - **Figures.** The prompt asks for numbers as a careful financial writer in the
   user's language would print them and fixes no digit counts. It names what the
   check depends on: amounts scaled with that language's own scale words and one

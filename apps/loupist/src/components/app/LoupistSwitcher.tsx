@@ -15,13 +15,14 @@ import { LoupistAvatar } from "./LoupistAvatar";
  * The first thing in the sidebar: the current Loupist's face, name and focus. The row opens
  * the switcher, which lists every Loupist, its settings and New Loupist.
  */
-export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCounts, iconOnly, active = false, onSelect, onCreate, onSettings }: {
+export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCounts, iconOnly, active = false, locationKey, onSelect, onCreate, onSettings }: {
   loupist: LoupistSummary;
   loupists: LoupistSummary[];
   runningLoupists: ReadonlySet<string>;
   unreadCounts: Record<string, number>;
   iconOnly: boolean;
   active?: boolean;
+  locationKey: string;
   onSelect: (id: string) => void;
   onCreate: () => void;
   onSettings: () => void;
@@ -31,7 +32,12 @@ export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCoun
   const [tooltipOpen, setTooltipOpen] = useState(false);
   useEffect(() => {
     setTooltipOpen(false);
-  }, [loupist.id, iconOnly]);
+  }, [loupist.id, iconOnly, locationKey]);
+  useEffect(() => {
+    const dismiss = () => setTooltipOpen(false);
+    window.addEventListener("blur", dismiss);
+    return () => window.removeEventListener("blur", dismiss);
+  }, []);
   const { label, distinction } = loupistIdentity(loupist, loupists);
   const focus = distinction || loupist.philosophy.trim();
   // Unread scheduled results for the current Loupist show on its Schedule row; the switcher marks the others.
@@ -60,7 +66,7 @@ export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCoun
             side={tooltipSide}
             align="start"
             sideOffset={6}
-            collisionPadding={{ top: 52, right: 8, bottom: 8, left: 8 }}
+            collisionPadding={{ top: 53, right: 8, bottom: 8, left: 8 }}
           >
             {i18n.t("app:shell.switchLoupist")}
           </TooltipContent>

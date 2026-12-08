@@ -23,8 +23,11 @@ const FINANCIAL_CONTEXT = /(?:\$|₩|€|£|%|won|krw|usd|eur|equity|sales|reven
 const ABBREVIATION_TAIL = /(?:inc|corp|co|ltd|plc|llc|consol|corr|incl|excl|approx|est|no|nos|fig|figs|vs|dr|mr|ms|prof|st|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|u\.s|u\.k)$/iu;
 
 const PAREN_GROUP = "\\((?:[^()]|\\([^()]*\\))*\\)";
-const ID_PARENS = new RegExp(`\\s*\\((?=(?:[^()]|\\([^()]*\\))*(?:\\b\\d{5,}\\b|:\\s*[A-Za-z]{2,4}\\b))(?:[^()]|\\([^()]*\\))*\\)`, "gu");
-const PURE_IDENTITY = new RegExp(`^[\\p{L}\\p{N}&.,'\\-\\s]+(?:${PAREN_GROUP})?\\.?$`, "u");
+const ID_PARENS = new RegExp(`\\s*${PAREN_GROUP}`, "gu");
+const EXCHANGE_CODE = /^(?:\d{6}:\s*(?:KS|KQ|KP|KR|KONEX|KRX)|[A-Z][A-Z0-9.-]{0,9}:\s*(?:US|UW|UN|UQ|NYSE|NASDAQ))$/u;
+const REGISTRY_CODE = /^(?:0\d{7}|(?:DART\s+)?(?:corp(?:oration)?\s+code\s*:?\s*\d{8}|(?:filing|receipt)(?:\s+(?:no\.?|number))?\s*:?\s*\d{14}))$/iu;
+const ISSUER_ALIAS = /^(?:\(주\)|㈜)?\s*[가-힣]+\s*(?:\(주\)|㈜)?$/u;
+const COMPANY_NAME = /^(?:[\p{Lu}\d][\p{L}\d.'&-]*|[가-힣\d]+|&)(?:\s+(?:[\p{Lu}\d][\p{L}\d.'&-]*|[가-힣\d]+|&)){0,4}$/u;
 const LEADING_BULLET = /^(?:[-•*]|\d+[.)])\s+/u;
 
 function compactFormat(value: number, language: string, currency?: "KRW" | "USD"): string {
@@ -89,14 +92,26 @@ function splitSentences(text: string): string[] {
   return out;
 }
 
+function isIdentifierGroup(group: string): boolean {
+  const fields = group.trim().slice(1, -1).split(",").map(field => field.trim());
+  const hasRegistry = fields.some(field => REGISTRY_CODE.test(field));
+  const hasExchange = fields.some(field => EXCHANGE_CODE.test(field));
+  return (hasRegistry || hasExchange) && fields.every((field, index) =>
+    EXCHANGE_CODE.test(field) || REGISTRY_CODE.test(field)
+    || (hasRegistry && /^0\d{5}$/u.test(field))
+    || (index === 0 && fields.length > 1 && ISSUER_ALIAS.test(field)));
+}
+
 function isPureIdentitySentence(sentence: string): boolean {
-  const trimmed = sentence.trim().replace(/\.$/u, "");
-  if (!trimmed || trimmed.length > 140) return false;
-  // Identity openers name the company plus ticker/registry codes in parentheses with no verb/data payload.
-  const idMatch = new RegExp(`\\((?:[^()]|\\([^()]*\\))*(?:\\b\\d{5,}\\b|:\\s*[A-Za-z]{2,4}\\b)(?:[^()]|\\([^()]*\\))*\\)`, "u");
-  if (!idMatch.test(trimmed)) return false;
-  const withoutParens = trimmed.replace(new RegExp(PAREN_GROUP, "gu"), "").trim();
-  return withoutParens.split(/\s+/u).length <= 5 && PURE_IDENTITY.test(trimmed);
+  const groups = [...sentence.matchAll(ID_PARENS)];
+  if (groups.length !== 1) return false;
+  const group = groups[0]!;
+  const prefix = sentence.slice(0, group.index).trim();
+  return isIdentifierGroup(group[0])
+    && /^\.?$/u.test(sentence.slice(group.index + group[0].length))
+    && COMPANY_NAME.test(prefix)
+    && !FINANCIAL_CONTEXT.test(prefix)
+    && !EVENT_MARKERS.some(marker => marker.test(prefix));
 }
 
 function splitTopLevelColon(sentence: string): { lead?: string; body: string } {
@@ -122,9 +137,18 @@ function splitTopLevelColon(sentence: string): { lead?: string; body: string } {
 
 function splitSemicolonClauses(text: string): string[] {
   const parts: string[] = [];
+  const url = /https?:\/\/(?:[^\s<>"()]|\([^\s<>"()]*\))+/iyu;
   let depth = 0;
   let start = 0;
   for (let i = 0; i < text.length; i += 1) {
+    url.lastIndex = i;
+    const match = url.exec(text)?.[0];
+    // A terminal semicolon can be part of the URL. Split it only before another clause.
+    const link = match && (text.slice(url.lastIndex).trim() ? match.replace(/;+$/u, "") : match);
+    if (link) {
+      i += link.length - 1;
+      continue;
+    }
     const ch = text[i];
     if (ch === "(") depth += 1;
     else if (ch === ")" && depth > 0) depth -= 1;
@@ -167,7 +191,7 @@ export function parseWorldSummary(raw: string | null | undefined, language = "en
       if (!stripped) continue;
       const { lead, body } = splitTopLevelColon(stripped);
       const formattedLead = lead ? formatLargeAmountsInText(lead, language) : undefined;
-      const formattedBody = formatLargeAmountsInText(body.replace(/;\s+/gu, " · "), language);
+      const formattedBody = formatLargeAmountsInText(splitSemicolonClauses(body).join(" · "), language);
       const key = `${formattedLead ?? ""}|${formattedBody}`.toLowerCase();
       if (!formattedBody || seen.has(key)) continue;
       seen.add(key);
@@ -281,6 +305,49 @@ function distinctiveTokens(text: string): { all: Set<string>; anchors: Set<strin
   return { all, anchors };
 }
 
+// Keep the decisive parts of an event even when they are short or rare enough to miss token overlap.
+const EVENT_MARKERS = [
+  /\b(?:not|no|never|without|\w+n['’]t)\b|않|아니|없/iu,
+  /\b(?:approv\w*|authoriz\w*|greenlit)\b|승인|허가/iu,
+  /\b(?:cancel\w*|scrap\w*|terminat\w*|withdraw\w*|withdrew|rescind\w*|revok\w*|abandon\w*|call(?:ed|ing)? off)\b|취소|철회|해지|중단/iu,
+  /\b(?:reject\w*|denied|denies|refus\w*)\b|거절|불허|반려/iu,
+  /\b(?:delay\w*|postpon\w*|suspend\w*|defer\w*|paus\w*|pending)\b|연기|보류|지연/iu,
+  /\b(?:propos\w*|plan(?:ned|ning|s)?|expect\w*|forecast\w*)\b|예정|계획|전망/iu,
+  /\b(?:complet\w*|finish\w*|settled)\b|완료|완공/iu,
+  /\b(?:cut\w*|reduc\w*|lower\w*|declin\w*|fell|fall\w*|decreas\w*|drop\w*|downgrad\w*)\b|인하|감소|하락|하향/iu,
+  /\b(?:rais\w*|increas\w*|grew|grow\w*|rose|ris(?:e|es|ing)|upgrad\w*|hik\w*)\b|인상|증가|상승|상향/iu,
+];
+const EVENT_DATE = /\b(?:\d{4}[-/.]\d{1,2}(?:[-/.]\d{1,2})?|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|(?:jan\w*|feb\w*|mar(?:ch)?|apr\w*|may|jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)\.?\s+\d{1,2}(?:,?\s+\d{4})?)\b|\d{4}년\s*\d{1,2}월(?:\s*\d{1,2}일)?/giu;
+const EVENT_PERIOD = /\b(?:20\d{2}|[1-4]Q|Q[1-4])\b|(?:20\d{2}년|[1-4]분기)/giu;
+
+function sameEventMarkers(text: string, candidate: string): boolean {
+  if (EVENT_MARKERS.some(marker => marker.test(text) !== marker.test(candidate))) return false;
+  const dates = new Set(text.toLowerCase().match(EVENT_DATE));
+  const candidateDates = new Set(candidate.toLowerCase().match(EVENT_DATE));
+  if (dates.size && (dates.size !== candidateDates.size || [...dates].some(date => !candidateDates.has(date)))) return false;
+  const periods = text.toLowerCase().match(EVENT_PERIOD) ?? [];
+  const candidatePeriods = new Set(candidate.toLowerCase().match(EVENT_PERIOD));
+  return periods.every(period => candidatePeriods.has(period));
+}
+
+function hasBriefOverlap(item: ReturnType<typeof distinctiveTokens>, candidate: string): boolean {
+  const summaryTokens = distinctiveTokens(candidate);
+  let overlap = 0;
+  for (const token of item.all) {
+    if (summaryTokens.all.has(token)) overlap += 1;
+  }
+  if (overlap >= 4 && overlap / item.all.size >= 0.45) return true;
+  let anchorOverlap = 0;
+  let hasNumAnchor = false;
+  for (const anchor of item.anchors) {
+    if (summaryTokens.anchors.has(anchor)) {
+      anchorOverlap += 1;
+      if (anchor.startsWith("n:")) hasNumAnchor = true;
+    }
+  }
+  return hasNumAnchor && anchorOverlap >= 3 && overlap >= 5;
+}
+
 /**
  * True when an added/active fact repeats material already covered in `worldDescription`
  * (e.g. a raw English contract sentence mirroring the same order already summarized above).
@@ -291,21 +358,8 @@ export function isRedundantBriefItem(itemText: string, worldDescription: string 
   if (!summary || !text) return false;
   const item = distinctiveTokens(text);
   if (item.all.size < 4) return false;
-  const summaryTokens = distinctiveTokens(summary);
-  let overlap = 0;
-  for (const token of item.all) {
-    if (summaryTokens.all.has(token)) overlap += 1;
-  }
-  if (overlap >= 4 && overlap / item.all.size >= 0.45) return true;
-  let anchorOverlap = 0;
-  let hasNumAnchor = false;
-  for (const anchor of item.anchors) {
-    if (summaryTokens.all.has(anchor)) {
-      anchorOverlap += 1;
-      if (anchor.startsWith("n:")) hasNumAnchor = true;
-    }
-  }
-  return hasNumAnchor && anchorOverlap >= 3 && overlap >= 5;
+  return summary.split(/\r?\n/u).flatMap(splitSentences).flatMap(splitSemicolonClauses)
+    .some(candidate => sameEventMarkers(text, candidate) && hasBriefOverlap(item, candidate));
 }
 
 /**
@@ -318,7 +372,7 @@ export function formatRowPreview(
 ): string | null {
   const raw = text?.trim();
   if (!raw) return null;
-  let cleaned = raw.replace(ID_PARENS, "").replace(/\s+/gu, " ").trim();
+  let cleaned = raw.replace(ID_PARENS, group => isIdentifierGroup(group) ? "" : group).replace(/\s+/gu, " ").trim();
   if (!cleaned) return null;
   cleaned = formatLargeAmountsInText(cleaned, options?.language ?? "en");
   // Drop pure code/punctuation remnants that carry no human words.

@@ -1158,6 +1158,23 @@ test("ordinary builtins start active while on-demand packs stay listed and loada
   for (const c of components.filter((c) => !["charts", "schedules"].includes(c.id))) assert(!index.includes(`- \`${c.id}\``));
 });
 
+test("schedule and research handoffs carry an explicit output language without system boilerplate", (t) => {
+  useHostContext(t, catalogResearchContext(true));
+  const { registered } = loadExtension();
+  for (const [toolName, field] of [
+    ["schedule_handoff", "prompt"],
+    ["schedule_create", "prompt"],
+    ["schedule_update", "prompt"],
+    ["research_open", "question"],
+    ["research_open", "brief"],
+    ["learning_handoff", "request"],
+  ]) {
+    const description = registered.get(toolName)?.parameters.properties[field]?.description;
+    assert.match(description, /explicit user request for an output language or bilingual format/u, `${toolName}.${field}`);
+    assert.match(description, /Omit internal instructions about system voice, tone, register or default language/u, `${toolName}.${field}`);
+  }
+});
+
 function catalogResearchContext(preloadAll = false) {
   const components = CATALOG.components.filter((c) => !c.connection || c.id === "web-research")
     .map((c) => tool(c.id, c.name, CATALOG.tools.filter((spec) => spec.component === c.id).map((spec) => spec.name),

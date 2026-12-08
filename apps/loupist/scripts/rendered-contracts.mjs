@@ -1048,6 +1048,35 @@ export const renderedScenarios = new Map([
       return { trigger: hasOutline(trigger), wrapper: hasOutline(trigger.closest(".following-row")) };
     }, restoredRow);
     assert.deepEqual(outlines, { trigger: true, wrapper: false }, "Only the focused Following control should draw an outline");
+
+    const switcher = "[data-testid=loupist-header-identity]";
+    const openSwitcherTooltip = async () => {
+      await js(selector => {
+        const button = document.querySelector(selector);
+        button.blur();
+        button.focus({ preventScroll: true });
+      }, switcher);
+      const id = await js(selector => document.querySelector(selector).getAttribute("aria-describedby"), switcher);
+      assert.ok(id, "The switcher must describe its open tooltip");
+      const tooltip = `[data-slot=tooltip-content][id="${id}"]`;
+      await wait(tooltip);
+      return tooltip;
+    };
+    let tooltip = await openSwitcherTooltip();
+    const top = await js(selector => document.querySelector(selector).getBoundingClientRect().top, tooltip);
+    assert.ok(top >= 52.8, `Switcher tooltip overlaps the window control area at ${top}px`);
+    await js(() => window.dispatchEvent(new Event("blur")));
+    await wait(tooltip, false);
+
+    tooltip = await openSwitcherTooltip();
+    await escape();
+    await wait(tooltip, false);
+
+    tooltip = await openSwitcherTooltip();
+    // Change destinations without moving focus off the trigger first.
+    await js(() => document.querySelector("[data-sidebar-place=schedule] button").click());
+    await wait(list, false);
+    await wait(tooltip, false);
   }],
   ["asset-sidebar-contract", async ({ probe, scroll, click, wait, js, cell }) => {
     const drawer = '[data-testid="asset-brief-drawer"]';

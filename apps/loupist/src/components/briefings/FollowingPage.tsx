@@ -18,7 +18,7 @@ import { ChangePill } from "../market/ChangePill";
 import { PriceText } from "../market/PriceText";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { priceChange } from "../market/pricePoints";
-import { preloadAssetNames, rememberAssetEntities, useAssetNames } from "../assets/assetName";
+import { localAssetName, preloadAssetNames, rememberAssetEntities, useAssetNames, type AssetNameInput } from "../assets/assetName";
 import { assetRowHighlight, followingBadges, listingLabel, questionSubject, trackDailyFor } from "./assetListing";
 import { enqueueRowRead, hydrateAssetPages, INITIAL_HYDRATE_LIMIT, readFollowingCache, writeFollowingCache } from "./followingCache";
 import { SegmentedControl, SegmentedControlItem } from "../ui/segmented-control";
@@ -110,9 +110,8 @@ export function FollowingPage({
 }: FollowingPageProps) {
   const { t, i18n: { language } } = useTranslation(["briefings", "assets", "connections"]);
   const loupistId = loupist.id;
-  const koreanRef = useRef(language.toLowerCase().startsWith("ko"));
-  koreanRef.current = language.toLowerCase().startsWith("ko");
   const names = useAssetNames(bridge, loupistId);
+  const collator = useMemo(() => new Intl.Collator(language), [language]);
   const online = useOnline();
   const initialCache = readFollowingCache(bridge, loupistId);
 
@@ -147,6 +146,7 @@ export function FollowingPage({
   const [parentSliceIds, setParentSliceIds] = useState<ReadonlySet<string>>(() => new Set(initialCache?.hydratedIds ?? []));
   const [listFailed, setListFailed] = useState(false);
   const [listRevision, setListRevision] = useState(0);
+  const [hydratedRevision, setHydratedRevision] = useState(0);
   const [query, setQuery] = useState("");
   const [composing, setComposing] = useState(false);
   const [lookup, setLookup] = useState<Lookup | null>(null);
@@ -171,6 +171,14 @@ export function FollowingPage({
 
   // A follow, an unfollow or a stored price change elsewhere reads the list again.
   useEffect(() => bridge.onAssetsChanged?.(() => setListRevision(value => value + 1)), [bridge]);
+  const worldActivity = mapProcessing?.kind;
+  const lastWorldActivity = useRef(worldActivity);
+  useEffect(() => {
+    if (lastWorldActivity.current === "building" && worldActivity === "idle") {
+      setListRevision(value => value + 1);
+    }
+    lastWorldActivity.current = worldActivity;
+  }, [worldActivity]);
   // Scheduled task mutations publish via inbox changes; invalidate task availability immediately.
   useEffect(() => bridge.onInboxChanged?.(event => {
     if (event.loupistId !== loupistId) return;
@@ -180,24 +188,29 @@ export function FollowingPage({
   useEffect(() => { setPartialPausedIds(new Set()); }, [loupistId]);
   useEffect(() => {
     let live = true;
-    const namesPromise = preloadAssetNames(bridge, loupistId, koreanRef.current);
-    void Promise.resolve()
-      .then(() => bridge.assetsList({ loupistId }))
-      .then(async nextAssets => {
-        const initialIds = nextAssets.slice(0, INITIAL_HYDRATE_LIMIT).map(asset => asset.assetId);
-        const [hydratedPages] = await Promise.all([
-          hydrateAssetPages(bridge, loupistId, initialIds),
-          namesPromise,
-        ]);
+    void Promise.all([
+      Promise.resolve().then(() => bridge.assetsList({ loupistId })),
+      preloadAssetNames(bridge, loupistId, language.toLowerCase().startsWith("ko")),
+    ])
+      .then(async ([nextAssets, nameData]) => {
+        if (!live) return;
+        const initialIds = sortNamedAssets(nextAssets, collator, asset => localAssetName(asset, nameData ?? {}, language))
+          .slice(0, INITIAL_HYDRATE_LIMIT).map(({ asset }) => asset.assetId);
+        const hydratedPages = await hydrateAssetPages(bridge, loupistId, initialIds, () => live);
         if (!live) return;
         setParentSliceIds(new Set(initialIds));
         setPages(current => ({ ...current, ...hydratedPages }));
         setAssets(nextAssets);
         setListFailed(false);
+        setHydratedRevision(listRevision);
       })
-      .catch(() => { if (live) setListFailed(true); });
+      .catch(() => {
+        if (!live) return;
+        setListFailed(true);
+        setHydratedRevision(listRevision);
+      });
     return () => { live = false; };
-  }, [bridge, loupistId, listRevision]);
+  }, [bridge, loupistId, listRevision, language, collator]);
 
   useEffect(() => {
     if (assets === null) return;
@@ -295,24 +308,12 @@ export function FollowingPage({
     setSeriesMap(current => current[assetId] === points ? current : { ...current, [assetId]: points });
   }, []);
 
-  const collator = useMemo(() => new Intl.Collator(language), [language]);
   const listing = useMemo(() => listingLabel(language), [language]);
-  const rows = useMemo((): Row[] => (assets ?? [])
-    .map(asset => {
-      const ticker = assetTicker(asset);
-      const page = pages[asset.assetId];
-      const entityId = page && page !== "failed" ? page.entityId : undefined;
-      const name = names({
-        name: asset.name,
-        assetId: asset.assetId,
-        symbol: ticker ?? undefined,
-        market: asset.reference?.exchange,
-        entityId,
-        aliases: asset.reference?.aliases,
-      });
-      return { asset, name, identity: (asset.reference ? listing(asset.reference, true) : null) ?? t("following.nameOnly") };
-    })
-    .sort((a, b) => collator.compare(a.name, b.name) || collator.compare(a.asset.assetId, b.asset.assetId)), [assets, collator, listing, names, pages, t]);
+  const rows = useMemo((): Row[] => sortNamedAssets(assets ?? [], collator, names)
+    .map(({ asset, name }) => ({
+      asset, name,
+      identity: (asset.reference ? listing(asset.reference, true) : null) ?? t("following.nameOnly"),
+    })), [assets, collator, listing, names, t]);
 
   const trimmed = query.trim();
   const submitted = lookup?.query === trimmed ? lookup : null;
@@ -662,7 +663,8 @@ export function FollowingPage({
               : null;
             return <li key={id} className="following-row" data-row-key={id} data-ticker={ticker ?? undefined}
               data-selected={isSelected || undefined} data-removing={removal === "pending" || undefined}>
-              <FollowingFacts key={loupistId} bridge={bridge} loupistId={loupistId} row={row} loupistName={loupist.name} listRevision={listRevision}
+              <FollowingFacts key={loupistId} bridge={bridge} loupistId={loupistId} row={row} loupistName={loupist.name} listRevision={hydratedRevision}
+                hydrating={hydratedRevision !== listRevision}
                 price={price} quoteState={quoteState} onRetryQuotes={retryQuotes} tasks={tasks} nameId={nameId} isSelected={isSelected}
                 parentPage={pages[id]} initialSeries={seriesMap[id]} hydratedByParent={parentSliceIds.has(id)}
                 onPageLoaded={handlePageLoaded} onSeriesLoaded={handleSeriesLoaded}
@@ -760,6 +762,19 @@ export function FollowingPage({
   </div>;
 }
 
+function sortNamedAssets(assets: readonly AssetRow[], collator: Intl.Collator, nameOf: (asset: AssetNameInput) => string) {
+  return assets.map(asset => ({
+    asset,
+    name: nameOf({
+      name: asset.name,
+      assetId: asset.assetId,
+      symbol: assetTicker(asset) ?? undefined,
+      market: asset.reference?.exchange,
+      aliases: asset.reference?.aliases,
+    }),
+  })).sort((a, b) => collator.compare(a.name, b.name) || collator.compare(a.asset.assetId, b.asset.assetId));
+}
+
 function selectVerifiedQuote(
   batchPrice: AssetStoredPrice | undefined,
   pagePrice: AssetStoredPrice | null | undefined,
@@ -777,12 +792,13 @@ function selectVerifiedQuote(
   return batchPrice;
 }
 
-function FollowingFacts({ bridge, loupistId, listRevision, price, quoteState, onRetryQuotes, tasks, row, loupistName, nameId, isSelected, parentPage, initialSeries, hydratedByParent, onPageLoaded, onSeriesLoaded, onSelect }: {
+function FollowingFacts({ bridge, loupistId, listRevision, hydrating, price, quoteState, onRetryQuotes, tasks, row, loupistName, nameId, isSelected, parentPage, initialSeries, hydratedByParent, onPageLoaded, onSeriesLoaded, onSelect }: {
   bridge: LoupistBridge;
   loupistId: string;
   row: Row;
   loupistName: string;
   listRevision: number;
+  hydrating: boolean;
   price?: AssetStoredPrice;
   quoteState: "loading" | "loaded" | "failed";
   onRetryQuotes: () => void;
@@ -801,39 +817,27 @@ function FollowingFacts({ bridge, loupistId, listRevision, price, quoteState, on
   const ticker = assetTicker(row.asset);
   const exchange = row.asset.reference?.exchange;
   const [series, setSeries] = useState<AssetPricePoint[] | null | undefined>(() => initialSeries);
-  const [fetchedPage, setFetchedPage] = useState<AssetPage | "failed" | undefined>(undefined);
-  const [fetchedRev, setFetchedRev] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const fetchedAttemptRef = useRef(0);
-  const page = attempt > 0 && fetchedAttemptRef.current === attempt && fetchedPage !== undefined
-    ? fetchedPage
-    : parentPage;
+  const lastRead = useRef({ attempt: 0, revision: -1 });
+  const page = parentPage;
   const pagePrice = page !== "failed" ? page?.currentPrice : undefined;
   const resolvedPrice = selectVerifiedQuote(price, pagePrice, quoteState === "failed");
   const hasPrice = Boolean(resolvedPrice);
   // Only fetch here for retry attempts or rows beyond the initial pre-hydrated slice, avoiding duplicate reads.
   useEffect(() => {
-    const needsRetry = attempt > fetchedAttemptRef.current;
-    const needsLazyRead = !hydratedByParent && (parentPage === undefined || fetchedRev !== listRevision);
-    if (!needsRetry && !needsLazyRead) return;
+    const needsRetry = attempt > lastRead.current.attempt;
+    const needsLazyRead = !hydratedByParent && lastRead.current.revision !== listRevision;
+    if (hydrating || (!needsRetry && !needsLazyRead)) return;
     let live = true;
-    const targetAttempt = attempt;
+    const publish = (loaded: AssetPage | "failed" | undefined) => {
+      if (!live || !loaded) return;
+      lastRead.current = { attempt, revision: listRevision };
+      onPageLoaded(assetId, loaded);
+    };
     void enqueueRowRead(() => live ? bridge.assetPageGet({ loupistId, assetId, storedOnly: true }) : Promise.resolve(undefined))
-      .then(view => {
-        if (!live || !view) return;
-        fetchedAttemptRef.current = targetAttempt;
-        setFetchedRev(listRevision);
-        setFetchedPage(view);
-        onPageLoaded(assetId, view);
-      }, () => {
-        if (!live) return;
-        fetchedAttemptRef.current = targetAttempt;
-        setFetchedRev(listRevision);
-        setFetchedPage("failed");
-        onPageLoaded(assetId, "failed");
-      });
+      .then(publish, () => publish("failed"));
     return () => { live = false; };
-  }, [bridge, loupistId, assetId, listRevision, attempt, hydratedByParent, parentPage, fetchedRev, onPageLoaded]);
+  }, [bridge, loupistId, assetId, listRevision, attempt, hydratedByParent, hydrating, onPageLoaded]);
   const resolvedPriceDate = resolvedPrice?.date;
   const resolvedPriceValue = resolvedPrice?.value;
   // Series acquisition runs independently once a price is known, so discovering a price never repeats assetPageGet.

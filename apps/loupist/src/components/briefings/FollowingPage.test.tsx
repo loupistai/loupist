@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
 import type { MockLoupistBridge } from "../../bridge/mockBridge";
 import { createOwnedMockChatBridge } from "../../test/mockChatFixture";
+import type { AssetPage } from "../../contracts/assets";
 import type { LoupistSummary, ScheduledTaskListItem } from "../../types";
 import { AssetPageOpenerProvider, type OpenAssetPage } from "../assets/assetOpener";
 import { App } from "../../App";
@@ -884,6 +885,91 @@ it("renders 3rd-line highlights and canonical names on initial paint without lat
   expect(row("한미반도체")).toBeVisible();
   expect(within(row("한미반도체")).getByText("추가 · SK Hynix Inc. HBM4 supply expanded.")).toBeVisible();
 });
+
+it("shows fresh stored row details after a successful retry", async () => {
+  const { bridge, user } = await fixture(async (bridge, loupist) => {
+    const asset = bridge.assets.installAsset(NVIDIA);
+    const page = await bridge.assetPageGet({ loupistId: loupist.id, assetId: asset.assetId });
+    vi.spyOn(bridge, "assetPageGet")
+      .mockRejectedValueOnce(new Error("read unavailable"))
+      .mockResolvedValueOnce(withWorldHighlight(page, "Prototype deliveries started."))
+      .mockResolvedValue(withWorldHighlight(page, "Volume shipments started."));
+  });
+  const item = within(row(NVIDIA.name));
+  await user.click(item.getByRole("button", { name: "Try again" }));
+  expect(await item.findByText(/Prototype deliveries started/)).toBeVisible();
+  act(() => bridge.assets.changed());
+  expect(await item.findByText(/Volume shipments started/)).toBeVisible();
+  expect(item.queryByText(/Prototype deliveries started/)).toBeNull();
+});
+
+it("refreshes the row's World highlight when processing finishes", async () => {
+  const { bridge, loupist, view } = await fixture(async (bridge, loupist) => {
+    const asset = bridge.assets.installAsset(NVIDIA);
+    const page = await bridge.assetPageGet({ loupistId: loupist.id, assetId: asset.assetId });
+    vi.spyOn(bridge, "assetPageGet")
+      .mockResolvedValueOnce(withWorldHighlight(page, "New plant approved."))
+      .mockResolvedValue(withWorldHighlight(page, "New plant cancelled."));
+  }, { mapProcessing: { kind: "building", sourceCount: 1 } });
+  const item = within(row(NVIDIA.name));
+  expect(item.getByText(/New plant approved/)).toBeVisible();
+  view.rerender(
+    <OpenProvider open={vi.fn(async () => undefined)}>
+      <AssetPageOpenerProvider value={vi.fn()}>
+        <FollowingPage bridge={bridge} loupist={loupist} mapProcessing={{ kind: "idle" }} />
+      </AssetPageOpenerProvider>
+    </OpenProvider>,
+  );
+  expect(await item.findByText(/New plant cancelled/)).toBeVisible();
+  expect(item.queryByText(/New plant approved/)).toBeNull();
+});
+
+it("hydrates the first twelve positions in the active locale's display order", async () => {
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  const loadedIds: string[] = [];
+  const { bridge } = await fixture(async (bridge, loupist) => {
+    for (let i = 0; i < 12; i += 1) {
+      bridge.assets.installAsset({ name: `AZURE ${i} INC`, ticker: `0000${i.toString().padStart(2, "0")}`, exchange: "KP" });
+    }
+    bridge.assets.installAsset({ name: "ZENITH CO LTD", ticker: "042700", exchange: "KP" });
+    const map = await bridge.knowledgeMap({ loupistId: loupist.id, maxNodes: 1000 });
+    vi.spyOn(bridge, "knowledgeMap").mockResolvedValue({
+      ...map,
+      nodes: [
+        ...Array.from({ length: 12 }, (_, i) => ({
+          id: `azure-${i}`, kind: "entity" as const, label: `AZURE ${i} INC`, localNames: [`하늘산업 ${i}`], degree: 0, watched: true,
+        })),
+        { id: "zenith", kind: "entity", label: "Zenith", localNames: ["가나산업"], degree: 0, watched: true },
+      ],
+    });
+    const read = bridge.assetPageGet.bind(bridge);
+    vi.spyOn(bridge, "assetPageGet").mockImplementation(request => {
+      loadedIds.push(request.assetId!);
+      return read(request);
+    });
+  });
+
+  const rendered = screen.getAllByRole("listitem").filter(item => item.hasAttribute("data-row-key"));
+  expect(rendered).toHaveLength(13);
+  expect(rendered[0]).toBe(row("가나산업"));
+  expect(loadedIds.slice(0, 12)).toEqual(rendered.slice(0, 12).map(item => item.dataset.rowKey));
+  await waitFor(() => expect(vi.mocked(bridge.assetPageGet)).toHaveBeenCalledTimes(13));
+});
+
+function withWorldHighlight(page: AssetPage, proposition: string): AssetPage {
+  return {
+    ...page,
+    sinceRead: {
+      counts: { added: 1 },
+      changes: [{ kind: "added", claimId: "world-claim", proposition }],
+      lens: [],
+      pending: 0,
+      failed: 0,
+      capped: false,
+      next: "",
+    },
+  };
+}
 
 describe("in the app", () => {
   it("opens from Bot's Add assets to follow card with the field focused, and Ask Bot drafts into the composer", async () => {

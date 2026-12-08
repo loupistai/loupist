@@ -56,6 +56,42 @@ describe("briefFormat", () => {
     expect(isRedundantBriefItem("Company delayed Plant 8 groundbreaking by two quarters due to permitting.", HANMI_RAW_SUMMARY)).toBe(false);
   });
 
+  it("keeps a distinct event despite shared project, amount and counterparty", () => {
+    const approval = "On 2026-11-30, Hanmi approved the Orion packaging plant expansion with Daehan Engineering for 44.2 billion won.";
+    expect(isRedundantBriefItem(approval, approval)).toBe(true);
+    expect(isRedundantBriefItem(approval.replace("approved", "cancelled"), approval)).toBe(false);
+    expect(isRedundantBriefItem(approval.replace("approved", "did not approve"), approval)).toBe(false);
+    expect(isRedundantBriefItem(approval.replace("2026-11-30", "2026-12-01"), approval)).toBe(false);
+    expect(isRedundantBriefItem(
+      "Hanmi cut annual sales guidance for advanced packaging systems to 44.2 billion won.",
+      "Hanmi raised annual sales guidance for advanced packaging systems to 44.2 billion won.",
+    )).toBe(false);
+  });
+
+  it.each(["12,345", "15000"])("keeps a sales decline and its parenthesized quantity (%s)", quantity => {
+    const sales = `Sales declined (${quantity})`;
+    expect(parseWorldSummary(`${sales}. Revenue: fell in Asia; rose in Europe.`).bullets).toEqual([
+      { text: sales },
+      { lead: "Revenue", text: "fell in Asia · rose in Europe" },
+    ]);
+    expect(formatRowPreview(sales)).toBe(sales);
+    expect(formatRowPreview(`Revenue declined (00161383 won), see filing (DART filing 20261203800123).`))
+      .toBe("Revenue declined (00161383 won), see filing.");
+  });
+
+  it("keeps semicolons inside reference URLs in legacy and newline summaries", () => {
+    const url = "https://example.test/report(a);full?period=2026;currency=KRW";
+    expect(parseWorldSummary(`Read ${url}; Sales declined.`).bullets).toEqual([
+      { text: `Read ${url}` },
+      { text: "Sales declined" },
+    ]);
+    expect(parseWorldSummary(`- Filing: Read ${url}; available today\n- Sales: Declined`).bullets).toEqual([
+      { lead: "Filing", text: `Read ${url} · available today` },
+      { lead: "Sales", text: "Declined" },
+    ]);
+    expect(parseWorldSummary(`Filing: ${url};`).prose).toBe(`Filing: ${url};`);
+  });
+
   it("cleans noisy identifier codes and huge integers from Following row previews", () => {
     expect(formatRowPreview("SK Hynix Inc. (000660, 00164770) expanded HBM4 supply.", { language: "ko" }))
       .toBe("SK Hynix Inc. expanded HBM4 supply.");

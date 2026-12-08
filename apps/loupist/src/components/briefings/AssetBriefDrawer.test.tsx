@@ -66,6 +66,46 @@ afterEach(async () => {
 });
 
 describe("AssetBriefDrawer", () => {
+  it("keeps the Korean display name while stored asset and alias reads settle", async () => {
+    await act(async () => { await i18n.changeLanguage("ko"); });
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const asset = bridge.assets.installAsset({ ...SAMSUNG, name: "SAMSUNG ELECTRONICS CO LTD" });
+    const page = await bridge.assetPageGet({ loupistId: loupist.id, assetId: asset.assetId });
+    vi.spyOn(bridge, "assetPageGet").mockResolvedValue({ ...page, entityId: "samsung" });
+    const map = await bridge.knowledgeMap({ loupistId: loupist.id, maxNodes: 1000 });
+    let resolveFirstRead!: (value: typeof map) => void;
+    const firstRead = new Promise<typeof map>(resolve => { resolveFirstRead = resolve; });
+    let rejectRefresh!: (reason: Error) => void;
+    const refresh = new Promise<typeof map>((_, reject) => { rejectRefresh = reject; });
+    const mapRead = vi.spyOn(bridge, "knowledgeMap")
+      .mockReturnValueOnce(firstRead)
+      .mockReturnValueOnce(refresh);
+
+    render(
+      <OpenProvider open={vi.fn(async () => undefined)}>
+        <AssetBriefDrawer bridge={bridge} loupist={loupist}
+          target={{ loupistId: loupist.id, assetId: asset.assetId, name: SAMSUNG.name }} onClose={vi.fn()} />
+      </OpenProvider>,
+    );
+    const heading = () => within(screen.getByTestId("asset-brief-drawer")).getByRole("heading", { level: 2 });
+    await waitFor(() => expect(bridge.assetPageGet).toHaveBeenCalledTimes(1));
+    expect(heading()).toHaveAccessibleName(SAMSUNG.name);
+    await act(async () => {
+      resolveFirstRead({
+        ...map,
+        nodes: [{ id: "samsung", kind: "entity", label: "Samsung Electronics", localNames: [SAMSUNG.name], degree: 0, watched: true }],
+      });
+    });
+    expect(screen.getByTestId("asset-brief-drawer")).not.toHaveAttribute("aria-busy");
+    expect(heading()).toHaveAccessibleName(SAMSUNG.name);
+
+    act(() => bridge.assets.changed());
+    await waitFor(() => expect(mapRead).toHaveBeenCalledTimes(2));
+    expect(heading()).toHaveAccessibleName(SAMSUNG.name);
+    await act(async () => { rejectRefresh(new Error("Map temporarily unavailable")); });
+    expect(heading()).toHaveAccessibleName(SAMSUNG.name);
+  });
+
   it("builds openRequest from assetId first and falls back to ticker", () => {
     expect(openRequest({ loupistId: "lou", assetId: "ast-1", ticker: "NVDA" })).toEqual({
       loupistId: "lou",
@@ -114,7 +154,7 @@ describe("AssetBriefDrawer", () => {
 
     const drawer = await screen.findByTestId("asset-brief-drawer");
     expect(within(drawer).getByRole("heading", { level: 2, name: "삼성전자" })).toBeVisible();
-    expect(within(drawer).getByText("₩58,400")).toBeVisible();
+    expect(await within(drawer).findByText("₩58,400")).toBeVisible();
     expect(drawer.querySelector(".asset-drawer-meta")).toHaveTextContent("005930");
     expect(within(drawer).getByText(/Not refreshed/)).toBeVisible();
     expect(within(drawer).getByText("You're offline. Showing the stored price.")).toBeVisible();

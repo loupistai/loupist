@@ -80,21 +80,24 @@ export async function hydrateAssetPages(
   bridge: LoupistBridge,
   loupistId: string,
   assetIds: readonly string[],
+  isCurrent: () => boolean,
 ): Promise<Record<string, AssetPage | "failed">> {
   if (!assetIds.length) return {};
   const entries = await Promise.all(
-    assetIds.map(async (assetId): Promise<[string, AssetPage | "failed"]> => {
+    assetIds.map(async (assetId): Promise<[string, AssetPage | "failed" | undefined]> => {
       try {
-        const view = await enqueueRowRead(() => bridge.assetPageGet({ loupistId, assetId, storedOnly: true }));
+        const view = await enqueueRowRead(() => isCurrent() ? bridge.assetPageGet({ loupistId, assetId, storedOnly: true }) : Promise.resolve(undefined));
         return [assetId, view];
       } catch {
         return [assetId, "failed"];
       }
     }),
   );
+  if (!isCurrent()) return {};
   const pages: Record<string, AssetPage | "failed"> = {};
   const entityIds: Record<string, string | null> = {};
   for (const [assetId, view] of entries) {
+    if (!view) continue;
     pages[assetId] = view;
     if (view !== "failed") {
       entityIds[assetId] = view.entityId ?? null;

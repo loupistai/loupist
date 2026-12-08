@@ -199,7 +199,7 @@ export function rememberAssetEntities(
 /** Warm the Map & asset-name cache in parallel with initial Following reads. */
 export function preloadAssetNames(bridge: LoupistBridge | undefined, loupistId: string, korean: boolean): Promise<AssetNameData | null> {
   if (!bridge || !loupistId) return Promise.resolve(null);
-  return load(bridge, loupistId, korean).catch(() => null);
+  return load(bridge, loupistId, korean).then(data => ({ ...data, entityIds: entityMapFor(bridge, loupistId) }));
 }
 
 function load(bridge: LoupistBridge, loupistId: string, withPages: boolean, force = false) {
@@ -208,15 +208,18 @@ function load(bridge: LoupistBridge, loupistId: string, withPages: boolean, forc
   const key = `${loupistId}:${withPages ? "pages" : "map"}`;
   const cached = byLoupist.get(key);
   if (!force && cached && Date.now() - cached.atMs < FRESH_MS) return cached.data;
-  const data = Promise.all([
+  const data: Promise<AssetNameData> = Promise.all([
     // A bridge without the Map (a narrow stub) names assets as they are.
     Promise.resolve().then(() => readKnowledgeMap(bridge, loupistId)).catch(() => null),
     // Read-only: the followed list, for the Korean names an asset is found by; nothing is created or replayed.
-    withPages ? Promise.resolve().then(() => bridge.assetsList({ loupistId })).catch(() => []) : Promise.resolve([]),
-  ]).then(([map, rows]): AssetNameData => {
+    withPages ? Promise.resolve().then(() => bridge.assetsList({ loupistId })).catch(() => null) : Promise.resolve(null),
+  ]).then(([map, rows]) => {
+    const latest = byLoupist.get(key)?.data;
+    if (latest && latest !== data) return latest;
+    const previous = resolvedDataFor(bridge, loupistId, withPages);
     const resolved: AssetNameData = {
-      nodes: map?.nodes ?? [],
-      pages: rows.map(row => ({ assetId: row.assetId, name: row.name, symbol: assetTicker(row) ?? undefined, market: row.reference?.exchange ?? undefined })),
+      nodes: map?.nodes ?? previous.nodes,
+      pages: rows?.map(row => ({ assetId: row.assetId, name: row.name, symbol: assetTicker(row) ?? undefined, market: row.reference?.exchange ?? undefined })) ?? previous.pages,
     };
     const resolvedMap = resolvedLoads.get(bridge) ?? new Map<string, AssetNameData>();
     resolvedLoads.set(bridge, resolvedMap);
@@ -235,43 +238,49 @@ export function useAssetNames(bridge: LoupistBridge | undefined, loupistId: stri
   const { i18n } = useTranslation();
   const language = i18n.language;
   const korean = language.toLowerCase().startsWith("ko");
-  const [data, setData] = useState<AssetNameData>(() => (
-    enabled && bridge && loupistId ? resolvedDataFor(bridge, loupistId, korean) : {}
-  ));
-  const [entitySnapshot, setEntitySnapshot] = useState<Record<string, string | null>>(() => (
-    bridge && loupistId ? { ...entityMapFor(bridge, loupistId) } : {}
-  ));
+  const [snapshot, setSnapshot] = useState<{
+    bridge: LoupistBridge;
+    loupistId: string;
+    data: AssetNameData;
+    entityIds: Record<string, string | null>;
+  }>();
+  const scopedSnapshot = snapshot?.bridge === bridge && snapshot?.loupistId === loupistId ? snapshot : undefined;
+  const data = scopedSnapshot?.data ?? (bridge && loupistId ? resolvedDataFor(bridge, loupistId, korean) : undefined);
+  const entityIds = scopedSnapshot?.entityIds ?? (bridge && loupistId ? entityMapFor(bridge, loupistId) : undefined);
 
   useEffect(() => {
     if (!enabled || !bridge || !loupistId) return undefined;
     let live = true;
-    const syncEntities = () => {
-      if (live) setEntitySnapshot({ ...entityMapFor(bridge, loupistId) });
+    const syncSnapshot = () => {
+      if (live) setSnapshot({
+        bridge,
+        loupistId,
+        data: resolvedDataFor(bridge, loupistId, korean),
+        entityIds: { ...entityMapFor(bridge, loupistId) },
+      });
     };
-    syncEntities();
-    const cachedResolved = resolvedDataFor(bridge, loupistId, korean);
-    if (cachedResolved.nodes || cachedResolved.pages) setData(cachedResolved);
+    syncSnapshot();
 
     const byLoupist = entityListeners.get(bridge) ?? new Map<string, Set<() => void>>();
     entityListeners.set(bridge, byLoupist);
     const listeners = byLoupist.get(loupistId) ?? new Set<() => void>();
     byLoupist.set(loupistId, listeners);
-    listeners.add(syncEntities);
+    listeners.add(syncSnapshot);
 
     const refresh = (force = false) => {
-      void load(bridge, loupistId, korean, force).then(next => { if (live) setData(next); });
+      void load(bridge, loupistId, korean, force).then(syncSnapshot);
     };
     refresh(false);
     const unsubAssets = bridge.onAssetsChanged?.(() => refresh(true));
     return () => {
       live = false;
-      listeners.delete(syncEntities);
+      listeners.delete(syncSnapshot);
       unsubAssets?.();
     };
   }, [bridge, loupistId, enabled, korean]);
 
   return useCallback(
-    (asset: AssetNameInput) => localAssetName(asset, { ...data, entityIds: entitySnapshot }, language),
-    [data, entitySnapshot, language],
+    (asset: AssetNameInput) => localAssetName(asset, { ...data, entityIds }, language),
+    [data, entityIds, language],
   );
 }

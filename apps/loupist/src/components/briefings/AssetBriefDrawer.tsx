@@ -29,7 +29,7 @@ import { ConvertedAmount } from "../market/ConvertedAmount";
 import { PriceText } from "../market/PriceText";
 import { priceAsOf, statedDate } from "../market/priceAsOf";
 import { priceChange } from "../market/pricePoints";
-import { useAssetNames, rememberAssetEntities } from "../assets/assetName";
+import { isAllCapsBrokerName, preloadAssetNames, useAssetNames, rememberAssetEntities } from "../assets/assetName";
 import { VerdictChip } from "../assets/VerdictChip";
 import { citationNumbers, readSentence, shortDay, SourceChips } from "../assets/assetText";
 import { connectionLabel } from "../assets/connectionName";
@@ -178,7 +178,8 @@ function AssetBriefDrawerContent({
   const lastWorldActivity = useRef(mapProcessing?.kind);
 
   const assetId = page?.asset.assetId;
-  const names = useAssetNames(bridge, loupistId, Boolean(page));
+  const korean = language.toLowerCase().startsWith("ko");
+  const names = useAssetNames(bridge, loupistId);
   const attention = useAttentionState(bridge);
   const { tasks: attentionTasks, refresh: refreshAttentionTasks, unavailable: attentionUnavailable } = useBotScheduleTasks(bridge, loupistId);
   const learningRunning = useUsageSummary(bridge, 1, true)?.allowance.learningRunning === true;
@@ -224,9 +225,11 @@ function AssetBriefDrawerContent({
       ? { loupistId, assetId: confirmed.current, storedOnly: true }
       : openRequest({ loupistId, assetId: target.assetId, ticker: target.ticker });
     if (!online) request.storedOnly = true;
-    Promise.resolve()
+    const nameData = confirmed.current ? null : preloadAssetNames(bridge, loupistId, korean);
+    void Promise.resolve()
       .then(() => bridge.assetPageGet(request))
-      .then(loaded => {
+      .then(async loaded => {
+        if (nameData && isAllCapsBrokerName(loaded.asset.name)) await nameData;
         if (!live) return;
         confirmed.current = loaded.asset.assetId;
         rememberAssetEntities(bridge, loupistId, { [loaded.asset.assetId]: loaded.entityId ?? null });
@@ -243,7 +246,7 @@ function AssetBriefDrawerContent({
         setFailure(code === "unknown_asset" ? "unknown" : code === "ambiguous_asset" ? "ambiguous" : "load");
       });
     return () => { live = false; };
-  }, [bridge, loupistId, target.assetId, target.ticker, reload, online]);
+  }, [bridge, loupistId, target.assetId, target.ticker, reload, online, korean]);
 
   useEffect(() => {
     if (!page) return;

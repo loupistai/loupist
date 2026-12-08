@@ -265,6 +265,7 @@ export function AppNavigation({
         <SidebarHeader data-tauri-drag-region={isMacPlatform() ? "deep" : undefined}>
           <div className="navigation-toolbar" data-tauri-drag-region={isMacPlatform() ? "deep" : undefined} />
           {selectedLoupist ? <LoupistSwitcher loupist={selectedLoupist} loupists={loupists} runningLoupists={runningLoupists} unreadCounts={unreadCounts} iconOnly={iconOnly} active={loupistSettingsOpen}
+            locationKey={JSON.stringify([tab, activeThreadId, covered])}
             onSelect={id => { onSelectLoupist(id); closeMobile(); }} onCreate={() => { onCreateLoupist(); closeMobile(); }} onSettings={() => { onLoupistSettings(); closeMobile(); }} /> : null}
           <Tooltip open={iconOnly && searchTooltipOpen} onOpenChange={(next) => setSearchTooltipOpen(iconOnly ? next : false)}>
             <TooltipTrigger asChild>
