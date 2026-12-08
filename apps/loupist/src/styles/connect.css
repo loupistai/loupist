@@ -37,6 +37,7 @@
 .onboarding-step .signin-body,
 .signin-body { margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-body); line-height: var(--gg-leading-body); }
 .signin-actions { display: flex; flex-wrap: wrap; gap: var(--gg-space-2); }
+.connect-link-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-2); }
 .signin-link,
 .connect-link { display: inline-flex; align-items: center; gap: var(--gg-space-1); justify-self: start; min-height: var(--gg-size-control-sm); padding: 0; border: 0; background: none; color: var(--gg-color-text-primary); font: inherit; font-size: var(--gg-text-control); line-height: var(--gg-leading-control); font-weight: var(--gg-weight-medium); text-decoration: underline; text-decoration-color: var(--gg-color-border-strong); text-underline-offset: 3px; cursor: pointer; }
 /* Neutral like every other text link: amber is kept for "needs you" and "learned this". */

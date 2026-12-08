@@ -862,6 +862,12 @@ button.chat-progress-names:hover { text-decoration: underline; }
   overflow-wrap: anywhere;
 }
 
+.external-link-opened {
+  color: var(--gg-color-text-tertiary);
+  font-size: var(--gg-text-meta);
+  line-height: var(--gg-leading-meta);
+}
+
 .external-link-url {
   display: block;
   -webkit-user-select: text;

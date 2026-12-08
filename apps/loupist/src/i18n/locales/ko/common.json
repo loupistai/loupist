@@ -3,7 +3,8 @@
   "shareCount": "{{value}}주",
   "externalLink": {
     "opensInBrowser": "브라우저에서 열립니다.",
-    "couldNotOpen": "브라우저에서 링크를 열지 못했습니다."
+    "couldNotOpen": "브라우저에서 링크를 열지 못했습니다.",
+    "opened": "브라우저에서 열었습니다"
   },
   "dialog": {
     "close": "닫기"

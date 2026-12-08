@@ -2,7 +2,8 @@
   "shareCount": "{{value}} shares",
   "externalLink": {
     "opensInBrowser": "Opens in your browser.",
-    "couldNotOpen": "Couldn’t open the link in your browser."
+    "couldNotOpen": "Couldn’t open the link in your browser.",
+    "opened": "Opened in browser"
   },
   "dialog": {
     "close": "Close"

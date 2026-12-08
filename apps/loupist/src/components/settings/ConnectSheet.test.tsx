@@ -34,6 +34,7 @@ it("warns that an OpenAI key replaces the ChatGPT sign-in and saves the key once
   expect(within(sheet).getByText("Your key stays on this computer. Requests go straight to OpenAI.")).toBeVisible();
   await user.click(within(sheet).getByRole("button", { name: "Get a key from OpenAI" }));
   expect(consolePage).toHaveBeenCalledWith({ provider: "openai" });
+  expect(await within(sheet).findByText("Opened in browser")).toBeVisible();
   const field = within(sheet).getByLabelText("API key");
   expect(field).toHaveAttribute("type", "password");
   await user.click(within(sheet).getByRole("button", { name: "Show" }));
@@ -216,6 +217,7 @@ it("keeps subscription terms available by keyboard before connecting or billing 
   terms.focus();
   await user.keyboard("{Enter}");
   expect(openExternal).toHaveBeenCalledWith("https://code.claude.com/docs/en/legal-and-compliance");
+  expect(await within(sheet).findByText("Opened in browser")).toBeVisible();
   expect(terms).toBeVisible();
   expect(connect).not.toHaveBeenCalled();
 });
@@ -287,8 +289,11 @@ it("checks installation only on entry and guides the user through installing and
   expect(install).toHaveAttribute("href", installUrl);
   await user.click(install);
   expect(await within(sheet).findByRole("alert")).toHaveTextContent(installUrl);
+  expect(within(sheet).queryByText("Opened in browser")).toBeNull();
   await user.click(install);
   expect(browser).toHaveBeenLastCalledWith(installUrl);
+  expect(await within(sheet).findByText("Opened in browser")).toBeVisible();
+  expect(within(sheet).queryByRole("alert")).toBeNull();
 
   await user.click(within(sheet).getByRole("button", { name: "Check again" }));
   expect(await within(sheet).findByRole("button", { name: googleLabel })).toBeEnabled();

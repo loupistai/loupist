@@ -14,6 +14,7 @@ import type {
   CustomModelProvider, CustomProviderApi, LocalDiscovery, LocalEngine, LoupistBridge, ModelCatalog,
   ProviderCustomTestOutcome,
 } from "@/types";
+import { ExternalLinkOpened } from "../navigation/ExternalLinkError";
 import { ProviderSignInWays, ProviderWays, SIGN_IN_LABEL } from "./ProviderWays";
 import { GoogleAntigravityStep } from "./GoogleAntigravityStep";
 import { SignInFlow } from "./SignInFlow";
@@ -200,6 +201,7 @@ function KeyView({ provider, catalog, bridge, onBusy, onDone }: { provider: stri
   const [shown, setShown] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [browserOpened, setBrowserOpened] = useState(false);
   const preset = provider === "upstage";
   const hasConsole = preset || Boolean(option?.console_url);
   const submit = async () => {
@@ -217,7 +219,10 @@ function KeyView({ provider, catalog, bridge, onBusy, onDone }: { provider: stri
   };
   return <form className="connect-sheet-section" data-key-sheet={provider} onSubmit={event => { event.preventDefault(); void submit(); }}>
     <div className="connect-sheet-scroll">
-    {hasConsole ? <button type="button" className="connect-link" data-get-key onClick={() => void bridge.providerOpenConsole({ provider }).catch(() => {})}>{t("providers.getKey", { provider: preset ? UPSTAGE_COMPANY : name })}<ExternalLinkIcon aria-hidden="true" /></button> : null}
+    {hasConsole ? <div className="connect-link-row">
+      <button type="button" className="connect-link" data-get-key onClick={() => { setBrowserOpened(false); void bridge.providerOpenConsole({ provider }).then(() => setBrowserOpened(true), () => setBrowserOpened(false)); }}>{t("providers.getKey", { provider: preset ? UPSTAGE_COMPANY : name })}<ExternalLinkIcon aria-hidden="true" /></button>
+      <ExternalLinkOpened active={browserOpened} />
+    </div> : null}
     {provider === "openai" && option?.status.credential_kind === "plan" ? <p className="connect-note" data-tone="info" data-replaces-chatgpt>{t("providers.replacesChatgpt")}</p> : null}
     <div className="connect-field">
       <Label htmlFor={`${id}-key`}>{t("providers.apiKey")}</Label>

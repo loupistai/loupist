@@ -87,6 +87,8 @@ xAI signs in with a SuperGrok device code. Claude, Gemini, OpenRouter and Pi's
 other providers connect by API key only. A sign-in times out after 10 minutes. The legacy Codex client (`openai-codex`) exists only in debug
 builds, for the e2e harness and evaluations.
 
+Key pages, sign-in pages, and other external HTTP(S) links open through one launcher (`web/external_browser.rs`). When the default HTTPS handler is a known Chromium browser, Loupist starts that browser's executable directly with `--new-window` and passes the address as its own argument after `--`. On macOS the known handlers are Chrome, Chrome Canary, Chromium, Brave, Edge, and Vivaldi, matched by bundle id, and the app is activated afterwards. On Windows the known handlers are `chrome.exe`, `msedge.exe`, `brave.exe`, and `vivaldi.exe`, taken from the HTTPS UserChoice ProgId's open command. Safari, Firefox, Arc, and any other handler, and a failed direct launch, keep the system open (`/usr/bin/open -- <url>` or `ShellExecuteW`). The launcher does not use AppleScript, `open -n`, or `open --args`. Data connections setup and the provider connect sheet show “Opened in browser” beside the link once the open returns.
+
 The Pi-backed Anthropic connection uses an API key. Claude subscription OAuth belongs to the official Claude Code runtime under its [product hosting conditions](https://code.claude.com/docs/en/legal-and-compliance). The `anthropic`
 catalog entry has no sign-in flow, and `provider_connect` refuses it. At startup
 Rust deletes a Claude sign-in grant an earlier build saved in Pi's `auth.json`
