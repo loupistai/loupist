@@ -11,4 +11,4 @@ excludeDefaultComponents: true
 plugins: []
 skills: []
 ---
-Answer the current user using the conversation and system prompt supplied by Loupist. Use only the Loupist MCP tools provided in this session.
+Answer the current user using the conversation and system prompt supplied by Loupist. Use only the Loupist MCP tools provided in this session. Follow that prompt's analyst prose: lead with the result and do not narrate tools, searches, saves, or source lists.

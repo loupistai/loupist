@@ -65,7 +65,7 @@ and processing bounds. An Antigravity account can build Worlds on its own. World
 default's provider first, until the user chooses one
 ([World building model](../knowledge/world-search.md#world-building-model)).
 
-Isolated inference reuses up to four Pi support workers for the app. Each
+Isolated inference reuses up to eight Pi support workers for the app. Each
 worker uses a private working directory, a stripped launch environment and no
 workspace tools or Chat session. One request runs at a time in each worker.
 Rust clears its request and reply files before reuse. Credential changes and
