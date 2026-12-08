@@ -1,0 +1,28 @@
+.panel-resize-handle {
+  position: absolute;
+  inset-block: 0;
+  left: calc(-1 * var(--gg-space-2));
+  width: var(--gg-size-control-sm);
+  z-index: var(--gg-z-sticky);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.panel-resize-handle::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: var(--gg-space-2);
+  width: 1px;
+  pointer-events: none;
+}
+
+.panel-resize-handle:is(:hover, [data-resizing])::after {
+  background: var(--gg-color-border-strong);
+}
+
+.panel-resize-handle:focus-visible {
+  outline: 2px solid var(--gg-color-focus);
+  outline-offset: -2px;
+}

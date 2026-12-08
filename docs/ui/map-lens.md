@@ -117,6 +117,11 @@ The Library drawer has three tabs: Sources, Journal (your entries) and Notes (th
 When the canvas is narrower than 720 px, Library covers it. Closing Library reveals World again.
 The source and note filters stay at the top of the list while it scrolls.
 Entity and claim inspectors and Source and note readers open alongside World.
+They share a remembered width. Drag the left divider to the width you want and
+release it to save that width. With the divider focused, Left and Right resize it. Home and End set the limits. Double-click
+the divider or press Enter or Space to restore the default width. World reserves
+room for the canvas as the window narrows. At 900 px or less of World width the
+inspector opens as a bottom sheet.
 A finished World job that left facts out because a figure differed from the passage says so
 on its Library row and in the Source reader ("9 facts were left out: their figures did not
 match the passage"), with the host's examples (at most eight, each with the figure as stated)

@@ -59,6 +59,20 @@
 .map-swatch.is-watching { background:transparent; border:1.5px dashed var(--gg-color-map-followed-ring); }
 .map-swatch.is-disputed { background:none; border:2px dashed var(--gg-color-map-edge-disputed); border-radius:var(--gg-radius-full); }
 .map-inspector { position:relative; z-index:var(--gg-z-panel); flex:none; width:var(--gg-size-inspector,360px); min-height:0; overflow:auto; padding:var(--gg-space-5); border-left:1px solid var(--gg-color-border-subtle); background:var(--gg-color-bg-raised); animation:map-inspector-in 180ms var(--gg-ease-out); }
+.map-inspector-panel {
+  position:relative;
+  z-index:var(--gg-z-panel);
+  flex:none;
+  max-width:max(var(--map-inspector-min-width), calc(100% - var(--map-stage-reserved-width)));
+}
+@container map (width > 900px) {
+  .map-inspector-panel > .map-inspector { width:100%; height:100%; z-index:auto; }
+  .map-inspector-panel .map-reader-actions { padding-left:var(--gg-space-5); }
+}
+@container map (max-width:900px) {
+  .map-inspector-panel { display:contents; }
+  .map-inspector-panel > .panel-resize-handle { display:none; }
+}
 .map-inspector:has(> footer) { padding-bottom:0; }
 /* Sticky, not absolute: in WKWebView an absolute close scrolls with the sheet and the map clips it, so the control leaves the corner. */
 .map-inspector-close { position:sticky; top:var(--gg-space-2); z-index:var(--gg-z-sticky); float:right; margin-bottom:calc(-1 * var(--gg-size-control-sm)); background:var(--gg-color-bg-raised); border-radius:var(--gg-radius-sm); }

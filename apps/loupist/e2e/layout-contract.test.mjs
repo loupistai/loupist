@@ -295,7 +295,7 @@ test("World controls sit beside What's new, the Library or a sheet, never under 
   assert.throws(() => assertMapOverlays(measure(measureMapOverlays, map({ panel: whatsNew, stats: "344,8,300,30", legend: "344,660,470,32" }))), /div\.map-stats is not inside the free part/);
   assert.doesNotThrow(() => assertMapOverlays(measure(measureMapOverlays, map({ panel: whatsNew, stats: "368,8,300,30", legend: "368,660,446,32" }))));
   // A bottom sheet leaves the strip above it; a panel over the whole canvas leaves nothing to place.
-  const sheet = `<aside class="map-inspector" style="position:absolute" data-rect="0,400,900,300"></aside>`;
+  const sheet = `<div class="map-inspector-panel"><aside class="map-inspector" style="position:absolute" data-rect="0,400,900,300"></aside></div>`;
   assert.throws(() => assertMapOverlays(measure(measureMapOverlays, map({ panel: sheet }))), /map-legend is not inside/);
   assert.doesNotThrow(() => assertMapOverlays(measure(measureMapOverlays, map({ panel: `<aside class="map-library" style="position:absolute" data-rect="0,0,900,700"></aside>` }))));
 });

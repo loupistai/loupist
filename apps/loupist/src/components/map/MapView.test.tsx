@@ -39,6 +39,45 @@ async function setup() {
   await screen.findByText('37 names · 36 relationships');
   return { bridge, onAsk, onOpen, user: userEvent.setup() };
 }
+
+it("shares the World inspector width between a name, a claim, and a saved Source", async () => {
+  mockMapBox(1200, 640);
+  try {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const catalog = await bridge.knowledgeCatalog({ loupistId: "loupist-quality" });
+    const world = await bridge.knowledgeMap({ loupistId: catalog.loupistId });
+    const entity = world.nodes.find(node => node.kind === "entity")!;
+    const claim = world.edges.find(edge => edge.kind === "claim")!;
+    const record = catalog.sources.find(source => source.objects.length > 0)!;
+    const location: KnowledgeLocation = {
+      loupistId: catalog.loupistId, surface: "world", recordId: catalog.worlds[0]?.recordId,
+      revisionId: catalog.worlds[0]?.revisionId, selection: { kind: "node", id: entity.id },
+    };
+    const props = { bridge, catalog, onPatch: vi.fn(), onOpen: vi.fn(), onAsk: vi.fn() };
+    const view = render(<MapView {...props} location={location} />);
+    const canvas = await screen.findByTestId("map-canvas");
+    await screen.findByRole("complementary", { name: entity.label });
+    const separator = () => screen.getByRole("separator", { name: "Resize World inspector" });
+    expect(separator()).toHaveAttribute("aria-valuenow", "360");
+    fireEvent.keyDown(separator(), { key: "ArrowLeft" });
+    expect(separator()).toHaveAttribute("aria-valuenow", "384");
+
+    view.rerender(<MapView {...props} location={{ ...location, selection: { kind: "claim", id: claim.id } }} />);
+    expect(separator()).toHaveAttribute("aria-valuenow", "384");
+    view.rerender(<MapView {...props} location={location} readerLocation={{
+      loupistId: catalog.loupistId, surface: "source", recordId: record.recordId, revisionId: record.revisionId,
+      selection: { kind: "source", sourceId: record.objects[0].id },
+    }} />);
+    const reader = screen.getByRole("complementary", { name: "Document inspector" });
+    expect(await within(reader).findByRole("article", { name: "Source reader" })).toBeVisible();
+    expect(separator()).toHaveAttribute("aria-valuenow", "384");
+    expect(document.getElementById(separator().getAttribute("aria-controls")!)).toContainElement(reader);
+    expect(screen.getByTestId("map-canvas")).toBe(canvas);
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
 it('shows the first-map guidance when the host has only seeded its standing Lens', async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const catalog = await bridge.knowledgeCatalog({ loupistId: 'loupist-quality' });

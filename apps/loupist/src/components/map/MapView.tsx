@@ -13,6 +13,7 @@ import { MapToolbar, defaultFilters, filtersActive, type MapFilters } from "./Ma
 import { MapSearch } from "./MapSearch";
 import { MapClaimInspector } from "./MapClaimInspector";
 import { MapInspector } from "./MapInspector";
+import { MapInspectorPanel } from "./MapInspectorPanel";
 import { isNewMethod, useLearningState } from "./learningState";
 import { libraryState, requestLibrary, useLibraryRequests } from "./libraryState";
 import { MapLibrary } from "./MapLibrary";
@@ -464,9 +465,15 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
       </div>
       {libraryOpen ? <MapLibrary key={`${location.loupistId}:library`} bridge={bridge} refreshKey={libraryRefreshKey} catalog={catalog} worldProcessing={processing} location={readerLocation ?? location} onOpen={next => { onOpen(next); if ((toolbar.current?.clientWidth ?? 0) > 0 && toolbar.current!.clientWidth <= 900) setLibraryOpen(false); }} onAsk={onAsk} onChanged={onChanged} onClose={() => setLibraryOpen(false)} onAddSource={onAddSource} onManageProcessing={onManageProcessing} onManageProviders={onManageProviders} /> : null}
       {whatsNewOpen && !asOf ? <MapWhatsNew key={`${location.loupistId}:whats-new`} bridge={bridge} loupistId={location.loupistId} map={map} onRevisionChange={data.retry} lastSeenAtMs={visit.lastSeenAtMs} nowMs={visit.nowMs} sources={catalog.sources} onOpenRow={openWhatsNewRow} onOpenSource={openWhatsNewSource} onReplay={replayThese} onClose={closeWhatsNew} /> : null}
-      {reading ? <MapReader key={`${location.loupistId}:${reading.surface}`} bridge={bridge} catalog={catalog} worldProcessing={processing} location={reading} onOpen={onOpen} onPatch={onReaderPatch} onAsk={onAsk} onChanged={onChanged} onClose={clear} onBack={onBack} onOpenLink={onOpenLink} onManageProcessing={onManageProcessing} onManageProviders={onManageProviders} /> : null}
-      {selectedClaimId ? <MapClaimInspector bridge={bridge} location={location} claimId={selectedClaimId} onClose={clear} onOpen={onOpen} onAsk={onAsk} onCorrect={onCorrectClaim} onRevisionChange={data.retry} /> : null}
-      {!reading && selected && map ? <MapInspector key={`${location.loupistId}:inspector`} node={selected} onShowConnections={!focal && !replay.active && selected.kind === "entity" ? () => changeFocal(selected.id) : undefined} map={map} onChanged={onChanged} onOpenChat={onOpenChat} catalog={catalog} bridge={bridge} location={location} refreshProvidedGraph={missingDetail.retry} providedGraph={selected.id === missingId ? missingDetail.graph : undefined} onClose={() => { setPointedEdge(undefined); clear(); }} onSelect={select} onOpen={onOpen} onAsk={onAsk} onExplainDisagreement={onExplainDisagreement} onPointRelationship={setPointedEdge} onRevisionChange={data.retry} /> : null}
+      {reading || selectedClaimId || (selected && map) ? (
+        <MapInspectorPanel key={`${location.loupistId}:${reading?.surface ?? (selectedClaimId ? "claim" : "inspector")}`} mapWidth={mapWidth} leftOverlayOpen={libraryOpen || (whatsNewOpen && !asOf)}>
+          {reading ? <MapReader bridge={bridge} catalog={catalog} worldProcessing={processing} location={reading} onOpen={onOpen} onPatch={onReaderPatch} onAsk={onAsk} onChanged={onChanged} onClose={clear} onBack={onBack} onOpenLink={onOpenLink} onManageProcessing={onManageProcessing} onManageProviders={onManageProviders} /> : selectedClaimId ? (
+            <MapClaimInspector bridge={bridge} location={location} claimId={selectedClaimId} onClose={clear} onOpen={onOpen} onAsk={onAsk} onCorrect={onCorrectClaim} onRevisionChange={data.retry} />
+          ) : selected && map ? (
+            <MapInspector node={selected} onShowConnections={!focal && !replay.active && selected.kind === "entity" ? () => changeFocal(selected.id) : undefined} map={map} onChanged={onChanged} onOpenChat={onOpenChat} catalog={catalog} bridge={bridge} location={location} refreshProvidedGraph={missingDetail.retry} providedGraph={selected.id === missingId ? missingDetail.graph : undefined} onClose={() => { setPointedEdge(undefined); clear(); }} onSelect={select} onOpen={onOpen} onAsk={onAsk} onExplainDisagreement={onExplainDisagreement} onPointRelationship={setPointedEdge} onRevisionChange={data.retry} />
+          ) : null}
+        </MapInspectorPanel>
+      ) : null}
     </div>
     {replay.active ? <MapReplayBar replay={{ ...replay, close: closeReplay }} disabled={recording} range={replayFrom !== undefined ? t("map.replayRange", { from: formatDate(replayFrom, { year: undefined, month: "short", day: "numeric" }) }) : undefined} /> : null}
   </div>;
