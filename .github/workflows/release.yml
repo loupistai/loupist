@@ -4,7 +4,7 @@ on:
   push:
     tags:
       - "v*"
-      - "!v0.2.0-qualification.1"
+      - "!v*-qualification.*"
 
   workflow_dispatch:
     inputs:
@@ -31,7 +31,7 @@ env:
 
 jobs:
   validate:
-    if: github.ref != 'refs/tags/v0.2.0-qualification.1'
+    if: ${{ !(startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-qualification.')) }}
     timeout-minutes: 15
     name: Validate release identity
     runs-on: ubuntu-latest

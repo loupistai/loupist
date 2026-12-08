@@ -352,22 +352,33 @@ class ReviewTests(unittest.TestCase):
             self.assertIn("above every published RC", result.stderr)
             self.assertFalse((root / "published").exists())
 
-    def test_stable_clean_vm_requires_exact_signed_predecessor_and_both_checks(self):
+    def test_stable_clean_vm_requires_signed_upgrade_and_both_checks(self):
         module = runpy.run_path(str(SCRIPTS / "release-qualification.py"))
         approved = module["stable_vm_approved"]
         validate = module["validate_methods"]
         update = "candidate-in-virtual-machine"
         product = "clean-virtual-machine"
-        self.assertTrue(approved("v0.2.0", "v0.1.13", "developer-id"))
+        for candidate, predecessor in [
+            ("v0.2.0", "v0.1.13"),
+            ("v0.2.1", "v0.2.0"),
+            ("v1.0.0", "v1.0.0-rc.2"),
+        ]:
+            self.assertTrue(approved(candidate, predecessor, "developer-id"))
         for args in [
-            ("v0.2.0", "v0.1.12", "developer-id"),
-            ("v0.2.1", "v0.1.13", "developer-id"),
+            ("v0.2.1", "v0.2.2", "developer-id"),
+            ("v0.2.1", "v0.2.1", "developer-id"),
+            ("v0.2.1", "v0.2.0-rc.1", "developer-id"),
+            ("v0.2.01", "v0.2.0", "developer-id"),
+            ("v0.2.1", "main", "developer-id"),
             ("v0.2.0", "v0.1.13", "self-signed"),
         ]:
-            self.assertFalse(approved(*args))
-            with self.assertRaises(RuntimeError):
-                validate("stable", update, product, "", allow_stable_vm=approved(*args))
-        validate("stable", update, product, "", allow_stable_vm=True)
+            with self.subTest(args=args):
+                self.assertFalse(approved(*args))
+                with self.assertRaises(RuntimeError):
+                    validate("stable", update, product, "None.", allow_stable_vm=False)
+        validate("stable", update, product, "None.", allow_stable_vm=True)
+        with self.assertRaises(RuntimeError):
+            validate("stable", update, product, "", allow_stable_vm=True)
         for pair in [
             (update, "separate-user-account"),
             ("not-performed-on-candidate", product),
@@ -459,14 +470,15 @@ class ReviewTests(unittest.TestCase):
             ):
                 with self.subTest(key=key):
                     self.assertNotEqual(resolve(**{key: "wrong"}).returncode, 0)
-            regular = {"GITHUB_REF_NAME": "v0.2.0", "GITHUB_REF": "refs/tags/v0.2.0"}
-            self.assertNotEqual(resolve(**regular).returncode, 0)
-            self.assertEqual(
-                resolve(
-                    **regular, UPDATE_METHOD="candidate-in-virtual-machine"
-                ).stdout.strip(),
-                head,
-            )
+            regular = {
+                "GITHUB_REF_NAME": "v0.2.2",
+                "GITHUB_REF": "refs/tags/v0.2.2",
+                "CANDIDATE_TAG": "v0.2.2",
+            }
+            for method in ("candidate-in-virtual-machine", "staged-signed-migration"):
+                result = resolve(**regular, UPDATE_METHOD=method)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), head)
 
     def test_beta_omissions_require_whole_disclosure_line_and_cannot_be_empty(self):
         module = runpy.run_path(str(SCRIPTS / "release-qualification.py"))

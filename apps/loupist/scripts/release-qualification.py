@@ -13,8 +13,10 @@ from urllib.parse import urlparse
 from release_profile import load_profile, match_profile, validate_signing_record
 
 
-STABLE_TAG = re.compile(r"^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
-RC_TAG = re.compile(r"^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-rc\.([1-9]\d*)$")
+STABLE_TAG = re.compile(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
+RC_TAG = re.compile(
+    r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.([1-9][0-9]*)$"
+)
 REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SOURCE_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -219,12 +221,18 @@ PRODUCT_METHODS = {
 
 
 def stable_vm_approved(candidate: str, predecessor: str, signing_mode: str) -> bool:
-    """The approved signed N-1 qualification on a clean Apple Silicon guest."""
-    return (candidate, predecessor, signing_mode) == (
-        "v0.2.0",
-        "v0.1.13",
-        "developer-id",
-    )
+    """Allow signed stable upgrades from an older stable or the first matching RC."""
+    if signing_mode != "developer-id":
+        return False
+    try:
+        validate_release_sequence(
+            candidate,
+            predecessor,
+            predecessor if STABLE_TAG.fullmatch(predecessor) else "",
+        )
+    except RuntimeError:
+        return False
+    return True
 
 
 def validate_methods(
@@ -250,12 +258,13 @@ def validate_methods(
             channel != "stable"
             or not allow_stable_vm
             or product != "clean-virtual-machine"
-            or not unperformed.strip()
+            or not normalized_disclosure(unperformed)
         ):
             raise RuntimeError(
                 "staged migration requires the approved stable VM pair and disclosure"
             )
         return
+    isolated_checks = full_update and full_product
     if channel == "stable" and allow_stable_vm:
         full_update |= update == "candidate-in-virtual-machine"
         full_product |= product == "clean-virtual-machine"
@@ -269,7 +278,7 @@ def validate_methods(
         raise RuntimeError(
             "Beta requires a non-empty unperformed checks line, including when all checks were performed"
         )
-    if not (full_update and full_product) and not unperformed.strip():
+    if not isolated_checks and not normalized_disclosure(unperformed):
         raise RuntimeError(
             "unperformed checks are required for these qualification methods"
         )

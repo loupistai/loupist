@@ -91,6 +91,109 @@ def unguarded_empty_array_expansions(text: str) -> list[str]:
 
 
 class ReleaseWorkflowShellTests(unittest.TestCase):
+    def test_operations_ref_resolves_the_annotated_product_source(self):
+        candidate = "v0.2.1"
+        operations = candidate + "-qualification.1"
+        product_object = "b" * 40
+        source = "c" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args):
+                return subprocess.check_output(
+                    [
+                        "git",
+                        "-c",
+                        "user.name=Fixture",
+                        "-c",
+                        "user.email=test@example.org",
+                        "-c",
+                        "commit.gpgsign=false",
+                        "-c",
+                        "tag.gpgsign=false",
+                        *args,
+                    ],
+                    cwd=root,
+                    text=True,
+                ).strip()
+
+            git("init", "-q")
+            git("remote", "add", "origin", ".")
+            git("commit", "-qm", "operations", "--allow-empty")
+            head = git("rev-parse", "HEAD")
+            git("tag", "-a", operations, "-m", "reviewed")
+            git("tag", candidate + "-qualification.2")
+            client = root / "gh"
+            client.write_text(
+                '#!/bin/sh\ncase "$2" in\n'
+                f'repos/{REPO}/git/ref/tags/{candidate}) echo "$PRODUCT_REF";;\n'
+                f'repos/{REPO}/git/tags/{product_object}) echo "$PRODUCT_TAG";;\n'
+                '*) exit 1;;\nesac | jq -r "$4"\n'
+            )
+            client.chmod(0o755)
+
+            def obj(kind, sha):
+                return json.dumps({"object": {"type": kind, "sha": sha}})
+
+            def resolve(ref=operations, **changes):
+                return subprocess.run(
+                    [
+                        "bash",
+                        str(
+                            Path(__file__)
+                            .with_name("qualification-source.sh")
+                            .resolve()
+                        ),
+                    ],
+                    cwd=root,
+                    text=True,
+                    capture_output=True,
+                    env={
+                        **os.environ,
+                        "PATH": directory + os.pathsep + os.environ["PATH"],
+                        "GITHUB_REPOSITORY": REPO,
+                        "GITHUB_REF_TYPE": "tag",
+                        "GITHUB_REF_NAME": ref,
+                        "GITHUB_REF": "refs/tags/" + ref,
+                        "GITHUB_SHA": head,
+                        "CANDIDATE_TAG": candidate,
+                        "PRODUCT_REF": obj("tag", product_object),
+                        "PRODUCT_TAG": obj("commit", source),
+                        **changes,
+                    },
+                )
+
+            for ref in (operations, candidate + "-qualification.2"):
+                result = resolve(ref)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), source)
+            for ref, changes in [
+                (operations, {"CANDIDATE_TAG": "v0.2.2"}),
+                (operations, {"PRODUCT_REF": obj("commit", source)}),
+                (operations, {"PRODUCT_TAG": obj("tree", source)}),
+                (operations, {"PRODUCT_TAG": obj("commit", "bad-sha")}),
+                (candidate + "-qualification.3", {}),
+                (candidate + "-qualification.01", {}),
+            ]:
+                with self.subTest(ref=ref, changes=changes):
+                    self.assertNotEqual(resolve(ref, **changes).returncode, 0)
+            git("commit", "-qm", "later checkout", "--allow-empty")
+            self.assertNotEqual(
+                resolve(GITHUB_SHA=git("rev-parse", "HEAD")).returncode, 0
+            )
+
+    def test_operations_tags_cannot_start_a_release_build(self):
+        workflow = (WORKFLOWS / "release.yml").read_text()
+        self.assertIn('      - "v*"\n      - "!v*-qualification.*"', workflow)
+        self.assertIn(
+            "  validate:\n    if: ${{ !(startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-qualification.')) }}",
+            workflow,
+        )
+        self.assertIn(
+            "Verify the signed migration guest\n        if: github.ref == 'refs/tags/v0.2.0-qualification.1'",
+            QUALIFICATION,
+        )
+
     def test_rehearsal_wait_is_scoped_to_the_run_and_attempt(self):
         waiter = Path(__file__).with_name("wait-for-rehearsal-artifact.sh")
         with tempfile.TemporaryDirectory() as directory:
