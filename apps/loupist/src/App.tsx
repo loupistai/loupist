@@ -44,9 +44,14 @@ import { Spinner } from "@/components/ui/spinner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { SourceFaviconProvider } from "./components/chat/SourceFavicon";
 import type {
+  ChatArtifactRef,
+  ChatMessage,
   ChatThread,
+  KnowledgeLocation,
   LoupistBridge,
 } from "./types";
+import type { ChatWorkspaceTab, FilesOpenTarget, WorkspacePlacement } from "./chat/workspace";
+import type { DockKind } from "./app/workspaceUiState";
 import { chartBlocks, gridBlocks } from "./chat/chartBlocks";
 import { workWriteRefreshKey } from "./chat/deliveredFiles";
 import { QuoteAsk } from "./components/chat/QuoteAsk";
@@ -108,6 +113,9 @@ const ScheduleView = lazy(() => import("./components/briefings/ScheduleView").th
 const PackReview = lazy(() => import("./components/sharing/PackReview").then(module => ({ default: module.PackReview })));
 const Gallery = lazy(() => import("./components/sharing/Gallery").then(module => ({ default: module.Gallery })));
 
+const EMPTY_WORKSPACE_SESSION = emptyWorkspaceSession();
+const EMPTY_CHAT_MESSAGES: ChatMessage[] = [];
+
 export function App(props: { bridge?: LoupistBridge }) {
   return <ViewBoundary name="Loupist" root><AppContent {...props} /></ViewBoundary>;
 }
@@ -157,7 +165,21 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   // Callbacks depend on these stable members, not on the hook objects that hold them.
   const { setActiveThreadForLoupist } = chat;
   const { createThreadForLoupist, openDraftChatForLoupist } = threadActions;
-  const { close: closeWorkspace } = workspace;
+  const {
+    close: closeWorkspace,
+    show: showWorkspace,
+    dismiss: dismissWorkspace,
+    revealMap: revealWorkspaceMap,
+    openFiles: openWorkspaceFiles,
+    togglePlacement: toggleWorkspacePlacement,
+    moveEvidence: moveWorkspaceEvidence,
+    selectTab: selectWorkspaceTab,
+    updateTab: updateWorkspaceTab,
+    closeTab: closeWorkspaceTab,
+    openArtifact: openWorkspaceArtifact,
+    openMemory: openWorkspaceMemory,
+    openBrowser: openWorkspaceBrowser,
+  } = workspace;
   chat.handlersRef.current = {
     publishArtifact: workspace.publishArtifact,
     refreshLoupistAvailability: loupist.refreshLoupistAvailability,
@@ -271,7 +293,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
 
   const draftSaveError = usePersistedChatDraft(bridge, activeDraft, effectiveChatKey, selectedLoupistId, effectiveThreadId,
     effectiveChatKey ? workspace.selectedArtifacts[effectiveChatKey] : undefined, workspace.selectArtifactForChat,
-    drafts.refresh, draftWrites);
+    drafts.refresh, draftWrites, drafts.subscribePrompt);
   useEffect(() => {
     if (selectedLoupistId && effectiveThreadId && !loupist.loading) {
       localStorage.setItem("loupist.lastConversation", JSON.stringify([selectedLoupistId, effectiveThreadId]));
@@ -300,8 +322,63 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     ? [...chartBlocks(message), ...gridBlocks(message)].flatMap((block) => block.kind === "building" ? [{ key: block.key, title: block.title }] : []) : []), [workspaceMessages]);
   const workRefreshKey = useMemo(() => workWriteRefreshKey(workspaceMessages), [workspaceMessages]);
   const workspaceSession = effectiveChatKey
-    ? (workspace.sessions[effectiveChatKey] ?? emptyWorkspaceSession())
-    : emptyWorkspaceSession();
+    ? (workspace.sessions[effectiveChatKey] ?? EMPTY_WORKSPACE_SESSION)
+    : EMPTY_WORKSPACE_SESSION;
+  const handleMapOpen = useCallback(() => {
+    showWorkspace(effectiveChatKey ?? undefined);
+  }, [showWorkspace, effectiveChatKey]);
+  const handleMapFirstNames = useCallback(() => (
+    selectedLoupistId && workspaceThreadId ? revealWorkspaceMap(selectedLoupistId, workspaceThreadId) : "none" as const
+  ), [selectedLoupistId, workspaceThreadId, revealWorkspaceMap]);
+  const handleWorkspaceOpenFiles = useCallback((path?: string | FilesOpenTarget) => {
+    if (selectedLoupistId && workspaceThreadId) openWorkspaceFiles(selectedLoupistId, workspaceThreadId, path);
+  }, [selectedLoupistId, workspaceThreadId, openWorkspaceFiles]);
+  const handleWorkspacePlacementToggle = useCallback((next: WorkspacePlacement, kind: DockKind) => {
+    toggleWorkspacePlacement(next, effectiveChatKey ?? undefined, kind);
+  }, [toggleWorkspacePlacement, effectiveChatKey]);
+  const handleWorkspaceMoveEvidence = useCallback((delta: -1 | 1) => {
+    if (effectiveChatKey) moveWorkspaceEvidence(effectiveChatKey, delta);
+  }, [moveWorkspaceEvidence, effectiveChatKey]);
+  const handleWorkspaceSelectTab = useCallback((tabId: string) => {
+    if (effectiveChatKey) selectWorkspaceTab(effectiveChatKey, tabId);
+  }, [selectWorkspaceTab, effectiveChatKey]);
+  const handleWorkspaceUpdateTab = useCallback((tabId: string, update: (tab: ChatWorkspaceTab) => ChatWorkspaceTab) => {
+    if (effectiveChatKey) updateWorkspaceTab(effectiveChatKey, tabId, update);
+  }, [updateWorkspaceTab, effectiveChatKey]);
+  const handleWorkspaceCloseTab = useCallback((workspaceTab: ChatWorkspaceTab) => {
+    if (effectiveChatKey) closeWorkspaceTab(effectiveChatKey, workspaceTab);
+  }, [closeWorkspaceTab, effectiveChatKey]);
+  const handleWorkspaceOpenArtifact = useCallback((artifact: ChatArtifactRef, artifactThreadId: string) => {
+    if (selectedLoupistId && workspaceThreadId) {
+      openWorkspaceArtifact(selectedLoupistId, workspaceThreadId, artifact, artifactThreadId);
+    }
+  }, [selectedLoupistId, workspaceThreadId, openWorkspaceArtifact]);
+  const handleWorkspaceOpenKnowledge = useCallback((location: KnowledgeLocation) => {
+    if (location.surface === "world") openKnowledgePage(location);
+    else if (selectedLoupistId && workspaceThreadId) {
+      openWorkspaceMemory(selectedLoupistId, workspaceThreadId, location, location.surface === "note" ? i18n.t("app:app.savedNote") : location.surface === "lens" ? i18n.t("chat:workspaceEvidence.kind.lens") : i18n.t("app:app.source"));
+    }
+  }, [openKnowledgePage, selectedLoupistId, workspaceThreadId, openWorkspaceMemory]);
+  const handleWorkspaceNewBrowser = useCallback(() => {
+    if (selectedLoupistId && workspaceThreadId) openWorkspaceBrowser(selectedLoupistId, workspaceThreadId);
+  }, [selectedLoupistId, workspaceThreadId, openWorkspaceBrowser]);
+  const handleWorkspaceOpenLink = useCallback((url: string) => {
+    if (selectedLoupistId && workspaceThreadId) openWorkspaceBrowser(selectedLoupistId, workspaceThreadId, url);
+  }, [selectedLoupistId, workspaceThreadId, openWorkspaceBrowser]);
+  const handleWorkspaceClose = useCallback(() => {
+    dismissWorkspace(effectiveChatKey ?? undefined);
+  }, [dismissWorkspace, effectiveChatKey]);
+  const handleResearchStarted = useCallback(async (chatId: string) => (
+    selectedLoupistId ? (await refreshThreads(selectedLoupistId)).has(chatId) : false
+  ), [selectedLoupistId, refreshThreads]);
+  const handlePendingSendDone = useCallback((id: number) => {
+    setBotRequest(current => current?.id === id ? null : current);
+  }, [setBotRequest]);
+  const openAttentionRef = useRef<(item: AttentionItem) => void>(() => {});
+  const handleChatOpenAttention = useCallback((item: AttentionItem) => {
+    if (item.approval || item.question || item.offer || item.ask || item.kind === "approval") setWorklist({ review: item });
+    else openAttentionRef.current(item);
+  }, []);
   const recoveredChat =
     selectedLoupistId && persistedThreadId
       ? chat.runRegistry.getRecoveredChat(selectedLoupistId, persistedThreadId)
@@ -421,6 +498,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     return () => { i18n.off("languageChanged", sync); };
   }, [bridge]);
   const openAttentionFromNavigation = (item: AttentionItem) => guardProfileLeave(() => { void openAttention(item); });
+  openAttentionRef.current = openAttentionFromNavigation;
   workspace.visibleRef.current = {
     loupistId: selectedLoupistId,
     threadId: effectiveThreadId,
@@ -596,7 +674,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
           onOpenAttention={openWorklist}
           runningThreadKeys={runningThreadKeys}
           savingThreadKeys={chat.savingThreadKeys}
-          draftThreadKeys={drafts.unsentKeys()}
+          draftThreadKeysStore={drafts.unsentStore}
           settingsQuery={settingsQuery} onSettingsQuery={value => { setSettingsQuery(value); setSettingTarget(undefined); if (!value.trim()) setIndexedSettings({}); }}
           indexedSettings={indexedSettings} settingsSection={settingsSection}
           updateAvailable={Boolean(appUpdate.status?.supported && appUpdate.status.offer)}
@@ -675,7 +753,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
 
           <LegacyHoldingsNotice bridge={bridge} hidden={tab === "following"} onGone={() => document.getElementById("current-location")?.focus({ preventScroll: true })} />
 
-          <ChatMapProvider bridge={bridge} loupistId={selectedLoupist?.id ?? ""} chatId={workspaceThreadId ?? ""} refreshKey={knowledgeRefresh} messages={threads.find(thread => thread.id === workspaceThreadId)?.messages ?? []} onOpen={() => workspace.show(effectiveChatKey ?? undefined)} onFirstNames={() => selectedLoupist && workspaceThreadId ? workspace.revealMap(selectedLoupist.id, workspaceThreadId) : "none"}>
+          <ChatMapProvider bridge={bridge} loupistId={selectedLoupist?.id ?? ""} chatId={workspaceThreadId ?? ""} refreshKey={knowledgeRefresh} messages={workspaceMessages ?? EMPTY_CHAT_MESSAGES} onOpen={handleMapOpen} onFirstNames={handleMapFirstNames}>
           <ChatWorkingNoteProvider bridge={bridge} loupistId={selectedLoupist?.id ?? ""} chatId={workspaceThreadId ?? ""} isRunning={Boolean(effectiveChatKey && runningThreadKeys.has(effectiveChatKey))} updateKey={`${knowledgeRefresh}:${workRefreshKey}`}>
           <OpenEvidenceProvider session={workspaceSession} open={tab === "chat" && workspace.open}>
           <div
@@ -803,11 +881,8 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                     inert={tab !== "chat"}
                   >
                     {chatViewProps ? <ChatView key={selectedLoupist.id} {...chatViewProps} pendingSend={botRequest?.loupistId === selectedLoupist.id ? botRequest : undefined}
-                      onResearchStarted={async chatId => (await refreshThreads(selectedLoupist.id)).has(chatId)}
-                      onPendingSendDone={id => setBotRequest(current => current?.id === id ? null : current)} onOpenAttention={item => {
-                        if (item.approval || item.question || item.offer || item.ask || item.kind === "approval") setWorklist({ review: item });
-                        else openAttentionFromNavigation(item);
-                      }} /> : null}
+                      onResearchStarted={handleResearchStarted}
+                      onPendingSendDone={handlePendingSendDone} onOpenAttention={handleChatOpenAttention} /> : null}
                   </div>
                   {tab === "following" ? <div className="app-panel following-route" id="main-panel-following" aria-labelledby="current-location">
                     <FollowingPage
@@ -908,7 +983,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                   loupistName={selectedLoupist.name}
                   workspacePath={selectedLoupist.workspace_path}
                   onRevealProgress={setProgressFocus}
-                  onOpenFiles={(path) => workspace.openFiles(selectedLoupist.id, workspaceThreadId, path)}
+                  onOpenFiles={handleWorkspaceOpenFiles}
                   onAskFile={askFile}
                   workMessages={workspaceMessages}
                   buildingWork={buildingWork}
@@ -921,48 +996,24 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                   placement={workspace.placement}
                   onWidthChange={workspace.setPanelWidth}
                   onHeightChange={workspace.setPanelHeight}
-                  onPlacementToggle={(next, kind) => workspace.togglePlacement(next, effectiveChatKey ?? undefined, kind)}
+                  onPlacementToggle={handleWorkspacePlacementToggle}
                   onDockKind={workspace.applyDockKind}
                   placementPinned={workspace.placementPinned}
                   onPinPlacement={workspace.pinPlacement}
-                  onMoveEvidence={(delta) => { if (effectiveChatKey) workspace.moveEvidence(effectiveChatKey, delta); }}
+                  onMoveEvidence={handleWorkspaceMoveEvidence}
                   onInteract={workspace.noteInteraction}
-                  onSelectTab={(tabId) => {
-                    if (effectiveChatKey) workspace.selectTab(effectiveChatKey, tabId);
-                  }}
-                  onUpdateTab={(tabId, update) => {
-                    if (effectiveChatKey) {
-                      workspace.updateTab(effectiveChatKey, tabId, update);
-                    }
-                  }}
-                  onCloseTab={(workspaceTab) => {
-                    if (effectiveChatKey) {
-                      workspace.closeTab(effectiveChatKey, workspaceTab);
-                    }
-                  }}
-                  onOpenArtifact={(artifact, artifactThreadId) =>
-                    workspace.openArtifact(
-                      selectedLoupist.id,
-                      workspaceThreadId,
-                      artifact,
-                      artifactThreadId,
-                    )
-                  }
+                  onSelectTab={handleWorkspaceSelectTab}
+                  onUpdateTab={handleWorkspaceUpdateTab}
+                  onCloseTab={handleWorkspaceCloseTab}
+                  onOpenArtifact={handleWorkspaceOpenArtifact}
                   onAskArtifact={askArtifact}
                   askArtifactDisabled={activeChat?.status === "streaming" || activeChat?.status === "submitted" || Boolean(recoveredChat)}
-                  onOpenKnowledge={(location) => {
-                    if (location.surface === "world") openKnowledgePage(location);
-                    else workspace.openMemory(selectedLoupist.id, workspaceThreadId, location, location.surface === "note" ? i18n.t("app:app.savedNote") : location.surface === "lens" ? i18n.t("chat:workspaceEvidence.kind.lens") : i18n.t("app:app.source"));
-                  }}
+                  onOpenKnowledge={handleWorkspaceOpenKnowledge}
                   onOpenKnowledgePage={openKnowledgePage}
                   onAskKnowledge={addKnowledgeToChat}
-                  onNewBrowser={() =>
-                    workspace.openBrowser(selectedLoupist.id, workspaceThreadId)
-                  }
-                  onOpenLink={(url) =>
-                    workspace.openBrowser(selectedLoupist.id, workspaceThreadId, url)
-                  }
-                  onClose={() => workspace.dismiss(effectiveChatKey ?? undefined)}
+                  onNewBrowser={handleWorkspaceNewBrowser}
+                  onOpenLink={handleWorkspaceOpenLink}
+                  onClose={handleWorkspaceClose}
                 />
               )}
           </div>

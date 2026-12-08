@@ -1,7 +1,7 @@
 import { SelectField, SelectItem } from "../ui/select";
 import { formatDate, formatDateTime, formatNumber } from "@/i18n/format";
 import i18n, { useTranslation } from "@/i18n";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { dispose, init, registerLocale, type KLineData, type Chart, type OverlayCreate, type Styles, type DeepPartial, type IndicatorCreate } from "klinecharts";
 import { MoreHorizontalIcon } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -99,8 +99,8 @@ type Props = {
   lead?: ReactNode;
 };
 
-export default function FinancialChart({ chart, dataset, onAskRange, compact = false, lead }: Props) {
-  useTranslation("chat");
+const FinancialChart = memo(function FinancialChart({ chart, dataset, onAskRange, compact = false, lead }: Props) {
+  const { i18n: { language } } = useTranslation("chat");
   const colors = useChartTokens();
   const colorsRef = useRef(colors);
   colorsRef.current = colors;
@@ -180,6 +180,14 @@ export default function FinancialChart({ chart, dataset, onAskRange, compact = f
   const pricePrecision = chart.view.kind === "candlestick" ? chart.view.price_precision ?? 2 : 2;
   const latestClose = chart.view.kind === "candlestick" ? numericValue(rows.at(-1)?.[chart.view.close]) : undefined;
   const chartDescription = latestClose === undefined ? undefined : t("artifactChart.latestClose", { value1: formatChartPrice(latestClose, pricePrecision) });
+  // Precompute formatted range options per dataset/locale so re-renders never re-format every bar date.
+  const rangeOptions = useMemo(
+    () => (compact ? null : rows.map((row, index) => <SelectItem key={index} value={String(index)}>{rangeDateLabel(row[timeColumn])}</SelectItem>)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- language triggers re-localization of formatted dates.
+    [compact, rows, timeColumn, language],
+  );
+  const handleRangeStartChange = useCallback((value: string) => setRangeStart(Number(value)), []);
+  const handleRangeEndChange = useCallback((value: string) => setRangeEnd(Number(value)), []);
   const saveDrawings = () => {
     const current = instanceRef.current;
     if (!current) return;
@@ -205,7 +213,7 @@ export default function FinancialChart({ chart, dataset, onAskRange, compact = f
     const container = containerRef.current;
     if (!container || chart.view.kind !== "candlestick") return;
     const view = chart.view;
-    const bars = datasetRows(dataset).flatMap<KLineData>((row) => {
+    const bars = rows.flatMap<KLineData>((row) => {
       const timestamp = timestampValue(row[view.time]);
       const open = numericValue(row[view.open]);
       const high = numericValue(row[view.high]);
@@ -317,7 +325,18 @@ export default function FinancialChart({ chart, dataset, onAskRange, compact = f
     fitPanes();
     instance.resize();
     showSelectedRange();
-    const observer = new ResizeObserver(() => { fitPanes(); instance.resize(); showSelectedRange(); });
+    let lastWidth = container.clientWidth;
+    let lastHeight = container.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const nextWidth = container.clientWidth;
+      const nextHeight = container.clientHeight;
+      if (nextWidth === lastWidth && nextHeight === lastHeight) return;
+      lastWidth = nextWidth;
+      lastHeight = nextHeight;
+      fitPanes();
+      instance.resize();
+      showSelectedRange();
+    });
     observer.observe(container);
     return () => {
       observer.disconnect();
@@ -368,11 +387,11 @@ export default function FinancialChart({ chart, dataset, onAskRange, compact = f
             <DropdownMenuItem onSelect={() => instanceRef.current?.scrollToRealTime()}>{t("financialChart.latest")}</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <label>{t("financialChart.from")}<SelectField compact aria-label={t("financialChart.rangeStart")} value={String(rangeStart)} onValueChange={value => setRangeStart(Number(value))}>
-          {rows.map((row, index) => <SelectItem key={index} value={String(index)}>{rangeDateLabel(row[timeColumn])}</SelectItem>)}
+        <label>{t("financialChart.from")}<SelectField compact aria-label={t("financialChart.rangeStart")} value={String(rangeStart)} onValueChange={handleRangeStartChange}>
+          {rangeOptions}
         </SelectField></label>
-        <label>{t("financialChart.to")}<SelectField compact aria-label={t("financialChart.rangeEnd")} value={String(rangeEnd)} onValueChange={value => setRangeEnd(Number(value))}>
-          {rows.map((row, index) => <SelectItem key={index} value={String(index)}>{rangeDateLabel(row[timeColumn])}</SelectItem>)}
+        <label>{t("financialChart.to")}<SelectField compact aria-label={t("financialChart.rangeEnd")} value={String(rangeEnd)} onValueChange={handleRangeEndChange}>
+          {rangeOptions}
         </SelectField></label>
         {onAskRange && <button type="button" disabled={rangeStart > rangeEnd || !rows.length} onClick={() => onAskRange({ start: String(rows[rangeStart]?.[timeColumn]), end: String(rows[rangeEnd]?.[timeColumn]) })}>{t("financialChart.askAboutRange")}</button>}
         <output>{rangeStart <= rangeEnd ? t("financialChart.selectedBars", { count: rangeEnd - rangeStart + 1, formattedCount: formatNumber(rangeEnd - rangeStart + 1) }) : t("financialChart.chooseAStartBeforeTheEnd")}</output>
@@ -380,4 +399,6 @@ export default function FinancialChart({ chart, dataset, onAskRange, compact = f
       <div ref={containerRef} className="chart-financial-canvas" role="group" aria-label={t("financialChart.interactiveFinancialChart")} aria-description={chartDescription} />
     </div>
   );
-}
+});
+
+export default FinancialChart;

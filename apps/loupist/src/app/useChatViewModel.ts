@@ -7,8 +7,11 @@ import type { LoupistUIMessage } from "../chat/ai-sdk";
 import type { RecoveredChatRun } from "../chat/loupistRunRegistry";
 import { chatSessionKey, type HostedWatchPhase } from "../chat/sessionRegistry";
 import { modelRunSelection, resolveExplicitSelection, sameRunSelection, subscriptionSelection, usableCatalogModel } from "../lib/modelSelection";
-import type { ChatArtifactRef, ChatThread, LoupistBridge, LoupistSummary, ModelRunSelection } from "../types";
+import type { ChatArtifactRef, ChatThread, KnowledgePin, LoupistBridge, LoupistSummary, ModelRunSelection } from "../types";
+import type { ComposerChip } from "../chat/composerChips";
 import type { ChatDraft, useChatDrafts } from "./useChatDrafts";
+
+const EMPTY_KNOWLEDGE_PINS: KnowledgePin[] = [];
 import type { DraftSaveError } from "./usePersistedChatDraft";
 import type { useChatSessions } from "./useChatSessions";
 import type { useConfiguration } from "./useConfiguration";
@@ -200,7 +203,7 @@ export function useChatViewModel({
   }, [persistedThreadId, runRegistry, selectedLoupistId]);
 
   // Every answer card receives these; a new function on each app render would redraw every card while a reply streams.
-  const { refresh: refreshDrafts } = drafts;
+  const { refresh: refreshDrafts, setPrompt: setDraftPrompt } = drafts;
   const { selectArtifactForChat } = workspace;
   const readWorldJob = useCallback(
     (jobId: string) => bridge.knowledgeGraphJob({ loupistId: selectedLoupistId ?? "", jobId }),
@@ -211,10 +214,13 @@ export function useChatViewModel({
     [effectiveChatKey, selectArtifactForChat],
   );
   const changeDraft = useCallback((prompt: string) => {
-    if (!activeDraft || !effectiveChatKey || !effectiveThreadId) return;
-    activeDraft.prompt = prompt;
-    refreshDrafts();
-  }, [activeDraft, effectiveChatKey, effectiveThreadId, refreshDrafts]);
+    if (!effectiveChatKey || !effectiveThreadId) return;
+    if (setDraftPrompt) setDraftPrompt(effectiveChatKey, prompt);
+    else if (activeDraft) { activeDraft.prompt = prompt; refreshDrafts(); }
+  }, [activeDraft, effectiveChatKey, effectiveThreadId, refreshDrafts, setDraftPrompt]);
+  const changeChips = useCallback((chips: ComposerChip[]) => {
+    if (activeDraft) { activeDraft.chips = chips; refreshDrafts(); }
+  }, [activeDraft, refreshDrafts]);
   const changeAsOf = useCallback((asOf: string | undefined) => {
     if (activeDraft) { activeDraft.asOf = asOf; refreshDrafts(); }
   }, [activeDraft, refreshDrafts]);
@@ -285,7 +291,7 @@ export function useChatViewModel({
     selectedArtifact: effectiveChatKey ? workspace.selectedArtifacts[effectiveChatKey] : undefined,
     onClearSelectedArtifact: () => { if (effectiveChatKey) workspace.selectArtifactForChat(effectiveChatKey); },
     onConsumeSelectedArtifact: (artifact, threadId) => { const key = threadId ? chatSessionKey(loupistId, threadId) : effectiveChatKey; if (key) workspace.consumeArtifactForChat(key, artifact); },
-    knowledgePins: activeDraft?.pins ?? [],
+    knowledgePins: activeDraft?.pins ?? EMPTY_KNOWLEDGE_PINS,
     onRemoveKnowledgePin: (pin) => { if (activeDraft) drafts.removePin(activeDraft, pin); },
     onAddKnowledgePin: (pin) => { if (activeDraft) drafts.addPin(activeDraft, pin); },
     onSelectArtifact: selectArtifact,
@@ -296,12 +302,13 @@ export function useChatViewModel({
     onAbortRecoveredRun: abortVisibleRecoveredChat,
     onWatchHostedRun: watchHostedRun,
     draft: activeDraft ?? undefined,
+    draftRevision: drafts.getRevision?.() ?? 0,
     draftSaveError: draftSaveError ?? null,
     sessionDrafts: drafts.getSession(loupistId),
     initialPrompt: activeDraft?.prompt ?? "",
     onDraftChange: changeDraft,
     onRenameThread: threadActions.renameThread,
-    onChipsChange: (chips) => { if (activeDraft) { activeDraft.chips = chips; drafts.refresh(); } },
+    onChipsChange: changeChips,
     onAsOfChange: changeAsOf,
     onTurnComplete: refreshKnowledge,
     modelSetupMessage: model.needsVisibleModels ? i18n.t("app:app.showOrLoadAModelInSettings") : undefined,

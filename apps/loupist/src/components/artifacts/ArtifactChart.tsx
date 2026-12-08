@@ -1,6 +1,6 @@
 import { formatNumber } from "@/i18n/format";
 import i18n, { useTranslation } from "@/i18n";
-import { lazy, Suspense, useId } from "react";
+import { lazy, memo, Suspense, useId, useMemo } from "react";
 import type { ChartDataset, ChartDocument } from "../../types";
 import { Spinner } from "../ui/spinner";
 import { datasetRows, numericValue } from "../charts/dataset";
@@ -21,30 +21,44 @@ type Props = {
   compact?: boolean;
 };
 
-export default function ArtifactChart({ chart, dataset, theme, onAskRange, compact = false }: Props) {
-  useTranslation("chat");
+const ArtifactChart = memo(function ArtifactChart({ chart, dataset, theme, onAskRange, compact = false }: Props) {
+  const { i18n: { language } } = useTranslation("chat");
   const { view } = chart;
   const financial = view.kind === "candlestick";
   const descriptionId = useId();
-  if (!["candlestick", "line", "area", "bar", "scatter"].includes(view.kind)) {
+  const supported = ["candlestick", "line", "area", "bar", "scatter"].includes(view.kind);
+  const rows = useMemo(() => (financial ? datasetRows(dataset) : []), [financial, dataset]);
+  const financialDescription = useMemo(() => {
+    if (!financial) return undefined;
+    const first = rows[0];
+    const latest = rows.at(-1);
+    const latestClose = latest ? numericValue(latest[view.close]) : undefined;
+    return [
+      t("artifactChart.priceDescription", { symbol: view.symbol, interval: view.interval, count: rows.length, formattedCount: formatNumber(rows.length) }),
+      first && latest
+        ? t("artifactChart.dateRange", { value1: String(first[view.time]), value2: String(latest[view.time]) })
+        : null,
+      latestClose === undefined ? null : t("artifactChart.latestClose", { value1: formatChartPrice(latestClose, view.price_precision ?? 2) }),
+      chart.studies.length > 0
+        ? t("artifactChart.indicators", { value1: chart.studies.map((study) => study.module_id).join(", ") })
+        : null,
+    ].filter(Boolean).join(" ");
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- language triggers re-localization of formatted labels.
+  }, [financial, view, rows, chart.studies, language]);
+  const financialLead = useMemo(() => {
+    if (!financial) return undefined;
+    return (
+      <span className="chart-toolbar-identity">
+        <strong>{view.symbol}</strong>
+        <small>{t("artifactChart.intervalBars", { interval: view.interval, count: dataset.rows.length, formattedCount: formatNumber(dataset.rows.length) })}</small>
+        {chart.studies.map((study) => <span key={study.module_id} className="chart-study-pill">{study.module_id}</span>)}
+      </span>
+    );
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- language triggers re-localization of formatted labels.
+  }, [financial, view, dataset.rows.length, chart.studies, language]);
+  if (!supported) {
     return <div className="artifact-panel-state" role="alert">{t("artifactChart.unsupportedFormat")}</div>;
   }
-  const rows = financial ? datasetRows(dataset) : [];
-  const first = rows[0];
-  const latest = rows.at(-1);
-  const latestClose = financial && latest ? numericValue(latest[view.close]) : undefined;
-  const financialDescription = financial
-    ? [
-        t("artifactChart.priceDescription", { symbol: view.symbol, interval: view.interval, count: rows.length, formattedCount: formatNumber(rows.length) }),
-        first && latest
-          ? t("artifactChart.dateRange", { value1: String(first[view.time]), value2: String(latest[view.time]) })
-          : null,
-        latestClose === undefined ? null : t("artifactChart.latestClose", { value1: formatChartPrice(latestClose, view.price_precision ?? 2) }),
-        chart.studies.length > 0
-          ? t("artifactChart.indicators", { value1: chart.studies.map((study) => study.module_id).join(", ") })
-          : null,
-      ].filter(Boolean).join(" ")
-    : undefined;
   return (
     <figure
       className="artifact-chart-shell"
@@ -72,11 +86,7 @@ export default function ArtifactChart({ chart, dataset, theme, onAskRange, compa
       <div className="chart-engine-surface">
         <Suspense fallback={<div className="artifact-panel-state" role="status"><Spinner /><span>{t("artifactChart.loadingChart")}</span></div>}>
           {view.kind === "candlestick" ? (
-            <FinancialChart chart={chart} dataset={dataset} theme={theme} onAskRange={onAskRange} compact={compact} lead={<span className="chart-toolbar-identity">
-              <strong>{view.symbol}</strong>
-              <small>{t("artifactChart.intervalBars", { interval: view.interval, count: dataset.rows.length, formattedCount: formatNumber(dataset.rows.length) })}</small>
-              {chart.studies.map((study) => <span key={study.module_id} className="chart-study-pill">{study.module_id}</span>)}
-            </span>} />
+            <FinancialChart chart={chart} dataset={dataset} theme={theme} onAskRange={onAskRange} compact={compact} lead={financialLead} />
           ) : (
             <AnalyticChart chart={chart} dataset={dataset} theme={theme} />
           )}
@@ -85,4 +95,6 @@ export default function ArtifactChart({ chart, dataset, theme, onAskRange, compa
       {chart.note ? <figcaption className="artifact-chart-note"><CitedNote text={chart.note} /></figcaption> : null}
     </figure>
   );
-}
+});
+
+export default ArtifactChart;

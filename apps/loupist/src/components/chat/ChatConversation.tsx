@@ -3,7 +3,7 @@ import { botNewsDue } from "../../chat/morningMessage";
 import { lastSeenAt, useCurrentVisit } from "../../app/loupistVisit";
 import type { ChatVersionSummary } from "../../contracts/chat";
 import i18n, { useTranslation } from "@/i18n";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Conversation,
   ConversationContent,
@@ -140,7 +140,7 @@ type Props = {
   sendScrollToken?: number;
 };
 
-export function ChatConversation({
+export const ChatConversation = memo(function ChatConversation({
   onQuote,
   active = true,
   messages,
@@ -703,7 +703,7 @@ export function ChatConversation({
     </Conversation>
     </BotScheduleTasks.Provider></ChatSurfaceProvider>
   );
-}
+});
 
 /**
  * The thread as turns: each question (not a steer) starts one and holds every

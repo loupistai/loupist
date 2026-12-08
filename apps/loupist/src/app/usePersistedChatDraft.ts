@@ -1,5 +1,5 @@
 import i18n from "@/i18n";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { commandErrorCode } from "../lib/errors";
 import type { ChatArtifactRef, LoupistBridge, StoredChatDraft } from "../types";
 import type { ChatDraft } from "./useChatDrafts";
@@ -68,6 +68,7 @@ export function usePersistedChatDraft(
   selectArtifact: (key: string, artifact?: ChatArtifactRef) => void,
   refresh: () => void,
   writes: RefObject<Promise<void>>,
+  subscribePrompt?: (listener: (changedKey: string) => void) => () => void,
 ): DraftSaveError | null {
   // Confirmed signatures that the host has durably accepted.
   const confirmed = useRef(new Map<string, string>());
@@ -97,6 +98,58 @@ export function usePersistedChatDraft(
 
   const activeError = key && saveError?.key === key ? saveError.error : null;
 
+  const reportError = useCallback((targetKey: string, next: DraftSaveError) => {
+    if (!mountedRef.current || activeKeyRef.current !== targetKey) return;
+    setSaveError((prev) =>
+      prev?.key === targetKey && prev.error.kind === next.kind && prev.error.message === next.message
+        ? prev
+        : { key: targetKey, error: next },
+    );
+  }, []);
+  const clearError = useCallback((targetKey: string) => {
+    if (!mountedRef.current) return;
+    setSaveError((prev) => prev?.key === targetKey ? null : prev);
+  }, []);
+
+  const drainWrite = useCallback((targetKey: string) => {
+    const want = desired.current.get(targetKey);
+    if (!want) return;
+    // Wait for the active in-flight write for this key; its completion will re-drain.
+    if (inFlight.current.has(targetKey)) return;
+    if (confirmed.current.get(targetKey) === want.signature) {
+      clearError(targetKey);
+      return;
+    }
+    if (draftExceedsLimits(want.snapshot)) {
+      reportError(targetKey, { kind: "too_large", message: i18n.t("chat:chatComposer.draftTooLarge") });
+      return;
+    }
+    inFlight.current.set(targetKey, want.signature);
+    writes.current = writes.current
+      .catch(() => {})
+      .then(() => bridge.chatDraftWrite(want.identity, want.snapshot))
+      .then(() => {
+        confirmed.current.set(targetKey, want.signature);
+        if (inFlight.current.get(targetKey) === want.signature) inFlight.current.delete(targetKey);
+        const latest = desired.current.get(targetKey);
+        if (latest && latest.signature !== want.signature) {
+          drainWrite(targetKey);
+        } else {
+          clearError(targetKey);
+        }
+      })
+      .catch((cause) => {
+        if (inFlight.current.get(targetKey) === want.signature) inFlight.current.delete(targetKey);
+        const latest = desired.current.get(targetKey);
+        if (latest && latest.signature !== want.signature) {
+          // A newer intent superseded the failed write; drain it instead of reporting a stale error.
+          drainWrite(targetKey);
+        } else {
+          reportError(targetKey, classifyDraftSaveError(want.snapshot, cause));
+        }
+      });
+  }, [bridge, clearError, reportError, writes]);
+
   // Retry transient write failures on window focus, online recovery, or visibility restoration
   // without requiring another keystroke.
   useEffect(() => {
@@ -115,61 +168,29 @@ export function usePersistedChatDraft(
     };
   }, [activeError]);
 
+  // Persist keystroke prompt updates directly without re-rendering the root shell.
+  const latestScopeRef = useRef({ draft, key, loupistId, threadId, artifact });
+  latestScopeRef.current = { draft, key, loupistId, threadId, artifact };
+  useEffect(() => {
+    if (!subscribePrompt) return undefined;
+    return subscribePrompt((changedKey) => {
+      const current = latestScopeRef.current;
+      if (!current.draft || !current.key || !current.loupistId || !current.threadId || current.key !== changedKey) return;
+      const nextSnapshot = storedChatDraft(current.draft, current.artifact);
+      const nextSignature = JSON.stringify(nextSnapshot);
+      current.draft.initialized = true;
+      desired.current.set(changedKey, {
+        identity: { loupist_id: current.loupistId, thread_id: current.threadId },
+        snapshot: nextSnapshot,
+        signature: nextSignature,
+      });
+      drainWrite(changedKey);
+    });
+  }, [subscribePrompt, drainWrite]);
+
   useEffect(() => {
     if (!draft || !key || !loupistId || !threadId) return;
     const identity = { loupist_id: loupistId, thread_id: threadId };
-
-    const reportError = (targetKey: string, next: DraftSaveError) => {
-      if (!mountedRef.current || activeKeyRef.current !== targetKey) return;
-      setSaveError((prev) =>
-        prev?.key === targetKey && prev.error.kind === next.kind && prev.error.message === next.message
-          ? prev
-          : { key: targetKey, error: next },
-      );
-    };
-    const clearError = (targetKey: string) => {
-      if (!mountedRef.current) return;
-      setSaveError((prev) => prev?.key === targetKey ? null : prev);
-    };
-
-    const drainWrite = (targetKey: string) => {
-      const want = desired.current.get(targetKey);
-      if (!want) return;
-      // Wait for the active in-flight write for this key; its completion will re-drain.
-      if (inFlight.current.has(targetKey)) return;
-      if (confirmed.current.get(targetKey) === want.signature) {
-        clearError(targetKey);
-        return;
-      }
-      if (draftExceedsLimits(want.snapshot)) {
-        reportError(targetKey, { kind: "too_large", message: i18n.t("chat:chatComposer.draftTooLarge") });
-        return;
-      }
-      inFlight.current.set(targetKey, want.signature);
-      writes.current = writes.current
-        .catch(() => {})
-        .then(() => bridge.chatDraftWrite(want.identity, want.snapshot))
-        .then(() => {
-          confirmed.current.set(targetKey, want.signature);
-          if (inFlight.current.get(targetKey) === want.signature) inFlight.current.delete(targetKey);
-          const latest = desired.current.get(targetKey);
-          if (latest && latest.signature !== want.signature) {
-            drainWrite(targetKey);
-          } else {
-            clearError(targetKey);
-          }
-        })
-        .catch((cause) => {
-          if (inFlight.current.get(targetKey) === want.signature) inFlight.current.delete(targetKey);
-          const latest = desired.current.get(targetKey);
-          if (latest && latest.signature !== want.signature) {
-            // A newer intent superseded the failed write; drain it instead of reporting a stale error.
-            drainWrite(targetKey);
-          } else {
-            reportError(targetKey, classifyDraftSaveError(want.snapshot, cause));
-          }
-        });
-    };
 
     if (confirmed.current.has(key) || inFlight.current.has(key) || desired.current.has(key) || snapshot.prompt || snapshot.context) {
       draft.initialized = true;
@@ -195,7 +216,7 @@ export function usePersistedChatDraft(
       if (current) reportError(key, { kind: "save_failed", message: i18n.t("chat:chatComposer.draftSaveFailed") });
     });
     return () => { current = false; };
-  }, [bridge, draft, key, loupistId, threadId, refresh, selectArtifact, writes, signature, snapshot, retryTick]);
+  }, [bridge, draft, key, loupistId, threadId, refresh, selectArtifact, writes, signature, snapshot, retryTick, clearError, drainWrite, reportError]);
 
   return activeError;
 }

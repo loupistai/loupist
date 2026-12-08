@@ -306,6 +306,7 @@ export function useChatSubmission({
   onAcknowledgeModelNotice,
   hostAuto = false,
   initialPrompt,
+  draftRevision = 0,
   pendingSend,
   onPendingSendDone,
   draft,
@@ -349,6 +350,7 @@ export function useChatSubmission({
   onAcknowledgeModelNotice?: (id: string) => void;
   hostAuto?: boolean;
   initialPrompt?: string;
+  draftRevision?: number;
   pendingSend?: { id: number; clientUuid?: string; threadId: string; text: string };
   onPendingSendDone?: (id: number) => void;
   draft?: ChatDraft;
@@ -367,6 +369,7 @@ export function useChatSubmission({
   const [prompt, setLocalPrompt] = useState(() => initialPrompt ?? "");
   const promptRef = useRef(prompt);
   promptRef.current = prompt;
+  const getPrompt = useCallback(() => promptRef.current, []);
   const setPrompt = useCallback((nextPrompt: string) => {
     promptRef.current = nextPrompt;
     setLocalPrompt(nextPrompt);
@@ -491,8 +494,11 @@ export function useChatSubmission({
   }, []);
 
   useEffect(() => {
-    setLocalPrompt(initialPrompt ?? "");
-  }, [activeThreadId, initialPrompt]);
+    const next = visibleDraft.current && onDraftChange ? visibleDraft.current.prompt : (initialPrompt ?? "");
+    if (next === promptRef.current) return;
+    promptRef.current = next;
+    setLocalPrompt(next);
+  }, [activeThreadId, initialPrompt, draftRevision, onDraftChange]);
 
   useEffect(() => {
     if (memoryChoices.current.loupistId !== loupist.id || memoryChoices.current.threadId !== activeThread?.id) memoryChoices.current = { loupistId: loupist.id, threadId: activeThread?.id };
@@ -1910,6 +1916,23 @@ export function useChatSubmission({
     setPrivateChat(value);
   };
 
+  const latestConversationActions = useRef({
+    continueDeepResearch,
+    retryFailed,
+    sendQueuedNow,
+    switchVersion,
+  });
+  latestConversationActions.current = {
+    continueDeepResearch,
+    retryFailed,
+    sendQueuedNow,
+    switchVersion,
+  };
+  const stableContinueDeepResearch = useCallback(() => latestConversationActions.current.continueDeepResearch(), []);
+  const stableRetryFailed = useCallback(() => latestConversationActions.current.retryFailed(), []);
+  const stableSendQueuedNow = useCallback((id: string) => latestConversationActions.current.sendQueuedNow(id), []);
+  const stableSwitchVersion = useCallback((versionId: string) => latestConversationActions.current.switchVersion(versionId), []);
+
   const activeQueued = activeThread?.id ? queuedByThread[activeThread.id] ?? [] : [];
   const activeReady = activeThread?.id ? readyByThread[activeThread.id] ?? [] : [];
   const pendingItem = activeQueued[0] && activeReady.includes(activeQueued[0].id) ? activeQueued[0] : undefined;
@@ -1917,6 +1940,7 @@ export function useChatSubmission({
 
   return {
     prompt,
+    getPrompt,
     setPrompt,
     privateChat,
     setPrivateChatChoice,
@@ -1955,13 +1979,13 @@ export function useChatSubmission({
     removeQueuedItem,
     send,
     enqueueFollowUp,
-    sendQueuedNow,
+    sendQueuedNow: stableSendQueuedNow,
     steerQueued,
     steeringQueuedId,
-    retryFailed,
-    continueDeepResearch,
+    retryFailed: stableRetryFailed,
+    continueDeepResearch: stableContinueDeepResearch,
     editUser,
-    switchVersion,
+    switchVersion: stableSwitchVersion,
     composerChoices,
     localSendToken: activeThread?.id ? (localSendTokenByThread[activeThread.id] ?? 0) : 0,
   };

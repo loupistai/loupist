@@ -30,7 +30,12 @@ import { matchesSetting, normalizeSetting, settingTranslations, type SettingResu
 import { APP_DESTINATIONS } from "../../app/navigation";
 import type { ChatThread, LoupistSummary } from "../../types";
 import { waitingLabel, type WorldProcessing } from "../../knowledge/mapProcessing";
+import type { UnsentDraftKeysStore } from "../../app/useChatDrafts";
 import "../../styles/navigation.css";
+
+const EMPTY_DRAFT_KEYS: ReadonlySet<string> = new Set();
+const NOOP_SUBSCRIBE = () => () => {};
+const EMPTY_DRAFT_KEYS_SNAPSHOT = () => EMPTY_DRAFT_KEYS;
 
 type Props = {
   attentionCount?: number | null;
@@ -58,6 +63,8 @@ type Props = {
   savingThreadKeys: ReadonlySet<string>;
   /** Chats with unsent composer text (keys from `chatSessionKey`). */
   draftThreadKeys?: ReadonlySet<string>;
+  /** Store-backed unsent draft keys so typing only re-renders navigation on empty/non-empty transitions. */
+  draftThreadKeysStore?: UnsentDraftKeysStore;
   settingsSection: SettingsSection;
   updateAvailable: boolean;
   onTabChange: (tab: AppTab) => void;
@@ -87,10 +94,15 @@ type Props = {
 export function AppNavigation({
   attentionCount = null, attentionIncomplete, finishedThreadKeys = new Set(), onOpenAttention, onAllSessions, tab, selectedLoupist, loupists, runningLoupists, unreadCounts,
   onSelectLoupist, onCreateLoupist, onLoupistSettings, loading, threadsByLoupist, activeThreadId,
-  runningThreadKeys, savingThreadKeys, draftThreadKeys = new Set(), settingsSection, settingsQuery: settingsSearch = "", onSettingsQuery: setSettingsSearch, indexedSettings, updateAvailable, onTabChange, onSettingsSectionChange, onExitSettings,
+  runningThreadKeys, savingThreadKeys, draftThreadKeys, draftThreadKeysStore, settingsSection, settingsQuery: settingsSearch = "", onSettingsQuery: setSettingsSearch, indexedSettings, updateAvailable, onTabChange, onSettingsSectionChange, onExitSettings,
   onCreateThread, onSelectThread, onRenameThread, onDeleteThread, onExportThread, onSearch, scheduleUnread = 0, scheduleRunning = [], mapProcessing, onDestination, covered = false, loupistSettingsOpen = false,
 }: Props) {
   useTranslation();
+  const subscribedDraftKeys = useSyncExternalStore(
+    draftThreadKeysStore ? draftThreadKeysStore.subscribe : NOOP_SUBSCRIBE,
+    draftThreadKeysStore ? draftThreadKeysStore.getSnapshot : EMPTY_DRAFT_KEYS_SNAPSHOT,
+  );
+  const resolvedDraftThreadKeys = draftThreadKeysStore ? subscribedDraftKeys : (draftThreadKeys ?? EMPTY_DRAFT_KEYS);
   const { isMobile, setOpenMobile, state } = useSidebar();
   const searchShortcut = shortcutFor("palette");
   const newChatShortcut = shortcutFor("newChat");
@@ -203,7 +215,7 @@ export function AppNavigation({
     // A session spins while a reply runs there; Bot, for its own reply or a hand-off it started,
     // only while it is not the open view: its header shows its own reply, the session's row the hand-off.
     const running = thread.home ? !active && (runningThreadKeys.has(key) || handoffs.size > 0) : runningThreadKeys.has(key) || handoffs.has(thread.id);
-    return <LoupistChatItem iconOnly={iconOnly} key={key} thread={thread} active={active} running={running} saving={savingThreadKeys.has(key)} finished={finishedThreadKeys.has(key)} draft={draftThreadKeys.has(key)}
+    return <LoupistChatItem iconOnly={iconOnly} key={key} thread={thread} active={active} running={running} saving={savingThreadKeys.has(key)} finished={finishedThreadKeys.has(key)} draft={resolvedDraftThreadKeys.has(key)}
       onSelect={item => { onSelectThread(item); closeMobile(); }} onSchedule={thread.home ? () => navigate("schedule") : undefined} onRename={onRenameThread} onDelete={onDeleteThread} onExport={onExportThread} />;
   };
   const closeMobile = () => { if (isMobile) setOpenMobile(false); };

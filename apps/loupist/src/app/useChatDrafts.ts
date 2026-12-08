@@ -1,10 +1,15 @@
-import { useCallback, useRef, useState, type MutableRefObject } from "react";
+import { useCallback, useMemo, useRef, useState, type MutableRefObject } from "react";
 import type { FileUIPart } from "ai";
 import { createChatDraftSession, type ChatDraftSession } from "../chat/draftSession";
 import type { KnowledgePin, LoupistBridge } from "../types";
 import { sameKnowledgePin } from "../knowledge/location";
 import type { ComposerChip } from "../chat/composerChips";
 import type { ComposerInlineReference } from "../chat/composerInlineReferences";
+
+export type UnsentDraftKeysStore = {
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => ReadonlySet<string>;
+};
 
 export type DraftFilesOwner = {
   /** Persistence key. Draft adoption moves this from the empty chat to the saved thread. */
@@ -42,21 +47,59 @@ export type ChatDraft = {
 export type ChatSessionDrafts = ChatDraftSession;
 const emptyDraft = (): ChatDraft => ({ prompt: "", pins: [], files: [], chips: [] });
 
+function sameKeySet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const key of a) if (!b.has(key)) return false;
+  return true;
+}
+
 /** Owns unsent input for the lifetime of the app, including attachment URLs. */
 export function useChatDrafts() {
   const drafts = useRef(new Map<string, ChatDraft>());
   const sessions = useRef(new Map<string, ChatSessionDrafts>());
+  const promptListeners = useRef(new Set<(key: string) => void>());
+  const unsentListeners = useRef(new Set<() => void>());
+  const unsentSnapshot = useRef<ReadonlySet<string>>(new Set());
+  const revisionRef = useRef(0);
+
+  const syncUnsentKeys = useCallback(() => {
+    const next = new Set<string>();
+    for (const [key, draft] of drafts.current) if (draft.prompt.trim()) next.add(key);
+    if (sameKeySet(unsentSnapshot.current, next)) return;
+    unsentSnapshot.current = next;
+    for (const listener of unsentListeners.current) listener();
+  }, []);
+
   const getSession = useCallback((loupistId: string) => {
     let session = sessions.current.get(loupistId);
     if (!session) { session = createChatDraftSession(); sessions.current.set(loupistId, session); }
     return session;
   }, []);
   const [, redraw] = useState(0);
-  const refresh = useCallback(() => redraw((value) => value + 1), []);
+  const refresh = useCallback(() => {
+    syncUnsentKeys();
+    revisionRef.current += 1;
+    redraw((value) => value + 1);
+  }, [syncUnsentKeys]);
   const get = useCallback((key: string) => {
     let draft = drafts.current.get(key);
     if (!draft) { draft = emptyDraft(); drafts.current.set(key, draft); }
     return draft;
+  }, []);
+  /**
+   * Keystroke-frequency prompt update: writes to the draft record and notifies persistence
+   * and sidebar draft-dot subscribers without re-rendering the root App shell or side panel.
+   */
+  const setPrompt = useCallback((key: string, prompt: string) => {
+    const draft = get(key);
+    if (draft.prompt === prompt) return;
+    draft.prompt = prompt;
+    syncUnsentKeys();
+    for (const listener of promptListeners.current) listener(key);
+  }, [get, syncUnsentKeys]);
+  const subscribePrompt = useCallback((listener: (key: string) => void) => {
+    promptListeners.current.add(listener);
+    return () => { promptListeners.current.delete(listener); };
   }, []);
   const adopt = useCallback((from: string, to: string) => {
     const draft = drafts.current.get(from);
@@ -73,9 +116,29 @@ export function useChatDrafts() {
   }, [refresh]);
   /** Chat keys whose composer holds unsent text; the sidebar marks them with a dot. */
   const unsentKeys = useCallback(() => {
-    const keys = new Set<string>();
-    for (const [key, draft] of drafts.current) if (draft.prompt.trim()) keys.add(key);
-    return keys;
-  }, []);
-  return { get, getSession, adopt, addPin, removePin, refresh, unsentKeys };
+    syncUnsentKeys();
+    return unsentSnapshot.current;
+  }, [syncUnsentKeys]);
+  const unsentStore = useMemo<UnsentDraftKeysStore>(() => ({
+    subscribe: (listener) => {
+      unsentListeners.current.add(listener);
+      return () => { unsentListeners.current.delete(listener); };
+    },
+    getSnapshot: () => unsentSnapshot.current,
+  }), []);
+  const getRevision = useCallback(() => revisionRef.current, []);
+
+  return useMemo(() => ({
+    get,
+    getSession,
+    adopt,
+    addPin,
+    removePin,
+    refresh,
+    setPrompt,
+    subscribePrompt,
+    unsentKeys,
+    unsentStore,
+    getRevision,
+  }), [get, getSession, adopt, addPin, removePin, refresh, setPrompt, subscribePrompt, unsentKeys, unsentStore, getRevision]);
 }

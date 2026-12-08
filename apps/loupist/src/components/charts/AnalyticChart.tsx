@@ -1,5 +1,5 @@
 import i18n, { useTranslation } from "@/i18n";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import vegaEmbed, { type Result as VegaResult } from "vega-embed";
 import type { ChartDataset, ChartDocument } from "../../types";
 import { assembleAnalyticSpec, describeAnalyticAxes } from "./analyticAdapter";
@@ -22,19 +22,27 @@ const VEGA_OPTIONS = {
   patch: describeAnalyticAxes,
 } as const;
 
-const syncVegaSize = (result: VegaResult, container: HTMLElement) => {
+const syncVegaSize = (
+  result: VegaResult,
+  container: HTMLElement,
+  lastSize: { width: number; height: number },
+) => {
   const width = container.clientWidth;
   const height = container.clientHeight;
   if (width < 2 || height < 2) return;
+  if (width === lastSize.width && height === lastSize.height) return;
+  lastSize.width = width;
+  lastSize.height = height;
   void result.view.width(width).height(height).resize().runAsync();
 };
 
-export default function AnalyticChart({ chart, dataset, theme }: Props) {
+const AnalyticChart = memo(function AnalyticChart({ chart, dataset, theme }: Props) {
   // Axis, label and tooltip text follow the interface language, so a language change draws the chart again.
   const { i18n: { language } } = useTranslation("chat");
   const colors = useChartTokens();
   const containerRef = useRef<HTMLDivElement>(null);
   const resultRef = useRef<VegaResult | null>(null);
+  const lastSizeRef = useRef({ width: 0, height: 0 });
   const [error, setError] = useState<string>();
   const rows = useMemo(() => datasetRows(dataset), [dataset]);
   // "Save as PNG…" draws the view again onto a canvas, with the app's fonts.
@@ -86,7 +94,8 @@ export default function AnalyticChart({ chart, dataset, theme }: Props) {
           }
           rendering = result;
           resultRef.current = result;
-          syncVegaSize(result, container);
+          lastSizeRef.current = { width: 0, height: 0 };
+          syncVegaSize(result, container, lastSizeRef.current);
         })
         .catch((cause: unknown) => {
           if (!cancelled) {
@@ -116,7 +125,7 @@ export default function AnalyticChart({ chart, dataset, theme }: Props) {
     if (!container) return;
     const observer = new ResizeObserver(() => {
       const result = resultRef.current;
-      if (result) syncVegaSize(result, container);
+      if (result) syncVegaSize(result, container, lastSizeRef.current);
     });
     observer.observe(container);
     return () => observer.disconnect();
@@ -137,4 +146,6 @@ export default function AnalyticChart({ chart, dataset, theme }: Props) {
       ) : null}
     </div>
   );
-}
+});
+
+export default AnalyticChart;

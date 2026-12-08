@@ -2,6 +2,7 @@ import i18n, { useTranslation } from "@/i18n";
 import { WorkspaceEvidence, LivePageButton } from "./WorkspaceEvidence";
 import { WorkspaceFiles } from "./WorkspaceFiles";
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -158,10 +159,10 @@ const evidenceStatus = (entry: EvidenceEntry, loupistName?: string) => {
 const isTextEntry = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 
-export function ChatWorkspacePanel(props: Props) {
+export const ChatWorkspacePanel = memo(function ChatWorkspacePanel(props: Props) {
   useTranslation("chat");
   return <ScopedChatWorkspacePanel key={JSON.stringify([props.loupistId, props.threadId])} {...props} />;
-}
+});
 
 function ScopedChatWorkspacePanel({
   bridge,
@@ -611,6 +612,16 @@ function ScopedChatWorkspacePanel({
     requestAnimationFrame(() => focusForKeyboard(versionTriggerRef.current));
   };
 
+  const workspaceFileScope = useMemo(() => ({ bridge, loupistId }), [bridge, loupistId]);
+  const exportArtifact = useCallback(
+    (request: { suggestedName: string; bytes: number[]; kind: "csv" | "md" | "png" }) => bridge.exportSave(titledExport(request)),
+    [bridge],
+  );
+  const artifactSourceMessage = useMemo(
+    () => (view ? workMessages?.find((message) => message.id === view.revision.source_message_id) : undefined),
+    [view, workMessages],
+  );
+
   if (!open) return null;
 
   const evidencePanel = evidenceSelected ? (
@@ -688,10 +699,10 @@ function ScopedChatWorkspacePanel({
             theme={theme}
             workspacePath={workspacePath}
             loupistId={loupistId}
-            sourceMessage={workMessages?.find((message) => message.id === view.revision.source_message_id)}
+            sourceMessage={artifactSourceMessage}
             onAsk={onAskArtifact}
             askDisabled={askArtifactDisabled}
-            onExport={(request) => bridge.exportSave(titledExport(request))}
+            onExport={exportArtifact}
             toolbarTarget={statusSlot}
           />
         ) : null}
@@ -812,7 +823,7 @@ function ScopedChatWorkspacePanel({
   ) : null);
 
   return (
-    <WorkspaceFileProvider value={{ bridge, loupistId }}>
+    <WorkspaceFileProvider value={workspaceFileScope}>
       {overlay && <button
         type="button"
         className="artifact-panel-backdrop"
