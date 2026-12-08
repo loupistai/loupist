@@ -602,7 +602,7 @@ mod tests {
                 test_policy(true, true),
                 executor.clone(),
             ));
-            let (events, _events_rx) = tokio::sync::mpsc::channel(16);
+            let (events, mut events_rx) = tokio::sync::mpsc::channel(16);
             let adapter = McpAdapter::new(
                 events,
                 broker,
@@ -632,9 +632,16 @@ mod tests {
             assert_eq!(peer.read_u8().await.unwrap(), b'H');
             let id = executor.calls.lock().unwrap()[0].2.clone();
             assert!(executor.committed.lock().unwrap().is_empty());
+            let Some(McpToolEvent::Started { call_id, .. }) = events_rx.recv().await else {
+                panic!("expected started event");
+            };
+            assert!(events_rx.try_recv().is_err());
             if disconnect {
                 drop(peer);
-                assert!(handler.await.unwrap().is_err());
+                assert_eq!(
+                    handler.await.unwrap().unwrap_err().kind(),
+                    std::io::ErrorKind::BrokenPipe
+                );
                 assert!(executor.committed.lock().unwrap().is_empty());
                 assert_eq!(*executor.discarded.lock().unwrap(), [id]);
             } else {
@@ -650,6 +657,17 @@ mod tests {
                 assert_eq!(*executor.committed.lock().unwrap(), [id]);
                 assert!(executor.discarded.lock().unwrap().is_empty());
             }
+            let Some(McpToolEvent::Finished {
+                call_id: finished,
+                failed,
+                ..
+            }) = events_rx.recv().await
+            else {
+                panic!("expected finished event");
+            };
+            assert_eq!(finished, call_id);
+            assert_eq!(failed, disconnect);
+            assert!(events_rx.recv().await.is_none());
         }
     }
 

@@ -41,6 +41,44 @@ pub(crate) enum DispatchOutcome {
     Accepted,
 }
 
+pub(super) struct McpDelivery<'a> {
+    receipt: BrokerDelivery<'a>,
+    call_id: Option<String>,
+    output: Value,
+}
+
+impl McpDelivery<'_> {
+    pub(super) async fn settle(self, adapter: &McpAdapter, delivered: bool) -> std::io::Result<()> {
+        let Self {
+            mut receipt,
+            call_id,
+            output,
+        } = self;
+        let result = if delivered {
+            receipt.commit().await.map_err(std::io::Error::other)
+        } else {
+            receipt.discard().await;
+            Ok(())
+        };
+        if let Some(call_id) = call_id {
+            let output = if delivered && result.is_ok() {
+                output
+            } else {
+                format_broker_error(json!({"message": "Tool delivery was discarded."}))
+            };
+            let _ = adapter
+                .events
+                .send(McpToolEvent::Finished {
+                    call_id,
+                    failed: output["isError"] == true,
+                    output,
+                })
+                .await;
+        }
+        result
+    }
+}
+
 impl McpAdapter {
     pub(crate) fn new(
         events: tokio::sync::mpsc::Sender<McpToolEvent>,
@@ -74,14 +112,18 @@ impl McpAdapter {
         self.notifications.subscribe()
     }
 
-    pub(crate) fn delivery(&self) -> BrokerDelivery<'_> {
-        self.broker.delivery()
+    pub(super) fn delivery(&self) -> McpDelivery<'_> {
+        McpDelivery {
+            receipt: self.broker.delivery(),
+            call_id: None,
+            output: Value::Null,
+        }
     }
 
-    pub(crate) async fn handle_rpc(
+    pub(super) async fn handle_rpc(
         &self,
         message: Value,
-        delivery: &mut BrokerDelivery<'_>,
+        delivery: &mut McpDelivery<'_>,
     ) -> DispatchOutcome {
         let Some(obj) = message.as_object() else {
             return DispatchOutcome::Response(jsonrpc_error(
@@ -149,7 +191,7 @@ impl McpAdapter {
     async fn handle_tools_call(
         &self,
         params: &Value,
-        delivery: &mut BrokerDelivery<'_>,
+        delivery: &mut McpDelivery<'_>,
     ) -> Result<Value, (i64, String)> {
         let Some(name) = params.get("name").and_then(Value::as_str) else {
             return Err((-32602, "Invalid params: missing tool 'name'.".to_owned()));
@@ -197,10 +239,12 @@ impl McpAdapter {
                 input: arguments.clone(),
             })
             .await;
+        delivery.call_id = Some(call_id.clone());
+        let receipt = &mut delivery.receipt;
         let outcome = match target {
             ToolTarget::Workspace => {
                 workspace_mcp::execute_workspace_tool(
-                    delivery,
+                    receipt,
                     &self.workspace_dir,
                     name,
                     arguments,
@@ -209,17 +253,17 @@ impl McpAdapter {
                 .await
             }
             ToolTarget::CapabilityLoad => {
-                self.execute_capability_load(delivery, &arguments, Some(&call_id))
+                self.execute_capability_load(receipt, &arguments, Some(&call_id))
                     .await
             }
-            ToolTarget::Broker { method } => delivery
+            ToolTarget::Broker { method } => receipt
                 .call(method, arguments, Some(&call_id))
                 .await
                 .map(format_broker_success),
             ToolTarget::ExternalMcp {
                 server_id,
                 mcp_name,
-            } => delivery
+            } => receipt
                 .call(
                     ToolMethod::McpCall,
                     json!({
@@ -236,18 +280,11 @@ impl McpAdapter {
         let result = match outcome {
             Ok(mcp_result) => mcp_result,
             Err(error_body) => {
-                delivery.discard().await;
+                receipt.discard().await;
                 format_broker_error(error_body)
             }
         };
-        let _ = self
-            .events
-            .send(McpToolEvent::Finished {
-                call_id,
-                failed: result["isError"] == true,
-                output: result.clone(),
-            })
-            .await;
+        delivery.output = result.clone();
         Ok(result)
     }
 

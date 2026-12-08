@@ -218,13 +218,13 @@ where
         match result {
             Some(Ok(keep_alive)) => {
                 // Every response writer has completed write_all and flush.
-                delivery.commit().await.map_err(io::Error::other)?;
+                delivery.settle(adapter, true).await?;
                 if !keep_alive {
                     return Ok(());
                 }
             }
             interrupted => {
-                delivery.discard().await;
+                delivery.settle(adapter, false).await?;
                 return interrupted.transpose().map(|_| ());
             }
         }
@@ -236,7 +236,7 @@ async fn respond<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     reader: &mut BufReader<R>,
     writer: &mut W,
     adapter: &McpAdapter,
-    delivery: &mut crate::broker::BrokerDelivery<'_>,
+    delivery: &mut super::adapter::McpDelivery<'_>,
     expected_token: &str,
     session_id: &str,
     required_port: Option<u16>,
