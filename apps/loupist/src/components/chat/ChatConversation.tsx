@@ -592,10 +592,9 @@ export function ChatConversation({
             <ThreadDelivery message={message} failureKind={deliveryFailures.get(message.id)} loupistName={loupistName} />
           ) : message.handoff ? (
             <ThreadHandoff message={message} loupistName={loupistName} />
-          ) : message.host_composed && (message.offers?.length || message.ask) ? (
+          ) : isStandaloneCardPost(message) ? (
             <ThreadCards host message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} />
           ) : (
-            <>
             <ChatMessageCard
               bridge={bridge}
               active={active}
@@ -649,8 +648,6 @@ export function ChatConversation({
               onDeepKeepLearning={message.deep && !message.schedule_receipts?.some(isLearningHandoffQuestion) ? keepLearning(index) : undefined}
               deepKeepLearningBlocked={keepLearningBlocked}
             />
-            {primary && (message.offers?.length || message.ask) ? <ThreadCards message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} /> : null}
-            </>
           )}
           {(message.delivery || message.handoff) && (message.offers?.length || message.ask)
             ? <ThreadCards message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} /> : null}
@@ -725,3 +722,7 @@ function turnGroups(entries: readonly DisplayEntry[]): Array<{ start: number | n
 /** An answer that draws a chart or table card, whose Ask button waits while a reply runs. */
 const hasCards = (message: ChatMessage) => message.role === "assistant" && (Boolean(message.artifact_refs?.length)
   || (message.progress?.items ?? []).some((item) => item.kind === "tool" && (item.toolName === "chart_publish" || item.toolName === "grid_publish")));
+
+/** Scheduled offers and asks posted directly to Bot carry a host-assigned bot-card ID. */
+const isStandaloneCardPost = (message: ChatMessage) => message.role === "assistant" && message.status === "complete" && message.host_composed
+  && message.id.startsWith("bot-card-") && Boolean(message.offers?.length || message.ask);

@@ -106,7 +106,7 @@ describe("the reveal governor", () => {
     expect(drained).not.toHaveBeenCalled();
     expect(result.current.animating).toBe(true);
     expect(result.current.fade).toBe(true);
-    advance(DRAIN_LIMIT_MS + 32);
+    advance(DRAIN_LIMIT_MS);
     expect(result.current).toEqual({ text, animating: false, fade: false });
     expect(drained).toHaveBeenCalledTimes(1);
   });

@@ -121,10 +121,12 @@ const markScrolled = (element: HTMLElement) => element.toggleAttribute("data-scr
 
 const latestTurn = (element: HTMLElement) => element.querySelector<HTMLElement>("[data-turn][data-turn-latest]");
 
-/** Remove inline reserve height from earlier turns (and all turns in Bot) so finished turns never leave phantom gaps. */
+/** Release earlier turns' held heights and clear inline viewport reserves where they no longer apply. */
 const clearStaleReserves = (element: HTMLElement, clearAll: boolean) => {
   for (const turn of element.querySelectorAll<HTMLElement>("[data-turn]")) {
-    if (clearAll || !turn.hasAttribute("data-turn-latest")) {
+    const latest = turn.hasAttribute("data-turn-latest");
+    if (!latest && turn.style.getPropertyValue("--turn-hold")) turn.style.removeProperty("--turn-hold");
+    if (clearAll || !latest) {
       if (turn.style.minHeight) turn.style.removeProperty("min-height");
       if (turn.style.getPropertyValue("--turn-lead")) turn.style.removeProperty("--turn-lead");
     }

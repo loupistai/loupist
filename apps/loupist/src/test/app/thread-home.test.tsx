@@ -137,7 +137,7 @@ it("keeps the posted result in Bot when its run has been removed", async () => {
   expect(await within(card).findByRole("status")).toHaveTextContent("This run's record was removed.");
 });
 
-it("updates all three task cards when a tool deletes the task at the same revision it read", async () => {
+it("updates two saved task cards and adds the deletion receipt once the tool reply settles", async () => {
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const loupistId = "loupist-quality";
@@ -184,8 +184,7 @@ it("updates all three task cards when a tool deletes the task at the same revisi
   await user.click(screen.getByRole("button", { name: "Send" }));
   const cards = () => screen.getAllByRole("article", { name: "Scheduled task: Harbor audit pulse" });
   await waitFor(() => {
-    // The live read can already show the task confirmed in the host snapshot.
-    expect(cards()).toHaveLength(3);
+    expect(cards()).toHaveLength(2);
     for (const card of cards()) {
       expect(within(card).getByText("Active")).toBeVisible();
       expect(within(card).getByText(/^Next run /)).toBeVisible();

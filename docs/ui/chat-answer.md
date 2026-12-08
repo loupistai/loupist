@@ -42,8 +42,8 @@ the earlier conversation, with distinct running, completed and incomplete labels
 it does not expose summarization rules or session bookkeeping.
 
 A turn has three parts with one job each: the **ledger** (what was read), the
-**document** (notes, cards, questions and the answer, appended in the order they
-happen) and the **live line** (the one present-tense status, always the turn's last
+**document** (notes, questions and answer prose, followed by result cards when the
+answer settles) and the **live line** (the one present-tense status, always the turn's last
 line). Nothing is inserted above what is on screen; the ledger and the live line change
 in place. This is a research session's anatomy. In Bot the same turn view draws no ledger
 and no notes: the live line is one quiet line beside the Loupist's face without glyph,
@@ -51,7 +51,7 @@ and no notes: the live line is one quiet line beside the Loupist's face without 
 ([Home Thread](home-thread.md)). The reveal, commit gate and anchored scroll are
 the same on both surfaces.
 
-Segments are prose, one ledger, cards, questions and approvals. A closed commentary
+Segments are prose, one ledger, questions and approvals. A closed commentary
 item is a note, keyed by its id: text a tool call followed, drawn at the answer's size;
 a short note (one paragraph under 280 characters) steps back to the secondary colour
 over 240 ms in place, and gives its place to the next text when it is the turn's last
@@ -74,26 +74,22 @@ either and its plan stays in the expanded ledger. The ledger is the reply's step
 [The step trail](#the-step-trail) is its design. Memory reads with no step of their own
 place the ledger before the live answer, where it stays. A reply stored before the agent's `plan_update` tool was
 removed keeps its plan: the expanded trail shows it as a checklist above the groups,
-and its `plan_update` calls have no row. No new reply makes a plan. A chart or table
-card stands where its publish step started (`chartBlocks`/`gridBlocks` give each block
-its `stepId`), so a card made before the answer sits above it, live and after reload. A
-card fills as its publish call is delivered: Rust sends the staged content
-(`artifact_staged`, a `ChatArtifactView`, never stored) and the card draws it while the
-answer is written below, so nothing moves at commit, where only the stored reference
-(`artifact`) follows. A revision the reply makes of an artifact it already showed keeps
-its id and revision number and arrives as a second `artifact_staged` for that pair: the
-stream keeps one part per `id:revision`, so the same card draws the corrected content in
-place, and after the commit it reads the stored revision as any card does. A failed or
-refused revision leaves the earlier draft on screen, and its step says so in the trail. A stopped or failed reply saved nothing, so its staged cards go. A failed publish
-the model then calls again (chart or table, under any title) leaves no card of its own:
-the retry's card stands for it and the ledger keeps the failed step. A
-card the stopped reply takes away, still preparing or already filled from its staged
-content, fades out in place as it was drawn (the same element, never mounted again;
-120 ms; hidden at once under reduced motion) and is then removed. The turn holds the
-height it had when the card began to leave (`--turn-hold`), so the removal never
-shrinks the scroll range under the reader;
-an answer that says "the chart below" can be wrong until the prompt says otherwise. A
-question or approval is a block where it was asked, and settles into its one line in
+and its `plan_update` calls have no row. No new reply makes a plan. Publish steps
+appear in the trail as they run. After the prose settles, charts, tables, connection
+setup cards, research links and the delivery shelf appear below the answer. A reply
+without prose shows its retained cards when it finishes. Host-composed Memory answers
+show their saved prose and outputs alongside any offers.
+
+Rust sends staged artifacts as `artifact_staged` and the stored reference as `artifact`.
+The card can draw staged content once the prose has settled and Memory is saving.
+The stream keeps one staged view per `id:revision` so a corrected revision updates
+the card in place. For a failed publish followed by a retry, the retry supplies the
+result card and the ledger retains the failed step. A staged card discarded after
+becoming visible fades out in place over 120 ms and is hidden immediately under reduced
+motion. The latest turn holds its height on both Bot and Research while the card leaves,
+and releases the space when a new turn takes its place.
+
+A question or approval is a block where it was asked, and settles into its one line in
 the same place; answering a question holds the turn at its height (`--turn-hold`) while
 the reply runs, so the shorter line never shrinks the scroll range and the page stays put.
 The thread keeps its reading block at the same position when the window or side panel
@@ -144,8 +140,9 @@ place. A stop is one quiet line ("Stopped · kept 6 steps" and Try again, no bor
 failure is the bordered error block with "The steps and the text so far were kept." when
 they were. The outline and details triggers fade into the meta row, which already has
 their height; next steps and the as-of note render below the footer. The commit itself
-waits until the answer's last received word is shown, at most 400 ms after the host's
-`completed`, and changes no wrapping and no position of anything already read. On
+waits until the answer's last received word is shown. The reveal flushes the remaining
+words at the 400 ms deadline after the host's `completed` and releases the commit once
+those words are rendered. Card arrival preserves the wrapping of a streamed Bot answer. On
 older answers Copy waits for hover or focus. Sources and a failure stay visible.
 Response details shows input and output tokens, including measured compactions.
 It also shows the model request count when available. For an API-key account,

@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import type { ChartDataset, ChatArtifactRef, ChatArtifactView, ChatMessage, LoupistBridge } from "../../types";
 import { ChatArtifactBlock } from "./ChatArtifactBlock";
 import { ChatExecutionProvider } from "./ChatExecutionContext";
-import { ChatMessageCard } from "./ChatMessageCard";
+import { CARD_LEAVE_MS, ChatMessageCard } from "./ChatMessageCard";
 
 const scroll = vi.hoisted(() => ({ holdScrollPosition: vi.fn(), jumpToLatest: vi.fn(), blockAppended: vi.fn() }));
 vi.mock("../ai-elements/conversation", async (load) => ({ ...(await load<typeof import("../ai-elements/conversation")>()), useConversationScroll: () => scroll }));
@@ -77,16 +77,37 @@ it("fills the same card in place with the compact chart, copy and ask", async ()
   expect(onAsk).toHaveBeenCalledWith({ artifact_id: "chart-1", revision: 2, kind: "chart", title: "Operating margin", digest: "b".repeat(64) });
 });
 
-it("keeps a staged chart available in a finished answer while Memory saves", async () => {
+it("shows a staged chart once the prose settles and holds the turn height if the save is stopped", async () => {
   const read = vi.fn();
-  render(withScope(<ChatMessageCard loupistName="Research" loupistId="loupist" onReadAttachment={vi.fn()} message={{
+  const live: ChatMessage = {
     id: "answer", role: "assistant", status: "streaming", created_at: new Date().toISOString(),
-    content: "The chart compares operating margins.", staged_artifacts: [view], memorySaving: { run_id: "run", waiting_for_other_chat: true },
-  }} />, read), { wrapper: TooltipProvider });
+    content: "The chart compares operating margins.", staged_artifacts: [view],
+  };
+  const answer = (message: ChatMessage) => withScope(<section className="turn" data-turn-reserve="">
+    <ChatMessageCard loupistName="Research" loupistId="loupist" onReadAttachment={vi.fn()} message={message} />
+  </section>, read);
+  const { container, rerender } = render(answer(live), { wrapper: TooltipProvider });
+  expect(screen.queryByRole("region", { name: "Chart: Operating margin" })).toBeNull();
+  rerender(answer({ ...live, memorySaving: { run_id: "run", waiting_for_other_chat: true } }));
   const card = await screen.findByRole("region", { name: "Chart: Operating margin" });
   expect(card).toHaveAttribute("data-state", "ready");
   expect(screen.getByRole("button", { name: "Copy data" })).toBeEnabled();
   expect(read).not.toHaveBeenCalled();
+
+  const turn = container.querySelector<HTMLElement>(".turn")!;
+  const frame = card.closest('[data-turn-item="card"]');
+  vi.spyOn(turn, "getBoundingClientRect").mockReturnValue({ height: 840.2 } as DOMRect);
+  vi.useFakeTimers();
+  try {
+    rerender(answer({ ...live, staged_artifacts: undefined, status: "aborted" }));
+    expect(frame).toHaveAttribute("data-leaving");
+    expect(frame).toHaveAttribute("inert");
+    expect(frame).toContainElement(card);
+    expect(turn.style.getPropertyValue("--turn-hold")).toBe("841px");
+    await act(async () => { await vi.advanceTimersByTimeAsync(CARD_LEAVE_MS); });
+    expect(frame).not.toBeInTheDocument();
+    expect(turn.style.getPropertyValue("--turn-hold")).toBe("841px");
+  } finally { vi.useRealTimers(); }
 });
 
 it("offers Expand in a wide window and names the button by what a press does next", async () => {
@@ -210,7 +231,7 @@ it("shows a failed Copy data outside the action bar a narrow card hides", async 
   expect(alert.closest("section")).toHaveAttribute("aria-label", "Chart: Operating margin");
 });
 
-it("keeps an unfinished chart on Preparing while the reply streams, then draws a valid chart or the failure once it settles", async () => {
+it("holds a chart publish while the reply streams, then draws a valid chart or the failure once it settles", async () => {
   const failedStep = { id: "chart-step", kind: "tool" as const, toolName: "chart_publish" as const, category: "artifact" as const, operation: "publish" as const, action: "Made a chart", running: "Making a chart", target: "Operating margin", status: "failed" as const, href: null, startedAtMs: 1, finishedAtMs: null };
   const progress = { startedAtMs: 0, finishedAtMs: null, items: [failedStep] };
   const message = (extra: Partial<ChatMessage>): ChatMessage => ({
@@ -221,8 +242,7 @@ it("keeps an unfinished chart on Preparing while the reply streams, then draws a
   );
   const card = () => screen.getByRole("region", { name: "Chart: Operating margin" });
   const { rerender } = render(shown({}), { wrapper: TooltipProvider });
-  expect(card()).toHaveAttribute("data-state", "building");
-  expect(screen.getByRole("status")).toHaveTextContent("Preparing");
+  expect(screen.queryByRole("region", { name: "Chart: Operating margin" })).toBeNull();
   expect(screen.queryByText("Couldn't build this chart.")).toBeNull();
   expect(screen.queryByText("Could not create chart.")).toBeNull();
 

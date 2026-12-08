@@ -19,6 +19,7 @@ import type { ChatDestination, Open } from "../../chat/navigation";
 import { onTestFinished, type Mock } from "vitest";
 import { previewGridLinkAnswer, SENSITIVITY_EVIDENCE } from "../../preview/korea";
 import { endPrint } from "../print/printView";
+import { DRAIN_LIMIT_MS } from "../../chat/usePacedText";
 
 const source: KnowledgeReference = { kind: "source", recordId: "source-record", revisionId: "source-v1", objectId: "source-original", spanId: "passage-1", receiptId: "selected-receipt" };
 const read = (read_ref: string, knowledge = source): MemoryRef => ({ read_ref, kind: "source", title: "Annual report", excerpt: "Original passage", access: "exact_read", knowledge, as_of: null, section: null });
@@ -649,6 +650,7 @@ it("says what a stopped reply kept: finished steps and the text so far", () => {
 
 it("places a waiting approval in the turn after the step that asked, and keeps its settled line there", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const decide = vi.spyOn(bridge, "chatApprovalDecide").mockResolvedValue();
   const approval = (state: "waiting" | "allowed_once") => ({
     requestId: "req-1", itemId: "step-filings", connectionId: "custom-morrow", connectionName: "Morrow research tools",
     toolName: "read_company_filings", target: "Hanul Precision · 2026 Q3", state, requestedAtMs: Date.now() - 12_000,
@@ -670,7 +672,8 @@ it("places a waiting approval in the turn after the step that asked, and keeps i
   const ledger = screen.getByLabelText("Work progress");
   expect(ledger.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByLabelText("Response status")).toHaveTextContent("Waiting for you");
-  expect(screen.getAllByRole("button", { name: "Allow once" })).toHaveLength(1);
+  await user().click(within(card).getByRole("button", { name: "Allow once" }));
+  expect(decide).toHaveBeenCalledWith(expect.objectContaining({ loupist_id: "loupist-a", request_id: "req-1", decision: "once" }));
 
   // A decision settles into one line at the same place.
   const done = answer({ progress: { startedAtMs: 0, finishedAtMs: 5_000, items: items("succeeded"), approvals: [approval("allowed_once")] } });
@@ -694,12 +697,15 @@ it("places a waiting question where it was asked and settles it into one line at
   const items = (status: "running" | "succeeded") => [
     { id: "step-ask", kind: "tool" as const, toolName: "ask_user", category: "capability" as const, operation: "generic" as const, action: "Asked you a question", running: "Asking you a question", status, startedAtMs: 1, finishedAtMs: status === "succeeded" ? 4 : null, target: null, href: null },
   ];
-  const running = answer({ status: "streaming", content: "", progress: { startedAtMs: 0, items: items("running"), questions: [question("waiting")], finishedAtMs: null } });
-  const { view } = renderAnswer(running, { bridge });
+  const planPath = "outputs/margins/plan.md";
+  const running = answer({ status: "streaming", content: "", progress: { startedAtMs: 0, items: items("running"), questions: [question("waiting")], activePlanPath: planPath, finishedAtMs: null } });
+  const { view, open } = renderAnswer(running, { bridge });
   const card = await screen.findByRole("region", { name: "Question: Compare on which period?" });
   expect(card.closest(".chat-progress")).toBeNull();
   // The question tool is not a step: no ledger for a turn that only asked.
   expect(screen.queryByLabelText("Work progress")).toBeNull();
+  await user().click(screen.getByRole("button", { name: "Open the plan" }));
+  expect(destinations(open)).toContainEqual({ kind: "file", path: planPath });
   await user().click(within(card).getByRole("button", { name: /^Last 3 years/ }));
   expect(answerQuestion).toHaveBeenCalledWith(expect.objectContaining({ loupist_id: "loupist-a", request_id: "q-1", choice: 1 }));
 
@@ -735,17 +741,74 @@ it("opens a cited document read as saved work instead of expanding the old JSON 
 
 describe("the in-progress reply", () => {
   const chartStep = (status: "running" | "succeeded") => ({ id: "chart-step", kind: "tool" as const, toolName: "chart_publish", category: "artifact" as const, operation: "publish" as const, action: "Made a chart", running: "Making a chart", target: "Margins", status, startedAtMs: 1, finishedAtMs: null, href: null });
-  const draftText = "Margin fell while revenue grew.";
+  const chartRef = { artifact_id: "chart-1", revision: 1, kind: "chart", title: "Margins", digest: "a".repeat(64) } as const;
+  const taskReceipt = { task_id: "weekly-review", title: "Weekly review", revision: 1, action: "created", status: "paused",
+    schedule: { kind: "weekly", days: [1], hour: 9, minute: 0, timezone: "UTC" }, target: { kind: "new_chat" },
+    next_run_at_ms: null, use_memory: false, update_memory: false, awaiting_confirmation: true } satisfies NonNullable<ChatMessage["schedule_receipts"]>[number];
 
-  it("keeps a card published before the answer above it, live and settled", () => {
-    const live = answer({ status: "streaming", phase: "writing", content: "", draft: { id: "c9", answerLength: 0, settled: false }, progress: { startedAtMs: 0, finishedAtMs: null, items: [chartStep("running"), { id: "c9", kind: "commentary", text: draftText }] } });
-    const { view, ...props } = renderAnswer(live);
-    const article = view.container.querySelector("article")!;
-    const order = () => [...article.querySelectorAll(":scope > [data-turn-item]")].map((block) => block.getAttribute("data-turn-item"));
-    expect(order()).toEqual(["tools", "card", "prose"]);
-    expect(screen.getByRole("region", { name: "Chart: Margins" })).toHaveAttribute("aria-busy", "true");
-    view.rerender(<TooltipProvider><ChatMessageCard {...props} message={answer({ content: draftText, answer_key: "c9", artifact_refs: [{ artifact_id: "chart-1", revision: 1, kind: "chart", title: "Margins", digest: "a".repeat(64) }], progress: { startedAtMs: 0, finishedAtMs: 9, items: [chartStep("succeeded")] } })} /></TooltipProvider>);
-    expect(order()).toEqual(["tools", "card", "prose"]);
+  it.each(["bot", "session"] as const)("reveals result cards after the last words commit in %s", async (kind) => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const { catalog } = await bridge.marketplaceSnapshot();
+    const connection = catalog.entries.find(entry => entry.name === "World Bank Indicators")!;
+    const owner = { id: "loupist-a", name: "Loupist" };
+    const initial = "Margin fell. [Download the data](reports/summary.csv).";
+    const content = `${initial}\n\n${"More words follow here. ".repeat(20)}\n\nLast words.`;
+    const items = [
+      chartStep("succeeded"),
+      { ...chartStep("succeeded"), id: "grid-step", toolName: "grid_publish", target: "Quarterly data" },
+      { ...chartStep("succeeded"), id: "setup", toolName: "connection_setup", target: connection.id },
+      { ...chartStep("succeeded"), id: "file", toolName: "write", category: "files", operation: "write", filePath: "reports/summary.csv" },
+    ] satisfies NonNullable<ChatMessage["progress"]>["items"];
+    const live = answer({ status: "streaming", phase: "writing", content: initial,
+      artifact_refs: [
+        chartRef,
+        { ...chartRef, artifact_id: "grid-1", kind: "grid", title: "Quarterly data" },
+        { ...chartRef, artifact_id: "doc-1", kind: "markdown", title: "Margin memo" },
+      ],
+      schedule_receipts: [taskReceipt],
+      offers: [{ id: "offer", preset: "filings-and-results", assetId: "asset", assetName: "Solsup Foods",
+        reason: "Upcoming earnings", createdAtMs: Date.now(), expiresAtMs: Date.now() + 60_000 }],
+      progress: { startedAtMs: 0, finishedAtMs: null, items },
+    });
+    const wrap = (message: ChatMessage) => <ChatSurfaceProvider value={kind === "bot" ? { kind, loupist: owner } : { kind }}>
+      <TooltipProvider><ChatMessageCard message={message} bridge={bridge} loupistId={owner.id} loupistName={owner.name} chatId="chat-a"
+        workspacePath="/research" onReadAttachment={vi.fn()} researchSessions={[{ chatId: "child", title: "Margin research" }]} /></TooltipProvider>
+    </ChatSurfaceProvider>;
+    const resultNames = [
+      ["region", "Chart: Margins"], ["region", "Table: Quarterly data"], ["region", /^Set up /u],
+      ["button", "Margin research"], ["article", "Scheduled task: Weekly review"], ["group", "Files"], ["button", "Open document Margin memo"],
+    ] as const;
+    const noResults = () => {
+      for (const [role, name] of resultNames) expect(screen.queryByRole(role, { name })).toBeNull();
+      expect(screen.queryByText("Upcoming earnings")).toBeNull();
+    };
+
+    vi.useFakeTimers();
+    try {
+      const view = renderWithOpen(wrap(live));
+      await act(async () => {});
+      const prose = screen.getByText(/Margin fell\./u).closest('[data-turn-item="prose"]')!;
+      expect(prose).toBeVisible();
+      noResults();
+      view.rerender(wrap({ ...live, content }));
+      view.rerender(wrap({ ...live, status: "complete", content, progress: { ...live.progress!, finishedAtMs: 8 } }));
+      expect(screen.getByTestId("turn-live")).toHaveTextContent("Writing");
+      expect(screen.queryByText("Last words.")).toBeNull();
+      noResults();
+      await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+
+      const last = screen.getByText("Last words.");
+      expect(last.closest('[data-turn-item="prose"]')).toBe(prose);
+      if (kind === "bot") expect(prose.closest("article")).not.toHaveAttribute("data-has-card");
+      const results = [...resultNames.map(([role, name]) => screen.getByRole(role, { name })), screen.getByText("Upcoming earnings")];
+      for (const result of results) {
+        expect(last.compareDocumentPosition(result) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(result.closest('[data-turn-item="card"]')).toHaveAttribute("data-enter", "true");
+      }
+      for (const [index, result] of results.slice(1).entries()) {
+        expect(results[index]!.compareDocumentPosition(result) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      }
+    } finally { vi.useRealTimers(); }
   });
 
   /** The settled answer as the reply streamed it: its text arriving in the draft, its results already retained. */
@@ -823,73 +886,71 @@ describe("the in-progress reply", () => {
     }
   });
 
-  it("fades a card still preparing out where it stood when the reply stops, then removes it", async () => {
-    vi.useFakeTimers();
-    try {
-      const live = answer({ status: "streaming", content: "", progress: { startedAtMs: 0, finishedAtMs: null, items: [chartStep("running")] } });
-      const { view, ...props } = renderAnswer(live);
-      const article = view.container.querySelector("article")!;
-      const card = () => article.querySelector(':scope > [data-turn-item="card"]');
-      expect(card()).not.toHaveAttribute("data-leaving");
-      const stopped = { ...chartStep("running"), status: "stopped" as const, finishedAtMs: 5 };
-      view.rerender(<TooltipProvider><ChatMessageCard {...props} message={answer({ status: "aborted", content: "", progress: { startedAtMs: 0, finishedAtMs: 5, items: [stopped] } })} /></TooltipProvider>);
-      expect(card()).toHaveAttribute("data-leaving");
-      expect(card()).toHaveAttribute("aria-hidden", "true");
-      expect(screen.queryByRole("region", { name: "Chart: Margins" })).toBeNull();
-      await act(async () => { await vi.advanceTimersByTimeAsync(130); });
-      expect(card()).toBeNull();
-    } finally { vi.useRealTimers(); }
+  it.each(["complete", "aborted"] as const)("shows retained cards on a %s turn with no answer prose", (status) => {
+    const staged: ChatArtifactView = {
+      artifact: { id: "draft-chart", chat_session_id: "chat-a", kind: "chart", title: "Draft chart", current_revision: 1, created_at_ms: 0, updated_at_ms: 0 },
+      revision: { artifact_id: "draft-chart", revision: 1, digest: "b".repeat(64), source_message_id: "answer", created_at_ms: 0,
+        payload: { kind: "chart", schema: "loupist-chart/1", chart: {} as never } },
+      chart_dataset: null,
+    };
+    const live = answer({ status: "streaming", content: "", staged_artifacts: [staged], artifact_refs: [chartRef], schedule_receipts: [taskReceipt],
+      progress: { startedAtMs: 0, finishedAtMs: null, items: [{ ...chartStep("running"), target: "Draft chart" }] } });
+    const retry = vi.fn();
+    const props = { loupistId: "loupist-a", loupistName: "Loupist", chatId: "chat-a", onReadAttachment: vi.fn(), onRetry: retry };
+    const wrap = (message: ChatMessage) => <TooltipProvider><section data-turn=""><ChatMessageCard {...props} message={message} /></section></TooltipProvider>;
+    const view = renderWithOpen(wrap(live));
+    const cardBlocks = () => view.container.querySelectorAll('[data-turn-item="card"]');
+    expect(cardBlocks()).toHaveLength(0);
+    view.rerender(wrap({ ...live, progress: { ...live.progress!, items: [{ ...chartStep("succeeded"), target: "Draft chart" }] } }));
+    expect(cardBlocks()).toHaveLength(0);
+    view.rerender(wrap({ ...live, status, progress: { ...live.progress!, finishedAtMs: 5, items: [{ ...chartStep("succeeded"), target: "Draft chart" }] } }));
+    expect(cardBlocks()).toHaveLength(2);
+    expect(screen.queryByRole("region", { name: "Chart: Draft chart", hidden: true })).toBeNull();
+    expect(screen.getByRole("region", { name: "Chart: Margins" }).closest("[data-enter]")).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Scheduled task: Weekly review" })).toBeVisible();
+    expect(view.container.querySelector('[data-turn-item="prose"]')).toBeNull();
+    expect(view.container.querySelector<HTMLElement>("[data-turn]")!.style.getPropertyValue("--turn-hold")).toBe("");
+    if (status === "aborted") {
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(retry).toHaveBeenCalledOnce();
+    }
   });
 
-  it("fades a filled card out in place when the reply stops, holding the turn's height so the page stays still", async () => {
-    vi.useFakeTimers();
+  it("flushes the final word at the drain deadline before showing cards, even without an animation frame", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "Date"] });
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    vi.stubGlobal("cancelAnimationFrame", () => {});
     try {
-      const staged: ChatArtifactView = {
-        artifact: { id: "chart-1", chat_session_id: "chat-a", kind: "chart", title: "Margins", current_revision: 1, created_at_ms: 0, updated_at_ms: 0 },
-        revision: { artifact_id: "chart-1", revision: 1, digest: "a".repeat(64), source_message_id: "answer", created_at_ms: 0,
-          payload: { kind: "chart", schema: "loupist-chart/1", chart: {} as never } },
-        chart_dataset: null,
-      };
-      const filled = answer({ status: "streaming", content: "", staged_artifacts: [staged], progress: { startedAtMs: 0, finishedAtMs: null, items: [chartStep("succeeded")] } });
-      const turnOf = (message: ChatMessage, props: Omit<ReturnType<typeof renderAnswer>, "view" | "open">) =>
-        <TooltipProvider><section className="turn" data-turn-reserve=""><ChatMessageCard {...props} message={message} /></section></TooltipProvider>;
-      const running = answer({ status: "streaming", content: "", progress: { startedAtMs: 0, finishedAtMs: null, items: [chartStep("running")] } });
-      const { view, ...props } = renderAnswer(running);
-      view.rerender(turnOf(running, props));
-      view.rerender(turnOf(filled, props));
-      const turn = view.container.querySelector<HTMLElement>(".turn")!;
-      vi.spyOn(turn, "getBoundingClientRect").mockReturnValue({ height: 840.2 } as DOMRect);
-      const article = turn.querySelector("article")!;
-      const card = () => article.querySelector(':scope > [data-turn-item="card"]');
-      const shown = card()!.querySelector("section.chat-artifact-block");
-      expect(shown).toHaveAttribute("data-state", "ready");
-      view.rerender(turnOf(answer({ status: "aborted", content: "", staged_artifacts: [staged], progress: { startedAtMs: 0, finishedAtMs: 5, items: [chartStep("succeeded")] } }), props));
-      // The card the reader saw stays drawn, the same element, and fades where it stood.
-      expect(card()).toHaveAttribute("data-leaving");
-      expect(card()).toHaveAttribute("aria-hidden", "true");
-      expect(card()!.querySelector("section.chat-artifact-block")).toBe(shown);
-      expect(turn.style.getPropertyValue("--turn-hold")).toBe("841px");
-      await act(async () => { await vi.advanceTimersByTimeAsync(130); });
-      expect(card()).toBeNull();
-      // Gone, the card leaves its room: the turn keeps the height it had, so nothing below or above moves.
-      expect(turn.style.getPropertyValue("--turn-hold")).toBe("841px");
-    } finally { vi.useRealTimers(); }
-  });
-
-  it("reads Writing until the answer's last words are shown, at most 400 ms after the host finished", async () => {
-    vi.useFakeTimers();
-    try {
-      const long = `Margin fell. ${"More words follow here. ".repeat(20)}`;
+      const long = `Margin fell. ${"More words follow here. ".repeat(480)}\n\nThe final word is Reconciled.`;
       const streaming = (text: string) => answer({ status: "streaming", phase: "writing", content: "", draft: { id: "c9", answerLength: 0, settled: false }, progress: { startedAtMs: 0, finishedAtMs: null, items: [{ id: "c9", kind: "commentary", text }] } });
       const { view, ...props } = renderAnswer(streaming("Margin"));
       view.rerender(<TooltipProvider><ChatMessageCard {...props} message={streaming(long)} /></TooltipProvider>);
-      view.rerender(<TooltipProvider><ChatMessageCard {...props} message={answer({ content: long, answer_key: "c9" })} /></TooltipProvider>);
+      view.rerender(<TooltipProvider><ChatMessageCard {...props} message={answer({ content: long, answer_key: "c9", schedule_receipts: [taskReceipt] })} /></TooltipProvider>);
+      await act(async () => { await vi.advanceTimersByTimeAsync(DRAIN_LIMIT_MS - 1); });
       expect(screen.getByLabelText("Response status")).toHaveTextContent("Writing");
+      expect(screen.queryByText("The final word is Reconciled.")).toBeNull();
+      expect(screen.queryByRole("article", { name: "Scheduled task: Weekly review" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Copy answer" })).toBeNull();
-      await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
       expect(screen.queryByLabelText("Response status")).toBeNull();
+      const finalWord = screen.getByText("The final word is Reconciled.");
+      const card = screen.getByRole("article", { name: "Scheduled task: Weekly review" });
+      expect(finalWord.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(screen.getByRole("button", { name: "Copy answer" })).toBeVisible();
-    } finally { vi.useRealTimers(); }
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("settles cards immediately when all prose is in an earlier answer slice", () => {
+    const content = "Margins held.";
+    const { view, ...props } = renderAnswer(answer({ status: "streaming", content }), {
+      answerSlice: { text: "", startByte: content.length, segmentKey: "final", first: false, isFinalSegment: true },
+    });
+    view.rerender(<TooltipProvider><ChatMessageCard {...props} message={answer({ content, schedule_receipts: [taskReceipt] })} /></TooltipProvider>);
+    expect(screen.getByRole("article", { name: "Scheduled task: Weekly review" })).toBeVisible();
+    expect(screen.queryByTestId("turn-live")).toBeNull();
   });
 
   it("says a stop in one quiet line with Try again, and keeps a failure's text with a hint", () => {
@@ -975,7 +1036,7 @@ describe("a paragraph that is only one link", () => {
     expect(destinations(open).at(-1)).toEqual({ kind: "evidence", evidence: results });
   });
 
-  it("after a published card keeps the number after it on its own check", async () => {
+  it("keeps each number in the answer on its own check when a chart was published", async () => {
     const chart = { id: "chart-step", kind: "tool" as const, toolName: "chart_publish", category: "artifact" as const, operation: "publish" as const, action: "Made a chart", target: "Margins", status: "succeeded" as const, startedAtMs: 1, finishedAtMs: 2, href: null };
     const content = `[Q3 2026 results release](#evidence-${release.id})\n\nMargin was [14.8%](#evidence-${release.id}), down from [15.1%](#evidence-${release.id}).`;
     const { view } = renderAnswer(answer({ content, evidence_refs: [release],
@@ -985,7 +1046,7 @@ describe("a paragraph that is only one link", () => {
         { link_index: 2, text: "15.1%", evidence_id: release.id, kind: "data", status: "differs", nearest: "15.2%" },
       ] }));
     const article = view.container.querySelector("article")!;
-    expect([...article.querySelectorAll(":scope > [data-turn-item]")].map((block) => block.getAttribute("data-turn-item"))).toEqual(["tools", "card", "prose"]);
+    expect([...article.querySelectorAll(":scope > [data-turn-item]")].map((block) => block.getAttribute("data-turn-item"))).toEqual(["tools", "prose", "card"]);
     const chips = within(article.querySelector<HTMLElement>(':scope > [data-turn-item="prose"]')!).getAllByTestId("number-chip");
     expect(chips.map((chip) => [chip.textContent, chip.getAttribute("data-status")])).toEqual([["14.8%", "matched"], ["15.1%", "differs"]]);
   });
@@ -1076,39 +1137,58 @@ describe("answer export (plan 4.7)", () => {
   });
 });
 
-it("renders a forwarded question receipt while Bot's footer is live", () => {
-  const pending = answer({ status: "streaming", schedule_receipts: [{ task_id: "bot-handoff-future", title: "Choose a day",
+it("shows a forwarded question receipt once its Bot reply settles", () => {
+  const pending = answer({ status: "streaming", content: "", schedule_receipts: [{ task_id: "bot-handoff-future", title: "Choose a day",
     question: "Which day?" }] });
-  renderWithOpen(<ChatSurfaceProvider value={{ kind: "bot", loupist: { id: "desk", name: "Desk" } }}>
-    <TooltipProvider><ChatMessageCard message={pending} loupistId="desk" chatId="home" loupistName="Desk" onReadAttachment={vi.fn()} /></TooltipProvider>
-  </ChatSurfaceProvider>);
+  const wrap = (message: ChatMessage) => <ChatSurfaceProvider value={{ kind: "bot", loupist: { id: "desk", name: "Desk" } }}>
+    <TooltipProvider><ChatMessageCard message={message} loupistId="desk" chatId="home" loupistName="Desk" onReadAttachment={vi.fn()} /></TooltipProvider>
+  </ChatSurfaceProvider>;
+  const view = renderWithOpen(wrap(pending));
+  expect(screen.queryByText("Choose a day")).toBeNull();
+  view.rerender(wrap({ ...pending, status: "complete" }));
   expect(screen.getByText("Choose a day")).toBeVisible();
 });
 
-
-it("mounts a committed Bot proposal immediately when the receipt arrives during streaming", async () => {
+it("holds a committed Bot proposal until its reply settles, then enables its action", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const owner = MOCK_LOUPISTS[0]!;
   const task = await bridge.proposeScheduledTask({
     loupist_id: owner.id, title: "Check inventory", prompt: "Review inventory.", schedule: { kind: "weekly", days: [1], hour: 8, minute: 0, timezone: "UTC" },
     target: { kind: "new_chat" }, model_profile_id: "model", thinking_level: "medium", run_options: {}, use_memory: true, update_memory: false, status: "active",
   });
-  const pending = answer({ status: "streaming", schedule_receipts: [{
+  const pending = answer({ status: "streaming", content: "", schedule_receipts: [{
     task_id: task.id, title: task.title, action: "created", revision: task.revision, schedule: task.schedule, target: task.target, next_run_at_ms: null,
     awaiting_confirmation: true, status: "paused", use_memory: true, update_memory: false,
   }] });
-  function BotTurn() {
+  function BotTurn({ message }: { message: ChatMessage }) {
     const tasks = useBotScheduleTasks(bridge, owner.id);
     return <ChatExecutionProvider value={{ bridge, loupistId: owner.id, threadId: "home", surface: "bot", theme: "light", active: true }}>
       <ChatSurfaceProvider value={{ kind: "bot", loupist: { id: owner.id, name: owner.name } }}>
         <BotScheduleTasks.Provider value={tasks}>
-          <TooltipProvider><ChatMessageCard message={pending} loupistId={owner.id} chatId="home" loupistName={owner.name} bridge={bridge} onReadAttachment={vi.fn()} /></TooltipProvider>
+          <TooltipProvider><ChatMessageCard message={message} loupistId={owner.id} chatId="home" loupistName={owner.name} bridge={bridge} onReadAttachment={vi.fn()} /></TooltipProvider>
         </BotScheduleTasks.Provider>
       </ChatSurfaceProvider>
     </ChatExecutionProvider>;
   }
-  renderWithOpen(<BotTurn />);
+  const view = renderWithOpen(<BotTurn message={pending} />);
+  await act(async () => {});
+  expect(screen.queryByRole("article", { name: "Scheduled task: Check inventory" })).toBeNull();
+  view.rerender(<BotTurn message={{ ...pending, status: "complete" }} />);
   expect(await screen.findByRole("button", { name: "Turn on" })).toBeEnabled();
+});
+
+it("shows a learning handoff post only when its Bot turn has settled", () => {
+  const pending = answer({ status: "streaming", content: "Track margins.", learning_question: {
+    kind: "learning", request: "Track margins.", subjects: [], source_chat_id: "research", source_message_id: "request", handoff_id: "answer",
+  } });
+  const wrap = (message: ChatMessage) => <ChatSurfaceProvider value={{ kind: "bot", loupist: { id: "desk", name: "Desk" } }}>
+    <TooltipProvider><ChatMessageCard message={message} loupistId="desk" chatId="home" loupistName="Desk" onReadAttachment={vi.fn()} /></TooltipProvider>
+  </ChatSurfaceProvider>;
+  const view = renderWithOpen(wrap(pending));
+  expect(screen.queryByText("Learning program request")).toBeNull();
+  expect(screen.getByText("Track margins.")).toBeVisible();
+  view.rerender(wrap({ ...pending, status: "complete" }));
+  expect(screen.getByText("Learning program request")).toBeVisible();
 });
 
 it("marks Bot turns with attached offer or ask cards as data-has-card for borderless prose while leaving plain Bot turns bubbled (P2-7)", () => {
