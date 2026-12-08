@@ -5,6 +5,9 @@ import { isEmptyChatThreadId } from "./emptyChat";
 
 const windowVisible = () => document.visibilityState !== "hidden";
 
+export const ACTIVE_POLL_MS = 2_000;
+export const IDLE_POLL_MS = 30_000;
+
 /** Discover native work without changing the selected Chat, draft or reader. */
 export function useScheduledRuns(bridge: LoupistBridge, loupistId: string | null, chat: ChatSessions) {
   const tracked = useRef(new Map<string, ScheduledRun>());
@@ -37,24 +40,39 @@ export function useScheduledRuns(bridge: LoupistBridge, loupistId: string | null
     if (!loupistId) return;
     let active = true;
     let polling = false;
-    let timer: ReturnType<typeof setTimeout>;
+    let repoll = false;
+    let hasRunning = false;
+    let lastPollFailed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     // A host write the last refresh could not read; the next poll reads it again.
     let unread = false;
     const refreshAfterHostWrite = () => refreshThreads(loupistId).then(() => { unread = false; }, () => { unread = true; });
     const scheduleNextPoll = () => {
       clearTimeout(timer);
-      if (active) timer = setTimeout(() => void poll(), windowVisible() ? 2_000 : 30_000);
+      timer = undefined;
+      if (!active || !windowVisible()) return;
+      const delay = hasRunning || runRegistry.hasMemoryWaiters || unread || lastPollFailed
+        ? ACTIVE_POLL_MS
+        : IDLE_POLL_MS;
+      timer = setTimeout(() => void poll(), delay);
     };
     const poll = async () => {
-      if (!active || polling) return;
+      if (!active || !windowVisible()) return;
+      if (polling) {
+        repoll = true;
+        return;
+      }
       clearTimeout(timer);
+      timer = undefined;
       polling = true;
       const checkingMemory = runRegistry.hasMemoryWaiters;
       if (checkingMemory) void runRegistry.hydrateLoupist(loupistId);
       try {
         const runs = await bridge.scheduledTasksActivity({ loupist_id: loupistId });
         if (!active) return;
+        lastPollFailed = false;
         const running = runs.filter((run) => run.status === "running");
+        hasRunning = running.length > 0;
         const titles = running.map((run) => run.task_title);
         setActivity(current => {
           if (!titles.length) return null;
@@ -79,25 +97,54 @@ export function useScheduledRuns(bridge: LoupistBridge, loupistId: string | null
           for (const run of runs) tracked.current.set(run.run_id, run);
         }
       } catch {
+        lastPollFailed = true;
         // Retain run identities and retry; a discovery failure is not completion.
       } finally {
         polling = false;
-        scheduleNextPoll();
+        if (repoll && active && windowVisible()) {
+          repoll = false;
+          void poll();
+        } else {
+          scheduleNextPoll();
+        }
       }
     };
     const visibilityChanged = () => {
       if (windowVisible()) void poll();
-      else scheduleNextPoll();
+      else {
+        clearTimeout(timer);
+        timer = undefined;
+      }
     };
-    const focused = () => { void poll(); };
-    void poll();
+    const focused = () => {
+      if (windowVisible()) void poll();
+    };
+    if (windowVisible()) void poll();
     document.addEventListener("visibilitychange", visibilityChanged);
     window.addEventListener("focus", focused);
-    const unsubscribe = bridge.onInboxChanged(event => {
-      if (event.loupistId === loupistId) void refreshAfterHostWrite();
-      else if (threadsByLoupistRef.current[event.loupistId]) void refreshThreads(event.loupistId).catch(() => undefined);
+    const stopWaiters = runRegistry.onMemoryWaiter?.(() => {
+      if (active && windowVisible()) scheduleNextPoll();
     });
-    return () => { active = false; clearTimeout(timer); document.removeEventListener("visibilitychange", visibilityChanged); window.removeEventListener("focus", focused); unsubscribe(); };
+    const unsubscribe = bridge.onInboxChanged(event => {
+      if (event.loupistId === loupistId) {
+        if (!windowVisible()) {
+          unread = true;
+          return;
+        }
+        void refreshAfterHostWrite();
+        void poll();
+      } else if (threadsByLoupistRef.current[event.loupistId] && windowVisible()) {
+        void refreshThreads(event.loupistId).catch(() => undefined);
+      }
+    });
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibilityChanged);
+      window.removeEventListener("focus", focused);
+      stopWaiters?.();
+      unsubscribe();
+    };
   }, [bridge, chatRegistry, loupistId, refreshThreads, runRegistry, threadsByLoupistRef]);
 
   return { refreshThreads, runningTitles: activity?.loupistId === loupistId ? activity.titles : undefined };

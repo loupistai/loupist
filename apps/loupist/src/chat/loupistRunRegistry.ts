@@ -43,6 +43,7 @@ export class LoupistRunRegistry {
   readonly #monitors = new Map<string, number>();
   readonly #abortRetries = new Map<string, number>();
   readonly #memoryWaiters = new Map<string, { loupistId: string; resume: () => boolean }>();
+  readonly #waiterListeners = new Set<() => void>();
   readonly #epochs = new Map<string, number>();
   #disposed = false;
   #generation = 0;
@@ -88,6 +89,7 @@ export class LoupistRunRegistry {
     this.#abortRetries.clear();
     this.#listeners.clear();
     this.#memoryWaiters.clear();
+    this.#waiterListeners.clear();
   }
   removeLoupist(loupistId: string) {
     for (const threadId of Object.keys(this.getLoupistSnapshot(loupistId).chats))
@@ -140,8 +142,13 @@ export class LoupistRunRegistry {
   }
   /** The existing activity poll also serves queued instructions, across visits to Chats. */
   get hasMemoryWaiters() { return this.#memoryWaiters.size > 0; }
+  onMemoryWaiter(listener: () => void) {
+    this.#waiterListeners.add(listener);
+    return () => { this.#waiterListeners.delete(listener); };
+  }
   readonly waitForMemory = (loupistId: string, threadId: string, resume: () => boolean) => {
     this.#memoryWaiters.set(timerKey(loupistId, threadId), { loupistId, resume });
+    for (const listener of this.#waiterListeners) listener();
   };
 
   async #readActivities() {

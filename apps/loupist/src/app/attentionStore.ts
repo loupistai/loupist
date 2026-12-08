@@ -103,7 +103,7 @@ class AttentionStore {
     midnight.setHours(24, 0, 0, 0);
     const next = snapshot.items.reduce((deadline, row) => row.expiresAtMs && row.expiresAtMs > now
       ? Math.min(deadline, row.expiresAtMs) : deadline, midnight.getTime());
-    this.deadline = setTimeout(() => { void this.refresh(); }, next - now + 1);
+    this.deadline = setTimeout(() => { if (document.visibilityState !== "hidden") void this.refresh(); }, next - now + 1);
   }
 
   private receive = (snapshot: AttentionSnapshot) => {
@@ -120,6 +120,7 @@ class AttentionStore {
   };
 
   private onChange = () => { void this.refresh(); };
+  private onPeriodicRefresh = () => { if (document.visibilityState !== "hidden") this.onChange(); };
   private onVisibility = () => { if (document.visibilityState === "visible") this.onChange(); };
 
   private start() {
@@ -141,7 +142,7 @@ class AttentionStore {
     window.addEventListener("pageshow", this.onChange);
     document.addEventListener("visibilitychange", this.onVisibility);
     window.addEventListener(CONFIG_CHANGED_EVENT, this.onChange);
-    this.interval = setInterval(this.onChange, refreshPeriod);
+    this.interval = setInterval(this.onPeriodicRefresh, refreshPeriod);
   }
 
   private stop() {

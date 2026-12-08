@@ -291,7 +291,10 @@ export function useNativeBrowserTabs({
         managedBrowserIdsRef.current = currentIds;
 
         const surface = surfaceRef.current;
-        const occluded = surface.menuOpen || hasFloatingOverlay(viewportRef.current);
+        const occluded =
+          surface.menuOpen ||
+          hasFloatingOverlay(viewportRef.current) ||
+          (typeof document !== "undefined" && document.hidden);
         const requests = [
           ...currentTabs.map((tab) => ({
             tab_id: tab.native_id!,
@@ -324,9 +327,20 @@ export function useNativeBrowserTabs({
             sentBoundsRef.current.set(request.tab_id, key);
             try {
               await bridge.browserTabSetBounds(request);
-            } catch {
+            } catch (cause) {
               if (sentBoundsRef.current.get(request.tab_id) === key) {
                 sentBoundsRef.current.delete(request.tab_id);
+              }
+              if (commandErrorCode(cause) === "not_found" && mountedRef.current) {
+                managedBrowserIdsRef.current.delete(request.tab_id);
+                const localTab = currentTabs.find((tab) => tab.native_id === request.tab_id);
+                if (localTab) {
+                  onUpdateTab(localTab.id, (tab) =>
+                    tab.kind === "browser" && tab.native_id === request.tab_id
+                      ? { ...tab, native_id: undefined, loading: request.visible }
+                      : tab,
+                  );
+                }
               }
             }
           }),
@@ -337,7 +351,7 @@ export function useNativeBrowserTabs({
     } finally {
       boundsSyncingRef.current = false;
     }
-  }, [bridge]);
+  }, [bridge, onUpdateTab]);
 
   const scheduleBounds = useCallback(() => {
     boundsDirtyRef.current = true;
@@ -378,6 +392,12 @@ export function useNativeBrowserTabs({
     });
     return () => observer.disconnect();
   }, [hasBrowserTabs, open, scheduleBounds]);
+
+  useEffect(() => {
+    if (!hasBrowserTabs || typeof document === "undefined") return;
+    document.addEventListener("visibilitychange", scheduleBounds);
+    return () => document.removeEventListener("visibilitychange", scheduleBounds);
+  }, [hasBrowserTabs, scheduleBounds]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -423,6 +443,15 @@ export function useNativeBrowserTabs({
         await bridge.browserTabNavigate(activeTab.native_id, url);
       }
     } catch (cause) {
+      if (commandErrorCode(cause) === "not_found") {
+        if (activeTab.native_id) managedBrowserIdsRef.current.delete(activeTab.native_id);
+        onUpdateTab(activeTab.id, (tab) =>
+          tab.kind === "browser"
+            ? { ...tab, native_id: undefined, loading: true, error: undefined }
+            : tab,
+        );
+        return;
+      }
       onUpdateTab(activeTab.id, (tab) =>
         tab.kind === "browser"
           ? {
@@ -468,6 +497,15 @@ export function useNativeBrowserTabs({
       if (action === "reload") await bridge.browserTabReload(activeTab.native_id);
       else await bridge.browserTabHistory(activeTab.native_id, action);
     } catch (cause) {
+      if (commandErrorCode(cause) === "not_found") {
+        managedBrowserIdsRef.current.delete(activeTab.native_id);
+        onUpdateTab(activeTab.id, (tab) =>
+          tab.kind === "browser"
+            ? { ...tab, native_id: undefined, loading: action === "reload", error: undefined }
+            : tab,
+        );
+        return;
+      }
       onUpdateTab(activeTab.id, (tab) =>
         tab.kind === "browser"
           ? { ...tab, error: browserFailureMessage(cause, t("useNativeBrowserTabs.browserNavigationFailed")) }

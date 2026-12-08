@@ -267,4 +267,54 @@ describe("Native browser lifecycle", () => {
       overlay.remove();
     }
   });
+
+  it("hides active native browser bounds when the document becomes hidden and restores when visible", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    vi.spyOn(bridge, "browserTabOpen").mockResolvedValue(native);
+    const setBounds = vi.spyOn(bridge, "browserTabSetBounds").mockResolvedValue(undefined);
+    let hidden = false;
+    vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    const { result } = setup(bridge);
+
+    await waitFor(() => expect(result.current.current.tabs[0]).toMatchObject({ native_id: native.tab_id }));
+    await waitFor(() => expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ tab_id: native.tab_id, visible: true })));
+
+    hidden = true;
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await waitFor(() => expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ tab_id: native.tab_id, visible: false })));
+
+    hidden = false;
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await waitFor(() => expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ tab_id: native.tab_id, visible: true })));
+  });
+
+  it("transparently reopens a native browser tab if its child webview was reaped while hidden", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const reopened: BrowserTabState = { ...native, tab_id: "reopened-browser" };
+    let hidden = false;
+    vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    const open = vi.spyOn(bridge, "browserTabOpen")
+      .mockResolvedValueOnce(native)
+      .mockResolvedValueOnce(reopened);
+    const setBounds = vi.spyOn(bridge, "browserTabSetBounds")
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce({ code: "not_found", message: "Browser tab was not found" })
+      .mockResolvedValue(undefined);
+    const { result } = setup(bridge);
+
+    await waitFor(() => expect(result.current.current.tabs[0]).toMatchObject({ native_id: native.tab_id }));
+    await waitFor(() => expect(setBounds).toHaveBeenCalledWith(expect.objectContaining({ tab_id: native.tab_id, visible: true })));
+
+    // Hide while idle, then return after the host reaped the hidden child webview.
+    hidden = true;
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await waitFor(() => expect(setBounds).toHaveBeenCalledWith(expect.objectContaining({ tab_id: native.tab_id, visible: false })));
+
+    hidden = false;
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.current.tabs[0]).toMatchObject({ native_id: reopened.tab_id, error: undefined }));
+    await waitFor(() => expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ tab_id: reopened.tab_id, visible: true })));
+  });
 });
