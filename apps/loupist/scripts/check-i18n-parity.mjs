@@ -49,6 +49,7 @@ const allowedTerms = new Map([
   ["Tradier", "Market data provider"],
   ["Trading Economics", "Full economic data provider name"],
   ["World Bank", "Full source institution name"],
+  ["Microsoft Store", "Windows app store product name"],
   ["Office", "Document product family"],
   ["Word", "Document product name"],
   ["PowerPoint", "Presentation product name"],
