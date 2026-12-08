@@ -178,7 +178,6 @@ function AssetBriefDrawerContent({
   const lastWorldActivity = useRef(mapProcessing?.kind);
 
   const assetId = page?.asset.assetId;
-  const korean = language.toLowerCase().startsWith("ko");
   const names = useAssetNames(bridge, loupistId);
   const attention = useAttentionState(bridge);
   const { tasks: attentionTasks, refresh: refreshAttentionTasks, unavailable: attentionUnavailable } = useBotScheduleTasks(bridge, loupistId);
@@ -225,7 +224,7 @@ function AssetBriefDrawerContent({
       ? { loupistId, assetId: confirmed.current, storedOnly: true }
       : openRequest({ loupistId, assetId: target.assetId, ticker: target.ticker });
     if (!online) request.storedOnly = true;
-    const nameData = confirmed.current ? null : preloadAssetNames(bridge, loupistId, korean);
+    const nameData = confirmed.current ? null : preloadAssetNames(bridge, loupistId, language);
     void Promise.resolve()
       .then(() => bridge.assetPageGet(request))
       .then(async loaded => {
@@ -246,7 +245,7 @@ function AssetBriefDrawerContent({
         setFailure(code === "unknown_asset" ? "unknown" : code === "ambiguous_asset" ? "ambiguous" : "load");
       });
     return () => { live = false; };
-  }, [bridge, loupistId, target.assetId, target.ticker, reload, online, korean]);
+  }, [bridge, loupistId, target.assetId, target.ticker, reload, online, language]);
 
   useEffect(() => {
     if (!page) return;
@@ -645,9 +644,10 @@ function AssetBriefDrawerContent({
 
   const activeWorld = page?.entityId && worldBrief?.entityId === page.entityId ? worldBrief : null;
   const worldDescription = activeWorld?.entity?.description?.trim() || null;
+  const worldName = activeWorld?.entity?.name ?? "";
   const parsedSummary = useMemo(
-    () => parseWorldSummary(worldDescription, language),
-    [worldDescription, language],
+    () => parseWorldSummary(worldDescription, language, [worldName, name, page?.asset.name ?? ""]),
+    [worldDescription, language, worldName, name, page?.asset.name],
   );
 
   const briefItems = useMemo((): BriefItem[] => {

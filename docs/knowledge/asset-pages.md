@@ -159,8 +159,10 @@ Both price surfaces read stored points solely for the previous-close comparison.
 The brief shows the World description, the latest read with its evidence and Undo
 when available, and up to four facts or changes with Sources. The brief uses the same
 status labels for World facts and changes, including the stated validity end date for
-ended facts. It retains changes that disagree with the summary or describe a different
-date. Summary formatting preserves quantities and source URLs. While World is reading
+ended facts. An added or active fact is hidden only when its wording repeats a summary
+clause after case, whitespace and final-period normalization. Summary formatting preserves
+quantities and source URLs. An issuer header is omitted only when its name matches the
+asset or World entity and its parenthesized fields contain identifiers. While World is reading
 and there is no brief yet, the drawer shows
 learning progress. Once idle, an empty brief offers an editable research draft. The drawer
 refreshes its stored read when World finishes building. View in World opens the matched

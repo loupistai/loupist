@@ -294,6 +294,7 @@ it("places the top-left Loupist switcher tooltip below the button instead of via
   const switcher = screen.getByTestId("loupist-header-identity");
   expect(switcher).not.toHaveAttribute("title");
 
+  fireEvent.focus(window);
   await user.hover(switcher);
   const tooltip = await screen.findByRole("tooltip");
   expect(tooltip).toHaveTextContent("Switch Loupist, its settings or a new one");
@@ -304,6 +305,30 @@ it("places the top-left Loupist switcher tooltip below the button instead of via
   fireEvent.keyDown(switcher, { key: "Enter" });
   expect(await screen.findByRole("menuitem", { name: "New Loupist" })).toBeVisible();
   expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+it.each(["window blur", "element blur", "pointer leave", "Escape"])("cancels pending switcher hover on %s", reason => {
+  vi.useFakeTimers();
+  try {
+    renderNav();
+    const trigger = screen.getByTestId("loupist-header-identity");
+    fireEvent.focus(window);
+    fireEvent.pointerMove(trigger, { pointerType: "mouse" });
+    act(() => vi.advanceTimersByTime(150));
+    if (reason === "window blur") fireEvent.blur(window);
+    if (reason === "element blur") fireEvent.blur(trigger);
+    if (reason === "pointer leave") fireEvent.pointerLeave(trigger);
+    if (reason === "Escape") fireEvent.keyDown(window, { key: "Escape" });
+    act(() => vi.advanceTimersByTime(300));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    fireEvent.focus(window);
+    fireEvent.pointerMove(trigger, { pointerType: "mouse" });
+    act(() => vi.advanceTimersByTime(300));
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Switch Loupist");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("keeps sidebar search and icon controls free of native title tooltips over traffic lights, showing search tooltip only when collapsed", async () => {

@@ -27,7 +27,7 @@ describe("briefFormat", () => {
   });
 
   it("parses legacy semicolon-packed World dumps into structured scannable bullets without the identity header", () => {
-    const parsed = parseWorldSummary(HANMI_RAW_SUMMARY, "ko");
+    const parsed = parseWorldSummary(HANMI_RAW_SUMMARY, "ko", ["Hanmi Semiconductor"]);
     expect(parsed.prose).toBeNull();
     expect(parsed.bullets.length).toBeGreaterThanOrEqual(6);
     expect(parsed.bullets[0]?.lead).toBe("Plant 7 (2026-11-30 corr. of 2025-06-20)");
@@ -50,10 +50,31 @@ describe("briefFormat", () => {
     expect(short).toEqual({ prose: "Global memory semiconductor and foundry leader.", bullets: [] });
   });
 
-  it("detects redundant added feed clauses already summarized in the World description", () => {
-    expect(isRedundantBriefItem(SK_HYNIX_CONTRACT_FEED, HANMI_RAW_SUMMARY)).toBe(true);
-    expect(isRedundantBriefItem("Macquarie Asia Conference 2026 meetings in Boston, New York, San Francisco.", HANMI_RAW_SUMMARY)).toBe(true);
+  it("keeps paraphrases and drops only an identical normalized fact", () => {
+    expect(isRedundantBriefItem(SK_HYNIX_CONTRACT_FEED, HANMI_RAW_SUMMARY)).toBe(false);
+    expect(isRedundantBriefItem("Macquarie Asia Conference 2026 meetings in Boston, New York, San Francisco.", HANMI_RAW_SUMMARY)).toBe(false);
+    expect(isRedundantBriefItem("  sk HYNIX   sales.", HANMI_RAW_SUMMARY)).toBe(true);
     expect(isRedundantBriefItem("Company delayed Plant 8 groundbreaking by two quarters due to permitting.", HANMI_RAW_SUMMARY)).toBe(false);
+  });
+
+  it.each([
+    ["Annual revenue guidance is 5% for the memory segment.", "Annual revenue guidance is 50% for the memory segment."],
+    ["Company is selling a plant in Seoul this year.", "Company is buying a plant in Seoul this year."],
+    ["올해 메모리 부문 매출 가이던스는 5%입니다.", "올해 메모리 부문 매출 가이던스는 50%입니다."],
+    ["회사가 올해 서울 공장을 매각한다고 발표했다.", "회사가 올해 서울 공장을 매입한다고 발표했다."],
+    ["Net margin: -5%.", "Net margin: +5%."],
+    ["5% annual guidance.", "- 5% annual guidance."],
+  ])("preserves distinct financial facts: %s", (first, second) => {
+    expect(isRedundantBriefItem(first, second)).toBe(false);
+  });
+
+  it.each([
+    ["삼성전자가 배당금을 지급했다 (005930:KS).", "삼성전자"],
+    ["애플 배당금 지급 (AAPL:US).", "애플"],
+    ["Apple Paid Dividends (AAPL:US).", "Apple"],
+  ])("keeps a dividend sentence followed by ticker metadata: %s", (sentence, name) => {
+    const parsed = parseWorldSummary(sentence + " Revenue: 5%; guidance unchanged.", "ko", [name]);
+    expect(parsed.bullets[0]?.text).toBe(sentence.slice(0, -1));
   });
 
   it("keeps a distinct event despite shared project, amount and counterparty", () => {

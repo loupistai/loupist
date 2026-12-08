@@ -5,7 +5,7 @@
  */
 import type { AssetPage, AssetPricePoint, AssetRow, AssetStoredPrice } from "../../contracts/assets";
 import type { LoupistBridge, ScheduledTaskListItem } from "../../types";
-import { rememberAssetEntities } from "../assets/assetName";
+import type { AssetNameData } from "../assets/assetName";
 
 export const ROW_READS = 4;
 export const INITIAL_HYDRATE_LIMIT = 12;
@@ -33,6 +33,7 @@ export function enqueueRowRead<T>(work: () => Promise<T>): Promise<T> {
 
 export type FollowingSnapshot = {
   assets: AssetRow[];
+  assetNames: AssetNameData;
   prices: Map<string, AssetStoredPrice>;
   quoteState: "loading" | "loaded" | "failed";
   tasks: ScheduledTaskListItem[];
@@ -59,6 +60,7 @@ export function writeFollowingCache(
   const existing = byLoupist.get(loupistId);
   if (!existing && !patch.assets) return;
   const next: FollowingSnapshot = {
+    assetNames: patch.assetNames ?? existing?.assetNames ?? {},
     assets: patch.assets ?? existing?.assets ?? [],
     prices: patch.prices ? new Map(patch.prices) : existing?.prices ?? new Map(),
     quoteState: patch.quoteState ?? existing?.quoteState ?? "loading",
@@ -73,8 +75,7 @@ export function writeFollowingCache(
 }
 
 /**
- * Hydrate stored `AssetPage` snapshots for a bounded slice of rows in parallel under `ROW_READS`,
- * registering resolved `entityId` links so left-list and right-drawer names match immediately.
+ * Hydrate stored `AssetPage` snapshots for a bounded slice of rows in parallel under `ROW_READS`.
  */
 export async function hydrateAssetPages(
   bridge: LoupistBridge,
@@ -95,14 +96,9 @@ export async function hydrateAssetPages(
   );
   if (!isCurrent()) return {};
   const pages: Record<string, AssetPage | "failed"> = {};
-  const entityIds: Record<string, string | null> = {};
   for (const [assetId, view] of entries) {
     if (!view) continue;
     pages[assetId] = view;
-    if (view !== "failed") {
-      entityIds[assetId] = view.entityId ?? null;
-    }
   }
-  rememberAssetEntities(bridge, loupistId, entityIds);
   return pages;
 }

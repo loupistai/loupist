@@ -27,8 +27,7 @@ const ID_PARENS = new RegExp(`\\s*${PAREN_GROUP}`, "gu");
 const EXCHANGE_CODE = /^(?:\d{6}:\s*(?:KS|KQ|KP|KR|KONEX|KRX)|[A-Z][A-Z0-9.-]{0,9}:\s*(?:US|UW|UN|UQ|NYSE|NASDAQ))$/u;
 const REGISTRY_CODE = /^(?:0\d{7}|(?:DART\s+)?(?:corp(?:oration)?\s+code\s*:?\s*\d{8}|(?:filing|receipt)(?:\s+(?:no\.?|number))?\s*:?\s*\d{14}))$/iu;
 const ISSUER_ALIAS = /^(?:\(주\)|㈜)?\s*[가-힣]+\s*(?:\(주\)|㈜)?$/u;
-const COMPANY_NAME = /^(?:[\p{Lu}\d][\p{L}\d.'&-]*|[가-힣\d]+|&)(?:\s+(?:[\p{Lu}\d][\p{L}\d.'&-]*|[가-힣\d]+|&)){0,4}$/u;
-const LEADING_BULLET = /^(?:[-•*]|\d+[.)])\s+/u;
+const LEADING_BULLET = /^(?:-(?!\s+[\d.$€£₩])|[•*]|\d+[.)])\s+/u;
 
 function compactFormat(value: number, language: string, currency?: "KRW" | "USD"): string {
   try {
@@ -102,16 +101,14 @@ function isIdentifierGroup(group: string): boolean {
     || (index === 0 && fields.length > 1 && ISSUER_ALIAS.test(field)));
 }
 
-function isPureIdentitySentence(sentence: string): boolean {
+function isPureIdentitySentence(sentence: string, assetNames: readonly string[]): boolean {
   const groups = [...sentence.matchAll(ID_PARENS)];
   if (groups.length !== 1) return false;
   const group = groups[0]!;
   const prefix = sentence.slice(0, group.index).trim();
   return isIdentifierGroup(group[0])
     && /^\.?$/u.test(sentence.slice(group.index + group[0].length))
-    && COMPANY_NAME.test(prefix)
-    && !FINANCIAL_CONTEXT.test(prefix)
-    && !EVENT_MARKERS.some(marker => marker.test(prefix));
+    && assetNames.some(name => normalizedFact(name) === normalizedFact(prefix));
 }
 
 function splitTopLevelColon(sentence: string): { lead?: string; body: string } {
@@ -173,7 +170,7 @@ function cleanBulletText(text: string, language: string): string {
  * or scannable structured bullets (handling both newline-bulleted summaries and legacy
  * semicolon-packed raw dumps).
  */
-export function parseWorldSummary(raw: string | null | undefined, language = "en"): ParsedWorldSummary {
+export function parseWorldSummary(raw: string | null | undefined, language = "en", assetNames: readonly string[] = []): ParsedWorldSummary {
   const trimmed = raw?.trim() ?? "";
   if (!trimmed) return { prose: null, bullets: [] };
 
@@ -192,7 +189,7 @@ export function parseWorldSummary(raw: string | null | undefined, language = "en
       const { lead, body } = splitTopLevelColon(stripped);
       const formattedLead = lead ? formatLargeAmountsInText(lead, language) : undefined;
       const formattedBody = formatLargeAmountsInText(splitSemicolonClauses(body).join(" · "), language);
-      const key = `${formattedLead ?? ""}|${formattedBody}`.toLowerCase();
+      const key = normalizedFact(rawLine);
       if (!formattedBody || seen.has(key)) continue;
       seen.add(key);
       bullets.push(formattedLead ? { lead: formattedLead, text: formattedBody } : { text: formattedBody });
@@ -212,13 +209,13 @@ export function parseWorldSummary(raw: string | null | undefined, language = "en
     const formattedLead = lead ? formatLargeAmountsInText(lead, language) : undefined;
     const formattedText = cleanBulletText(text, language);
     if (!formattedText) return;
-    const key = `${formattedLead ?? ""}|${formattedText}`.toLowerCase();
+    const key = JSON.stringify([normalizedFact(lead ?? ""), normalizedFact(text)]);
     if (seen.has(key)) return;
     seen.add(key);
     bullets.push(formattedLead ? { lead: formattedLead, text: formattedText } : { text: formattedText });
   };
 
-  const meaningful = sentences.length > 1 && isPureIdentitySentence(sentences[0]!)
+  const meaningful = sentences.length > 1 && isPureIdentitySentence(sentences[0]!, assetNames)
     ? sentences.slice(1)
     : sentences;
 
@@ -243,123 +240,21 @@ export function parseWorldSummary(raw: string | null | undefined, language = "en
   return { prose: null, bullets };
 }
 
-const SCALE_MULT: Record<string, number> = {
-  thousand: 1e3,
-  k: 1e3,
-  million: 1e6,
-  mn: 1e6,
-  m: 1e6,
-  billion: 1e9,
-  bn: 1e9,
-  b: 1e9,
-  trillion: 1e12,
-  tn: 1e12,
-  만: 1e4,
-  억: 1e8,
-  조: 1e12,
-};
-
-const SUMMARY_BOILERPLATE = new Set([
-  "with", "that", "this", "from", "have", "been", "were", "will", "into", "over", "under",
-  "single", "other", "also", "such", "about", "for", "and", "the", "concluded", "entered",
-  "signed", "contract", "agreement", "supply", "counterparty", "order", "amount", "value",
-  "excluding", "including", "billion", "million", "thousand", "trillion", "won", "krw", "usd",
-  "company", "corp", "corporation", "inc", "ltd",
-]);
-
-function significantNumTokens(text: string): string[] {
-  const tokens: string[] = [];
-  const pattern = /(\d[\d,]*(?:\.\d+)?)\s*(thousand|million|billion|trillion|bn|mn|tn|k|m|b|만|억|조)?/giu;
-  for (const match of text.matchAll(pattern)) {
-    const rawNum = Number((match[1] ?? "").replace(/,/gu, ""));
-    if (!Number.isFinite(rawNum) || rawNum === 0) continue;
-    const unit = match[2]?.toLowerCase() ?? "";
-    const scaled = rawNum * (SCALE_MULT[unit] ?? 1);
-    if (scaled < 100 && !unit) continue;
-    const digits = scaled.toExponential(2).replace(/[^\d]/gu, "").slice(0, 3);
-    if (digits.length >= 2) tokens.push(`n:${digits}`);
-  }
-  return tokens;
+// Keep signs, decimal separators, units and internal punctuation intact.
+function normalizedFact(text: string): string {
+  return text.trim().replace(/\s+/gu, " ").replace(/\.$/u, "").toLowerCase();
 }
 
-function distinctiveTokens(text: string): { all: Set<string>; anchors: Set<string> } {
-  const all = new Set<string>();
-  const anchors = new Set<string>();
-  for (const num of significantNumTokens(text)) {
-    all.add(num);
-    anchors.add(num);
-  }
-  // Capture uppercase product/model codes & capitalized proper nouns before lowercasing.
-  for (const raw of text.split(/[^\p{L}\p{N}]+/u)) {
-    if (!raw) continue;
-    const lower = raw.toLowerCase();
-    if (SUMMARY_BOILERPLATE.has(lower) || /^\d{4}$/u.test(lower)) continue;
-    const isCode = /[A-Za-z]\d|\d[A-Za-z]/u.test(raw) || (raw.length >= 4 && raw === raw.toUpperCase() && /[A-Z]/u.test(raw));
-    if (isCode && raw.length >= 3) {
-      all.add(lower);
-      anchors.add(lower);
-    } else if (lower.length >= 4) {
-      all.add(lower);
-    }
-  }
-  return { all, anchors };
-}
-
-// Keep the decisive parts of an event even when they are short or rare enough to miss token overlap.
-const EVENT_MARKERS = [
-  /\b(?:not|no|never|without|\w+n['’]t)\b|않|아니|없/iu,
-  /\b(?:approv\w*|authoriz\w*|greenlit)\b|승인|허가/iu,
-  /\b(?:cancel\w*|scrap\w*|terminat\w*|withdraw\w*|withdrew|rescind\w*|revok\w*|abandon\w*|call(?:ed|ing)? off)\b|취소|철회|해지|중단/iu,
-  /\b(?:reject\w*|denied|denies|refus\w*)\b|거절|불허|반려/iu,
-  /\b(?:delay\w*|postpon\w*|suspend\w*|defer\w*|paus\w*|pending)\b|연기|보류|지연/iu,
-  /\b(?:propos\w*|plan(?:ned|ning|s)?|expect\w*|forecast\w*)\b|예정|계획|전망/iu,
-  /\b(?:complet\w*|finish\w*|settled)\b|완료|완공/iu,
-  /\b(?:cut\w*|reduc\w*|lower\w*|declin\w*|fell|fall\w*|decreas\w*|drop\w*|downgrad\w*)\b|인하|감소|하락|하향/iu,
-  /\b(?:rais\w*|increas\w*|grew|grow\w*|rose|ris(?:e|es|ing)|upgrad\w*|hik\w*)\b|인상|증가|상승|상향/iu,
-];
-const EVENT_DATE = /\b(?:\d{4}[-/.]\d{1,2}(?:[-/.]\d{1,2})?|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|(?:jan\w*|feb\w*|mar(?:ch)?|apr\w*|may|jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)\.?\s+\d{1,2}(?:,?\s+\d{4})?)\b|\d{4}년\s*\d{1,2}월(?:\s*\d{1,2}일)?/giu;
-const EVENT_PERIOD = /\b(?:20\d{2}|[1-4]Q|Q[1-4])\b|(?:20\d{2}년|[1-4]분기)/giu;
-
-function sameEventMarkers(text: string, candidate: string): boolean {
-  if (EVENT_MARKERS.some(marker => marker.test(text) !== marker.test(candidate))) return false;
-  const dates = new Set(text.toLowerCase().match(EVENT_DATE));
-  const candidateDates = new Set(candidate.toLowerCase().match(EVENT_DATE));
-  if (dates.size && (dates.size !== candidateDates.size || [...dates].some(date => !candidateDates.has(date)))) return false;
-  const periods = text.toLowerCase().match(EVENT_PERIOD) ?? [];
-  const candidatePeriods = new Set(candidate.toLowerCase().match(EVENT_PERIOD));
-  return periods.every(period => candidatePeriods.has(period));
-}
-
-function hasBriefOverlap(item: ReturnType<typeof distinctiveTokens>, candidate: string): boolean {
-  const summaryTokens = distinctiveTokens(candidate);
-  let overlap = 0;
-  for (const token of item.all) {
-    if (summaryTokens.all.has(token)) overlap += 1;
-  }
-  if (overlap >= 4 && overlap / item.all.size >= 0.45) return true;
-  let anchorOverlap = 0;
-  let hasNumAnchor = false;
-  for (const anchor of item.anchors) {
-    if (summaryTokens.anchors.has(anchor)) {
-      anchorOverlap += 1;
-      if (anchor.startsWith("n:")) hasNumAnchor = true;
-    }
-  }
-  return hasNumAnchor && anchorOverlap >= 3 && overlap >= 5;
-}
-
-/**
- * True when an added/active fact repeats material already covered in `worldDescription`
- * (e.g. a raw English contract sentence mirroring the same order already summarized above).
- */
+/** Compare the source wording before compact currency formatting can round distinct values alike. */
 export function isRedundantBriefItem(itemText: string, worldDescription: string | null | undefined): boolean {
-  const summary = worldDescription?.trim();
-  const text = itemText.trim();
-  if (!summary || !text) return false;
-  const item = distinctiveTokens(text);
-  if (item.all.size < 4) return false;
-  return summary.split(/\r?\n/u).flatMap(splitSentences).flatMap(splitSemicolonClauses)
-    .some(candidate => sameEventMarkers(text, candidate) && hasBriefOverlap(item, candidate));
+  const item = normalizedFact(itemText);
+  if (!item || !worldDescription) return false;
+  if (item === normalizedFact(worldDescription)) return true;
+  return worldDescription.split(/\r?\n/u).some(line => {
+    const sentenceText = line.replace(/^\s*[•*]\s+/u, "");
+    return splitSentences(sentenceText).some(sentence =>
+      normalizedFact(sentence) === item || splitSemicolonClauses(sentence).some(clause => normalizedFact(clause) === item));
+  });
 }
 
 /**

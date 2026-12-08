@@ -924,6 +924,62 @@ it("refreshes the row's World highlight when processing finishes", async () => {
   expect(item.queryByText(/New plant approved/)).toBeNull();
 });
 
+it("replaces the cached World alias on completion even when the asset keeps its entity link", async () => {
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  const { bridge, loupist, view } = await fixture(async (bridge, owner) => {
+    const asset = bridge.assets.installAsset({ name: "005930", ticker: "005930", exchange: "KP" });
+    const page = await bridge.assetPageGet({ loupistId: owner.id, assetId: asset.assetId });
+    vi.spyOn(bridge, "assetPageGet").mockResolvedValue({ ...page, entityId: "samsung" });
+    const map = await bridge.knowledgeMap({ loupistId: owner.id, maxNodes: 1000 });
+    const node = { id: "samsung", kind: "entity" as const, label: "Samsung Electronics", degree: 0, watched: true };
+    vi.spyOn(bridge, "knowledgeMap")
+      .mockResolvedValueOnce({ ...map, nodes: [{ ...node, localNames: ["옛 이름"] }] })
+      .mockResolvedValue({ ...map, nodes: [{ ...node, localNames: ["삼성전자"] }] });
+  }, { mapProcessing: { kind: "building", sourceCount: 1 } });
+  expect(row("옛 이름")).toBeVisible();
+  view.rerender(<OpenProvider open={vi.fn(async () => undefined)}>
+    <AssetPageOpenerProvider value={vi.fn()}>
+      <FollowingPage bridge={bridge} loupist={loupist} mapProcessing={{ kind: "idle" }} />
+    </AssetPageOpenerProvider>
+  </OpenProvider>);
+  expect(await screen.findByText("삼성전자", { selector: ".following-name" })).toBeVisible();
+  expect(screen.queryByText("옛 이름")).toBeNull();
+});
+
+it("waits for the promoted first row's highlight after ticker links change the sort order", async () => {
+  const bridge = createOwnedMockChatBridge();
+  const [owner] = await bridge.loupistList();
+  const loupistId = owner!.id;
+  const links = new Map<string, string>();
+  for (let i = 0; i < 12; i += 1) {
+    const ticker = String(100000 + i);
+    const { assetId } = bridge.assets.installAsset({ name: ticker, ticker, exchange: "KP" });
+    links.set(assetId, `entity-${i}`);
+  }
+  const first = bridge.assets.installAsset({ name: "Alpine" });
+  const map = await bridge.knowledgeMap({ loupistId, maxNodes: 1000 });
+  vi.spyOn(bridge, "knowledgeMap").mockResolvedValue({ ...map, nodes: [...links.values()].map(id => ({
+    id, kind: "entity", label: `Zenith ${id}`, degree: 0, watched: true,
+  })) });
+  const read = bridge.assetPageGet.bind(bridge);
+  const alpine = await read({ loupistId, assetId: first.assetId });
+  let release!: (page: AssetPage) => void;
+  const gate = new Promise<AssetPage>(resolve => { release = resolve; });
+  const reads = vi.spyOn(bridge, "assetPageGet").mockImplementation(async request => {
+    if (request.assetId === first.assetId) return gate;
+    return { ...await read(request), entityId: links.get(request.assetId!) ?? null };
+  });
+  render(<OpenProvider open={vi.fn(async () => undefined)}>
+    <FollowingPage bridge={bridge} loupist={owner!} />
+  </OpenProvider>);
+  await waitFor(() => expect(reads).toHaveBeenCalledWith({ loupistId, assetId: first.assetId, storedOnly: true }));
+  expect(document.querySelector(".following-row")).toBeNull();
+  await act(async () => release(withWorldHighlight(alpine, "Dividend declared.")));
+  const firstRow = document.querySelector<HTMLElement>(".following-row")!;
+  expect(firstRow).toBe(row("Alpine"));
+  expect(within(firstRow).getByText(/Dividend declared/)).toBeVisible();
+});
+
 it("hydrates the first twelve positions in the active locale's display order", async () => {
   await act(async () => { await i18n.changeLanguage("ko"); });
   const loadedIds: string[] = [];

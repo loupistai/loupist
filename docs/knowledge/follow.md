@@ -53,7 +53,7 @@ that day, or "Results expected around {date}" for an estimate.
 Following is a search field and the selected Loupist's followed assets (`assets_list`), in one column under
 the shell header, which is the page's only title (`src/components/briefings/FollowingPage.tsx`).
 Rows sort by localized display name, and the first twelve rows load their stored
-details before the list appears. Rows refresh after follows, removals, host asset
+details before the list appears. Ticker-only names resolve before this ordering is final. Rows refresh after follows, removals, host asset
 changes and completed World processing. The row
 opens the asset's Agent Brief beside the list, including when the user clicks its stored
 price. Below 900 px of Following width, the brief overlays the list and the covered
@@ -64,7 +64,7 @@ switches the brief in place.
 
 Each row shows the name, ticker and listing, with a security type for listings other than
 common stock. World aliases come from the selected Loupist and stay visible while
-its names refresh. A name-only follow shows its name-only status. Status badges summarize new
+its names refresh. A completed World build reloads those names together with row highlights. A name-only follow shows its name-only status. Status badges summarize new
 changes, the verdict and attached tasks. When the highlight comes from a World change,
 it keeps the change label and any stated validity end date. A stored quote includes its
 date and a change when an earlier close is known. Missing prices stay quiet except during

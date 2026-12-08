@@ -197,9 +197,10 @@ export function rememberAssetEntities(
 }
 
 /** Warm the Map & asset-name cache in parallel with initial Following reads. */
-export function preloadAssetNames(bridge: LoupistBridge | undefined, loupistId: string, korean: boolean): Promise<AssetNameData | null> {
+export function preloadAssetNames(bridge: LoupistBridge | undefined, loupistId: string, language: string, force = false): Promise<AssetNameData | null> {
   if (!bridge || !loupistId) return Promise.resolve(null);
-  return load(bridge, loupistId, korean).then(data => ({ ...data, entityIds: entityMapFor(bridge, loupistId) }));
+  return load(bridge, loupistId, language.toLowerCase().startsWith("ko"), force)
+    .then(data => ({ ...data, entityIds: { ...entityMapFor(bridge, loupistId) } }));
 }
 
 function load(bridge: LoupistBridge, loupistId: string, withPages: boolean, force = false) {
@@ -210,7 +211,7 @@ function load(bridge: LoupistBridge, loupistId: string, withPages: boolean, forc
   if (!force && cached && Date.now() - cached.atMs < FRESH_MS) return cached.data;
   const data: Promise<AssetNameData> = Promise.all([
     // A bridge without the Map (a narrow stub) names assets as they are.
-    Promise.resolve().then(() => readKnowledgeMap(bridge, loupistId)).catch(() => null),
+    Promise.resolve().then(() => readKnowledgeMap(bridge, loupistId, { fresh: force })).catch(() => null),
     // Read-only: the followed list, for the Korean names an asset is found by; nothing is created or replayed.
     withPages ? Promise.resolve().then(() => bridge.assetsList({ loupistId })).catch(() => null) : Promise.resolve(null),
   ]).then(([map, rows]) => {
@@ -224,6 +225,7 @@ function load(bridge: LoupistBridge, loupistId: string, withPages: boolean, forc
     const resolvedMap = resolvedLoads.get(bridge) ?? new Map<string, AssetNameData>();
     resolvedLoads.set(bridge, resolvedMap);
     resolvedMap.set(key, resolved);
+    entityListeners.get(bridge)?.get(loupistId)?.forEach(listener => listener());
     return resolved;
   });
   byLoupist.set(key, { atMs: Date.now(), data });

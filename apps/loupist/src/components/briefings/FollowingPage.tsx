@@ -18,7 +18,7 @@ import { ChangePill } from "../market/ChangePill";
 import { PriceText } from "../market/PriceText";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { priceChange } from "../market/pricePoints";
-import { localAssetName, preloadAssetNames, rememberAssetEntities, useAssetNames, type AssetNameInput } from "../assets/assetName";
+import { localAssetName, preloadAssetNames, rememberAssetEntities, type AssetNameData, type AssetNameInput } from "../assets/assetName";
 import { assetRowHighlight, followingBadges, listingLabel, questionSubject, trackDailyFor } from "./assetListing";
 import { enqueueRowRead, hydrateAssetPages, INITIAL_HYDRATE_LIMIT, readFollowingCache, writeFollowingCache } from "./followingCache";
 import { SegmentedControl, SegmentedControlItem } from "../ui/segmented-control";
@@ -110,10 +110,11 @@ export function FollowingPage({
 }: FollowingPageProps) {
   const { t, i18n: { language } } = useTranslation(["briefings", "assets", "connections"]);
   const loupistId = loupist.id;
-  const names = useAssetNames(bridge, loupistId);
   const collator = useMemo(() => new Intl.Collator(language), [language]);
   const online = useOnline();
   const initialCache = readFollowingCache(bridge, loupistId);
+
+  const [assetNames, setAssetNames] = useState<AssetNameData>(() => initialCache?.assetNames ?? {});
 
   const shellRef = useRef<HTMLDivElement>(null);
   const [overlay, setOverlay] = useState(false);
@@ -190,15 +191,32 @@ export function FollowingPage({
     let live = true;
     void Promise.all([
       Promise.resolve().then(() => bridge.assetsList({ loupistId })),
-      preloadAssetNames(bridge, loupistId, language.toLowerCase().startsWith("ko")),
+      preloadAssetNames(bridge, loupistId, language, listRevision > 0),
     ])
       .then(async ([nextAssets, nameData]) => {
         if (!live) return;
-        const initialIds = sortNamedAssets(nextAssets, collator, asset => localAssetName(asset, nameData ?? {}, language))
+        // Resolving a ticker to its World name can move other assets into the visible slice.
+        const entityIds = { ...nameData?.entityIds };
+        const resolvedLinks: Record<string, string | null> = {};
+        const resolvedNames = { ...nameData, entityIds };
+        const firstIds = () => sortNamedAssets(nextAssets, collator, asset => localAssetName(asset, resolvedNames, language))
           .slice(0, INITIAL_HYDRATE_LIMIT).map(({ asset }) => asset.assetId);
-        const hydratedPages = await hydrateAssetPages(bridge, loupistId, initialIds, () => live);
-        if (!live) return;
-        setParentSliceIds(new Set(initialIds));
+        const tickerRows = nextAssets.filter(asset => assetTicker(asset)?.toLowerCase() === asset.name.trim().toLowerCase());
+        let pending = [...new Set([...firstIds(), ...tickerRows.map(asset => asset.assetId)])];
+        const hydratedPages: Record<string, AssetPage | "failed"> = {};
+        while (pending.length) {
+          const batch = await hydrateAssetPages(bridge, loupistId, pending, () => live);
+          if (!live) return;
+          Object.assign(hydratedPages, batch);
+          for (const [id, page] of Object.entries(batch)) {
+            if (page !== "failed") resolvedLinks[id] = page.entityId ?? null;
+          }
+          Object.assign(entityIds, resolvedLinks);
+          pending = firstIds().filter(id => !(id in hydratedPages));
+        }
+        rememberAssetEntities(bridge, loupistId, resolvedLinks);
+        setAssetNames(resolvedNames);
+        setParentSliceIds(new Set(Object.keys(hydratedPages)));
         setPages(current => ({ ...current, ...hydratedPages }));
         setAssets(nextAssets);
         setListFailed(false);
@@ -216,6 +234,7 @@ export function FollowingPage({
     if (assets === null) return;
     writeFollowingCache(bridge, loupistId, {
       assets,
+      assetNames,
       prices,
       quoteState,
       tasks,
@@ -224,7 +243,7 @@ export function FollowingPage({
       series: seriesMap,
       hydratedIds: [...parentSliceIds],
     });
-  }, [assets, bridge, loupistId, pages, parentSliceIds, prices, quoteState, seriesMap, tasks, tasksState]);
+  }, [assets, assetNames, bridge, loupistId, pages, parentSliceIds, prices, quoteState, seriesMap, tasks, tasksState]);
 
   useEffect(() => {
     let live = true;
@@ -299,7 +318,10 @@ export function FollowingPage({
 
   const handlePageLoaded = useCallback((assetId: string, loaded: AssetPage | "failed") => {
     if (loaded !== "failed") {
-      rememberAssetEntities(bridge, loupistId, { [assetId]: loaded.entityId ?? null });
+      const entityId = loaded.entityId ?? null;
+      rememberAssetEntities(bridge, loupistId, { [assetId]: entityId });
+      setAssetNames(current => current.entityIds?.[assetId] === entityId ? current
+        : { ...current, entityIds: { ...current.entityIds, [assetId]: entityId } });
     }
     setPages(current => current[assetId] === loaded ? current : { ...current, [assetId]: loaded });
   }, [bridge, loupistId]);
@@ -309,11 +331,11 @@ export function FollowingPage({
   }, []);
 
   const listing = useMemo(() => listingLabel(language), [language]);
-  const rows = useMemo((): Row[] => sortNamedAssets(assets ?? [], collator, names)
+  const rows = useMemo((): Row[] => sortNamedAssets(assets ?? [], collator, asset => localAssetName(asset, assetNames, language))
     .map(({ asset, name }) => ({
       asset, name,
       identity: (asset.reference ? listing(asset.reference, true) : null) ?? t("following.nameOnly"),
-    })), [assets, collator, listing, names, t]);
+    })), [assets, assetNames, collator, language, listing, t]);
 
   const trimmed = query.trim();
   const submitted = lookup?.query === trimmed ? lookup : null;

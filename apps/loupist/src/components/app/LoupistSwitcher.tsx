@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ChevronsUpDownIcon, PlusIcon, Settings2Icon } from "lucide-react";
 import i18n, { useTranslation } from "@/i18n";
 import { formatNumber } from "@/i18n/format";
@@ -30,14 +30,31 @@ export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCoun
   useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [tooltipOpen, setTooltipOpen] = useState(false);
-  useEffect(() => {
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const windowFocused = useRef(document.hasFocus());
+  const dismissTooltip = useCallback(() => {
+    window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = undefined;
     setTooltipOpen(false);
-  }, [loupist.id, iconOnly, locationKey]);
-  useEffect(() => {
-    const dismiss = () => setTooltipOpen(false);
-    window.addEventListener("blur", dismiss);
-    return () => window.removeEventListener("blur", dismiss);
   }, []);
+  useLayoutEffect(() => {
+    dismissTooltip();
+    const onBlur = () => { windowFocused.current = false; dismissTooltip(); };
+    const onFocus = () => { windowFocused.current = true; };
+    const onVisibility = () => { if (document.hidden) dismissTooltip(); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") dismissTooltip(); };
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearTimeout(hoverTimer.current);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [dismissTooltip, loupist.id, iconOnly, locationKey]);
   const { label, distinction } = loupistIdentity(loupist, loupists);
   const focus = distinction || loupist.philosophy.trim();
   // Unread scheduled results for the current Loupist show on its Schedule row; the switcher marks the others.
@@ -45,9 +62,22 @@ export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCoun
   const tooltipSide = iconOnly ? "right" : "bottom";
   return <nav className="loupist-header-selector" data-testid="loupist-header-selector" aria-label={i18n.t("app:shell.loupists")}>
     <TooltipProvider delayDuration={300}>
-      <DropdownMenu open={menuOpen} onOpenChange={(next) => { setMenuOpen(next); if (next) setTooltipOpen(false); }}>
-        <Tooltip open={!menuOpen && tooltipOpen} onOpenChange={(next) => setTooltipOpen(menuOpen ? false : next)}>
-          <TooltipTrigger asChild>
+      <DropdownMenu open={menuOpen} onOpenChange={(next) => { setMenuOpen(next); if (next) dismissTooltip(); }}>
+        <Tooltip open={!menuOpen && tooltipOpen} onOpenChange={next => setTooltipOpen(next && !menuOpen && windowFocused.current && !document.hidden)}>
+          <TooltipTrigger asChild
+            onFocus={() => { windowFocused.current = document.hasFocus(); }}
+            onBlur={dismissTooltip}
+            onPointerLeave={dismissTooltip}
+            onPointerMove={event => {
+              // Own the hover delay so window blur and navigation can cancel it.
+              event.preventDefault();
+              if (event.pointerType === "touch" || !windowFocused.current || document.hidden
+                || menuOpen || tooltipOpen || hoverTimer.current !== undefined) return;
+              hoverTimer.current = window.setTimeout(() => {
+                hoverTimer.current = undefined;
+                if (windowFocused.current && !document.hidden) setTooltipOpen(true);
+              }, 300);
+            }}>
             <DropdownMenuTrigger asChild>
               <button type="button" className="loupist-header-identity" data-testid="loupist-header-identity" data-loupist-id={loupist.id} data-active={active || undefined}
                 aria-label={iconOnly || distinction ? label : undefined}>

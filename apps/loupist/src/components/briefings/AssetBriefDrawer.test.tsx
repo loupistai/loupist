@@ -775,7 +775,7 @@ describe("AssetBriefDrawer", () => {
     const hanmiRaw =
       "Hanmi Semiconductor (한미반도체(주), 042700:KS, 00161383). Plant 7 (2026-11-30 corr. of 2025-06-20): 44,555,485,000 won incl. VAT, 8.24% of 2024 YE K-IFRS equity 540,887,863,389; HBM hybrid-bonder 2025-08-01–2027-06-30. SK Hynix sales; 2026-10-02 P/O Samsung Electro-Mechanics; 2026-06-08 P/O SK Hynix HBM4 TC BONDER 4.5 GRIFFIN 44,200,000,000 excl. VAT to 2026-09-02. Consol. 11012 filed 2026-08-14 as of 2026-06-30: 자본과부채총계 881,563,965,518; 지배기업 소유주 귀속 자본 746,888,948,978; 2026-01-01–2026-06-30 당기순이익 127,462,500,631. IR (filing 20261203800123, decided 2026-12-03): Macquarie Asia Conference 2026 one-on-one/group meetings with overseas institutions, sponsored by Macquarie Securities; Boston 2026-12-07, New York 12/8–12/9, San Francisco 12/10 (may change). 2027 strategy: TC bonder expansion (HBM4/4e, CoWoS) and plants 7–8; MSVP singulation for panel-level packaging, FCBGA, glass substrate; US market/new customers via TC bonder (AI package/HBM) and aerospace EMI equipment.";
     const redundantAdded =
-      "Hanmi Semiconductor concluded a single other sales and supply contract with counterparty SK Hynix Inc. (SK하이닉스) for an order of HBM4 manufacturing TC BONDER 4.5 GRIFFIN equipment; contract amount 44.2 billion won (excluding VAT).";
+      "SK Hynix sales.";
     const distinctEnded = "Previous 2024 customer exclusivity clause expired at quarter end.";
 
     vi.spyOn(bridge, "assetPageGet").mockResolvedValue({
@@ -799,7 +799,7 @@ describe("AssetBriefDrawer", () => {
       sources: [],
     } as never);
     vi.spyOn(bridge, "knowledgeWorldQuery").mockResolvedValue({
-      nodes: [{ id: entityId, kind: "company", label: "Hanmi Semiconductor", aliases: ["한미반도체"], description: hanmiRaw }],
+      nodes: [{ id: entityId, kind: "company", name: "Hanmi Semiconductor", aliases: ["한미반도체"], description: hanmiRaw }],
       edges: [],
       sourceTargets: {},
     } as never);
@@ -831,7 +831,7 @@ describe("AssetBriefDrawer", () => {
     expect(drawer.querySelectorAll(".asset-drawer-bullet")).toHaveLength(4);
 
     // Redundant raw English added card is deduplicated, while ended change remains visible.
-    expect(within(drawer).queryByText(/TC BONDER 4\.5 GRIFFIN equipment; contract amount/)).toBeNull();
+    expect(within(drawer).queryByText(redundantAdded)).toBeNull();
     expect(await within(drawer).findByText(distinctEnded)).toBeVisible();
   });
 });
