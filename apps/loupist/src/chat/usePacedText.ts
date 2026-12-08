@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 /**
  * The reveal governor (DIRECTION 8.2). Text arrives at the provider's pace, in
@@ -97,7 +97,7 @@ export function usePacedText(text: string, { live, halted = false, paused = fals
     budget: 0,
     live,
     paused,
-    endedAt: live ? null as number | null : performance.now() - DRAIN_LIMIT_MS,
+    endedAt: null as number | null,
     lastChunk: -Infinity,
     grewAt: performance.now(),
     frame: undefined as number | undefined,
@@ -136,10 +136,6 @@ export function usePacedText(text: string, { live, halted = false, paused = fals
       const value = current.text;
       const final = !current.live;
       if (current.paused) return;
-      // Caught up, including the drain cap: drop the frame probe. A probe left
-      // armed with no timer would swallow the next chunk on a display that
-      // never paints.
-      if (final && current.endedAt !== null && now - current.endedAt >= DRAIN_LIMIT_MS) { publish(value.length); stop(); return; }
       const settled = final || now - current.grewAt >= LAG_SECONDS * 1_000;
       if (reducedMotion()) {
         if (now - current.lastChunk >= REDUCED_EVERY_MS) {
@@ -205,11 +201,21 @@ export function usePacedText(text: string, { live, halted = false, paused = fals
       return;
     }
     if (paused) { stop(); return; }
+    if (current.revealed >= text.length) return;
     // A frame probe alone must not block the timer. Both handles mean a beat
     // is already coming and will see this text.
-    if (current.revealed >= text.length || (current.frame !== undefined && current.fallback !== undefined)) return;
-    current.last = performance.now();
-    schedule();
+    if (current.frame === undefined || current.fallback === undefined) {
+      current.last = performance.now();
+      schedule();
+    }
+    if (current.endedAt === null) return;
+    // The deadline belongs to the reveal. Flush the last words even when the
+    // next pacing frame lands later, then release the parent after the prose commits.
+    const deadline = window.setTimeout(() => {
+      stop();
+      publish(current.text.length);
+    }, Math.max(0, DRAIN_LIMIT_MS - (performance.now() - current.endedAt)));
+    return () => window.clearTimeout(deadline);
   }, [text, live, halted, paused]);
 
   useLayoutEffect(() => () => {
@@ -223,7 +229,7 @@ export function usePacedText(text: string, { live, halted = false, paused = fals
 
   const shown = halted ? text.length : Math.min(revealed, text.length);
   const done = !live && shown >= text.length;
-  useEffect(() => { if (done) drained.current?.(); }, [done]);
+  useLayoutEffect(() => { if (done) drained.current?.(); }, [done]);
   const animating = !halted && !done;
   // Skip only the opacity fade when the display is not painting. Streaming
   // holds follow `animating`, which stays on while the host is still sending.

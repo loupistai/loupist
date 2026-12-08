@@ -34,7 +34,6 @@ import {
 import { Message, MessageContent } from "@/components/ai-elements/message";
 import { sliceUtf8Bytes, type AnswerSlice } from "../../chat/visibleSteers";
 import { answerText as canonicalAnswerText, deriveTurnView, STALL_AFTER_MS, useLastActivity } from "../../chat/turnView";
-import { DRAIN_LIMIT_MS } from "../../chat/usePacedText";
 import { openActivitySheet, TurnArrivalProvider, useArrived, useChatSurface } from "./turnMotion";
 import { LoupistAvatar } from "../app/LoupistAvatar";
 import { AnswerTrace } from "./ChatReceipt";
@@ -378,7 +377,8 @@ function ChatMessageCardComponent({
   // The phase before the commit gate; the view below carries the phase every part of the card draws from.
   const storedPhase = replyPhaseOf(message);
   const now = useStallClock(lastActivityAt, storedPhase !== null && isRunningPhase(storedPhase));
-  const [holding, releaseCommit] = useCommitGate(storedPhase !== null && isSavingPhase(storedPhase) ? "saving" : message.status, Boolean(message.content));
+  const answerToDrain = answerSlice ? (answerSlice.isFinalSegment ? answerSlice.text : "") : message.content;
+  const [holding, releaseCommit] = useCommitGate(storedPhase !== null && isSavingPhase(storedPhase) ? "saving" : message.status, message.role === "assistant" && Boolean(answerToDrain.trim()));
   const retryOffered = Boolean(onRetry);
   const { customConnections: customEnabled } = useExtensionAvailability();
   const { items: attention, snapshot, error: attentionError } = useAttentionState(bridge);
@@ -492,7 +492,8 @@ function ChatMessageCardComponent({
   const prose = (segment: { key: string; text: string; streaming: boolean; tone: "answer" | "note"; short?: boolean; checks?: ChatMessage["number_checks"] }) =>
     <ProseSegment key={segment.key} text={segment.text} streaming={segment.streaming} tone={segment.tone} short={segment.short} checks={segment.checks}
       // A note a tool call followed shows what it received at once, so the ledger under it never moves.
-      halted={halted || saving || segment.tone === "note"} paused={stopping} onDrained={segment.tone === "answer" ? releaseCommit : undefined} workspacePath={workspacePath} />;
+      halted={halted || saving || segment.tone === "note"} paused={stopping && segment.streaming}
+      onDrained={segment.tone === "answer" ? releaseCommit : undefined} workspacePath={workspacePath} />;
   const prefix = answerSlice && !answerSlice.isFinalSegment;
   const showWork = !answerSlice || answerSlice.first;
   const transcript: ReactNode[] = [];
@@ -870,11 +871,6 @@ function useCommitGate(status: ChatMessage["status"] | "saving", hasAnswer: bool
     setPrevious(status);
     setHolding(previous === "streaming" && status === "complete" && hasAnswer);
   }
-  useEffect(() => {
-    if (!holding) return;
-    const timer = window.setTimeout(() => setHolding(false), DRAIN_LIMIT_MS);
-    return () => window.clearTimeout(timer);
-  }, [holding]);
   const release = useCallback(() => setHolding(false), []);
   return [holding, release];
 }

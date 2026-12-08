@@ -19,6 +19,7 @@ import type { ChatDestination, Open } from "../../chat/navigation";
 import { onTestFinished, type Mock } from "vitest";
 import { previewGridLinkAnswer, SENSITIVITY_EVIDENCE } from "../../preview/korea";
 import { endPrint } from "../print/printView";
+import { DRAIN_LIMIT_MS } from "../../chat/usePacedText";
 
 const source: KnowledgeReference = { kind: "source", recordId: "source-record", revisionId: "source-v1", objectId: "source-original", spanId: "passage-1", receiptId: "selected-receipt" };
 const read = (read_ref: string, knowledge = source): MemoryRef => ({ read_ref, kind: "source", title: "Annual report", excerpt: "Original passage", access: "exact_read", knowledge, as_of: null, section: null });
@@ -915,20 +916,41 @@ describe("the in-progress reply", () => {
     }
   });
 
-  it("reads Writing until the answer's last words are shown, at most 400 ms after the host finished", async () => {
-    vi.useFakeTimers();
+  it("flushes the final word at the drain deadline before showing cards, even without an animation frame", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "Date"] });
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    vi.stubGlobal("cancelAnimationFrame", () => {});
     try {
-      const long = `Margin fell. ${"More words follow here. ".repeat(20)}`;
+      const long = `Margin fell. ${"More words follow here. ".repeat(480)}\n\nThe final word is Reconciled.`;
       const streaming = (text: string) => answer({ status: "streaming", phase: "writing", content: "", draft: { id: "c9", answerLength: 0, settled: false }, progress: { startedAtMs: 0, finishedAtMs: null, items: [{ id: "c9", kind: "commentary", text }] } });
       const { view, ...props } = renderAnswer(streaming("Margin"));
       view.rerender(<TooltipProvider><ChatMessageCard {...props} message={streaming(long)} /></TooltipProvider>);
-      view.rerender(<TooltipProvider><ChatMessageCard {...props} message={answer({ content: long, answer_key: "c9" })} /></TooltipProvider>);
+      view.rerender(<TooltipProvider><ChatMessageCard {...props} message={answer({ content: long, answer_key: "c9", schedule_receipts: [taskReceipt] })} /></TooltipProvider>);
+      await act(async () => { await vi.advanceTimersByTimeAsync(DRAIN_LIMIT_MS - 1); });
       expect(screen.getByLabelText("Response status")).toHaveTextContent("Writing");
+      expect(screen.queryByText("The final word is Reconciled.")).toBeNull();
+      expect(screen.queryByRole("article", { name: "Scheduled task: Weekly review" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Copy answer" })).toBeNull();
-      await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
       expect(screen.queryByLabelText("Response status")).toBeNull();
+      const finalWord = screen.getByText("The final word is Reconciled.");
+      const card = screen.getByRole("article", { name: "Scheduled task: Weekly review" });
+      expect(finalWord.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(screen.getByRole("button", { name: "Copy answer" })).toBeVisible();
-    } finally { vi.useRealTimers(); }
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("settles cards immediately when all prose is in an earlier answer slice", () => {
+    const content = "Margins held.";
+    const { view, ...props } = renderAnswer(answer({ status: "streaming", content }), {
+      answerSlice: { text: "", startByte: content.length, segmentKey: "final", first: false, isFinalSegment: true },
+    });
+    view.rerender(<TooltipProvider><ChatMessageCard {...props} message={answer({ content, schedule_receipts: [taskReceipt] })} /></TooltipProvider>);
+    expect(screen.getByRole("article", { name: "Scheduled task: Weekly review" })).toBeVisible();
+    expect(screen.queryByTestId("turn-live")).toBeNull();
   });
 
   it("says a stop in one quiet line with Try again, and keeps a failure's text with a hint", () => {

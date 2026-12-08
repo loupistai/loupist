@@ -91,6 +91,33 @@ it("keeps the original proposal card and the later Bot reply's research link whe
   expect(destinations(open)).toEqual([{ kind: "chat", threadId: child.id }]);
 });
 
+it("renders a host-composed Memory answer and its retained outputs alongside an offer", () => {
+  const created_at = "2026-12-02T08:00:00Z";
+  const offer = { id: "follow-up", preset: "filings-and-results", assetId: "solsup", assetName: "Solsup Foods",
+    reason: "Upcoming filings", createdAtMs: Date.parse(created_at), expiresAtMs: Date.parse(created_at) + 60_000 } as const;
+  const fallback: ChatMessage = {
+    id: "memory-answer", role: "assistant", status: "complete", content: "Saved the comparison to Memory.", created_at,
+    host_composed: true, offers: [offer], artifact_refs: [
+      { artifact_id: "margin-report", title: "Margin report", kind: "markdown", revision: 1, digest: "a".repeat(64) },
+    ],
+  };
+  const standalone: ChatMessage = {
+    id: `bot-card-${"a".repeat(32)}`, role: "assistant", status: "complete", content: "Upcoming earnings", created_at,
+    host_composed: true, offers: [{ ...offer, id: "scheduled-offer", reason: "Upcoming earnings" }],
+  };
+  const { open } = renderWithOpen(<ChatConversation home loupistId="desk" loupistName="Desk" chatId="home"
+    messages={[fallback, standalone]} messageKeys={[fallback.id, standalone.id]} onSuggestion={vi.fn()} onReadAttachment={vi.fn()} />);
+  const prose = screen.getByText(fallback.content);
+  const output = screen.getByRole("button", { name: "Open document Margin report" });
+  const attachedOffer = screen.getByText(offer.reason);
+  expect(prose.compareDocumentPosition(output) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(output.compareDocumentPosition(attachedOffer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(output);
+  expect(destinations(open)).toContainEqual({ kind: "artifact", artifact: fallback.artifact_refs![0], threadId: "home", pinned: true });
+  expect(screen.getAllByText(standalone.content)).toHaveLength(1);
+  expect(screen.getByText(standalone.content).closest("[data-turn-message]")).toBeNull();
+});
+
 it.each([
   ["en", "The AI service couldn't complete this run.", "The AI service received too many requests.", "This run couldn't finish.", "Next run", "Run now"],
   ["ko", "AI 서비스가 이번 실행을 완료하지 못했습니다.", "AI 서비스에 너무 많은 요청이 전달되었습니다.", "이번 실행을 끝내지 못했습니다.", "다음 실행", "지금 실행"],

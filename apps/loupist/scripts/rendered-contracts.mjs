@@ -459,6 +459,40 @@ export const renderedScenarios = new Map([
     assert.ok(state.width > state.height && state.height > 0, JSON.stringify(state));
     for (const [left, right] of state.borders) assert.equal(left, right, JSON.stringify(state));
   }],
+  ["bot-discard-layout", async ({ cell, js, wait }) => {
+    const grid = '[data-surface="bot"] [data-turn-latest] .grid-card';
+    await wait(`${grid} table`);
+    const measure = () => js(() => {
+      const thread = document.querySelector('.message-scroll[data-surface="bot"]');
+      const turn = thread.querySelector("[data-turn-latest]");
+      return {
+        top: thread.scrollTop,
+        limit: thread.scrollHeight - thread.clientHeight,
+        height: turn.getBoundingClientRect().height,
+        reserve: turn.hasAttribute("data-turn-reserve"),
+        gridHeight: turn.querySelector(".grid-card")?.getBoundingClientRect().height,
+      };
+    });
+    const initial = await measure();
+    assert.ok(initial.gridHeight > 200 && initial.limit > 120, JSON.stringify(initial));
+    assert.equal(initial.reserve, false);
+    await js(() => {
+      const thread = document.querySelector('.message-scroll[data-surface="bot"]');
+      thread.dispatchEvent(new WheelEvent("wheel", { deltaY: -80, bubbles: true }));
+      thread.scrollTop = thread.scrollHeight - thread.clientHeight - 80;
+      thread.dispatchEvent(new Event("scroll"));
+    });
+    await wait(".chat-status-pill-jump");
+    const before = await measure();
+    assert.ok(before.limit - before.top > 12 && before.limit - before.top < initial.gridHeight / 2, JSON.stringify(before));
+    await js(() => window.dispatchEvent(new Event("preview:discard-bot-artifact")));
+    await wait('[data-surface="bot"] [data-turn-latest]:has(.message-run-state[data-kind="stopped"]):not(:has(.grid-card))');
+    const after = await measure();
+    cell.discardLayout = { before, after };
+    assert.equal(after.reserve, false);
+    assert.ok(after.height >= before.height - 1 && after.limit >= before.limit - 1, JSON.stringify({ before, after }));
+    assert.ok(Math.abs(after.top - before.top) <= 2, JSON.stringify({ before, after }));
+  }],
   ["composer-dock-contract", async (ui) => exerciseComposerDock(ui, "dock-context.md")],
   ["composer-research-docked", async ({ probe, click, wait, js, type, cell, resize, escape }) => {
     const group = '.composer [data-slot="input-group"]';
