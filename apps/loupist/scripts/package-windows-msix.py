@@ -72,7 +72,9 @@ def payload_files(source: Path, destination: str) -> Iterator[tuple[Path, str]]:
 
 def executable_path(input_dir: Path) -> Path:
     # NSIS uses the product name while a Cargo release uses the binary name.
-    candidates = [path for path in input_dir.iterdir() if path.name.lower() == "loupist.exe"]
+    candidates = [
+        path for path in input_dir.iterdir() if path.name.lower() == "loupist.exe"
+    ]
     if len(candidates) != 1:
         raise ValueError(f"expected one Loupist.exe in {input_dir}")
     executable = candidates[0]
@@ -88,11 +90,16 @@ def executable_version(executable: Path) -> str:
     version.GetFileVersionInfoSizeW.argtypes = (wintypes.LPCWSTR, wintypes.LPDWORD)
     version.GetFileVersionInfoSizeW.restype = wintypes.DWORD
     version.GetFileVersionInfoW.argtypes = (
-        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
     )
     version.GetFileVersionInfoW.restype = wintypes.BOOL
     version.VerQueryValueW.argtypes = (
-        wintypes.LPCVOID, wintypes.LPCWSTR, ctypes.POINTER(wintypes.LPVOID),
+        wintypes.LPCVOID,
+        wintypes.LPCWSTR,
+        ctypes.POINTER(wintypes.LPVOID),
         ctypes.POINTER(wintypes.UINT),
     )
     version.VerQueryValueW.restype = wintypes.BOOL
@@ -105,11 +112,15 @@ def executable_version(executable: Path) -> str:
     length = wintypes.UINT()
     if not version.GetFileVersionInfoW(str(executable), 0, size, resource):
         raise ctypes.WinError(ctypes.get_last_error())
-    if not version.VerQueryValueW(resource, "\\", ctypes.byref(fixed), ctypes.byref(length)):
+    if not version.VerQueryValueW(
+        resource, "\\", ctypes.byref(fixed), ctypes.byref(length)
+    ):
         raise ValueError(f"missing PE fixed file version: {executable}")
     if length.value != struct.calcsize("<13I") or not fixed.value:
         raise ValueError(f"invalid PE fixed file version: {executable}")
-    signature, _, high, low, *_ = struct.unpack("<13I", ctypes.string_at(fixed, length.value))
+    signature, _, high, low, *_ = struct.unpack(
+        "<13I", ctypes.string_at(fixed, length.value)
+    )
     if signature != 0xFEEF04BD:
         raise ValueError(f"invalid PE fixed file version signature: {executable}")
     return f"{high >> 16}.{high & 0xFFFF}.{low >> 16}.{low & 0xFFFF}"
@@ -118,7 +129,9 @@ def executable_version(executable: Path) -> str:
 def payload(executable: Path, from_cargo: bool) -> list[tuple[Path, str]]:
     files = [(executable, "Loupist.exe")]
     input_dir = executable.parent
-    resources = json.loads((TAURI / "tauri.release.conf.json").read_text(encoding="utf-8"))
+    resources = json.loads(
+        (TAURI / "tauri.release.conf.json").read_text(encoding="utf-8")
+    )
     layout = resources["bundle"]["resources"]
     resource_root = input_dir
     if not from_cargo and not (input_dir / "pi-runtime").exists():
@@ -167,9 +180,11 @@ def write_mapping(path: Path, files: list[tuple[Path, str]]) -> None:
         for source, destination in sorted(files, key=lambda pair: pair[1].casefold()):
             folded = destination.casefold()
             if folded in seen:
-                raise ValueError(f"duplicate case-insensitive package path: {destination}")
+                raise ValueError(
+                    f"duplicate case-insensitive package path: {destination}"
+                )
             seen.add(folded)
-            if any(character in str(source) + destination for character in '\"\r\n'):
+            if any(character in str(source) + destination for character in '"\r\n'):
                 raise ValueError(f"invalid character in package path: {source}")
             mapping.write(f'"{source.absolute()}" "{PureWindowsPath(destination)}"\n')
 
@@ -187,7 +202,9 @@ def find_makeappx(explicit: Path | None) -> Path:
         default=None,
     )
     if newest is None:
-        raise ValueError("MakeAppx not found. Pass --makeappx with the Windows SDK BuildTools path.")
+        raise ValueError(
+            "MakeAppx not found. Pass --makeappx with the Windows SDK BuildTools path."
+        )
     return newest
 
 
@@ -234,15 +251,28 @@ def package(args: argparse.Namespace) -> Path:
         stage = Path(temporary)
         manifest = stage / "AppxManifest.xml"
         template = MANIFEST_TEMPLATE.read_text(encoding="utf-8")
-        manifest.write_bytes(template.replace("@PACKAGE_VERSION@", windows_version).encode("utf-8"))
+        manifest.write_bytes(
+            template.replace("@PACKAGE_VERSION@", windows_version).encode("utf-8")
+        )
         files.append((manifest, manifest.name))
         files.extend(create_logos(stage))
         mapping = stage / "mapping.txt"
         write_mapping(mapping, files)
         packed = stage / output.name
         result = subprocess.run(
-            [str(makeappx), "pack", "/np", "/no", "/f", str(mapping), "/p", str(packed)],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, errors="replace",
+            [
+                str(makeappx),
+                "pack",
+                "/np",
+                "/no",
+                "/f",
+                str(mapping),
+                "/p",
+                str(packed),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            errors="replace",
         )
         if result.returncode:
             details = "\n".join(result.stdout.splitlines()[-20:])
@@ -254,16 +284,20 @@ def package(args: argparse.Namespace) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input-dir", required=True, type=Path, help="directory containing Loupist.exe")
+    parser.add_argument(
+        "--input-dir", required=True, type=Path, help="directory containing Loupist.exe"
+    )
     parser.add_argument("--version", required=True, help="release version X.Y.Z")
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--makeappx", type=Path, help="path to Microsoft MakeAppx.exe")
     parser.add_argument(
-        "--allow-version-mismatch", action="store_true",
+        "--allow-version-mismatch",
+        action="store_true",
         help="allow a different PE file version for a format rehearsal only",
     )
     parser.add_argument(
-        "--from-cargo", action="store_true",
+        "--from-cargo",
+        action="store_true",
         help="read the release resources from this checkout as mapped by tauri.release.conf.json",
     )
     args = parser.parse_args()
