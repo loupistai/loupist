@@ -375,6 +375,10 @@ fn invalid() -> io::Error {
     )
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("Google account request failed")]
+pub(super) struct AccountError(pub crate::pi::provider_failure::ProviderFailure);
+
 fn authentication_required(error: &Value) -> bool {
     error["code"] == -32000 && error["message"].as_str() == Some("Authentication required")
 }
@@ -529,13 +533,27 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
             return Ok(RpcStep::Continue);
         }
         if let Some(error) = v.get("error") {
-            return Err(if authentication_required(error) {
-                io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "Sign in to Google Antigravity",
-                )
+            use crate::pi::provider_failure::ProviderFailure;
+            let failure = if authentication_required(error) {
+                ProviderFailure::NeedsReconnect
             } else {
-                invalid()
+                let message = error["message"].as_str().unwrap_or_default();
+                let code = error["code"].as_i64().unwrap_or_default();
+                // Classify the subscription's quota response without propagating its text.
+                match ProviderFailure::classify(&format!("{code} {message}")) {
+                    ProviderFailure::RateLimited => ProviderFailure::PlanLimit,
+                    ProviderFailure::Other
+                        if message.to_ascii_lowercase().contains("resource_exhausted") =>
+                    {
+                        ProviderFailure::PlanLimit
+                    }
+                    other => other,
+                }
+            };
+            return Err(if authentication_required(error) {
+                io::Error::new(io::ErrorKind::PermissionDenied, AccountError(failure))
+            } else {
+                io::Error::new(io::ErrorKind::InvalidData, AccountError(failure))
             });
         }
         Ok(RpcStep::Result(
@@ -883,6 +901,14 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         &mut self,
         prompt_id: u64,
     ) -> io::Result<AcpMessage> {
+        self.read_prompt_message(prompt_id, true).await
+    }
+
+    pub(super) async fn read_prompt_message(
+        &mut self,
+        prompt_id: u64,
+        allow_tools: bool,
+    ) -> io::Result<AcpMessage> {
         const FRAME: usize = 4 * 1024 * 1024;
         let Some(line) = self.read_line_cancel_safe(FRAME).await? else {
             return Err(invalid());
@@ -890,11 +916,13 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         if line.last() != Some(&b'\n') {
             return Err(invalid());
         }
-        match self.handle_rpc_line(&line, prompt_id, true).await? {
+        match self.handle_rpc_line(&line, prompt_id, allow_tools).await? {
             RpcStep::Event(event) => Ok(AcpMessage::Event(event)),
             RpcStep::Continue => Ok(AcpMessage::Ignored),
             RpcStep::Result(reply) => {
-                self.session = None;
+                if allow_tools {
+                    self.session = None;
+                }
                 let stop_reason = reply["stopReason"].as_str().unwrap_or_default();
                 match stop_reason {
                     "end_turn" => Ok(AcpMessage::Completed(AcpStopReason::EndTurn)),

@@ -73,6 +73,22 @@ it("keeps model preferences per Loupist and independent of the Chat picker", asy
   expect(await screen.findByRole("button", { name: /World building model/ })).toHaveTextContent("GPT-5.6 Luna · High · Fast");
 });
 
+it("shows the recommended Hydrogen model for a standalone Antigravity account", async () => {
+  const props = setup();
+  const catalog = await props.bridge.modelCatalogGet();
+  const provider = "google-antigravity";
+  const model = {
+    ...catalog.models[0]!, provider, id: provider + "/gemini-4-hydrogen",
+    model: "gemini-4-hydrogen", name: "Gemini Hydrogen", thinking_levels: ["low"],
+  };
+  vi.spyOn(props.bridge, "modelCatalogGet").mockResolvedValue({
+    ...catalog, models: [model], providers: [{ ...catalog.providers[0]!, id: provider, credential_source: "saved" }],
+  });
+  render(<WorldProcessingSettings {...props} />);
+  expect(await screen.findByRole("button", { name: /World building model/ }))
+    .toHaveTextContent("Recommended (Gemini Hydrogen)");
+});
+
 it("offers provider management when there are no connected models and lets Recommended wait for one", async () => {
   const props = setup();
   vi.spyOn(props.bridge, "modelCatalogGet").mockResolvedValue({ models: [], providers: [], custom_providers: [], hidden_model_profile_ids: [], model_notice: null });

@@ -246,8 +246,7 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
   const busy = action !== null || recovering;
   const providersById = [...catalog.providers, ...catalog.custom_providers];
   const models = catalog.models.filter((model) =>
-    model.provider !== "google-antigravity"
-    && model.credential_source !== "missing"
+    model.credential_source !== "missing"
     && providersById.find((provider) => provider.id === model.provider)?.credential_source !== "missing",
   );
   const readinessLabel = view.readiness.status === "model_required" && !models.length ? t("worldProcessingSettings.waitingForAProvider") : worldReadinessLabels()[view.readiness.status];

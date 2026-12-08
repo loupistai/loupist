@@ -958,7 +958,7 @@ fn graph_settings_view(
     let model = settings
         .helper_model_profile_id
         .as_deref()
-        .and_then(|id| state.model_catalog().ok()?.resolve(id).ok());
+        .and_then(|id| state.full_model_catalog().ok()?.resolve(id).ok());
     let recommended = crate::providers::world_defaults::WorldModels::load(state)
         .ok()
         .and_then(|models| models.recommend(Some(loupist_id)));
@@ -1212,7 +1212,7 @@ pub(crate) fn set_graph_settings(
                 .helper_model_profile_id
                 .as_deref()
                 .ok_or_else(|| CommandError::invalid("Choose a World model"))?;
-            let model = state.model_catalog()?.resolve(id)?;
+            let model = state.full_model_catalog()?.resolve(id)?;
             model.validate_thinking_level(&request.settings.thinking_level)?;
             model.validate_run_options(&request.settings.run_options)?;
             Some(crate::knowledge::WorldModel {

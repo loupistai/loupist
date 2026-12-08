@@ -51,6 +51,7 @@ tauri-build = { version = "=2.7.4", features = [] }
 async-trait = "0.1"
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
+jsonschema = { version = "0.65", default-features = false }
 iana-time-zone = "0.1"
 cfb = "0.14"
 # Firefox's legacy-encoding detector, for web text that declares no charset.

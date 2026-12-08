@@ -1,7 +1,9 @@
 //! Personal Antigravity sessions use the official agent's ACP pipe and the
 //! turn-scoped Loupist MCP bridge; the runtime owns the account and its private profile.
+pub(crate) mod inference;
+
 use super::acp::{Acp, GeminiModel};
-use crate::app::{AppState, CommandError};
+use crate::app::{AppArtifacts, AppState, CommandError};
 use crate::providers::support::ProviderSupportLease;
 use std::{
     io,
@@ -216,10 +218,44 @@ pub(crate) fn is_connected(state: &AppState) -> bool {
     is_connected_in_app_dir(&state.artifacts.app_data_dir)
 }
 
+/// Current platform client presence. The sandbox launcher verifies the pinned executable at use.
+pub(crate) fn runtime_available(_app_data_dir: &Path) -> bool {
+    #[cfg(all(test, unix))]
+    if _app_data_dir.join("fixtures/antigravity-acp").is_file() {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::home_dir().is_some_and(|home| {
+            super::client_location(super::OfficialClient::Agy, &home, None).is_file()
+        })
+    }
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .is_some_and(|local| {
+                super::client_location(super::OfficialClient::Agy, &local, Some(&local)).is_file()
+            })
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        false
+    }
+}
+
+pub(crate) fn include_models(
+    catalog: &mut crate::providers::catalog::ModelCatalog,
+    app_data_dir: &Path,
+) {
+    catalog.models.retain(|model| model.provider != PROVIDER);
+    catalog.models.extend(configured_models(app_data_dir));
+}
+
 pub(crate) fn configured_models(
-    state: &AppState,
+    app_data_dir: &Path,
 ) -> Vec<crate::providers::catalog::ConfiguredModel> {
-    let Ok(models) = models(&runtime_dir(state)) else {
+    let Ok(models) = models(&runtime_dir_in(app_data_dir)) else {
         return Vec::new();
     };
     models
@@ -280,7 +316,15 @@ pub(in crate::commands) fn validate_thinking_level<'a>(
     model_id: &str,
     level: &'a str,
 ) -> Result<Option<&'a str>, CommandError> {
-    let model = models(&runtime_dir(state))
+    thinking_level_in(&state.artifacts.app_data_dir, model_id, level)
+}
+
+fn thinking_level_in<'a>(
+    app_data_dir: &Path,
+    model_id: &str,
+    level: &'a str,
+) -> Result<Option<&'a str>, CommandError> {
+    let model = models(&runtime_dir_in(app_data_dir))
         .ok()
         .and_then(|models| models.into_iter().find(|model| model.id == model_id))
         .ok_or_else(unavailable)?;
@@ -346,7 +390,7 @@ async fn open_inner(
         .and_then(|(_, bridge)| bridge.socket_path_opt());
     // Windows process creation can finish in a blocking task after Stop. Keep
     // the account and run leases until that child has been observed and closed.
-    let mut process = spawn_with_mcp(state, false, mcp_socket)
+    let mut process = spawn_with_mcp(&state.artifacts, false, mcp_socket)
         .await
         .map_err(|_| unavailable())?;
     if let (Some((_, bridge)), Some(pid)) = (&mcp, process.pid()) {
@@ -424,20 +468,17 @@ async fn close_owned(
 }
 
 async fn spawn(state: &AppState, login: bool) -> io::Result<Process> {
-    spawn_with_mcp(state, login, None).await
+    spawn_with_mcp(&state.artifacts, login, None).await
 }
 
 async fn spawn_with_mcp(
-    state: &AppState,
+    artifacts: &AppArtifacts,
     login: bool,
     mcp_socket: Option<&Path>,
 ) -> io::Result<Process> {
     #[cfg(all(test, unix))]
     {
-        let binary = state
-            .artifacts
-            .app_data_dir
-            .join("fixtures/antigravity-acp");
+        let binary = artifacts.app_data_dir.join("fixtures/antigravity-acp");
         if binary.is_file() {
             let files = tempfile::tempdir()?;
             let workspace = files.path().to_owned();
@@ -472,8 +513,8 @@ async fn spawn_with_mcp(
         );
         super::macos::spawn_chat(
             &installed,
-            &state.artifacts.process_lease_dir,
-            &runtime_dir(state),
+            &artifacts.process_lease_dir,
+            &runtime_dir_in(&artifacts.app_data_dir),
             login,
             mcp_socket,
         )
@@ -487,7 +528,7 @@ async fn spawn_with_mcp(
         let installed = super::client_location(super::OfficialClient::Agy, &local, Some(&local));
         super::windows::spawn(
             installed,
-            Some(runtime_dir(state)),
+            Some(runtime_dir_in(&artifacts.app_data_dir)),
             login,
             mcp_socket.map(Path::to_path_buf),
         )
@@ -495,7 +536,7 @@ async fn spawn_with_mcp(
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = (state, login, mcp_socket);
+        let _ = (artifacts, login, mcp_socket);
         Err(io::Error::from(io::ErrorKind::Unsupported))
     }
 }
@@ -797,6 +838,16 @@ pub(crate) fn forget(
         .google_account
         .try_write()
         .map_err(|_| CommandError::conflict("Stop the active Google turn before disconnecting."))?;
+    if !is_connected(state)
+        && crate::providers::status::load(state, PROVIDER)?
+            .is_some_and(|row| row.state == crate::providers::status::ProviderState::Disconnected)
+    {
+        state
+            .store
+            .provider_status_delete(PROVIDER)
+            .map_err(crate::commands::map_internal)?;
+        return state.model_catalog_view();
+    }
     invalidate_models(state).map_err(crate::commands::map_internal)?;
     let _ = crate::providers::status::record(
         state,

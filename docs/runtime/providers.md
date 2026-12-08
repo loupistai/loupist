@@ -6,7 +6,7 @@ Onboarding’s **Connect** step and **Settings → AI accounts → Add an AI acc
 
 Chat’s model menu shows the thinking levels the Antigravity ACP session offers for the selected Gemini model. Models with a fixed tier retain their own model IDs. A connection saved by v0.2.1 keeps its models and uses the client’s default effort. Use **Reconnect or switch account** to discover the available levels for that account. When a turn specifies a level, the host selects the model and confirms the advertised level before admitting the message. The saved reply records the level the ACP session used.
 
-Chat, Bot inbox, research handoffs, and scheduled runs dispatch `google-antigravity` through the unified `chat_runtime` pipeline (`setup` -> `launch` -> `stream` -> `finalize`) with full Loupist tool, workspace, Memory, staged-save, attachment, image input, thinking-level, `as_of`, and Auto selection parity. Before admitting a user turn, Rust acquires the `google_account` read lock and starts a turn-scoped in-process `loupist` MCP server backed directly by `ToolExecutor`, `ToolCapture`, `ToolPolicy`, `NativeGate`, and `brokered_io` over a canonical `0700` Unix domain socket (`unix://<sock>`, enforcing kernel `LOCAL_PEERPID`/`getpeereid`, 256-bit Bearer authentication, strict localhost `Host`, and `Origin` rejection; Windows falls back to loopback TCP with strict `Host` and Bearer auth pending Windows AppContainer `AF_UNIX` qualification). The host starts the official ACP session with `disableBuiltInTools: true` and `_meta.antigravity.systemPrompt.append`, while keeping built-in deny rules (`command(*)`, `read_file(*)`, `write_file(*)`, `read_url(*)`, `execute_url(*)`) active and atomically migrating legacy v1 policy profiles (`allow: ["mcp(loupist/*)"]`) without touching vendor credentials. Background World processing remains excluded from personal Antigravity quota.
+Chat, Bot inbox, research handoffs, and scheduled runs dispatch `google-antigravity` through the unified `chat_runtime` pipeline (`setup` -> `launch` -> `stream` -> `finalize`) with full Loupist tool, workspace, Memory, staged-save, attachment, image input, thinking-level, `as_of`, and Auto selection parity. Before admitting a user turn, Rust acquires the `google_account` read lock and starts a turn-scoped in-process `loupist` MCP server backed directly by `ToolExecutor`, `ToolCapture`, `ToolPolicy`, `NativeGate`, and `brokered_io` over a canonical `0700` Unix domain socket (`unix://<sock>`, enforcing kernel `LOCAL_PEERPID`/`getpeereid`, 256-bit Bearer authentication, strict localhost `Host`, and `Origin` rejection; Windows falls back to loopback TCP with strict `Host` and Bearer auth pending Windows AppContainer `AF_UNIX` qualification). The host starts the official ACP session with `disableBuiltInTools: true` and `_meta.antigravity.systemPrompt.append`, while keeping built-in deny rules (`command(*)`, `read_file(*)`, `write_file(*)`, `read_url(*)`, `execute_url(*)`) active and atomically migrating legacy v1 policy profiles (`allow: ["mcp(loupist/*)"]`) without touching vendor credentials. World processing uses a separate sandboxed ACP session on the same account. Each request starts in an empty working directory with built-in tools disabled and an empty MCP server list.
 
 The bridge issues an `Mcp-Session-Id` at initialization and requires it on subsequent requests. It admits up to 32 connections per turn. A successful HTTP response write and flush acknowledges the broker delivery. Shutdown stops acceptance, cancels pending requests and joins their handlers before turn settlement. The host uses one invocation ID for MCP tool progress, activity and evidence links, including simultaneous calls to the same tool. Policy migration publishes each verified v1 file’s replacement from a synced private sibling, so existing readers keep their original snapshot.
 
@@ -55,7 +55,7 @@ under More providers. Dismissing the Settings picker or a step opened from it
 returns keyboard focus to the button that opened the picker. Connect and add
 stay at the bottom of the sheet while the fields scroll, so a short window does
 not leave the action below the sheet. Each Loupist saves its own World settings
-and processing bounds. Its World model follows the connected accounts, trying its Chat
+and processing bounds. An Antigravity account can build Worlds on its own. World prefers `gemini-4-hydrogen` and falls back to `gemini-4-neon` when Hydrogen is unavailable. Both prefer low thinking. A different account picker uses its lowest advertised level, and a fixed-tier model uses the client default. ACP confirms the selection before sending the prompt. A Google quota response holds background work until the next permitted probe. Its World model follows the connected accounts, trying its Chat
 default's provider first, until the user chooses one
 ([World building model](../knowledge/world-search.md#world-building-model)).
 
@@ -257,7 +257,7 @@ handoff uses the same saved Chat default, retaining the Bot's model and Memory f
 
 The 2026-11-12 World defaults review drops retiring `gpt-5-mini`, `gpt-4.1-mini`,
 `claude-sonnet-4-5` and Groq's `llama-3.3-70b-versatile`. It prefers `gpt-6.1-terra` before `gpt-5.6-terra`
-when the earlier Luna choices are unavailable. Every remaining recommendation
+when the earlier Luna choices are unavailable. Every remaining Pi recommendation
 and the support bootstrap model exists in the bundled Pi catalog. These choices
 apply to new Loupists; saved World choices and manual model availability keep
 their existing behavior.
@@ -311,7 +311,7 @@ that Loupist goes back to Recommended. This is deletion, not migration; stored
 answers keep their model record.
 
 World extraction builds each bounded prompt/schema in Rust and launches isolated
-Pi inference without Chat history, Skills, workspace instructions or tools. Returned JSON is locally validated; uncertain sent calls
+Pi or Antigravity inference without Chat history, Skills, workspace instructions or tools. Returned JSON is locally validated; uncertain sent calls
 are not automatically retried. Method-learning reviews use this same isolated
 call, one bounded request at a time, and are not repeated after an uncertain
 attempt. Embeddings remain local. See

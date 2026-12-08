@@ -530,6 +530,7 @@ impl AppState {
             inference_agent_data_dir(&app_data_dir)?,
             maintenance.clone(),
             store.clone(),
+            provider_support.clone(),
         );
         let state = Self {
             #[cfg(feature = "eval-harness")]
@@ -674,15 +675,10 @@ impl AppState {
 
     pub fn full_model_catalog(&self) -> Result<ModelCatalog, CommandError> {
         let mut catalog = self.model_catalog()?;
-        for model in crate::commands::provider_runtimes::google::configured_models(self) {
-            if !catalog
-                .models
-                .iter()
-                .any(|existing| existing.id == model.id)
-            {
-                catalog.models.push(model);
-            }
-        }
+        crate::commands::provider_runtimes::google::include_models(
+            &mut catalog,
+            &self.artifacts.app_data_dir,
+        );
         Ok(catalog)
     }
 
@@ -717,25 +713,6 @@ impl AppState {
             &self.pi_agent_data_dir()?,
             &self.model_visibility()?,
         )?;
-        let google_connected = crate::commands::provider_runtimes::google::is_connected(self);
-        for model in &mut view.models {
-            if model.provider == crate::commands::provider_runtimes::google::PROVIDER {
-                model.credential_source = if google_connected {
-                    crate::providers::catalog::CredentialSource::Saved
-                } else {
-                    crate::providers::catalog::CredentialSource::Missing
-                };
-            }
-        }
-        if google_connected
-            && !view
-                .providers
-                .iter()
-                .any(|p| p.id == crate::commands::provider_runtimes::google::PROVIDER)
-        {
-            view.providers
-                .push(crate::providers::catalog::google_antigravity_provider_option(true));
-        }
         let statuses = crate::providers::status::decorate(self, &mut view)?;
         let default = crate::providers::auto::resolve(&view, &catalog, &statuses);
         Ok(crate::providers::selection::SelectionCatalog {
@@ -1232,6 +1209,7 @@ impl AppState {
             inference_agent_data_dir(&app_data_dir).expect("provider app data"),
             maintenance.clone(),
             store.clone(),
+            provider_support.clone(),
         );
         let state = Self {
             #[cfg(feature = "eval-harness")]

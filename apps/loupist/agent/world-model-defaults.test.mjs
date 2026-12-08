@@ -71,7 +71,8 @@ async function infer(providerId, id, effort, maxTokens = 12288) {
   return { model, payload };
 }
 
-for (const group of defaults) {
+// Antigravity recommendations run through the Rust ACP transport fixture.
+for (const group of defaults.filter(group => group.provider !== "google-antigravity")) {
   for (const candidate of group.models) {
     test(`World recommendation uses real Pi transport: ${group.provider}/${candidate.id} (${candidate.thinking_level})`, async () => {
       const { model, payload } = await infer(group.provider, candidate.id, candidate.thinking_level);

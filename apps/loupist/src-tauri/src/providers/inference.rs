@@ -1,5 +1,7 @@
-//! Host-owned isolated inference. Pi owns provider authentication/refresh; no
-//! credential is returned to a graph worker, renderer, or inference result.
+//! Host-owned isolated inference through Pi or the official Antigravity client.
+//! The selected backend owns its credentials and returns only the inference result.
+use crate::commands::provider_runtimes::google;
+use crate::providers::support::ProviderSupportCoordinator;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 #[cfg(unix)]
@@ -28,7 +30,7 @@ pub(crate) use pool::InferencePool;
 
 const PROTOCOL: &str = "loupist-provider/1";
 const MAX_REQUEST_BYTES: usize = 512 * 1024;
-const MAX_RESULT_BYTES: u64 = 512 * 1024;
+pub(crate) const MAX_RESULT_BYTES: u64 = 512 * 1024;
 
 /// Excludes concurrent probes without spending the durable back-off window on
 /// preparation or a launch failure. Every service for this app shares the gate.
@@ -107,11 +109,11 @@ impl Drop for ProbePermit {
     }
 }
 
-/// Pinned Pi providers whose model adapters support our fetch guard
-/// (`isolated_inference` in the provider manifest). The Pi process checks the
-/// selected model's actual API again before dispatch.
+/// Providers with a tool-free inference backend: the personal ACP client and
+/// Pi providers whose adapters support the per-request fetch guard.
 pub fn supports_isolated_inference(provider: &str) -> bool {
-    crate::providers::manifest::spec(provider).is_some_and(|spec| spec.isolated_inference)
+    provider == google::PROVIDER
+        || crate::providers::manifest::spec(provider).is_some_and(|spec| spec.isolated_inference)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -232,10 +234,10 @@ impl ProviderInferenceReply {
             account_hold: None,
         }
     }
-    fn not_sent(message: &'static str) -> Self {
+    pub(crate) fn not_sent(message: &'static str) -> Self {
         Self::failure(ProviderInferenceDisposition::NotSent, message)
     }
-    fn uncertain() -> Self {
+    pub(crate) fn uncertain() -> Self {
         Self::failure(
             ProviderInferenceDisposition::Uncertain,
             "The model call did not return a confirmed result. Automatic retry is disabled.",
@@ -268,6 +270,7 @@ pub struct ProviderInferenceReadiness {
 #[derive(Clone)]
 pub struct ProviderInferenceService {
     artifacts: Arc<AppArtifacts>,
+    provider_support: ProviderSupportCoordinator,
     agent_data_dir: PathBuf,
     maintenance: MaintenanceCoordinator,
     store: Arc<SqliteStore>,
@@ -281,9 +284,11 @@ impl ProviderInferenceService {
         agent_data_dir: PathBuf,
         maintenance: MaintenanceCoordinator,
         store: Arc<SqliteStore>,
+        provider_support: ProviderSupportCoordinator,
     ) -> Self {
         Self {
             artifacts,
+            provider_support,
             agent_data_dir,
             maintenance,
             store,
@@ -297,6 +302,7 @@ impl ProviderInferenceService {
             state.pi_agent_data_dir()?,
             state.maintenance.clone(),
             state.store.clone(),
+            state.provider_support.clone(),
         ))
     }
     fn admit(&self) -> Result<ActivityLease, CommandError> {
@@ -313,6 +319,12 @@ impl ProviderInferenceService {
         provider: &str,
         model: &str,
     ) -> Result<ConfiguredModel, CommandError> {
+        if provider == google::PROVIDER {
+            return google::configured_models(&self.artifacts.app_data_dir)
+                .into_iter()
+                .find(|item| item.model == model)
+                .ok_or_else(|| CommandError::invalid("The selected Google model is unavailable."));
+        }
         self.store
             .get_model_catalog()
             .map_err(|_| CommandError::internal("Model catalog is unavailable"))?
@@ -340,19 +352,32 @@ impl ProviderInferenceService {
         provider: &str,
         model: &str,
     ) -> Result<ProviderInferenceReadiness, CommandError> {
-        let option = provider_options()
-            .into_iter()
-            .find(|item| item.id == provider);
         let selected = self.model(provider, model).ok();
-        let auth_kind = if option.is_some() {
-            provider_credential_kind(&self.agent_data_dir, provider)?
+        let (option, auth_kind, runtime) = if provider == google::PROVIDER {
+            let dir = &self.artifacts.app_data_dir;
+            let connected = selected.is_some() || google::is_connected_in_app_dir(dir);
+            (
+                Some(crate::providers::catalog::google_antigravity_provider_option(connected)),
+                connected.then(|| "oauth".into()),
+                google::runtime_available(dir),
+            )
         } else {
-            None
+            let option = provider_options()
+                .into_iter()
+                .find(|item| item.id == provider);
+            let kind = if option.is_some() {
+                provider_credential_kind(&self.agent_data_dir, provider)?
+            } else {
+                None
+            };
+            (option, kind, self.artifacts.pi.is_some())
         };
         let reason = if !supports_isolated_inference(provider) {
             Some(UnreadyReason::IsolationUnsupported)
-        } else if self.artifacts.pi.is_none() {
+        } else if !runtime {
             Some(UnreadyReason::RuntimeMissing)
+        } else if provider == google::PROVIDER && auth_kind.is_none() {
+            Some(UnreadyReason::NotConnected)
         } else if option.is_none() || selected.is_none() {
             Some(UnreadyReason::ChooseConnectedModel)
         } else if auth_kind.is_none() {
@@ -487,6 +512,27 @@ impl ProviderInferenceService {
                 )
             }
         };
+        if request.provider == google::PROVIDER {
+            let service = self.clone();
+            let (_cancel_on_drop, cancelled) = tokio::sync::oneshot::channel();
+            // Keep account and maintenance ownership through child cleanup even if the
+            // graph stops waiting while the platform is spawning the official client.
+            return tokio::spawn(async move {
+                let _lease = _admission;
+                let support = &service.provider_support;
+                let Ok(_account) = support.google_account.clone().try_read_owned() else {
+                    return ProviderInferenceReply::not_sent("The Google connection is changing.");
+                };
+                if support.ensure_google_process_stopped().is_err() {
+                    return ProviderInferenceReply::not_sent("The Google runtime is unavailable.");
+                }
+                let (reply, failure) =
+                    google::inference::run(&service.artifacts, support, &request, cancelled).await;
+                service.finish_reply(&request.provider, reply, failure, probe.as_ref())
+            })
+            .await
+            .unwrap_or_else(|_| ProviderInferenceReply::uncertain());
+        }
         // Recheck under the gate. Only a dispatch (confirmed or uncertain)
         // consumes a due probe; local setup and spawn failures leave it due.
         // The bundled support command consumes this flag; it is never part of
@@ -577,19 +623,29 @@ impl ProviderInferenceService {
                 self.record_diagnostic(observation, "helper", diagnostic.clone());
             }
         }
-        let (mut reply, provider_failure) = match reply_file {
+        let (reply, provider_failure) = match reply_file {
             Ok((reply, _, failure)) => (reply, failure),
             Err(()) => (ProviderInferenceReply::uncertain(), None),
         };
+        self.finish_reply(&request.provider, reply, provider_failure, probe.as_ref())
+    }
+
+    fn finish_reply(
+        &self,
+        provider: &str,
+        mut reply: ProviderInferenceReply,
+        provider_failure: Option<ProviderFailure>,
+        probe: Option<&ProbePermit>,
+    ) -> ProviderInferenceReply {
         reply.account_hold = match provider_failure {
             Some(ProviderFailure::PlanLimit) => Some(AccountHold::PlanLimit),
             Some(ProviderFailure::OutOfCredit) => Some(AccountHold::OutOfCredit),
             _ => None,
         };
-        if let Some(probe) = &probe {
+        if let Some(probe) = probe {
             probe.record_reply(&self.store, reply.disposition, crate::commands::now_ms());
         }
-        self.record_outcome(&request.provider, &reply, provider_failure);
+        self.record_outcome(provider, &reply, provider_failure);
         reply
     }
 
@@ -618,8 +674,14 @@ impl ProviderInferenceService {
         let Some(trigger) = trigger else {
             return;
         };
-        if crate::providers::status::record_in(&self.store, &self.agent_data_dir, provider, trigger)
-            .is_err()
+        if crate::providers::status::record_in(
+            &self.store,
+            &self.agent_data_dir,
+            &self.artifacts.app_data_dir,
+            provider,
+            trigger,
+        )
+        .is_err()
         {
             eprintln!("Loupist could not record a provider status change");
         }
@@ -878,6 +940,122 @@ fn read_reply(path: &Path) -> Result<ReadReply, ()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn antigravity_only_world_uses_the_offered_model_and_isolated_acp_account() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(dir.path().join("app"));
+        let app_dir = &state.artifacts.app_data_dir;
+        let fixtures = app_dir.join("fixtures");
+        fs::create_dir_all(&fixtures).unwrap();
+        let peer = fixtures.join("antigravity-acp");
+        fs::write(
+            &peer,
+            include_bytes!("../commands/tests/fixtures/google_world.py"),
+        )
+        .unwrap();
+        fs::set_permissions(&peer, fs::Permissions::from_mode(0o700)).unwrap();
+        let service = ProviderInferenceService::from_state(&state).unwrap();
+        assert!(state.artifacts.pi.is_none());
+        let hydrogen = "gemini-4-hydrogen";
+        let neon = "gemini-4-neon";
+        let readiness = || service.readiness(google::PROVIDER, hydrogen).unwrap();
+        assert_eq!(readiness().reason, Some(UnreadyReason::NotConnected));
+        let root = app_dir.join("official-clients/google-personal");
+        fs::create_dir_all(&root).unwrap();
+        let model = |id: &str| {
+            json!({"id": id, "name": "Gemini fixture",
+            "thinking_level_map": {"low":"LOW","high":"HIGH"}})
+        };
+        let snapshot = root.join("connected-models.json");
+        crate::fs::artifact_trust::ensure_private_regular_file(&snapshot).unwrap();
+        fs::write(&snapshot, json!([model(neon)]).to_string()).unwrap();
+        assert_eq!(
+            readiness().reason,
+            Some(UnreadyReason::ChooseConnectedModel)
+        );
+        assert_eq!(
+            service
+                .world_models()
+                .unwrap()
+                .recommend(None)
+                .unwrap()
+                .model,
+            neon
+        );
+        fs::write(&snapshot, json!([model(neon), model(hydrogen)]).to_string()).unwrap();
+        assert!(readiness().available);
+        assert_eq!(
+            service
+                .world_models()
+                .unwrap()
+                .recommend(None)
+                .unwrap()
+                .model,
+            hydrogen
+        );
+        assert_eq!(
+            crate::providers::world_defaults::WorldModels::load(&state)
+                .unwrap()
+                .recommend(None)
+                .unwrap()
+                .thinking_level,
+            "low"
+        );
+        let auth = app_dir.join("pi/auth.json");
+        assert_eq!(auth.parent().unwrap(), service.agent_data_dir);
+        fs::create_dir_all(auth.parent().unwrap()).unwrap();
+        fs::write(&auth, b"unreadable as a Pi credential").unwrap();
+        let request = |mode: &str| ProviderInferenceRequest {
+            provider: google::PROVIDER.into(),
+            model: hydrogen.into(),
+            thinking_level: "low".into(),
+            run_options: Default::default(),
+            max_output_tokens: 128,
+            timeout_ms: if mode == "timeout" { 1000 } else { 10000 },
+            messages: vec![ProviderInferenceMessage {
+                role: "user".into(),
+                content: mode.into(),
+            }],
+            schema: json!({"type":"object", "properties":{"claims":{"type":"array","items":{"type":"string"}}},
+                "required":["claims"], "additionalProperties": false}),
+        };
+        let reply = service.infer(request("valid")).await;
+        assert_eq!(
+            reply.disposition,
+            ProviderInferenceDisposition::Completed,
+            "{reply:?}"
+        );
+        assert_eq!(reply.body, json!({"claims":["ok"]}));
+        assert_eq!(reply.usage.unwrap()["output"], 8);
+        for (mode, kind) in [
+            ("invalid", InferenceFailureKind::InvalidJson),
+            ("schema", InferenceFailureKind::SchemaMismatch),
+            ("oversized", InferenceFailureKind::OutputSize),
+            ("tool", InferenceFailureKind::ProviderFailure),
+            ("timeout", InferenceFailureKind::TimedOut),
+        ] {
+            let reply = service.infer(request(mode)).await;
+            assert_eq!(reply.failure_kind, Some(kind), "{reply:?}");
+            assert_eq!(reply.disposition, ProviderInferenceDisposition::Uncertain);
+        }
+        let lock = state.provider_support.google_account.write().await;
+        assert_eq!(
+            service.infer(request("valid")).await.disposition,
+            ProviderInferenceDisposition::NotSent
+        );
+        drop(lock);
+        let reply = service.infer(request("limited")).await;
+        assert_eq!(reply.account_hold, Some(AccountHold::PlanLimit));
+        assert_eq!(readiness().reason, Some(UnreadyReason::AccountWaiting));
+        assert_eq!(
+            service.infer(request("valid")).await.disposition,
+            ProviderInferenceDisposition::NotSent
+        );
+        assert_eq!(fs::read(auth).unwrap(), b"unreadable as a Pi credential");
+    }
 
     #[test]
     fn probe_preparation_and_launch_failures_leave_the_window_due_and_dispatch_spends_it() {

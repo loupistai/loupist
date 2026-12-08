@@ -692,6 +692,7 @@ pub fn catalog_view(
             }
         })
         .collect::<Vec<_>>();
+    let google = crate::commands::provider_runtimes::google::PROVIDER;
     let tiers = crate::providers::auto::family_tiers();
     let mut models = catalog
         .models
@@ -719,10 +720,15 @@ pub fn catalog_view(
                 thinking_levels: model.thinking_levels.clone(),
                 thinking_level_map: model.thinking_level_map.clone(),
                 run_controls: model.run_controls.clone(),
-                credential_source,
+                credential_source: if model.provider == google {
+                    CredentialSource::Saved
+                } else {
+                    credential_source
+                },
             })
         })
         .collect::<Result<Vec<_>, CommandError>>()?;
+    let google_offered = models.iter().any(|model| model.provider == google);
     models.sort_by(|left, right| {
         provider_order
             .get(left.provider.as_str())
@@ -734,7 +740,7 @@ pub fn catalog_view(
             )
             .then_with(|| compare_model_recency(tiers, left, right))
     });
-    let providers = provider_options
+    let mut providers = provider_options
         .into_iter()
         .map(|mut provider| {
             provider.credential_source = credential_sources
@@ -759,6 +765,9 @@ pub fn catalog_view(
             Ok(provider)
         })
         .collect::<Result<Vec<_>, CommandError>>()?;
+    if google_offered {
+        providers.push(google_antigravity_provider_option(true));
+    }
     Ok(ModelCatalogView {
         default_selection: None,
         models,

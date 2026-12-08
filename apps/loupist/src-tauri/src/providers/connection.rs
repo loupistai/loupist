@@ -325,9 +325,15 @@ pub async fn provider_models(
 ) -> Result<ModelCatalogView, CommandError> {
     if request.provider == crate::commands::provider_runtimes::google::PROVIDER {
         crate::commands::provider_runtimes::google::refresh_models(&state).await?;
+        update_google_world_models(&state);
         return state.model_catalog_view();
     }
     load_provider_models(&state, &request.provider).await
+}
+
+fn update_google_world_models(state: &AppState) {
+    crate::commands::knowledge::follow_recommended_world_models_quietly(state);
+    state.graph.wake();
 }
 
 /// App setup starts this once, alongside reads of the saved catalog.
@@ -523,6 +529,7 @@ pub async fn provider_connect(
         // Google sign-in invalidates or replaces `connected-models.json` before
         // handshaking, so listeners must refresh even if a later stage fails.
         let _ = tauri::Emitter::emit(&app, crate::events::MODEL_CATALOG_CHANGED, ());
+        update_google_world_models(&state);
         return result;
     }
     let provider = sign_in_option(&request.provider)?;
@@ -728,6 +735,7 @@ pub async fn provider_disconnect<R: tauri::Runtime>(
 ) -> Result<ModelCatalogView, CommandError> {
     if request.provider == crate::commands::provider_runtimes::google::PROVIDER {
         let catalog = crate::commands::provider_runtimes::google::forget(&state)?;
+        update_google_world_models(&state);
         let _ = tauri::Emitter::emit(&app, crate::events::MODEL_CATALOG_CHANGED, ());
         return Ok(catalog);
     }
