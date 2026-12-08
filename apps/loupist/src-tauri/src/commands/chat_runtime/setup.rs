@@ -420,8 +420,14 @@ pub(super) fn admit_chat_turn(
     admission: Option<ChatAdmission>,
 ) -> Result<ControlFlow<RunStarted, AdmittedChatTurn>, ChatStartError> {
     let mut phase = ChatStartPhase::Request;
-    let staged = prepare_staged_chat_turn(request.into(), on_event, state, admission, &mut phase)
-        .map_err(|error| ChatStartError { phase, error })?;
+    let request = request.into();
+    let prep_lease = request
+        .turn
+        .use_memory
+        .then(|| TurnPrepLease::acquire_blocking(&request.turn.loupist_id));
+    let staged =
+        prepare_staged_chat_turn(request, on_event, state, admission, &mut phase, prep_lease)
+            .map_err(|error| ChatStartError { phase, error })?;
     commit_staged_chat_turn(state, staged, None, &mut phase)
         .map_err(|(error, _)| ChatStartError { phase, error })
         .map(|flow| match flow {
@@ -437,8 +443,14 @@ pub(super) async fn admit_chat_turn_async(
     admission: Option<ChatAdmission>,
 ) -> Result<ControlFlow<RunStarted, AdmittedChatTurn>, ChatStartError> {
     let mut phase = ChatStartPhase::Request;
+    let request = request.into();
+    let prep_lease = if request.turn.use_memory {
+        Some(TurnPrepLease::acquire(&request.turn.loupist_id).await)
+    } else {
+        None
+    };
     let mut staged =
-        prepare_staged_chat_turn(request.into(), on_event, state, admission, &mut phase)
+        prepare_staged_chat_turn(request, on_event, state, admission, &mut phase, prep_lease)
             .map_err(|error| ChatStartError { phase, error })?;
 
     let preopened_acp = if let crate::app::ResolvedExecution::AntigravityAcp {
@@ -602,6 +614,7 @@ fn prepare_staged_chat_turn(
     state: &AppState,
     admission: Option<ChatAdmission>,
     phase: &mut ChatStartPhase,
+    prep_lease: Option<TurnPrepLease>,
 ) -> Result<StagedChatTurn, CommandError> {
     // Resolve the eval/live override before admission, events, scratch files
     // or a durable user message. Launch must not discover this failure after
@@ -1066,6 +1079,7 @@ fn prepare_staged_chat_turn(
                 phase,
             )
         },
+        prep_lease,
     )?;
     let had_prior_messages = !chat.messages.is_empty();
     let retained_handoff_text = chat.messages.iter().any(|message| {
@@ -1792,53 +1806,54 @@ fn read_turn_context(
 }
 
 /// One workspace-context assembly per Loupist. The permit stays alive until the
-/// turn drops it, after that turn's user message and last-model write. A mutex
-/// guard is not `Send`, and this permit is held across the ACP await.
-struct TurnPrepGate {
-    held: std::sync::Mutex<bool>,
-    wait: std::sync::Condvar,
-}
-
+/// turn drops it, after that turn's user message and last-model write.
+/// `OwnedSemaphorePermit` is `Send` and releases on drop, so the owner can await
+/// ACP without parking a Tokio worker on a condition variable.
 struct TurnPrepLease {
-    gate: std::sync::Arc<TurnPrepGate>,
+    _permit: tokio::sync::OwnedSemaphorePermit,
 }
 
-impl Drop for TurnPrepLease {
-    fn drop(&mut self) {
-        let mut held = self
-            .gate
-            .held
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        *held = false;
-        self.gate.wait.notify_one();
-    }
+fn preparation_gate(owner: &str) -> std::sync::Arc<tokio::sync::Semaphore> {
+    static GATES: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Semaphore>>>,
+    > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut gates = GATES.lock().unwrap_or_else(|error| error.into_inner());
+    std::sync::Arc::clone(
+        gates
+            .entry(owner.to_owned())
+            .or_insert_with(|| std::sync::Arc::new(tokio::sync::Semaphore::new(1))),
+    )
 }
 
 impl TurnPrepLease {
-    fn acquire(owner: &str) -> Self {
-        static GATES: std::sync::LazyLock<
-            std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<TurnPrepGate>>>,
-        > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-        let gate = {
-            let mut gates = GATES.lock().unwrap_or_else(|error| error.into_inner());
-            std::sync::Arc::clone(gates.entry(owner.to_owned()).or_insert_with(|| {
-                std::sync::Arc::new(TurnPrepGate {
-                    held: std::sync::Mutex::new(false),
-                    wait: std::sync::Condvar::new(),
-                })
-            }))
-        };
-        let mut held = gate.held.lock().unwrap_or_else(|error| error.into_inner());
-        while *held {
-            held = gate
-                .wait
-                .wait(held)
-                .unwrap_or_else(|error| error.into_inner());
+    async fn acquire(owner: &str) -> Self {
+        let permit = preparation_gate(owner)
+            .acquire_owned()
+            .await
+            .expect("turn preparation permit");
+        Self { _permit: permit }
+    }
+
+    /// Synchronous callers are tests on an OS thread. A free permit is taken
+    /// without a runtime. A contended permit waits on a private runtime so it
+    /// does not park the worker that the holder needs in order to release it.
+    #[cfg(test)]
+    fn acquire_blocking(owner: &str) -> Self {
+        let gate = preparation_gate(owner);
+        if let Ok(permit) = gate.clone().try_acquire_owned() {
+            return Self { _permit: permit };
         }
-        *held = true;
-        drop(held);
-        Self { gate }
+        if tokio::runtime::Handle::try_current().is_ok() {
+            panic!(
+                "turn preparation permit is contended on a Tokio worker; await TurnPrepLease::acquire"
+            );
+        }
+        let permit = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("turn preparation runtime")
+            .block_on(gate.acquire_owned())
+            .expect("turn preparation permit");
+        Self { _permit: permit }
     }
 }
 
@@ -1854,6 +1869,7 @@ fn read_stable_context(
     use_memory: bool,
     mut still_authorized: impl FnMut() -> Result<bool, CommandError>,
     mut read: impl FnMut() -> Result<ReadTurnContext, CommandError>,
+    prep_lease: Option<TurnPrepLease>,
 ) -> Result<(ReadTurnContext, Option<TurnPrepLease>), CommandError> {
     if !use_memory {
         return Ok((read()?, None));
@@ -1864,7 +1880,7 @@ fn read_stable_context(
             "Memory changed while preparing this turn. Start the turn again.",
         )
     };
-    let lease = TurnPrepLease::acquire(owner);
+    let lease = prep_lease.expect("a memory turn acquires its preparation permit before setup");
     let mut before = setup_read_stamp(state, owner)?;
     for attempt in 0..PREP_ATTEMPTS {
         if attempt > 2 {
@@ -2211,5 +2227,87 @@ pub(in crate::commands) mod context_probe {
                 eprintln!("synthetic context transaction: folder {:?} -> {:?}, catalog {:?} -> {:?}, same binding {}", before.folder, after.folder, before.catalog, after.catalog, before.binding == after.binding);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod prep_permit_tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use super::TurnPrepLease;
+
+    /// One worker. Owner A holds the permit across an await. Sibling B waits for
+    /// the same Loupist. Unrelated C must finish before A releases, then B runs.
+    #[tokio::test(flavor = "current_thread")]
+    async fn same_loupist_permit_yields_the_worker() {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let owner = format!("prep-permit-{id}");
+        let other = format!("prep-permit-other-{id}");
+        let order = Arc::new(Mutex::new(Vec::new()));
+
+        let (holding_tx, holding_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let owner_a = owner.clone();
+        let order_a = Arc::clone(&order);
+        let task_a = tokio::spawn(async move {
+            let lease = TurnPrepLease::acquire(&owner_a).await;
+            order_a.lock().expect("order").push("A-held");
+            holding_tx.send(()).expect("holding");
+            release_rx.await.expect("release");
+            drop(lease);
+            order_a.lock().expect("order").push("A-done");
+        });
+        tokio::time::timeout(Duration::from_secs(2), holding_rx)
+            .await
+            .expect("A never acquired")
+            .expect("A dropped");
+
+        let (waiting_tx, waiting_rx) = tokio::sync::oneshot::channel();
+        let order_b = Arc::clone(&order);
+        let task_b = tokio::spawn(async move {
+            order_b.lock().expect("order").push("B-waiting");
+            waiting_tx.send(()).expect("waiting");
+            let lease = TurnPrepLease::acquire(&owner).await;
+            order_b.lock().expect("order").push("B-held");
+            drop(lease);
+        });
+        tokio::time::timeout(Duration::from_secs(2), waiting_rx)
+            .await
+            .expect("B never started")
+            .expect("B dropped");
+        tokio::task::yield_now().await;
+
+        let order_c = Arc::clone(&order);
+        let task_c = tokio::spawn(async move {
+            let lease = TurnPrepLease::acquire(&other).await;
+            order_c.lock().expect("order").push("C-done");
+            drop(lease);
+        });
+        tokio::time::timeout(Duration::from_secs(2), task_c)
+            .await
+            .expect("C starved while A held the permit")
+            .expect("C panicked");
+        assert!(
+            !order.lock().expect("order").contains(&"B-held"),
+            "B took the permit before A released it"
+        );
+
+        release_tx.send(()).expect("release");
+        tokio::time::timeout(Duration::from_secs(2), task_a)
+            .await
+            .expect("A deadlocked")
+            .expect("A panicked");
+        tokio::time::timeout(Duration::from_secs(2), task_b)
+            .await
+            .expect("B deadlocked")
+            .expect("B panicked");
+
+        let seen = order.lock().expect("order").clone();
+        let at = |mark: &str| seen.iter().position(|entry| *entry == mark).unwrap();
+        assert!(at("C-done") < at("A-done"));
+        assert!(at("A-done") < at("B-held"));
     }
 }

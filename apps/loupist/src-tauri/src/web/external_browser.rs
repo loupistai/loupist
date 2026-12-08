@@ -137,8 +137,10 @@ fn bundle_executable(app: &std::path::Path, executable: &str) -> std::path::Path
 #[cfg(any(test, windows))]
 const CHROMIUM_EXES: &[&str] = &["chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe"];
 
-/// The registered command's executable, only when it is an absolute path whose
-/// file name is one of the known Chromium programs. The command tail is ignored.
+/// The registered command's executable, only when it is a fully qualified path
+/// whose file name is one of the known Chromium programs. Drive-relative
+/// `C:foo` and a UNC path that has no file under the share fall back to
+/// `ShellExecuteW`. The command tail is ignored.
 #[cfg(any(test, windows))]
 fn chromium_windows_program(path: &str) -> Option<&str> {
     let path = path.trim();
@@ -153,8 +155,61 @@ fn chromium_windows_program(path: &str) -> Option<&str> {
     let known = CHROMIUM_EXES
         .iter()
         .any(|executable| executable.eq_ignore_ascii_case(name));
-    let absolute = path.as_bytes().get(1) == Some(&b':') || path.starts_with(r"\\");
-    (known && absolute).then_some(path)
+    (known && windows_fully_qualified(path)).then_some(path)
+}
+
+/// `C:\...`, `C:/...`, `\\server\share\file`, and the `\\?\` forms of those.
+/// A drive letter alone (`C:foo`) has a prefix and no root, so it is not absolute.
+#[cfg(any(test, windows))]
+fn windows_fully_qualified(path: &str) -> bool {
+    if let Some(rest) = path
+        .strip_prefix(r"\\?\")
+        .or_else(|| path.strip_prefix("//?/"))
+    {
+        if let Some(unc) = rest
+            .strip_prefix(r"UNC\")
+            .or_else(|| rest.strip_prefix("UNC/"))
+        {
+            return unc_has_file(unc);
+        }
+        return drive_has_root(rest);
+    }
+    if drive_has_root(path) {
+        return true;
+    }
+    let rest = if let Some(rest) = path.strip_prefix(r"\\") {
+        if rest.starts_with(r"?\") || rest.starts_with(r".\") {
+            return false;
+        }
+        rest
+    } else if let Some(rest) = path.strip_prefix("//") {
+        if rest.starts_with("?/") || rest.starts_with("./") {
+            return false;
+        }
+        rest
+    } else {
+        return false;
+    };
+    unc_has_file(rest)
+}
+
+#[cfg(any(test, windows))]
+fn drive_has_root(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
+/// `server\share\file` with no empty segment. The server is not `.` or `?`.
+#[cfg(any(test, windows))]
+fn unc_has_file(rest: &str) -> bool {
+    let parts: Vec<&str> = rest.split(['\\', '/']).collect();
+    parts.len() >= 3
+        && parts.iter().all(|part| !part.is_empty())
+        && parts[0] != "."
+        && parts[0] != "?"
 }
 
 /// Reads only the executable token. A quoted path stops at the closing quote,
@@ -485,7 +540,11 @@ fn registry_sz(
     use windows::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ};
 
     let subkey = wide_nul(subkey)?;
-    let value_buf = value.map(wide_nul).transpose()?;
+    // `wide_nul` is already `Option`. `Option::transpose` only exists for `Result`.
+    let value_buf = match value {
+        Some(name) => Some(wide_nul(name)?),
+        None => None,
+    };
     let value_ptr = value_buf
         .as_ref()
         .map(|buf| PCWSTR(buf.as_ptr()))
@@ -753,6 +812,38 @@ mod tests {
         assert!(safe_progid(".").is_none());
         assert!(safe_progid("Chrome..HTML").is_none());
         assert!(safe_progid("").is_none());
+    }
+
+    #[test]
+    fn windows_chromium_paths_must_be_fully_qualified() {
+        let chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe";
+        assert_eq!(chromium_windows_program(chrome), Some(chrome));
+        assert_eq!(
+            chromium_windows_program(r"C:/Program Files/Google/Chrome/Application/chrome.exe"),
+            Some(r"C:/Program Files/Google/Chrome/Application/chrome.exe")
+        );
+        assert_eq!(
+            chromium_windows_program(r"\\server\share\chrome.exe"),
+            Some(r"\\server\share\chrome.exe")
+        );
+        assert_eq!(
+            chromium_windows_program(r"\\?\C:\Program Files\Google\Chrome\Application\chrome.exe"),
+            Some(r"\\?\C:\Program Files\Google\Chrome\Application\chrome.exe")
+        );
+        assert_eq!(
+            chromium_windows_program(r"\\?\UNC\server\share\chrome.exe"),
+            Some(r"\\?\UNC\server\share\chrome.exe")
+        );
+        for refused in [
+            r"C:Browser\chrome.exe",
+            r"C:chrome.exe",
+            r"\Program Files\Google\Chrome\Application\chrome.exe",
+            r"\\server\chrome.exe",
+            r"\\.\C:\chrome.exe",
+            "chrome.exe",
+        ] {
+            assert!(chromium_windows_program(refused).is_none(), "{refused}");
+        }
     }
 
     #[cfg(target_os = "macos")]

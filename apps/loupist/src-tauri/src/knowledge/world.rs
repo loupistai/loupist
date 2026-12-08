@@ -1117,7 +1117,16 @@ pub(super) fn insert_snapshot(
     snapshot_json: &str,
     at_ms: i64,
 ) -> KnowledgeResult<()> {
-    ensure_world_snapshot_fits(tx, snapshot_json.len())?;
+    ensure_world_snapshot_fits(
+        tx,
+        snapshot_json.len(),
+        &[
+            snapshot_id.len(),
+            record_id.len(),
+            revision_id.len(),
+            revision_digest.len(),
+        ],
+    )?;
     tx.execute(
         "INSERT INTO knowledge_world_snapshots (
             snapshot_id, record_id, revision_id, revision_digest, snapshot_json, created_at_ms

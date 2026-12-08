@@ -564,15 +564,17 @@ pub(crate) fn pair_quote_currency(symbol: &str) -> Option<String> {
     if symbol.is_empty() || symbol.contains(',') || symbol.contains(char::is_whitespace) {
         return None;
     }
-    let quote = symbol
+    let (base, quote) = symbol
         .rsplit_once('-')
-        .or_else(|| symbol.rsplit_once('/'))?
-        .1;
-    if quote.len() != 3 || !quote.bytes().all(|byte| byte.is_ascii_uppercase()) {
+        .or_else(|| symbol.rsplit_once('/'))?;
+    if base.is_empty()
+        || quote.len() != 3
+        || !quote.bytes().all(|byte| byte.is_ascii_uppercase())
+        || !super::iso4217::is_iso4217(quote)
+    {
         return None;
     }
-    let canonical = crate::knowledge::numbers::currency_code(quote)?;
-    (canonical == quote).then_some(canonical)
+    Some(quote.to_owned())
 }
 
 /// The quote currency of the listing an asset is bound to, when its exchange says it.
@@ -689,6 +691,22 @@ mod tests {
     use super::*;
     use crate::commands::assets::wire::SavedReadCall;
     use serde_json::json;
+
+    #[test]
+    fn pair_quote_currency_uses_iso4217_and_a_nonempty_base() {
+        assert_eq!(pair_quote_currency("BTC-USD").as_deref(), Some("USD"));
+        assert_eq!(pair_quote_currency("BTC-AED").as_deref(), Some("AED"));
+        assert_eq!(pair_quote_currency("BTC-SAR").as_deref(), Some("SAR"));
+        assert_eq!(pair_quote_currency("BTC-KRW").as_deref(), Some("KRW"));
+        assert_eq!(pair_quote_currency("BTC-EUR").as_deref(), Some("EUR"));
+        assert_eq!(pair_quote_currency("BTC-JPY").as_deref(), Some("JPY"));
+        assert_eq!(pair_quote_currency("BTC-GBP").as_deref(), Some("GBP"));
+        assert_eq!(pair_quote_currency("BTC-CNH"), None);
+        assert_eq!(pair_quote_currency("-USD"), None);
+        assert_eq!(pair_quote_currency("BRK-B"), None);
+        assert!(super::super::iso4217::is_iso4217("AED"));
+        assert!(!super::super::iso4217::is_iso4217("CNH"));
+    }
 
     fn fields() -> PriceFields {
         PriceFields {

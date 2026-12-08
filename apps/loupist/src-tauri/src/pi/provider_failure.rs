@@ -52,6 +52,26 @@ pub const OTHER: &str = "Pi provider turn failed";
 /// Inspect at most this much provider text.
 const MAX_INSPECTED_CHARS: usize = 8192;
 
+/// A reached or exceeded Subscription Sharing limit, not a retrieval failure.
+/// `message` is already lowercased. The window stays next to the phrase so a
+/// later "unavailable" in unrelated prose does not hide a real limit.
+fn subscription_sharing_limit_reached(message: &str) -> bool {
+    const PHRASE: &str = "subscription sharing usage limit";
+    let Some(at) = message.find(PHRASE) else {
+        return false;
+    };
+    let start = at.saturating_sub(80);
+    let end = (at + PHRASE.len()).saturating_add(80).min(message.len());
+    let window = &message[start..end];
+    if window.contains("could not be retrieved")
+        || window.contains("could not retrieve")
+        || window.contains("unavailable")
+    {
+        return false;
+    }
+    window.contains("reached") || window.contains("exceeded") || window.contains("quota")
+}
+
 impl ProviderFailure {
     pub fn classify(message: &str) -> Self {
         let message: String = message.chars().take(MAX_INSPECTED_CHARS).collect();
@@ -68,22 +88,22 @@ impl ProviderFailure {
         };
         // Exact plan and account codes first: the generic 429/403 patterns below
         // would otherwise send a plan limit into the busy auto-retry, or a plan that
-        // cannot be shared into "reconnect".
+        // cannot be shared into "reconnect". An explicit unavailable code also beats
+        // prose that merely mentions a usage limit.
         if any(&[
-            "subscription_sharing_usage_limit_exceeded",
-            // Pi turns the same ChatGPT refusal into a sentence, with no JSON code.
-            "subscription sharing usage limit",
-            "usage_limit_reached",
-            "usage_not_included",
-        ]) {
-            Self::PlanLimit
-        } else if any(&["subscription_sharing_user_not_eligible"]) {
-            Self::PlanNotEligible
-        } else if any(&[
             "subscription_sharing_usage_unavailable",
             "subscription_sharing_user_unavailable",
         ]) {
             Self::Unavailable
+        } else if any(&["subscription_sharing_user_not_eligible"]) {
+            Self::PlanNotEligible
+        } else if any(&[
+            "subscription_sharing_usage_limit_exceeded",
+            "usage_limit_reached",
+            "usage_not_included",
+        ]) || subscription_sharing_limit_reached(&message)
+        {
+            Self::PlanLimit
         } else if any(&["model_not_found"])
             || (message.contains("not_found_error") && message.contains("model"))
         {
@@ -461,6 +481,38 @@ mod tests {
             }
             assert!(message.starts_with(OTHER));
         }
+    }
+
+    #[test]
+    fn unavailable_code_beats_a_usage_limit_that_could_not_be_retrieved() {
+        assert_eq!(
+            ProviderFailure::classify(
+                "503 {\"error\":{\"code\":\"subscription_sharing_usage_unavailable\",\"message\":\"Subscription Sharing usage limit could not be retrieved\"}}"
+            ),
+            ProviderFailure::Unavailable
+        );
+        assert_eq!(
+            ProviderFailure::classify("Subscription Sharing usage limit could not be retrieved"),
+            ProviderFailure::Other
+        );
+    }
+
+    #[test]
+    fn subscription_sharing_usage_limit_prose_is_a_reached_limit() {
+        assert_eq!(
+            ProviderFailure::classify(
+                "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead."
+            ),
+            ProviderFailure::PlanLimit
+        );
+        assert_eq!(
+            ProviderFailure::classify("subscription sharing usage limit exceeded"),
+            ProviderFailure::PlanLimit
+        );
+        assert_eq!(
+            ProviderFailure::classify("exceeded your subscription sharing usage limit"),
+            ProviderFailure::PlanLimit
+        );
     }
 
     #[test]

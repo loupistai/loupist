@@ -1,4 +1,5 @@
 //! One asset page per Loupist, with its Journal thesis and saved price read.
+mod iso4217;
 pub mod ladder;
 pub(crate) mod saved_read;
 #[cfg(test)]

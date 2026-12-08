@@ -9,11 +9,11 @@
 - Chat can still ask a question that needs an answer while a reply is being written. Charts, tables, documents, proposals, and other result cards appear after the prose finishes.
 - Checked numbers stay in the sentence without a question mark or an orange dashed mark. A data source can name its own units, including Korea Investment & Securities figures in millions of won.
 - Answers lead with the result. They leave out tool narration and a repeated source list. Verified figures still open their detail, and sources remain in the Sources drawer. One Bot reply can open up to 12 research sessions.
-- A World can hold 50,000 nodes and 100,000 claims. Its saved snapshot stays under 900 MB, below SQLite's 1 GB limit. Background work runs up to four jobs and eight model calls at once. Learning allows 1,000 requests a day, and one World source can be 4 MB.
+- A World can hold 50,000 nodes and 100,000 claims. A saved snapshot can be at most 900 MB, which keeps it within SQLite's 1 GB limit. Background work runs up to four jobs and eight model calls at once. Learning allows 1,000 requests a day, and one World source can be 4 MB.
 - Windows x64 can ship as a Microsoft Store package. When the Store installed Loupist, updates stay with the Store.
 - Typing in Chat stays smooth while a chart is open in the side panel.
-- Opening a link confirms that it opened in your browser. A known Chromium browser opens that link in a new window.
-- A research handoff that starts while another turn is still preparing waits briefly, then continues.
+- Data connection and provider key links confirm that they opened in your browser. A known Chromium browser opens that link in a new window.
+- When another turn is still preparing, a research handoff waits until that preparation finishes, then continues.
 - Short tables in Chat wrap inside the conversation. Wider tables still scroll.
 - The Google Antigravity sign-in stays visible in the connect sheet.
 - A saved price for one currency pair uses that pair’s quote currency.

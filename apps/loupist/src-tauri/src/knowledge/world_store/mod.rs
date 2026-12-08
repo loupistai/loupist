@@ -705,12 +705,12 @@ pub(in crate::knowledge) fn live_size(
     Ok((body.nodes.len(), body.claims.len(), snapshot_bytes))
 }
 
-/// Byte length of the head snapshot. `length(CAST(... AS BLOB))` stays in
-/// SQLite so a large snapshot is not loaded into the process.
+/// Byte length of the head snapshot. `octet_length` stays in SQLite so a large
+/// snapshot is not copied into the process. It counts UTF-8 bytes, not characters.
 fn head_snapshot_bytes(tx: &Transaction<'_>, world: &str) -> KnowledgeResult<usize> {
     let bytes: Option<i64> = tx
         .query_row(
-            "SELECT length(CAST(s.snapshot_json AS BLOB))
+            "SELECT octet_length(s.snapshot_json)
              FROM knowledge_world_snapshots s
              JOIN knowledge_record_heads h
                ON h.record_id = s.record_id AND h.revision_id = s.revision_id

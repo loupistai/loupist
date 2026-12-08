@@ -1336,6 +1336,42 @@ fn world_snapshot_byte_cap_refuses_before_sqlite_toobig() {
 }
 
 #[test]
+fn head_snapshot_byte_count_uses_octets() {
+    let (_directory, store) = open_store();
+    let record = create(&store, "loupist-octets", RecordKind::World, "Seoul");
+    store
+        .seal_world(SealWorld {
+            loupist_id: "loupist-octets".into(),
+            record_id: record.record_id.clone(),
+            expected_revision_id: None,
+            at_ms: AT,
+            nodes: vec![node("n", "서울", "concept", BTreeMap::new())],
+            claims: Vec::new(),
+            annotations: Vec::new(),
+            dependencies: Vec::new(),
+        })
+        .expect("seal");
+    let (size, chars, octets) = store
+        .read(|write| {
+            let size = world_store::live_size(write.tx, "loupist-octets", &record.record_id)?;
+            let (chars, octets): (i64, i64) = write
+                .tx
+                .query_row(
+                    "SELECT length(snapshot_json), octet_length(snapshot_json)
+                     FROM knowledge_world_snapshots WHERE record_id = ?1",
+                    [&record.record_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(KnowledgeError::from)?;
+            Ok((size, chars, octets))
+        })
+        .unwrap();
+    assert_eq!(size.0, 1);
+    assert!(octets > chars, "octets {octets} characters {chars}");
+    assert_eq!(size.2, usize::try_from(octets).unwrap());
+}
+
+#[test]
 fn lens_wiki_links_are_owned_follow_current_heads_and_exclude_code() {
     let (_directory, store) = open_store();
     let b = method(&store, "loupist-a", "B", "An independent method");

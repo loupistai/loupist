@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Chat } from "@ai-sdk/react";
 import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
@@ -14,6 +14,11 @@ import { toLoupistUIMessage, type LoupistUIMessage } from "../../chat/ai-sdk";
 import { useLoupistChat } from "../../chat/useLoupistChat";
 import { deliveredSteerMessage } from "../../chat/visibleSteers";
 import type { ChatControlReceipt, ChatMessage, ChatThread, LoupistBridge, ModelCatalog } from "../../types";
+import { useChatDrafts } from "../../app/useChatDrafts";
+import { usePersistedChatDraft } from "../../app/usePersistedChatDraft";
+import { chatSessionKey } from "../../chat/sessionRegistry";
+import { LoupistChatItem } from "../app/LoupistChatItem";
+import { SidebarProvider } from "@/components/ui/sidebar";
 import { useChatSubmission } from "./useChatSubmission";
 
 const catalog = {
@@ -437,6 +442,71 @@ describe("useChatSubmission", () => {
     await act(async () => { expect(await api.send!("look at cash")).toBe(true); });
     expect(steer).toHaveBeenCalledWith("look at cash", expect.any(String), "run");
     expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("clears the sidebar draft dot and the saved draft while Guide now is still awaiting acknowledgment", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const thread: ChatThread = { ...emptyChatThread(loupist.id), id: "inventory", title: "Inventory" };
+    const text = "Check inventory days";
+    const identity = { loupist_id: loupist.id, thread_id: thread.id };
+    let release: (receipt: ChatControlReceipt) => void = () => {};
+    const steer = vi.fn((sent: string, clientId: string) => new Promise<ChatControlReceipt>((resolve) => {
+      release = () => resolve(steerReceipt("ack", sent, clientId));
+    }));
+    const api: { send?: () => Promise<boolean>; setPrompt?: (value: string) => void; prompt?: string } = {};
+    function GuideNow() {
+      const drafts = useChatDrafts();
+      const key = chatSessionKey(loupist.id, thread.id);
+      const draft = drafts.get(key);
+      const writes = useRef(Promise.resolve());
+      usePersistedChatDraft(
+        bridge, draft, key, loupist.id, thread.id, undefined, () => {}, drafts.refresh, writes, drafts.subscribePrompt,
+      );
+      const unsent = useSyncExternalStore(drafts.unsentStore.subscribe, drafts.unsentStore.getSnapshot);
+      const submission = useChatSubmission({
+        bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
+        messages: [{ id: "asst", role: "assistant", content: "Writing", created_at: "2026-11-01T00:00:00Z", status: "streaming" }],
+        isRunning: true, memorySaving: false, submit: vi.fn(), steer, retryLast: vi.fn(),
+        replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(), onCreateThread: vi.fn(),
+        knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
+        sessionDrafts: drafts.getSession(loupist.id), draft, onDraftChange: (prompt) => drafts.setPrompt(key, prompt),
+      });
+      api.send = () => submission.send();
+      api.setPrompt = submission.setPrompt;
+      api.prompt = submission.prompt;
+      return (
+        <SidebarProvider>
+          <LoupistChatItem
+            thread={thread} active={false} running={false} draft={unsent.has(key)}
+            onSelect={() => {}} onRename={() => {}} onDelete={() => {}}
+          />
+        </SidebarProvider>
+      );
+    }
+    const view = render(<GuideNow />);
+    act(() => api.setPrompt!(text));
+    await waitFor(async () => {
+      expect(view.container.querySelector(".loupist-draft-dot")).toBeInTheDocument();
+      expect((await bridge.chatDraftRead(identity))?.prompt).toBe(text);
+    });
+    let pending!: Promise<boolean>;
+    act(() => { pending = api.send!(); });
+    await waitFor(async () => {
+      expect(view.container.querySelector(".loupist-draft-dot")).not.toBeInTheDocument();
+      expect((await bridge.chatDraftRead(identity))?.prompt).toBe("");
+    });
+    expect(api.prompt).toBe("");
+    expect(steer).toHaveBeenCalledOnce();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 750)); });
+    expect(view.container.querySelector(".loupist-draft-dot")).not.toBeInTheDocument();
+    expect((await bridge.chatDraftRead(identity))?.prompt).toBe("");
+    await act(async () => {
+      release(steerReceipt("ack", text, steer.mock.calls[0]![1]));
+      expect(await pending).toBe(true);
+    });
+    expect(view.container.querySelector(".loupist-draft-dot")).not.toBeInTheDocument();
+    expect((await bridge.chatDraftRead(identity))?.prompt).toBe("");
+    view.unmount();
   });
 
   it("restores a lost-receipt draft on return to the thread and retries with its original client ID", async () => {

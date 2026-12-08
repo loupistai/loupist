@@ -1015,9 +1015,15 @@ export function useChatSubmission({
       return;
     }
     if (promoteBotDeep || cleanup.remainingPrompt !== currentPrompt) {
-      if (onDraftChange) target.prompt = cleanup.remainingPrompt;
-      if (visibleDraft.current === target) setLocalPrompt(cleanup.remainingPrompt);
-      onDraftChange?.(cleanup.remainingPrompt);
+      const remaining = cleanup.remainingPrompt;
+      // One notifying write. Assigning the draft first makes setPrompt see the
+      // same text and skip the sidebar dot and the durable save.
+      if (visibleDraft.current === target) {
+        promptRef.current = remaining;
+        setLocalPrompt(remaining);
+      }
+      if (onDraftChange) onDraftChange(remaining);
+      else target.prompt = remaining;
     }
     if (promoteBotDeep || submittedChips.length > 0) {
       const remaining = (target.chips ?? []).filter((chip) => !submittedChips.includes(chip));
