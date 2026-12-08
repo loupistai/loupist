@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.2 - 2026-12-09
+
+- Google Antigravity now runs the same Loupist tools as other accounts: Chat, Bot, Research, and Schedule, including images. Tools stay in a sandboxed bridge that lasts for that turn only. Each Gemini model keeps its own reasoning level, and background World extraction uses gemini-4-hydrogen when it is available.
+- Loupist starts faster on Windows and macOS. Market data starts when a task needs it and stops after eight idle minutes. A reply waits on its helper only while that reply is running. The World map pauses its redraw while nothing is moving, and a hidden browser tab closes on its own and comes back in place when you return.
+- Following shows one name and avatar for each asset, in cleaner rows. The Agent Brief opens already filled, and tooltips sit clear of the macOS window buttons.
+- Drag the edge of the World inspector or the Following brief to resize it. Double-click the divider to restore the default width. On a narrow window the drawer stays out of the way of the page.
+- Chat can still ask a question that needs an answer while a reply is being written. Charts, tables, documents, proposals, and other result cards appear after the prose finishes.
+- Checked numbers stay in the sentence without a question mark or an orange dashed mark. A data source can name its own units, including Korea Investment & Securities figures in millions of won.
+- Answers lead with the result. They leave out tool narration and a repeated source list. Verified figures still open their detail, and sources remain in the Sources drawer. One Bot reply can open up to 12 research sessions.
+- A World can hold 50,000 nodes and 100,000 claims. Background work runs up to four jobs and eight model calls at once. Learning allows 1,000 requests a day, and one World source can be 4 MB.
+- Windows x64 can ship as a Microsoft Store package. When the Store installed Loupist, updates stay with the Store.
+
 ## 0.2.1 - 2026-12-08
 
 - Reworked Windows x64 integration, including File Explorer, window and menu controls, and Credential Manager. Fixed NTFS file handling, WebView2 navigation, and pasting clipboard images in CF_DIBV5 format.
