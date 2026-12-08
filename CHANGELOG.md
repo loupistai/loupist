@@ -11,6 +11,12 @@
 - Answers lead with the result. They leave out tool narration and a repeated source list. Verified figures still open their detail, and sources remain in the Sources drawer. One Bot reply can open up to 12 research sessions.
 - A World can hold 50,000 nodes and 100,000 claims. Its saved snapshot stays under 900 MB, below SQLite's 1 GB limit. Background work runs up to four jobs and eight model calls at once. Learning allows 1,000 requests a day, and one World source can be 4 MB.
 - Windows x64 can ship as a Microsoft Store package. When the Store installed Loupist, updates stay with the Store.
+- Typing in Chat stays smooth while a chart is open in the side panel.
+- Opening a link confirms that it opened in your browser. A known Chromium browser opens that link in a new window.
+- A research handoff that starts while another turn is still preparing waits briefly, then continues.
+- Short tables in Chat wrap inside the conversation. Wider tables still scroll.
+- The Google Antigravity sign-in stays visible in the connect sheet.
+- A saved price for one currency pair uses that pair’s quote currency.
 
 ## 0.2.1 - 2026-12-08
 
