@@ -68,7 +68,7 @@ export function usePersistedChatDraft(
   selectArtifact: (key: string, artifact?: ChatArtifactRef) => void,
   refresh: () => void,
   writes: RefObject<Promise<void>>,
-  subscribePrompt?: (listener: (changedKey: string) => void) => () => void,
+  subscribePrompt?: (listener: (changedKey: string, changedDraft?: ChatDraft | null) => void) => () => void,
 ): DraftSaveError | null {
   // Confirmed signatures that the host has durably accepted.
   const confirmed = useRef(new Map<string, string>());
@@ -173,14 +173,44 @@ export function usePersistedChatDraft(
   latestScopeRef.current = { draft, key, loupistId, threadId, artifact };
   useEffect(() => {
     if (!subscribePrompt) return undefined;
-    return subscribePrompt((changedKey) => {
+    return subscribePrompt((changedKey, changedDraft) => {
       const current = latestScopeRef.current;
-      if (!current.draft || !current.key || !current.loupistId || !current.threadId || current.key !== changedKey) return;
-      const nextSnapshot = storedChatDraft(current.draft, current.artifact);
+      if (changedDraft === null) {
+        if (!desired.current.has(changedKey) && !inFlight.current.has(changedKey) && !confirmed.current.has(changedKey)) return;
+        const identity = desired.current.get(changedKey)?.identity
+          ?? (current.key === changedKey && current.loupistId && current.threadId
+            ? { loupist_id: current.loupistId, thread_id: current.threadId }
+            : null);
+        if (!identity) return;
+        const emptySnapshot: StoredChatDraft = { prompt: "" };
+        desired.current.set(changedKey, {
+          identity,
+          snapshot: emptySnapshot,
+          signature: JSON.stringify(emptySnapshot),
+        });
+        drainWrite(changedKey);
+        return;
+      }
+      if (current.draft && current.key && current.loupistId && current.threadId && current.key === changedKey) {
+        const nextDraft = changedDraft ?? current.draft;
+        const nextSnapshot = storedChatDraft(nextDraft, current.artifact);
+        const nextSignature = JSON.stringify(nextSnapshot);
+        nextDraft.initialized = true;
+        desired.current.set(changedKey, {
+          identity: { loupist_id: current.loupistId, thread_id: current.threadId },
+          snapshot: nextSnapshot,
+          signature: nextSignature,
+        });
+        drainWrite(changedKey);
+        return;
+      }
+      const prev = desired.current.get(changedKey);
+      if (!prev || !changedDraft) return;
+      const nextSnapshot = storedChatDraft(changedDraft, prev.snapshot.context?.artifact);
       const nextSignature = JSON.stringify(nextSnapshot);
-      current.draft.initialized = true;
+      changedDraft.initialized = true;
       desired.current.set(changedKey, {
-        identity: { loupist_id: current.loupistId, thread_id: current.threadId },
+        identity: prev.identity,
         snapshot: nextSnapshot,
         signature: nextSignature,
       });

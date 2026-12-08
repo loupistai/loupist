@@ -52,24 +52,67 @@ pub const OTHER: &str = "Pi provider turn failed";
 /// Inspect at most this much provider text.
 const MAX_INSPECTED_CHARS: usize = 8192;
 
-/// A reached or exceeded Subscription Sharing limit, not a retrieval failure.
-/// `message` is already lowercased. The window stays next to the phrase so a
-/// later "unavailable" in unrelated prose does not hide a real limit.
+/// A reached, exceeded or exhausted Subscription Sharing limit, not a retrieval
+/// or availability failure. `message` is already lowercased. The char-bounded
+/// window stays next to the phrase so a later "unavailable" in unrelated prose
+/// does not hide a real limit.
 fn subscription_sharing_limit_reached(message: &str) -> bool {
     const PHRASE: &str = "subscription sharing usage limit";
-    let Some(at) = message.find(PHRASE) else {
-        return false;
-    };
-    let start = at.saturating_sub(80);
-    let end = (at + PHRASE.len()).saturating_add(80).min(message.len());
-    let window = &message[start..end];
-    if window.contains("could not be retrieved")
-        || window.contains("could not retrieve")
-        || window.contains("unavailable")
-    {
-        return false;
-    }
-    window.contains("reached") || window.contains("exceeded") || window.contains("quota")
+    const WINDOW_CHARS: usize = 80;
+    const RETRIEVAL_OR_UNAVAILABLE: &[&str] = &[
+        "could not be retrieved",
+        "could not retrieve",
+        "failed to retrieve",
+        "unable to retrieve",
+        "cannot retrieve",
+        "can't retrieve",
+        "could not be fetched",
+        "could not fetch",
+        "failed to fetch",
+        "unable to fetch",
+        "could not be loaded",
+        "could not load",
+        "failed to load",
+        "unable to load",
+        "could not be checked",
+        "could not check",
+        "failed to check",
+        "unable to check",
+        "could not be verified",
+        "could not verify",
+        "failed to verify",
+        "unable to verify",
+        "could not be reached",
+        "cannot be reached",
+        "unreachable",
+        "lookup failed",
+        "retrieval failed",
+        "unavailable",
+        "503",
+        "not reached",
+        "not exceeded",
+        "not exhausted",
+    ];
+    message.match_indices(PHRASE).any(|(at, _)| {
+        let start = message[..at]
+            .char_indices()
+            .rev()
+            .nth(WINDOW_CHARS - 1)
+            .map_or(0, |(idx, _)| idx);
+        let after = at + PHRASE.len();
+        let end = message[after..]
+            .char_indices()
+            .nth(WINDOW_CHARS)
+            .map_or(message.len(), |(idx, _)| after + idx);
+        let window = &message[start..end];
+        if RETRIEVAL_OR_UNAVAILABLE
+            .iter()
+            .any(|pattern| window.contains(pattern))
+        {
+            return false;
+        }
+        window.contains("reached") || window.contains("exceeded") || window.contains("exhausted")
+    })
 }
 
 impl ProviderFailure {
@@ -86,6 +129,12 @@ impl ProviderFailure {
                 || message.contains(&format!("status code {code}"))
                 || message.contains(&format!("({code})"))
         };
+        let server_unavailable = status("500")
+            || status("502")
+            || status("503")
+            || status("504")
+            || status("529")
+            || any(&["service unavailable"]);
         // Exact plan and account codes first: the generic 429/403 patterns below
         // would otherwise send a plan limit into the busy auto-retry, or a plan that
         // cannot be shared into "reconnect". An explicit unavailable code also beats
@@ -101,7 +150,7 @@ impl ProviderFailure {
             "subscription_sharing_usage_limit_exceeded",
             "usage_limit_reached",
             "usage_not_included",
-        ]) || subscription_sharing_limit_reached(&message)
+        ]) || (!server_unavailable && subscription_sharing_limit_reached(&message))
         {
             Self::PlanLimit
         } else if any(&["model_not_found"])
@@ -498,6 +547,75 @@ mod tests {
     }
 
     #[test]
+    fn quota_settings_retrieval_and_503_failures_never_classify_as_plan_limit() {
+        let unavailable_cases = [
+            "503 Failed to retrieve Subscription Sharing usage limit quota settings",
+            "503 {\"error\":{\"message\":\"Subscription Sharing usage limit quota settings could not be retrieved\"}}",
+            "HTTP 503 Service Unavailable: failed to fetch Subscription Sharing usage limit quota",
+            "503 Service Unavailable: unable to check whether Subscription Sharing usage limit was reached",
+            "status: 503 Subscription Sharing usage limit lookup failed for quota settings",
+        ];
+        for text in unavailable_cases {
+            assert_eq!(
+                ProviderFailure::classify(text),
+                ProviderFailure::Unavailable,
+                "{text}"
+            );
+        }
+
+        let non_plan_limit_cases = [
+            "Failed to retrieve Subscription Sharing usage limit quota settings",
+            "Subscription Sharing usage limit quota settings could not be retrieved",
+            "Subscription Sharing usage limit quota lookup failed",
+            "Subscription Sharing usage limit service could not be reached",
+            "Subscription Sharing usage limit was not reached",
+        ];
+        for text in non_plan_limit_cases {
+            let kind = ProviderFailure::classify(text);
+            assert_ne!(kind, ProviderFailure::PlanLimit, "{text}");
+            assert_eq!(kind, ProviderFailure::Other, "{text}");
+        }
+    }
+
+    #[test]
+    fn subscription_sharing_limit_matching_is_utf8_safe_across_multibyte_boundaries() {
+        // Place 3-byte Korean and 4-byte emoji characters across every byte offset
+        // around the 80-byte/80-char inspection boundary before and after the phrase.
+        for pad in 0..4 {
+            let ascii_pad = "a".repeat(pad);
+            let korean_prefix = format!("{ascii_pad}{}", "한글경계테스트".repeat(16));
+            let multibyte_suffix = format!("{}{ascii_pad}", "구독공유한도🚀📈".repeat(16));
+
+            let reached = format!(
+                "{korean_prefix} The ChatGPT user has reached their Subscription Sharing usage limit. {multibyte_suffix}"
+            );
+            assert_eq!(
+                ProviderFailure::classify(&reached),
+                ProviderFailure::PlanLimit,
+                "pad={pad}"
+            );
+
+            let unavailable = format!(
+                "503 {korean_prefix} Failed to retrieve Subscription Sharing usage limit quota settings {multibyte_suffix}"
+            );
+            assert_eq!(
+                ProviderFailure::classify(&unavailable),
+                ProviderFailure::Unavailable,
+                "pad={pad}"
+            );
+
+            let plain_retrieval = format!(
+                "{korean_prefix} Subscription Sharing usage limit quota could not be retrieved {multibyte_suffix}"
+            );
+            assert_eq!(
+                ProviderFailure::classify(&plain_retrieval),
+                ProviderFailure::Other,
+                "pad={pad}"
+            );
+        }
+    }
+
+    #[test]
     fn subscription_sharing_usage_limit_prose_is_a_reached_limit() {
         assert_eq!(
             ProviderFailure::classify(
@@ -511,6 +629,12 @@ mod tests {
         );
         assert_eq!(
             ProviderFailure::classify("exceeded your subscription sharing usage limit"),
+            ProviderFailure::PlanLimit
+        );
+        assert_eq!(
+            ProviderFailure::classify(
+                "429 The ChatGPT user has exhausted their Subscription Sharing usage limit."
+            ),
             ProviderFailure::PlanLimit
         );
     }

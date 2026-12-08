@@ -119,7 +119,7 @@ type Props = {
   draftSaveError?: { kind: "too_large" | "save_failed"; message: string } | null;
   sessionDrafts?: ChatSessionDrafts;
   onConsumeKnowledgePins?: (pins: KnowledgePin[]) => void;
-  onDraftChange?: (prompt: string) => void;
+  onDraftChange?: (prompt: string, target?: ChatDraft) => void;
   /** Saves an inline title edit through the ordinary rename. */
   onRenameThread?: (thread: ChatThread, title: string) => Promise<boolean>;
   onChipsChange?: (chips: ComposerChip[]) => void;

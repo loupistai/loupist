@@ -203,7 +203,7 @@ export function useChatViewModel({
   }, [persistedThreadId, runRegistry, selectedLoupistId]);
 
   // Every answer card receives these; a new function on each app render would redraw every card while a reply streams.
-  const { refresh: refreshDrafts, setPrompt: setDraftPrompt } = drafts;
+  const { refresh: refreshDrafts, setPrompt: setDraftPrompt, setDraftPrompt: setPromptForDraft } = drafts;
   const { selectArtifactForChat } = workspace;
   const readWorldJob = useCallback(
     (jobId: string) => bridge.knowledgeGraphJob({ loupistId: selectedLoupistId ?? "", jobId }),
@@ -213,11 +213,16 @@ export function useChatViewModel({
     (artifact: ChatArtifactRef) => { if (effectiveChatKey) selectArtifactForChat(effectiveChatKey, artifact); },
     [effectiveChatKey, selectArtifactForChat],
   );
-  const changeDraft = useCallback((prompt: string) => {
+  const changeDraft = useCallback((prompt: string, target?: ChatDraft) => {
+    if (target) {
+      if (setPromptForDraft) { setPromptForDraft(target, prompt); return; }
+      if (target.prompt !== prompt) { target.prompt = prompt; refreshDrafts(); }
+      return;
+    }
     if (!effectiveChatKey || !effectiveThreadId) return;
     if (setDraftPrompt) setDraftPrompt(effectiveChatKey, prompt);
     else if (activeDraft) { activeDraft.prompt = prompt; refreshDrafts(); }
-  }, [activeDraft, effectiveChatKey, effectiveThreadId, refreshDrafts, setDraftPrompt]);
+  }, [activeDraft, effectiveChatKey, effectiveThreadId, refreshDrafts, setDraftPrompt, setPromptForDraft]);
   const changeChips = useCallback((chips: ComposerChip[]) => {
     if (activeDraft) { activeDraft.chips = chips; refreshDrafts(); }
   }, [activeDraft, refreshDrafts]);

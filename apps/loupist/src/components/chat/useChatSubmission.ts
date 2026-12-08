@@ -355,7 +355,7 @@ export function useChatSubmission({
   onPendingSendDone?: (id: number) => void;
   draft?: ChatDraft;
   sessionDrafts?: ChatSessionDrafts;
-  onDraftChange?: (prompt: string) => void;
+  onDraftChange?: (prompt: string, target?: ChatDraft) => void;
   onChipsChange?: (chips: ComposerChip[]) => void;
   onAsOfChange?: (asOf: string | undefined) => void;
   onModelUsed: (selection: ModelRunSelection) => void;
@@ -366,6 +366,8 @@ export function useChatSubmission({
 }) {
   const visibleDraft = useRef(draft);
   visibleDraft.current = draft;
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
   const [prompt, setLocalPrompt] = useState(() => initialPrompt ?? "");
   const promptRef = useRef(prompt);
   promptRef.current = prompt;
@@ -999,7 +1001,7 @@ export function useChatSubmission({
   ) => {
     if (selectedArtifact) onConsumeSelectedArtifact?.(selectedArtifact, promoteBotDeep ? originThreadId : threadId);
     onConsumeKnowledgePins?.(knowledgePins);
-    const currentPrompt = target && onDraftChange ? target.prompt : promptRef.current;
+    const currentPrompt = target && (onDraftChange || onDraftChangeRef.current) ? target.prompt : promptRef.current;
     const cleanup = planPostSendDraftCleanup({
       promoteBotDeep,
       currentPrompt,
@@ -1016,13 +1018,15 @@ export function useChatSubmission({
     }
     if (promoteBotDeep || cleanup.remainingPrompt !== currentPrompt) {
       const remaining = cleanup.remainingPrompt;
-      // One notifying write. Assigning the draft first makes setPrompt see the
-      // same text and skip the sidebar dot and the durable save.
+      // One notifying write routed through the draft's current post-adoption identity.
+      // Assigning the draft first would make setPrompt see the same text and skip the
+      // sidebar dot and the durable save.
       if (visibleDraft.current === target) {
         promptRef.current = remaining;
         setLocalPrompt(remaining);
       }
-      if (onDraftChange) onDraftChange(remaining);
+      const notifyDraft = visibleDraft.current === target ? onDraftChangeRef.current : onDraftChange;
+      if (notifyDraft) notifyDraft(remaining, target);
       else target.prompt = remaining;
     }
     if (promoteBotDeep || submittedChips.length > 0) {

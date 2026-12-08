@@ -56,8 +56,9 @@ function sameKeySet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
 /** Owns unsent input for the lifetime of the app, including attachment URLs. */
 export function useChatDrafts() {
   const drafts = useRef(new Map<string, ChatDraft>());
+  const draftKeys = useRef(new WeakMap<ChatDraft, string>());
   const sessions = useRef(new Map<string, ChatSessionDrafts>());
-  const promptListeners = useRef(new Set<(key: string) => void>());
+  const promptListeners = useRef(new Set<(key: string, draft?: ChatDraft | null) => void>());
   const unsentListeners = useRef(new Set<() => void>());
   const unsentSnapshot = useRef<ReadonlySet<string>>(new Set());
   const revisionRef = useRef(0);
@@ -83,27 +84,55 @@ export function useChatDrafts() {
   }, [syncUnsentKeys]);
   const get = useCallback((key: string) => {
     let draft = drafts.current.get(key);
-    if (!draft) { draft = emptyDraft(); drafts.current.set(key, draft); }
+    if (!draft) {
+      draft = emptyDraft();
+      drafts.current.set(key, draft);
+      draftKeys.current.set(draft, key);
+    }
     return draft;
   }, []);
+  /**
+   * Keystroke-frequency prompt update for a draft instance, resolving its current key
+   * after adoption (`empty -> saved thread`) without re-rendering the root App shell.
+   */
+  const setDraftPrompt = useCallback((target: ChatDraft, prompt: string) => {
+    if (target.prompt === prompt) return;
+    target.prompt = prompt;
+    syncUnsentKeys();
+    let key = draftKeys.current.get(target);
+    if (!key || drafts.current.get(key) !== target) {
+      key = undefined;
+      for (const [candidate, entry] of drafts.current) {
+        if (entry === target) {
+          key = candidate;
+          draftKeys.current.set(target, candidate);
+          break;
+        }
+      }
+    }
+    if (key) {
+      for (const listener of promptListeners.current) listener(key, target);
+    }
+  }, [syncUnsentKeys]);
   /**
    * Keystroke-frequency prompt update: writes to the draft record and notifies persistence
    * and sidebar draft-dot subscribers without re-rendering the root App shell or side panel.
    */
   const setPrompt = useCallback((key: string, prompt: string) => {
-    const draft = get(key);
-    if (draft.prompt === prompt) return;
-    draft.prompt = prompt;
-    syncUnsentKeys();
-    for (const listener of promptListeners.current) listener(key);
-  }, [get, syncUnsentKeys]);
-  const subscribePrompt = useCallback((listener: (key: string) => void) => {
+    setDraftPrompt(get(key), prompt);
+  }, [get, setDraftPrompt]);
+  const subscribePrompt = useCallback((listener: (key: string, draft?: ChatDraft | null) => void) => {
     promptListeners.current.add(listener);
     return () => { promptListeners.current.delete(listener); };
   }, []);
   const adopt = useCallback((from: string, to: string) => {
     const draft = drafts.current.get(from);
-    if (draft) { drafts.current.set(to, draft); drafts.current.delete(from); }
+    if (draft) {
+      drafts.current.set(to, draft);
+      drafts.current.delete(from);
+      draftKeys.current.set(draft, to);
+      for (const listener of promptListeners.current) listener(from, null);
+    }
     refresh();
   }, [refresh]);
   const addPin = useCallback((draft: ChatDraft, pin: KnowledgePin) => {
@@ -136,9 +165,10 @@ export function useChatDrafts() {
     removePin,
     refresh,
     setPrompt,
+    setDraftPrompt,
     subscribePrompt,
     unsentKeys,
     unsentStore,
     getRevision,
-  }), [get, getSession, adopt, addPin, removePin, refresh, setPrompt, subscribePrompt, unsentKeys, unsentStore, getRevision]);
+  }), [get, getSession, adopt, addPin, removePin, refresh, setPrompt, setDraftPrompt, subscribePrompt, unsentKeys, unsentStore, getRevision]);
 }

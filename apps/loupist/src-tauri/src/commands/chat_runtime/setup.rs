@@ -420,14 +420,25 @@ pub(super) fn admit_chat_turn(
     admission: Option<ChatAdmission>,
 ) -> Result<ControlFlow<RunStarted, AdmittedChatTurn>, ChatStartError> {
     let mut phase = ChatStartPhase::Request;
-    let request = request.into();
-    let prep_lease = request
-        .turn
-        .use_memory
-        .then(|| TurnPrepLease::acquire_blocking(&request.turn.loupist_id));
-    let staged =
-        prepare_staged_chat_turn(request, on_event, state, admission, &mut phase, prep_lease)
+    let admitted_setup =
+        validate_and_admit_chat_turn(request.into(), on_event, state, admission, &mut phase)
             .map_err(|error| ChatStartError { phase, error })?;
+    let prep_lease = if admitted_setup.request.use_memory {
+        if *admitted_setup.admission.cancellation().borrow() {
+            return Err(ChatStartError {
+                phase,
+                error: stopped_while_waiting(),
+            });
+        }
+        Some(TurnPrepLease::acquire_blocking(
+            &state.artifacts.app_data_dir,
+            &admitted_setup.profile.id,
+        ))
+    } else {
+        None
+    };
+    let staged = stage_admitted_chat_turn(admitted_setup, state, &mut phase, prep_lease)
+        .map_err(|error| ChatStartError { phase, error })?;
     commit_staged_chat_turn(state, staged, None, &mut phase)
         .map_err(|(error, _)| ChatStartError { phase, error })
         .map(|flow| match flow {
@@ -443,15 +454,25 @@ pub(super) async fn admit_chat_turn_async(
     admission: Option<ChatAdmission>,
 ) -> Result<ControlFlow<RunStarted, AdmittedChatTurn>, ChatStartError> {
     let mut phase = ChatStartPhase::Request;
-    let request = request.into();
-    let prep_lease = if request.turn.use_memory {
-        Some(TurnPrepLease::acquire(&request.turn.loupist_id).await)
+    let admitted_setup =
+        validate_and_admit_chat_turn(request.into(), on_event, state, admission, &mut phase)
+            .map_err(|error| ChatStartError { phase, error })?;
+    let prep_lease = if admitted_setup.request.use_memory {
+        let mut cancel = admitted_setup.admission.cancellation();
+        Some(
+            TurnPrepLease::acquire_cancelable(
+                &state.artifacts.app_data_dir,
+                &admitted_setup.profile.id,
+                &mut cancel,
+            )
+            .await
+            .map_err(|error| ChatStartError { phase, error })?,
+        )
     } else {
         None
     };
-    let mut staged =
-        prepare_staged_chat_turn(request, on_event, state, admission, &mut phase, prep_lease)
-            .map_err(|error| ChatStartError { phase, error })?;
+    let mut staged = stage_admitted_chat_turn(admitted_setup, state, &mut phase, prep_lease)
+        .map_err(|error| ChatStartError { phase, error })?;
 
     let preopened_acp = if let crate::app::ResolvedExecution::AntigravityAcp {
         model,
@@ -603,7 +624,30 @@ struct StagedChatTurn {
     prep_lease: Option<TurnPrepLease>,
 }
 
-fn prepare_staged_chat_turn(
+struct AdmittedTurnSetup {
+    #[cfg(feature = "eval-harness")]
+    pi_agent_data_dir: PathBuf,
+    request: ChatSendRequest,
+    replace_last_exchange: Option<crate::domain::ChatRetryIntent>,
+    edit_message_id: Option<String>,
+    continue_from: Option<String>,
+    on_event: ChatEventSink,
+    admission: ChatAdmission,
+    interactive: bool,
+    replace: bool,
+    chat_started_at: Instant,
+    run_id: String,
+    prompt: String,
+    prepared_attachments: Vec<PreparedChatAttachment>,
+    execution: crate::app::ResolvedExecution,
+    pi_artifacts: Option<crate::app::PiArtifacts>,
+    configured_model: ConfiguredModel,
+    profile: LoupistProfile,
+}
+
+/// Validates the request, confirms the owner exists and is available, and registers
+/// the active turn BEFORE touching or waiting on the per-Loupist preparation gate.
+fn validate_and_admit_chat_turn(
     InteractiveChatSendRequest {
         turn: mut request,
         replace_last_exchange,
@@ -614,8 +658,7 @@ fn prepare_staged_chat_turn(
     state: &AppState,
     admission: Option<ChatAdmission>,
     phase: &mut ChatStartPhase,
-    prep_lease: Option<TurnPrepLease>,
-) -> Result<StagedChatTurn, CommandError> {
+) -> Result<AdmittedTurnSetup, CommandError> {
     // Resolve the eval/live override before admission, events, scratch files
     // or a durable user message. Launch must not discover this failure after
     // starting the broker.
@@ -637,7 +680,8 @@ fn prepare_staged_chat_turn(
     require_text(&request.thread_id, "Chat thread", 512)?;
     *phase = ChatStartPhase::RunAdmission;
     state.ensure_loupist_available(&request.loupist_id)?;
-    // Stop remains available while subsequent setup awaits external processes.
+    // Stop remains available while subsequent setup awaits the per-Loupist permit
+    // or external processes.
     let admission = match admission {
         Some(admission)
             if admission.run_id == run_id
@@ -649,23 +693,7 @@ fn prepare_staged_chat_turn(
         Some(_) => return Err(CommandError::invalid("Chat admission binding changed")),
         None => ChatAdmission::new(state, &run_id, &request.loupist_id, &request.thread_id)?,
     };
-    let memo_on_early_exit = admission.memo_on_early_exit;
-    let inbox = admission.bot_inbox;
-    let untrusted_context = admission.untrusted_text;
-    let scheduled_turn = admission.scheduled;
-    let previous_run = admission.previous_run;
-    let trigger_context = admission.trigger;
-    let scheduled_followed_ids = admission.scheduled_followed_ids;
-    let scheduled_custom = scheduled_turn.as_ref().is_some_and(|turn| {
-        matches!(
-            turn.task_kind,
-            crate::scheduled_tasks::types::TaskKind::Custom
-                | crate::scheduled_tasks::types::TaskKind::Briefing
-                | crate::scheduled_tasks::types::TaskKind::Learning
-        )
-    });
-    let mut handoff = admission.handoff;
-    let host_handoff = handoff.is_some();
+    let host_handoff = admission.handoff.is_some();
     if interactive
         && !host_handoff
         && request.thread_id != crate::chat::home::home_thread_id(&request.loupist_id)
@@ -675,25 +703,8 @@ fn prepare_staged_chat_turn(
             "This research session is waiting to start",
         ));
     }
-    let registration = admission.registration;
-    let chat_controls = admission.controls;
-    let cancel = registration.cancel;
-    let mut run_lease = registration.lease;
-    *phase = ChatStartPhase::Scratch;
-    let run_scratch = crate::runs::scratch::RunScratch::create(
-        state.artifacts.deletion_root.clone(),
-        &request.loupist_id,
-        &run_id,
-    )?;
-    let progress_started_at_ms = now_ms();
-    let reset_witness = crate::store::pending_save::capture_witness(
-        &state.store,
-        &request.loupist_id,
-        progress_started_at_ms,
-    )
-    .map_err(map_store)?;
     *phase = ChatStartPhase::Request;
-    let prompt = if handoff.is_some() {
+    let prompt = if host_handoff {
         request.prompt.clone()
     } else {
         request.prompt.trim().to_owned()
@@ -712,7 +723,7 @@ fn prepare_staged_chat_turn(
         ));
     }
     *phase = ChatStartPhase::Model;
-    let level = if request.thinking_level.is_empty() && inbox.is_none() {
+    let level = if request.thinking_level.is_empty() && admission.bot_inbox.is_none() {
         crate::providers::auto::research_level(
             state,
             &request.loupist_id,
@@ -745,19 +756,19 @@ fn prepare_staged_chat_turn(
         }
     }
     let resolved_run_options = execution.run_options();
-    if (handoff.is_some() || inbox.is_some())
+    if (host_handoff || admission.bot_inbox.is_some())
         && (request.model_profile_id != execution.model().id
             || request.thinking_level != execution.thinking_level()
             || request.run_options != resolved_run_options)
     {
-        return Err(CommandError::invalid(if inbox.is_some() {
+        return Err(CommandError::invalid(if admission.bot_inbox.is_some() {
             "the queued Bot input's selected Chat settings are unavailable"
         } else {
             "the hand-off's selected Chat settings are unavailable"
         }));
     }
-    if let Some(admission) = &handoff {
-        request.update_memory &= !admission.trust.dont_save();
+    if let Some(handoff) = &admission.handoff {
+        request.update_memory &= !handoff.trust.dont_save();
     }
     let pi_artifacts = match &execution {
         crate::app::ResolvedExecution::Pi(pi_execution) => Some(pi_execution.artifacts.clone()),
@@ -765,18 +776,16 @@ fn prepare_staged_chat_turn(
     };
     let configured_model = execution.model().clone();
     #[cfg(feature = "e2e")]
-    {
-        pi_artifacts = pi_artifacts
-            .map(|artifacts| {
-                crate::commands::handoff_fixture::select(
-                    state,
-                    &configured_model.id,
-                    host_handoff,
-                    artifacts,
-                )
-            })
-            .transpose()?;
-    }
+    let pi_artifacts = pi_artifacts
+        .map(|artifacts| {
+            crate::commands::handoff_fixture::select(
+                state,
+                &configured_model.id,
+                host_handoff,
+                artifacts,
+            )
+        })
+        .transpose()?;
     let has_images = prepared_attachments
         .iter()
         .any(|attachment| attachment.record.media_type.starts_with("image/"));
@@ -802,6 +811,88 @@ fn prepare_staged_chat_turn(
         .get_loupist(&request.loupist_id)
         .map_err(map_store)?
         .ok_or_else(|| CommandError::not_found("Loupist"))?;
+    Ok(AdmittedTurnSetup {
+        #[cfg(feature = "eval-harness")]
+        pi_agent_data_dir,
+        request,
+        replace_last_exchange,
+        edit_message_id,
+        continue_from,
+        on_event,
+        admission,
+        interactive,
+        replace,
+        chat_started_at,
+        run_id,
+        prompt,
+        prepared_attachments,
+        execution,
+        pi_artifacts,
+        configured_model,
+        profile,
+    })
+}
+
+fn stage_admitted_chat_turn(
+    AdmittedTurnSetup {
+        #[cfg(feature = "eval-harness")]
+        pi_agent_data_dir,
+        mut request,
+        replace_last_exchange,
+        edit_message_id,
+        continue_from,
+        on_event,
+        admission,
+        interactive,
+        replace,
+        chat_started_at,
+        run_id,
+        prompt,
+        prepared_attachments,
+        execution,
+        pi_artifacts,
+        configured_model,
+        profile,
+    }: AdmittedTurnSetup,
+    state: &AppState,
+    phase: &mut ChatStartPhase,
+    prep_lease: Option<TurnPrepLease>,
+) -> Result<StagedChatTurn, CommandError> {
+    let memo_on_early_exit = admission.memo_on_early_exit;
+    let inbox = admission.bot_inbox;
+    let untrusted_context = admission.untrusted_text;
+    let scheduled_turn = admission.scheduled;
+    let previous_run = admission.previous_run;
+    let trigger_context = admission.trigger;
+    let scheduled_followed_ids = admission.scheduled_followed_ids;
+    let scheduled_custom = scheduled_turn.as_ref().is_some_and(|turn| {
+        matches!(
+            turn.task_kind,
+            crate::scheduled_tasks::types::TaskKind::Custom
+                | crate::scheduled_tasks::types::TaskKind::Briefing
+                | crate::scheduled_tasks::types::TaskKind::Learning
+        )
+    });
+    let mut handoff = admission.handoff;
+    let host_handoff = handoff.is_some();
+    let registration = admission.registration;
+    let chat_controls = admission.controls;
+    let cancel = registration.cancel;
+    let mut run_lease = registration.lease;
+    *phase = ChatStartPhase::Scratch;
+    let run_scratch = crate::runs::scratch::RunScratch::create(
+        state.artifacts.deletion_root.clone(),
+        &request.loupist_id,
+        &run_id,
+    )?;
+    let progress_started_at_ms = now_ms();
+    let reset_witness = crate::store::pending_save::capture_witness(
+        &state.store,
+        &request.loupist_id,
+        progress_started_at_ms,
+    )
+    .map_err(map_store)?;
+    *phase = ChatStartPhase::WorkspaceContext;
     let surface = if admission.price_setup {
         ChatSurface::PriceSetup
     } else if handoff.as_ref().is_some_and(|admission| {
@@ -1805,43 +1896,150 @@ fn read_turn_context(
     })
 }
 
+type PrepGateKey = (PathBuf, String);
+
 /// One workspace-context assembly per Loupist. The permit stays alive until the
 /// turn drops it, after that turn's user message and last-model write.
 /// `OwnedSemaphorePermit` is `Send` and releases on drop, so the owner can await
 /// ACP without parking a Tokio worker on a condition variable.
 struct TurnPrepLease {
+    // Field drop order matters: release the permit (and its Arc<Semaphore>) first,
+    // then prune the Weak gate entry if no holders or waiters remain.
     _permit: tokio::sync::OwnedSemaphorePermit,
+    _prune: GatePruneOnDrop,
 }
 
-fn preparation_gate(owner: &str) -> std::sync::Arc<tokio::sync::Semaphore> {
-    static GATES: std::sync::LazyLock<
-        std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Semaphore>>>,
-    > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-    let mut gates = GATES.lock().unwrap_or_else(|error| error.into_inner());
-    std::sync::Arc::clone(
-        gates
-            .entry(owner.to_owned())
-            .or_insert_with(|| std::sync::Arc::new(tokio::sync::Semaphore::new(1))),
-    )
+static PREPARATION_GATES: std::sync::LazyLock<
+    std::sync::Mutex<
+        std::collections::HashMap<PrepGateKey, std::sync::Weak<tokio::sync::Semaphore>>,
+    >,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+fn preparation_gate(key: &PrepGateKey) -> std::sync::Arc<tokio::sync::Semaphore> {
+    let mut gates = PREPARATION_GATES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(gate) = gates.get(key).and_then(std::sync::Weak::upgrade) {
+        return gate;
+    }
+    gates.retain(|_, weak| weak.strong_count() > 0);
+    let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+    gates.insert(key.clone(), std::sync::Arc::downgrade(&gate));
+    gate
+}
+
+fn prune_preparation_gate(key: &PrepGateKey) {
+    let mut gates = PREPARATION_GATES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if gates.get(key).is_some_and(|weak| weak.strong_count() == 0) {
+        gates.remove(key);
+    }
+}
+
+#[cfg(test)]
+fn preparation_gate_contains(app_data_dir: &Path, owner: &str) -> bool {
+    PREPARATION_GATES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .contains_key(&(app_data_dir.to_path_buf(), owner.to_owned()))
+}
+
+#[cfg(test)]
+fn preparation_gate_has_owner(owner: &str) -> bool {
+    PREPARATION_GATES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .keys()
+        .any(|(_, candidate)| candidate == owner)
+}
+
+struct GatePruneOnDrop(PrepGateKey);
+
+impl Drop for GatePruneOnDrop {
+    fn drop(&mut self) {
+        prune_preparation_gate(&self.0);
+    }
+}
+
+fn stopped_while_waiting() -> CommandError {
+    CommandError::conflict("The response was stopped")
 }
 
 impl TurnPrepLease {
-    async fn acquire(owner: &str) -> Self {
-        let permit = preparation_gate(owner)
+    async fn acquire_cancelable(
+        app_data_dir: &Path,
+        owner: &str,
+        cancel: &mut tokio::sync::watch::Receiver<bool>,
+    ) -> Result<Self, CommandError> {
+        if *cancel.borrow() {
+            return Err(stopped_while_waiting());
+        }
+        // `prune` is declared before `gate` so that if waiting is cancelled or dropped,
+        // the `Arc<Semaphore>` inside `permit_fut` drops before `prune` checks strong_count.
+        let key = (app_data_dir.to_path_buf(), owner.to_owned());
+        let prune = GatePruneOnDrop(key.clone());
+        let gate = preparation_gate(&key);
+        let permit = {
+            let permit_fut = gate.acquire_owned();
+            tokio::pin!(permit_fut);
+            loop {
+                if *cancel.borrow() {
+                    return Err(stopped_while_waiting());
+                }
+                tokio::select! {
+                    biased;
+                    changed = cancel.changed() => {
+                        if changed.is_err() || *cancel.borrow() {
+                            return Err(stopped_while_waiting());
+                        }
+                    }
+                    permit = &mut permit_fut => break permit.expect("turn preparation permit"),
+                }
+            }
+        };
+        if *cancel.borrow() {
+            drop(permit);
+            return Err(stopped_while_waiting());
+        }
+        Ok(Self {
+            _permit: permit,
+            _prune: prune,
+        })
+    }
+
+    #[cfg(test)]
+    async fn acquire_for(app_data_dir: &Path, owner: &str) -> Self {
+        let key = (app_data_dir.to_path_buf(), owner.to_owned());
+        let prune = GatePruneOnDrop(key.clone());
+        let permit = preparation_gate(&key)
             .acquire_owned()
             .await
             .expect("turn preparation permit");
-        Self { _permit: permit }
+        Self {
+            _permit: permit,
+            _prune: prune,
+        }
+    }
+
+    #[cfg(test)]
+    async fn acquire(owner: &str) -> Self {
+        Self::acquire_for(Path::new(""), owner).await
     }
 
     /// Synchronous callers are tests on an OS thread. A free permit is taken
     /// without a runtime. A contended permit waits on a private runtime so it
     /// does not park the worker that the holder needs in order to release it.
     #[cfg(test)]
-    fn acquire_blocking(owner: &str) -> Self {
-        let gate = preparation_gate(owner);
+    fn acquire_blocking(app_data_dir: &Path, owner: &str) -> Self {
+        let key = (app_data_dir.to_path_buf(), owner.to_owned());
+        let prune = GatePruneOnDrop(key.clone());
+        let gate = preparation_gate(&key);
         if let Ok(permit) = gate.clone().try_acquire_owned() {
-            return Self { _permit: permit };
+            return Self {
+                _permit: permit,
+                _prune: prune,
+            };
         }
         if tokio::runtime::Handle::try_current().is_ok() {
             panic!(
@@ -1853,7 +2051,10 @@ impl TurnPrepLease {
             .expect("turn preparation runtime")
             .block_on(gate.acquire_owned())
             .expect("turn preparation permit");
-        Self { _permit: permit }
+        Self {
+            _permit: permit,
+            _prune: prune,
+        }
     }
 }
 
@@ -2232,11 +2433,25 @@ pub(in crate::commands) mod context_probe {
 
 #[cfg(test)]
 mod prep_permit_tests {
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use super::TurnPrepLease;
+    use super::{
+        admit_chat_turn_async, preparation_gate_contains, preparation_gate_has_owner, TurnPrepLease,
+    };
+    use crate::{
+        app::{AppState, CommandErrorCode, QuarantineSource},
+        commands::{
+            chat_runtime::ChatEventSink,
+            tests::{
+                chat,
+                chat_behavior::{install_chat_rpc_fixture, send_request},
+                initialized_workspace, profile, seed_profile,
+            },
+        },
+        runs::coordinator::RunKind,
+    };
 
     /// One worker. Owner A holds the permit across an await. Sibling B waits for
     /// the same Loupist. Unrelated C must finish before A releases, then B runs.
@@ -2267,10 +2482,11 @@ mod prep_permit_tests {
 
         let (waiting_tx, waiting_rx) = tokio::sync::oneshot::channel();
         let order_b = Arc::clone(&order);
+        let owner_b = owner.clone();
         let task_b = tokio::spawn(async move {
             order_b.lock().expect("order").push("B-waiting");
             waiting_tx.send(()).expect("waiting");
-            let lease = TurnPrepLease::acquire(&owner).await;
+            let lease = TurnPrepLease::acquire(&owner_b).await;
             order_b.lock().expect("order").push("B-held");
             drop(lease);
         });
@@ -2281,8 +2497,9 @@ mod prep_permit_tests {
         tokio::task::yield_now().await;
 
         let order_c = Arc::clone(&order);
+        let other_c = other.clone();
         let task_c = tokio::spawn(async move {
-            let lease = TurnPrepLease::acquire(&other).await;
+            let lease = TurnPrepLease::acquire(&other_c).await;
             order_c.lock().expect("order").push("C-done");
             drop(lease);
         });
@@ -2309,5 +2526,154 @@ mod prep_permit_tests {
         let at = |mark: &str| seen.iter().position(|entry| *entry == mark).unwrap();
         assert!(at("C-done") < at("A-done"));
         assert!(at("A-done") < at("B-held"));
+        assert!(!preparation_gate_has_owner(&owner));
+        assert!(!preparation_gate_has_owner(&other));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn cancelling_a_queued_interactive_turn_stops_immediately_without_starting() {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("workspace");
+        initialized_workspace(&workspace, "queued-cancel");
+        let mut state = AppState::for_test(root.path().join("app"));
+        install_chat_rpc_fixture(
+            &mut state,
+            root.path(),
+            include_str!("../tests/fixtures/model_gone_pi.py"),
+        );
+        let owner = format!("loupist-queued-cancel-{}", uuid::Uuid::new_v4().simple());
+        let loupist = profile(&owner, &workspace, 1);
+        seed_profile(&state.store, &loupist);
+        let thread = chat("chat-queued-cancel", &owner, 1);
+        state.store.create_chat(&thread).unwrap();
+
+        // Hold the per-Loupist preparation permit as if another turn is in setup/ACP preopen.
+        let held_lease = TurnPrepLease::acquire_for(&state.artifacts.app_data_dir, &owner).await;
+        assert!(preparation_gate_contains(
+            &state.artifacts.app_data_dir,
+            &owner
+        ));
+
+        let mut changes = state.run_coordinator.subscribe();
+        let mut request = send_request(
+            "queued-interactive-run",
+            &owner,
+            &thread.id,
+            "Check margins",
+        );
+        request.use_memory = true;
+        let emitted = Arc::new(AtomicUsize::new(0));
+        let seen_events = Arc::clone(&emitted);
+        let sink = ChatEventSink::new(move |_| {
+            seen_events.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+        let state_for_turn = state.clone();
+        let queued_task = tokio::spawn(async move {
+            admit_chat_turn_async(request, sink, &state_for_turn, None).await
+        });
+
+        // Wait until the queued turn registers itself before blocking on the permit.
+        tokio::time::timeout(Duration::from_secs(2), changes.changed())
+            .await
+            .expect("queued turn never registered before waiting on the permit")
+            .expect("coordinator closed");
+        tokio::task::yield_now().await;
+
+        // First Stop attempt must succeed immediately while the permit is still held.
+        state
+            .cancel_run("queued-interactive-run", RunKind::Chat)
+            .await
+            .expect("Stop must find a queued turn immediately");
+
+        let outcome = tokio::time::timeout(Duration::from_secs(2), queued_task)
+            .await
+            .expect("cancelled queued turn waited for the held permit")
+            .expect("queued turn panicked");
+        let failure = outcome.err().expect("cancelled queued turn must not admit");
+        assert_eq!(failure.error.code, CommandErrorCode::Conflict);
+        assert_eq!(emitted.load(Ordering::SeqCst), 0);
+        assert!(state
+            .store
+            .get_chat(&thread.id)
+            .unwrap()
+            .unwrap()
+            .messages
+            .is_empty());
+        // Registration must have been cleaned up on early exit.
+        assert!(state
+            .cancel_run("queued-interactive-run", RunKind::Chat)
+            .await
+            .is_err());
+
+        // Dropping the held permit must never start the stopped turn and must prune the gate.
+        drop(held_lease);
+        tokio::task::yield_now().await;
+        assert!(state
+            .store
+            .get_chat(&thread.id)
+            .unwrap()
+            .unwrap()
+            .messages
+            .is_empty());
+        assert!(!preparation_gate_contains(
+            &state.artifacts.app_data_dir,
+            &owner
+        ));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn rejected_owner_validation_never_inserts_or_retains_a_permit_gate() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = AppState::for_test(root.path().join("app"));
+        install_chat_rpc_fixture(
+            &mut state,
+            root.path(),
+            include_str!("../tests/fixtures/model_gone_pi.py"),
+        );
+
+        let invalid_owner = format!("invalid\0owner-{}", uuid::Uuid::new_v4().simple());
+        let quarantined_owner = format!("quarantined-owner-{}", uuid::Uuid::new_v4().simple());
+        let missing_owner = format!("missing-owner-{}", uuid::Uuid::new_v4().simple());
+        state.quarantine_loupist(
+            &quarantined_owner,
+            QuarantineSource::Deletion,
+            "pending deletion",
+        );
+
+        for (run_id, owner, expected_code) in [
+            (
+                "rejected-invalid",
+                invalid_owner.as_str(),
+                CommandErrorCode::InvalidRequest,
+            ),
+            (
+                "rejected-quarantined",
+                quarantined_owner.as_str(),
+                CommandErrorCode::LoupistStorageUnavailable,
+            ),
+            (
+                "rejected-missing",
+                missing_owner.as_str(),
+                CommandErrorCode::NotFound,
+            ),
+        ] {
+            let mut request = send_request(run_id, owner, "chat-any", "Check margins");
+            request.use_memory = true;
+            let error = admit_chat_turn_async(
+                request,
+                ChatEventSink::new(|_| panic!("rejected owner emitted an event")),
+                &state,
+                None,
+            )
+            .await
+            .err()
+            .expect("rejected owner must fail admission");
+            assert_eq!(error.error.code, expected_code, "owner={owner}");
+            assert!(
+                !preparation_gate_has_owner(owner),
+                "rejected owner `{owner}` must not insert or retain a preparation gate"
+            );
+        }
     }
 }
