@@ -6,13 +6,14 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use serde_json::{json, Value};
 use tokio::{
     sync::{oneshot, watch, Mutex},
     task::JoinHandle,
+    time::Instant,
 };
 
 use crate::{
@@ -102,6 +103,7 @@ struct McpProcessPoolInner {
     fresh: VecDeque<FreshMcpProcess>,
     starting: Vec<StartingMcpProcess>,
     next_start: u64,
+    reaper: Option<JoinHandle<()>>,
 }
 
 struct PoolLifecycle {
@@ -151,6 +153,15 @@ impl McpProcessPoolInner {
         }
         self.fresh = kept;
         discarded
+    }
+
+    fn earliest_deadline(&self, ttl: Duration) -> Option<Instant> {
+        self.idle
+            .iter()
+            .map(|entry| entry.idle_since)
+            .chain(self.fresh.iter().map(|entry| entry.idle_since))
+            .min()
+            .map(|oldest| oldest + ttl)
     }
 
     /// Evicts the longest-idle process, leased before or fresh, until one more fits.
@@ -221,6 +232,7 @@ impl McpProcessPool {
                 fresh: VecDeque::new(),
                 starting: Vec::new(),
                 next_start: 0,
+                reaper: None,
             })),
             lifecycle: Arc::new(PoolLifecycle {
                 openbb_connect_failed: AtomicBool::new(false),
@@ -262,7 +274,7 @@ impl McpProcessPool {
         let found = {
             let mut inner = self.inner.lock().await;
             discarded.extend(inner.take_expired(self.idle_ttl));
-            if self.lifecycle.closing.load(Ordering::Acquire) {
+            let found = if self.lifecycle.closing.load(Ordering::Acquire) {
                 None
             } else {
                 inner
@@ -271,7 +283,11 @@ impl McpProcessPool {
                     .position(|entry| entry.key == *key)
                     .and_then(|index| inner.idle.remove(index))
                     .map(|entry| entry.server)
+            };
+            if found.is_some() || !discarded.is_empty() {
+                self.notify_change();
             }
+            found
         };
         for server in discarded {
             server.discard().await;
@@ -306,6 +322,7 @@ impl McpProcessPool {
                 }
                 discarded.push(entry.server);
             }
+            let removed_fresh = ready.is_some() || !discarded.is_empty();
             let lease = if self.lifecycle.closing.load(Ordering::Acquire) {
                 discarded.extend(ready);
                 FreshLease::Closed
@@ -323,6 +340,9 @@ impl McpProcessPool {
                 }
                 FreshLease::Waiting(receiver)
             };
+            if removed_fresh {
+                self.notify_change();
+            }
             (lease, discarded)
         };
         for server in discarded {
@@ -340,6 +360,7 @@ impl McpProcessPool {
     /// same authority has started or is starting. Nothing waits for it; a turn
     /// leases it through `lease_fresh`, and unleased it expires like any idle
     /// process. Returns whether a start began.
+    #[cfg(test)]
     pub(crate) async fn prewarm<F>(&self, key: &McpPoolKey, start: F) -> bool
     where
         F: Future<Output = McpStartResult> + Send + 'static,
@@ -410,6 +431,7 @@ impl McpProcessPool {
                             discarded.push(server);
                         } else {
                             inner.place_fresh(key, server, self.max_idle, &mut discarded);
+                            self.ensure_reaper_running(&mut inner);
                         }
                     }
                 }
@@ -467,6 +489,7 @@ impl McpProcessPool {
                     server,
                     idle_since: Instant::now(),
                 });
+                self.ensure_reaper_running(&mut inner);
             }
         }
         for server in discarded {
@@ -507,6 +530,81 @@ impl McpProcessPool {
         self.inner.lock().await.starting.len()
     }
 
+    #[cfg(test)]
+    pub(crate) async fn has_reaper(&self) -> bool {
+        self.inner
+            .lock()
+            .await
+            .reaper
+            .as_ref()
+            .is_some_and(|handle| !handle.is_finished())
+    }
+
+    fn notify_change(&self) {
+        self.lifecycle
+            .changes
+            .send_modify(|revision| *revision = revision.wrapping_add(1));
+    }
+
+    fn ensure_reaper_running(&self, inner: &mut McpProcessPoolInner) {
+        if self.lifecycle.closing.load(Ordering::Acquire)
+            || (inner.idle.is_empty() && inner.fresh.is_empty())
+        {
+            return;
+        }
+        if inner
+            .reaper
+            .as_ref()
+            .is_some_and(|handle| !handle.is_finished())
+        {
+            self.notify_change();
+            return;
+        }
+        inner.reaper = Some(tokio::spawn(Self::run_reaper(self.clone())));
+    }
+
+    async fn run_reaper(pool: McpProcessPool) {
+        let mut changes = pool.lifecycle.changes.subscribe();
+        loop {
+            let (expired, next_deadline, should_exit) = {
+                let mut inner = pool.inner.lock().await;
+                changes.borrow_and_update();
+                if pool.lifecycle.closing.load(Ordering::Acquire) {
+                    inner.reaper = None;
+                    (Vec::new(), None, true)
+                } else {
+                    let expired = inner.take_expired(pool.idle_ttl);
+                    if !expired.is_empty() {
+                        (expired, None, false)
+                    } else if let Some(deadline) = inner.earliest_deadline(pool.idle_ttl) {
+                        (Vec::new(), Some(deadline), false)
+                    } else {
+                        inner.reaper = None;
+                        (Vec::new(), None, true)
+                    }
+                }
+            };
+            if !expired.is_empty() {
+                let mut discards = tokio::task::JoinSet::new();
+                for server in expired {
+                    discards.spawn(server.discard());
+                }
+                while discards.join_next().await.is_some() {}
+                continue;
+            }
+            if should_exit {
+                return;
+            }
+            if let Some(deadline) = next_deadline {
+                tokio::select! {
+                    biased;
+                    _ = changes.changed() => {}
+                    _ = tokio::time::sleep_until(deadline) => {}
+                }
+            }
+        }
+    }
+
     fn track_release(&self) -> ReleaseLease {
         self.lifecycle.releases.fetch_add(1, Ordering::AcqRel);
         ReleaseLease(self.lifecycle.clone())
@@ -514,9 +612,7 @@ impl McpProcessPool {
 
     pub(crate) fn close_admission(&self) {
         self.lifecycle.closing.store(true, Ordering::Release);
-        self.lifecycle
-            .changes
-            .send_modify(|revision| *revision = revision.wrapping_add(1));
+        self.notify_change();
     }
 
     async fn wait_closing(&self) {
@@ -533,12 +629,13 @@ impl McpProcessPool {
     /// waiting for it gets an error.
     pub(crate) async fn shutdown(&self) {
         self.close_admission();
-        let (idle, fresh, starting) = {
+        let (idle, fresh, starting, reaper) = {
             let mut inner = self.inner.lock().await;
             (
                 std::mem::take(&mut inner.idle),
                 std::mem::take(&mut inner.fresh),
                 std::mem::take(&mut inner.starting),
+                inner.reaper.take(),
             )
         };
         for mut start in starting {
@@ -556,6 +653,9 @@ impl McpProcessPool {
             discards.spawn(server.discard());
         }
         while discards.join_next().await.is_some() {}
+        if let Some(reaper) = reaper {
+            let _ = reaper.await;
+        }
         let mut changes = self.lifecycle.changes.subscribe();
         while self.lifecycle.releases.load(Ordering::Acquire) != 0 {
             if changes.changed().await.is_err() {

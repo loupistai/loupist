@@ -72,7 +72,6 @@ pub(crate) async fn eval_explicit_world_search(
 pub(crate) use tool_executor::source_save_origin;
 pub(crate) mod triggers;
 pub(crate) use tool_executor::number_checks::replay::ReplayCache;
-pub(crate) use tool_executor::prewarm_market_data;
 pub mod types;
 pub(crate) mod usage;
 #[cfg(all(

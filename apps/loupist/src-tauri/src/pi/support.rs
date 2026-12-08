@@ -6,8 +6,11 @@ use serde_json::Value;
 use std::{future::Future, path::Path, time::Duration};
 use tokio::{
     sync::broadcast,
-    time::{interval, timeout, MissedTickBehavior},
+    time::{sleep, timeout, Instant},
 };
+
+const INITIAL_RESULT_BACKOFF: Duration = Duration::from_millis(15);
+const MAX_RESULT_BACKOFF: Duration = Duration::from_millis(250);
 
 #[derive(Debug)]
 pub(crate) enum SupportFailure<E> {
@@ -205,22 +208,24 @@ async fn wait_for_result<E>(
 ) -> Result<(), SupportFailure<E>> {
     tokio::pin!(cancel);
     let mut acknowledged = false;
-    let mut exited = false;
-    let mut poll = interval(Duration::from_millis(15));
-    poll.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut retry_delay = INITIAL_RESULT_BACKOFF;
+    let retry = sleep(INITIAL_RESULT_BACKOFF);
+    tokio::pin!(retry);
     loop {
         tokio::select! {
             biased;
             _ = &mut cancel => return Err(SupportFailure::Cancelled),
-            event = receiver.recv(), if !exited => match event {
+            event = receiver.recv() => match event {
                 Ok(PiEvent::Rpc { payload }) => {
                     // Never forward extension errors or provider payloads.
                     if payload.get("type").and_then(Value::as_str) == Some("extension_error") {
                         return Err(SupportFailure::ExtensionFailed);
                     }
                     on_event(&payload).map_err(SupportFailure::Operation)?;
-                    if payload.get("type").and_then(Value::as_str) == Some("response")
-                        && payload.get("id").and_then(Value::as_u64) == Some(request_id) {
+                    if !acknowledged
+                        && payload.get("type").and_then(Value::as_str) == Some("response")
+                        && payload.get("id").and_then(Value::as_u64) == Some(request_id)
+                    {
                         if payload.get("success").and_then(Value::as_bool) != Some(true) {
                             return Err(SupportFailure::Rejected);
                         }
@@ -235,14 +240,27 @@ async fn wait_for_result<E>(
                         if ready().map_err(SupportFailure::Operation)? {
                             return Ok(());
                         }
+                        retry_delay = INITIAL_RESULT_BACKOFF;
+                        retry.as_mut().reset(Instant::now() + retry_delay);
                     }
                 }
-                Ok(PiEvent::Exited) if acknowledged => exited = true,
+                Ok(PiEvent::Exited) if acknowledged => {
+                    // The process cannot write any more updates after exiting,
+                    // so check once immediately and stop without waiting again.
+                    return if ready().map_err(SupportFailure::Operation)? {
+                        Ok(())
+                    } else {
+                        Err(SupportFailure::Stopped)
+                    };
+                }
                 _ => return Err(SupportFailure::Stopped),
             },
-            _ = poll.tick() => {
-                if acknowledged && ready().map_err(SupportFailure::Operation)? { return Ok(()); }
-                if exited { return Err(SupportFailure::Stopped); }
+            _ = &mut retry, if acknowledged => {
+                if ready().map_err(SupportFailure::Operation)? {
+                    return Ok(());
+                }
+                retry_delay = retry_delay.saturating_mul(2).min(MAX_RESULT_BACKOFF);
+                retry.as_mut().reset(Instant::now() + retry_delay);
             }
         }
     }
@@ -415,9 +433,8 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn pending_support_results_are_polled_at_most_every_fifteen_milliseconds() {
-        let (tx, mut rx) = broadcast::channel(4);
-        tx.send(ack(7, true)).unwrap();
+    async fn support_waits_without_polling_before_ack_and_backs_off_after_ack() {
+        let (tx, mut rx) = broadcast::channel(8);
         let checks = AtomicUsize::new(0);
         let ready = AtomicBool::new(false);
         let mut on_event = |_: &Value| Ok::<_, ()>(());
@@ -435,7 +452,16 @@ mod tests {
         );
         tokio::pin!(result);
         assert!(futures_util::poll!(&mut result).is_pending());
+        // Zero polling occurs while waiting for acknowledgement, even across long waits.
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert!(futures_util::poll!(&mut result).is_pending());
+        assert_eq!(checks.load(Ordering::SeqCst), 0);
+
+        // Once acknowledged, unrelated RPC traffic must not trigger extra checks.
+        tx.send(ack(7, true)).unwrap();
+        assert!(futures_util::poll!(&mut result).is_pending());
         let initial = checks.load(Ordering::SeqCst);
+        assert_eq!(initial, 1);
         for event in [
             PiEvent::Rpc {
                 payload: json!({"type":"extension_ui_request"}),
@@ -449,16 +475,108 @@ mod tests {
             assert!(futures_util::poll!(&mut result).is_pending());
         }
         assert_eq!(checks.load(Ordering::SeqCst), initial);
+
+        // Post-ack retries back off exponentially (15 -> 30 -> 60ms, capped at 250ms).
         tokio::time::advance(Duration::from_millis(14)).await;
         assert!(futures_util::poll!(&mut result).is_pending());
         assert_eq!(checks.load(Ordering::SeqCst), initial);
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(futures_util::poll!(&mut result).is_pending());
+        assert_eq!(checks.load(Ordering::SeqCst), initial + 1);
+
+        tokio::time::advance(Duration::from_millis(29)).await;
+        assert!(futures_util::poll!(&mut result).is_pending());
+        assert_eq!(checks.load(Ordering::SeqCst), initial + 1);
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(futures_util::poll!(&mut result).is_pending());
+        assert_eq!(checks.load(Ordering::SeqCst), initial + 2);
+
+        // Exited after ack immediately checks once and succeeds when ready.
         ready.store(true, Ordering::SeqCst);
         tx.send(PiEvent::Exited).unwrap();
-        assert!(futures_util::poll!(&mut result).is_pending());
-        assert_eq!(checks.load(Ordering::SeqCst), initial);
-        tokio::time::advance(Duration::from_millis(1)).await;
         result.await.unwrap();
-        assert_eq!(checks.load(Ordering::SeqCst), initial + 1);
+        assert_eq!(checks.load(Ordering::SeqCst), initial + 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn immediate_completion_cancellation_and_timeout_behave_deterministically() {
+        // Immediate completion on ack when ready is already true takes a single check.
+        let (tx, mut rx) = broadcast::channel(4);
+        let checks = AtomicUsize::new(0);
+        tx.send(ack(7, true)).unwrap();
+        wait_for_result(
+            &mut rx,
+            7,
+            std::future::pending(),
+            &mut |_| Ok::<_, ()>(()),
+            &mut || {
+                checks.fetch_add(1, Ordering::SeqCst);
+                Ok(true)
+            },
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(checks.load(Ordering::SeqCst), 1);
+
+        // Process exit after ack without a ready result returns Stopped immediately.
+        let (tx, mut rx) = broadcast::channel(4);
+        tx.send(ack(7, true)).unwrap();
+        tx.send(PiEvent::Exited).unwrap();
+        assert!(matches!(
+            wait_for_result(
+                &mut rx,
+                7,
+                std::future::pending(),
+                &mut |_| Ok::<_, ()>(()),
+                &mut || Ok(false),
+                false,
+            )
+            .await,
+            Err(SupportFailure::Stopped)
+        ));
+
+        // Immediate cancellation during post-ack backoff does not wait out the timer.
+        let (tx, mut rx) = broadcast::channel(4);
+        let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+        tx.send(ack(7, true)).unwrap();
+        let mut ignore_event = |_: &Value| Ok::<_, ()>(());
+        let mut not_ready = || Ok(false);
+        let fut = wait_for_result(
+            &mut rx,
+            7,
+            async {
+                let _ = cancel_rx.await;
+            },
+            &mut ignore_event,
+            &mut not_ready,
+            false,
+        );
+        tokio::pin!(fut);
+        assert!(futures_util::poll!(&mut fut).is_pending());
+        cancel_tx.send(()).unwrap();
+        assert!(matches!(fut.await, Err(SupportFailure::Cancelled)));
+
+        // Timeout fires cleanly at budget while backed off after ack.
+        let (tx, mut rx) = broadcast::channel(4);
+        tx.send(ack(7, true)).unwrap();
+        let mut ignore_event = |_: &Value| Ok::<_, ()>(());
+        let mut not_ready = || Ok(false);
+        let timed = timeout(
+            Duration::from_millis(500),
+            wait_for_result(
+                &mut rx,
+                7,
+                std::future::pending(),
+                &mut ignore_event,
+                &mut not_ready,
+                false,
+            ),
+        );
+        tokio::pin!(timed);
+        assert!(futures_util::poll!(&mut timed).is_pending());
+        tokio::time::advance(Duration::from_millis(500)).await;
+        assert!(timed.await.is_err());
     }
 
     #[tokio::test]

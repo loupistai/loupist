@@ -610,8 +610,8 @@ impl AppToolExecutor {
         // Start without holding the session map. A cold start takes tens of
         // seconds on a busy Mac; blocking the map would stall shutdown and a
         // second connect. With a pool, the pool owns the start: this turn
-        // reuses a start already under way (the app-start one included), and
-        // a start it stops waiting for stays for the next turn.
+        // reuses a start already under way, and a start it stops waiting for
+        // stays for the next turn.
         let app_data_dir = self.state.artifacts.app_data_dir.clone();
         let mut server = match (&self.capture.mcp_pool, pool_key.as_ref()) {
             (Some(pool), Some(key)) => {
@@ -1967,102 +1967,6 @@ async fn start_bundled_server(
         pool_key: None,
         scratch_dir: Some(scratch),
     })
-}
-
-/// Starts the bundled market-data runtime in the background at app start when
-/// a Loupist has it enabled, so the first question finds it started or
-/// starting instead of paying its cold start. Reads no saved key: a Loupist
-/// whose market-data grants need one is skipped, because macOS may ask for the
-/// keychain password before the first read after an update. Returns whether a
-/// start began.
-pub(crate) async fn prewarm_market_data(state: &AppState) -> bool {
-    let server_id = openbb::OPENBB_SERVER_ID;
-    if !state.artifacts.mcp_runtimes.contains_key(server_id) {
-        return false;
-    }
-    let candidate = {
-        let state = state.clone();
-        tokio::task::spawn_blocking(move || keyless_market_data_grants(&state, server_id))
-            .await
-            .ok()
-            .flatten()
-    };
-    let Some((loupist_id, capability_ids)) = candidate else {
-        return false;
-    };
-    let executor = AppToolExecutor::for_host(state, &loupist_id, capability_ids);
-    let Ok(authority) = executor.mcp_run_authority(server_id).await else {
-        return false;
-    };
-    // Defense in depth: the grants above map no credential.
-    if !authority.credentials.is_empty() {
-        return false;
-    }
-    let key = pool_key(&loupist_id, server_id, &authority);
-    let start = start_bundled_server(
-        server_id.to_owned(),
-        authority,
-        StartScratch::Pool(state.mcp_pool.clone()),
-        state.artifacts.app_data_dir.clone(),
-    );
-    state.mcp_pool.prewarm(&key, start).await
-}
-
-/// The first available Loupist whose enabled grants reach `server_id`, with
-/// those grants, when none of them maps a saved key. Store reads only.
-fn keyless_market_data_grants(
-    state: &AppState,
-    server_id: &str,
-) -> Option<(String, BTreeSet<String>)> {
-    let catalog = bundled_catalog().ok()?;
-    let loupists = state.store.list_loupists().ok()?;
-    crate::marketplace::with_connector_lifecycle(state, || {
-        for loupist in loupists {
-            if state.ensure_loupist_available(&loupist.id).is_err() {
-                continue;
-            }
-            let Ok(bindings) = crate::marketplace::loupist_bindings(state, &loupist.id) else {
-                continue;
-            };
-            let granted = bindings
-                .iter()
-                .filter(|binding| {
-                    binding.enabled && crate::commands::binding_grants_execute(binding)
-                })
-                .filter_map(|binding| {
-                    let entry = catalog
-                        .entries
-                        .iter()
-                        .find(|entry| entry.id == binding.entry_id)?;
-                    (entry.runtime.kind == MarketplaceRuntimeKind::BundledMcp
-                        && entry.runtime.server_id.as_deref() == Some(server_id))
-                    .then_some((binding, entry))
-                })
-                .collect::<Vec<_>>();
-            if granted
-                .iter()
-                .any(|(_, entry)| entry.free_state != MarketplaceFreeState::Keyless)
-            {
-                continue;
-            }
-            let ready = granted
-                .into_iter()
-                // A normal turn adds optional credentials from its dedicated grants.
-                // Prewarming may only start with grants that never open the keychain.
-                .filter(|(_, entry)| entry.runtime.credential_mapping.is_empty())
-                .filter(|(binding, _)| {
-                    crate::marketplace::execute_binding_ready(binding, state).unwrap_or(false)
-                })
-                .map(|(binding, _)| binding.entry_id.clone())
-                .collect::<BTreeSet<_>>();
-            if !ready.is_empty() {
-                return Ok(Some((loupist.id, ready)));
-            }
-        }
-        Ok(None)
-    })
-    .ok()
-    .flatten()
 }
 
 #[cfg(test)]
@@ -3841,62 +3745,6 @@ int main(void) {
             grant.credentials.get("cftc_app_token").map(String::as_str),
             Some("fixture-token")
         );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_app_start_prewarm_needs_an_enabled_grant_and_reads_no_saved_key() {
-        let temporary = tempfile::tempdir().unwrap();
-        let mut state = AppState::for_test(temporary.path().join("app"));
-        Arc::make_mut(&mut state.artifacts).mcp_runtimes.insert(
-            "openbb".into(),
-            authority(&temporary, "yfinance", "unused").runtime,
-        );
-        let workspace = temporary.path().join("loupist-a-workspace");
-        fs::create_dir_all(&workspace).unwrap();
-        crate::commands::tests::seed_profile(
-            state.store.as_ref(),
-            &crate::commands::tests::profile("loupist-a", &workspace, 1),
-        );
-        let grant = |entry_id: &str, enabled: bool| {
-            state
-                .store
-                .save_loupist_capability(&crate::domain::LoupistCapabilityBinding {
-                    loupist_id: "loupist-a".into(),
-                    entry_id: entry_id.into(),
-                    enabled,
-                    granted_permissions: vec!["execute".into()],
-                    config: BTreeMap::new(),
-                    updated_at_ms: 1,
-                })
-                .unwrap()
-        };
-        // A new Loupist starts with the keyless platform enabled, so a
-        // default install starts market data at launch.
-        let (loupist_id, granted) = keyless_market_data_grants(&state, "openbb").unwrap();
-        assert_eq!(loupist_id, "loupist-a");
-        assert!(granted.contains("openbb.platform"), "{granted:?}");
-        // With every market-data grant off, nothing starts.
-        let catalog = bundled_catalog().unwrap();
-        for binding in crate::marketplace::loupist_bindings(&state, "loupist-a").unwrap() {
-            if catalog.entries.iter().any(|entry| {
-                entry.id == binding.entry_id && entry.runtime.server_id.as_deref() == Some("openbb")
-            }) {
-                grant(&binding.entry_id, false);
-            }
-        }
-        assert!(keyless_market_data_grants(&state, "openbb").is_none());
-        grant("openbb.platform", true);
-        assert_eq!(
-            keyless_market_data_grants(&state, "openbb"),
-            Some((
-                "loupist-a".to_owned(),
-                BTreeSet::from(["openbb.platform".to_owned()])
-            ))
-        );
-        // A granted provider with a saved key would make the start read the keychain.
-        grant("fmp.market-data", true);
-        assert!(keyless_market_data_grants(&state, "openbb").is_none());
     }
 
     #[cfg(unix)]
