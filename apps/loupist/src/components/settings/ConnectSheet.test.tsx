@@ -358,6 +358,28 @@ it("disconnects a connected Google account and shows a retryable failure if disc
   expect(within(sheet).getByRole("button", { name: googleLabel })).toBeEnabled();
 });
 
+it("keeps the Google sign-in control directly under its description", async () => {
+  const { bridge, user, sheet } = await open({ kind: "picker" });
+  vi.spyOn(bridge, "providerRuntimeFiles").mockResolvedValue(["agy"]);
+  await user.click(googleRow(sheet));
+  const signIn = await within(sheet).findByRole("button", { name: googleLabel });
+  const body = sheet.querySelector<HTMLElement>(".dialog-body")!;
+  const section = signIn.closest<HTMLElement>(".connect-sheet-section")!;
+  const instructions = within(section).getByText(/Sign in with your personal Google account through the official Antigravity CLI/);
+  // Nothing sits between the copy and the control, and the sheet rows stay content-sized
+  // so WKWebView cannot stretch the copy and push the control below the fold.
+  expect(instructions.nextElementSibling).toContainElement(signIn);
+  expect(section.querySelector(".connect-sheet-scroll")).toBeNull();
+  expect(getComputedStyle(body).alignContent).toBe("start");
+  expect(getComputedStyle(body).gridAutoRows).toBe("max-content");
+  expect(getComputedStyle(section).alignContent).toBe("start");
+  expect(getComputedStyle(section).gridAutoRows).toBe("max-content");
+  expect(signIn.closest("[data-connect-sheet]")).toBe(sheet);
+  await user.click(within(sheet).getByRole("button", { name: "All ways" }));
+  await user.click(within(sheet).getByRole("button", { name: "Anthropic" }));
+  expect(getComputedStyle(sheet.querySelector(".dialog-body")!).display).toBe("flex");
+});
+
 it("links the official Google session through its own provider without requesting an API key", async () => {
   const { bridge, user, sheet, onConnected } = await open({ kind: "picker" });
   vi.spyOn(bridge, "providerRuntimeFiles").mockResolvedValue(["agy"]);
