@@ -1364,12 +1364,25 @@ fn read_since(
     }
 }
 
+fn transient_page(asset: &AssetRow) -> PageRecord {
+    PageRecord {
+        asset_id: asset.asset_id.clone(),
+        name: asset.name.clone(),
+        entity_id: None,
+        verdict: None,
+        verdict_move_id: None,
+        created_at_ms: asset.created_at_ms,
+        revision: 1,
+        rejected_entity_ids: Vec::new(),
+    }
+}
+
 pub(crate) fn page_view(
     tx: &Transaction<'_>,
     loupist_id: &str,
     asset: AssetRow,
 ) -> KnowledgeResult<ThinAssetPageView> {
-    page_view_at(tx, loupist_id, asset, None, true)
+    page_view_at(tx, loupist_id, asset, None, true, false)
 }
 
 pub(crate) fn stored_page_view(
@@ -1377,7 +1390,7 @@ pub(crate) fn stored_page_view(
     loupist_id: &str,
     asset: AssetRow,
 ) -> KnowledgeResult<ThinAssetPageView> {
-    page_view_at(tx, loupist_id, asset, None, false)
+    page_view_at(tx, loupist_id, asset, None, false, false)
 }
 
 /// The stored page as it stood at the end of `as_of`: the reasons, lines and
@@ -1388,7 +1401,7 @@ pub(crate) fn dated_page_view(
     asset: AssetRow,
     as_of: NaiveDate,
 ) -> KnowledgeResult<ThinAssetPageView> {
-    page_view_at(tx, loupist_id, asset, Some(as_of), false)
+    page_view_at(tx, loupist_id, asset, Some(as_of), false, false)
 }
 
 fn page_view_at(
@@ -1397,9 +1410,19 @@ fn page_view_at(
     asset: AssetRow,
     as_of: Option<NaiveDate>,
     record_match: bool,
+    allow_missing_page: bool,
 ) -> KnowledgeResult<ThinAssetPageView> {
     let asset_id = asset.asset_id.as_str();
-    let page = get_page(tx, loupist_id, asset_id)?.ok_or(KnowledgeError::NotFound)?;
+    let page = match get_page(tx, loupist_id, asset_id)? {
+        Some(page) => page,
+        None if allow_missing_page => {
+            if !valid_asset_id(asset_id) {
+                return Err(asset_error("unknown_asset", "Invalid asset ID."));
+            }
+            transient_page(&asset)
+        }
+        None => return Err(KnowledgeError::NotFound),
+    };
     let (entity_id, map) = if as_of.is_none() {
         let head = super::lens::world_head(tx, loupist_id)?;
         let entity_id = match &head {
@@ -1597,7 +1620,7 @@ pub(crate) fn model_read(
     asset: AssetRow,
     as_of: Option<NaiveDate>,
 ) -> KnowledgeResult<Value> {
-    let view = page_view_at(tx, loupist_id, asset, as_of, false)?;
+    let view = page_view_at(tx, loupist_id, asset, as_of, false, true)?;
     let mut result = json!({
         "assetId": view.asset.asset_id,
         "name": view.asset.name,

@@ -503,8 +503,9 @@ svg foreignObject .katex:has(> math) {
   background: transparent;
 }
 
-/* Fewer than seven columns fill the chat column and wrap. min-content lets a nowrap
-   filing identifier widen the table so the frame scrolls. Seven or more stay wide. */
+/* Fewer than seven columns fill the chat column and wrap. Code-bearing tables keep a
+   readable minimum column floor so narrow frames scroll cleanly instead of crushing prose.
+   Seven or more stay wide. */
 :is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown) [data-streamdown="table"] {
   width: 100%;
   min-width: min-content;
@@ -553,11 +554,22 @@ svg foreignObject .katex:has(> math) {
   word-break: break-word;
 }
 
-/* A filing identifier stays one line. The column grows and the frame scrolls instead of breaking it. */
+/* Inline code wraps cleanly inside short tables so a long identifier never blows out a column
+   or crushes sibling prose columns. Code-bearing tables keep readable column floors so narrow
+   viewports scroll sideways gracefully while desktop fits cleanly without horizontal clipping. */
 :is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown) [data-streamdown="table"] [data-streamdown="inline-code"] {
-  white-space: nowrap;
-  overflow-wrap: normal;
-  word-break: normal;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+:is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown) :where([data-streamdown="table"]:has([data-streamdown="inline-code"])) :is([data-streamdown="table-header-cell"], [data-streamdown="table-cell"]) {
+  min-width: 18ch;
+}
+
+:is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown) :where([data-streamdown="table"]:has([data-streamdown="inline-code"])) :is([data-streamdown="table-header-cell"], [data-streamdown="table-cell"]):where(:has([data-streamdown="inline-code"])) {
+  min-width: 26ch;
+  max-width: 34ch;
 }
 
 :is(.message.assistant .message-content, .page-section, .artifact-markdown, .workspace-file-markdown) [data-streamdown="table"]:has(tr > :nth-child(7)) :is([data-streamdown="table-header-cell"], [data-streamdown="table-cell"]) {

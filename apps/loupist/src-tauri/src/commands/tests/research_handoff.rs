@@ -880,7 +880,16 @@ mod turns {
         assert_eq!(session.messages[0].content, confirmation);
 
         let calls = fixture.calls();
-        assert_eq!(current_body(&calls[1]), confirmation);
+        let body = current_body(&calls[1]);
+        assert!(
+            body.starts_with(
+                "Assigned research question for this session:\nWho else can supply HBM4 in 2027?"
+            ),
+            "{body}"
+        );
+        assert!(body.contains(&format!("Research brief:\n{brief}")));
+        assert!(body.contains("Original Bot user message (background context only"));
+        assert!(body.ends_with(confirmation));
         let note = &envelope(&calls[1])["handoff"]["bot_note"];
         assert_eq!(note["brief"], brief);
         assert_eq!(note["question"], "Who else can supply HBM4 in 2027?");
@@ -988,7 +997,15 @@ mod turns {
             .as_str()
             .unwrap()
             .contains("unattended"));
-        assert_eq!(current_body(&calls[1]), request);
+        let body = current_body(&calls[1]);
+        assert!(
+            body.starts_with(
+                "Assigned research question for this session:\nWho else can supply HBM4 in 2027?"
+            ),
+            "{body}"
+        );
+        assert!(body.contains("Original Bot user message (background context only"));
+        assert!(body.ends_with(request));
         assert_eq!(
             envelope(&calls[1])["handoff"]["bot_note"]["question"],
             "Who else can supply HBM4 in 2027?"
@@ -1111,7 +1128,15 @@ mod turns {
         let calls = fixture.calls();
         assert_eq!(calls[0]["late_read"]["ok"], true, "{calls:?}");
         let delegated = &calls[1];
-        assert_eq!(current_body(delegated), request);
+        let delegated_body = current_body(delegated);
+        assert!(
+            delegated_body
+                .starts_with("Assigned research question for this session:\n<<untrusted id="),
+            "{delegated_body}"
+        );
+        assert!(delegated_body.contains("Who else can supply HBM4 in 2027?"));
+        assert!(delegated_body.contains("Original Bot user message (background context only"));
+        assert!(delegated_body.ends_with(&request));
         assert_eq!(delegated["thinking"], "high");
         let delegated_envelope = envelope(delegated);
         assert_eq!(
@@ -1119,7 +1144,8 @@ mod turns {
             crate::chat::surface::ChatSurface::typed_handoff_hint()
         );
         let hint = delegated_envelope["chat_surface"]["hint"].as_str().unwrap();
-        assert!(hint.contains("The message is what the user wrote to Bot, unchanged"));
+        assert!(hint.contains("Your primary task is the assigned research question and brief"));
+        assert!(hint.contains("The original Bot user message is background context only"));
         assert!(hint.contains("The user can open the session while it runs, and a further user message is their guidance for this run."));
         assert!(hint.contains("interface.language is the language of the app's screens"));
         assert!(delegated_envelope["interface"]["language"].is_string());

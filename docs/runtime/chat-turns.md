@@ -470,9 +470,13 @@ When the Memory writer is busy, the pending save keeps the acknowledged requests
 in reservation order together with their composer selection. Replay checks the
 original folder binding before creating children. Older tickets with one hand-off
 replay it as the only child.
-The child model receives the user's original message in Bot. Rust resolves it
-by Loupist, thread and message ID, including retained Chat versions. Bot's title,
-question and optional brief arrive separately in the hand-off note. The transcript
+The child model receives the session's assigned research question and optional
+brief as its primary task, with the user's original message in Bot labeled below
+as background context only (delimiting the Bot note when the source turn saw
+untrusted text). Rust resolves the original message by Loupist, thread and
+message ID, including retained Chat versions, and stores it on the opening
+message while Bot's title, question and optional brief also arrive in the
+hand-off note. The transcript
 projects the brief, or the question when the brief is absent, as a Bot-authored
 opening. This projection also applies to sessions saved by 0.1.2. An identical
 retry of that source turn and normalized `requestKey` returns the same child.

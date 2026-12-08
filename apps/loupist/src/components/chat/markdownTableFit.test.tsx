@@ -20,6 +20,8 @@ const filingMarkdown = [
   "| Filing identifier | Check | Status |",
   "| --- | --- | --- |",
   "| `filing_revision_consolidated_domestic_operating_margin_comparison_quarterly_verified_source_2026q3` | Margin note | Retained |",
+  "| Income statement | Revenue | Includes the new production line for its first full quarter. |",
+  "| Expense note | Qualification | The company expects these costs to continue through the next quarter. |",
 ].join("\n");
 
 const wideMarkdown = [
@@ -39,6 +41,7 @@ type TableGeometry = {
   horizontalScroll: number;
   contentRight: number;
   tableRight: number;
+  colWidths: number[];
   cellRights: number[];
   clipped: number;
 };
@@ -54,13 +57,17 @@ function chromeBinary(): string | null {
   return candidates.find((candidate) => existsSync(candidate)) ?? null;
 }
 
+const HTML_ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": "\"",
+  "&#34;": "\"",
+  "&#39;": "'",
+};
+
 function decodeDomText(value: string) {
-  return value
-    .replace(/&quot;/g, "\"")
-    .replace(/&#34;/g, "\"")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">");
+  return value.replace(/&(amp|lt|gt|quot|#34|#39);/g, (entity) => HTML_ENTITIES[entity] ?? entity);
 }
 
 /** Real chat.css in Chrome. jsdom does not lay out tables, so scroll width is measured here. */
@@ -119,6 +126,7 @@ const report = [...document.querySelectorAll("section")].flatMap((section) => {
       horizontalScroll,
       contentRight,
       tableRight: table.getBoundingClientRect().right,
+      colWidths: [...table.rows[0].cells].map((cell) => Math.round(cell.getBoundingClientRect().width)),
       cellRights: cells.map((cell) => cell.getBoundingClientRect().right),
       clipped,
     };
@@ -186,7 +194,8 @@ it("fits a 3-column Korean table inside the chat column and still scrolls a wide
   const cell = narrow.querySelector<HTMLElement>('[data-streamdown="table-cell"]');
   expect(cell && getComputedStyle(cell).minWidth).toBe("8ch");
   const code = filing.querySelector<HTMLElement>('[data-streamdown="inline-code"]');
-  expect(code && getComputedStyle(code).whiteSpace).toBe("nowrap");
+  expect(code && getComputedStyle(code).whiteSpace).toBe("normal");
+  expect(code && getComputedStyle(code).overflowWrap).toBe("anywhere");
   expect(narrow.textContent).toContain("첨단 공정과 패키징 수요가 실적에 어떻게 반영되는지 먼저 확인합니다");
   expect(narrow.textContent).toContain("이더리움네트워크수수료와가격의동행을긴문장으로확인합니다");
   expect(narrow.textContent).toContain("이더리움 네트워크 활동과 수수료가 가격과 같이 움직이는지 봅니다");
@@ -209,8 +218,19 @@ it("fits a 3-column Korean table inside the chat column and still scrolls a wide
     expect(wideBox?.horizontalScroll).toBeGreaterThan(0);
     expect(wideBox?.clipped).toBe(0);
   }
-  const filingBox = box(440, 3, true);
-  expect(filingBox?.overflows).toBe(true);
-  expect(filingBox?.horizontalScroll).toBeGreaterThan(0);
-  expect(filingBox?.clipped).toBe(0);
+  const filingDesktop = box(760, 3, true);
+  expect(filingDesktop?.overflows).toBe(false);
+  expect(filingDesktop?.horizontalScroll).toBe(0);
+  expect(filingDesktop?.clipped).toBe(0);
+  expect(filingDesktop!.colWidths[0]).toBeLessThanOrEqual(420);
+  expect(filingDesktop!.colWidths[1]).toBeGreaterThanOrEqual(120);
+  expect(filingDesktop!.colWidths[2]).toBeGreaterThanOrEqual(140);
+
+  const filingNarrow = box(440, 3, true);
+  expect(filingNarrow?.overflows).toBe(true);
+  expect(filingNarrow?.horizontalScroll).toBeGreaterThan(0);
+  expect(filingNarrow?.clipped).toBe(0);
+  expect(filingNarrow!.colWidths[0]).toBeLessThanOrEqual(360);
+  expect(filingNarrow!.colWidths[1]).toBeGreaterThanOrEqual(120);
+  expect(filingNarrow!.colWidths[2]).toBeGreaterThanOrEqual(120);
 });

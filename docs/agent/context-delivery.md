@@ -119,8 +119,10 @@ it out of the next turn.
 
 A completed delegated answer without prose uses its research title in Bot.
 Opening the research session shows the complete answer. A Bot-initiated
-hand-off keeps the original typed request in `current_user_message` and
-delivers the Bot's context separately as `handoff.bot_note`. A link action
+hand-off leads `current_user_message` with the session's assigned research
+question and brief (also delivered in `handoff.bot_note`) and includes the
+original typed Bot request below as background context only so sibling sessions
+do not redo parts Bot already handled. A link action
 uses the ordinary `session` name and hint, with a host caption, `handoff.hint`
 and `handoff.map_link`, whose path states the
 direction of each recorded relationship. The link context and notes from

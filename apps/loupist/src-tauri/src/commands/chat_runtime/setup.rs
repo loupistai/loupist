@@ -1206,8 +1206,14 @@ fn stage_admitted_chat_turn(
     let turn_resources = ChatTurnResources::new(run_lease, run_scratch, execution_session);
     let timestamp = now_ms().max(chat.updated_at_ms + 1);
     let user_message_id = new_id("message");
+    let model_prompt = match handoff.as_ref() {
+        Some(admission) if admission.action.is_none() => {
+            crate::chat::handoff::model_prompt(&prompt, &admission.note)
+        }
+        _ => prompt.clone(),
+    };
     let current_prompt = attachment_prompt(
-        &prompt,
+        &model_prompt,
         bound_workspace.path(),
         &chat_attachments,
         &chat.id,

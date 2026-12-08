@@ -1295,8 +1295,8 @@ impl AppToolExecutor {
         let value =
             crate::commands::assets::with_assets(&self.state, &self.loupist_id, false, |tx| {
                 use crate::knowledge::assets;
-                assets::ensure_asset_page(tx, &self.loupist_id, &asset, crate::commands::now_ms())?;
-                let view = assets::page_view(tx, &self.loupist_id, asset)?;
+                let current_price = assets::saved_read::load(tx, &self.loupist_id, &id)?
+                    .and_then(|entry| entry.price);
                 let points = if days > 0 {
                     let mut points = assets::saved_read::points(tx, &self.loupist_id, &id)?;
                     points.drain(..points.len().saturating_sub(days));
@@ -1304,7 +1304,7 @@ impl AppToolExecutor {
                 } else {
                     Vec::new()
                 };
-                Ok(view.current_price.map(|price| {
+                Ok(current_price.map(|price| {
                     let mut value = json!(price);
                     value["points"] = json!(points);
                     value
