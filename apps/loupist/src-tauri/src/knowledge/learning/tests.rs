@@ -4189,3 +4189,42 @@ fn learning_state_serializes_its_reason_by_kind() {
         json!({"kind":"sources_unread","n":2})
     );
 }
+
+#[test]
+fn account_refused_requeues_learning_review_without_six_hour_lockout() {
+    let (_dir, store) = setup();
+    two_chats(&store, AT + 2).expect("queued");
+    let a = begin(&store, AT + 4);
+    let reply = InferenceReply {
+        disposition: InferenceDisposition::AccountRefused,
+        body: json!({"status": "account_refused", "message": "429"}),
+    };
+    store.transact(|w| finish(w, &a, &reply, AT + 5)).unwrap();
+
+    assert!(
+        reviews(&store).is_empty(),
+        "account refusal stays queued rather than settling as failed"
+    );
+    assert_eq!(review_states(&store), vec!["queued"]);
+    let (status, reason): (String, Option<String>) = store
+        .read(|r| {
+            Ok(r.tx.query_row(
+                "SELECT status, reason FROM knowledge_learning_reviews WHERE review_id = ?1",
+                [&a.review_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(status, "queued");
+    assert_eq!(reason.as_deref(), Some("account_refused"));
+    assert_eq!(
+        learning_state(&store, AT + 6, None).state,
+        LearningPhase::Queued
+    );
+    assert!(
+        waits(&store, AT + 6).is_none(),
+        "account refusal must not impose a 6-hour wait"
+    );
+    let resumed = try_claim(&store, AT + 6).expect("resumes immediately without 6h lockout");
+    assert_eq!(resumed.review_id, a.review_id);
+}

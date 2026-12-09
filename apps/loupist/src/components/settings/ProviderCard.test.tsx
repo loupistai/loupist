@@ -13,7 +13,7 @@ const option = (id: string, overrides: Partial<ModelProviderOption> = {}): Model
   id, label: id === "openai" ? "ChatGPT" : id === "anthropic" ? "Anthropic" : "Google Gemini", credential_label: "", description: "",
   api_key: true, oauth: id === "openai" ? { label: "Continue" } : null, credential_source: "saved", recommended: false,
   group: id === "openai" ? "sign_in" : "api_key", console_url: null, sign_in_flow: id === "openai" ? "browser" : null,
-  billing_note: id === "openai" ? "chatgpt_plan" : null, status: status(), ...overrides,
+  billing_note: id === "openai" ? "chatgpt_plan" : null, supports_isolated_inference: true, status: status(), ...overrides,
 });
 const model: ConfiguredModel = {
   id: "openai/gpt-6.1-sol", name: "GPT-6.1 Sol", provider: "openai", model: "gpt-6.1-sol", input: ["text"], reasoning: true,

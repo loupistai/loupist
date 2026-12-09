@@ -352,6 +352,10 @@ export function useShellNavigation({
     setTab("chat");
   };
   const openAttention = async (item: AttentionItem) => {
+    if (item.kind === "accountAttention") {
+      openSettings("model");
+      return;
+    }
     if (item.kind === "savedKeyPermission") {
       setPermissionNoticeRequest((value) => value + 1);
       openSettings("connections", { entryId: null });

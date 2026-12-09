@@ -75,6 +75,8 @@ export type ModelProviderOption = {
   console_url: string | null,
   sign_in_flow: SignInFlow | null,
   billing_note: BillingNote | null,
+  supports_isolated_inference: boolean,
+  world_fallback_for?: string,
   status: ProviderStatusView,
 };
 

@@ -197,7 +197,11 @@ struct WorldCalls {
 
 impl WorldCalls {
     fn observe(&self, kind: &str, reply: &super::graph_inference::InferenceReply) {
-        if reply.disposition == super::graph_inference::InferenceDisposition::NotSent {
+        if matches!(
+            reply.disposition,
+            super::graph_inference::InferenceDisposition::NotSent
+                | super::graph_inference::InferenceDisposition::AccountRefused
+        ) {
             return;
         }
         let counter = match kind {
@@ -688,7 +692,10 @@ impl Inner {
                 _ = &mut notified => review_requested = true,
                 _ = deadline => {
                     review_requested = true;
-                    if next_midnight.is_some_and(|at| now_ms() >= at) {
+                    let now = now_ms();
+                    if next_midnight.is_some_and(|at| now >= at)
+                        || next_storage.is_some_and(|at| now >= at)
+                    {
                         self.stalled
                             .lock()
                             .unwrap_or_else(|error| error.into_inner())
@@ -749,11 +756,11 @@ impl Inner {
             })
             .ok()
             .and_then(|deadlines| deadlines.into_iter().flatten().min());
-        // A held account's next probe also wakes the loop (providers spec §3.1).
-        // A probe that is already due was offered to the last pump.
-        let next_probe =
-            crate::providers::status::next_probe_at(&self.store).filter(|at| *at > now_ms());
+        // A held account's next probe or rate-limit cooldown also wakes the loop.
+        // A wake already due was offered to the last pump.
         let now = now_ms();
+        let next_probe = crate::providers::status::next_background_wake_at(&self.store, now)
+            .filter(|at| *at > now);
         let next_ending = self.endings.next(&self.store, now).unwrap_or_else(|error| {
             eprintln!("Could not reconcile World endings: {error}");
             Some(now.saturating_add(30_000))
@@ -1358,6 +1365,14 @@ impl Inner {
         let account_hold: Arc<std::sync::Mutex<Option<String>>> =
             Arc::new(std::sync::Mutex::new(None));
         let callback_hold = account_hold.clone();
+        let account_refused = Arc::new(AtomicBool::new(false));
+        let callback_refused = account_refused.clone();
+        let fast_available = super::graph_inference::fast_model_available(
+            &settings,
+            self.inference.as_ref(),
+            &self.store,
+            now_ms(),
+        );
         run_log.world_origin = Some(super::graph_jobs::allowance_origin(&job.document));
         let account = Arc::new(WorldAccount::new(self.store.clone(), run_log.clone()));
         let callback_account = account.clone();
@@ -1375,6 +1390,7 @@ impl Inner {
             let calls = callback_calls.clone();
             let stages = callback_stages.clone();
             let account_hold = callback_hold.clone();
+            let callback_refused = callback_refused.clone();
             let account = callback_account.clone();
             async move {
                 let field = |name: &str| {
@@ -1414,13 +1430,21 @@ impl Inner {
                         }
                     })
                 };
+                if reply.disposition == super::graph_inference::InferenceDisposition::AccountRefused
+                {
+                    callback_refused.store(true, Ordering::Release);
+                }
                 if let Some(charge) = charge {
                     account.observe(&charge, &reply);
                     usage
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .observe(&reply);
-                    if reply.disposition != super::graph_inference::InferenceDisposition::NotSent {
+                    if !matches!(
+                        reply.disposition,
+                        super::graph_inference::InferenceDisposition::NotSent
+                            | super::graph_inference::InferenceDisposition::AccountRefused
+                    ) {
                         let stage = field("stage");
                         let elapsed = sent.elapsed().as_millis() as u64;
                         *stages
@@ -1449,7 +1473,7 @@ impl Inner {
             }
         };
         let resolution = super::world_extract::ResolutionSlot::default();
-        let driven = super::world_extract::drive_preclaimed(
+        let driven = super::world_extract::drive_preclaimed_with_fast(
             knowledge,
             &mut settings,
             &job.job_id,
@@ -1458,6 +1482,7 @@ impl Inner {
             followed,
             &embed_assets(self.resource_dir.as_deref()),
             Some(job.clone()),
+            fast_available,
             Some(call_slots),
             Some(resolution.clone()),
             on_account,
@@ -1481,7 +1506,10 @@ impl Inner {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone();
-        let noted = account_failure.as_deref();
+        let refused_account = account_refused.load(Ordering::Acquire);
+        let noted = account_failure
+            .as_deref()
+            .or_else(|| refused_account.then_some("account_refused"));
         match &driven {
             Ok(view) => match view.status.as_str() {
                 "completed" | "reconciled_without_retry" => run_log.finish("ok", None),
@@ -1525,16 +1553,32 @@ impl Inner {
             .ok()
             .and_then(|connection| load_settings(&connection, &job.loupist_id).ok())
             .is_some_and(|saved| super::graph_inference::controls_changed(&saved, &started_with));
+        if refused_account {
+            crate::briefings::desktop::attention_changed();
+        }
         if let Ok(view) = &driven {
-            if view.status == super::graph_jobs::JOB_QUEUED
-                && view.document.attempt_id.is_none()
-                && super::graph_jobs::queued_holds(&self.store, &job.loupist_id, now_ms())
-                    .ok()
-                    .is_some_and(|holds| holds.contains_key(&view.job_id))
-            {
-                // A held job stays queued and is skipped on the next claim. Stalling
-                // it would keep it out after the allowance starts again.
-                return Ok(Some(view.job_id.clone()));
+            if view.status == super::graph_jobs::JOB_QUEUED && view.document.attempt_id.is_none() {
+                let held_in_allowance =
+                    super::graph_jobs::queued_holds(&self.store, &job.loupist_id, now_ms())
+                        .ok()
+                        .is_some_and(|holds| holds.contains_key(&view.job_id));
+                let provider_held = refused_account
+                    && settings.helper_provider.as_deref().is_some_and(|provider| {
+                        crate::providers::status::background_hold(&self.store, provider, now_ms())
+                            != crate::providers::status::BackgroundHold::Clear
+                    });
+                let switched = refused_account
+                    && self
+                        .settings_for_work(&job.loupist_id)
+                        .ok()
+                        .is_some_and(|next| {
+                            super::graph_inference::controls_changed(&next, &started_with)
+                        });
+                if held_in_allowance || provider_held || switched {
+                    // Held (or failing over to a healthier account) stays queued without
+                    // marking the job stalled, so cooldown expiry / failover retries cleanly.
+                    return Ok(Some(view.job_id.clone()));
+                }
             }
         }
         driven.map(|view| made_progress(&job, &view, moved_on).then_some(view.job_id))
@@ -1885,6 +1929,17 @@ impl Inner {
                 run_log.record(self.store.as_ref());
             }
             finished?;
+            if reply.disposition == super::graph_inference::InferenceDisposition::AccountRefused {
+                let reason = reply
+                    .body
+                    .get("account_hold")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("account_refused");
+                run_log.finish("deferred", Some(reason));
+                run_log.record(self.store.as_ref());
+                crate::briefings::desktop::attention_changed();
+                continue;
+            }
             let reviews = knowledge.read(|w| {
                 super::learning::list(
                     w.tx,
@@ -2208,7 +2263,11 @@ pub(super) fn record_sent_review(
     usage.begin();
     usage.observe(reply);
     usage.apply(log);
-    if reply.disposition == super::graph_inference::InferenceDisposition::NotSent {
+    if matches!(
+        reply.disposition,
+        super::graph_inference::InferenceDisposition::NotSent
+            | super::graph_inference::InferenceDisposition::AccountRefused
+    ) {
         return Ok(());
     }
     if !log.record_usage(store)? {

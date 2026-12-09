@@ -606,12 +606,15 @@ fn try_again_recovers_an_unmarked_daily_exhaustion() {
 }
 
 #[test]
-fn a_fast_provider_daily_hold_outlasts_its_probe_window_for_background_world_jobs() {
+fn a_held_fast_provider_falls_back_without_blocking_background_world_jobs() {
     use crate::providers::status::{
         background_hold, transition, BackgroundHold, CredentialKind, Trigger, PROBE_WINDOW_MS,
     };
 
     let mut case = Case::open();
+    case.settings.helper_provider = Some("openai".into());
+    case.settings.helper_model = Some("gpt-6-luna".into());
+    case.settings.helper_model_profile_id = Some("openai/gpt-6-luna".into());
     case.settings.fast_model = Some("anthropic/fast".into());
     let owner = "loupist-a";
     let job = queued(&case.store, &case.settings, owner, b"A background filing.");
@@ -651,39 +654,66 @@ fn a_fast_provider_daily_hold_outlasts_its_probe_window_for_background_world_job
         BackgroundHold::ProbeDue
     );
 
-    let holds = queued_holds(&case.store.connection, owner, probe_at).unwrap();
-    assert_eq!(holds[&job.job_id].cause, JobHoldCause::PlanLimit);
-    assert_eq!(holds[&job.job_id].provider.as_deref(), Some("anthropic"));
-    let held = claim(&case.store, &case.settings, &job.job_id, probe_at);
-    assert_eq!(held.status, JOB_QUEUED);
-    assert_eq!(held.document.extraction.max_llm_calls, DEFAULT_LLM_CALLS);
-    assert!(held.document.daily_llm_calls.is_none());
-    let mut chat = held.clone();
-    chat.document.origin = JobOrigin::Chat;
-    assert!(world_attempt_hold(
-        &case.state(probe_at),
-        &chat,
-        DEFAULT_LLM_CALLS,
-        &case.settings
+    // Small helper calls fall back to main `openai` when `anthropic` is held,
+    // so the background job is NOT blocked by `fast_model`'s provider hold.
+    assert!(queued_holds(&case.store.connection, owner, probe_at)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        claim(&case.store, &case.settings, &job.job_id, probe_at).status,
+        JOB_RUNNING
+    );
+
+    // By contrast, a hold on the main `helper_provider` still holds background jobs.
+    let second_source = source_module(&case.store, owner);
+    let (second_span, second_source_rev) =
+        retain(&case.store, owner, &second_source, None, b"Second filing.");
+    let main_job = add(
+        &case.store,
+        &case.settings,
+        owner,
+        &job.world_record_id,
+        &job.world_revision_id,
+        &second_source,
+        &second_source_rev,
+        &second_span,
+    );
+    let main_job = case.retag(&main_job, JobOrigin::Background, false, DEFAULT_LLM_CALLS);
+    let main_connected = transition(
+        None,
+        "openai",
+        Trigger::Connected(CredentialKind::Plan),
+        limited_at,
+    );
+    let main_limited = transition(
+        main_connected,
+        "openai",
+        Trigger::Failure(ChatFailureKind::PlanLimit),
+        limited_at,
     )
-    .is_none());
+    .unwrap();
+    case.store
+        .connection
+        .provider_status_transition("openai", |_| Some((&main_limited).into()))
+        .unwrap();
+    case.usage(
+        limited_at,
+        Some(WorldOrigin::Chat),
+        1,
+        "openai",
+        Some(ChatFailureKind::PlanLimit),
+    );
+    let holds = queued_holds(&case.store.connection, owner, probe_at).unwrap();
+    assert_eq!(holds[&main_job.job_id].cause, JobHoldCause::PlanLimit);
+    assert_eq!(holds[&main_job.job_id].provider.as_deref(), Some("openai"));
+    assert_eq!(
+        claim(&case.store, &case.settings, &main_job.job_id, probe_at).status,
+        JOB_QUEUED
+    );
     assert!(
         queued_holds(&case.store.connection, owner, tomorrow_noon(probe_at))
             .unwrap()
             .is_empty()
-    );
-
-    let source = &held
-        .document
-        .source_binding
-        .as_ref()
-        .unwrap()
-        .source_record_id;
-    let promoted = retry_admitted_source(&case.store.connection, owner, source, probe_at).unwrap();
-    assert!(promoted.document.user_attempt);
-    assert_eq!(
-        claim(&case.store, &case.settings, &job.job_id, probe_at).status,
-        JOB_RUNNING
     );
 }
 

@@ -59,6 +59,18 @@ export function attentionWhat(item: AttentionItem) {
       const days = item.daysUntilDue;
       return t(days !== undefined && days < 0 ? "attention.checkLate" : "attention.checkDue", { day: due ? dueDay(due, days) : "", title: item.title });
     }
+    case "accountAttention": {
+      const key = item.accountIssue === "needs_reconnect"
+        ? "attention.accountNeedsReconnect"
+        : item.accountIssue === "plan_limit"
+          ? "attention.accountPlanLimit"
+          : item.accountIssue === "plan_not_eligible"
+            ? "attention.accountPlanNotEligible"
+            : item.accountIssue === "out_of_credit"
+              ? "attention.accountOutOfCredit"
+              : "attention.accountDisconnected";
+      return t(key, { name: item.title });
+    }
   }
 }
 
@@ -92,6 +104,7 @@ function ReviewCard({ item, bridge }: { item: AttentionItem; bridge: LoupistBrid
 function dismissLabel(item: AttentionItem, visit?: number) {
   switch (item.kind) {
     case "savedKeyPermission":
+    case "accountAttention":
     case "approval":
     case "interactiveApproval":
     case "question": return null;

@@ -347,6 +347,8 @@ export type SourcesRetried = Wire.SourcesRetried;
 /** Recommended follows the bundled list and the connected accounts; Chosen keeps the user's pick. */
 export type WorldModelChoice = Wire.WorldModelChoice;
 export type RecommendedWorldModel = Wire.RecommendedWorldModel;
+export type GlobalWorldDefaultsView = Wire.GlobalWorldDefaultsView;
+export type GlobalWorldDefaultsSetRequest = Wire.GlobalWorldDefaultsSetRequest;
 
 export type GraphProcessingSettings = {
   enrichmentEnabled: boolean;
@@ -418,6 +420,10 @@ export type GraphProcessingView = {
     providerName?: string | null;
     modelName?: string | null;
     authKind?: string | null;
+    fallbackFromProvider?: string | null;
+    fallbackFromLabel?: string | null;
+    fastModelStatus?: string | null;
+    fastModelNote?: GraphReadinessNote | null;
   };
   /** What the list recommends with the accounts connected now; null while none offers a listed model. */
   recommended: RecommendedWorldModel | null;

@@ -366,6 +366,10 @@ pub struct ModelProviderOption {
     pub console_url: Option<&'static str>,
     pub sign_in_flow: Option<SignInFlow>,
     pub billing_note: Option<BillingNote>,
+    pub supports_isolated_inference: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub world_fallback_for: Option<String>,
     pub status: ProviderStatusView,
 }
 
@@ -533,6 +537,8 @@ fn option_from_spec(spec: &'static ProviderSpec) -> ModelProviderOption {
         console_url: spec.console_url.as_deref(),
         sign_in_flow: sign_in.map(|sign_in| sign_in.flow),
         billing_note: sign_in.and_then(|sign_in| sign_in.billing_note),
+        supports_isolated_inference: spec.isolated_inference,
+        world_fallback_for: None,
         status: ProviderStatusView::DISCONNECTED,
     }
 }

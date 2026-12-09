@@ -36,6 +36,7 @@ const mockProvider = (
     console_url?: string | null;
     sign_in_flow?: Contract.ModelProviderOption["sign_in_flow"];
     billing_note?: Contract.ModelProviderOption["billing_note"];
+    supports_isolated_inference?: boolean;
     credential_kind?: Contract.ProviderCredentialKind;
   },
 ): Contract.ModelProviderOption => {
@@ -53,6 +54,7 @@ const mockProvider = (
     console_url: options.console_url ?? null,
     sign_in_flow: options.sign_in_flow ?? null,
     billing_note: options.billing_note ?? null,
+    supports_isolated_inference: options.supports_isolated_inference ?? !["perplexity", "vercel-ai-gateway"].includes(id),
     status: mockProviderStatus(credential_source === "missing" ? "none" : options.credential_kind ?? "api_key"),
   };
 };

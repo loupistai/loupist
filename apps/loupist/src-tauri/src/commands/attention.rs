@@ -71,6 +71,19 @@ pub(crate) enum AttentionKind {
     WatchQuiet,
     /// A watch has delivered several results in a short window.
     WatchLoud,
+    /// An unhealthy or disconnected AI account is blocking active work with no fallback.
+    AccountAttention,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AccountAttentionIssue {
+    NeedsReconnect,
+    PlanLimit,
+    PlanNotEligible,
+    OutOfCredit,
+    Disconnected,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -139,6 +152,12 @@ pub(crate) struct AttentionItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub expected_revision: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub provider_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub account_issue: Option<AccountAttentionIssue>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -184,6 +203,8 @@ impl AttentionItem {
             question: None,
             ask: None,
             offer: None,
+            provider_id: None,
+            account_issue: None,
         }
     }
 }
@@ -203,7 +224,9 @@ fn rank(kind: AttentionKind) -> u8 {
         AttentionKind::LineCrossed => 2,
         AttentionKind::UnreadResults => 4,
         AttentionKind::CheckDue => 5,
-        AttentionKind::TriggerFailing | AttentionKind::TriggerUpdate => 1,
+        AttentionKind::TriggerFailing
+        | AttentionKind::TriggerUpdate
+        | AttentionKind::AccountAttention => 1,
     }
 }
 
@@ -527,6 +550,15 @@ pub(crate) fn refresh_indicator(app: &tauri::AppHandle) {
             break;
         }
     });
+}
+
+pub(crate) fn invalidate(state: &AppState) {
+    state
+        .attention
+        .generation
+        .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    state.attention.deadline_changed.notify_one();
+    crate::briefings::desktop::attention_changed();
 }
 
 /// Expiry and local-day crossings are mutations even when no UI is open.
@@ -1463,5 +1495,234 @@ mod tests {
 
         std::fs::write(root.join("briefings-settings.json"), b"{").unwrap();
         assert_eq!(notification_body(root, answer), "");
+    }
+
+    #[tokio::test]
+    async fn stalled_accounts_emit_single_deduplicated_attention_item_only_when_work_is_blocked() {
+        use crate::knowledge::{
+            Authorship, Coverage, CreateRecord, KnowledgeStore, RecordKind, RetainMaterial,
+            RetainSource, Selector, SourceClass,
+        };
+        use crate::providers::status::{record, CredentialKind, Trigger};
+        use crate::scheduled_tasks::types::{Schedule, TaskDraft, TaskStatus, TaskTarget};
+
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(temp.path().join("app"));
+        let auth_path = state.pi_agent_data_dir().unwrap().join("auth.json");
+        crate::fs::artifact_trust::ensure_private_regular_file(&auth_path).unwrap();
+        std::fs::write(
+            &auth_path,
+            serde_json::to_vec(&serde_json::json!({
+                "openai": {
+                    "type": "oauth",
+                    "access": "fixture-token",
+                    "refresh": "fixture-refresh",
+                    "expires": 1_900_000_000_000_u64
+                },
+                "anthropic": {"type": "api_key", "key": "fixture-key"}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        state
+            .set_model_catalog(crate::providers::catalog::ModelCatalog {
+                models: vec![
+                    crate::providers::catalog::ConfiguredModel {
+                        id: "openai/gpt-6-luna".into(),
+                        name: "GPT-6 Luna".into(),
+                        provider: "openai".into(),
+                        model: "gpt-6-luna".into(),
+                        input: vec!["text".into()],
+                        reasoning: true,
+                        context_window: 128_000,
+                        max_tokens: 16_000,
+                        thinking_levels: vec!["low".into(), "medium".into(), "high".into()],
+                        thinking_level_map: Default::default(),
+                        run_controls: vec![],
+                    },
+                    crate::providers::catalog::ConfiguredModel {
+                        id: "anthropic/claude-haiku-5-5".into(),
+                        name: "Claude Haiku 5.5".into(),
+                        provider: "anthropic".into(),
+                        model: "claude-haiku-5-5".into(),
+                        input: vec!["text".into()],
+                        reasoning: true,
+                        context_window: 128_000,
+                        max_tokens: 16_000,
+                        thinking_levels: vec!["low".into(), "medium".into(), "high".into()],
+                        thinking_level_map: Default::default(),
+                        run_controls: vec![],
+                    },
+                ],
+            })
+            .unwrap();
+        record(&state, "openai", Trigger::Connected(CredentialKind::Plan)).unwrap();
+        record(
+            &state,
+            "anthropic",
+            Trigger::Connected(CredentialKind::ApiKey),
+        )
+        .unwrap();
+
+        let mut loupists = Vec::new();
+        for name in ["alpha", "beta"] {
+            let folder = temp.path().join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            let summary = crate::commands::loupist::create_folder_loupist(&state, &folder)
+                .await
+                .unwrap();
+            let kstore = KnowledgeStore::for_loupist(state.store.clone(), &summary.id).unwrap();
+            let settings = crate::knowledge::load_settings(
+                &state.store.lock_loupist(&summary.id).unwrap(),
+                &summary.id,
+            )
+            .unwrap();
+            let source = kstore
+                .create_record(CreateRecord {
+                    loupist_id: summary.id.clone(),
+                    kind: RecordKind::Source,
+                    title: "Queued filing".into(),
+                    at_ms: 100,
+                })
+                .unwrap();
+            let retained = kstore
+                .retain_source(RetainSource {
+                    origin: None,
+                    loupist_id: summary.id.clone(),
+                    record_id: source.record_id,
+                    expected_revision_id: None,
+                    at_ms: 101,
+                    source_id: None,
+                    title: "Queued filing".into(),
+                    source_class: SourceClass::PublisherDocument,
+                    origin_locator: "https://example.test/filing".into(),
+                    provider_identity: "fixture".into(),
+                    authorship: Authorship::Publisher,
+                    coverage: Coverage::IncludedFull,
+                    origin_chat_id: None,
+                    request_ref: None,
+                    declared_digest: None,
+                    publication_time: None,
+                    material: Some(RetainMaterial {
+                        media_type: "text/plain".into(),
+                        role: crate::knowledge::RepresentationRole::Original,
+                        document_id: "doc-1".into(),
+                        parser_version: None,
+                        parent_representation_id: None,
+                        input_span_ids: Vec::new(),
+                        bytes: b"Filing body".to_vec(),
+                        selector: Selector::ByteRange { start: 0, end: 11 },
+                        context_note: String::new(),
+                    }),
+                })
+                .unwrap();
+            let queued_job = kstore
+                .transact(|write| {
+                    write.enqueue_source_world(&summary.id, &retained, &settings, 102)
+                })
+                .unwrap();
+            assert!(queued_job.is_some());
+            loupists.push(summary.id);
+        }
+
+        let task = state
+            .store
+            .scheduled_task_create(
+                &loupists[0],
+                TaskDraft {
+                    title: "Morning filings".into(),
+                    prompt: "Check".into(),
+                    schedule: Schedule::Interval { every_minutes: 15 },
+                    target: TaskTarget::NewChat,
+                    model_profile_id: "openai/gpt-6-luna".into(),
+                    thinking_level: "high".into(),
+                    run_options: Default::default(),
+                    use_memory: false,
+                    update_memory: false,
+                    status: TaskStatus::Active,
+                },
+                105,
+            )
+            .unwrap();
+
+        // Fail openai (IncludedPlan) -> does not auto-failover to metered anthropic,
+        // and both World queues + schedule produce ONE deduplicated global AccountAttention item.
+        record(
+            &state,
+            "openai",
+            Trigger::Failure(crate::domain::ChatFailureKind::NeedsReconnect),
+        )
+        .unwrap();
+        let snap = current(&state).unwrap();
+        let account_items: Vec<_> = snap
+            .items
+            .iter()
+            .filter(|i| i.kind == AttentionKind::AccountAttention)
+            .collect();
+        assert_eq!(account_items.len(), 1);
+        assert_eq!(account_items[0].scope, AttentionScope::Global);
+        assert_eq!(account_items[0].record_id, "openai");
+        assert_eq!(account_items[0].provider_id.as_deref(), Some("openai"));
+        assert_eq!(
+            account_items[0].account_issue,
+            Some(AccountAttentionIssue::NeedsReconnect)
+        );
+        assert_eq!(account_items[0].count, Some(3));
+
+        // Opting into fallback_providers AND pausing the openai schedule clears Needs you
+        // (even while openai remains NeedsReconnect, because no work is stalled on it).
+        state
+            .store
+            .scheduled_task_set_status(
+                &loupists[0],
+                &task.id,
+                task.revision,
+                TaskStatus::Paused,
+                120,
+            )
+            .unwrap();
+        crate::commands::knowledge::world_setup::set_world_defaults(
+            &state,
+            crate::commands::knowledge::world_setup::GlobalWorldDefaultsSetRequest {
+                model_profile_id: None,
+                thinking_level: None,
+                run_options: None,
+                fallback_providers: Some(vec!["anthropic".into()]),
+            },
+        )
+        .unwrap();
+        let fallback_snap = current(&state).unwrap();
+        assert!(fallback_snap
+            .items
+            .iter()
+            .all(|i| i.kind != AttentionKind::AccountAttention));
+
+        // Removing fallback leaves work stalled again; reconnecting openai clears it.
+        crate::commands::knowledge::world_setup::set_world_defaults(
+            &state,
+            crate::commands::knowledge::world_setup::GlobalWorldDefaultsSetRequest {
+                model_profile_id: None,
+                thinking_level: None,
+                run_options: None,
+                fallback_providers: Some(vec![]),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            current(&state)
+                .unwrap()
+                .items
+                .iter()
+                .filter(|i| i.kind == AttentionKind::AccountAttention)
+                .count(),
+            1
+        );
+        record(&state, "openai", Trigger::Connected(CredentialKind::Plan)).unwrap();
+        assert!(current(&state)
+            .unwrap()
+            .items
+            .iter()
+            .all(|i| i.kind != AttentionKind::AccountAttention));
+        state.graph.shutdown().await.unwrap();
     }
 }

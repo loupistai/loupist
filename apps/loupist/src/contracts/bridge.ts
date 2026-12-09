@@ -99,6 +99,7 @@ import type {
 import type {
   ModelCatalog,
   ModelVisibilityUpdateRequest,
+  ProviderModelsVisibilityRequest,
   ProviderConfigureRequest,
   CustomProviderRequest,
   ProviderConnectionEvent,
@@ -234,6 +235,9 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   onModelCatalogChanged?(handler: () => void, onListening: () => void): () => void;
   modelVisibilityUpdate(
     request: ModelVisibilityUpdateRequest,
+  ): Promise<ModelCatalog>;
+  setProviderModelsVisibility(
+    request: ProviderModelsVisibilityRequest,
   ): Promise<ModelCatalog>;
   providerModels(provider: string): Promise<ModelCatalog>;
   /** OpenRouter credit, or null. Other providers and a failed read are null. */
@@ -457,6 +461,8 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
     loupistId: string;
     settings: GraphProcessingSettings;
   }): Promise<GraphProcessingView>;
+  worldDefaultsGet(): Promise<import("./knowledge").GlobalWorldDefaultsView>;
+  worldDefaultsSet(request: import("./knowledge").GlobalWorldDefaultsSetRequest): Promise<import("./knowledge").GlobalWorldDefaultsView>;
   worldKeepAwakeGet(): Promise<KeepAwakeStatus>;
   worldKeepAwakeSet(request: WorldKeepAwakeRequest): Promise<KeepAwakeStatus>;
   journalList(request: JournalListRequest): Promise<JournalRecord[]>;

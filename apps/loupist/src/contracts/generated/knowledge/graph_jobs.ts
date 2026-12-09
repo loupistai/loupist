@@ -67,6 +67,10 @@ export type GraphReadiness = {
   providerName: string | null,
   modelName: string | null,
   authKind: string | null,
+  fallbackFromProvider?: string,
+  fallbackFromLabel?: string,
+  fastModelStatus?: string,
+  fastModelNote?: ReadinessNote,
 };
 
 /** Facts a job left out of World. */

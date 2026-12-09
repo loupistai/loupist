@@ -501,7 +501,7 @@ fn admit_pending(tx: &Transaction<'_>, loupist: &str, now: i64) -> KnowledgeResu
     Ok(Some(id))
 }
 fn rate_limit_until(tx: &Transaction<'_>, loupist: &str) -> KnowledgeResult<i64> {
-    let mut q = tx.prepare("SELECT started_at_ms FROM knowledge_learning_reviews WHERE loupist_id=?1 AND started_at_ms IS NOT NULL ORDER BY started_at_ms DESC LIMIT 4")?;
+    let mut q = tx.prepare("SELECT started_at_ms FROM knowledge_learning_reviews WHERE loupist_id=?1 AND started_at_ms IS NOT NULL AND COALESCE(reason, '') NOT IN ('account_refused', 'not_sent') ORDER BY started_at_ms DESC LIMIT 4")?;
     let times = q
         .query_map([loupist], |r| r.get::<_, i64>(0))?
         .collect::<Result<Vec<_>, _>>()?;
@@ -1527,7 +1527,7 @@ pub(super) fn claim(
             return Ok(None);
         }
     }
-    tx.execute("UPDATE knowledge_learning_reviews SET status='running',started_at_ms=?2,through_event=?3,input_json=?4,settings_json=?5 WHERE review_id=?1 AND status='queued'",params![id,now,after.through,stored.to_string(),serde_json::to_string(&s)?])?;
+    tx.execute("UPDATE knowledge_learning_reviews SET status='running',reason=NULL,started_at_ms=?2,through_event=?3,input_json=?4,settings_json=?5 WHERE review_id=?1 AND status='queued'",params![id,now,after.through,stored.to_string(),serde_json::to_string(&s)?])?;
     if allowance.is_some() {
         super::graph_jobs::reserve_background_call(tx, loupist, &id, budget.max(1), now)?;
     }
@@ -1556,7 +1556,7 @@ fn claim_wait(
         return Ok(Some(WaitReason::Allowance));
     }
     let previous: Option<i64> = tx.query_row(
-        "SELECT MAX(started_at_ms) FROM knowledge_learning_reviews WHERE loupist_id=?1 AND review_id<>?2",
+        "SELECT MAX(started_at_ms) FROM knowledge_learning_reviews WHERE loupist_id=?1 AND review_id<>?2 AND COALESCE(reason, '') NOT IN ('account_refused', 'not_sent')",
         params![loupist, id],
         |r| r.get(0),
     )?;
@@ -1689,6 +1689,16 @@ pub(super) fn finish(
             reply.body.get("json_object").map(Value::to_string)
         ],
     )?;
+    if reply.disposition == InferenceDisposition::AccountRefused {
+        tx.execute(
+            "UPDATE knowledge_learning_reviews
+             SET status='queued', reason='account_refused', started_at_ms=NULL, finished_at_ms=NULL,
+                 through_event=?3, input_json=NULL, usage_json=NULL, output_json=NULL
+             WHERE review_id=?1 AND loupist_id=?2 AND status='running'",
+            params![a.review_id, a.loupist_id, a.through],
+        )?;
+        return Ok(());
+    }
     if reply.disposition != InferenceDisposition::Completed {
         return settle(
             tx,

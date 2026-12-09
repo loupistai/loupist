@@ -37,6 +37,7 @@ export type ConfigDocument = {
   models?: ModelsConfig,
   connectors?: { [key in string]: { [key in string]: string } },
   chat?: ChatConfig,
+  world?: WorldConfig,
   skills?: { [key in string]: SkillConfig },
   pi?: PartialPiConfig,
   bot?: BotConfig,
@@ -136,6 +137,7 @@ export type ResolvedConfig = {
   models: ResolvedModelsConfig,
   connectors: { [key in string]: { [key in string]: string } },
   chat: ResolvedChatConfig,
+  world: ResolvedWorldConfig,
   skills: { [key in string]: ResolvedSkillConfig },
   pi: PiConfig,
 };
@@ -147,4 +149,18 @@ export type ResolvedSkillConfig = {
   enabled: boolean,
 };
 
+export type ResolvedWorldConfig = {
+  model_profile_id: string | null,
+  thinking_level: string | null,
+  run_options: { [key in string]: string },
+  fallback_providers: Array<string>,
+};
+
 export type SkillConfig = { enabled?: boolean };
+
+export type WorldConfig = {
+  model_profile_id?: string,
+  thinking_level?: string,
+  run_options?: { [key in string]: string },
+  fallback_providers?: Array<string>,
+};

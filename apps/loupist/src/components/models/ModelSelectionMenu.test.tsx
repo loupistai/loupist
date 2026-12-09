@@ -6,7 +6,7 @@ import { ModelSelectionMenu } from "./ModelSelectionMenu";
 const providers: ModelProviderOption[] = [{
   id: "provider", label: "Provider", credential_label: "API key", description: "",
   api_key: true, oauth: null, credential_source: "saved", recommended: false,
-  group: "more", console_url: null, sign_in_flow: null, billing_note: null,
+  group: "more", console_url: null, sign_in_flow: null, billing_note: null, supports_isolated_inference: true,
   status: { state: "connected", credential_kind: "api_key", notice: null, last_limit_at_ms: null, connected_at_ms: null, used_by: { schedules: 0, chat_default: false, world_models: 0 } },
 }];
 

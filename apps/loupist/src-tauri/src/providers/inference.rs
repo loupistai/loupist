@@ -139,6 +139,7 @@ pub struct ProviderInferenceRequest {
 pub enum ProviderInferenceDisposition {
     Completed,
     NotSent,
+    AccountRefused,
     Uncertain,
 }
 
@@ -553,7 +554,7 @@ impl ProviderInferenceService {
             }
             Err(SupportFailure::Timeout) => {
                 let mut reply = ProviderInferenceReply::uncertain();
-                if matches!(&reply_file, Ok((reply, _, _)) if reply.body["status"] == "in_flight") {
+                if matches!(&reply_file, Ok(parsed) if parsed.reply.body["status"] == "in_flight") {
                     reply.failure_kind = Some(InferenceFailureKind::TimedOut);
                 }
                 return reply;
@@ -573,14 +574,38 @@ impl ProviderInferenceService {
                     "invalid_or_unreadable"
                 }),
             );
-            if let Ok((_, Some(diagnostic), _)) = &reply_file {
+            if let Ok(ParsedReply {
+                diagnostic: Some(diagnostic),
+                ..
+            }) = &reply_file
+            {
                 self.record_diagnostic(observation, "helper", diagnostic.clone());
             }
         }
-        let (mut reply, provider_failure) = match reply_file {
-            Ok((reply, _, failure)) => (reply, failure),
-            Err(()) => (ProviderInferenceReply::uncertain(), None),
+        let (mut reply, provider_failure, retry_after_secs) = match reply_file {
+            Ok(parsed) => (
+                parsed.reply,
+                parsed.provider_failure,
+                parsed.retry_after_secs,
+            ),
+            Err(()) => (ProviderInferenceReply::uncertain(), None, None),
         };
+        let zero_output_refusal = matches!(
+            provider_failure,
+            Some(
+                ProviderFailure::PlanLimit
+                    | ProviderFailure::OutOfCredit
+                    | ProviderFailure::PlanNotEligible
+                    | ProviderFailure::NeedsReconnect
+                    | ProviderFailure::RateLimited
+            )
+        ) && usage_has_zero_output(reply.usage.as_ref());
+        if reply.disposition == ProviderInferenceDisposition::Uncertain && zero_output_refusal {
+            reply.disposition = ProviderInferenceDisposition::AccountRefused;
+            if let Some(body) = reply.body.as_object_mut() {
+                body.insert("status".into(), json!("account_refused"));
+            }
+        }
         reply.account_hold = match provider_failure {
             Some(ProviderFailure::PlanLimit) => Some(AccountHold::PlanLimit),
             Some(ProviderFailure::OutOfCredit) => Some(AccountHold::OutOfCredit),
@@ -589,19 +614,51 @@ impl ProviderInferenceService {
         if let Some(probe) = &probe {
             probe.record_reply(&self.store, reply.disposition, crate::commands::now_ms());
         }
-        self.record_outcome(&request.provider, &reply, provider_failure);
+        self.record_outcome(
+            &request.provider,
+            &reply,
+            provider_failure,
+            retry_after_secs,
+        );
         reply
     }
 
     /// The account's status follows background calls as it follows Chat: a
-    /// plan limit holds, a completed call clears the hold.
+    /// plan limit holds, a completed call clears the hold, and a 429 rate
+    /// limit records a bounded cooldown.
     fn record_outcome(
         &self,
         provider: &str,
         reply: &ProviderInferenceReply,
         failure: Option<ProviderFailure>,
+        retry_after_secs: Option<u32>,
     ) {
         use crate::{domain::ChatFailureKind, providers::status::Trigger};
+        if failure == Some(ProviderFailure::RateLimited)
+            || (reply.disposition == ProviderInferenceDisposition::AccountRefused
+                && retry_after_secs.is_some()
+                && !matches!(
+                    failure,
+                    Some(
+                        ProviderFailure::PlanLimit
+                            | ProviderFailure::OutOfCredit
+                            | ProviderFailure::PlanNotEligible
+                            | ProviderFailure::NeedsReconnect
+                    )
+                ))
+        {
+            if crate::providers::status::record_rate_limit(
+                &self.store,
+                provider,
+                retry_after_secs,
+                crate::commands::now_ms(),
+            )
+            .is_err()
+            {
+                eprintln!("Loupist could not record a provider rate-limit cooldown");
+            }
+            return;
+        }
         let trigger = if reply.disposition == ProviderInferenceDisposition::Completed {
             Some(Trigger::Success)
         } else {
@@ -799,15 +856,38 @@ struct FileReply {
     provider_error: Option<String>,
     #[serde(default)]
     failure_kind: Option<crate::providers::inference::InferenceFailureKind>,
+    #[serde(default)]
+    retry_headers: Option<Value>,
     #[cfg(feature = "eval-harness")]
     #[serde(default)]
     diagnostic: Option<Value>,
 }
-type ReadReply = (
-    ProviderInferenceReply,
-    Option<Value>,
-    Option<ProviderFailure>,
-);
+
+pub(super) struct ParsedReply {
+    pub reply: ProviderInferenceReply,
+    #[cfg_attr(not(feature = "eval-harness"), allow(dead_code))]
+    pub diagnostic: Option<Value>,
+    pub provider_failure: Option<ProviderFailure>,
+    pub retry_after_secs: Option<u32>,
+}
+
+fn usage_has_zero_output(usage: Option<&Value>) -> bool {
+    usage
+        .and_then(|value| value.get("output"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        == 0
+}
+
+fn valid_retry_headers(headers: &Value) -> bool {
+    headers.as_object().is_some_and(|map| {
+        map.len() <= 16
+            && map.iter().all(|(key, value)| {
+                crate::pi::provider_failure::RETRY_HEADERS.contains(&key.as_str())
+                    && value.as_str().is_some_and(|text| text.len() <= 128)
+            })
+    })
+}
 
 fn valid_reply_usage(usage: &Value) -> bool {
     usage.as_object().is_some_and(|fields| {
@@ -826,7 +906,7 @@ fn valid_reply_usage(usage: &Value) -> bool {
     })
 }
 
-fn read_reply(path: &Path) -> Result<ReadReply, ()> {
+fn read_reply(path: &Path) -> Result<ParsedReply, ()> {
     crate::fs::artifact_trust::ensure_private_regular_file(path).map_err(|_| ())?;
     let mut options = OpenOptions::new();
     options.read(true);
@@ -852,6 +932,10 @@ fn read_reply(path: &Path) -> Result<ReadReply, ()> {
             .usage
             .as_ref()
             .is_some_and(|usage| !valid_reply_usage(usage))
+        || result
+            .retry_headers
+            .as_ref()
+            .is_some_and(|headers| !valid_retry_headers(headers))
     {
         return Err(());
     }
@@ -859,8 +943,13 @@ fn read_reply(path: &Path) -> Result<ReadReply, ()> {
     let diagnostic = result.diagnostic.as_ref().and_then(inference_diagnostic);
     #[cfg(not(feature = "eval-harness"))]
     let diagnostic = None;
-    Ok((
-        ProviderInferenceReply {
+    let retry_after_secs = crate::pi::provider_failure::retry_after_seconds(
+        result.retry_headers.as_ref().unwrap_or(&Value::Null),
+        result.provider_error.as_deref().unwrap_or(""),
+        crate::commands::now_ms(),
+    );
+    Ok(ParsedReply {
+        reply: ProviderInferenceReply {
             disposition: result.disposition,
             body: result.body,
             usage: result.usage,
@@ -868,11 +957,12 @@ fn read_reply(path: &Path) -> Result<ReadReply, ()> {
             account_hold: None,
         },
         diagnostic,
-        result
+        provider_failure: result
             .provider_error
             .as_deref()
             .map(ProviderFailure::classify),
-    ))
+        retry_after_secs,
+    })
 }
 
 #[cfg(test)]
@@ -1006,6 +1096,7 @@ mod tests {
             "openai",
             &ProviderInferenceReply::uncertain(),
             Some(ProviderFailure::PlanLimit),
+            None,
         );
         assert_ne!(
             background_hold(&state.store, "openai", now()),
@@ -1016,8 +1107,9 @@ mod tests {
             "openai",
             &ProviderInferenceReply::uncertain(),
             Some(ProviderFailure::Unavailable),
+            None,
         );
-        service.record_outcome("openai", &ProviderInferenceReply::not_sent("x"), None);
+        service.record_outcome("openai", &ProviderInferenceReply::not_sent("x"), None, None);
         assert_ne!(
             background_hold(&state.store, "openai", now()),
             BackgroundHold::Clear
@@ -1030,7 +1122,7 @@ mod tests {
             failure_kind: None,
             account_hold: None,
         };
-        service.record_outcome("openai", &completed, None);
+        service.record_outcome("openai", &completed, None, None);
         assert_eq!(
             background_hold(&state.store, "openai", now()),
             BackgroundHold::Clear
@@ -1059,8 +1151,9 @@ mod tests {
         std::fs::write(&path, b"{\"protocol\":").unwrap();
         assert!(read_reply(&path).is_err());
         std::fs::write(&path, serde_json::to_vec(&ordinary).unwrap()).unwrap();
-        let (reply, _, failure) = read_reply(&path).unwrap();
-        assert_eq!(failure, None);
+        let parsed = read_reply(&path).unwrap();
+        let reply = parsed.reply;
+        assert_eq!(parsed.provider_failure, None);
         let mut null_cache = ordinary.clone();
         null_cache["usage"]["cacheRead"] = Value::Null;
         std::fs::write(&path, serde_json::to_vec(&null_cache).unwrap()).unwrap();
@@ -1069,10 +1162,118 @@ mod tests {
         limited["provider_error"] =
             json!("429 {\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\"}}");
         std::fs::write(&path, serde_json::to_vec(&limited).unwrap()).unwrap();
-        let (limited, _, failure) = read_reply(&path).unwrap();
-        assert_eq!(failure, Some(ProviderFailure::PlanLimit));
-        assert!(!limited.body.to_string().contains("subscription_sharing"));
+        let parsed_limited = read_reply(&path).unwrap();
+        assert_eq!(
+            parsed_limited.provider_failure,
+            Some(ProviderFailure::PlanLimit)
+        );
+        assert!(!parsed_limited
+            .reply
+            .body
+            .to_string()
+            .contains("subscription_sharing"));
         assert_eq!(reply.disposition, ProviderInferenceDisposition::Completed);
         assert_eq!(reply.usage.as_ref(), Some(&ordinary["usage"]));
+    }
+
+    #[test]
+    fn rate_limit_refusal_parses_retry_after_records_cooldown_and_keeps_account_connected() {
+        use crate::providers::status::{
+            background_hold, load, rate_limit_until, record, CredentialKind, ProviderState,
+            Trigger, PROBE_WINDOW_MS,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(dir.path().join("app"));
+        let service = ProviderInferenceService::from_state(&state).unwrap();
+        record(&state, "openai", Trigger::Connected(CredentialKind::Plan)).unwrap();
+
+        let path = dir.path().join("reply_429");
+        crate::fs::artifact_trust::ensure_private_regular_file(&path).unwrap();
+        let valid_429 = json!({
+            "protocol": PROTOCOL,
+            "type": "inference",
+            "disposition": "account_refused",
+            "body": {"status": "account_refused", "message": "Refused"},
+            "usage": null,
+            "failure_kind": "provider_failure",
+            "provider_error": "429 Too Many Requests",
+            "retry_headers": {"retry-after": "25"}
+        });
+        std::fs::write(&path, serde_json::to_vec(&valid_429).unwrap()).unwrap();
+        let parsed = read_reply(&path).unwrap();
+        assert_eq!(
+            parsed.reply.disposition,
+            ProviderInferenceDisposition::AccountRefused
+        );
+        assert_eq!(parsed.provider_failure, Some(ProviderFailure::RateLimited));
+        assert_eq!(parsed.retry_after_secs, Some(25));
+
+        let mut evil_headers = valid_429.clone();
+        evil_headers["retry_headers"] = json!({"x-evil-header": "secret"});
+        std::fs::write(&path, serde_json::to_vec(&evil_headers).unwrap()).unwrap();
+        assert!(read_reply(&path).is_err());
+
+        service.record_outcome(
+            "openai",
+            &parsed.reply,
+            parsed.provider_failure,
+            parsed.retry_after_secs,
+        );
+        let row = load(&state, "openai").unwrap().unwrap();
+        assert_eq!(row.state, ProviderState::Connected);
+        assert_eq!(row.notice, None);
+        let now = crate::commands::now_ms();
+        let until = rate_limit_until(&state.store, "openai", now).unwrap();
+        assert!(until >= now + 20_000 && until <= now + 30_000);
+        assert_eq!(
+            background_hold(&state.store, "openai", now),
+            BackgroundHold::Held
+        );
+
+        let completed = ProviderInferenceReply {
+            disposition: ProviderInferenceDisposition::Completed,
+            body: json!({}),
+            usage: None,
+            failure_kind: None,
+            account_hold: None,
+        };
+        service.record_outcome("openai", &completed, None, None);
+        assert!(rate_limit_until(&state.store, "openai", now).is_none());
+        assert_eq!(
+            background_hold(&state.store, "openai", now),
+            BackgroundHold::Clear
+        );
+
+        // A 30-minute PlanLimit probe returning AccountRefused re-claims the probe window without unholding.
+        service.record_outcome(
+            "openai",
+            &ProviderInferenceReply::uncertain(),
+            Some(ProviderFailure::PlanLimit),
+            None,
+        );
+        let limited_at = load(&state, "openai")
+            .unwrap()
+            .unwrap()
+            .notice
+            .unwrap()
+            .at_ms;
+        let probe_at = limited_at + PROBE_WINDOW_MS;
+        let agent = state.pi_agent_data_dir().unwrap();
+        let permit = ProbePermit::begin(&state.store, &agent, "openai", probe_at)
+            .unwrap()
+            .unwrap();
+        permit.record_reply(
+            &state.store,
+            ProviderInferenceDisposition::AccountRefused,
+            probe_at,
+        );
+        assert_eq!(
+            state.store.provider_probe_at("openai").unwrap(),
+            Some(probe_at)
+        );
+        assert_eq!(
+            background_hold(&state.store, "openai", probe_at + 1),
+            BackgroundHold::Held
+        );
     }
 }

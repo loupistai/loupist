@@ -57,6 +57,7 @@ const customOption = (provider: CustomModelProvider): ModelProviderOption => ({
   console_url: null,
   sign_in_flow: null,
   billing_note: null,
+  supports_isolated_inference: false,
   status: provider.status,
   custom: provider,
 });

@@ -85,6 +85,15 @@ fn initialize(connection: &Connection) -> StoreResult<()> {
          CREATE TABLE IF NOT EXISTS provider_probe (
             provider TEXT PRIMARY KEY NOT NULL CHECK(length(provider) BETWEEN 1 AND 128),
             probed_at_ms INTEGER NOT NULL
+         ) STRICT;
+         CREATE TABLE IF NOT EXISTS provider_cooldown (
+            provider TEXT PRIMARY KEY NOT NULL CHECK(length(provider) BETWEEN 1 AND 128),
+            until_ms INTEGER NOT NULL,
+            streak INTEGER NOT NULL
+         ) STRICT;
+         CREATE TABLE IF NOT EXISTS provider_recovery (
+            provider TEXT PRIMARY KEY NOT NULL CHECK(length(provider) BETWEEN 1 AND 128),
+            recovered_at_ms INTEGER NOT NULL
          ) STRICT;",
     )?;
     Ok(())
@@ -432,6 +441,117 @@ impl SqliteStore {
             .map_err(Into::into)
     }
 
+    /// Records a bounded cooldown after HTTP 429 rate limiting, backing off
+    /// 15s -> 45s -> 135s -> 300s when no explicit Retry-After delay is given.
+    pub(crate) fn provider_cooldown_record(
+        &self,
+        provider: &str,
+        delay_ms_override: Option<i64>,
+        now_ms: i64,
+    ) -> StoreResult<i64> {
+        const COOLDOWN_RESET_WINDOW_MS: i64 = 10 * 60 * 1000;
+        const BASE_COOLDOWN_MS: i64 = 15_000;
+        const MAX_COOLDOWN_MS: i64 = 300_000;
+        valid_provider(provider)?;
+        let mut connection = self.lock()?;
+        initialize(&connection)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let prior: Option<(i64, u32)> = transaction
+            .query_row(
+                "SELECT until_ms, streak FROM provider_cooldown WHERE provider = ?1",
+                [provider],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let streak = match prior {
+            Some((until_ms, prev_streak))
+                if until_ms.saturating_add(COOLDOWN_RESET_WINDOW_MS) >= now_ms =>
+            {
+                prev_streak.saturating_add(1).min(8)
+            }
+            _ => 1,
+        };
+        let backoff_ms = match delay_ms_override {
+            Some(delay) => delay.clamp(1_000, MAX_COOLDOWN_MS),
+            None => BASE_COOLDOWN_MS
+                .saturating_mul(3_i64.saturating_pow(streak.saturating_sub(1)))
+                .min(MAX_COOLDOWN_MS),
+        };
+        let until_ms = now_ms.saturating_add(backoff_ms);
+        transaction.execute(
+            "INSERT INTO provider_cooldown (provider, until_ms, streak) VALUES (?1, ?2, ?3)
+             ON CONFLICT(provider) DO UPDATE SET until_ms = excluded.until_ms, streak = excluded.streak",
+            params![provider, until_ms, streak],
+        )?;
+        transaction.commit()?;
+        Ok(until_ms)
+    }
+
+    pub(crate) fn provider_cooldown_clear(&self, provider: &str) -> StoreResult<()> {
+        let connection = self.lock()?;
+        initialize(&connection)?;
+        connection.execute(
+            "DELETE FROM provider_cooldown WHERE provider = ?1",
+            [provider],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn provider_cooldown_until(&self, provider: &str) -> StoreResult<Option<i64>> {
+        let connection = self.lock()?;
+        initialize(&connection)?;
+        connection
+            .query_row(
+                "SELECT until_ms FROM provider_cooldown WHERE provider = ?1",
+                [provider],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub(crate) fn provider_cooldown_next_wake(&self, now_ms: i64) -> StoreResult<Option<i64>> {
+        let connection = self.lock()?;
+        initialize(&connection)?;
+        connection
+            .query_row(
+                "SELECT MIN(until_ms) FROM provider_cooldown WHERE until_ms > ?1",
+                [now_ms],
+                |row| row.get(0),
+            )
+            .map_err(Into::into)
+    }
+
+    pub(crate) fn provider_recovery_mark(&self, provider: &str, at_ms: i64) -> StoreResult<()> {
+        valid_provider(provider)?;
+        let connection = self.lock()?;
+        initialize(&connection)?;
+        connection.execute(
+            "INSERT INTO provider_recovery (provider, recovered_at_ms) VALUES (?1, ?2)
+             ON CONFLICT(provider) DO UPDATE SET recovered_at_ms = MAX(provider_recovery.recovered_at_ms, excluded.recovered_at_ms)",
+            params![provider, at_ms],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn provider_recovery_clear(&self, provider: &str) -> StoreResult<()> {
+        let connection = self.lock()?;
+        initialize(&connection)?;
+        connection.execute(
+            "DELETE FROM provider_recovery WHERE provider = ?1",
+            [provider],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn provider_recoveries(
+        &self,
+    ) -> StoreResult<std::collections::BTreeMap<String, i64>> {
+        let connection = self.lock()?;
+        initialize(&connection)?;
+        provider_recoveries_in(&connection)
+    }
+
     pub(crate) fn model_notice_get(&self) -> StoreResult<Option<ModelNoticeRecord>> {
         let connection = self.lock()?;
         initialize(&connection)?;
@@ -480,6 +600,27 @@ impl SqliteStore {
         )?;
         Ok(())
     }
+}
+
+pub(crate) fn provider_recoveries_in(
+    connection: &Connection,
+) -> StoreResult<std::collections::BTreeMap<String, i64>> {
+    let has_table: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'provider_recovery')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_table {
+        return Ok(std::collections::BTreeMap::new());
+    }
+    let mut statement = connection
+        .prepare("SELECT provider, recovered_at_ms FROM provider_recovery ORDER BY provider")?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?
+        .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
+    Ok(rows)
 }
 
 #[cfg(test)]

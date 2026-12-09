@@ -327,7 +327,12 @@
     "triggerUpdate": "Update {{title}}?",
     "offer": "Turn on {{title}}?",
     "watchQuiet": "{{title}} has been quiet",
-    "watchLoud": "{{title}} is notifying often"
+    "watchLoud": "{{title}} is notifying often",
+    "accountNeedsReconnect": "Reconnect {{name}} to continue",
+    "accountPlanLimit": "{{name}} reached its plan limit",
+    "accountPlanNotEligible": "{{name}} plan does not include third-party apps",
+    "accountOutOfCredit": "{{name}} is out of credits",
+    "accountDisconnected": "Connect {{name}} to continue"
   },
   "notifications": {
     "finished": "{{loupist}} finished",

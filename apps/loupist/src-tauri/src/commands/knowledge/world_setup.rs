@@ -145,6 +145,155 @@ pub(crate) fn release_unknown_world_models(state: &AppState, known: &dyn Fn(&str
     }
 }
 
+#[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalWorldDefaultsView {
+    pub model_profile_id: Option<String>,
+    pub thinking_level: Option<String>,
+    pub run_options: std::collections::BTreeMap<String, String>,
+    pub fallback_providers: Vec<String>,
+    pub resolved: Option<crate::knowledge::RecommendedWorldModel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub fallback_from_provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub fallback_from_label: Option<String>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GlobalWorldDefaultsSetRequest {
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub model_profile_id: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub thinking_level: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub run_options: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub fallback_providers: Option<Vec<String>>,
+}
+
+pub(crate) fn world_defaults_view(
+    state: &AppState,
+) -> Result<GlobalWorldDefaultsView, CommandError> {
+    let config = crate::scoped_config::read_world_config(&state.artifacts.app_data_dir)?;
+    let resolution = WorldModels::load(state)?.resolve_recommended(None);
+    Ok(GlobalWorldDefaultsView {
+        model_profile_id: config.model_profile_id,
+        thinking_level: config.thinking_level,
+        run_options: config.run_options,
+        fallback_providers: config.fallback_providers,
+        resolved: resolution
+            .model
+            .map(|model| crate::knowledge::RecommendedWorldModel {
+                model_profile_id: model.profile_id,
+                thinking_level: model.thinking_level,
+                run_options: model.run_options,
+            }),
+        fallback_from_provider: resolution.fallback_from_provider,
+        fallback_from_label: resolution.fallback_from_label,
+    })
+}
+
+pub(crate) fn set_world_defaults(
+    state: &AppState,
+    request: GlobalWorldDefaultsSetRequest,
+) -> Result<GlobalWorldDefaultsView, CommandError> {
+    let model_profile_id = request
+        .model_profile_id
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let mut thinking_level = request
+        .thinking_level
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let mut run_options = request.run_options.unwrap_or_default();
+    let requested_fallbacks = request.fallback_providers.unwrap_or_default();
+
+    if let Some(profile_id) = model_profile_id.as_deref() {
+        let model = state.model_catalog()?.resolve(profile_id)?;
+        if !crate::providers::inference::supports_isolated_inference(&model.provider) {
+            return Err(CommandError::invalid(
+                "The selected model does not support World processing.",
+            ));
+        }
+        if let Some(level) = thinking_level.as_deref() {
+            model.validate_thinking_level(level)?;
+        }
+        if !run_options.is_empty() {
+            model.validate_run_options(&run_options)?;
+        }
+    } else {
+        if let Some(level) = thinking_level.as_deref() {
+            if !crate::providers::catalog::PI_THINKING_LEVELS.contains(&level) {
+                return Err(CommandError::invalid("Thinking level is not supported."));
+            }
+        } else {
+            thinking_level = None;
+        }
+        run_options.clear();
+    }
+
+    if requested_fallbacks.len() > 32 {
+        return Err(CommandError::invalid(
+            "Too many fallback providers selected.",
+        ));
+    }
+    let mut fallback_providers = Vec::new();
+    for provider in requested_fallbacks {
+        let trimmed = provider.trim().to_owned();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !crate::providers::catalog::valid_provider_id(&trimmed)
+            || !crate::providers::inference::supports_isolated_inference(&trimmed)
+        {
+            return Err(CommandError::invalid(
+                "A fallback provider does not support World processing.",
+            ));
+        }
+        if !fallback_providers.contains(&trimmed) {
+            fallback_providers.push(trimmed);
+        }
+    }
+
+    crate::scoped_config::write_world_config(
+        &state.artifacts.app_data_dir,
+        &crate::scoped_config::ResolvedWorldConfig {
+            model_profile_id,
+            thinking_level,
+            run_options,
+            fallback_providers,
+        },
+    )?;
+    follow_recommended_world_models_quietly(state);
+    state.graph.wake();
+    crate::commands::attention::invalidate(state);
+    world_defaults_view(state)
+}
+
+#[tauri::command(async, rename_all = "snake_case")]
+pub(crate) fn world_defaults_get(
+    state: tauri::State<'_, AppState>,
+) -> Result<GlobalWorldDefaultsView, CommandError> {
+    world_defaults_view(&state)
+}
+
+#[tauri::command(async, rename_all = "snake_case")]
+pub(crate) fn world_defaults_set(
+    request: GlobalWorldDefaultsSetRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<GlobalWorldDefaultsView, CommandError> {
+    set_world_defaults(&state, request)
+}
+
 /// Fix this Loupist's World model as if the user had chosen it.
 #[cfg(test)]
 pub(crate) fn set_world_model_for_test(state: &AppState, loupist_id: &str, profile_id: &str) {
@@ -766,5 +915,104 @@ pub(super) mod tests {
             .unwrap(),
             "account_waiting"
         );
+    }
+
+    #[tokio::test]
+    async fn global_world_defaults_fast_model_health_and_batch_visibility() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = AppState::for_folder_test(root.path().join("app"));
+        let pi_path = root.path().to_path_buf();
+        std::sync::Arc::make_mut(&mut state.artifacts).pi = Some(crate::app::PiArtifacts {
+            executable: pi_path.clone(),
+            runtime_dir: pi_path.clone(),
+            extension: pi_path.clone(),
+            provider_extension: pi_path.clone(),
+            system_prompt: pi_path,
+            provider: String::new(),
+            model: String::new(),
+            thinking_level: String::new(),
+            run_options: BTreeMap::new(),
+            provider_credential: None,
+        });
+        connect_fixture(&state);
+        offer(
+            &state,
+            &[
+                ("openai", "gpt-6-luna"),
+                ("openai", "gpt-5.4-mini"),
+                ("anthropic", "claude-haiku-4-5"),
+            ],
+        );
+        let rec = create(&state, root.path(), "rec").await;
+        let chosen = create(&state, root.path(), "chosen").await;
+        save(&state, &chosen, |public| {
+            choose(public, "anthropic/claude-haiku-4-5", "low");
+        });
+
+        let saved = set_world_defaults(
+            &state,
+            GlobalWorldDefaultsSetRequest {
+                model_profile_id: Some("openai/gpt-5.4-mini".into()),
+                thinking_level: Some("medium".into()),
+                run_options: Some(BTreeMap::new()),
+                fallback_providers: Some(vec!["anthropic".into()]),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            saved.model_profile_id.as_deref(),
+            Some("openai/gpt-5.4-mini")
+        );
+        assert_eq!(saved.fallback_providers, vec!["anthropic"]);
+        assert_eq!(
+            world_model(&state, &rec),
+            (Recommended, Some("openai/gpt-5.4-mini".into()))
+        );
+        assert_eq!(
+            world_model(&state, &chosen),
+            (Chosen, Some("anthropic/claude-haiku-4-5".into()))
+        );
+        assert_eq!(
+            world_defaults_view(&state)
+                .unwrap()
+                .resolved
+                .unwrap()
+                .model_profile_id,
+            "openai/gpt-5.4-mini"
+        );
+
+        // Configure fast_model on anthropic and fail anthropic -> main readiness stays "ready"
+        // while fast_model_status reports falling_back_to_main.
+        save(&state, &rec, |public| {
+            public.fast_model = Some("anthropic/claude-haiku-4-5".into());
+        });
+        crate::providers::status::record(
+            &state,
+            "anthropic",
+            crate::providers::status::Trigger::Failure(
+                crate::domain::ChatFailureKind::NeedsReconnect,
+            ),
+        )
+        .unwrap();
+        let view =
+            super::super::graph_settings_view(&state, &rec, &settings(&state, &rec)).unwrap();
+        assert_eq!(view.readiness.status, "ready");
+        assert_eq!(
+            view.readiness.fast_model_status.as_deref(),
+            Some("falling_back_to_main")
+        );
+        assert!(view.readiness.fast_model_note.is_some());
+
+        // Batch hide/show all models of a provider in one call.
+        state
+            .set_models_visible(
+                &["openai/gpt-6-luna".into(), "openai/gpt-5.4-mini".into()],
+                false,
+            )
+            .unwrap();
+        let hidden = state.model_catalog_view().unwrap().hidden_model_profile_ids;
+        assert!(hidden.contains(&"openai/gpt-6-luna".to_string()));
+        assert!(hidden.contains(&"openai/gpt-5.4-mini".to_string()));
+        state.graph.shutdown().await.unwrap();
     }
 }

@@ -191,6 +191,16 @@ pub(super) fn update_config(
     }
     // A Recommended World model tries the Chat default's provider first.
     crate::commands::knowledge::follow_recommended_world_models_quietly(state);
+    if request.set.world.is_some()
+        || request.set.chat.is_some()
+        || request.unset.iter().any(|path| {
+            path.first()
+                .is_some_and(|field| matches!(field.as_str(), "world" | "chat"))
+        })
+    {
+        state.graph.wake();
+        crate::commands::attention::invalidate(state);
+    }
     // Saving is complete before reconciliation. If invalidation fails the new
     // file remains the source of truth and the connection stays blocked.
     if matches!(request.scope, ConfigScope::Global) {

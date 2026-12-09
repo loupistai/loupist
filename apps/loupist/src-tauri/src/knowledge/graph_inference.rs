@@ -14,6 +14,7 @@ use super::graph_jobs::{GraphProcessingSettings, MAX_TIMEOUT_MS};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InferenceDisposition {
     NotSent,
+    AccountRefused,
     Completed,
     Uncertain,
 }
@@ -180,17 +181,19 @@ fn embed_locally(
     }
 }
 
-/// Small Graphiti calls may name the saved fast model. Any other profile stays
-/// on the Loupist's processing model, so the worker cannot select an arbitrary one.
-pub(super) fn dispatch_provider(
+/// Small Graphiti calls may name the saved fast model when healthy. Any other
+/// profile stays on the Loupist's processing model, so the worker cannot select
+/// an arbitrary one.
+pub(super) fn dispatch_provider_checked(
     settings: &GraphProcessingSettings,
     request: &Value,
+    allow_fast: bool,
 ) -> (String, String) {
     let requested = request
         .get("model_profile")
         .and_then(Value::as_str)
         .unwrap_or("");
-    if request["small"] == true && settings.fast_model.as_deref() == Some(requested) {
+    if allow_fast && request["small"] == true && settings.fast_model.as_deref() == Some(requested) {
         if let Some((provider, model)) = settings.fast_model_route() {
             return (provider.to_string(), model.to_string());
         }
@@ -199,6 +202,45 @@ pub(super) fn dispatch_provider(
         settings.helper_provider.clone().unwrap_or_default(),
         settings.helper_model.clone().unwrap_or_default(),
     )
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn dispatch_provider(
+    settings: &GraphProcessingSettings,
+    request: &Value,
+) -> (String, String) {
+    dispatch_provider_checked(settings, request, true)
+}
+
+pub(crate) fn fast_model_available(
+    settings: &GraphProcessingSettings,
+    service: Option<&crate::providers::inference::ProviderInferenceService>,
+    store: &crate::store::SqliteStore,
+    now: i64,
+) -> bool {
+    let Some((fast_provider, fast_model)) = settings.fast_model_route() else {
+        return false;
+    };
+    if !crate::providers::inference::supports_isolated_inference(fast_provider) {
+        return false;
+    }
+    if crate::providers::status::background_hold(store, fast_provider, now)
+        != crate::providers::status::BackgroundHold::Clear
+    {
+        return false;
+    }
+    if crate::providers::status::rows(store)
+        .get(fast_provider)
+        .is_some_and(|row| row.state != crate::providers::status::ProviderState::Connected)
+    {
+        return false;
+    }
+    if let Some(service) = service {
+        return service
+            .readiness(fast_provider, fast_model)
+            .is_ok_and(|ready| ready.available);
+    }
+    true
 }
 
 pub async fn dispatch_inference(
@@ -327,6 +369,9 @@ pub(super) fn provider_reply(
         ProviderInferenceDisposition::NotSent => {
             json!({"status": "not_sent", "message": "World provider request was not sent"})
         }
+        ProviderInferenceDisposition::AccountRefused => {
+            json!({"status": "account_refused", "message": "World provider refused this request before processing it"})
+        }
         ProviderInferenceDisposition::Uncertain => json!({
             "status": "uncertain",
             "message": "World provider outcome is uncertain",
@@ -350,12 +395,17 @@ pub(super) fn provider_reply(
     if let Some(hold) = reply.account_hold {
         body["account_hold"] = json!(hold.as_str());
     }
-    if reply.disposition == ProviderInferenceDisposition::NotSent && reply.usage.is_some() {
+    if matches!(
+        reply.disposition,
+        ProviderInferenceDisposition::NotSent | ProviderInferenceDisposition::AccountRefused
+    ) && reply.usage.is_some()
+    {
         body["usage"] = graph_usage(reply.usage.as_ref());
     }
     InferenceReply {
         disposition: match reply.disposition {
             ProviderInferenceDisposition::NotSent => InferenceDisposition::NotSent,
+            ProviderInferenceDisposition::AccountRefused => InferenceDisposition::AccountRefused,
             ProviderInferenceDisposition::Uncertain => InferenceDisposition::Uncertain,
             ProviderInferenceDisposition::Completed => InferenceDisposition::Completed,
         },
@@ -396,9 +446,12 @@ impl CallLedger {
     }
 
     pub(crate) fn observe(&mut self, reply: &InferenceReply) {
-        let not_sent = reply.disposition == InferenceDisposition::NotSent;
-        self.usage.observe(&reply.body["usage"], not_sent);
-        if !not_sent && reply.body["usage"]["certainty"] != "accounted" {
+        let unbilled = matches!(
+            reply.disposition,
+            InferenceDisposition::NotSent | InferenceDisposition::AccountRefused
+        );
+        self.usage.observe(&reply.body["usage"], unbilled);
+        if !unbilled && reply.body["usage"]["certainty"] != "accounted" {
             self.tokens_partial = true;
         }
     }
@@ -1288,5 +1341,55 @@ mod tests {
                 .disposition,
             InferenceDisposition::NotSent
         );
+    }
+
+    #[test]
+    fn fast_model_available_falls_back_on_unhealthy_or_cooldown_provider() {
+        use crate::providers::status::{record_rate_limit, transition, CredentialKind, Trigger};
+        let store = crate::store::SqliteStore::open_in_memory().unwrap();
+        let settings = GraphProcessingSettings {
+            enrichment_enabled: true,
+            helper_provider: Some("openai".into()),
+            helper_model: Some("gpt-6-luna".into()),
+            fast_model: Some("anthropic/fast".into()),
+            ..Default::default()
+        };
+        let small_req = json!({"kind": "llm", "small": true, "model_profile": "anthropic/fast"});
+        let now = 1_800_000_000_000;
+        assert!(fast_model_available(&settings, None, &store, now));
+        assert_eq!(
+            dispatch_provider_checked(&settings, &small_req, true),
+            ("anthropic".into(), "fast".into())
+        );
+
+        // 429 cooldown disables fast_model without mutating settings and routes small calls to main.
+        record_rate_limit(&store, "anthropic", Some(30), now).unwrap();
+        assert!(!fast_model_available(&settings, None, &store, now + 100));
+        assert_eq!(
+            dispatch_provider_checked(&settings, &small_req, false),
+            ("openai".into(), "gpt-6-luna".into())
+        );
+
+        store.provider_cooldown_clear("anthropic").unwrap();
+        assert!(fast_model_available(&settings, None, &store, now + 200));
+
+        // NeedsReconnect also disables fast_model.
+        let reconnect = transition(
+            None,
+            "anthropic",
+            Trigger::Connected(CredentialKind::ApiKey),
+            now,
+        );
+        let reconnect = transition(
+            reconnect,
+            "anthropic",
+            Trigger::Failure(crate::domain::ChatFailureKind::NeedsReconnect),
+            now + 10,
+        )
+        .unwrap();
+        store
+            .provider_status_transition("anthropic", |_| Some((&reconnect).into()))
+            .unwrap();
+        assert!(!fast_model_available(&settings, None, &store, now + 20));
     }
 }

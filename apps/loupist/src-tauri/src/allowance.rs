@@ -500,8 +500,29 @@ impl<'a> Admission<'a> {
                 holds.push((lost.at_ms, lost.provider, reason));
             }
         }
+        let recoveries = match target {
+            Some(connection) if !self.store.is_folder_catalog() => {
+                crate::store::provider_status::provider_recoveries_in(connection)
+                    .unwrap_or_default()
+            }
+            Some(_) => self
+                .store
+                .lock()
+                .ok()
+                .and_then(|connection| {
+                    crate::store::provider_status::provider_recoveries_in(&connection).ok()
+                })
+                .unwrap_or_default(),
+            None => self.store.provider_recoveries().unwrap_or_default(),
+        };
         holds.sort_by_key(|(at_ms, ..)| *at_ms);
-        for (_, provider, reason) in holds {
+        for (at_ms, provider, reason) in holds {
+            if recoveries
+                .get(&provider)
+                .is_some_and(|recovered_at| *recovered_at >= at_ms)
+            {
+                continue;
+            }
             state.provider_holds.insert(
                 provider.clone(),
                 Hold {
@@ -628,5 +649,73 @@ mod tests {
         assert!(admit_world_attempt(&state, WorldOrigin::Background, 3, None).is_ok());
         assert!(admit_world_attempt(&state, WorldOrigin::Chat, 5, None).is_err());
         assert!(admit_run(&state, None, 4).is_err());
+    }
+
+    #[test]
+    fn success_clears_same_day_plan_limit_hold_without_waiting_for_midnight() {
+        use crate::providers::status::{record_in, CredentialKind, Trigger};
+        let store = SqliteStore::open_in_memory().unwrap();
+        let agent = tempfile::tempdir().unwrap();
+        let at = crate::commands::now_ms();
+        let mut row = fixture_row(at);
+        row.data.provider = "openai".into();
+        row.data.model = "openai/gpt-6-luna".into();
+        row.data.surface = UsageSurface::Scheduled;
+        row.data.measures.requests = Some(1);
+        row.data.failure_kind = Some(ModelUsageFailure::Chat(ChatFailureKind::PlanLimit));
+        store.put_model_usage("limit-1", &row).unwrap();
+
+        let limits = Limits {
+            background: 40,
+            world_chat: 40,
+        };
+        let admission = Admission::prepare(&store, None).unwrap();
+        let before = admission.state(None, limits, at + 10).unwrap();
+        assert_eq!(
+            admit_run(&before, Some("openai"), 5).unwrap_err().reason,
+            HoldReason::PlanLimit
+        );
+
+        record_in(
+            &store,
+            agent.path(),
+            "openai",
+            Trigger::Connected(CredentialKind::Plan),
+        )
+        .unwrap();
+        record_in(
+            &store,
+            agent.path(),
+            "openai",
+            Trigger::Failure(ChatFailureKind::PlanLimit),
+        )
+        .unwrap();
+        record_in(&store, agent.path(), "openai", Trigger::Success).unwrap();
+
+        let recovered = admission.state(None, limits, at + 20).unwrap();
+        assert!(recovered.provider_holds.is_empty());
+        assert!(admit_run(&recovered, Some("openai"), 5).is_ok());
+
+        // A later PlanLimit on the same day clears the prior recovery mark and re-holds.
+        record_in(
+            &store,
+            agent.path(),
+            "openai",
+            Trigger::Failure(ChatFailureKind::PlanLimit),
+        )
+        .unwrap();
+        let mut second = fixture_row(at + 30);
+        second.data.run_id = "limit-2".into();
+        second.data.provider = "openai".into();
+        second.data.model = "openai/gpt-6-luna".into();
+        second.data.surface = UsageSurface::Scheduled;
+        second.data.measures.requests = Some(1);
+        second.data.failure_kind = Some(ModelUsageFailure::Chat(ChatFailureKind::PlanLimit));
+        store.put_model_usage("limit-2", &second).unwrap();
+        let reheld = admission.state(None, limits, at + 40).unwrap();
+        assert_eq!(
+            admit_run(&reheld, Some("openai"), 5).unwrap_err().reason,
+            HoldReason::PlanLimit
+        );
     }
 }

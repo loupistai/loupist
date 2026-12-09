@@ -289,7 +289,41 @@ test("a dispatched call reaching its deadline returns a typed timeout", async ()
     assert.equal(f.captured.dispatches, 1);
     assert.equal(result.disposition, "uncertain");
     assert.equal(result.failure_kind, "timed_out");
-  } finally {
-    clearInterval(keepAlive);
+    assert.equal(result.body.status, "uncertain");
+  } finally { clearInterval(keepAlive); }
+});
+
+test("deterministic HTTP account and rate-limit refusals return account_refused with sanitized retry headers", async () => {
+  for (const status of [401, 402, 403, 429]) {
+    const f = fixture({
+      stopReason: "error",
+      message: {
+        errorMessage: `HTTP ${status} private token details`,
+        usage: { input: 8, output: 0, totalTokens: 8 },
+      },
+    });
+    const result = await runProviderInference(f.ctx, request(), {
+      ...f.options,
+      fetch: async () => new Response("private error body", {
+        status,
+        headers: {
+          "retry-after": "45",
+          "x-ratelimit-reset-requests": "1m",
+          authorization: "Bearer private-secret",
+          "set-cookie": "session=private",
+        },
+      }),
+    });
+    assert.equal(result.disposition, "account_refused", `status ${status}`);
+    assert.equal(result.body.status, "account_refused");
+    assert.equal(JSON.stringify(result.body).includes("private"), false);
+    if (status === 429) {
+      assert.deepEqual(result.retry_headers, {
+        "retry-after": "45",
+        "x-ratelimit-reset-requests": "1m",
+      });
+    } else {
+      assert.equal(result.retry_headers, undefined);
+    }
   }
 });

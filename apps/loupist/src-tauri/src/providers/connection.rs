@@ -728,6 +728,7 @@ pub async fn provider_disconnect(
     drop(admission);
     // Recommended World models move to an account still connected.
     crate::commands::knowledge::follow_recommended_world_models_quietly(&state);
+    crate::commands::attention::invalidate(&state);
     state.graph.wake();
     state.model_catalog_view()
 }
@@ -860,6 +861,8 @@ pub async fn provider_custom_remove(
     }
     remove_custom_provider_state(&state, &request.provider)?;
     drop(admission);
+    crate::commands::knowledge::follow_recommended_world_models_quietly(&state);
+    crate::commands::attention::invalidate(&state);
     state.graph.wake();
     state.model_catalog_view()
 }

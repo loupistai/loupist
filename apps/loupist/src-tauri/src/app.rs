@@ -633,6 +633,23 @@ impl AppState {
         Ok(())
     }
 
+    pub fn set_models_visible(
+        &self,
+        model_profile_ids: &[String],
+        visible: bool,
+    ) -> Result<(), CommandError> {
+        let catalog = self.model_catalog()?;
+        for model_profile_id in model_profile_ids {
+            catalog.resolve(model_profile_id)?;
+        }
+        crate::scoped_config::set_models_visible(
+            &self.artifacts.app_data_dir,
+            model_profile_ids,
+            visible,
+        )?;
+        Ok(())
+    }
+
     pub fn set_model_catalog(&self, catalog: ModelCatalog) -> Result<(), CommandError> {
         catalog.validate()?;
         self.store

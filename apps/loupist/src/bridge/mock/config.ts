@@ -23,6 +23,7 @@ const defaults = (userSkills: boolean): EffectiveConfig => ({
   ...MOCK_DAILY_ALLOWANCE_DEFAULTS, learning_daily_requests: 400, learning_program_cap: 40,
   appearance: { theme: "system", language: "system", price_colors: "auto" }, models: { hidden_model_profile_ids: [] }, connectors: {},
   chat: { model_profile_id: null, thinking_level: null, run_options: {}, use_memory: true, update_memory: true, deep_research_minutes: 30 },
+  world: { model_profile_id: null, thinking_level: null, run_options: {}, fallback_providers: [] },
   skills: Object.fromEntries([...DEFAULT_AGENT_SKILL_IDS, ...(userSkills ? ["skill-creator"] : [])].map(id => [id, { enabled: id !== "skill-creator" }])),
   pi: { compaction: { reserve_tokens: 16384, keep_recent_tokens: 20000 }, retry: { enabled: true, max_retries: 3, base_delay_ms: 2000, max_agent_delay_ms: 60000 } },
 });
@@ -50,7 +51,7 @@ export class MockConfig {
   update(request: ConfigUpdateRequest, workspace?: string) {
     const snapshot = this.read(request.scope, workspace);
     if (snapshot.revision !== request.expectedRevision) throw new Error("Configuration changed on disk. Reload before saving again.");
-    if (request.scope.kind === "project" && ["appearance", "models", "connectors"].some((key) => key in request.set || request.unset.some((path) => path[0] === key))) throw new Error("This setting is only available globally.");
+    if (request.scope.kind === "project" && ["appearance", "models", "connectors", "world"].some((key) => key in request.set || request.unset.some((path) => path[0] === key))) throw new Error("This setting is only available globally.");
     for (const [id, skill] of Object.entries(request.set.skills ?? {})) {
       if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) || ["world", "lens", "journal", "visualize"].includes(id) || skill.enabled !== undefined && typeof skill.enabled !== "boolean") throw new Error("Unknown or fixed app skill.");
     }

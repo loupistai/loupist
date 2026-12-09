@@ -38,10 +38,12 @@ pub(crate) use job::drive_job;
 pub(crate) use job::drive_job_with_account;
 #[cfg(test)]
 pub(crate) use job::drive_job_with_slots;
+#[cfg(test)]
+pub(crate) use job::drive_preclaimed;
 pub(in crate::knowledge) use job::{
     current_followed, map_inputs, map_inputs_with_scope, world_is_full,
 };
-pub(crate) use job::{drive_preclaimed, ModelCharge, ResolutionSlot};
+pub(crate) use job::{drive_preclaimed_with_fast, ModelCharge, ResolutionSlot};
 #[cfg(feature = "eval-harness")]
 pub(crate) use prompts::eval_override::world_prompts_sha256;
 pub(crate) use text::casefold;

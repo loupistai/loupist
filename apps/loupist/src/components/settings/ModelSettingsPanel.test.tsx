@@ -11,7 +11,7 @@ const status = (overrides: Partial<ProviderStatusView> = {}): ProviderStatusView
 });
 const provider = (id: string, overrides: Partial<ModelProviderOption>): ModelProviderOption => ({
   id, label: id, credential_label: "", description: "", api_key: true, oauth: null, credential_source: "saved", recommended: false,
-  group: "more", console_url: null, sign_in_flow: null, billing_note: null, status: status({ credential_kind: "api_key" }), ...overrides,
+  group: "more", console_url: null, sign_in_flow: null, billing_note: null, supports_isolated_inference: true, status: status({ credential_kind: "api_key" }), ...overrides,
 });
 
 const catalog: ModelCatalog = {
