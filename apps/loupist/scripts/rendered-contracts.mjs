@@ -243,9 +243,21 @@ export const renderedScenarios = new Map([
     const compare = root + " .bot-quiet-action";
     await ui.scroll(compare);
     await ui.click(compare);
-    const draft = await ui.js(() => document.querySelector("textarea[data-chat-composer]").value);
-    assert.ok(draft.includes("handoff-0, handoff-5, handoff-10"));
-    assert.ok(!draft.includes("handoff-11"));
+    // The page callback only sees its own arguments, so pass the selector in.
+    const readComposer = () => ui.js(selector => document.querySelector(selector).value, composer);
+    const empty = await readComposer();
+    const sessions = "handoff-0, handoff-5, handoff-10";
+    assert.ok(empty.includes(sessions), empty);
+    assert.ok(!empty.includes("handoff-11"));
+    const notes = "Unsent research notes. Keep my original question and figures. “Q3 margin”";
+    assert.ok(!empty.includes(notes));
+    await ui.type(composer, notes);
+    assert.equal(await readComposer(), notes);
+    await ui.click(compare);
+    const kept = await readComposer();
+    assert.ok(kept.startsWith(`${notes}\n\n`), kept);
+    assert.ok(kept.includes(sessions), kept);
+    assert.ok(!kept.includes("handoff-11"));
   }],
   ["research-limit-report", async ui => {
     const root = '[data-deep-research-after][data-outcome="limit"]';

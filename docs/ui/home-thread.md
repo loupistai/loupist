@@ -44,7 +44,7 @@ A research hand-off (`src-tauri/src/chat/handoff.rs`) starts from a Bot reply
 that names each research session and tells the user its result will arrive here.
 Below that reply, one row per session opens it by ID in the order Bot requested it.
 For multiple sessions the group shows how many have ended. Groups of four or more start collapsed. Once two have
-finished successfully, Compare results fills an editable Bot draft about those sessions.
+finished successfully, Compare results adds an editable request about those sessions to Bot's composer. Text already in the composer stays, including its inline references, and the request follows after a blank line. An empty composer receives only the request.
 The row can use the title stored with the reply while the session loads. It shows
 whether the session is waiting to start, researching, complete, failed or stopped.
 Opening a row looks up a missing session and leaves the current chat selected

@@ -549,6 +549,7 @@ export function ChatView({
     onReadWorldJob={onReadWorldJob}
     onWorldChanged={onWorldChanged}
     onSuggestion={askFromMorningMessage}
+    composerText={getPrompt}
     onQuote={onChipsChange ? quoteToComposer : undefined}
     loupistTemplate={loupist.template}
     accountConnected={accountConnected}

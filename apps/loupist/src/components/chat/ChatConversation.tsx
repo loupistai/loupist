@@ -93,6 +93,8 @@ type Props = {
   onReadWorldJob?: (jobId: string) => Promise<GraphJobView>;
   onWorldChanged?: () => void;
   onSuggestion: (suggestion: string) => void;
+  /** Unsent composer text, read when Compare results adds its request. */
+  composerText?: () => string;
   /** False with no AI account: the first-visit checklist asks to connect one. */
   accountConnected?: boolean;
   onConnectAccount?: () => void;
@@ -160,6 +162,7 @@ export const ChatConversation = memo(function ChatConversation({
   onReadWorldJob,
   onWorldChanged,
   onSuggestion,
+  composerText,
   accountConnected,
   onConnectAccount,
   onOpenFollowing,
@@ -626,6 +629,7 @@ export const ChatConversation = memo(function ChatConversation({
               stopping={(message === shell || index === messages.length - 1) && Boolean(run?.stopping)}
               onNextStep={primary && index === messages.length - 1 && message.role === "assistant" && message.status === "complete" ? onSuggestion : undefined}
               onFillComposer={message.role === "assistant" ? onSuggestion : undefined}
+              composerText={composerText}
               previousQuestion={message.role === "assistant" ? previousQuestions[index] : undefined}
               onReadWorldJob={onReadWorldJob}
               onWorldChanged={onWorldChanged}

@@ -224,6 +224,8 @@ type Props = {
   onNextStep?: (question: string) => void;
   /** Puts text into this Chat's composer; never sends (Ask again on a setup card or a failed card). */
   onFillComposer?: (text: string) => void;
+  /** Unsent composer text. Compare results appends to it. */
+  composerText?: () => string;
   /** The user's message this answer replies to, which a setup card offers to ask again. */
   previousQuestion?: string;
   onReadWorldJob?: (jobId: string) => Promise<GraphJobView>;
@@ -334,6 +336,7 @@ function ChatMessageCardComponent({
   steerState = message.steer ? "delivered" : undefined,
   onNextStep,
   onFillComposer,
+  composerText,
   previousQuestion,
   onReadWorldJob,
   onWorldChanged,
@@ -585,7 +588,7 @@ function ChatMessageCardComponent({
       </TurnBlock>) : null}
       {settledMessage && researchSessions?.length ? <TurnBlock kind="card">
         {researchSessions.length === 1 ? <ResearchSessionLink {...researchSessions[0]} />
-          : <ResearchSessionBatch sessions={researchSessions} onCompare={onFillComposer} />}
+          : <ResearchSessionBatch sessions={researchSessions} onCompare={onFillComposer} composerText={composerText} />}
       </TurnBlock> : null}
       {deliverableShelf}
 

@@ -6,6 +6,9 @@ import userEvent from "@testing-library/user-event";
 import { MockLoupistBridge } from "../bridge/mockBridge";
 import type { LoupistUIMessage } from "../chat/ai-sdk";
 import { MOCK_LOUPISTS } from "../bridge/mock/fixtures";
+import type { ChatDraft } from "../app/useChatDrafts";
+import { composerChipInlineText, quoteChip } from "../chat/composerChips";
+import { validInlineReferences } from "../chat/composerInlineReferences";
 import type { ChatMessage, ChatThread } from "../types";
 import { TooltipProvider } from "./ui/tooltip";
 import { ChatView } from "./ChatView";
@@ -472,6 +475,46 @@ describe("a research session Bot handed off", () => {
       { kind: "chat", threadId: "dram-sibling" },
       { kind: "chat", threadId: hydrated!.id },
     ]);
+  });
+
+  it("keeps an unsent Bot draft and its inline reference when Compare results adds its request", async () => {
+    const props = sessionProps("done");
+    const [bot, sample] = props.threads;
+    const chip = quoteChip("figures", "Q3 margin");
+    const token = composerChipInlineText(chip);
+    const notes = `Unsent research notes. Keep my original question and figures. ${token}`;
+    const start = notes.indexOf(token);
+    const draft: ChatDraft = {
+      prompt: notes, pins: [], files: [], chips: [chip],
+      inlineReferences: [{ key: `chip:${chip.key}`, kind: "quote", text: token, start, end: start + token.length }],
+    };
+    const reply: ChatMessage = {
+      id: "batch", role: "assistant", status: "complete", content: "I opened both sessions.", created_at: result.created_at,
+      research_sessions: [
+        { chatId: "child-a", handoffId: "handoff-a", title: "HBM" },
+        { chatId: "child-b", handoffId: "handoff-b", title: "DRAM" },
+      ],
+    };
+    const child = (id: string, handoffId: string, title: string): ChatThread => ({
+      ...sample!, id, home: false, title, messages: [],
+      research_handoff: { handoffId, status: "done", createdAtMs: 1 },
+    });
+    render(<TooltipProvider><ChatView {...props} activeThreadId={bot!.id} threads={[
+      { ...bot!, messages: [reply] }, child("child-a", "handoff-a", "HBM"), child("child-b", "handoff-b", "DRAM"),
+    ]} initialPrompt={notes} draft={draft} onDraftChange={(prompt) => { draft.prompt = prompt; }} /></TooltipProvider>);
+    const field = composer();
+    expect(field).toHaveValue(notes);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Compare results" }));
+    expect(field.value.startsWith(`${notes}\n\n`)).toBe(true);
+    expect(field.value).toContain("handoff-a, handoff-b");
+    expect(validInlineReferences(field.value, draft.inlineReferences ?? [])).toEqual(draft.inlineReferences);
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+    await user.type(field, " Edited.", { skipClick: true });
+    expect(field.value.startsWith(notes)).toBe(true);
+    expect(field.value).toContain("Edited.");
+    expect(field.value).toContain("handoff-a, handoff-b");
   });
 
   it("joins the run while the session is shown and leaves it, still running, when Bot is shown again", async () => {
