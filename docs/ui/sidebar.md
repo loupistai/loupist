@@ -60,6 +60,10 @@ header. Settings and the ⌘K palette open the same list. There is one row per
 waiting identity, with the owner's name and the question or action. Saved-key
 permission belongs to the workspace. Opening a row focuses its exact decision
 or opens the same review directly when the chat card is still arriving.
+An account that has stalled World or scheduled work, with no eligible fallback,
+is one global row and cannot be dismissed. Reconnect opens that account's card
+in Settings › AI accounts. Review account opens the same page for a plan limit,
+an ineligible plan or a spent key.
 
 Rust publishes an attention snapshot with a host epoch and monotone revision.
 A live connection approval carries the request and its options. A refusal from

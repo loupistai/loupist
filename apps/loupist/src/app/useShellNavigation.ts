@@ -92,6 +92,7 @@ export function useShellNavigation({
   const [marketplaceEntryId, setMarketplaceEntryId] = useState<string | null>(null);
   /** A connect sheet a Chat error asked for; Settings › Models opens it once. */
   const [modelConnectTarget, setModelConnectTarget] = useState<ConnectSheetTarget | null>(null);
+  const [modelFocusProvider, setModelFocusProvider] = useState<string | null>(null);
   const settingsSection = availableSettingsSection(selectedSettingsSection, userSkills);
   useEffect(() => {
     if (settingsSection !== selectedSettingsSection) setSettingsSection(settingsSection);
@@ -126,6 +127,7 @@ export function useShellNavigation({
     openSettings("model");
   }), [guardProfileLeave, openSettings]);
   const consumeModelConnectTarget = useCallback(() => setModelConnectTarget(null), []);
+  const consumeModelFocusProvider = useCallback(() => setModelFocusProvider(null), []);
   const [inboxFocus, setInboxFocus] = useState<{ loupistId: string; runId: string | null; run?: ScheduledRun } | null>(null);
   const selectedLoupistIdRef = useRef(selectedLoupist?.id);
   selectedLoupistIdRef.current = selectedLoupist?.id;
@@ -353,6 +355,8 @@ export function useShellNavigation({
   };
   const openAttention = async (item: AttentionItem) => {
     if (item.kind === "accountAttention") {
+      const reconnect = item.accountIssue === "needs_reconnect" || item.accountIssue === "disconnected";
+      setModelFocusProvider(reconnect && item.providerId ? item.providerId : null);
       openSettings("model");
       return;
     }
@@ -424,6 +428,7 @@ export function useShellNavigation({
     noteTrail, setNoteTrail, noteReaderOpen, setNoteReaderOpen, noteLocation,
     settingsQuery, setSettingsQuery, settingTarget, setSettingTarget, indexedSettings, setIndexedSettings, settingsSection, indexSettings, setSettingsSection,
     marketplaceEntryId, setMarketplaceEntryId, permissionNoticeRequest, modelConnectTarget, consumeModelConnectTarget,
+    modelFocusProvider, consumeModelFocusProvider,
     openSettings, openModelSettings, loupistSettingsReturnFocus, memoryPage, setMemoryPage,
     inboxFocus, setInboxFocus, scheduledFocus, setScheduledFocus, showChat, mapVisit, memory, lens,
     navigate, pageFromChat, assetPage, closeAssetPage, nameAssetPage, openAssetPage, openPackReview, landSharedLoupist,

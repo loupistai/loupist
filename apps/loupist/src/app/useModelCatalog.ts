@@ -263,6 +263,7 @@ export function useModelCatalog(bridge: LoupistBridge) {
     return {
       onLoadModels: (provider) => apply(bridge.providerModels(provider)),
       onUpdateModelVisibility: (request) => apply(bridge.modelVisibilityUpdate(request)),
+      onSetProviderModelsVisibility: (request) => apply(bridge.setProviderModelsVisibility(request)),
       onDisconnect: (provider) => apply(bridge.providerDisconnect(provider)),
       onRemoveCustomProvider: (provider) => apply(bridge.providerCustomRemove(provider)),
       onCatalogChange: (next) => { setCatalog(next); setSettingsError(null); notifyConfigurationChanged(); },

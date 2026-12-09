@@ -107,6 +107,24 @@ it("offers Connect and Remove for a disconnected account that schedules still us
   expect(onRemove).toHaveBeenCalled();
 });
 
+it("names chat, World and schedules that still use a disconnected account and offers to switch World", async () => {
+  const user = userEvent.setup();
+  const onSwitchWorld = vi.fn();
+  const { card } = renderCard({
+    onSwitchWorld,
+    option: option("openai", { credential_source: "missing", status: status({
+      state: "disconnected", credential_kind: "none", connected_at_ms: null,
+      used_by: { schedules: 1, chat_default: true, world_models: 2 },
+    }) }),
+  });
+  expect(card).toHaveTextContent("Chat still uses this account");
+  expect(card).not.toHaveTextContent("Chat default:");
+  expect(card).toHaveTextContent("World processing for 2 Loupists");
+  expect(card).toHaveTextContent("1 schedule still uses this account.");
+  await user.click(within(card).getByRole("button", { name: "Switch World" }));
+  expect(onSwitchWorld).toHaveBeenCalledOnce();
+});
+
 it("lists models with their context and an In menu switch, keeping raw IDs in the tooltip", async () => {
   const user = userEvent.setup();
   const { card, onSetVisibility } = renderCard({ option: option("openai"), chatModel: model });
@@ -114,8 +132,8 @@ it("lists models with their context and an In menu switch, keeping raw IDs in th
   await user.click(within(card).getByRole("button", { name: /Models \(1\)/u }));
   const row = card.querySelector(".settings-model-row")!;
   expect(row).toHaveAttribute("title", "gpt-6.1-sol");
-  expect(row).toHaveTextContent("GPT-6.1 Sol272,000-token contextIn menu");
-  expect(row).not.toHaveTextContent("gpt-6.1-sol");
+  expect(row.querySelector(".provider-model-id")).toHaveTextContent("gpt-6.1-sol");
+  expect(row).toHaveTextContent("GPT-6.1 Sol");
   // The switch's name holds its visible label, In menu.
   await user.click(within(card).getByRole("switch", { name: "Show GPT-6.1 Sol in menu" }));
   expect(onSetVisibility).toHaveBeenCalledWith("openai/gpt-6.1-sol", false);

@@ -179,6 +179,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     noteTrail, setNoteTrail, setNoteReaderOpen, noteLocation,
     settingsQuery, setSettingsQuery, settingTarget, setSettingTarget, indexedSettings, setIndexedSettings, settingsSection, indexSettings, setSettingsSection,
     marketplaceEntryId, setMarketplaceEntryId, permissionNoticeRequest, modelConnectTarget, consumeModelConnectTarget,
+    modelFocusProvider, consumeModelFocusProvider,
     openSettings, openModelSettings, loupistSettingsReturnFocus, memoryPage, setMemoryPage,
     inboxFocus, setInboxFocus, scheduledFocus, setScheduledFocus, showChat, mapVisit, memory, lens,
     navigate, pageFromChat, assetPage, closeAssetPage, nameAssetPage, openAssetPage, openPackReview, landSharedLoupist,
@@ -765,6 +766,8 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                       providerActions={model.providerActions}
                       connectTarget={modelConnectTarget}
                       onConnectTargetConsumed={consumeModelConnectTarget}
+                      focusProvider={modelFocusProvider}
+                      onFocusProviderConsumed={consumeModelFocusProvider}
                       update={appUpdate}
                     />
                   </div>

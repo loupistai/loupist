@@ -82,6 +82,45 @@ export function matchesSetting(label: string, description: string, query: string
   return [key, normalizeSetting(description), ...aliases(key)].some(text => text.includes(query));
 }
 
+/** Stable names for sections that are not mounted while another page is open. */
+export function declarativeSettings(section: SettingsSection): SettingResult[] {
+  const row = (label: string, description = ""): SettingResult => ({ section, label, description });
+  switch (section) {
+    case "appearance":
+      return [
+        row(i18n.t("settings:appearance.language.label")),
+        row(i18n.t("settings:appearance.priceColors.label")),
+        row(i18n.t("settings:appearance.displayCurrency.label")),
+      ];
+    case "agent":
+      return [row(i18n.t("settings:agentSettings.maximumRetries"))];
+    case "usage":
+      return [
+        row(i18n.t("settings:usage.allowance.backgroundLimit")),
+        row(i18n.t("settings:usage.allowance.sourcesLimit")),
+      ];
+    case "notifications":
+      return [row(i18n.t("settings:notifications.quietHours"), i18n.t("settings:notifications.quietDescription"))];
+    case "model":
+      return [
+        row(i18n.t("settings:providers.addProvider")),
+        row(i18n.t("settings:worldDefaults.title")),
+      ];
+    case "loupists":
+      return [
+        row(i18n.t("app:navigation.worldProcessing")),
+        row(i18n.t("knowledge:memoryPage.about.learning")),
+        row(i18n.t("settings:loupistSettings.chatPreferences")),
+        row(i18n.t("settings:loupistSettings.skillsConnections")),
+        row(i18n.t("settings:loupistSettings.localWorkspace")),
+      ];
+    case "skills":
+      return [row(i18n.t("settings:bundledSkills.skill-creator.name"), i18n.t("settings:bundledSkills.skill-creator.description"))];
+    default:
+      return [];
+  }
+}
+
 export function focusSetting(element: HTMLElement) {
   const disclosure = element.closest<HTMLElement>("[data-setting-disclosure][hidden]");
   if (disclosure) {

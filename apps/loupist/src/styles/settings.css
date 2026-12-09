@@ -1,5 +1,7 @@
 /* Settings keeps one reading column, with secondary detail disclosed in place. */
 .settings-page {
+  container-type: inline-size;
+  container-name: settings-page;
   height: 100%;
   overflow-y: auto;
   scroll-padding-block: 24px;
@@ -24,6 +26,8 @@
 .settings-nav-label { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; line-height: 1.3; }
 /* Captions stay searchable but are not drawn: two of nine rows had one, and the rows ran uneven. */
 .settings-nav-caption { display: none; }
+[data-setting-result] .settings-nav-caption { display: block; color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); }
+.settings-navigation [data-setting-result] { height: auto; min-height: var(--gg-space-8); align-items: flex-start; }
 .settings-navigation [data-slot="sidebar-menu-button"][data-active="true"] { background: var(--gg-color-bg-selected); color: var(--gg-color-text-primary); font-weight: var(--gg-weight-medium); }
 .settings-search { display: flex; align-items: center; gap: var(--gg-space-2); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-sm); padding: 9px 10px; background: var(--gg-color-bg-app); }
 .settings-search > svg, .settings-search button svg { width: 15px; height: 15px; color: var(--gg-color-text-secondary); }
@@ -121,15 +125,24 @@
 /* Connected accounts are summaries first; model management stays close by. */
 /* Provider cards (providers spec §2.3): state, credential, billing, one notice, then models. */
 .provider-card-list { display: grid; gap: var(--gg-space-3); padding: 0; margin: var(--gg-space-2) 0 0; list-style: none; }
-.provider-card { display: grid; gap: var(--gg-space-2); padding: var(--gg-space-4); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-raised); }
+.provider-card { display: grid; gap: var(--gg-space-2); min-width: 0; padding: var(--gg-space-4); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-raised); }
 .provider-card-heading { display: flex; justify-content: space-between; align-items: center; gap: var(--gg-space-3); min-width: 0; }
 .provider-card-heading h3 { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: var(--gg-text-subtitle); line-height: var(--gg-leading-subtitle); font-weight: var(--gg-weight-semibold); }
-.provider-card-meta { margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
+.provider-card-meta { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
+.provider-model-id { display: block; min-width: 0; overflow-wrap: anywhere; font-family: var(--gg-font-mono); font-size: var(--gg-text-caption); color: var(--gg-color-text-secondary); }
 .provider-card-body { margin: 0; color: var(--gg-color-text-primary); font-size: var(--gg-text-body); line-height: var(--gg-leading-body); }
 .provider-card-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-2) var(--gg-space-3); padding: var(--gg-space-3); border-radius: var(--gg-radius-sm); color: var(--gg-color-text-primary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); animation: provider-row-rise var(--gg-motion-fast) var(--gg-ease-out); }
 .provider-card-row[data-tone="warning"] { background: var(--gg-color-warning-soft); }
 .provider-card-row > p { flex: 1 1 280px; margin: 0; }
-.provider-card-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gg-space-2); }
+.provider-card-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gg-space-2); min-width: 0; overflow-wrap: anywhere; }
+.world-default-card { display: grid; gap: var(--gg-space-3); min-width: 0; }
+.world-default-card h2, .world-default-card h3 { margin: 0; overflow-wrap: anywhere; }
+.world-default-current, .world-default-order, .world-default-add { min-width: 0; overflow-wrap: anywhere; }
+.world-default-order { display: grid; gap: var(--gg-space-2); margin: 0; padding-inline-start: var(--gg-space-5); }
+.world-default-order li, .world-default-add, .world-default-model { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-2); min-width: 0; }
+.world-default-model select, .world-default-add select { min-width: 0; max-width: 100%; }
+.world-default-badge { display: inline-flex; margin-inline-start: var(--gg-space-2); padding: 0 var(--gg-space-2); border-radius: var(--gg-radius-xs); background: var(--gg-color-bg-hover); color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); }
+.world-default-migrate { display: grid; gap: var(--gg-space-1); min-width: 0; }
 .provider-card-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-1); margin-left: auto; }
 .provider-card-models { display: grid; gap: var(--gg-space-3); padding-top: var(--gg-space-3); border-top: 1px solid var(--gg-color-border-subtle); }
 .provider-card-switch { display: inline-flex; flex: none; align-items: center; gap: var(--gg-space-2); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
@@ -185,6 +198,15 @@
 .settings-page .knowledge-inspector-actions { padding-top: var(--gg-space-5); margin-bottom: 0; border-top: 1px solid var(--gg-color-border-subtle); }
 .settings-page .knowledge-hint { font-size: var(--gg-text-meta); line-height: 1.6; }
 /* token-exception: breakpoint; vars unsupported in query conditions */
+@container settings-page (max-width: 560px) {
+  .agent-config-field { grid-template-columns: minmax(0, 1fr); gap: var(--gg-space-3); }
+  .agent-config-scope { grid-template-columns: minmax(0, 1fr); gap: var(--gg-space-3); }
+}
+/* token-exception: breakpoint; vars unsupported in query conditions */
+@container settings-page (max-width: 500px) {
+  .theme-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+}
+/* token-exception: breakpoint; vars unsupported in query conditions */
 @media (max-width: 1000px) {
   .agent-config-field { grid-template-columns: minmax(0, 1fr); gap: var(--gg-space-3); }
   .agent-config-scope { grid-template-columns: minmax(0, 1fr); gap: var(--gg-space-3); }
@@ -231,11 +253,13 @@
 .usage-list { display: grid; margin: 0; padding: 0; list-style: none; }
 .usage-list > li { padding-block: var(--gg-space-2); }
 .usage-list > li + li { border-top: 1px solid var(--gg-color-border-subtle); }
-.usage-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--gg-space-3); }
+.usage-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--gg-space-3); }
+.usage-row > :first-child { min-width: 0; overflow-wrap: anywhere; }
 .usage-program-activity { display: block; margin-top: var(--gg-space-1); }
 .usage-value { flex-shrink: 0; text-align: end; font-variant-numeric: tabular-nums; }
 .usage-muted, .usage-plan { color: var(--gg-color-text-secondary); font-size: var(--gg-text-control); }
 .usage-plan { display: grid; justify-items: start; gap: var(--gg-space-1); margin-top: var(--gg-space-2); }
+.usage-days-scroll { max-width: 100%; overflow-x: auto; }
 .usage-days { width: 100%; font-size: var(--gg-text-control); font-variant-numeric: tabular-nums; }
 .usage-days :is(th, td) { padding: var(--gg-space-1) var(--gg-space-2); text-align: end; white-space: nowrap; }
 .usage-days th:first-child { padding-inline-start: 0; text-align: start; }

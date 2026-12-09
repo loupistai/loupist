@@ -13,7 +13,8 @@ import type {
   CustomModelProvider, CustomProviderApi, LocalDiscovery, LocalEngine, LoupistBridge, ModelCatalog,
   ProviderCustomTestOutcome,
 } from "@/types";
-import { ProviderWays, SIGN_IN_LABEL } from "./ProviderWays";
+import { ProviderWays, signInLabelKey } from "./ProviderWays";
+import { SecretInput } from "./SecretInput";
 import { SignInFlow } from "./SignInFlow";
 import { useSignIn, type SignInController } from "./signIn";
 import "@/styles/connect.css";
@@ -50,7 +51,6 @@ export type ConnectSheetProps = {
 /** Research needs at least this much context (spec providers §2.2). */
 export const MIN_RESEARCH_CONTEXT = 20_000;
 const MAX_CUSTOM_MODELS = 20;
-const signInLabel = (provider: string) => SIGN_IN_LABEL[provider as keyof typeof SIGN_IN_LABEL] ?? SIGN_IN_LABEL.openai;
 const TEST_COPY = {
   ok: "providers.testOk", unreachable: "providers.testUnreachable", unauthorized: "providers.testUnauthorized",
   timeout: "providers.testTimeout", not_found: "providers.testNotFound", wrong_dialect: "providers.testWrongDialect", invalid: "providers.testInvalid",
@@ -96,8 +96,11 @@ export function ConnectSheet({ target, catalog, bridge, onCatalogChange, onConne
     onClose();
   };
   const option = view?.kind === "provider" ? catalog?.providers.find(item => item.id === view.provider) : undefined;
+  const signInTitle = view?.kind === "provider" && view.method === "sign_in"
+    ? (signInLabelKey(view.provider) ? to(signInLabelKey(view.provider)!) : option?.oauth?.label ?? providerShortName(view.provider) ?? view.provider)
+    : "";
   const title = !view ? "" : view.kind === "picker" ? t("providers.addProvider")
-    : view.kind === "provider" ? (view.method === "sign_in" ? to(signInLabel(view.provider)) : providerKeyName(view.provider, option?.label ?? view.provider))
+    : view.kind === "provider" ? (view.method === "sign_in" ? signInTitle : providerKeyName(view.provider, option?.label ?? view.provider))
       : view.kind === "upstage" ? providerKeyName("upstage", UPSTAGE_COMPANY)
         : view.kind === "local" ? to("wizard.local")
           : view.edit ? t("modelSettingsPanel.customEditTitle") : to("wizard.custom");
@@ -112,14 +115,20 @@ export function ConnectSheet({ target, catalog, bridge, onCatalogChange, onConne
       </DialogHeader>
       <DialogBody className="connect-sheet-body">
         {view?.kind === "picker" ? <ProviderWays catalog={catalog} includeMore actions={{
-          onSignIn: provider => { setView({ kind: "provider", provider, method: "sign_in" }); if (provider !== "anthropic") void flow.start(provider); },
+          onSignIn: provider => { setView({ kind: "provider", provider, method: "sign_in" }); void flow.start(provider); },
           onKey: provider => setView({ kind: "provider", provider, method: "api_key" }),
           onUpstage: () => setView({ kind: "upstage" }),
           onLocal: () => setView({ kind: "local" }),
           onCustom: () => setView({ kind: "custom" }),
         }} /> : null}
         {view?.kind === "provider" && view.method === "sign_in" ? <SignInView provider={view.provider} flow={flow} autoStart={target?.kind === "provider"}
-          onUseApiKey={() => { flow.dismiss(); setView({ kind: "provider", provider: "openai", method: "api_key" }); }} /> : null}
+          onUseApiKey={() => {
+            flow.dismiss();
+            const provider = view.provider;
+            const choice = catalog?.providers.find(item => item.id === provider);
+            if (choice && !choice.api_key) return;
+            setView({ kind: "provider", provider, method: "api_key" });
+          }} /> : null}
         {view?.kind === "provider" && view.method === "api_key" ? <KeyView key={view.provider} provider={view.provider} catalog={catalog} bridge={bridge} onBusy={setBusy} onDone={finish} /> : null}
         {view?.kind === "upstage" ? <KeyView key="upstage" provider="upstage" catalog={catalog} bridge={bridge} onBusy={setBusy} onDone={finish} /> : null}
         {view?.kind === "local" ? <LocalView bridge={bridge} onBusy={setBusy} onDone={finish} /> : null}
@@ -135,7 +144,7 @@ function SignInView({ provider, flow, autoStart, onUseApiKey }: { provider: stri
   useEffect(() => { if (autoStart) void flow.start(provider); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return <div className="connect-sheet-section">
     {provider === "openai" ? <p className="connect-meta">{t("wizard.chatgptNote")}</p> : null}
-    {flow.state.phase === "idle" ? <Button type="button" className="connect-primary" data-signin-start onClick={() => void flow.start(provider)}>{t(signInLabel(provider))}</Button> : null}
+    {flow.state.phase === "idle" ? <Button type="button" className="connect-primary" data-signin-start onClick={() => void flow.start(provider)}>{signInLabelKey(provider) ? t(signInLabelKey(provider)!) : provider}</Button> : null}
     <SignInFlow flow={flow} onUseApiKey={onUseApiKey} />
   </div>;
 }
@@ -146,7 +155,6 @@ function KeyView({ provider, catalog, bridge, onBusy, onDone }: { provider: stri
   const option = catalog?.providers.find(item => item.id === provider);
   const name = providerKeyName(provider, option?.label ?? provider);
   const [key, setKey] = useState("");
-  const [shown, setShown] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const preset = provider === "upstage";
@@ -170,10 +178,7 @@ function KeyView({ provider, catalog, bridge, onBusy, onDone }: { provider: stri
     {provider === "openai" && option?.status.credential_kind === "plan" ? <p className="connect-note" data-tone="info" data-replaces-chatgpt>{t("providers.replacesChatgpt")}</p> : null}
     <div className="connect-field">
       <Label htmlFor={`${id}-key`}>{t("providers.apiKey")}</Label>
-      <div className="connect-secret">
-        <Input id={`${id}-key`} type={shown ? "text" : "password"} autoComplete="new-password" spellCheck={false} value={key} maxLength={8192} disabled={saving} aria-describedby={`${id}-stays`} onChange={event => { setKey(event.target.value); setError(null); }} />
-        <Button type="button" variant="ghost" size="sm" className="connect-secret-toggle" aria-pressed={shown} onClick={() => setShown(value => !value)}>{t(shown ? "providers.hideKey" : "providers.showKey")}</Button>
-      </div>
+      <SecretInput id={`${id}-key`} autoComplete="new-password" spellCheck={false} value={key} maxLength={8192} disabled={saving} aria-describedby={`${id}-stays`} onChange={event => { setKey(event.target.value); setError(null); }} />
       <p id={`${id}-stays`} className="connect-meta">{t("providers.keyStays", { provider: preset ? UPSTAGE_COMPANY : name })}</p>
     </div>
     {error ? <p className="connect-note" data-tone="negative" role="alert">{error}</p> : null}
@@ -347,7 +352,7 @@ function CustomView({ edit, bridge, onBusy, onDone }: { edit?: CustomModelProvid
     </div>
     <div className="connect-field">
       <Label htmlFor={`${id}-key`}>{t("providers.apiKeyOptional")}</Label>
-      <Input id={`${id}-key`} type="password" autoComplete="new-password" spellCheck={false} value={key} maxLength={8192} disabled={saving} aria-describedby={edit ? `${id}-key-hint` : undefined} onChange={event => { setKey(event.target.value); invalidate(); }} />
+      <SecretInput id={`${id}-key`} autoComplete="new-password" spellCheck={false} value={key} maxLength={8192} disabled={saving} aria-describedby={edit ? `${id}-key-hint` : undefined} onChange={event => { setKey(event.target.value); invalidate(); }} />
       {edit ? <p id={`${id}-key-hint`} className="connect-meta" data-key-hint={moved ? "cleared" : "kept"}>{t(moved ? "providers.addressClearsKey" : "modelSettingsPanel.customApiKeyKeep")}</p> : null}
     </div>
     <div className="connect-actions connect-actions-start">

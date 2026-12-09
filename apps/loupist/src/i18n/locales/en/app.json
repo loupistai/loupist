@@ -332,7 +332,9 @@
     "accountPlanLimit": "{{name}} reached its plan limit",
     "accountPlanNotEligible": "{{name}} plan does not include third-party apps",
     "accountOutOfCredit": "{{name}} is out of credits",
-    "accountDisconnected": "Connect {{name}} to continue"
+    "accountDisconnected": "Connect {{name}} to continue",
+    "accountReconnect": "Reconnect",
+    "accountReview": "Review account"
   },
   "notifications": {
     "finished": "{{loupist}} finished",

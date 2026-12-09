@@ -226,6 +226,18 @@ it("offers Show more only for a tool description the clamp cuts short", async ()
   }
 });
 
+it("removes one environment variable from the local command form", async () => {
+  const bridge = setup();
+  render(<AddConnectionDialog bridge={bridge} loupistId="loupist-one" onClose={() => {}} onChanged={() => {}} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByText("Advanced"));
+  await user.click(screen.getByRole("button", { name: "Local command" }));
+  await user.click(screen.getByRole("button", { name: "Add variable" }));
+  await user.type(screen.getByRole("textbox", { name: "Variable 1 name" }), "TOKEN");
+  await user.click(screen.getByRole("button", { name: "Remove variable 1" }));
+  expect(screen.queryByRole("textbox", { name: "Variable 1 name" })).toBeNull();
+});
+
 it("locates malformed JSON under the field and submits only after syntax is corrected", async () => {
   const bridge = setup();
   const add = vi.spyOn(bridge, "customConnectionAddJson").mockRejectedValue({ message: "No server entries were found." });

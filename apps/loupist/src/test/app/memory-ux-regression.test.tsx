@@ -144,7 +144,7 @@ it("renders bilingual Lens groups and Learning saved preferences without jargon 
       onAgentUpdated={vi.fn()}
     />,
   );
-  await user.click(settingsView.container.querySelector('[data-loupist-section="learning"] > summary')!);
+  await user.click(settingsView.container.querySelector('[data-loupist-nav="learning"]')!);
   await user.click(within(settingsView.container).getByRole("button", { name: "기억해 둔 요청" }));
   expect(await screen.findByRole("dialog", { name: "기억해 둔 요청" })).toBeVisible();
   expect(usageSpy).not.toHaveBeenCalled();

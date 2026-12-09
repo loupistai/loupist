@@ -191,6 +191,7 @@ it("keeps a failed reconnect visible with the selected folder and retries withou
   const user = userEvent.setup();
   await openApp(bridge);
   await user.click(await mainTab(/Loupist settings/));
+  await user.click(screen.getByRole("button", { name: "Your workspace folder" }));
   await user.click(screen.getByRole("button", { name: "Reconnect folder" }));
   const dialog = screen.getByRole("dialog", { name: "Reconnect workspace folder" });
   await user.click(within(dialog).getByRole("button", { name: "Choose folder" }));
@@ -245,7 +246,7 @@ it("opens the current Loupist's Skills & connections from the Connections page a
     expect(document.querySelector('.settings-navigation [aria-current="page"]')).toHaveTextContent("Data connections");
     await user.click(await screen.findByRole("button", { name: "Loupist access" }));
     const page = await screen.findByRole("region", { name: "Loupist settings" });
-    await waitFor(() => expect(page.querySelector<HTMLDetailsElement>('[data-loupist-section="capabilities"]')!.open).toBe(true));
+    await waitFor(() => expect(page.querySelector<HTMLElement>('[data-loupist-section="capabilities"]')!.hidden).toBe(false));
     // It lands on the connections list, past the Skills above it.
     await waitFor(() => expect(scrolled).toContain(page.querySelector('[data-loupist-section="connections"]')));
     expect(within(page).getByRole("textbox", { name: "Name" })).toHaveValue("Quality Compounder");

@@ -34,7 +34,7 @@
 .custom-segments { display: flex; flex-wrap: wrap; gap: var(--gg-space-2); }
 .custom-command { background: var(--gg-color-bg-sunken); border-radius: var(--gg-radius-sm); padding: var(--gg-space-3); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--gg-font-mono); font-size: var(--gg-text-control); max-width: 100%; }
 .custom-code-input { font-family: var(--gg-font-mono); }
-.custom-env-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gg-space-2); }
+.custom-env-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--gg-space-2); align-items: center; }
 .custom-detail[data-slot="sheet-content"] { width: min(100%, calc(var(--gg-size-dialog-md) - var(--gg-space-8) * 2)); max-width: none; }
 /* The sheet covers the right side. The connections page wraps into the strip that stays visible, so a line is not sliced. */
 body:has(.custom-detail) .settings-page { padding-inline-end: calc(min(100%, calc(var(--gg-size-dialog-md) - var(--gg-space-8) * 2)) + var(--gg-space-8)); }

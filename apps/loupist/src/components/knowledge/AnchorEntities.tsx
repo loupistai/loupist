@@ -125,10 +125,10 @@ export function AnchorEntities({ bridge, loupistId, anchors, onChange, query, se
             <Button type="button" variant="ghost" size="xs" className="anchor-row-toggle" aria-expanded={isOpen}
               onClick={() => setOpenRows(prev => ({ ...prev, [rowKey]: !isOpen }))}>
               <ChevronRightIcon aria-hidden="true" data-open={isOpen || undefined} />
-              <span>{anchor.name.trim() || t("worldProcessingSettings.anchorName")}</span>
+              <span className="anchor-clip" title={anchor.name.trim() || undefined}>{anchor.name.trim() || t("worldProcessingSettings.anchorName")}</span>
               {identifiers ? <small>{identifiers}</small> : null}
             </Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => {
+            <Button type="button" size="sm" variant="ghost" className="anchor-clip" aria-label={t("worldProcessingSettings.removeAnchor", { name: anchor.name })} onClick={() => {
               rowKeysRef.current = rowKeysRef.current.filter((_, i) => i !== index);
               setOpenRows(prev => {
                 if (!Object.hasOwn(prev, rowKey)) return prev;

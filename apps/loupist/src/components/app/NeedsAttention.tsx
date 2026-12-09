@@ -119,16 +119,24 @@ function dismissLabel(item: AttentionItem, visit?: number) {
   }
 }
 
+function accountAction(item: AttentionItem) {
+  if (item.kind !== "accountAttention") return null;
+  const reconnect = item.accountIssue === "needs_reconnect" || item.accountIssue === "disconnected";
+  return t(reconnect ? "attention.accountReconnect" : "attention.accountReview");
+}
+
 function WorklistRow({ item, owner, disabled, onReview, onDismiss }: {
   item: AttentionItem; owner: string; disabled: boolean;
   onReview: () => void; onDismiss: () => void;
 }) {
   const visit = useCurrentVisit(item.loupistId)?.id;
   const label = dismissLabel(item, visit);
+  const action = accountAction(item);
   return <li className="needs-attention-item" data-worklist-key={attentionKey(item)}>
     <button type="button" className="needs-attention-row" data-kind={item.kind} disabled={disabled} onClick={onReview}>
       <small>{owner}</small><span>{attentionWhat(item)}</span>
     </button>
+    {action ? <Button type="button" size="sm" disabled={disabled} onClick={onReview}>{action}</Button> : null}
     {label && <Button type="button" size="sm" variant="ghost" className="needs-attention-dismiss" disabled={disabled}
       onClick={onDismiss}>{label}</Button>}
   </li>;

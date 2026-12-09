@@ -1,23 +1,16 @@
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { CheckCircleIcon } from "lucide-react";
 import { useTranslation } from "@/i18n";
-import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import { ConnectSheet, connectedName, type ConnectSheetTarget } from "@/components/settings/ConnectSheet";
 import { ProviderWays } from "@/components/settings/ProviderWays";
+import { SignInProviderButtons } from "@/components/settings/SignInProviderButtons";
 import { SignInFlow } from "@/components/settings/SignInFlow";
 import { useSignIn } from "@/components/settings/signIn";
 import { SIGN_IN_PROVIDERS } from "@/chat/providerManifest";
-import { providerShortName } from "@/chat/providerNames";
 import { revealFocused } from "@/lib/revealFocused";
 import type { LoupistBridge, ModelCatalog } from "@/types";
 import "@/styles/connect.css";
-
-/** Each up-front sign-in button's localized copy; the manifest's sign-ins decide which buttons show. */
-const SIGN_IN_BUTTON: Partial<Record<string, { label: "wizard.chatgpt" | "wizard.supergrok" }>> = {
-  openai: { label: "wizard.chatgpt" },
-  xai: { label: "wizard.supergrok" },
-};
 
 /**
  * Onboarding step 2 (providers spec §2.1): the manifest's sign-ins (ChatGPT
@@ -57,18 +50,14 @@ export function ConnectStep({ bridge, catalog, onCatalogChange, connected, onCon
     <p>{t("wizard.connectBody")}</p>
     {connected ? <div className="onboarding-success" role="status"><CheckCircleIcon aria-hidden="true" />{t("wizard.connected", { provider: connected })}</div>
       : flow.state.phase === "waiting" ? <SignInFlow flow={flow} />
-        : <div className="connect-primary-block">
-            {SIGN_IN_PROVIDERS.map((provider, index) => {
-              const copy = SIGN_IN_BUTTON[provider];
-              return <Fragment key={provider}>
-                <Button className="onboarding-primary" variant={index === 0 ? undefined : "outline"} data-onboarding-connect={provider} onClick={() => signIn(provider)}>
-                  {copy ? t(copy.label) : providerShortName(provider) ?? provider}
-                </Button>
-              </Fragment>;
-            })}
-            <p className="connect-meta onboarding-connect-note">{t("wizard.planNote")}</p>
-          </div>}
-    {flow.state.phase === "error" ? <SignInFlow flow={flow} onUseApiKey={() => { flow.dismiss(); setSheet({ kind: "provider", provider: "openai", method: "api_key" }); }} /> : null}
+        : <SignInProviderButtons catalog={catalog} disabled={locked} onSignIn={signIn} />}
+    {flow.state.phase === "error" ? <SignInFlow flow={flow} onUseApiKey={() => {
+      flow.dismiss();
+      const provider = flow.state.phase === "error" ? flow.state.provider : "openai";
+      const option = catalog?.providers.find(item => item.id === provider);
+      if (option && !option.api_key) return;
+      setSheet({ kind: "provider", provider, method: "api_key" });
+    }} /> : null}
     <Disclosure className="onboarding-other" title={t("wizard.other")} open={otherOpen || Boolean(sheet)} onOpenChange={setOtherOpen} onFocus={revealFocused} bodyTabIndex={0}>
       <ProviderWays catalog={catalog} omitSignIn={SIGN_IN_PROVIDERS} includeMore={false} disabled={locked} actions={{
         onSignIn: signIn,

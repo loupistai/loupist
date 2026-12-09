@@ -96,6 +96,24 @@ it("updates an open Journal row when the host crosses midnight without adding an
   expect(entry).toHaveAccessibleName("Needs you · 1");
 });
 
+it("offers one recovery action for a stalled account and no dismiss", async () => {
+  const navigate = vi.fn();
+  const reconnect = {
+    kind: "accountAttention" as const, scope: "global" as const, loupistId: "", loupistName: "", recordId: "openai:needs_reconnect",
+    title: "ChatGPT", atMs: 10, providerId: "openai", accountIssue: "needs_reconnect" as const,
+  };
+  const limited = { ...reconnect, recordId: "xai:plan_limit", title: "xAI", providerId: "xai", accountIssue: "plan_limit" as const };
+  const { transport } = attentionTransport([reconnect, limited]);
+  render(<Shell bridge={transport as LoupistBridge} navigate={navigate} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Needs you · 2" }));
+  const dialog = screen.getByRole("dialog", { name: "Needs you" });
+  expect(within(dialog).queryByRole("button", { name: "Dismiss" })).toBeNull();
+  const named = (label: string) => (accessibleName: string) => accessibleName === label;
+  expect(within(dialog).getByRole("button", { name: named("Review account") })).toBeVisible();
+  await userEvent.click(within(dialog).getByRole("button", { name: named("Reconnect") }));
+  expect(navigate).toHaveBeenCalledWith(reconnect);
+});
+
 it("gives quiet and loud watches their actual actions", async () => {
   const { transport } = attentionTransport([
     { ...obs("quiet"), kind: "watchQuiet" }, { ...obs("loud"), kind: "watchLoud" },

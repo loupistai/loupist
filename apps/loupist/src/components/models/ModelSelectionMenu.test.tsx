@@ -24,6 +24,17 @@ function renderMenu() {
   return onSelectionChange;
 }
 
+it("opens downward and keeps a long model name intact", async () => {
+  const user = userEvent.setup();
+  const longName = "아주긴모델이름".repeat(12);
+  render(<ModelSelectionMenu models={[{ ...models[0], id: "long", name: longName, model: "provider/very-long-model-id-that-must-wrap" }]} providers={providers} side="bottom"
+    selection={{ model_profile_id: "long", thinking_level: "low", run_options: {} }} onSelectionChange={vi.fn()} />);
+  await user.click(screen.getByRole("button", { name: new RegExp(longName) }));
+  const dialog = screen.getByRole("dialog", { name: "Available models" });
+  expect(dialog).toHaveAttribute("data-side", "bottom");
+  expect(dialog.querySelector(".model-menu-name")).toHaveTextContent(longName);
+});
+
 it("selects a filtered model from search with the keyboard", async () => {
   const [entryKey, firstResult, nextKey, selected] = ["ArrowDown", "Research fast", "ArrowDown", "Research deep"];
   const user = userEvent.setup();

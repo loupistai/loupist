@@ -43,6 +43,7 @@ const recoveryComplete = () => i18n.t("knowledge:worldProcessingSettings.worldPr
 
 function HeldSources({ bridge, loupistId }: { bridge: LoupistBridge; loupistId: string }) {
   const [rows, setRows] = useState<{ recordId: string; title: string; hold: SourceHold }[]>([]);
+  const [reloadKey, setReloadKey] = useState(0);
   useEffect(() => {
     let live = true;
     void bridge.knowledgeCatalog({ loupistId }).then(catalog => {
@@ -53,14 +54,14 @@ function HeldSources({ bridge, loupistId }: { bridge: LoupistBridge; loupistId: 
       })));
     }).catch(() => { if (live) setRows([]); });
     return () => { live = false; };
-  }, [bridge, loupistId]);
+  }, [bridge, loupistId, reloadKey]);
   if (!rows.length) return null;
-  return <div className="world-processing-held">{rows.map(row => <HeldSource key={row.recordId} bridge={bridge} loupistId={loupistId} row={row} />)}</div>;
+  return <div className="world-processing-held">{rows.map(row => <HeldSource key={row.recordId} bridge={bridge} loupistId={loupistId} row={row} onContinued={() => setReloadKey(value => value + 1)} />)}</div>;
 }
 
-function HeldSource({ bridge, loupistId, row }: { bridge: LoupistBridge; loupistId: string; row: { recordId: string; title: string; hold: SourceHold } }) {
+function HeldSource({ bridge, loupistId, row, onContinued }: { bridge: LoupistBridge; loupistId: string; row: { recordId: string; title: string; hold: SourceHold }; onContinued: () => void }) {
   const { t } = useTranslation("knowledge");
-  const { pending, error, run } = useSourceRetry(() => bridge.knowledgeGraphRetrySource({ loupistId, recordId: row.recordId }), () => undefined);
+  const { pending, error, run } = useSourceRetry(() => bridge.knowledgeGraphRetrySource({ loupistId, recordId: row.recordId }), () => onContinued());
   return <p role="status">{row.title}: {sourceHoldLine(row.hold)} <Button type="button" variant="ghost" size="xs" disabled={pending} onClick={() => void run()}>{pending ? t("sourceRetry.tryingAgain") : t("sourceWorkspace.readNow")}</Button>{error ? <span role="alert">{error}</span> : null}</p>;
 }
 
@@ -244,7 +245,11 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
   if (!current) return error ? <div className="knowledge-settings-error"><p role="alert">{error}</p><Button type="button" variant="outline" onClick={() => setReload((value) => value + 1)}>{t("worldProcessingSettings.tryAgain")}</Button></div> : <p role="status">{t("worldProcessingSettings.openingWorldProcessingSettings")}</p>;
   const { draft, view, catalog } = current;
   const busy = action !== null || recovering;
-  const models = catalog.models.filter((model) => model.credential_source !== "missing" && catalog.providers.find((provider) => provider.id === model.provider)?.credential_source !== "missing");
+  const worldIds = new Set(catalog.providers.filter(provider => provider.supports_isolated_inference && provider.credential_source !== "missing").map(provider => provider.id));
+  const models = catalog.models.filter(model => model.credential_source !== "missing" && worldIds.has(model.provider));
+  const chatOnly = catalog.providers.some(provider => !provider.supports_isolated_inference && provider.credential_source !== "missing" && provider.status.state === "connected");
+  const stalledWorld = view.readiness.note === "account_waiting" || view.readiness.note === "not_connected" || view.readiness.status === "provider_disconnected";
+  const failover = catalog.providers.filter(provider => provider.supports_isolated_inference && provider.credential_source !== "missing" && provider.status.state === "connected" && !provider.status.notice);
   const readinessLabel = view.readiness.status === "model_required" && !models.length ? t("worldProcessingSettings.waitingForAProvider") : worldReadinessLabels()[view.readiness.status];
   const readinessMessage = (view.readiness.note ? readinessNotes()[view.readiness.note] : null) || (!models.length ? t("worldProcessingSettings.noConnectedModelsConnectAProviderToStartProcessing") : null);
   const following = draft.worldModelChoice === "recommended";
@@ -340,6 +345,7 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
       {view.readiness.status === "disabled" ? null : <Badge variant={view.readiness.status === "ready" ? "secondary" : "outline"}>{readinessLabel}</Badge>}
       {view.readiness.modelName ? <span>{view.readiness.providerName ? `${view.readiness.providerName} · ` : ""}{view.readiness.modelName}</span> : null}
       {readinessMessage ? <p className="knowledge-hint">{readinessMessage}</p> : null}
+      {view.readiness.fastModelNote ? <p className="knowledge-hint">{readinessNotes()[view.readiness.fastModelNote]}</p> : null}
     </div> : null}
     <HeldSources bridge={bridge} loupistId={loupistId} />
     {view.readiness.status === "reconciliation_required" || recovering ? <div className="world-processing-recovery">
@@ -354,10 +360,28 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
         {t("worldProcessingSettings.automaticallyProcessSavedSources")}</label>
       <div className="world-processing-model">
         <span>{t("worldProcessingSettings.processingModel")}</span>
-        <ModelSelectionMenu models={models} providers={catalog.providers} disabled={busy} ariaLabel={t("worldProcessingSettings.worldProcessingModel")} selection={menuSelection}
+        <ModelSelectionMenu models={models} providers={catalog.providers} disabled={busy} side="bottom" ariaLabel={t("worldProcessingSettings.worldProcessingModel")} selection={menuSelection}
           recommended={{ label: recommendedLabel, selected: following, onSelect: () => edit({ worldModelChoice: "recommended" }) }}
           onSelectionChange={(selection) => edit({ worldModelChoice: "chosen", helperModelProfileId: selection.model_profile_id, thinkingLevel: selection.thinking_level, runOptions: selection.run_options })} />
+        <p className="knowledge-hint">{following ? t("worldProcessingSettings.followsAppDefault", { model: recommendedModel?.name ?? recommendedLabel }) : t("worldProcessingSettings.overrideForLoupist")}</p>
         <p className="knowledge-hint">{t("worldProcessingSettings.recommendedModelCaption")}</p>
+        {chatOnly ? <p className="knowledge-hint">{t("worldProcessingSettings.chatOnlyNote")}</p> : null}
+        {stalledWorld && failover.length ? <div className="provider-card-row" data-tone="warning" role="status">
+          {failover.map(provider => <Button type="button" size="sm" key={provider.id} variant="outline" disabled={busy} onClick={() => {
+            if (following && bridge.worldDefaultsGet && bridge.worldDefaultsSet) {
+              void bridge.worldDefaultsGet().then(current => bridge.worldDefaultsSet!({
+                modelProfileId: current.modelProfileId ?? "",
+                thinkingLevel: current.thinkingLevel ?? "",
+                runOptions: current.runOptions,
+                fallbackProviders: [provider.id, ...current.fallbackProviders.filter(id => id !== provider.id)],
+              })).then(() => setReload(value => value + 1), (cause: unknown) => setError(errorMessage(cause, t("worldProcessingSettings.couldNotSaveWorldProcessingSettings"))));
+              return;
+            }
+            const model = models.find(item => item.provider === provider.id);
+            if (model) save(undefined, { worldModelChoice: "chosen", helperModelProfileId: model.id, thinkingLevel: "", runOptions: {} });
+          }}>{t("worldProcessingSettings.useProviderForNow", { name: provider.label })}</Button>)}
+          {failover.some(provider => provider.status.credential_kind === "api_key") ? <p>{t("worldProcessingSettings.meteredOptIn")}</p> : null}
+        </div> : null}
         {chosenUnavailable && models.length > 0 ? <p>{t("worldProcessingSettings.theSavedModelIsUnavailableReconnectItsProviderOrChoose")}</p> : null}
         {chosenUnavailable ? <Button type="button" variant="outline" disabled={busy} onClick={() => save(undefined, { worldModelChoice: "recommended" })}>{t("worldProcessingSettings.useTheRecommendedModel")}</Button> : null}
         {onManageProviders ? <Button type="button" variant="ghost" onClick={onManageProviders}>{view.readiness.status === "provider_disconnected" ? t("worldProcessingSettings.reconnectProvider") : t("worldProcessingSettings.manageProviders")}</Button> : null}
@@ -377,22 +401,23 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
           <div className="knowledge-processing-fields">
             <label>{t("worldProcessingSettings.maximumModelRequestsPerSource")}<Input aria-label={t("worldProcessingSettings.maximumModelRequestsPerSource")} type="number" min={1} max={64} step={1} required value={draft.maxLlmCalls} onChange={(event) => edit({ maxLlmCalls: Number(event.target.value) })} /><span className="knowledge-hint">{t("worldProcessingSettings.requestRange")}</span></label>
             <label>{t("worldProcessingSettings.timeLimitPerRequestSeconds")}<Input aria-label={t("worldProcessingSettings.timeLimitPerRequestSeconds")} type="number" min={1} max={300} step={1} required value={draft.timeoutMs / 1000} onChange={(event) => edit({ timeoutMs: Number(event.target.value) * 1000 })} /><span className="knowledge-hint">{t("worldProcessingSettings.1300SecondsPerRequest")}</span></label>
-            <div className="world-processing-model">
-              <span>{t("worldProcessingSettings.fastModelForRoutineChecks")}</span>
-              <ModelSelectionMenu models={models} providers={catalog.providers} disabled={busy} ariaLabel={t("worldProcessingSettings.fastModel")}
-                selection={{ model_profile_id: models.find((model) => model.id === draft.fastModel)?.id ?? "", thinking_level: "", run_options: {} }}
-                modelName={models.find((model) => model.id === draft.fastModel)?.name ?? (draft.fastModel || undefined)}
-                recommended={{ label: t("worldProcessingSettings.fastModelSame"), selected: !draft.fastModel, onSelect: () => edit({ fastModel: null }) }}
-                levelOnModelPick={() => ""}
-                onSelectionChange={(selection) => edit({ fastModel: selection.model_profile_id || null })} />
-              <span className="knowledge-hint">{t("worldProcessingSettings.optionalFasterModelForRoutineChecksSuchAsSpottingDuplicates")}</span>
-            </div>
+          </div>
+          <div className="world-processing-model">
+            <span>{t("worldProcessingSettings.fastModelForRoutineChecks")}</span>
+            <ModelSelectionMenu models={models} providers={catalog.providers} disabled={busy} side="bottom" ariaLabel={t("worldProcessingSettings.fastModel")}
+              selection={{ model_profile_id: models.find((model) => model.id === draft.fastModel)?.id ?? "", thinking_level: "", run_options: {} }}
+              modelName={models.find((model) => model.id === draft.fastModel)?.name ?? (draft.fastModel || undefined)}
+              recommended={{ label: t("worldProcessingSettings.fastModelSame"), selected: !draft.fastModel, onSelect: () => edit({ fastModel: null }) }}
+              levelOnModelPick={() => ""}
+              onSelectionChange={(selection) => edit({ fastModel: selection.model_profile_id || null })} />
+            <span className="knowledge-hint">{t("worldProcessingSettings.optionalFasterModelForRoutineChecksSuchAsSpottingDuplicates")}</span>
           </div>
         </div>
       </Disclosure>
     </fieldset>
     {changed ? <p className="knowledge-hint">{t("worldProcessingSettings.unsavedChangesStatusAboveReflectsTheSavedSettings")}</p> : null}
     {anchorQuery.trim() ? <p className="knowledge-hint" data-pending-anchor-hint>{t("worldProcessingSettings.pendingAnchorHint", { name: anchorQuery.trim() })}</p> : null}
+    {draft.enrichmentEnabled && !following && !selectedModel && changed && !anchorQuery.trim() ? <p className="knowledge-hint" role="status">{t("worldProcessingSettings.saveNeedsModel")}</p> : null}
     <div className="knowledge-inspector-actions">
       <Button type="submit" variant="outline" disabled={busy || !!anchorQuery.trim() || !changed || (draft.enrichmentEnabled && !following && !selectedModel)}>{action === "save" || action === "pause" ? t("worldProcessingSettings.savingSettings") : t("worldProcessingSettings.saveProcessingSettings")}</Button>
       {changed ? <Button type="button" variant="ghost" disabled={busy} onClick={() => { setLoaded((previous) => previous?.loupistId === loupistId ? { ...previous, draft: previous.view.settings } : previous); setRelationText(savedRelations); setAnchorQuery(""); setAnchorEditorVersion(n => n + 1); setError(null); setNote(null); }}>{t("worldProcessingSettings.discardChanges")}</Button> : null}

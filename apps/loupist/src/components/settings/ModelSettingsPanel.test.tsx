@@ -178,6 +178,135 @@ it("lets a ChatGPT sign-in bring its own models instead of loading them alongsid
   expect(screen.queryByText("Could not load ChatGPT models")).toBeNull();
 });
 
+it("shows or hides a provider's models with one batch call", async () => {
+  const user = userEvent.setup();
+  const props = panelProps();
+  props.onSetProviderModelsVisibility = vi.fn().mockResolvedValue(catalog);
+  render(<ModelSettingsPanel {...props} />);
+  const card = screen.getByRole("article", { name: "ChatGPT" });
+  await user.click(within(card).getByRole("button", { name: /Models \(1\)/u }));
+  await user.click(within(card).getByRole("button", { name: "Show all" }));
+  expect(props.onSetProviderModelsVisibility).toHaveBeenCalledExactlyOnceWith({ provider: "openai", visible_in_chat: true });
+  expect(props.onUpdateModelVisibility).not.toHaveBeenCalled();
+});
+
+it("keeps the World default on a subscription and adds a metered key only after an explicit opt-in", async () => {
+  const user = userEvent.setup();
+  const props = panelProps();
+  const anthropic = provider("anthropic", { label: "Anthropic", status: status() });
+  props.catalog = {
+    ...catalog,
+    providers: [
+      { ...catalog.providers[0], status: status({ state: "needs_reconnect" }) },
+      anthropic,
+      catalog.providers[1],
+    ],
+  };
+  const view = {
+    modelProfileId: "openai/model", thinkingLevel: "low", runOptions: { effort: "low" }, fallbackProviders: [] as string[],
+    resolved: { modelProfileId: "openai/model", thinkingLevel: "low", runOptions: { effort: "low" } },
+  };
+  props.bridge.worldDefaultsGet = vi.fn(async () => structuredClone(view));
+  props.bridge.worldDefaultsSet = vi.fn(async (request) => {
+    if (request.fallbackProviders) view.fallbackProviders = [...request.fallbackProviders];
+    if (request.modelProfileId !== undefined) view.modelProfileId = request.modelProfileId || null;
+    return structuredClone(view);
+  });
+  render(<ModelSettingsPanel {...props} />);
+  const card = await screen.findByRole("region", { name: "World processing default" });
+  expect(card).toHaveTextContent("Current: OpenAI model");
+  expect(within(card).getByText("Subscription")).toBeVisible();
+  expect(card).toHaveTextContent("World processing is waiting on ChatGPT.");
+  await user.click(within(card).getByRole("button", { name: "Use Anthropic for now" }));
+  expect(props.bridge.worldDefaultsSet).toHaveBeenCalledWith({
+    modelProfileId: "openai/model", thinkingLevel: "low", runOptions: { effort: "low" }, fallbackProviders: ["anthropic"],
+  });
+  await user.selectOptions(within(card).getByRole("combobox", { name: "Add a fallback account" }), "xai");
+  expect(card).toHaveTextContent("This key can spend credit. Adding it is the opt-in.");
+  await user.click(within(card).getByRole("button", { name: "Add" }));
+  expect(props.bridge.worldDefaultsSet).toHaveBeenLastCalledWith(expect.objectContaining({ fallbackProviders: ["anthropic", "xai"] }));
+});
+
+it("moves only this provider's chosen World models to Auto when disconnect asks, and skips that when the box stays clear", async () => {
+  const user = userEvent.setup();
+  const props = panelProps();
+  props.catalog = structuredClone(catalog);
+  props.catalog.providers[0].status.used_by.world_models = 2;
+  props.catalog.models.push({ ...catalog.models[0], id: "xai/model", provider: "xai", name: "Grok" });
+  const settings = {
+    a: { worldModelChoice: "chosen", helperModelProfileId: "openai/model" },
+    b: { worldModelChoice: "chosen", helperModelProfileId: "xai/model" },
+  };
+  props.bridge.loupistList = vi.fn(async () => [{ id: "a" }, { id: "b" }]) as never;
+  props.bridge.knowledgeGraphSettingsGet = vi.fn(async ({ loupistId }: { loupistId: string }) => ({ settings: settings[loupistId as "a" | "b"] })) as never;
+  props.bridge.knowledgeGraphSettingsSet = vi.fn(async () => ({})) as never;
+  render(<ModelSettingsPanel {...props} />);
+  const card = screen.getByRole("article", { name: "ChatGPT" });
+  await user.click(within(card).getByRole("button", { name: "More actions for ChatGPT" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Disconnect ChatGPT" }));
+  const dialog = await screen.findByRole("dialog", { name: "Disconnect ChatGPT?" });
+  const move = within(dialog).getByRole("checkbox", { name: /Move affected Loupists to Auto/ });
+  expect(move).not.toBeChecked();
+  await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => expect(props.onDisconnect).toHaveBeenCalledWith("openai"));
+  expect(props.bridge.loupistList).not.toHaveBeenCalled();
+});
+
+it("moves a Loupist that pinned this provider's World model to Auto before disconnecting", async () => {
+  const user = userEvent.setup();
+  const props = panelProps();
+  props.catalog = structuredClone(catalog);
+  props.catalog.providers[0].status.used_by.world_models = 2;
+  props.catalog.models.push({ ...catalog.models[0], id: "xai/model", provider: "xai", name: "Grok" });
+  const settings = {
+    a: { worldModelChoice: "chosen", helperModelProfileId: "openai/model" },
+    b: { worldModelChoice: "chosen", helperModelProfileId: "xai/model" },
+    c: { worldModelChoice: "recommended", helperModelProfileId: "openai/model" },
+  };
+  props.bridge.loupistList = vi.fn(async () => [{ id: "a" }, { id: "b" }, { id: "c" }]) as never;
+  props.bridge.knowledgeGraphSettingsGet = vi.fn(async ({ loupistId }: { loupistId: string }) => ({ settings: settings[loupistId as "a" | "b" | "c"] })) as never;
+  props.bridge.knowledgeGraphSettingsSet = vi.fn(async () => ({})) as never;
+  render(<ModelSettingsPanel {...props} />);
+  await user.click(within(screen.getByRole("article", { name: "ChatGPT" })).getByRole("button", { name: "More actions for ChatGPT" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Disconnect ChatGPT" }));
+  const dialog = await screen.findByRole("dialog", { name: "Disconnect ChatGPT?" });
+  await user.click(within(dialog).getByRole("checkbox", { name: /Move affected Loupists to Auto/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => expect(props.onDisconnect).toHaveBeenCalledWith("openai"));
+  expect(props.bridge.knowledgeGraphSettingsSet).toHaveBeenCalledExactlyOnceWith({
+    loupistId: "a", settings: { worldModelChoice: "recommended", helperModelProfileId: "openai/model" },
+  });
+});
+
+it("does not disconnect when moving chosen World models fails", async () => {
+  const user = userEvent.setup();
+  const props = panelProps();
+  props.catalog = structuredClone(catalog);
+  props.catalog.providers[0].status.used_by.world_models = 1;
+  props.bridge.loupistList = vi.fn(async () => [{ id: "a" }]) as never;
+  props.bridge.knowledgeGraphSettingsGet = vi.fn(async () => { throw new Error("offline"); }) as never;
+  props.bridge.knowledgeGraphSettingsSet = vi.fn() as never;
+  render(<ModelSettingsPanel {...props} />);
+  await user.click(within(screen.getByRole("article", { name: "ChatGPT" })).getByRole("button", { name: "More actions for ChatGPT" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Disconnect ChatGPT" }));
+  const dialog = await screen.findByRole("dialog", { name: "Disconnect ChatGPT?" });
+  await user.click(within(dialog).getByRole("checkbox", { name: /Move affected Loupists to Auto/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("offline");
+  expect(props.onDisconnect).not.toHaveBeenCalled();
+});
+
+it("focuses the reconnect control Needs you asked for", () => {
+  const props = panelProps();
+  props.catalog = structuredClone(catalog);
+  props.catalog.providers[0].status.state = "needs_reconnect";
+  const consumed = vi.fn();
+  Element.prototype.scrollIntoView = vi.fn();
+  render(<ModelSettingsPanel {...props} focusProvider="openai" onFocusProviderConsumed={consumed} />);
+  expect(document.querySelector("[data-provider-card='openai'] [data-provider-reconnect]")).toHaveFocus();
+  expect(consumed).toHaveBeenCalledOnce();
+});
+
 it("words a busy model load in the reader's language and offers to try again", async () => {
   const user = userEvent.setup();
   const props = panelProps();

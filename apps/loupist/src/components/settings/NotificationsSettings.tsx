@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { isMacPlatform } from "../../lib/platform";
 import { Button } from "../ui/button";
-import { useTranslation } from "@/i18n";
+import i18n, { useTranslation } from "@/i18n";
 import { formatNumber, formatTime } from "@/i18n/format";
 import type { LoupistBridge } from "../../types";
 import type { NotificationSettings } from "../../contracts/generated";
@@ -23,35 +23,44 @@ function QuietHoursTime({ label, value, disabled, onChange }: {
   onChange: (value: string) => void;
 }) {
   const { t } = useTranslation("common");
+  const inputId = useId();
+  const alertId = useId();
   const [draft, setDraft] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(false);
   const [hours, minutes] = value.split(":").map(Number);
   const display = formatTime(Date.UTC(2000, 0, 1, hours, minutes), "UTC");
 
   function commit() {
     if (draft === null) return;
-    setDraft(null);
+    const reject = () => { setDraft(null); setInvalid(true); };
     const match = /^(\D*?)(\d{1,2}):(\d{2})(\D*)$/u.exec(draft.trim());
-    if (!match) return;
+    if (!match) return reject();
     const prefix = match[1].trim();
     const suffix = match[4].trim();
-    if (prefix && suffix) return;
+    if (prefix && suffix) return reject();
     const period = (prefix || suffix).toUpperCase();
     const hour = Number(match[2]);
     const minute = Number(match[3]);
-    if (minute > 59 || hour > 23 || (period && (hour < 1 || hour > 12))) return;
+    if (minute > 59 || hour > 23 || (period && (hour < 1 || hour > 12))) return reject();
     const am = period === t("time.am").toUpperCase() || period === "AM";
     const pm = period === t("time.pm").toUpperCase() || period === "PM";
-    if (period && !am && !pm) return;
+    if (period && !am && !pm) return reject();
+    setInvalid(false);
+    setDraft(null);
     const hour24 = period ? hour % 12 + (pm ? 12 : 0) : hour;
     const next = `${String(hour24).padStart(2, "0")}:${match[3]}`;
     if (next !== value) onChange(next);
   }
 
-  return <label className="settings-quiet-hour">{label}<Input value={draft ?? display} disabled={disabled}
-    onChange={event => setDraft(event.currentTarget.value)} onBlur={commit} onKeyDown={event => {
-      if (event.key === "Enter") { event.preventDefault(); commit(); }
-      if (event.key === "Escape" && draft !== null) { event.stopPropagation(); setDraft(null); }
-    }} /></label>;
+  return <div className="settings-quiet-hour">
+    <label htmlFor={inputId}>{label}</label>
+    <Input id={inputId} value={draft ?? display} disabled={disabled} aria-invalid={invalid || undefined} aria-describedby={invalid ? alertId : undefined}
+      onChange={event => { setDraft(event.currentTarget.value); setInvalid(false); }} onBlur={commit} onKeyDown={event => {
+        if (event.key === "Enter") { event.preventDefault(); commit(); }
+        if (event.key === "Escape" && draft !== null) { event.stopPropagation(); setDraft(null); setInvalid(false); }
+      }} />
+    {invalid ? <span id={alertId} role="alert">{i18n.t("settings:notifications.invalidTime")}</span> : null}
+  </div>;
 }
 
 export function NotificationsSettings({ bridge }: { bridge: LoupistBridge }) {

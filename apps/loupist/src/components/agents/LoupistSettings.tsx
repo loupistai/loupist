@@ -13,7 +13,7 @@ import { WorldProcessingSettings } from "../knowledge/WorldProcessingSettings";
 import { MemoryResetDialog } from "../memory/MemoryResetDialog";
 import { StandingSheet } from "../chat/StandingSheet";
 import { LoupistToneField } from "../onboarding/LoupistToneField";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   FolderOpenIcon,
   ArrowLeftIcon,
@@ -86,6 +86,10 @@ type Props = {
   onAgentUpdated: (agent: LoupistSummary) => void;
 };
 
+type PanelId = "chat" | "learning" | "capabilities" | "world" | "workspace";
+const panelFor = (section?: string): PanelId | null => section === "connections" ? "capabilities"
+  : section === "chat" || section === "learning" || section === "capabilities" || section === "world" || section === "workspace" ? section : null;
+
 export function LoupistSettings({
   bridge,
   selectedAgent,
@@ -128,28 +132,27 @@ export function LoupistSettings({
   const { userSkills } = useExtensionAvailability();
   const [managingSkills, setManageSkills] = useState(false);
   const manageSkills = userSkills && managingSkills;
-  const [worldOpen, setWorldOpen] = useState(initialSection === "world");
-  const [learningOpen, setLearningOpen] = useState(false);
+  const [panel, setPanel] = useState<PanelId | null>(() => panelFor(initialSection));
   const selectedAgentId = selectedAgent?.id ?? null;
   const selectedAgentIdRef = useRef(selectedAgentId);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const openSection = (section: string) => {
-    if (section === "world") setWorldOpen(true);
-    if (section === "learning") setLearningOpen(true);
+  const openSection = useCallback((section: string) => {
+    if (section === "profile") setPanel(null);
+    else {
+      const next = panelFor(section);
+      if (next) setPanel(next);
+    }
     const target = bodyRef.current?.querySelector<HTMLElement>(`[data-loupist-section="${section}"]`);
-    // A section inside a disclosure (connections) opens the disclosure that holds it.
-    const details = target instanceof HTMLDetailsElement ? target : target?.closest("details");
-    if (details) details.open = true;
     target?.scrollIntoView?.({ block: "start" });
-  };
+  }, []);
 
   useEffect(() => { titleRef.current?.focus(); }, [selectedAgentId]);
   useEffect(() => {
     if (!initialSection) return;
     const frame = requestAnimationFrame(() => openSection(initialSection));
     return () => cancelAnimationFrame(frame);
-  }, [initialSection, selectedAgentId]);
+  }, [initialSection, openSection, selectedAgentId]);
 
   selectedAgentIdRef.current = selectedAgentId;
 
@@ -379,14 +382,14 @@ export function LoupistSettings({
         <h1 ref={titleRef} tabIndex={-1}>{selectedAgent?.name ?? i18n.t("app:shell.loupistSettings")}</h1>
       </header>
       {selectedAgent ? <nav className="loupist-settings-sections" aria-label={i18n.t("app:appNavigation.settingsSections")}>
-        <Button variant="ghost" size="sm" onClick={() => openSection("profile")}>{i18n.t("app:loupistProfile.profile")}</Button>
+        <Button variant="ghost" size="sm" data-loupist-nav="profile" aria-pressed={panel === null} onClick={() => openSection("profile")}>{i18n.t("app:loupistProfile.profile")}</Button>
         {available ? <>
-          <Button variant="ghost" size="sm" onClick={() => openSection("chat")}>{i18n.t("settings:loupistSettings.chatPreferences")}</Button>
-          <Button variant="ghost" size="sm" onClick={() => openSection("learning")}>{i18n.t("knowledge:memoryPage.about.learning")}</Button>
-          <Button variant="ghost" size="sm" onClick={() => openSection("capabilities")}>{i18n.t("settings:loupistSettings.skillsConnections")}</Button>
-          <Button variant="ghost" size="sm" onClick={() => openSection("world")}>{i18n.t("app:navigation.worldProcessing")}</Button>
+          <Button variant="ghost" size="sm" data-loupist-nav="chat" aria-pressed={panel === "chat"} onClick={() => openSection("chat")}>{i18n.t("settings:loupistSettings.chatPreferences")}</Button>
+          <Button variant="ghost" size="sm" data-loupist-nav="learning" aria-pressed={panel === "learning"} onClick={() => openSection("learning")}>{i18n.t("knowledge:memoryPage.about.learning")}</Button>
+          <Button variant="ghost" size="sm" data-loupist-nav="capabilities" aria-pressed={panel === "capabilities"} onClick={() => openSection("capabilities")}>{i18n.t("settings:loupistSettings.skillsConnections")}</Button>
+          <Button variant="ghost" size="sm" data-loupist-nav="world" aria-pressed={panel === "world"} onClick={() => openSection("world")}>{i18n.t("app:navigation.worldProcessing")}</Button>
         </> : null}
-        <Button variant="ghost" size="sm" onClick={() => openSection("workspace")}>{i18n.t("settings:loupistSettings.localWorkspace")}</Button>
+        <Button variant="ghost" size="sm" data-loupist-nav="workspace" aria-pressed={panel === "workspace"} onClick={() => openSection("workspace")}>{i18n.t("settings:loupistSettings.localWorkspace")}</Button>
       </nav> : null}
       {mutationError && !deleteOpen ? <div className="inline-error" role="alert">{mutationError}</div> : null}
       {configurationError && !failedCapabilityId ? <div className="agent-configuration-error" role="alert"><span>{configurationError}</span><Button type="button" size="sm" variant="outline" onClick={() => setReloadToken((current) => current + 1)}><RefreshCwIcon /> {i18n.t("settings:loupistSettings.retry")}</Button></div> : null}
@@ -395,17 +398,17 @@ export function LoupistSettings({
           <div className="agent-editor" role="group" aria-label={i18n.t("settings:loupistSettings.settingsForName", { name: selectedAgent.name })}>
             <LoupistProfileEditor key={selectedAgent.id} bridge={bridge} loupist={selectedAgent} disabled={mutationBusy || !available} onUpdated={onAgentUpdated} onDirtyChange={onProfileDirtyChange} />
             {available ? <>
-              <Disclosure title={i18n.t("settings:loupistSettings.chatPreferences")} defaultOpen={initialSection === "chat"} data-loupist-section="chat">
+              <section className="loupist-settings-panel" hidden={panel !== "chat"} data-loupist-section="chat">
                 <AgentSettings onConnectAccount={onConnectAccount} onChatDefaultSaved={onChatDefaultSaved} bridge={bridge} loupists={[selectedAgent]} catalog={catalog} scope={{ kind: "project", loupistId: selectedAgent.id }} />
-              </Disclosure>
-              <Disclosure title={i18n.t("knowledge:memoryPage.about.learning")} open={learningOpen} onOpenChange={setLearningOpen} data-loupist-section="learning">
+              </section>
+              <section className="loupist-settings-panel" hidden={panel !== "learning"} data-loupist-section="learning">
                 <LoupistLearningSettings key={selectedAgent.id} bridge={bridge} loupistId={selectedAgent.id} onChanged={onChanged} />
                 <div className="flex flex-wrap items-center gap-2">
                   <Button type="button" variant="outline" size="sm" data-loupist-standing onClick={() => setStandingOpen(true)}>
                     {i18n.t("chat:standing.label")}
                   </Button>
                 </div>
-                {learningOpen ? <WorldStorageCard key={memoryResetKey} bridge={bridge} loupistId={selectedAgent.id} onChanged={onChanged} /> : null}
+                {panel === "learning" ? <WorldStorageCard key={memoryResetKey} bridge={bridge} loupistId={selectedAgent.id} onChanged={onChanged} /> : null}
                 <details className="knowledge-advanced" data-memory-maintenance>
                   <summary>{i18n.t("settings:loupistSettings.learningMaintenance")}</summary>
                   <div className="memory-maintenance-body">
@@ -421,10 +424,10 @@ export function LoupistSettings({
                   setMemoryResetKey(key => key + 1);
                   onChanged();
                 }} />
-              </Disclosure>
+              </section>
             </> : null}
             {!available ? <LoupistAvailabilityBoundary availability={selectedAgent.availability} busy={mutationBusy} error={mutationError} onReconnect={onReconnect} onRemove={() => setDeleteOpen(true)} className="agent-workspace-recovery" compact /> : null}
-            {available ? <Disclosure title={i18n.t("settings:loupistSettings.skillsConnections")} data-loupist-section="capabilities">
+            {available ? <section className="loupist-settings-panel" hidden={panel !== "capabilities"} data-loupist-section="capabilities">
               <div className="agent-capabilities-toolbar">
                 <div className="agent-capabilities-heading"><span role="status" className="agent-save-status">{savedMessage ? <><CheckIcon aria-hidden="true" />{savedMessage}</> : i18n.t("settings:loupistSettings.changesSaveAutomaticallyForThisLoupist")}</span></div>
                 <div className="agent-capability-search"><SearchIcon aria-hidden="true" /><Input type="search" aria-label={i18n.t("settings:loupistSettings.searchSkillsAndConnections")} placeholder={i18n.t("settings:loupistSettings.findASkillOrConnection")} value={capabilityQuery} onChange={(event) => setCapabilityQuery(event.target.value)} />{capabilityQuery ? <Button variant="ghost" size="icon-sm" aria-label={i18n.t("settings:loupistSettings.clearCapabilitySearch")} onClick={() => setCapabilityQuery("")}><XIcon /></Button> : null}</div>
@@ -434,15 +437,15 @@ export function LoupistSettings({
               {capabilityFilter !== "setup" ? manageSkills ? <div className="agent-section-heading"><h2>{i18n.t("settings:loupistSettings.skills")}</h2><Button variant="ghost" size="sm" aria-expanded onClick={() => setManageSkills(false)}>{i18n.t("settings:loupistSettings.manageSkills")}</Button></div> : <AgentCapabilityList title={i18n.t("settings:loupistSettings.skills")} action={userSkills ? <Button variant="ghost" size="sm" aria-expanded={manageSkills} onClick={() => setManageSkills(value => !value)}>{i18n.t("settings:loupistSettings.manageSkills")}</Button> : undefined} description={i18n.t("settings:loupistSettings.optionalResearchAndDocumentWorkflowsEnabledByDefault")} items={skillItems.filter(matchesCapability)} busyId={busyCapabilityId} error={configurationError && failedCapabilityId ? { id: failedCapabilityId, message: configurationError } : undefined} emptyLabel={configurationLoading ? i18n.t("settings:loupistSettings.loadingSkills") : capabilityQuery || capabilityFilter !== "all" ? i18n.t("settings:loupistSettings.noMatchingSkills") : i18n.t("settings:loupistSettings.noSkillsAvailable")} onToggle={(id) => void toggleSkill(id)} /> : null}
               {manageSkills && capabilityFilter !== "setup" ? <SkillsSettings bridge={bridge} loupists={[selectedAgent]} scope={{ kind: "project", loupistId: selectedAgent.id }} onDraftSkill={onDraftSkill} /> : null}
               <AgentCapabilityList section="connections" title={i18n.t("settings:loupistSettings.connections")} description={i18n.t("settings:loupistSettings.chooseTheDataSourcesThisLoupistCanUse")} action={<Button type="button" size="sm" variant="ghost" onClick={() => onOpenMarketplace()}><StoreIcon /> {i18n.t("settings:loupistSettings.manageConnections")}</Button>} items={toolItems.filter(matchesCapability)} busyId={busyCapabilityId} error={configurationError && failedCapabilityId ? { id: failedCapabilityId, message: configurationError } : undefined} emptyLabel={configurationLoading ? i18n.t("settings:loupistSettings.loadingConnections") : capabilityQuery || capabilityFilter !== "all" ? i18n.t("settings:loupistSettings.noMatchingConnections") : i18n.t("settings:loupistSettings.connectAServiceToGiveThisLoupistMore")} onToggle={(id) => void toggleTool(id)} onSetup={onOpenMarketplace} />
-            </Disclosure> : null}
-            {available ? <Disclosure title={i18n.t("app:navigation.worldProcessing")} open={worldOpen} onOpenChange={setWorldOpen} data-loupist-section="world">
-              <div className="world-settings-card"><WorldProcessingSettings key={selectedAgent.id} bridge={bridge} loupistId={selectedAgent.id} active={worldOpen} onChanged={onChanged} onManageProviders={onManageProviders} /></div>
+            </section> : null}
+            {available ? <section className="loupist-settings-panel" hidden={panel !== "world"} data-loupist-section="world">
+              <div className="world-settings-card"><WorldProcessingSettings key={selectedAgent.id} bridge={bridge} loupistId={selectedAgent.id} active={panel === "world"} onChanged={onChanged} onManageProviders={onManageProviders} /></div>
               <Disclosure className="loupist-tracking-advanced" title={i18n.t("settings:loupistSettings.whatWorldTracks")} data-loupist-tracking-advanced>
                 <LoupistTracking key={`${selectedAgent.id}:tracking`} bridge={bridge} loupistId={selectedAgent.id} />
               </Disclosure>
-            </Disclosure> : null}
-            <Disclosure title={i18n.t("settings:loupistSettings.localWorkspace")} data-loupist-section="workspace">
-            {/* The disclosure's title names this block; no second heading or rule inside it. */}
+            </section> : null}
+            <section className="loupist-settings-panel" hidden={panel !== "workspace"} data-loupist-section="workspace">
+            {/* The section button names this block; no second heading or rule inside it. */}
             <div className="agent-workspace-card">
               <div className="agent-section-heading"><p className="agent-config-description">{i18n.t("settings:loupistSettings.workspaceCaption")}</p><span className="agent-workspace-state">{available ? i18n.t("settings:loupistSettings.connected") : i18n.t("settings:loupistSettings.needsAttention")}</span></div>
               <p className="workspace-path agent-workspace-path" aria-label={i18n.t("settings:loupistSettings.workspaceFolder")}>{selectedAgent.workspace_path}</p>
@@ -450,7 +453,7 @@ export function LoupistSettings({
                 <div className="agent-workspace-actions"><Button variant="outline" size="sm" disabled={openingFolder} onClick={() => void revealWorkspace()}><FolderOpenIcon />{openingFolder ? i18n.t("settings:loupistSettings.opening") : i18n.t("settings:runDiagnostics.reveal")}</Button>{onReconnect ? <Button variant="ghost" size="sm" disabled={mutationBusy} onClick={onReconnect}>{i18n.t("settings:loupistSettings.reconnectFolder")}</Button> : null}</div>
               </> : null}
             </div>
-            </Disclosure>
+            </section>
             <section className="agent-removal-card" aria-labelledby="agent-removal-heading"><div><h2 id="agent-removal-heading">{i18n.t("settings:loupistSettings.removeFromThisApp")}</h2><p>{i18n.t("settings:loupistSettings.yourWorkspaceFolderChatsAndMemoryStayOn")}</p>{!removable ? <p>{i18n.t("settings:loupistSettings.reconnectThisLoupistBeforeRemovingIt")}</p> : null}</div><Button type="button" size="sm" variant="outline" disabled={mutationBusy || !removable} onClick={() => setDeleteOpen(true)}><Trash2Icon /> {i18n.t("settings:loupistSettings.removeLoupist")}</Button></section>
           </div>
         ) : <div className="agent-editor-empty"><p>{i18n.t("settings:loupistSettings.selectALoupistToEditIt")}</p></div>}

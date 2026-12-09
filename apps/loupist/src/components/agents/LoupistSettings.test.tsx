@@ -11,7 +11,7 @@ it("offers global Retry when a focus reload fails after a failed capability togg
   vi.spyOn(bridge, "loupistCapabilityDisable").mockRejectedValueOnce(new Error("Toggle failed."));
   render(<LoupistSettings catalog={null} onChanged={vi.fn()} onBack={vi.fn()} onManageProviders={vi.fn()} bridge={bridge} selectedAgent={agents[0]} mutationBusy={false} mutationError={null} onOpenMarketplace={vi.fn()} onDelete={vi.fn()} onAgentUpdated={vi.fn()} />);
   const user = userEvent.setup();
-  await user.click(document.querySelector('[data-loupist-section="capabilities"] > summary')!);
+  await user.click(document.querySelector('[data-loupist-nav="capabilities"]')!);
   await user.click(await screen.findByRole("switch", { name: "World Bank Indicators: enabled" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Toggle failed.");
   catalog.mockRejectedValueOnce(new Error("Configuration reload failed."));
@@ -28,7 +28,7 @@ it("preserves capability search, filter and confirmation through configuration a
   const props = { catalog: null, onChanged: vi.fn(), onBack: vi.fn(), onManageProviders: vi.fn(), bridge, selectedAgent: agents[0], mutationBusy: false, mutationError: null, onOpenMarketplace: vi.fn(), onDelete: vi.fn(), onAgentUpdated: vi.fn() };
   const view = render(<LoupistSettings {...props} />);
   const user = userEvent.setup();
-  await user.click(document.querySelector('[data-loupist-section="capabilities"] > summary')!);
+  await user.click(document.querySelector('[data-loupist-nav="capabilities"]')!);
   const research = await screen.findByRole("switch", { name: "Research: enabled" });
   const search = screen.getByRole("searchbox", { name: "Search skills and connections" });
   await user.type(search, "Research");
@@ -60,13 +60,13 @@ it("searches the selected Loupist’s capabilities and reveals that Loupist’s 
   ]);
   render(<ExtensionAvailabilityProvider value={{ userSkills: true, customConnections: false }}><LoupistSettings catalog={null} onChanged={vi.fn()} onBack={vi.fn()} onManageProviders={vi.fn()} bridge={bridge} selectedAgent={selectedAgent} mutationBusy={false} mutationError={null} onOpenMarketplace={vi.fn()} onDelete={vi.fn()} onAgentUpdated={vi.fn()} /></ExtensionAvailabilityProvider>);
   const user = userEvent.setup();
-  await user.click(document.querySelector('[data-loupist-section="capabilities"] > summary')!);
+  await user.click(document.querySelector('[data-loupist-nav="capabilities"]')!);
   expect(await screen.findByRole("switch", { name: "Filing comparison: enabled" })).toBeChecked();
   await user.type(screen.getByRole("searchbox", { name: "Search skills and connections" }), "cash flows");
   expect(screen.queryByRole("switch", { name: "Filing comparison: enabled" })).toBeNull();
   expect(screen.getByRole("switch", { name: "Valuation: disabled" })).not.toBeChecked();
   const workspace = document.querySelector<HTMLElement>('[data-loupist-section="workspace"]')!;
-  await user.click(workspace.querySelector("summary")!);
+  await user.click(document.querySelector('[data-loupist-nav="workspace"]')!);
   // The disclosure's title is the block's only heading.
   expect(within(workspace).queryByRole("heading")).toBeNull();
   await user.click(within(workspace).getByRole("button", { name: "Reveal in Finder" }));
@@ -79,7 +79,7 @@ it("lists Skill Creator last under Advanced, as Settings › Skills does", async
   const agents = await bridge.loupistList();
   render(<ExtensionAvailabilityProvider value={{ userSkills: true, customConnections: false }}><LoupistSettings catalog={null} onChanged={vi.fn()} onBack={vi.fn()} onManageProviders={vi.fn()} bridge={bridge} selectedAgent={agents[0]} mutationBusy={false} mutationError={null} onOpenMarketplace={vi.fn()} onDelete={vi.fn()} onAgentUpdated={vi.fn()} /></ExtensionAvailabilityProvider>);
   const user = userEvent.setup();
-  await user.click(document.querySelector('[data-loupist-section="capabilities"] > summary')!);
+  await user.click(document.querySelector('[data-loupist-nav="capabilities"]')!);
   const creator = await screen.findByRole("switch", { name: /^Skill Creator:/ });
   const list = creator.closest(".agent-capability-list")!;
   const switches = within(list as HTMLElement).getAllByRole("switch");
@@ -95,7 +95,7 @@ it("filters capabilities by availability and opens the selected connection’s d
   const openConnection = vi.fn();
   render(<LoupistSettings catalog={null} onChanged={vi.fn()} onBack={vi.fn()} onManageProviders={vi.fn()} bridge={bridge} selectedAgent={agents[0]} mutationBusy={false} mutationError={null} onOpenMarketplace={openConnection} onDelete={vi.fn()} onAgentUpdated={vi.fn()} />);
   const user = userEvent.setup();
-  await user.click(document.querySelector('[data-loupist-section="capabilities"] > summary')!);
+  await user.click(document.querySelector('[data-loupist-nav="capabilities"]')!);
   await screen.findByRole("switch", { name: "Research: enabled" });
   await user.click(screen.getByRole("radio", { name: "Needs setup" }));
   expect(screen.queryByRole("switch", { name: "Research: enabled" })).toBeNull();
@@ -117,7 +117,7 @@ it("shows the unavailable workspace and blocks mutations until it is reconnected
   const reconnect = vi.fn();
   const skillCatalog = vi.spyOn(bridge, "agentSkillCatalog");
   render(<LoupistSettings catalog={null} onChanged={vi.fn()} onBack={vi.fn()} onManageProviders={vi.fn()} bridge={bridge} selectedAgent={selectedAgent} mutationBusy={false} mutationError={null} onReconnect={reconnect} onOpenMarketplace={vi.fn()} onDelete={vi.fn()} onAgentUpdated={vi.fn()} />);
-  await userEvent.click(document.querySelector('[data-loupist-section="workspace"] > summary')!);
+  await userEvent.click(document.querySelector('[data-loupist-nav="workspace"]')!);
   expect(screen.getByLabelText("Workspace folder")).toHaveTextContent(selectedAgent.workspace_path);
   expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
   expect(screen.getByRole("button", { name: "Remove Loupist" })).toBeDisabled();
@@ -132,7 +132,7 @@ it("keeps a failed tool toggle unchanged and lets the user retry", async () => {
   const disable = vi.spyOn(bridge, "loupistCapabilityDisable").mockRejectedValueOnce(new Error("Workspace is temporarily busy."));
   render(<LoupistSettings catalog={null} onChanged={vi.fn()} onBack={vi.fn()} onManageProviders={vi.fn()} bridge={bridge} selectedAgent={agents[0]} mutationBusy={false} mutationError={null} onOpenMarketplace={vi.fn()} onDelete={vi.fn()} onAgentUpdated={vi.fn()} />);
   const user = userEvent.setup();
-  await user.click(document.querySelector('[data-loupist-section="capabilities"] > summary')!);
+  await user.click(document.querySelector('[data-loupist-nav="capabilities"]')!);
   await user.click(await screen.findByRole("switch", { name: "World Bank Indicators: enabled" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Workspace is temporarily busy.");
   expect(screen.getByRole("switch", { name: "World Bank Indicators: enabled" })).toBeChecked();
@@ -194,7 +194,7 @@ it("opens standing instructions from Learning settings and returns focus on clos
   const [loupist] = await bridge.loupistList();
   render(<LoupistSettings catalog={null} onChanged={vi.fn()} onBack={vi.fn()} onManageProviders={vi.fn()} bridge={bridge} selectedAgent={loupist} mutationBusy={false} mutationError={null} onOpenMarketplace={vi.fn()} onDelete={vi.fn()} onAgentUpdated={vi.fn()} />);
   const user = userEvent.setup();
-  await user.click(document.querySelector('[data-loupist-section="learning"] > summary')!);
+  await user.click(document.querySelector('[data-loupist-nav="learning"]')!);
   const standingTrigger = screen.getByRole("button", { name: "Saved preferences" });
   await user.click(standingTrigger);
   expect(await screen.findByRole("dialog", { name: "Saved preferences" })).toBeVisible();

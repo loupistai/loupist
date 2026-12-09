@@ -3,6 +3,7 @@
 .app-stage-main:has(> .loupist-settings-page-layer) { position: relative; }
 .loupist-settings-page-layer { position: absolute; inset: 0; z-index: calc(var(--gg-z-sticky) + 2); background: var(--gg-color-bg-app); }
 .loupist-settings-heading, .loupist-settings-sections, .loupist-settings-body { width: min(100%, 800px); margin-inline: auto; }
+.loupist-settings-body { container-type: inline-size; container-name: settings-page; }
 .loupist-settings-heading { display: grid; justify-items: start; gap: var(--gg-space-2); margin-bottom: var(--gg-space-5); }
 /* The heading names the Loupist; a long name wraps instead of running past the column. */
 .loupist-settings-heading h1 { max-width: 100%; font-size: var(--gg-text-title); font-weight: var(--gg-weight-semibold); line-height: var(--gg-leading-heading); overflow-wrap: anywhere; }
@@ -10,8 +11,9 @@
 /* Back's arrow lines up with the heading and the column below; the ghost button's padding hangs into the margin. */
 .loupist-settings-heading [data-loupist-settings-back] { margin-inline-start: -0.625rem; }
 .loupist-settings-sections { display: flex; flex-wrap: wrap; gap: var(--gg-space-1) var(--gg-space-3); margin-bottom: var(--gg-space-5); }
-/* A jump list of links, not tabs (chat design change 29). */
+/* Section buttons. The open section is underlined. */
 .loupist-settings-sections button { height: auto; min-height: var(--gg-size-control-sm); padding-inline: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-control); font-weight: var(--gg-weight-regular); }
+.loupist-settings-sections button[aria-pressed="true"] { color: var(--gg-color-text-primary); font-weight: var(--gg-weight-medium); text-decoration: underline; text-underline-offset: 0.2em; }
 .loupist-settings-sections button:hover { background: transparent; color: var(--gg-color-text-primary); text-decoration: underline; }
 .loupist-settings-body [data-loupist-section] { scroll-margin-top: var(--gg-space-5); }
 .loupist-learning-switch small { display: block; }

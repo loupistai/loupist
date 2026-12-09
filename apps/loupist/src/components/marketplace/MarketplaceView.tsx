@@ -42,6 +42,13 @@ type Props = {
 
 type FreeFilter = "all" | MarketplaceFreeState;
 type StatusFilter = "all" | "ready" | "attention";
+type MarketFilter = "all" | "global" | "korea" | "us" | "crypto";
+const MARKET_VALUES: Record<Exclude<MarketFilter, "all">, readonly string[]> = {
+  global: ["Global"],
+  korea: ["South Korea", "Korea"],
+  us: ["United States", "US"],
+  crypto: ["Crypto"],
+};
 
 const FREE_FILTERS: Array<{ id: FreeFilter; label: string }> = [
   { id: "all", get label() { return i18n.t("connections:marketplaceView.allAccess"); } },
@@ -83,6 +90,7 @@ export function MarketplaceView({ bridge, loupists = [], currentLoupistId, initi
   const [permissionError, setPermissionError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<MarketplaceSnapshot | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [marketFilter, setMarketFilter] = useState<MarketFilter>("all");
   const [query, setQuery] = useState("");
   const [freeFilter, setFreeFilter] = useState<FreeFilter>("all");
   const [error, setError] = useState<string | null>(null);
@@ -162,11 +170,12 @@ export function MarketplaceView({ bridge, loupists = [], currentLoupistId, initi
       const state = connectionState(connectorById.get(entry.id));
       return (freeFilter === "all" || entry.free_state === freeFilter) &&
         (statusFilter === "all" || (statusFilter === "ready" ? state === "ready" : CONNECTION_STATES[state].needsAttention)) &&
+        (marketFilter === "all" || entry.markets.some(market => MARKET_VALUES[marketFilter].includes(market))) &&
         (!normalizedQuery || entrySearchText(entry).includes(normalizedQuery));
     });
     return matching;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the interface language is the recompute trigger; `i18n` itself is not reactive.
-  }, [freeFilter, query, snapshot, statusFilter, connectorById, activeLanguage.language]);
+  }, [freeFilter, marketFilter, query, snapshot, statusFilter, connectorById, activeLanguage.language]);
   const [followedMarkets, setFollowedMarkets] = useState<ReadonlyMap<string, number>>(new Map());
   useEffect(() => {
     if (!currentLoupistId) { setFollowedMarkets(new Map()); return undefined; }
@@ -302,6 +311,9 @@ export function MarketplaceView({ bridge, loupists = [], currentLoupistId, initi
               <SegmentedControlItem value="all">{i18n.t("connections:marketplaceView.allConnections")}</SegmentedControlItem>
               <SegmentedControlItem value="ready">{i18n.t("connections:marketplaceView.readyToUse")}</SegmentedControlItem>
               <SegmentedControlItem value="attention">{i18n.t("connections:marketplaceView.needsAttention")}{attentionCount ? <span className="marketplace-filter-count"> {formatNumber(attentionCount)}</span> : null}</SegmentedControlItem>
+            </SegmentedControl>
+            <SegmentedControl value={marketFilter} onValueChange={value => setMarketFilter(value as MarketFilter)} aria-label={i18n.t("connections:marketplaceView.marketFilter")}>
+              {(["all", "global", "korea", "us", "crypto"] as const).map(market => <SegmentedControlItem key={market} value={market}>{i18n.t(`connections:marketplaceView.market.${market}`)}</SegmentedControlItem>)}
             </SegmentedControl>
           <div className="marketplace-controls">
             <label className="marketplace-search">

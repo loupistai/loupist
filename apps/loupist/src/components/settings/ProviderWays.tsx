@@ -16,6 +16,7 @@ import "@/styles/connect.css";
  */
 export const SIGN_IN_LABEL = { openai: "wizard.chatgpt", xai: "wizard.supergrok" } as const;
 const SIGN_IN_LABELS: Partial<Record<string, (typeof SIGN_IN_LABEL)[keyof typeof SIGN_IN_LABEL]>> = SIGN_IN_LABEL;
+export const signInLabelKey = (provider: string) => SIGN_IN_LABELS[provider] ?? null;
 const SIGN_IN_NOTE: Partial<Record<string, "wizard.chatgptNote">> = { openai: "wizard.chatgptNote" };
 const KEY_NOTE: Partial<Record<string, "wizard.upstageNote" | "wizard.openrouterNote">> = { upstage: "wizard.upstageNote", openrouter: "wizard.openrouterNote" };
 
@@ -76,7 +77,7 @@ export function ProviderWays({ catalog, omitSignIn = [], includeMore, disabled, 
   const keys = FEATURED_KEY_ROWS.filter(id => id === "upstage" || find(id)?.api_key);
   const upstage = (catalog?.custom_providers ?? []).find(item => isUpstageEndpoint(item.base_url));
   const more = includeMore ? providers.filter(option => option.group === "more" && option.api_key && !FEATURED_KEY_ROWS.includes(option.id)) : [];
-  const signInLabel = (id: string) => { const key = SIGN_IN_LABELS[id]; return key ? t(key) : find(id)?.oauth?.label ?? id; };
+  const signInLabel = (id: string) => { const key = signInLabelKey(id); return key ? t(key) : find(id)?.oauth?.label ?? id; };
   return <div className="connect-ways">
     {signIn.length ? <><GroupLabel>{t("wizard.groupSignIn")}</GroupLabel>
       {signIn.map(id => { const note = SIGN_IN_NOTE[id]; return <Row key={id} id={`sign-in-${id}`} label={signInLabel(id)} note={note ? t(note) : undefined}

@@ -66,10 +66,9 @@ export function settingsScenarios({ base, select, settings, until }: Helpers): P
           const remove = await until(() => select(".agent-removal-card button") as HTMLButtonElement | null, "Remove action did not load");
           remove.click();
         } else {
-          const summary = await until(() => select(`[data-loupist-section="${section}"] > summary`) as HTMLElement | null, "Loupist section did not load");
-          summary.click();
-          summary.scrollIntoView?.({ block: "start" });
-          await until(() => select(`[data-loupist-section="${section}"][open]`), "Loupist section did not open");
+          const opener = await until(() => select(`[data-loupist-nav="${section}"]`) as HTMLElement | null, "Loupist section did not load");
+          opener.click();
+          await until(() => select(`[data-loupist-section="${section}"]:not([hidden])`), "Loupist section did not open");
         }
       }), setup: prepareFixture,
     })),

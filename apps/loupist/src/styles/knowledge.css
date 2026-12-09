@@ -256,7 +256,12 @@
 /* Memory references also appear in Chat and the workspace preview. */
 .knowledge-processing-form > fieldset { display: block; min-width: 0; }
 .knowledge-processing-form > fieldset > legend { width: 100%; }
+.knowledge-processing-form { container-type: inline-size; container-name: world-processing; }
 .knowledge-processing-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gg-space-4); }
+/* token-exception: breakpoint; vars unsupported in query conditions */
+@container world-processing (max-width: 480px) {
+  .knowledge-processing-fields { grid-template-columns: minmax(0, 1fr); }
+}
 .knowledge-processing-fields > label { display: grid; gap: 6px; min-width: 0; }
 .world-processing-summary { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-2); }
 .world-processing-status { display: flex; flex-wrap: wrap; gap: var(--gg-space-2); align-items: center; margin-block: var(--gg-space-3) var(--gg-space-5); font-size: var(--gg-text-meta); }
@@ -367,6 +372,8 @@ article[data-source-id][tabindex="-1"]:focus { outline: none; }
 .anchor-row-main { display: grid; gap: var(--gg-space-2); min-width: 0; }
 .anchor-row-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gg-space-2); min-width: 0; }
 .anchor-row-toggle { flex: 1; justify-content: flex-start; min-width: 0; height: auto; min-height: var(--gg-size-control-sm); white-space: normal; text-align: start; overflow-wrap: anywhere; }
+.anchor-clip { max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.world-processing-held { min-width: 0; overflow-wrap: anywhere; }
 .anchor-row-toggle > svg { flex: none; width: 14px; height: 14px; transition: transform var(--gg-motion-fast) var(--gg-ease-out); }
 .anchor-row-toggle > svg[data-open] { transform: rotate(90deg); }
 .anchor-row-toggle small { color: var(--gg-color-text-secondary); font-weight: var(--gg-weight-regular); }

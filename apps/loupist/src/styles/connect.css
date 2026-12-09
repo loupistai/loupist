@@ -82,9 +82,9 @@
 .connect-field { display: grid; gap: var(--gg-space-2); min-width: 0; }
 .connect-field-label { color: var(--gg-color-text-primary); font-size: var(--gg-text-control); line-height: var(--gg-leading-control); font-weight: var(--gg-weight-medium); }
 .connect-field input:not([type="radio"]):not([type="checkbox"]) { height: var(--gg-size-field); }
-.connect-secret { position: relative; }
-.connect-secret input { padding-right: calc(var(--gg-space-10) + var(--gg-space-3)); }
-.connect-secret-toggle { position: absolute; top: 50%; right: var(--gg-space-1); transform: translateY(-50%); }
+.connect-secret { display: flex; align-items: center; gap: var(--gg-space-2); min-width: 0; }
+.connect-secret input { min-width: 0; flex: 1 1 auto; }
+.connect-secret-toggle { flex: none; }
 .connect-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--gg-space-2); flex: none; }
 /* Fields scroll. The connect or add action stays below them, so a short window does not cover the last field. */
 .connect-sheet .dialog-body:has(.connect-sheet-scroll) { display: flex; flex-direction: column; overflow: hidden; }
@@ -129,7 +129,7 @@
 .connect-test-result { display: flex; align-items: center; gap: var(--gg-space-2); margin: 0; color: var(--gg-color-text-primary); font-size: var(--gg-text-body); line-height: var(--gg-leading-body); animation: connect-rise var(--gg-motion-fast) var(--gg-ease-out); }
 .connect-test-result svg { flex: none; width: 16px; height: 16px; color: var(--gg-color-negative); }
 .connect-test-result[data-outcome="ok"] svg { color: var(--gg-color-positive); }
-.connect-test-models { display: block; min-width: 0; max-height: 240px; margin: 0; padding: 0; overflow-y: auto; border: 0; }
+.connect-test-models { display: block; min-width: 0; max-height: none; margin: 0; padding: 0; overflow-y: auto; border: 0; }
 
 /* 700×560: the primary button and waiting card stay above the fold; the ways scroll inside the step. */
 @media (max-width: 760px) {

@@ -329,7 +329,9 @@
     "accountPlanLimit": "{{name}} 플랜 사용 한도에 도달했습니다",
     "accountPlanNotEligible": "{{name}} 플랜은 외부 앱 연동을 지원하지 않습니다",
     "accountOutOfCredit": "{{name}} 크레딧이 모두 소진되었습니다",
-    "accountDisconnected": "계속하려면 {{name}} 계정을 연결하십시오"
+    "accountDisconnected": "계속하려면 {{name}} 계정을 연결하십시오",
+    "accountReconnect": "다시 연결",
+    "accountReview": "계정 확인"
   },
   "notifications": {
     "finished": "{{loupist}} 작업 완료",

@@ -5,6 +5,8 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { commandErrorCode, errorMessage } from "../../lib/errors";
+import { formatNumber } from "../../i18n/format";
+import type { ProviderModelsVisibilityRequest } from "../../contracts/model";
 import type {
   ConfiguredModel,
   CustomModelProvider,
@@ -16,12 +18,15 @@ import type {
 import { ConnectSheet, type ConnectSheetBridge, type ConnectSheetTarget } from "./ConnectSheet";
 import { ProviderCard, providerCardTitle, stillUsed } from "./ProviderCard";
 import { useUsageSummary } from "./UsageSettings";
+import { WorldDefaultCard } from "./WorldDefaultCard";
 
 export type ModelProviderActions = {
   onLoadModels: (provider: string) => Promise<ModelCatalog>;
   onUpdateModelVisibility: (
     request: ModelVisibilityUpdateRequest,
   ) => Promise<ModelCatalog>;
+  /** One call hides or shows every model of a provider. Absent callers keep the per-model path. */
+  onSetProviderModelsVisibility?: (request: ProviderModelsVisibilityRequest) => Promise<ModelCatalog>;
   /** Signs a built-in provider out; for a Disconnected card it dismisses the leftover record. */
   onDisconnect: (provider: string) => Promise<ModelCatalog>;
   onRemoveCustomProvider: (provider: string) => Promise<ModelCatalog>;
@@ -32,7 +37,10 @@ export type ModelProviderActions = {
 type Props = ModelProviderActions & {
   catalog: ModelCatalog | null;
   loadError: string | null;
-  bridge: ConnectSheetBridge & Pick<LoupistBridge, "providerOpenUsage" | "usageSummary"> & Partial<Pick<LoupistBridge, "providerQuotaRead">>;
+  bridge: ConnectSheetBridge & Pick<LoupistBridge, "providerOpenUsage" | "usageSummary"> & Partial<Pick<LoupistBridge, "providerQuotaRead" | "worldDefaultsGet" | "worldDefaultsSet" | "loupistList" | "knowledgeGraphSettingsGet" | "knowledgeGraphSettingsSet">>;
+  /** Scroll the provider card into view after Needs you asks to reconnect it. */
+  focusProvider?: string | null;
+  onFocusProviderConsumed?: () => void;
   /** The effective Chat default; null or empty means no model is available. */
   chatModelProfileId?: string | null;
   discoverModels?: boolean;
@@ -85,8 +93,11 @@ export function ModelSettingsPanel({
   chatModelProfileId,
   connectTarget,
   onConnectTargetConsumed,
+  focusProvider,
+  onFocusProviderConsumed,
   onLoadModels,
   onUpdateModelVisibility,
+  onSetProviderModelsVisibility,
   onDisconnect,
   onRemoveCustomProvider,
   onCatalogChange,
@@ -101,6 +112,7 @@ export function ModelSettingsPanel({
   const [visibilityBusyId, setVisibilityBusyId] = useState<string | null>(null);
   const [discoveredProviderIds, setDiscoveredProviderIds] = useState<ReadonlySet<string>>(() => new Set());
   const [pendingDisconnect, setPendingDisconnect] = useState<ModelProviderOption | null>(null);
+  const [moveWorld, setMoveWorld] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const operationRef = useRef(0);
@@ -119,6 +131,15 @@ export function ModelSettingsPanel({
     setSheet(connectTarget);
     onConnectTargetConsumed?.();
   }, [connectTarget, onConnectTargetConsumed]);
+
+  useEffect(() => {
+    if (!focusProvider) return;
+    const card = document.querySelector<HTMLElement>(`[data-provider-card="${CSS.escape(focusProvider)}"]`);
+    if (!card) return;
+    card.scrollIntoView({ block: "nearest" });
+    card.querySelector<HTMLButtonElement>("[data-provider-reconnect]")?.focus();
+    onFocusProviderConsumed?.();
+  }, [catalog, focusProvider, onFocusProviderConsumed]);
 
   const options = useMemo(
     () => [...(catalog?.providers ?? []), ...(catalog?.custom_providers ?? []).map(customOption)],
@@ -190,11 +211,15 @@ export function ModelSettingsPanel({
 
   const setProviderVisibility = async (nextProviderId: string, visible: boolean) => {
     if (visibilityBusyId || !catalog) return;
-    const models = modelsForProvider(catalog, nextProviderId);
     setVisibilityBusyId(nextProviderId);
     setError(null);
-    const remainingHidden = new Set(hiddenModels);
     try {
+      if (onSetProviderModelsVisibility) {
+        await onSetProviderModelsVisibility({ provider: nextProviderId, visible_in_chat: visible });
+        return;
+      }
+      const models = modelsForProvider(catalog, nextProviderId);
+      const remainingHidden = new Set(hiddenModels);
       for (const model of models) {
         const currentlyVisible = !remainingHidden.has(model.id);
         if (currentlyVisible === visible) continue;
@@ -209,7 +234,20 @@ export function ModelSettingsPanel({
     }
   };
 
-  const disconnect = async (option: ModelProviderOption) => {
+  const moveChosenWorldModels = async (providerId: string) => {
+    if (!bridge.loupistList || !bridge.knowledgeGraphSettingsGet || !bridge.knowledgeGraphSettingsSet) return;
+    const loupists = await bridge.loupistList();
+    for (const loupist of loupists) {
+      const current = await bridge.knowledgeGraphSettingsGet({ loupistId: loupist.id });
+      const helper = current.settings.helperModelProfileId;
+      const owner = catalog?.models.find(model => model.id === helper)?.provider;
+      if (current.settings.worldModelChoice === "chosen" && owner === providerId) {
+        await bridge.knowledgeGraphSettingsSet({ loupistId: loupist.id, settings: { ...current.settings, worldModelChoice: "recommended" } });
+      }
+    }
+  };
+
+  const disconnect = async (option: ModelProviderOption, migrateWorld = false) => {
     const dismissing = option.status.state === "disconnected";
     if ((!dismissing && option.credential_source !== "saved") || busy || operationActiveRef.current) return;
     operationActiveRef.current = true;
@@ -222,6 +260,7 @@ export function ModelSettingsPanel({
     setError(null);
     setStatus(dismissing ? null : i18n.t(removal ? "settings:modelSettingsPanel.removingLabel" : "settings:modelSettingsPanel.disconnectingLabel", { label }));
     try {
+      if (migrateWorld) await moveChosenWorldModels(option.id);
       await (option.custom ? onRemoveCustomProvider(option.id) : onDisconnect(option.id));
       if (operation !== operationRef.current) return;
       setPendingDisconnect(null);
@@ -247,6 +286,7 @@ export function ModelSettingsPanel({
 
   return (
     <div className="settings-stack">
+      <WorldDefaultCard catalog={catalog} bridge={bridge} onConnect={openSheet} />
       {loadError ? (
         <Alert variant="destructive">
           <KeyRoundIcon />
@@ -305,9 +345,11 @@ export function ModelSettingsPanel({
                 onOpenUsage={(provider) => { void bridge.providerOpenUsage({ provider }).catch((cause) => setError(errorMessage(cause, i18n.t("settings:modelSettingsPanel.providerUpdateFailed")))); }}
                 onRemove={() => {
                   setError(null);
+                  setMoveWorld(false);
                   if (option.status.state === "disconnected") void disconnect(option);
                   else setPendingDisconnect(option);
                 }}
+                onSwitchWorld={() => document.getElementById("world-default-card")?.scrollIntoView({ block: "nearest" })}
                 onSetVisibility={(model_profile_id, visible_in_chat) => void updateVisibility({ model_profile_id, visible_in_chat })}
                 onSetAllVisible={(visible) => void setProviderVisibility(option.id, visible)}
               />
@@ -360,6 +402,11 @@ export function ModelSettingsPanel({
                 : i18n.t("settings:modelSettingsPanel.savedCredentialsWillBeRemoved")}
             </DialogDescription>
           </DialogHeader>
+          {pendingDisconnect && pendingDisconnect.status.used_by.world_models > 0 ? <label className="world-default-migrate">
+            <input type="checkbox" checked={moveWorld} disabled={busy === "disconnect"} onChange={event => setMoveWorld(event.target.checked)} />
+            <span>{i18n.t("settings:modelSettingsPanel.moveWorldToAuto")}</span>
+            <small>{i18n.t("settings:modelSettingsPanel.moveWorldToAutoHelp", { formattedCount: formatNumber(pendingDisconnect.status.used_by.world_models) })}</small>
+          </label> : null}
           {error ? <Alert variant="destructive"><AlertTitle>{i18n.t("settings:modelSettingsPanel.couldNotDisconnectProvider")}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : null}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy === "disconnect"} onClick={() => setPendingDisconnect(null)}>
@@ -369,7 +416,7 @@ export function ModelSettingsPanel({
               variant="destructive"
               disabled={busy === "disconnect" || !pendingDisconnect}
               onClick={() => {
-                if (pendingDisconnect) void disconnect(pendingDisconnect);
+                if (pendingDisconnect) void disconnect(pendingDisconnect, moveWorld);
               }}
             >
               {busy === "disconnect" ? i18n.t("settings:modelSettingsPanel.disconnecting") : i18n.t(pendingDisconnect?.custom ? "settings:modelSettingsPanel.customRemove" : "settings:modelSettingsPanel.disconnect")}

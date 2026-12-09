@@ -127,6 +127,19 @@ to a metered account requires that provider in the configured fallback list.
 The host checks each fallback's current credential and reports which primary
 it replaced. With no eligible fallback, World waits.
 
+Settings › AI accounts shows that default: Auto or the named World model, a
+Subscription or Metered key badge, and the opt-in fallback order. Subscription
+accounts can stand in for each other. A metered key is used only after it is
+added there, and the warning before Add says that adding it is the opt-in.
+While that account needs reconnect, is disconnected, or carries a plan-limit
+or out-of-credit notice, the card offers Reconnect and **Use {account} for now**,
+which puts that account first in the same list. A Loupist on Recommended says
+it follows this app default and uses the same switch. A Chosen Loupist says it
+overrides this Loupist, and the switch pins that account's first World model.
+Disconnecting an account can move Loupists that pinned one of its models back
+to Recommended; that box starts clear. Chat-only accounts stay out of both
+World model menus.
+
 Chosen never changes by itself. When its model is gone or its account is
 disconnected, World says "Choose another AI model", and Settings and the World
 status line offer **Use the recommended model**. A disconnect keeps the provider's
