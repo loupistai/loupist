@@ -196,6 +196,41 @@ it("shows the answer of a run left open while it runs once the run finishes", as
   await vi.waitFor(() => expect(markRead).toHaveBeenCalledWith({ loupistId: loupist.id, runIds: ["run-1"] }), { timeout: 2_000 });
 });
 
+it("keeps the saved-source receipt on a briefing that is not a learning run", async () => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const finished: ScheduledRun = {
+    ...running, status: "succeeded", finished_at_ms: Date.now(), summary: "Chip demand held.", message_id: "answer-saved",
+  };
+  installTasks(bridge, [task(finished)]);
+  const answer: ChatMessage = {
+    id: "answer-saved", role: "assistant", status: "complete", content: "Chip demand held.", created_at: new Date().toISOString(),
+    memory_update: { status: "applied", commitId: "saved", changes: [
+      { recordId: "source-1", kind: "Source", operation: "create", title: "Filing excerpt", knowledge: { kind: "source", recordId: "source-record", revisionId: "source-v1", objectId: "source-1" }, lesson: "Captured.", basis: "Filing", futureUse: "Later." },
+    ] },
+  };
+  const workspace = await bridge.loupistSelect(loupist.id);
+  vi.spyOn(bridge, "loupistSelect").mockImplementation(async () => ({ ...workspace, threads: [{ ...workspace.threads[0]!, id: "chat-run", home: false, messages: [answer] }] }) as LoupistWorkspace);
+  const view = render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} initialRun={finished} initialRunId={finished.run_id} />);
+
+  const receipt = await screen.findByRole("navigation", { name: "What this answer used and saved" });
+  expect(receipt).toHaveTextContent("Memory · 1 learned");
+  expect(screen.queryByText(/^Learned /)).toBeNull();
+  expect(document.querySelector(".schedule-learned")).toBeNull();
+  await user.click(within(receipt).getByRole("button", { name: "Memory · 1 learned" }));
+  expect(screen.getByRole("navigation", { name: "What this answer used and saved" })).toHaveTextContent("Saved 1 source");
+
+  view.unmount();
+  const learning: ScheduledRun = { ...finished, kind: "learning" };
+  installTasks(bridge, [{ ...task(learning), kind: "learning" } as ScheduledTaskListItem]);
+  vi.spyOn(bridge, "memoryLearned").mockResolvedValue([]);
+  render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} initialRun={learning} initialRunId={learning.run_id} />);
+  expect(await screen.findByText("Chip demand held.", { selector: ".message-content p" })).toBeVisible();
+  expect(screen.queryByText(/Memory ·/)).toBeNull();
+  expect(screen.queryByText("Saved 1 source")).toBeNull();
+  expect(document.querySelector(".schedule-learned")).toBeNull();
+});
+
 it("labels a task's prompt in its detail, and hides one that only repeats the title", async () => {
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });

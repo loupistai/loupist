@@ -136,8 +136,13 @@
 .map-claim-history ul { margin:0 0 var(--gg-space-2); padding-inline-start:var(--gg-space-4); color:var(--gg-color-text-secondary); }
 /* Rows scrolled or tabbed into view stop above the sticky Ask bar (its padding, button and disclosure line), not under it. */
 .map-inspector { scroll-padding-bottom:calc(var(--gg-size-control-md) + var(--gg-space-7) + var(--gg-space-8)); }
+/* The body scrolls. The footer is its sibling, flush with the column, so history cannot paint in a gap under the bar. */
+.map-inspector:has(> .map-inspector-body) { display:flex; flex-direction:column; overflow:hidden; padding:0; }
+.map-inspector-body { flex:1 1 auto; min-width:0; min-height:0; overflow-x:hidden; overflow-y:auto; padding:var(--gg-space-5); padding-inline-end:calc(var(--gg-size-control-sm) + var(--gg-space-5)); }
+.map-inspector-body + footer { position:static; flex:none; z-index:var(--gg-z-sticky); margin:0; padding:var(--gg-space-3) var(--gg-space-5); border-top-width:1px; border-top-style:solid; border-top-color:var(--gg-color-border-subtle); background-color:var(--gg-color-bg-raised); }
 .map-entity-history { min-width:0; max-width:100%; }
 .map-inspector .map-entity-history :is(li, p, small, button) { min-width:0; max-width:100%; overflow-wrap:anywhere; white-space:normal; }
+.map-inspector .map-entity-history li > button { display:flex; height:auto; min-height:0; align-items:flex-start; justify-content:flex-start; text-align:left; white-space:normal; }
 .map-empty { position:absolute; inset:var(--map-covered-top, 0px) var(--map-covered-right, 0px) var(--map-overlay-bottom, var(--map-covered-bottom, 0px)) var(--map-covered-left, 0px); display:flex; flex-direction:column; align-items:center; justify-content:center; padding:48px 20px; text-align:center; }.map-empty h2 { max-width:420px; }.map-empty p { max-width:44ch; }.map-empty h2 { font-size:var(--gg-text-heading); line-height:var(--gg-leading-heading); }.map-empty p { color:var(--gg-color-text-secondary); margin:12px 0 20px; line-height:var(--gg-leading-body); }.map-empty > div { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; }
 .map-error { position:relative; z-index:var(--gg-z-panel); background:var(--gg-color-warning-soft); padding:8px 12px; }.map-error ~ .map-status-stack { top:64px; }
 .map-skeleton { position:absolute; inset:0; background:radial-gradient(ellipse at center,var(--gg-color-map-label),transparent 65%); opacity:.06; animation:map-shimmer 1.8s ease-in-out infinite alternate; }
@@ -428,16 +433,19 @@
 @keyframes map-whats-new-in { from { transform:translateX(-24px); opacity:0; } to { transform:none; opacity:1; } }
 @keyframes map-whats-new-fade { from { opacity:0; } }
 @media (prefers-reduced-motion:reduce) { .map-library.map-whats-new { animation:map-whats-new-fade var(--gg-motion-fast) linear; } }
-/* As a bottom sheet the kind and the name share one line and the content keeps most of the
-   height, so the Relationships view is visible at 700×560; the footer scrolls with it. */
+/* As a bottom sheet the kind and the name share one line and the body keeps most of the
+   height, so Relationships stay reachable at 700×560. The footer stays a sibling of that body. */
 @container map (max-width:900px) {
   .map-inspector, .map-inspector:has(> footer) { height:72%; padding:var(--gg-space-3) var(--gg-space-4); }
   .map-inspector:has(> .map-inspector-close) { padding-inline-end:calc(var(--gg-size-control-sm) + var(--gg-space-5)); }
+  .map-inspector:has(> .map-inspector-body) { padding:0; }
+  .map-inspector-body { padding:var(--gg-space-3) var(--gg-space-4); padding-inline-end:calc(var(--gg-size-control-sm) + var(--gg-space-5)); }
   .map-inspector .map-kind-chip { display:inline-flex; vertical-align:middle; margin-right:var(--gg-space-2); }
   .map-inspector h2, .map-workspace .map-inspector h2 { display:inline; margin:0; font-size:var(--gg-text-subtitle); vertical-align:middle; }
   .map-inspector-views { display:flex; width:fit-content; margin-top:var(--gg-space-2); }
-  .map-inspector footer { position:static; margin-inline:calc(var(--gg-space-4) * -1); padding:var(--gg-space-3) var(--gg-space-4) 0; }
+  .map-inspector footer { position:static; padding:var(--gg-space-3) 0 0; }
   .map-inspector { scroll-padding-bottom:0; }
+  .map-inspector-body + footer { margin:0; padding:var(--gg-space-3) var(--gg-space-4); }
 }
 /* An entity's name leads and its kind follows: above the name in the side column, after it on the
    bottom sheet's first line, beside the close control and clear of it. */
