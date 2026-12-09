@@ -144,6 +144,10 @@ pub struct ProviderStatusRow {
 }
 
 impl ProviderStatusRow {
+    pub(super) fn reconnecting_plan(&self) -> bool {
+        self.state == ProviderState::NeedsReconnect && self.credential_kind == CredentialKind::Plan
+    }
+
     /// A connected account with no stored history yet.
     pub fn fresh(provider: &str, kind: CredentialKind, now: i64) -> Self {
         Self::new(provider, kind, now)
@@ -753,7 +757,7 @@ pub fn background_hold(
     if !row.holds_background_work() {
         return BackgroundHold::Clear;
     }
-    if row.probe_may_clear() && probe_due_at(store, &row) <= now {
+    if row.probe_may_clear() && probe_due_at(store, &row).is_ok_and(|due| due <= now) {
         BackgroundHold::ProbeDue
     } else {
         BackgroundHold::Held
@@ -768,37 +772,46 @@ pub fn claim_probe(store: &crate::store::SqliteStore, provider: &str, now: i64) 
 }
 
 /// A window starts when the notice was recorded or when the last probe ran.
-fn probe_due_at(store: &crate::store::SqliteStore, row: &ProviderStatusRow) -> i64 {
+fn probe_due_at(
+    store: &crate::store::SqliteStore,
+    row: &ProviderStatusRow,
+) -> crate::store::StoreResult<i64> {
     let notice_at = row.notice.map_or(0, |notice| notice.at_ms);
-    let probed_at = store
-        .provider_probe_at(&row.provider)
-        .ok()
-        .flatten()
-        .unwrap_or(notice_at);
-    notice_at.max(probed_at).saturating_add(PROBE_WINDOW_MS)
+    let probed_at = store.provider_probe_at(&row.provider)?.unwrap_or(notice_at);
+    Ok(notice_at.max(probed_at).saturating_add(PROBE_WINDOW_MS))
 }
 
-/// When the next probe may start, for the background loop's wait.
-pub fn next_probe_at(store: &crate::store::SqliteStore) -> Option<i64> {
-    store
-        .provider_status_all()
-        .ok()?
+/// The earliest time a background job may probe each limited account.
+pub(crate) fn probe_windows(
+    store: &crate::store::SqliteStore,
+) -> crate::store::StoreResult<BTreeMap<String, (NoticeKind, i64)>> {
+    let mut windows = BTreeMap::new();
+    for row in store
+        .provider_status_all()?
         .into_iter()
         .filter_map(ProviderStatusRow::from_record)
-        .filter(ProviderStatusRow::probe_may_clear)
-        .map(|row| probe_due_at(store, &row))
-        .min()
+    {
+        if let Some(notice) = row.notice.filter(|_| row.probe_may_clear()) {
+            let due = probe_due_at(store, &row)?;
+            let due = store
+                .provider_cooldown_until(&row.provider)?
+                .map_or(due, |until| until.max(due));
+            windows.insert(row.provider, (notice.kind, due));
+        }
+    }
+    Ok(windows)
 }
 
-/// Earliest time held background work may retry (a 30m limit probe or HTTP 429 cooldown expiry).
-pub fn next_background_wake_at(store: &crate::store::SqliteStore, now: i64) -> Option<i64> {
-    let probe = next_probe_at(store);
-    let cooldown = store.provider_cooldown_next_wake(now).ok().flatten();
-    match (probe, cooldown) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (Some(a), None) | (None, Some(a)) => Some(a),
-        (None, None) => None,
-    }
+/// Ready work was offered at the last admission check. Select each future
+/// deadline before taking the minimum so overdue work cannot mask another wake.
+pub fn next_background_wake_at(store: &crate::store::SqliteStore, checked_at: i64) -> Option<i64> {
+    let windows = probe_windows(store).unwrap_or_default();
+    windows
+        .values()
+        .map(|&(_, at)| at)
+        .filter(|&at| at > checked_at)
+        .chain(store.provider_cooldown_next_wake(checked_at).ok().flatten())
+        .min()
 }
 
 /// What still points at a provider: schedules, the Chat default and the World
@@ -1100,7 +1113,10 @@ mod tests {
             background_hold(store, "openai", limited_at),
             BackgroundHold::Held
         );
-        assert_eq!(next_probe_at(store), Some(limited_at + PROBE_WINDOW_MS));
+        assert_eq!(
+            next_background_wake_at(store, limited_at),
+            Some(limited_at + PROBE_WINDOW_MS)
+        );
         let now = limited_at + PROBE_WINDOW_MS;
         assert_eq!(
             background_hold(store, "openai", now),
@@ -1113,7 +1129,10 @@ mod tests {
             background_hold(store, "openai", now + 1),
             BackgroundHold::Held
         );
-        assert_eq!(next_probe_at(store), Some(now + PROBE_WINDOW_MS));
+        assert_eq!(
+            next_background_wake_at(store, now),
+            Some(now + PROBE_WINDOW_MS)
+        );
         assert_eq!(
             background_hold(store, "openai", now + PROBE_WINDOW_MS),
             BackgroundHold::ProbeDue
@@ -1129,7 +1148,7 @@ mod tests {
             background_hold(store, "openai", now + 10 * PROBE_WINDOW_MS),
             BackgroundHold::Held
         );
-        assert_eq!(next_probe_at(store), None);
+        assert_eq!(next_background_wake_at(store, now), None);
     }
 
     #[test]

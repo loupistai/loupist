@@ -153,28 +153,31 @@ impl Offered {
     }
 
     fn billing_class(&self, provider: &str) -> BillingClass {
-        if let Some(row) = self.statuses.get(provider) {
-            if row.credential_kind != CredentialKind::None {
-                return row.credential_kind.billing_class();
-            }
-        }
-        if let Some(opt) = self.view.providers.iter().find(|p| p.id == provider) {
-            if opt.status.credential_kind != CredentialKind::None {
-                return opt.status.credential_kind.billing_class();
-            }
-        }
-        if let Some(custom) = self.view.custom_providers.iter().find(|p| p.id == provider) {
-            if custom.status.credential_kind != CredentialKind::None {
-                return custom.status.credential_kind.billing_class();
-            }
-        }
-        if crate::providers::manifest::spec(provider)
-            .is_some_and(|spec| spec.sign_in.is_some() && spec.api_key.is_none())
-        {
-            BillingClass::IncludedPlan
-        } else {
-            BillingClass::Metered
-        }
+        self.view
+            .providers
+            .iter()
+            .find(|p| p.id == provider)
+            .map(|p| p.status.credential_kind)
+            .or_else(|| {
+                self.view
+                    .custom_providers
+                    .iter()
+                    .find(|p| p.id == provider)
+                    .map(|p| p.status.credential_kind)
+            })
+            .unwrap_or(CredentialKind::None)
+            .billing_class()
+    }
+
+    fn missing_plan(&self, provider: &str) -> bool {
+        self.statuses
+            .get(provider)
+            .is_some_and(ProviderStatusRow::reconnecting_plan)
+            && self
+                .view
+                .providers
+                .iter()
+                .any(|p| p.id == provider && p.credential_source == CredentialSource::Missing)
     }
 
     fn provider_label(&self, provider: &str) -> Option<String> {
@@ -301,6 +304,38 @@ impl Offered {
         })
     }
 
+    fn resolve_primary(
+        &self,
+        provider: &str,
+        primary: Option<WorldModel>,
+        chat_provider: Option<&str>,
+    ) -> RecommendedResolution {
+        let missing_plan = self.missing_plan(provider);
+        if let Some(unhealthy) = self.health(provider) {
+            // A missing grant describes the primary we lost. Only live
+            // credentials can qualify candidates for an included fallback.
+            let billing = if missing_plan {
+                BillingClass::IncludedPlan
+            } else {
+                self.billing_class(provider)
+            };
+            if let Some(fallback) = self.pick_fallback(provider, billing, unhealthy, chat_provider)
+            {
+                return RecommendedResolution {
+                    model: Some(fallback),
+                    fallback_from_provider: Some(provider.into()),
+                    fallback_from_label: self.provider_label(provider),
+                    primary_provider: Some(provider.into()),
+                };
+            }
+        }
+        RecommendedResolution {
+            model: primary,
+            primary_provider: Some(provider.into()),
+            ..Default::default()
+        }
+    }
+
     /// `chat_provider` is the provider of the Chat default, the account the
     /// user evidently uses; the list's own order decides among the rest.
     fn resolve_recommended(&self, chat_provider: Option<&str>) -> RecommendedResolution {
@@ -312,32 +347,7 @@ impl Offered {
         {
             if let Some(primary) = self.build_from_global(pinned) {
                 let primary_provider = primary.provider.clone();
-                let Some(unhealthy) = self.health(&primary_provider) else {
-                    return RecommendedResolution {
-                        model: Some(primary),
-                        fallback_from_provider: None,
-                        fallback_from_label: None,
-                        primary_provider: Some(primary_provider),
-                    };
-                };
-                let primary_billing = self.billing_class(&primary_provider);
-                if let Some(fallback) =
-                    self.pick_fallback(&primary_provider, primary_billing, unhealthy, chat_provider)
-                {
-                    let label = self.provider_label(&primary_provider);
-                    return RecommendedResolution {
-                        model: Some(fallback),
-                        fallback_from_provider: Some(primary_provider.clone()),
-                        fallback_from_label: label,
-                        primary_provider: Some(primary_provider),
-                    };
-                }
-                return RecommendedResolution {
-                    model: Some(primary),
-                    fallback_from_provider: None,
-                    fallback_from_label: None,
-                    primary_provider: Some(primary_provider),
-                };
+                return self.resolve_primary(&primary_provider, Some(primary), chat_provider);
             }
             // Pinned global model is disconnected / unavailable: check opt-in fallback chain first.
             let pinned_provider = pinned
@@ -345,6 +355,9 @@ impl Offered {
                 .map(|(provider, _)| provider)
                 .unwrap_or("")
                 .to_owned();
+            if self.missing_plan(&pinned_provider) {
+                return self.resolve_primary(&pinned_provider, None, chat_provider);
+            }
             if !pinned_provider.is_empty() {
                 for provider in &self.world_config.fallback_providers {
                     if provider == &pinned_provider || self.health(provider).is_some() {
@@ -376,41 +389,21 @@ impl Offered {
                 listed.provider == chat || development_alias(&listed.provider) == Some(chat)
             })
         });
-        let Some(primary) = preferred
-            .chain(DEFAULTS.iter())
-            .find_map(|listed| self.first_offered(listed))
-        else {
-            return RecommendedResolution::default();
-        };
-        let primary_provider = primary.provider.clone();
-        let Some(unhealthy) = self.health(&primary_provider) else {
-            return RecommendedResolution {
-                model: Some(primary),
-                fallback_from_provider: None,
-                fallback_from_label: None,
-                primary_provider: Some(primary_provider),
-            };
-        };
-        let primary_billing = self.billing_class(&primary_provider);
-        if let Some(fallback) =
-            self.pick_fallback(&primary_provider, primary_billing, unhealthy, chat_provider)
-        {
-            let label = self.provider_label(&primary_provider);
-            return RecommendedResolution {
-                model: Some(fallback),
-                fallback_from_provider: Some(primary_provider.clone()),
-                fallback_from_label: label,
-                primary_provider: Some(primary_provider),
-            };
+        for listed in preferred.chain(DEFAULTS.iter()) {
+            if self.missing_plan(&listed.provider) {
+                return self.resolve_primary(&listed.provider, None, chat_provider);
+            }
+            if let Some(primary) = self.first_offered(listed) {
+                let provider = primary.provider.clone();
+                return self.resolve_primary(&provider, Some(primary), chat_provider);
+            }
+            if let Some(alias) =
+                development_alias(&listed.provider).filter(|alias| self.missing_plan(alias))
+            {
+                return self.resolve_primary(alias, None, chat_provider);
+            }
         }
-        // Preserve primary on its unhealthy account so the Loupist pauses cleanly
-        // (and warns the user) rather than billing metered credits without opt-in.
-        RecommendedResolution {
-            model: Some(primary),
-            fallback_from_provider: None,
-            fallback_from_label: None,
-            primary_provider: Some(primary_provider),
-        }
+        RecommendedResolution::default()
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -486,20 +479,7 @@ impl WorldModels {
         let statuses = crate::providers::status::rows(&store);
         let world_config =
             crate::scoped_config::read_world_config(app_data_dir).unwrap_or_default();
-        // NeedsReconnect must not push the World primary anchor onto a later/metered account
-        // before `resolve_recommended` enforces billing-safe fallback rules.
-        let anchor_statuses: BTreeMap<String, ProviderStatusRow> = statuses
-            .iter()
-            .map(|(id, row)| {
-                let mut anchored = row.clone();
-                if anchored.state == ProviderState::NeedsReconnect {
-                    anchored.state = ProviderState::Connected;
-                }
-                (id.clone(), anchored)
-            })
-            .collect();
-        let chat_auto_provider = crate::providers::auto::resolve(&view, &catalog, &anchor_statuses)
-            .map(|choice| choice.model.provider);
+        let chat_auto_provider = crate::providers::auto::world_anchor(&view, &catalog, &statuses);
         Ok(Self {
             catalog,
             offered: Offered {
@@ -548,7 +528,8 @@ impl WorldModels {
                     .iter()
                     .find(|model| {
                         model.id == id
-                            && model.credential_source != CredentialSource::Missing
+                            && (model.credential_source != CredentialSource::Missing
+                                || self.offered.missing_plan(&model.provider))
                             && !self.offered.hidden(model)
                     })
                     .map(|model| model.provider.clone())
@@ -958,6 +939,37 @@ mod tests {
             an_earlier_list_chose("openai-codex", "gpt-6-luna", "high"),
             cfg!(debug_assertions)
         );
+    }
+
+    #[test]
+    fn a_stale_plan_row_does_not_make_a_live_openai_key_an_included_fallback() {
+        let mut offered = offered(vec![
+            model("xai", "grok-4.7"),
+            model("openai", "gpt-6-luna"),
+        ]);
+        for provider in &mut offered.view.providers {
+            match provider.id {
+                "openai" => provider.status.credential_kind = CredentialKind::ApiKey,
+                "xai" => provider.status.credential_kind = CredentialKind::Plan,
+                _ => {}
+            }
+        }
+        let limited = crate::providers::status::transition(
+            Some(ProviderStatusRow::fresh("xai", CredentialKind::Plan, 1)),
+            "xai",
+            crate::providers::status::Trigger::Failure(crate::domain::ChatFailureKind::PlanLimit),
+            2,
+        )
+        .unwrap();
+        offered.statuses.insert("xai".into(), limited);
+        offered.statuses.insert(
+            "openai".into(),
+            ProviderStatusRow::fresh("openai", CredentialKind::Plan, 1),
+        );
+
+        let resolution = offered.resolve_recommended(Some("xai"));
+        assert_eq!(resolution.model.unwrap().provider, "xai");
+        assert!(resolution.fallback_from_provider.is_none());
     }
 
     #[test]

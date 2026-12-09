@@ -188,6 +188,13 @@ An in-process permit excludes concurrent probes. Preparation, runtime launch fai
 dispatch and a confirmed `not_sent` result leave the window available; a completed or uncertain dispatch
 spends it when its outcome is consumed.
 
+The World queue admits one job on the main provider when its probe is due,
+subject to the remaining daily allowance. A successful probe releases the
+provider hold that day. After checking ready work, the scheduler waits for
+the next future probe or cooldown across accounts. A partial HTTP 200 stream
+that ends in an account error keeps its reserved call, even when Pi reports
+zero output tokens.
+
 The catalog exposes its current recommended model in `default_selection`. Global and project configuration snapshots carry the effective `modelSelection`, including a model identity, default flag, supported thinking levels and run controls, and the chosen settings. An unavailable selection has a null model and a typed reason; it occurs only when no account can run a model, or the configuration or catalog cannot be read. The host keeps a composer override for each saved chat in this app profile. When the composer sees that the selected model is hidden, removed or disconnected, it clears the override and uses the Loupist's default. Choosing the Default row also clears the override. [Chat composer](../ui/chat-composer.md#chat-composer).
 
 Each project snapshot can carry a `defaultModelChange` with previous and current identities. Refresh the project configuration when catalog or provider status changes, and acknowledge a displayed change by ID with `model_notice_ack`. The host retains the notice across reads and restart until acknowledgement. The global catalog stores this per-Loupist observation separately from the selected model, using the extensible `app_settings` key space.

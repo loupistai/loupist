@@ -125,13 +125,39 @@ pub fn resolve(
     catalog: &ModelCatalog,
     statuses: &BTreeMap<String, ProviderStatusRow>,
 ) -> Option<AutoChoice> {
+    resolve_ranked(view, catalog, statuses, false)
+}
+
+/// Preserve the Chat provider's place when ranking World primaries. Only the
+/// World resolver decides whether to dispatch on that account or a fallback.
+pub(super) fn world_anchor(
+    view: &ModelCatalogView,
+    catalog: &ModelCatalog,
+    statuses: &BTreeMap<String, ProviderStatusRow>,
+) -> Option<String> {
+    resolve_ranked(view, catalog, statuses, true).map(|choice| choice.model.provider)
+}
+
+fn resolve_ranked(
+    view: &ModelCatalogView,
+    catalog: &ModelCatalog,
+    statuses: &BTreeMap<String, ProviderStatusRow>,
+    world_anchor: bool,
+) -> Option<AutoChoice> {
+    let available = |provider: &str, source| {
+        source != CredentialSource::Missing
+            || (world_anchor
+                && statuses
+                    .get(provider)
+                    .is_some_and(ProviderStatusRow::reconnecting_plan))
+    };
     let hidden = view
         .hidden_model_profile_ids
         .iter()
         .map(String::as_str)
         .collect::<HashSet<_>>();
     let usable = |model: &&ConfiguredModelView| {
-        model.credential_source != CredentialSource::Missing
+        available(&model.provider, model.credential_source)
             && !hidden.contains(model.id.as_str())
             && ![model.model.as_str(), model.name.as_str()]
                 .into_iter()
@@ -141,7 +167,7 @@ pub fn resolve(
     let mut order = view
         .providers
         .iter()
-        .filter(|provider| provider.credential_source != CredentialSource::Missing)
+        .filter(|provider| available(provider.id, provider.credential_source))
         .map(|provider| provider.id.to_owned())
         .chain(
             view.custom_providers
@@ -152,9 +178,10 @@ pub fn resolve(
         .collect::<Vec<_>>();
     // A sign-in that needs reconnecting answers only when no other account can.
     let needs_reconnect = |provider: &str| {
-        statuses
-            .get(provider)
-            .is_some_and(|row| row.state == crate::providers::status::ProviderState::NeedsReconnect)
+        !world_anchor
+            && statuses.get(provider).is_some_and(|row| {
+                row.state == crate::providers::status::ProviderState::NeedsReconnect
+            })
     };
     // Stable sort: providers without a stored date keep catalog order after dated ones.
     order.sort_by_key(|provider| {

@@ -663,22 +663,22 @@ fn a_held_fast_provider_falls_back_without_blocking_background_world_jobs() {
         claim(&case.store, &case.settings, &job.job_id, probe_at).status,
         JOB_RUNNING
     );
+}
 
-    // By contrast, a hold on the main `helper_provider` still holds background jobs.
-    let second_source = source_module(&case.store, owner);
-    let (second_span, second_source_rev) =
-        retain(&case.store, owner, &second_source, None, b"Second filing.");
-    let main_job = add(
-        &case.store,
-        &case.settings,
-        owner,
-        &job.world_record_id,
-        &job.world_revision_id,
-        &second_source,
-        &second_source_rev,
-        &second_span,
-    );
-    let main_job = case.retag(&main_job, JobOrigin::Background, false, DEFAULT_LLM_CALLS);
+#[test]
+fn a_limited_main_provider_admits_one_recovery_job_and_releases_the_same_day_hold() {
+    use crate::providers::status::{
+        record_in, transition, CredentialKind, Trigger, PROBE_WINDOW_MS,
+    };
+    let case = Case::open();
+    let owner = "loupist-a";
+    let main_job = queued(&case.store, &case.settings, owner, b"First filing.");
+    let second = queued(&case.store, &case.settings, "loupist-b", b"Second filing.");
+    case.store
+        .transact(|write| store_settings(write.tx, owner, &case.settings))
+        .unwrap();
+    let limited_at = case.now - PROBE_WINDOW_MS;
+    let probe_at = case.now;
     let main_connected = transition(
         None,
         "openai",
@@ -703,17 +703,39 @@ fn a_held_fast_provider_falls_back_without_blocking_background_world_jobs() {
         "openai",
         Some(ChatFailureKind::PlanLimit),
     );
-    let holds = queued_holds(&case.store.connection, owner, probe_at).unwrap();
+    let before = probe_at - 1;
+    let holds = queued_holds(&case.store.connection, owner, before).unwrap();
     assert_eq!(holds[&main_job.job_id].cause, JobHoldCause::PlanLimit);
-    assert_eq!(holds[&main_job.job_id].provider.as_deref(), Some("openai"));
     assert_eq!(
-        claim(&case.store, &case.settings, &main_job.job_id, probe_at).status,
+        claim(&case.store, &case.settings, &main_job.job_id, before).status,
         JOB_QUEUED
     );
-    assert!(
-        queued_holds(&case.store.connection, owner, tomorrow_noon(probe_at))
-            .unwrap()
-            .is_empty()
+    assert_eq!(
+        claim(&case.store, &case.settings, &main_job.job_id, probe_at).status,
+        JOB_RUNNING
+    );
+    assert_eq!(
+        claim(&case.store, &case.settings, &second.job_id, probe_at).status,
+        JOB_QUEUED
+    );
+    for user_attempt in [false, true] {
+        case.retag(&second, JobOrigin::Chat, user_attempt, DEFAULT_LLM_CALLS);
+        assert_eq!(
+            claim(&case.store, &case.settings, &second.job_id, probe_at).status,
+            JOB_QUEUED
+        );
+    }
+    case.retag(&second, JobOrigin::Background, false, DEFAULT_LLM_CALLS);
+    assert!(record_in(
+        &case.store.connection,
+        case.directory.path(),
+        "openai",
+        Trigger::Success
+    )
+    .unwrap());
+    assert_eq!(
+        claim(&case.store, &case.settings, &second.job_id, probe_at + 1).status,
+        JOB_RUNNING
     );
 }
 

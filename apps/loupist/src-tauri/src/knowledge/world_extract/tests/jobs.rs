@@ -1092,6 +1092,45 @@ fn jobs_seal_the_world_and_its_index_together_and_reuse_stored_entities() {
 }
 
 #[test]
+fn an_incomplete_stream_with_zero_reported_tokens_keeps_its_reserved_call() {
+    use crate::providers::inference::{
+        InferenceFailureKind, ProviderInferenceDisposition, ProviderInferenceReply,
+    };
+    let mut fixture = Fixture::new();
+    let job = fixture.queue("Interrupted filing", SUPPLY);
+    let mut requests = 0;
+    let finished = runtime()
+        .block_on(world_extract::drive_job(
+            &fixture.store,
+            &mut fixture.settings,
+            &job.job_id,
+            "fixture",
+            AT + 1_000,
+            &[],
+            &assets(),
+            |request: Value| {
+                assert_eq!(request["kind"], "llm");
+                requests += 1;
+                std::future::ready(crate::knowledge::graph_inference::provider_reply(
+                    ProviderInferenceReply {
+                        disposition: ProviderInferenceDisposition::Uncertain,
+                        body: json!({"status": "uncertain"}),
+                        usage: Some(json!({"input": 0, "output": 0})),
+                        failure_kind: Some(InferenceFailureKind::IncompleteResponse),
+                        account_hold: None,
+                    },
+                ))
+            },
+        ))
+        .unwrap();
+    assert_eq!(requests, 1);
+    assert_eq!(
+        finished.document.extraction.max_llm_calls,
+        job.document.extraction.max_llm_calls - 1
+    );
+}
+
+#[test]
 fn an_uncertain_paid_call_runs_once_more_then_quarantines_without_touching_the_world_or_index() {
     let mut fixture = Fixture::new();
     let (_, _, script) = two_sources(&mut fixture);

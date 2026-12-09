@@ -457,6 +457,54 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn removing_a_reconnecting_plan_grant_keeps_recommended_on_its_billing_policy() {
+        use crate::providers::status::{record, CredentialKind, Trigger};
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(root.path().join("app"));
+        connect_fixture(&state);
+        let auth_path = state.pi_agent_data_dir().unwrap().join("auth.json");
+        let mut auth: serde_json::Value =
+            serde_json::from_slice(&fs::read(&auth_path).unwrap()).unwrap();
+        auth["openai"] = serde_json::json!({"type": "oauth", "access": "fixture", "refresh": "fixture", "expires": 1_900_000_000_000_u64});
+        fs::write(&auth_path, serde_json::to_vec(&auth).unwrap()).unwrap();
+        record(&state, "openai", Trigger::Connected(CredentialKind::Plan)).unwrap();
+        record(
+            &state,
+            "anthropic",
+            Trigger::Connected(CredentialKind::ApiKey),
+        )
+        .unwrap();
+        let resolve = || WorldModels::load(&state).unwrap().resolve_recommended(None);
+        assert_eq!(resolve().model.unwrap().provider, "openai");
+        record(
+            &state,
+            "openai",
+            Trigger::Failure(crate::domain::ChatFailureKind::NeedsReconnect),
+        )
+        .unwrap();
+        assert_eq!(resolve().model.unwrap().provider, "openai");
+        sign_in(&state, &["anthropic"]);
+        let held = resolve();
+        assert_eq!(held.primary_provider.as_deref(), Some("openai"));
+        assert!(held.model.is_none());
+
+        set_world_defaults(
+            &state,
+            GlobalWorldDefaultsSetRequest {
+                model_profile_id: None,
+                thinking_level: None,
+                run_options: None,
+                fallback_providers: Some(vec!["anthropic".into()]),
+            },
+        )
+        .unwrap();
+        let fallback = resolve();
+        assert_eq!(fallback.model.unwrap().provider, "anthropic");
+        assert_eq!(fallback.fallback_from_provider.as_deref(), Some("openai"));
+        state.graph.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn a_new_loupist_is_recommended_and_a_chosen_model_survives_reopening() {
         let root = tempfile::tempdir().unwrap();
         let state = AppState::for_folder_test(root.path().join("app"));

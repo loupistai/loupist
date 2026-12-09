@@ -261,7 +261,8 @@ and the calls of an earlier quarter hour move to a row of their own (every time
 zone's midnight falls on a quarter hour, so a later time-zone change still
 dates each call right). A plan-limit or out-of-credit
 failure stored on any turn on a provider, an interactive Chat turn included,
-holds background work on that provider for the rest of the local day. A run
+holds background work on that provider until recovery or the end of the local
+day. A limited provider can recover through a [World probe](providers.md#shared-providers-and-world-processing). A run
 stores the provider it was admitted for, so a failed run's plan-limit or
 out-of-credit error holds the provider even when its usage row was lost. When
 the ledger refuses the row of any other such failure (a World attempt's final

@@ -381,14 +381,14 @@ fn claim_maps_in(
         } else {
             0
         };
+        let Ok(available) =
+            allowance::world_remaining(&state, origin, settings.helper_provider.as_deref())
+        else {
+            continue;
+        };
         let daily = if job.document.user_attempt {
             None
         } else {
-            let Ok(available) =
-                allowance::world_remaining(&state, origin, settings.helper_provider.as_deref())
-            else {
-                continue;
-            };
             if available.saturating_add(daily_transfer) < grant {
                 continue;
             }

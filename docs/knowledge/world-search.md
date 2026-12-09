@@ -120,6 +120,13 @@ and World building's status and the run log name that model. A change between tw
 jobs asks nothing of the user. Sources saved while it waited, and work the old
 model could not do, are offered to the new model as after a saved model change.
 
+If the primary subscription needs reconnecting, Recommended keeps it as the
+primary even when its saved grant has expired or disappeared. A limited or
+reconnecting subscription can switch to a healthy included account. A switch
+to a metered account requires that provider in the configured fallback list.
+The host checks each fallback's current credential and reports which primary
+it replaced. With no eligible fallback, World waits.
+
 Chosen never changes by itself. When its model is gone or its account is
 disconnected, World says "Choose another AI model", and Settings and the World
 status line offer **Use the recommended model**. A disconnect keeps the provider's

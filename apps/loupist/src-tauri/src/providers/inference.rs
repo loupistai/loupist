@@ -582,7 +582,16 @@ impl ProviderInferenceService {
                 self.record_diagnostic(observation, "helper", diagnostic.clone());
             }
         }
-        let (mut reply, provider_failure, retry_after_secs) = match reply_file {
+        self.finish_reply(&request.provider, probe.as_ref(), reply_file)
+    }
+
+    fn finish_reply(
+        &self,
+        provider: &str,
+        probe: Option<&ProbePermit>,
+        reply_file: Result<ParsedReply, ()>,
+    ) -> ProviderInferenceReply {
+        let (reply, provider_failure, retry_after_secs) = match reply_file {
             Ok(parsed) => (
                 parsed.reply,
                 parsed.provider_failure,
@@ -590,36 +599,10 @@ impl ProviderInferenceService {
             ),
             Err(()) => (ProviderInferenceReply::uncertain(), None, None),
         };
-        let zero_output_refusal = matches!(
-            provider_failure,
-            Some(
-                ProviderFailure::PlanLimit
-                    | ProviderFailure::OutOfCredit
-                    | ProviderFailure::PlanNotEligible
-                    | ProviderFailure::NeedsReconnect
-                    | ProviderFailure::RateLimited
-            )
-        ) && usage_has_zero_output(reply.usage.as_ref());
-        if reply.disposition == ProviderInferenceDisposition::Uncertain && zero_output_refusal {
-            reply.disposition = ProviderInferenceDisposition::AccountRefused;
-            if let Some(body) = reply.body.as_object_mut() {
-                body.insert("status".into(), json!("account_refused"));
-            }
-        }
-        reply.account_hold = match provider_failure {
-            Some(ProviderFailure::PlanLimit) => Some(AccountHold::PlanLimit),
-            Some(ProviderFailure::OutOfCredit) => Some(AccountHold::OutOfCredit),
-            _ => None,
-        };
-        if let Some(probe) = &probe {
+        if let Some(probe) = probe {
             probe.record_reply(&self.store, reply.disposition, crate::commands::now_ms());
         }
-        self.record_outcome(
-            &request.provider,
-            &reply,
-            provider_failure,
-            retry_after_secs,
-        );
+        self.record_outcome(provider, &reply, provider_failure, retry_after_secs);
         reply
     }
 
@@ -871,14 +854,6 @@ pub(super) struct ParsedReply {
     pub retry_after_secs: Option<u32>,
 }
 
-fn usage_has_zero_output(usage: Option<&Value>) -> bool {
-    usage
-        .and_then(|value| value.get("output"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
-        == 0
-}
-
 fn valid_retry_headers(headers: &Value) -> bool {
     headers.as_object().is_some_and(|map| {
         map.len() <= 16
@@ -948,19 +923,26 @@ fn read_reply(path: &Path) -> Result<ParsedReply, ()> {
         result.provider_error.as_deref().unwrap_or(""),
         crate::commands::now_ms(),
     );
+    let provider_failure = result
+        .provider_error
+        .as_deref()
+        .map(ProviderFailure::classify);
+    // The HTTP adapter owns dispatch certainty. Even a partial stream can
+    // report zero output tokens and a recognizable account error.
     Ok(ParsedReply {
         reply: ProviderInferenceReply {
             disposition: result.disposition,
             body: result.body,
             usage: result.usage,
             failure_kind: result.failure_kind,
-            account_hold: None,
+            account_hold: match provider_failure {
+                Some(ProviderFailure::PlanLimit) => Some(AccountHold::PlanLimit),
+                Some(ProviderFailure::OutOfCredit) => Some(AccountHold::OutOfCredit),
+                _ => None,
+            },
         },
         diagnostic,
-        provider_failure: result
-            .provider_error
-            .as_deref()
-            .map(ProviderFailure::classify),
+        provider_failure,
         retry_after_secs,
     })
 }
@@ -1174,6 +1156,27 @@ mod tests {
             .contains("subscription_sharing"));
         assert_eq!(reply.disposition, ProviderInferenceDisposition::Completed);
         assert_eq!(reply.usage.as_ref(), Some(&ordinary["usage"]));
+    }
+
+    #[test]
+    fn a_partial_stream_rate_limit_keeps_the_adapter_disposition_despite_zero_usage() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("reply");
+        crate::fs::artifact_trust::ensure_private_regular_file(&path).unwrap();
+        let partial = json!({"protocol": PROTOCOL, "type": "inference", "disposition": "uncertain",
+            "body": {"status": "uncertain"}, "usage": {"output": 0}, "failure_kind": "incomplete_response",
+            "provider_error": "rate_limit_exceeded"});
+        std::fs::write(&path, serde_json::to_vec(&partial).unwrap()).unwrap();
+        let state = AppState::for_test(dir.path().join("app"));
+        let service = ProviderInferenceService::from_state(&state).unwrap();
+        let reply = service.finish_reply("openai", None, read_reply(&path));
+        assert!(crate::providers::status::rate_limit_until(
+            &state.store,
+            "openai",
+            crate::commands::now_ms()
+        )
+        .is_some());
+        assert_eq!(reply.disposition, ProviderInferenceDisposition::Uncertain);
     }
 
     #[test]

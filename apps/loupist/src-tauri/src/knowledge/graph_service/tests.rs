@@ -16,6 +16,29 @@ fn supervised(directory: &Path, resources: Option<PathBuf>) -> (GraphSupervisor,
     (supervisor, KnowledgeStore::attach(store, blobs))
 }
 
+#[test]
+fn an_overdue_probe_keeps_another_providers_future_cooldown_wake() {
+    use crate::providers::status::{record_rate_limit, transition, Trigger, PROBE_WINDOW_MS};
+    let directory = tempfile::tempdir().unwrap();
+    let (supervisor, _) = supervised(directory.path(), None);
+    let inner = &supervisor.inner;
+    let now = now_ms();
+    let limited = transition(
+        None,
+        "openai",
+        Trigger::Failure(crate::domain::ChatFailureKind::PlanLimit),
+        now - PROBE_WINDOW_MS - 10,
+    )
+    .unwrap();
+    inner
+        .store
+        .provider_status_transition("openai", |_| Some((&limited).into()))
+        .unwrap();
+    record_rate_limit(&inner.store, "anthropic", Some(45), now).unwrap();
+    assert_eq!(inner.next_store_wake(now - 11), Some(now - 10));
+    assert_eq!(inner.next_store_wake(now), Some(now + 45_000));
+}
+
 #[tokio::test]
 async fn only_the_last_supervisor_owner_cancels_and_releases_its_background_loop() {
     let directory = tempfile::tempdir().unwrap();

@@ -1,6 +1,6 @@
 //! One local-day calculation for scheduled Chat, World claims and Usage.
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Mutex, MutexGuard},
 };
 
@@ -168,6 +168,10 @@ pub(crate) struct AllowanceState {
     #[cfg_attr(test, ts(skip))]
     learning_limit: u32,
     pub provider_holds: BTreeMap<String, Hold>,
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    // A due and unreserved probe has an entry with no hold.
+    world_probe_holds: BTreeMap<String, Option<Hold>>,
 }
 
 impl AllowanceState {
@@ -226,17 +230,22 @@ pub(crate) fn world_remaining(
     origin: WorldOrigin,
     provider: Option<&str>,
 ) -> Result<u32, Hold> {
-    match origin {
-        WorldOrigin::Background => {
-            if let Some(hold) = provider.and_then(|id| state.provider_holds.get(id)) {
-                return Err(hold.clone());
-            }
-            Ok(state
-                .background_remaining()
-                .min(state.world_share.remaining()))
+    if let Some(provider) = provider {
+        let hold = match state.world_probe_holds.get(provider) {
+            Some(probe_hold) => probe_hold.as_ref(),
+            None if origin == WorldOrigin::Background => state.provider_holds.get(provider),
+            None => None,
+        };
+        if let Some(hold) = hold {
+            return Err(hold.clone());
         }
-        WorldOrigin::Chat => Ok(state.world_chat.remaining()),
     }
+    Ok(match origin {
+        WorldOrigin::Background => state
+            .background_remaining()
+            .min(state.world_share.remaining()),
+        WorldOrigin::Chat => state.world_chat.remaining(),
+    })
 }
 
 #[derive(Clone)]
@@ -256,6 +265,7 @@ struct Reserved {
     /// it can have spent, and keeps the provider hold its failure recorded.
     ended_runs: Vec<EndedRun>,
     learning_running: bool,
+    running_world_providers: BTreeSet<String>,
     world_background: u64,
     world_chat: u64,
 }
@@ -309,13 +319,21 @@ impl Reserved {
         let mut attempts = connection.prepare(
             "SELECT json_extract(payload_json, '$.origin'),
                     coalesce(json_extract(payload_json, '$.dailyLlmCalls'),
-                             json_extract(payload_json, '$.extraction.maxLlmCalls'), 0)
+                             json_extract(payload_json, '$.extraction.maxLlmCalls'), 0),
+                    json_extract(payload_json, '$.extraction.modelProfile')
              FROM knowledge_graph_outbox WHERE status = 'running' AND json_valid(payload_json)",
         )?;
         for row in attempts.query_map([], |row| {
-            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, u32>(1)?))
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, u32>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
         })? {
-            let (origin, calls) = row?;
+            let (origin, calls, profile) = row?;
+            if let Some((provider, _)) = profile.as_deref().and_then(|p| p.split_once('/')) {
+                self.running_world_providers.insert(provider.to_owned());
+            }
             let calls = u64::from(calls);
             if origin.as_deref() == Some("chat") {
                 self.world_chat = self.world_chat.saturating_add(calls);
@@ -333,6 +351,7 @@ impl Reserved {
 pub(crate) struct Admission<'a> {
     store: &'a SqliteStore,
     reserved: Reserved,
+    probe_windows: BTreeMap<String, (crate::providers::status::NoticeKind, i64)>,
     _claims: MutexGuard<'static, ()>,
 }
 
@@ -353,6 +372,7 @@ impl<'a> Admission<'a> {
         Ok(Self {
             store,
             reserved,
+            probe_windows: crate::providers::status::probe_windows(store)?,
             _claims: claims,
         })
     }
@@ -428,6 +448,7 @@ impl<'a> Admission<'a> {
                     .saturating_add(current.world_background),
             },
             provider_holds: BTreeMap::new(),
+            world_probe_holds: BTreeMap::new(),
         };
         let recorded: std::collections::BTreeSet<String> =
             rows.iter().map(|row| row.data.run_id.clone()).collect();
@@ -531,6 +552,28 @@ impl<'a> Admission<'a> {
                     provider: Some(provider),
                 },
             );
+        }
+        // A running World job owns the opportunity until it releases its
+        // reservation. Inference spends the window only after actual dispatch.
+        for (provider, &(notice, due)) in &self.probe_windows {
+            let hold = if due <= now_ms
+                && !self.reserved.running_world_providers.contains(provider)
+                && !current.running_world_providers.contains(provider)
+            {
+                None
+            } else {
+                let reason = match notice {
+                    crate::providers::status::NoticeKind::PlanLimit => HoldReason::PlanLimit,
+                    crate::providers::status::NoticeKind::OutOfCredit => HoldReason::OutOfCredit,
+                    crate::providers::status::NoticeKind::PlanNotEligible => continue,
+                };
+                Some(Hold {
+                    reason,
+                    local_day: day.to_string(),
+                    provider: Some(provider.clone()),
+                })
+            };
+            state.world_probe_holds.insert(provider.clone(), hold);
         }
         state.background.reserved = running
             .into_values()

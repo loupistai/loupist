@@ -759,8 +759,7 @@ impl Inner {
         // A held account's next probe or rate-limit cooldown also wakes the loop.
         // A wake already due was offered to the last pump.
         let now = now_ms();
-        let next_probe = crate::providers::status::next_background_wake_at(&self.store, now)
-            .filter(|at| *at > now);
+        let next_probe = crate::providers::status::next_background_wake_at(&self.store, checked_at);
         let next_ending = self.endings.next(&self.store, now).unwrap_or_else(|error| {
             eprintln!("Could not reconcile World endings: {error}");
             Some(now.saturating_add(30_000))

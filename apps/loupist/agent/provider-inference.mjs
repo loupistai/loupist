@@ -155,6 +155,7 @@ function failedReply(dispatched, kind, message, { httpStatus = null, timedOut = 
   const accountRefused = dispatched
     && ACCOUNT_REFUSED_STATUSES.has(httpStatus)
     && !(usage.output > 0)
+    && !message?.content?.some((part) => part.text || part.thinking || part.type === "toolCall")
     && !timedOut
     && failure_kind !== "cancelled";
   const disposition = !dispatched ? "not_sent" : accountRefused ? "account_refused" : "uncertain";

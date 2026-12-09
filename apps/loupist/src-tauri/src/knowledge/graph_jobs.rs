@@ -1362,18 +1362,21 @@ fn world_attempt_admission(
     {
         return Ok(Some(0));
     }
-    if document.episode_kind != EPISODE_SPAN || calls == 0 || document.user_attempt {
+    if document.episode_kind != EPISODE_SPAN || calls == 0 {
         return Ok(None);
     }
     let origin = allowance_origin(document);
     let remaining = world_remaining(state, origin, settings.helper_provider.as_deref())?;
+    if document.user_attempt {
+        return Ok(None);
+    }
     if remaining < daily_admission_calls(document, calls) {
         return Err(state.allowance_hold());
     }
     Ok(Some(calls.min(remaining)))
 }
 
-/// A source span the daily allowance will not start. User attempts are never refused.
+/// A source span held by its provider or daily allowance. User attempts bypass the daily limit.
 pub(super) fn world_attempt_hold(
     state: &crate::scheduled_tasks::allowance::AllowanceState,
     job: &GraphJobView,
