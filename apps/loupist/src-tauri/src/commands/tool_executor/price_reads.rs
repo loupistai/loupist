@@ -247,11 +247,12 @@ impl AppToolExecutor {
         } else {
             None
         };
-        saved_read::complete_currency(
+        saved_read::project_saved_price(
             &mut price,
             quoted_currency.as_deref(),
             saved_read::requested_symbol(&current.arguments, &payload),
             asset.reference.as_ref().map(|reference| &reference.fields),
+            Some(&current),
         );
         let market = asset
             .reference

@@ -268,6 +268,139 @@ async fn watchlist_quotes_recover_krw_for_a_saved_kosdaq_price_without_rewriting
     assert_eq!(quotes[0].price.currency_source, CurrencySource::Listing);
     assert_eq!(quotes[0].price.value, 35700.0);
 
+    let page = asset_page_get(
+        app.state(),
+        AssetOpenRequest {
+            loupist_id: A.into(),
+            asset_id: Some(asset.asset_id.clone()),
+            ticker: None,
+            entity_id: None,
+            stored_only: Some(true),
+            as_of: None,
+        },
+    )
+    .unwrap();
+    let page_price = page.current_price.unwrap();
+    assert_eq!(page_price.currency.as_deref(), Some("KRW"));
+    assert_eq!(page_price.currency_source, CurrencySource::Listing);
+    assert_eq!(page_price.value, 35700.0);
+
+    let read = with_assets(&state, A, false, |tx| {
+        assets::model_read(tx, A, asset.clone(), None)
+    })
+    .unwrap();
+    assert_eq!(read["currentPrice"]["currency"], json!("KRW"));
+    assert_eq!(read["currentPrice"]["currencySource"], json!("listing"));
+    assert_eq!(read["currentPrice"]["value"], json!(35700.0));
+
+    let stored = with_assets(&state, A, false, |tx| {
+        saved_read::load(tx, A, &asset.asset_id)
+    })
+    .unwrap()
+    .unwrap();
+    let saved = stored.price.unwrap();
+    assert_eq!(saved.currency, None);
+    assert_eq!(saved.currency_source, CurrencySource::None);
+}
+
+#[tokio::test]
+async fn readers_leave_a_kosdaq_index_level_unitless() {
+    let root = tempfile::tempdir().unwrap();
+    let state = AppState::for_test(root.path().join("app"));
+    crate::commands::tests::seed_profile(
+        &state.store,
+        &crate::commands::tests::profile(A, &root.path().join(A), 1),
+    );
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    app.manage(state.clone());
+    let asset = asset_follow_name(
+        app.state(),
+        AssetFollowNameRequest {
+            loupist_id: A.into(),
+            name: "KOSDAQ".into(),
+            reference: Some(AssetReferenceFields {
+                ticker: Some("KOSDAQ".into()),
+                exchange: Some("kosdaq".into()),
+                security_type: Some("Index".into()),
+                ..Default::default()
+            }),
+            stored_only: Some(true),
+        },
+    )
+    .unwrap();
+    with_assets(&state, A, true, |tx| {
+        assets::ensure_asset_page(tx, A, &asset, now_ms())?;
+        saved_read::save(
+            tx,
+            A,
+            &saved_read::StagedPriceRead {
+                exchange: None,
+                ack_ref: None,
+                expected: None,
+                expected_follow: None,
+                needs_follow: false,
+                history_dataset: None,
+                asset_id: asset.asset_id.clone(),
+                read: serde_json::from_value(json!({
+                    "state": "ready",
+                    "current": {
+                        "tool": "kis_read",
+                        "arguments": {"operation_id": "domestic_stock.inquire_index_price"},
+                        "fields": {"value": "/value", "date": "/date", "currency": null}
+                    }
+                }))?,
+                price: serde_json::from_value(json!({
+                    "value": 850.0,
+                    "date": "2026-12-09",
+                    "currency": null,
+                    "currencySource": "none",
+                    "provider": "kis",
+                    "dataset": {"dataset_id": "fixture", "revision": 1, "digest": "fixture"}
+                }))?,
+                history: Vec::new(),
+            },
+        )
+    })
+    .unwrap();
+
+    let quotes = watchlist_quotes(
+        app.state(),
+        AssetsListRequest {
+            loupist_id: A.into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(quotes.len(), 1);
+    assert_eq!(quotes[0].price.value, 850.0);
+    assert_eq!(quotes[0].price.currency, None);
+    assert_eq!(quotes[0].price.currency_source, CurrencySource::None);
+
+    let page = asset_page_get(
+        app.state(),
+        AssetOpenRequest {
+            loupist_id: A.into(),
+            asset_id: Some(asset.asset_id.clone()),
+            ticker: None,
+            entity_id: None,
+            stored_only: Some(true),
+            as_of: None,
+        },
+    )
+    .unwrap();
+    let page_price = page.current_price.unwrap();
+    assert_eq!(page_price.currency, None);
+    assert_eq!(page_price.currency_source, CurrencySource::None);
+
+    let read = with_assets(&state, A, false, |tx| {
+        assets::model_read(tx, A, asset.clone(), None)
+    })
+    .unwrap();
+    assert!(read["currentPrice"]["currency"].is_null());
+    assert_eq!(read["currentPrice"]["currencySource"], json!("none"));
+    assert_eq!(read["currentPrice"]["value"], json!(850.0));
+
     let stored = with_assets(&state, A, false, |tx| {
         saved_read::load(tx, A, &asset.asset_id)
     })

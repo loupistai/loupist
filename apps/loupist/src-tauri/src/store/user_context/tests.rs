@@ -25,6 +25,70 @@ fn listing(figi: &str) -> AssetReferenceFields {
 }
 
 #[test]
+fn equivalent_korean_boards_reuse_one_followed_listing() {
+    let row = |ticker: &str, exchange: &str| AssetRow {
+        asset_id: format!("ast-{ticker}-{exchange}"),
+        name: "Listing".into(),
+        reference: Some(AssetReference {
+            aliases: Vec::new(),
+            fields: AssetReferenceFields {
+                ticker: Some(ticker.into()),
+                exchange: Some(exchange.into()),
+                ..Default::default()
+            },
+            origin: AssetReferenceOrigin::User,
+        }),
+        followed_at_ms: Some(1),
+        created_at_ms: 1,
+    };
+    let again = |stored: &AssetRow, ticker: &str, exchange: &str| {
+        plan_follow(
+            std::slice::from_ref(stored),
+            "Listing",
+            Some(AssetReferenceFields {
+                ticker: Some(ticker.into()),
+                exchange: Some(exchange.into()),
+                ..Default::default()
+            }),
+            AssetReferenceOrigin::Agent,
+            2,
+        )
+        .unwrap()
+    };
+    let kosdaq = row("005290", "kosdaq");
+    for exchange in ["KQ", "KOSDAQ SE", "코스닥", "kosdaq"] {
+        assert_eq!(
+            again(&kosdaq, "005290", exchange).asset_id,
+            kosdaq.asset_id,
+            "{exchange}"
+        );
+    }
+    let kospi = row("005930", "KP");
+    for exchange in ["kospi", "Korea KOSPI SE", "코스피"] {
+        assert_eq!(
+            again(&kospi, "005930", exchange).asset_id,
+            kospi.asset_id,
+            "{exchange}"
+        );
+    }
+    let konex = row("331920", "KONEX");
+    for exchange in ["KE", "konex", "코넥스"] {
+        assert_eq!(
+            again(&konex, "331920", exchange).asset_id,
+            konex.asset_id,
+            "{exchange}"
+        );
+    }
+    let ks = row("005930", "KS");
+    assert_ne!(again(&ks, "005930", "KQ").asset_id, ks.asset_id);
+    assert_ne!(again(&kosdaq, "058470", "KQ").asset_id, kosdaq.asset_id);
+    assert_ne!(
+        again(&kosdaq, "005290", "South Korea").asset_id,
+        kosdaq.asset_id
+    );
+}
+
+#[test]
 fn a_follow_keeps_the_listing_exchange_name_when_supplied() {
     let store = store();
     let follow = |fields| {

@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::{asset_error, KnowledgeResult};
 use crate::commands::assets::wire::{
     AssetPricePoint, AssetQuoteKind, AssetReferenceFields, AssetStoredPrice, CurrencySource,
-    PriceFields, PriceReadState, RollingDates, SavedPriceRead,
+    PriceFields, PriceReadState, RollingDates, SavedPriceRead, SavedReadCall,
 };
 
 #[derive(Clone, Debug)]
@@ -507,11 +507,76 @@ pub(crate) fn price(
     })
 }
 
+/// KIS index levels are points. These operations stay unitless on read even
+/// when the saved listing names a Korean board.
+const INDEX_PRICE_OPERATIONS: &[&str] = &[
+    "domestic_stock.inquire_index_price",
+    "domestic_stock.inquire_daily_indexchartprice",
+    "domestic_stock.inquire_index_daily_price",
+    "domestic_stock.inquire_time_indexchartprice",
+    "overseas_stock.inquire_time_indexchartprice",
+];
+
+/// Completes a saved price in memory for every reader. An index level stays
+/// unitless. A currency the result already states is kept. This edits `price`
+/// only: it runs no SQL, so a `query_only` transaction can call it.
+pub(crate) fn project_saved_price(
+    price: &mut AssetStoredPrice,
+    quoted: Option<&str>,
+    symbol: Option<&str>,
+    listing: Option<&AssetReferenceFields>,
+    call: Option<&SavedReadCall>,
+) {
+    if unitless_index(listing, call) {
+        if price.currency.is_none() {
+            price.currency_source = CurrencySource::None;
+        }
+        return;
+    }
+    complete_currency(price, quoted, symbol, listing);
+}
+
+fn unitless_index(listing: Option<&AssetReferenceFields>, call: Option<&SavedReadCall>) -> bool {
+    listing
+        .and_then(|fields| fields.security_type.as_deref())
+        .is_some_and(is_index_security)
+        || call.is_some_and(call_is_index_price)
+}
+
+fn is_index_security(value: &str) -> bool {
+    let value = value.trim();
+    value.eq_ignore_ascii_case("index") || value.eq_ignore_ascii_case("equity index")
+}
+
+fn call_is_index_price(call: &SavedReadCall) -> bool {
+    let arguments = &call.arguments;
+    std::iter::once(call.tool.as_str())
+        .chain(
+            [
+                arguments.get("operation_id"),
+                arguments.pointer("/query/operation_id"),
+                arguments.pointer("/operation/id"),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str),
+        )
+        .any(is_index_operation)
+}
+
+fn is_index_operation(id: &str) -> bool {
+    let id = id.trim();
+    INDEX_PRICE_OPERATIONS
+        .iter()
+        .any(|operation| id.eq_ignore_ascii_case(operation))
+}
+
 /// Completes the currency of a price whose own result states none: first the
 /// currency a quote for the same symbol stated when the read was saved, then a
 /// single `BASE-QUOTE` or `BASE/QUOTE` symbol whose quote suffix is a canonical
 /// ISO 4217 code, then the listing the asset is bound to. Otherwise the
-/// currency stays unknown.
+/// currency stays unknown. Readers use [`project_saved_price`], which also
+/// leaves index levels unitless.
 pub(crate) fn complete_currency(
     price: &mut AssetStoredPrice,
     quoted: Option<&str>,
@@ -1149,6 +1214,108 @@ mod tests {
         assert_eq!(
             (stated.currency.as_deref(), stated.currency_source),
             (Some("KRW"), CurrencySource::Result)
+        );
+    }
+
+    #[test]
+    fn an_index_level_stays_unitless_and_a_kosdaq_equity_still_gains_krw() {
+        let unknown = |value: f64| AssetStoredPrice {
+            kind: None,
+            value,
+            date: "2026-12-09".into(),
+            currency: None,
+            currency_source: CurrencySource::None,
+            provider: "kis".into(),
+            source_url: None,
+            dataset: fixture_dataset(),
+        };
+        let call = |arguments: Value| SavedReadCall {
+            tool: "kis_read".into(),
+            server: None,
+            arguments,
+            fields: PriceFields {
+                value: "/value".into(),
+                date: "/date".into(),
+                currency: None,
+                rows: None,
+            },
+            rolling: None,
+        };
+        let project =
+            |price: &mut AssetStoredPrice, listing: AssetReferenceFields, arguments: Value| {
+                project_saved_price(price, None, None, Some(&listing), Some(&call(arguments)));
+            };
+        let kosdaq = listing(Some("kosdaq"), None);
+        let mut equity = unknown(35_700.0);
+        project(
+            &mut equity,
+            AssetReferenceFields {
+                security_type: Some("Common Stock".into()),
+                ..kosdaq.clone()
+            },
+            json!({"operation_id": "domestic_stock.inquire_price", "symbol": "005290"}),
+        );
+        assert_eq!(
+            (equity.currency.as_deref(), equity.currency_source),
+            (Some("KRW"), CurrencySource::Listing)
+        );
+
+        for (security_type, operation) in [
+            (Some("Index"), "domestic_stock.inquire_price"),
+            (Some("equity index"), "domestic_stock.inquire_price"),
+            (Some("Common Stock"), "domestic_stock.inquire_index_price"),
+            (None, "domestic_stock.inquire_daily_indexchartprice"),
+            (None, "domestic_stock.inquire_index_daily_price"),
+            (None, "domestic_stock.inquire_time_indexchartprice"),
+            (None, "overseas_stock.inquire_time_indexchartprice"),
+        ] {
+            let mut level = unknown(850.0);
+            project(
+                &mut level,
+                AssetReferenceFields {
+                    security_type: security_type.map(str::to_owned),
+                    ..kosdaq.clone()
+                },
+                json!({"operation_id": operation}),
+            );
+            assert_eq!(
+                (level.currency.as_deref(), level.currency_source),
+                (None, CurrencySource::None),
+                "{security_type:?} {operation}"
+            );
+        }
+        let mut nested = unknown(850.0);
+        project_saved_price(
+            &mut nested,
+            None,
+            None,
+            Some(&AssetReferenceFields {
+                security_type: Some("Common Stock".into()),
+                ..kosdaq.clone()
+            }),
+            Some(&call(
+                json!({"query": {"operation_id": "domestic_stock.inquire_index_price"}}),
+            )),
+        );
+        assert_eq!(
+            (nested.currency.as_deref(), nested.currency_source),
+            (None, CurrencySource::None)
+        );
+
+        let mut stated = unknown(850.0);
+        stated.currency = Some("USD".into());
+        stated.currency_source = CurrencySource::Result;
+        project(
+            &mut stated,
+            AssetReferenceFields {
+                security_type: Some("Index".into()),
+                ..kosdaq
+            },
+            json!({"query": {"operation_id": "domestic_stock.inquire_index_price"}}),
+        );
+        assert_eq!(
+            (stated.currency.as_deref(), stated.currency_source),
+            (Some("USD"), CurrencySource::Result)
         );
     }
 

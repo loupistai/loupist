@@ -483,6 +483,56 @@ mod tests {
     }
 
     #[test]
+    fn a_canonical_kosdaq_follow_reuses_the_stored_board() {
+        use crate::commands::assets::wire::AssetReference;
+
+        let stored = |asset_id: &str, ticker: &str, exchange: &str| AssetRow {
+            asset_id: asset_id.into(),
+            name: "동진쎄미켐".into(),
+            reference: Some(AssetReference {
+                aliases: Vec::new(),
+                fields: AssetReferenceFields {
+                    ticker: Some(ticker.into()),
+                    exchange: Some(exchange.into()),
+                    ..Default::default()
+                },
+                origin: AssetReferenceOrigin::User,
+            }),
+            followed_at_ms: Some(1),
+            created_at_ms: 1,
+        };
+        let follow = |current: &[AssetRow], ticker: &str, exchange: &str| {
+            parse(
+                json!({"follow":[{"name":"동진쎄미켐","reference":{"ticker":ticker,"exchange":exchange}}]}),
+                current,
+                &BTreeMap::new(),
+            )
+            .unwrap()
+        };
+        let kosdaq = stored("ast_dongjin", "005290", "kosdaq");
+        let staged = follow(std::slice::from_ref(&kosdaq), "005290", "kosdaq");
+        assert_eq!(staged.follow.len(), 1);
+        assert_eq!(staged.follow[0].asset_id, kosdaq.asset_id);
+        let fields = &staged.follow[0].reference.as_ref().unwrap().fields;
+        assert_eq!(fields.exchange.as_deref(), Some("kosdaq"));
+        assert_eq!(fields.exchange_name.as_deref(), Some("KOSDAQ SE"));
+
+        let canonical = stored("ast_kq", "005290", "KQ");
+        let staged = follow(std::slice::from_ref(&canonical), "005290", "kosdaq");
+        assert_eq!(staged.follow[0].asset_id, canonical.asset_id);
+
+        let konex = stored("ast_ke", "331920", "KE");
+        let staged = follow(std::slice::from_ref(&konex), "331920", "konex");
+        assert_eq!(staged.follow[0].asset_id, konex.asset_id);
+
+        let other = follow(std::slice::from_ref(&kosdaq), "058470", "kosdaq");
+        assert_ne!(other.follow[0].asset_id, kosdaq.asset_id);
+        let ks = stored("ast_ks", "005930", "KS");
+        let staged = follow(std::slice::from_ref(&ks), "005930", "kosdaq");
+        assert_ne!(staged.follow[0].asset_id, ks.asset_id);
+    }
+
+    #[test]
     fn an_unmatched_figi_is_kept_while_kosdaq_is_normalized() {
         let followed = staged(
             json!({"figi":"BBG999","ticker":"005290","exchange":"kosdaq"}),

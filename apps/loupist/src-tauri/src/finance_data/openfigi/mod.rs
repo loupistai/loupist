@@ -90,6 +90,30 @@ pub(crate) fn listing_currency(exchange: &str) -> Option<&'static str> {
         .map(|(_, currency)| *currency)
 }
 
+/// One Korean domestic board, so a legacy id and its canonical code are the
+/// same listing. `KS`, country names, and a bare ticker are not a board.
+pub(crate) fn korean_board_family(value: &str) -> Option<&'static str> {
+    const FAMILIES: &[(&str, &str)] = &[
+        ("kosdaq", "KQ"),
+        ("KQ", "KQ"),
+        ("KOSDAQ SE", "KQ"),
+        ("코스닥", "KQ"),
+        ("kospi", "KP"),
+        ("KP", "KP"),
+        ("Korea KOSPI SE", "KP"),
+        ("코스피", "KP"),
+        ("konex", "KE"),
+        ("KONEX", "KE"),
+        ("KE", "KE"),
+        ("코넥스", "KE"),
+    ];
+    let value = value.trim();
+    FAMILIES
+        .iter()
+        .find(|(alias, _)| value.eq_ignore_ascii_case(alias))
+        .map(|(_, family)| *family)
+}
+
 /// A raw Korean board id a new follow may store as a code and venue name.
 /// Canonical codes (`KS`, `KP`, `KQ`) and venue names (`KOSDAQ SE`) stay as written.
 pub(crate) fn canonical_korean_board(value: &str) -> Option<(&'static str, &'static str)> {
@@ -633,6 +657,35 @@ mod tests {
             Some(("KP", "Korea KOSPI SE"))
         );
         assert_eq!(canonical_korean_board("코넥스"), Some(("KONEX", "KONEX")));
+        for (alias, family) in [
+            ("kosdaq", "KQ"),
+            ("KQ", "KQ"),
+            ("KOSDAQ SE", "KQ"),
+            ("코스닥", "KQ"),
+            ("kospi", "KP"),
+            ("KP", "KP"),
+            ("Korea KOSPI SE", "KP"),
+            ("코스피", "KP"),
+            ("konex", "KE"),
+            ("KONEX", "KE"),
+            ("KE", "KE"),
+            ("코넥스", "KE"),
+        ] {
+            assert_eq!(korean_board_family(alias), Some(family), "{alias}");
+        }
+        for outside in [
+            "KS",
+            "KSC",
+            "KOE",
+            "South Korea",
+            "대한민국",
+            "KN",
+            "005290",
+            "nyse",
+            "",
+        ] {
+            assert_eq!(korean_board_family(outside), None, "{outside}");
+        }
         for unchanged in [
             "KS",
             "KP",

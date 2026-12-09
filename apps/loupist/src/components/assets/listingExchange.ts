@@ -5,16 +5,19 @@ const exchanges: Readonly<Record<string, (string | null)[][]>> = directory.excha
 const regionOptions = { type: "region", fallback: "none" } as const;
 const englishRegions = new Intl.DisplayNames("en", regionOptions);
 
-/** Stored raw board ids. Canonical codes stay on the OpenFIGI directory. */
+/** Stored raw board ids and the canonical codes those ids normalize to. */
 const KOREAN_BOARDS: Readonly<Record<string, { code: string; label: string }>> = {
   kosdaq: { code: "KQ", label: "KOSDAQ SE" },
   "kosdaq se": { code: "KQ", label: "KOSDAQ SE" },
   코스닥: { code: "KQ", label: "KOSDAQ SE" },
+  kq: { code: "KQ", label: "KOSDAQ SE" },
   kospi: { code: "KP", label: "Korea KOSPI SE" },
   "korea kospi se": { code: "KP", label: "Korea KOSPI SE" },
   코스피: { code: "KP", label: "Korea KOSPI SE" },
-  konex: { code: "KONEX", label: "KONEX" },
-  코넥스: { code: "KONEX", label: "KONEX" },
+  kp: { code: "KP", label: "Korea KOSPI SE" },
+  konex: { code: "KE", label: "KONEX" },
+  코넥스: { code: "KE", label: "KONEX" },
+  ke: { code: "KE", label: "KONEX" },
 };
 
 function koreanBoard(value: string | null | undefined) {
@@ -27,7 +30,8 @@ export function listingExchange(reference: AssetReferenceFields | null | undefin
   const rawName = reference?.exchangeName?.trim() ?? "";
   const exchangeBoard = koreanBoard(rawExchange);
   const nameBoard = koreanBoard(rawName);
-  const board = exchangeBoard ?? (rawExchange ? null : nameBoard);
+  // A canonical code can still carry a raw alias in exchangeName (`KQ` + `kosdaq`).
+  const board = exchangeBoard ?? nameBoard;
   const venue = board ? (rawName && !nameBoard ? rawName : board.label) : assetExchangeLabel(reference);
   const matches = exchanges[board?.code ?? rawExchange];
   const code = matches?.length === 1 ? matches[0]?.[1] : null;

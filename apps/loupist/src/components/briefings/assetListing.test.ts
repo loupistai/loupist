@@ -81,6 +81,9 @@ it("matches asset tasks by subject id, trigger asset_ids, or name and sorts awai
 
 it("labels a stored kosdaq board as KOSDAQ SE and keeps a Korean country listing", () => {
   expect(listingLabel("en")({ ticker: "005290", exchange: "kosdaq" }, true)).toBe("005290 · KOSDAQ SE");
+  expect(listingLabel("en")({ ticker: "005290", exchange: "KQ", exchangeName: "kosdaq" }, true)).toBe("005290 · KOSDAQ SE");
+  expect(listingLabel("ko")({ exchange: "konex" })).toBe("KONEX");
+  expect(listingLabel("en")({ exchange: "KE", exchangeName: "코넥스" })).toBe("KONEX");
   expect(listingLabel("ko")({ exchange: "KS", exchangeName: "South Korea" })).toBe("대한민국");
   expect(listingLabel("en")({ ticker: "005290" }, true)).toBe("005290");
 });

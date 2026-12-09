@@ -584,7 +584,7 @@ pub fn watchlist_quotes(
             // In memory only. The read transaction is query_only and is not committed.
             let listing = asset.reference.as_ref().map(|reference| &reference.fields);
             let korean_listing = listed::korean_listing(&stored.read.current);
-            saved_read::complete_currency(
+            saved_read::project_saved_price(
                 &mut price,
                 stored.read.quoted_currency.as_deref(),
                 saved_read::requested_symbol(
@@ -592,6 +592,7 @@ pub fn watchlist_quotes(
                     &serde_json::Value::Null,
                 ),
                 korean_listing.as_ref().or(listing),
+                Some(&stored.read.current),
             );
             prices.push(StoredAssetQuote {
                 asset_id: asset.asset_id,
@@ -674,11 +675,12 @@ fn project_price(
     let source_url = source_url.or_else(|| listed::source_url(call));
     let mut price = saved_read::price(&payload, &call.fields, provider, source_url, dataset)?;
     let korean_listing = listed::korean_listing(call);
-    saved_read::complete_currency(
+    saved_read::project_saved_price(
         &mut price,
         quoted_currency,
         saved_read::requested_symbol(&call.arguments, &payload),
         korean_listing.as_ref().or(listing),
+        Some(call),
     );
     Ok(price)
 }

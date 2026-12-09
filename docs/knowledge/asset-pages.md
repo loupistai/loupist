@@ -95,11 +95,21 @@ currency is `none`. The price's receipt adds a Currency row for `listing`.
 `price_read_save` echoes the price with its source and a `currencyNote`. A saved
 read without a recorded source reads a stated currency as `result`. One without
 a currency gains one on its next repeat, when the symbol names an ISO quote
-currency or the listing has one. The Following list applies that completion when
-it reads an already saved price and does not rewrite the row. A follow that
+currency or the listing has one. The asset page, `model_read`, the Python saved-price read, and the Following
+list apply that completion through one in-memory helper when they read an
+already saved price, and do not rewrite the row. The helper leaves an index
+level unitless: security type `Index` or `Equity Index`, or a KIS index price
+operation (`inquire_index_price`, `inquire_daily_indexchartprice`,
+`inquire_index_daily_price`, `inquire_time_indexchartprice`), does not gain a
+listing currency. A currency the result already states is kept. A follow that
 records raw `kospi`, `kosdaq` or `konex` stores `KP`, `KQ` or `KONEX`, and does
-not replace an OpenFIGI figi. The screen shows the venue name for a stored raw
-board id.
+not replace an OpenFIGI figi. Matching a follow treats one ticker on equivalent
+boards as the same listing: `kosdaq`, `KQ`, `KOSDAQ SE` and `코스닥`; `kospi`,
+`KP`, `Korea KOSPI SE` and `코스피`; `konex`, `KONEX`, `KE` and `코넥스`. `KS`
+is not `KQ`. The screen shows the venue name when the stored exchange or
+`exchangeName` is a raw board id, including a canonical code whose name is still
+`kosdaq`. KONEX uses the directory code `KE`, so the country is Korea and the
+label stays `KONEX`.
 
 ## Host reads and refresh
 

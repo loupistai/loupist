@@ -201,6 +201,48 @@ describe("AssetBriefDrawer", () => {
     expect(within(receipt).getByText(/The latest read from .* failed\. This is the last price it read\./)).toBeVisible();
   });
 
+  it("renders a recovered KOSDAQ quote in won instead of an unknown currency", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const asset = bridge.assets.installAsset({
+      name: "동진쎄미켐",
+      ticker: "005290",
+      exchange: "kosdaq",
+      exchangeName: "kosdaq",
+      securityType: "Common Stock",
+    });
+    bridge.assets.installPrice(loupist.id, asset.assetId, {
+      price: {
+        value: 35_700,
+        currency: "KRW",
+        currencySource: "listing",
+        date: "2026-12-09",
+        provider: "kis",
+        sourceUrl: null,
+        dataset: { dataset_id: "fixture", revision: 1, digest: "fixture" },
+      },
+      savedRead: mockSavedRead("ready", "kis", false),
+    });
+
+    render(
+      <OpenProvider open={vi.fn(async () => undefined)}>
+        <AssetBriefDrawer
+          bridge={bridge}
+          loupist={loupist}
+          target={{ loupistId: loupist.id, assetId: asset.assetId, name: "동진쎄미켐" }}
+          onClose={vi.fn()}
+        />
+      </OpenProvider>,
+    );
+
+    const drawer = await screen.findByTestId("asset-brief-drawer");
+    expect(await within(drawer).findByText("₩35,700")).toBeVisible();
+    expect(drawer).not.toHaveTextContent("통화 미상");
+    expect(drawer).not.toHaveTextContent("Currency unknown");
+    const meta = drawer.querySelector(".asset-drawer-meta");
+    expect(meta).toHaveTextContent(/005290 · KOSDAQ SE/);
+    expect(meta?.textContent ?? "").not.toMatch(/kosdaq/);
+  });
+
   it("renders a US equity without stored price, and supports Ask, Follow toggle, and Not this company", async () => {
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     const figuresSpy = vi.spyOn(bridge, "knowledgeEntityFigures");

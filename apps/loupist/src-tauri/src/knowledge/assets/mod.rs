@@ -1598,10 +1598,21 @@ fn page_view_at(
     } else {
         None
     };
+    let current_price = saved.as_ref().and_then(|entry| {
+        let mut price = entry.price.clone()?;
+        saved_read::project_saved_price(
+            &mut price,
+            entry.read.quoted_currency.as_deref(),
+            saved_read::requested_symbol(&entry.read.current.arguments, &Value::Null),
+            asset.reference.as_ref().map(|reference| &reference.fields),
+            Some(&entry.read.current),
+        );
+        Some(price)
+    });
     Ok(ThinAssetPageView {
         asset,
         price_setup_running: false,
-        current_price: saved.as_ref().and_then(|entry| entry.price.clone()),
+        current_price,
         saved_read: saved.map(|entry| entry.read),
         entity_id,
         reasons: reason_views,
