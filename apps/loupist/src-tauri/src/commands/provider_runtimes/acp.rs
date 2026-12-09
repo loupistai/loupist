@@ -632,6 +632,22 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         Err(invalid())
     }
 
+    #[cfg(all(test, windows))]
+    pub(super) async fn authenticate_fixture(&mut self) -> io::Result<()> {
+        self.request("authenticate", json!({"methodId":"gemini-api-key"}), |_| {
+            Ok(())
+        })
+        .await?;
+        Ok(())
+    }
+
+    #[cfg(all(test, windows))]
+    pub(super) async fn configure_fixture(&mut self, models: SessionModels) -> io::Result<()> {
+        let current = models.current.clone();
+        self.configure(models, &current, None).await?;
+        Ok(())
+    }
+
     pub(in crate::commands) async fn initialize(&mut self) -> io::Result<()> {
         self.initialize_mode(false).await
     }

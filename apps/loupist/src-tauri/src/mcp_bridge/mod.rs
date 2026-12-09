@@ -4,6 +4,8 @@
 pub(crate) mod adapter;
 pub(crate) mod catalog;
 mod http_server;
+#[cfg(windows)]
+pub(crate) mod windows_unix_socket;
 pub(crate) mod workspace_mcp;
 
 use std::{
@@ -126,23 +128,20 @@ impl McpBridgeHandle {
 
         #[cfg(windows)]
         let (mcp_url, socket_path, task, short_dir) = {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-            let port = listener.local_addr()?.port();
-            let mcp_url = format!("http://127.0.0.1:{port}/mcp");
-            let token_clone = token.clone();
-            let session_clone = session_id.clone();
-            let handle = tokio::spawn(async move {
-                http_server::serve_tcp(
-                    listener,
-                    port,
-                    adapter,
-                    token_clone,
-                    session_clone,
-                    shutdown_rx,
-                )
-                .await;
-            });
-            (mcp_url, PathBuf::new(), handle, None)
+            let listener = windows_unix_socket::Listener::bind()?;
+            let socket_path = listener.path.clone();
+            let mcp_url = format!(
+                "unix://{}",
+                socket_path.display().to_string().replace('\\', "/")
+            );
+            let handle = tokio::spawn(http_server::serve_windows(
+                listener,
+                adapter,
+                token.clone(),
+                session_id,
+                shutdown_rx,
+            ));
+            (mcp_url, socket_path, handle, None)
         };
 
         Ok(Self {
@@ -229,7 +228,7 @@ fn prepare_unix_socket_path(broker_dir: &Path) -> io::Result<(PathBuf, Option<te
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::broker::{BrokerError, ToolMethod};
     use async_trait::async_trait;
@@ -336,7 +335,20 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(windows)]
+    pub(crate) async fn fixture_handle(workspace: &Path) -> io::Result<McpBridgeHandle> {
+        McpBridgeHandle::start(McpBridgeConfig {
+            policy: test_policy(false, false),
+            executor: Arc::new(MockExecutor::new()),
+            broker_dir: workspace.to_owned(),
+            workspace_dir: workspace.to_owned(),
+            enabled_capabilities: BTreeSet::from(["web-research".into()]),
+            preloaded_capabilities: BTreeSet::new(),
+            initial_mcp_tools: vec![],
+        })
+        .await
+    }
+
     async fn send_unix_http_headers(
         sock: &Path,
         method: &str,
@@ -345,7 +357,14 @@ mod tests {
         extra_headers: &[(&str, &str)],
         body: &str,
     ) -> (u16, String, String) {
+        #[cfg(unix)]
         let mut stream = tokio::net::UnixStream::connect(sock).await.unwrap();
+        #[cfg(windows)]
+        let mut stream = {
+            let stream = windows_unix_socket::connect(sock).unwrap();
+            stream.set_nonblocking(true).unwrap();
+            tokio::net::TcpStream::from_std(stream).unwrap()
+        };
         let mut req = format!(
             "{method} /mcp HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
             body.len()
@@ -372,7 +391,6 @@ mod tests {
         (code, resp_body.to_owned(), head.to_owned())
     }
 
-    #[cfg(unix)]
     async fn send_unix_http(
         sock: &Path,
         method: &str,
@@ -384,7 +402,6 @@ mod tests {
         (status, body)
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn mcp_server_enforces_peer_pid_host_bearer_and_executes_tools() {
         let tmp = tempfile::tempdir().unwrap();
@@ -407,27 +424,37 @@ mod tests {
         .await
         .unwrap();
 
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                handle.mcp_url,
+                format!(
+                    "unix://{}",
+                    handle.socket_path.canonicalize().unwrap().display()
+                )
+            );
+            // Fail-closed before set_peer_pid
+            let mut early = tokio::net::UnixStream::connect(&handle.socket_path)
+                .await
+                .unwrap();
+            let _ = early
+                .write_all(b"POST /mcp HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .await;
+            let mut early_buf = Vec::new();
+            let _ = early.read_to_end(&mut early_buf).await;
+            assert!(
+                early_buf.is_empty(),
+                "peer must be closed before set_peer_pid"
+            );
+        }
+        #[cfg(windows)]
         assert_eq!(
             handle.mcp_url,
             format!(
                 "unix://{}",
-                handle.socket_path.canonicalize().unwrap().display()
+                handle.socket_path.display().to_string().replace('\\', "/")
             )
         );
-        // Fail-closed before set_peer_pid
-        let mut early = tokio::net::UnixStream::connect(&handle.socket_path)
-            .await
-            .unwrap();
-        let _ = early
-            .write_all(b"POST /mcp HTTP/1.1\r\nHost: localhost\r\n\r\n")
-            .await;
-        let mut early_buf = Vec::new();
-        let _ = early.read_to_end(&mut early_buf).await;
-        assert!(
-            early_buf.is_empty(),
-            "peer must be closed before set_peer_pid"
-        );
-
         handle.set_peer_pid(std::process::id());
 
         // Host header check -> 403
@@ -558,7 +585,13 @@ mod tests {
         let read_res: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(read_res["result"]["isError"], true);
 
-        handle.shutdown().await;
+        #[cfg(windows)]
+        let directory = handle.socket_path.parent().unwrap().to_owned();
+        tokio::time::timeout(std::time::Duration::from_secs(5), handle.shutdown())
+            .await
+            .unwrap();
+        #[cfg(windows)]
+        assert!(!directory.exists());
     }
 
     #[cfg(unix)]

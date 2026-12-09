@@ -227,3 +227,35 @@ fn appcontainer_can_refresh_tokens_and_cannot_change_policy_on_install_or_upgrad
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn socket_grant_admits_only_designated_package() -> io::Result<()> {
+    use crate::mcp_bridge::windows_unix_socket::{connect, grant, Listener};
+    let socket = Listener::bind()?;
+    let new_package = || {
+        Package::open(
+            &format!("Loupist.Check.{}", uuid::Uuid::new_v4().simple()),
+            true,
+        )
+    };
+    let package = new_package()?;
+    let other = new_package()?;
+    let token = appcontainer_token(&package)?;
+    let other_token = appcontainer_token(&other)?;
+    let attempt = || connect(&socket.path).map(drop);
+    assert_eq!(
+        as_package(&token, attempt).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    grant(
+        &socket.path,
+        &crate::broker::current_user_sid_string()?,
+        &package.sid_text()?,
+    )?;
+    as_package(&token, attempt)?;
+    assert_eq!(
+        as_package(&other_token, attempt).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    Ok(())
+}

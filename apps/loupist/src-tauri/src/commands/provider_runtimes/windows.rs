@@ -300,11 +300,13 @@ pub(super) async fn spawn(
     installed: PathBuf,
     account: Option<PathBuf>,
     login: bool,
-    _mcp_socket: Option<PathBuf>,
+    mcp_socket: Option<PathBuf>,
 ) -> io::Result<Process> {
-    tokio::task::spawn_blocking(move || prepare(&installed, account.as_deref(), login))
-        .await
-        .map_err(io::Error::other)?
+    tokio::task::spawn_blocking(move || {
+        prepare(&installed, account.as_deref(), login, mcp_socket.as_deref())
+    })
+    .await
+    .map_err(io::Error::other)?
 }
 
 fn verification_error(error: io::Error) -> io::Error {
@@ -398,7 +400,12 @@ fn prepare_profile(profile: &Path, persistent: bool, user: &str, sid: &str) -> i
     std::fs::rename(staged.path(), profile)
 }
 
-fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<Process> {
+fn prepare(
+    installed: &Path,
+    account: Option<&Path>,
+    login: bool,
+    mcp_socket: Option<&Path>,
+) -> io::Result<Process> {
     use crate::fs::windows::{open_directory_no_reparse, open_parent_directories_no_reparse};
     let files = tempfile::tempdir()?;
     let base = files.path().join("runtime");
@@ -435,6 +442,9 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
     guards.extend(open_parent_directories_no_reparse(&profile)?);
     guards.push(open_directory_no_reparse(&profile)?);
     pin_profile_policies(&profile, &user, &sid, &mut guards)?;
+    if let Some(socket) = mcp_socket {
+        crate::mcp_bridge::windows_unix_socket::grant(socket, &user, &sid)?;
+    }
     let mut native = launch(
         package,
         &executable,
@@ -443,6 +453,8 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
         &profile,
         account.is_some(),
         login,
+        #[cfg(test)]
+        None,
     )?;
     native.guards = guards;
     Ok(Process {
@@ -523,6 +535,8 @@ fn replace_policy(path: &Path, bytes: &[u8], user: &str, package: &str) -> io::R
     publish
 }
 
+#[cfg(test)]
+mod mcp_turn_test;
 #[cfg(test)]
 mod profile_tests;
 
@@ -618,6 +632,7 @@ impl Drop for HandleParent {
     }
 }
 
+#[cfg_attr(test, allow(clippy::too_many_arguments))]
 fn launch(
     package: Package,
     executable: &Path,
@@ -626,6 +641,7 @@ fn launch(
     profile: &Path,
     online: bool,
     login: bool,
+    #[cfg(test)] fixture_port: Option<u16>,
 ) -> io::Result<Child> {
     let (input, writer) = pipe()?;
     let (reader, output) = pipe()?;
@@ -685,6 +701,18 @@ fn launch(
         ("USERPROFILE", home.to_owned()),
         ("WINDIR", PathBuf::from(os)),
     ];
+    #[cfg(test)]
+    let vars = vars
+        .into_iter()
+        .chain(fixture_port.into_iter().flat_map(|port| {
+            [
+                ("GEMINI_API_KEY", PathBuf::from("synthetic-fixture")),
+                (
+                    "GOOGLE_GEMINI_BASE_URL",
+                    PathBuf::from(format!("http://127.0.0.1:{port}")),
+                ),
+            ]
+        }));
     let mut environment = Vec::new();
     for (key, value) in vars {
         environment.extend(key.encode_utf16());

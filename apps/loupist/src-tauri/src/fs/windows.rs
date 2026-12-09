@@ -367,7 +367,6 @@ pub(crate) fn open_directory_no_reparse(path: &Path) -> io::Result<File> {
     )
 }
 
-#[cfg(any(test, not(debug_assertions), feature = "windows-distribution"))]
 pub(crate) fn open_directory_no_reparse_with_access(path: &Path, access: u32) -> io::Result<File> {
     open_directory(path, access, WindowsEntryPolicy::StrictNoReparse)
 }
