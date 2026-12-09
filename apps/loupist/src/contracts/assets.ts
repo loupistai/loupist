@@ -76,6 +76,10 @@ export type AssetPageTarget = { loupistId: string; assetId?: string; ticker?: st
 /** The ticker an asset shows, if its reference has one. */
 export const assetTicker = (asset: Pick<AssetRow, "reference">) => asset.reference?.ticker?.trim() || null;
 
+/** OpenFIGI `Index` levels are unitless points. A missing currency on one is not unknown. */
+export const isIndexSecurity = (securityType?: string | null) =>
+  securityType?.trim().toLowerCase() === "index";
+
 /** The venue label shown beside a ticker. The original code still identifies the listing. */
 export const assetExchangeLabel = (reference?: AssetReferenceFields | null) =>
   reference?.exchangeName?.trim() || reference?.exchange?.trim() || null;

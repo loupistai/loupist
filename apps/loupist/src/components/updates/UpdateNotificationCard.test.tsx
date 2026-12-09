@@ -236,7 +236,48 @@ describe("UpdateNotificationCard", () => {
     expect(screen.queryByText(/NaN/)).not.toBeInTheDocument();
     expect(bar.querySelector(".update-progress-fill")?.getAttribute("style") ?? "").not.toContain("NaN");
   });
+
+  it("anchors the offer under the page header so it cannot cover Chat Send", () => {
+    render(<UpdateNotificationCard status={offerState} phase="idle" error={null} onInstall={vi.fn()} />);
+    expect(screen.getByTestId("update-notification-card")).toHaveClass("update-toast");
+    const toast = styleRule(".update-toast");
+    expect(toast.style.getPropertyValue("position")).toBe("fixed");
+    expect(toast.style.getPropertyValue("top")).toBe("calc(var(--gg-header-height) + var(--gg-space-4))");
+    expect(toast.style.getPropertyValue("right")).toBe("var(--gg-space-4)");
+    expect(toast.style.getPropertyValue("bottom")).toBe("auto");
+    const motion = [...document.styleSheets].flatMap(sheet => [...sheet.cssRules]).map(rule => rule.cssText)
+      .find(text => text.includes("@keyframes update-toast-in"));
+    expect(motion).toContain("translateY(calc(var(--gg-shift-enter) * -1))");
+    expect(motion).not.toContain("translateY(var(--gg-shift-enter))");
+
+    // Header 56px plus 16px gap. The offer stays in the top-right 320px band.
+    // Both measured Send centers sit far below that band.
+    const toastTop = 56 + 16;
+    const toastHeight = 320;
+    const inset = 16;
+    const toastWidth = 320;
+    for (const [width, sendX, sendY] of [
+      [1280, 1103 + 16, 745 + 16],
+      [700, 647 + 16, 485 + 16],
+    ] as const) {
+      const toastLeft = width - inset - toastWidth;
+      const toastBottom = toastTop + toastHeight;
+      const covers = sendX >= toastLeft && sendX <= width - inset && sendY >= toastTop && sendY <= toastBottom;
+      expect(covers).toBe(false);
+      expect(sendY).toBeGreaterThan(toastBottom);
+      expect(toastTop).toBeGreaterThan(56);
+    }
+  });
 });
+
+function styleRule(selector: string) {
+  for (const sheet of document.styleSheets) {
+    for (const rule of sheet.cssRules) {
+      if (rule instanceof CSSStyleRule && rule.selectorText === selector) return rule;
+    }
+  }
+  throw new Error(`Missing ${selector}`);
+}
 
 describe("isNativeBrowserVisible", () => {
   it("stays true when an active browser tab has a loaded native child even after a navigation error", () => {

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { BellIcon, BookOpenIcon, EllipsisIcon, ListIcon, NetworkIcon, StarIcon, XIcon } from "lucide-react";
 import type { ChatThread, KnowledgeLocation, LoupistBridge, LoupistSummary, ScheduledTaskListItem } from "../../types";
 import type { GraphClaim, GraphNode, KnowledgeRecordSummary, WorldSourceTarget } from "../../contracts/knowledge";
-import { assetTicker, type AssetEvidence, type AssetMapCounts, type AssetOpenRequest, type AssetPage as AssetPageData, type AssetPageTarget, type AssetPricePoint } from "../../contracts/assets";
+import { assetTicker, isIndexSecurity, type AssetEvidence, type AssetMapCounts, type AssetOpenRequest, type AssetPage as AssetPageData, type AssetPageTarget, type AssetPricePoint } from "../../contracts/assets";
 import type { AttentionGuard } from "../../contracts/attention";
 import type { WorldProcessing } from "../../knowledge/mapProcessing";
 import { dateValue } from "../../knowledge/presentation";
@@ -585,6 +585,7 @@ function AssetBriefDrawerContent({
   }, [liveTasks, name, page, threads, ticker, worldBrief]);
 
   const price = page?.currentPrice ?? null;
+  const indexLevel = isIndexSecurity(page?.asset.reference?.securityType);
   const priceSource = priceReceiptOpen ? price : null;
   const priceTool = page?.savedRead?.current.tool;
   const priceEvidence = useMemo((): AssetEvidence[] => price ? [{
@@ -762,7 +763,7 @@ function AssetBriefDrawerContent({
         {price ? <div className="asset-drawer-quote" data-price-read={state}>
           <div className="asset-drawer-quote-main">
             <PriceText value={price.value} currency={currency} digits="auto" size="title" />
-            {!currency ? <small className="asset-drawer-quote-meta" data-price-currency="unknown">{t("price.currencyUnknown")}</small> : null}
+            {!currency && !indexLevel ? <small className="asset-drawer-quote-meta" data-price-currency="unknown">{t("price.currencyUnknown")}</small> : null}
             {quoteChange ? <ChangePill percent={quoteChange.percent} change={quoteChange.delta} currency={currency} size="sm" /> : null}
           </div>
           <small className="asset-drawer-quote-meta" data-price-date={price.date}>
@@ -934,7 +935,7 @@ function AssetBriefDrawerContent({
           </DialogHeader>
           <DialogBody>
             <p><PriceText value={priceSource.value} currency={priceSource.currency ?? undefined} digits="auto" />
-              {priceSource.currency ? null : <> <span className="asset-drawer-quote-meta" data-price-currency="unknown">{t("price.currencyUnknown")}</span></>}</p>
+              {priceSource.currency || indexLevel ? null : <> <span className="asset-drawer-quote-meta" data-price-currency="unknown">{t("price.currencyUnknown")}</span></>}</p>
             <dl className="evidence-receipt">
               {points && !quoteChange ? <><dt>{t("price.versusPrevious")}</dt><dd>{t("price.noPreviousReceipt")}</dd></> : null}
               {stale ? <><dt>{t("price.stale")}</dt><dd>

@@ -90,8 +90,11 @@ unstamped. `none` leaves the currency empty. Among the key-less providers, a
 yfinance quote states `currency` and `exchange`, and yfinance, Cboe and TMX
 price histories state neither. Asset search returns an exchange and no currency.
 
-The Agent Brief and Bot's tile write "Currency unknown" after a price whose
-currency is `none`. The price's receipt adds a Currency row for `listing`.
+The Agent Brief, the Following list, and Bot's tile write "Currency unknown"
+after a price whose currency is `none`. An index level whose security type is
+`Index` and whose currency is empty shows the figure alone on the Agent Brief,
+its receipt, and the Following list. The price's receipt adds a Currency row
+for `listing`.
 `price_read_save` echoes the price with its source and a `currencyNote`. A saved
 read without a recorded source reads a stated currency as `result`. One without
 a currency gains one on its next repeat, when the symbol names an ISO quote
