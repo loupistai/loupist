@@ -59,7 +59,10 @@ export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCoun
   const focus = distinction || loupist.philosophy.trim();
   // Unread scheduled results for the current Loupist show on its Schedule row; the switcher marks the others.
   const otherUnread = loupists.some(item => item.id !== loupist.id && (unreadCounts[item.id] ?? 0) > 0);
-  const tooltipSide = iconOnly ? "right" : "bottom";
+  // The menu may open to the right on the icon rail. The tooltip always opens
+  // below: a right-side tooltip is clamped to the trigger's bottom edge, which
+  // is the window-control band on Linux and Windows (no macOS titlebar spacer).
+  const menuSide = iconOnly ? "right" : "bottom";
   return <nav className="loupist-header-selector" data-testid="loupist-header-selector" aria-label={i18n.t("app:shell.loupists")}>
     <TooltipProvider delayDuration={300}>
       <DropdownMenu open={menuOpen} onOpenChange={(next) => { setMenuOpen(next); if (next) dismissTooltip(); }}>
@@ -93,15 +96,15 @@ export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCoun
             </DropdownMenuTrigger>
           </TooltipTrigger>
           <TooltipContent
-            side={tooltipSide}
+            side="bottom"
             align="start"
-            sideOffset={6}
-            collisionPadding={{ top: 53, right: 8, bottom: 8, left: 8 }}
+            sideOffset={12}
+            collisionPadding={{ top: 56, right: 8, bottom: 8, left: 8 }}
           >
             {i18n.t("app:shell.switchLoupist")}
           </TooltipContent>
         </Tooltip>
-        <DropdownMenuContent className="loupist-switcher-menu" align="start" side={tooltipSide}>
+        <DropdownMenuContent className="loupist-switcher-menu" align="start" side={menuSide}>
         <DropdownMenuLabel>{i18n.t("app:shell.loupists")}</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={loupist.id}>
           {loupists.map(item => {

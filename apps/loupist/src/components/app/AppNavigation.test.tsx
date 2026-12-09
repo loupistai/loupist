@@ -307,6 +307,17 @@ it("places the top-left Loupist switcher tooltip below the button instead of via
   expect(screen.queryByRole("tooltip")).toBeNull();
 });
 
+it("opens the icon-rail switcher tooltip below the trigger", async () => {
+  const user = userEvent.setup();
+  renderNav({}, false);
+  const switcher = screen.getByTestId("loupist-header-identity");
+  expect(switcher).not.toHaveAttribute("title");
+  fireEvent.focus(window);
+  await user.hover(switcher);
+  const tooltip = await screen.findByRole("tooltip");
+  expect(tooltip.closest('[data-slot="tooltip-content"]')).toHaveAttribute("data-side", "bottom");
+});
+
 it.each(["window blur", "element blur", "pointer leave", "Escape"])("cancels pending switcher hover on %s", reason => {
   vi.useFakeTimers();
   try {

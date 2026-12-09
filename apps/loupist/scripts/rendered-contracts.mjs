@@ -1120,7 +1120,7 @@ export const renderedScenarios = new Map([
     };
     let tooltip = await openSwitcherTooltip();
     const top = await js(selector => document.querySelector(selector).getBoundingClientRect().top, tooltip);
-    assert.ok(top >= 52.8, `Switcher tooltip overlaps the window control area at ${top}px`);
+    assert.ok(top >= 56, `Switcher tooltip overlaps the window control area at ${top}px`);
     await js(() => window.dispatchEvent(new Event("blur")));
     await wait(tooltip, false);
 
