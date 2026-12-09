@@ -269,7 +269,7 @@ retains its own receipt. CI compares actual
 libtest lists by target and exact name, including ignored registrations, to check
 nonempty, disjoint and exhaustive coverage after the sandbox exclusion. The eval leg first compiles the test binary with
 `cargo test --no-run`. Compilation and the headless suite each get a separate
-30-minute timeout and log. The Python worker admits one run at a time, so its
+45-minute timeout (`--timeout 2700`) and log within the 60-minute job limit. The Python worker admits one run at a time, so its
 tests form a serial chain of cold module compiles and deliberate timeouts that
 outlasts every other test (about 135 s of a 176 s local run). `check_runner.py`
 skips that chain in `tests` and runs it as `python-sandbox-tests` in the `eval`

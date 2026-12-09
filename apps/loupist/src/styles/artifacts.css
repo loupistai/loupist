@@ -43,7 +43,9 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  contain: layout style;
+  /* Keep layout/paint containment on .workspace-materials-content and chart surfaces;
+     layout containment here traps viewport-fixed QuoteAsk buttons portaled into .workspace-panel. */
+  contain: style;
   padding-left: var(--artifact-resize-rail-size);
   border-left: 1px solid var(--gg-color-border-strong);
   background: var(--gg-color-bg-app);

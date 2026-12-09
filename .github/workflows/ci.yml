@@ -250,6 +250,8 @@ jobs:
           set -euo pipefail
           if [ "${{ matrix.leg }}" = "tests" ]; then
             sh apps/loupist/scripts/check.sh rust --only "${{ matrix.steps }}" --timeout 3600
+          elif [ "${{ matrix.leg }}" = "eval" ]; then
+            sh apps/loupist/scripts/check.sh rust --only "${{ matrix.steps }}" --timeout 2700
           else
             sh apps/loupist/scripts/check.sh rust --only "${{ matrix.steps }}"
           fi
@@ -431,6 +433,8 @@ jobs:
           if [ -n "${{ matrix.partition }}" ]; then
             sh apps/loupist/scripts/check.sh rust --only "${{ matrix.steps }}" \
               --timeout 3600 --rust-test-partition "${{ matrix.partition }}"
+          elif [ "${{ matrix.leg }}" = "eval" ]; then
+            sh apps/loupist/scripts/check.sh rust --only "${{ matrix.steps }}" --timeout 2700
           else
             sh apps/loupist/scripts/check.sh rust --only "${{ matrix.steps }}"
           fi
