@@ -78,18 +78,28 @@ quote currency as `quotedCurrency` for its repeats. `listing` means none of thos
 stated a currency, and the asset's listing names an exchange whose venues quote one currency in
 major units: an OpenFIGI code of the US, Korean or Japanese venues
 (`finance_data/openfigi::listing_currency` reads the bundled directory's
-country), or NYSE, NASDAQ, Nasdaq or New York Stock Exchange. Venues that quote
-several currencies or minor units stay unknown. `none` leaves the currency
-empty. Among the key-less providers, a yfinance quote states `currency` and
-`exchange`, and yfinance, Cboe and TMX price histories state neither. Asset
-search returns an exchange and no currency.
+country), or NYSE, NASDAQ, Nasdaq or New York Stock Exchange. The same function
+also accepts a closed, case-insensitive set of Korean domestic equity boards:
+`KS`, `KP`, `KQ`, `kospi`, `kosdaq`, `konex`, `KOSDAQ SE`, `Korea KOSPI SE`,
+`KSC`, `KOE`, `South Korea`, `대한민국`, `코스피`, `코스닥` and `코넥스`. A bare
+ticker does not imply a currency. Venues that quote several currencies or minor
+units stay unknown. KIS domestic equity prices (`domestic_stock.inquire_price`,
+`inquire_daily_itemchartprice` and `inquire_daily_price`) state `KRW` on the
+normalized result. Overseas quotes keep the provider's `curr`. Index levels stay
+unstamped. `none` leaves the currency empty. Among the key-less providers, a
+yfinance quote states `currency` and `exchange`, and yfinance, Cboe and TMX
+price histories state neither. Asset search returns an exchange and no currency.
 
 The Agent Brief and Bot's tile write "Currency unknown" after a price whose
 currency is `none`. The price's receipt adds a Currency row for `listing`.
 `price_read_save` echoes the price with its source and a `currencyNote`. A saved
 read without a recorded source reads a stated currency as `result`. One without
 a currency gains one on its next repeat, when the symbol names an ISO quote
-currency or the listing has one.
+currency or the listing has one. The Following list applies that completion when
+it reads an already saved price and does not rewrite the row. A follow that
+records raw `kospi`, `kosdaq` or `konex` stores `KP`, `KQ` or `KONEX`, and does
+not replace an OpenFIGI figi. The screen shows the venue name for a stored raw
+board id.
 
 ## Host reads and refresh
 

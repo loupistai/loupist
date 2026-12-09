@@ -53,6 +53,37 @@ struct UnfollowInput {
     asset: String,
 }
 
+/// Raw `kospi` / `kosdaq` / `konex` board ids become KP / KQ / KONEX.
+/// A real exchange code and a non-alias venue name stay as the caller wrote them.
+fn canonicalize_korean_follow(fields: &mut AssetReferenceFields) {
+    let exchange_board = fields
+        .exchange
+        .as_deref()
+        .and_then(crate::finance_data::openfigi::canonical_korean_board);
+    let name_board = fields
+        .exchange_name
+        .as_deref()
+        .and_then(crate::finance_data::openfigi::canonical_korean_board);
+    if let Some((code, name)) = exchange_board {
+        fields.exchange = Some(code.to_owned());
+        if fields.exchange_name.is_none() || name_board.is_some() {
+            fields.exchange_name = Some(name.to_owned());
+        }
+        return;
+    }
+    let Some((code, name)) = name_board else {
+        return;
+    };
+    let exchange_missing = fields
+        .exchange
+        .as_deref()
+        .is_none_or(|value| value.trim().is_empty());
+    if exchange_missing {
+        fields.exchange = Some(code.to_owned());
+    }
+    fields.exchange_name = Some(name.to_owned());
+}
+
 fn invalid(field: impl Into<String>, expected: &str) -> BrokerError {
     BrokerError::InvalidArguments {
         field: field.into(),
@@ -90,11 +121,11 @@ fn parse(
                 AssetReferenceOrigin::Openfigi,
             )
         } else {
-            (
-                requested.name.as_str(),
-                requested.reference,
-                AssetReferenceOrigin::Agent,
-            )
+            let mut fields = requested.reference;
+            if let Some(fields) = fields.as_mut() {
+                canonicalize_korean_follow(fields);
+            }
+            (requested.name.as_str(), fields, AssetReferenceOrigin::Agent)
         };
         let mut asset =
             user_context::plan_follow(&planned, name, fields, origin, crate::commands::now_ms())
@@ -377,4 +408,90 @@ pub(crate) fn commit_turn(
         }
     }
     Ok((changes, skipped))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn staged(
+        reference: Value,
+        candidates: &BTreeMap<String, AssetLookupCandidate>,
+    ) -> StagedSetup {
+        parse(
+            json!({"follow":[{"name":"동진쎄미켐","reference":reference}]}),
+            &[],
+            candidates,
+        )
+        .unwrap()
+    }
+
+    fn reference(staged: &StagedSetup) -> &crate::commands::assets::wire::AssetReference {
+        staged.follow[0].reference.as_ref().unwrap()
+    }
+
+    #[test]
+    fn a_matching_openfigi_figi_is_kept_when_the_request_says_kosdaq() {
+        let candidate = AssetLookupCandidate {
+            figi: "BBG000BCQZS4".into(),
+            name: "Samsung Electronics".into(),
+            ticker: Some("005930".into()),
+            exchange: Some("KS".into()),
+            exchange_name: Some("South Korea".into()),
+            security_type: Some("Common Stock".into()),
+            market_sector: None,
+        };
+        let candidates = BTreeMap::from([(candidate.figi.clone(), candidate)]);
+        let staged = staged(
+            json!({"figi":"BBG000BCQZS4","ticker":"005930","exchange":"kosdaq"}),
+            &candidates,
+        );
+        let stored = reference(&staged);
+        assert_eq!(stored.origin, AssetReferenceOrigin::Openfigi);
+        assert_eq!(stored.fields.figi.as_deref(), Some("BBG000BCQZS4"));
+        assert_eq!(stored.fields.exchange.as_deref(), Some("KS"));
+        assert_eq!(stored.fields.exchange_name.as_deref(), Some("South Korea"));
+        assert_eq!(staged.follow[0].name, "Samsung Electronics");
+    }
+
+    #[test]
+    fn a_raw_korean_board_follow_stores_the_canonical_code_and_venue() {
+        let kosdaq = staged(
+            json!({"ticker":"005290","exchange":"kosdaq"}),
+            &BTreeMap::new(),
+        );
+        let stored = reference(&kosdaq);
+        assert_eq!(stored.origin, AssetReferenceOrigin::Agent);
+        assert_eq!(stored.fields.figi, None);
+        assert_eq!(stored.fields.ticker.as_deref(), Some("005290"));
+        assert_eq!(stored.fields.exchange.as_deref(), Some("KQ"));
+        assert_eq!(stored.fields.exchange_name.as_deref(), Some("KOSDAQ SE"));
+
+        let kospi = staged(json!({"exchange":"kospi"}), &BTreeMap::new());
+        let kospi = reference(&kospi);
+        assert_eq!(kospi.fields.exchange.as_deref(), Some("KP"));
+        assert_eq!(
+            kospi.fields.exchange_name.as_deref(),
+            Some("Korea KOSPI SE")
+        );
+
+        let konex = staged(json!({"exchange":"konex"}), &BTreeMap::new());
+        let konex = reference(&konex);
+        assert_eq!(konex.fields.exchange.as_deref(), Some("KONEX"));
+        assert_eq!(konex.fields.exchange_name.as_deref(), Some("KONEX"));
+    }
+
+    #[test]
+    fn an_unmatched_figi_is_kept_while_kosdaq_is_normalized() {
+        let followed = staged(
+            json!({"figi":"BBG999","ticker":"005290","exchange":"kosdaq"}),
+            &BTreeMap::new(),
+        );
+        let stored = reference(&followed);
+        assert_eq!(stored.origin, AssetReferenceOrigin::Agent);
+        assert_eq!(stored.fields.figi.as_deref(), Some("BBG999"));
+        assert_eq!(stored.fields.exchange.as_deref(), Some("KQ"));
+        assert_eq!(stored.fields.exchange_name.as_deref(), Some("KOSDAQ SE"));
+    }
 }

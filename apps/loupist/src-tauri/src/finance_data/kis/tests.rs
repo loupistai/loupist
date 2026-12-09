@@ -1113,6 +1113,85 @@ async fn continuation_keeps_a_per_request_summary_object_once() {
 }
 
 #[test]
+fn domestic_equity_prices_state_krw_and_other_kis_results_do_not() {
+    let manifest = manifest();
+    let normalize = |operation: &str, params: &[(&str, &str)], body: Value| {
+        let prepared = prepared_for(&manifest, operation, params, None);
+        let raw = raw_response(&prepared, &serde_json::to_vec(&body).unwrap());
+        normalize_kis_market_response(&prepared, &one_page(raw), None).unwrap()
+    };
+    let ok =
+        |output: Value| json!({"rt_cd": "0", "msg_cd": "MCA00000", "msg1": "ok", "output": output});
+
+    let price = normalize(
+        "domestic_stock.inquire_price",
+        &[
+            ("fid_cond_mrkt_div_code", "J"),
+            ("fid_input_iscd", "005290"),
+        ],
+        ok(json!({"stck_prpr": "35700"})),
+    );
+    assert_eq!(price["data"]["currency"], "KRW");
+    assert_eq!(price["data"]["response"]["output"]["stck_prpr"], "35700");
+    assert!(price["data"]["response"].get("currency").is_none());
+
+    let chart = normalize(
+        "domestic_stock.inquire_daily_itemchartprice",
+        &[
+            ("fid_cond_mrkt_div_code", "J"),
+            ("fid_input_iscd", "005290"),
+            ("fid_input_date_1", "20261201"),
+            ("fid_input_date_2", "20261209"),
+            ("fid_period_div_code", "D"),
+            ("fid_org_adj_prc", "0"),
+        ],
+        json!({
+            "rt_cd": "0", "msg_cd": "MCA00000", "msg1": "ok",
+            "output1": {"stck_prpr": "35700"},
+            "output2": [{"stck_bsop_date": "20261209", "stck_clpr": "35700"}]
+        }),
+    );
+    assert_eq!(chart["data"]["currency"], "KRW");
+    assert_eq!(
+        chart["data"]["response"]["output2"][0]["stck_clpr"],
+        "35700"
+    );
+    assert!(chart["data"]["response"].get("currency").is_none());
+
+    let daily = normalize(
+        "domestic_stock.inquire_daily_price",
+        &[
+            ("fid_cond_mrkt_div_code", "J"),
+            ("fid_input_iscd", "005290"),
+            ("fid_period_div_code", "D"),
+            ("fid_org_adj_prc", "0"),
+        ],
+        ok(json!([{"stck_bsop_date": "20261209", "stck_clpr": "35700"}])),
+    );
+    assert_eq!(daily["data"]["currency"], "KRW");
+    assert!(daily["data"]["response"].get("currency").is_none());
+
+    let overseas = normalize(
+        "overseas_stock.price_detail",
+        &[("auth", "X"), ("excd", "NAS"), ("symb", "AAPL")],
+        ok(json!({"last": "180.5", "curr": "USD"})),
+    );
+    assert!(overseas["data"].get("currency").is_none());
+    assert_eq!(overseas["data"]["response"]["output"]["curr"], "USD");
+
+    let index = normalize(
+        "domestic_stock.inquire_index_price",
+        &[("fid_cond_mrkt_div_code", "U"), ("fid_input_iscd", "1001")],
+        ok(json!({"bstp_nmix_prpr": "2500.00"})),
+    );
+    assert!(index["data"].get("currency").is_none());
+    assert_eq!(
+        index["data"]["response"]["output"]["bstp_nmix_prpr"],
+        "2500.00"
+    );
+}
+
+#[test]
 fn krx_sessions_follow_seoul_trading_day_hours() {
     let at = |text: &str| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap();
     // 2026-11-02 is a Monday; 2026-11-07 a Saturday; 2026-10-09 a KRX holiday (Hangeul Day).

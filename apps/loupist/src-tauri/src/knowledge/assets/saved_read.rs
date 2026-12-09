@@ -1044,6 +1044,15 @@ mod tests {
             (Some("KS"), None, "KRW"),
             (Some("KQ"), None, "KRW"),
             (Some("JT"), None, "JPY"),
+            (Some("kosdaq"), None, "KRW"),
+            (Some("KOSDAQ"), None, "KRW"),
+            (Some("kospi"), None, "KRW"),
+            (Some("konex"), None, "KRW"),
+            (Some("코스닥"), None, "KRW"),
+            (None, Some("South Korea"), "KRW"),
+            (None, Some("대한민국"), "KRW"),
+            (None, Some("코스닥"), "KRW"),
+            (Some("KOSDAQ SE"), None, "KRW"),
         ] {
             assert_eq!(
                 completed(None, None, Some(listing(exchange, name))),
@@ -1062,6 +1071,10 @@ mod tests {
             (Some("IT"), None),
             (Some("CN"), None),
             (Some("nyse"), None),
+            (Some("005290"), None),
+            (Some("Japan"), None),
+            (Some("Tokyo"), None),
+            (Some("London"), None),
         ] {
             assert_eq!(
                 completed(None, None, Some(listing(exchange, name))),

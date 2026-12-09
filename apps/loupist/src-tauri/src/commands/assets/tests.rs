@@ -191,6 +191,94 @@ async fn following_commands_and_bot_tiles_act_on_the_requesting_loupist_alone() 
 }
 
 #[tokio::test]
+async fn watchlist_quotes_recover_krw_for_a_saved_kosdaq_price_without_rewriting_it() {
+    let root = tempfile::tempdir().unwrap();
+    let state = AppState::for_test(root.path().join("app"));
+    crate::commands::tests::seed_profile(
+        &state.store,
+        &crate::commands::tests::profile(A, &root.path().join(A), 1),
+    );
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    app.manage(state.clone());
+    let asset = asset_follow_name(
+        app.state(),
+        AssetFollowNameRequest {
+            loupist_id: A.into(),
+            name: "동진쎄미켐".into(),
+            reference: Some(AssetReferenceFields {
+                ticker: Some("005290".into()),
+                exchange: Some("kosdaq".into()),
+                ..Default::default()
+            }),
+            stored_only: Some(true),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        asset.reference.as_ref().unwrap().fields.exchange.as_deref(),
+        Some("kosdaq")
+    );
+    with_assets(&state, A, true, |tx| {
+        assets::ensure_asset_page(tx, A, &asset, now_ms())?;
+        saved_read::save(
+            tx,
+            A,
+            &saved_read::StagedPriceRead {
+                exchange: None,
+                ack_ref: None,
+                expected: None,
+                expected_follow: None,
+                needs_follow: false,
+                history_dataset: None,
+                asset_id: asset.asset_id.clone(),
+                read: serde_json::from_value(json!({
+                    "state": "ready",
+                    "current": {
+                        "tool": "kis_read",
+                        "arguments": {"symbol": "005290"},
+                        "fields": {"value": "/value", "date": "/date", "currency": null}
+                    }
+                }))?,
+                price: serde_json::from_value(json!({
+                    "value": 35700.0,
+                    "date": "2026-12-09",
+                    "currency": null,
+                    "currencySource": "none",
+                    "provider": "kis",
+                    "dataset": {"dataset_id": "fixture", "revision": 1, "digest": "fixture"}
+                }))?,
+                history: Vec::new(),
+            },
+        )
+    })
+    .unwrap();
+
+    let quotes = watchlist_quotes(
+        app.state(),
+        AssetsListRequest {
+            loupist_id: A.into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(quotes.len(), 1);
+    assert_eq!(quotes[0].asset_id, asset.asset_id);
+    assert_eq!(quotes[0].price.currency.as_deref(), Some("KRW"));
+    assert_eq!(quotes[0].price.currency_source, CurrencySource::Listing);
+    assert_eq!(quotes[0].price.value, 35700.0);
+
+    let stored = with_assets(&state, A, false, |tx| {
+        saved_read::load(tx, A, &asset.asset_id)
+    })
+    .unwrap()
+    .unwrap();
+    let saved = stored.price.unwrap();
+    assert_eq!(saved.currency, None);
+    assert_eq!(saved.currency_source, CurrencySource::None);
+}
+
+#[tokio::test]
 async fn stored_only_asset_commands_never_attempt_live_reads() {
     let root = tempfile::tempdir().unwrap();
     let state = AppState::for_test(root.path().join("app"));

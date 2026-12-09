@@ -575,14 +575,28 @@ pub fn watchlist_quotes(
     with_assets(&state, &request.loupist_id, false, |tx| {
         let mut prices = Vec::new();
         for asset in rows {
-            if let Some(price) = saved_read::load(tx, &request.loupist_id, &asset.asset_id)?
-                .and_then(|stored| stored.price)
-            {
-                prices.push(StoredAssetQuote {
-                    asset_id: asset.asset_id,
-                    price,
-                });
-            }
+            let Some(stored) = saved_read::load(tx, &request.loupist_id, &asset.asset_id)? else {
+                continue;
+            };
+            let Some(mut price) = stored.price else {
+                continue;
+            };
+            // In memory only. The read transaction is query_only and is not committed.
+            let listing = asset.reference.as_ref().map(|reference| &reference.fields);
+            let korean_listing = listed::korean_listing(&stored.read.current);
+            saved_read::complete_currency(
+                &mut price,
+                stored.read.quoted_currency.as_deref(),
+                saved_read::requested_symbol(
+                    &stored.read.current.arguments,
+                    &serde_json::Value::Null,
+                ),
+                korean_listing.as_ref().or(listing),
+            );
+            prices.push(StoredAssetQuote {
+                asset_id: asset.asset_id,
+                price,
+            });
         }
         Ok(prices)
     })
