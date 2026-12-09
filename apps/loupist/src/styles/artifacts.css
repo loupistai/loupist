@@ -1032,7 +1032,10 @@ button.work-row:hover:not(:disabled, [aria-current="true"]) { background: var(--
   padding-inline: var(--gg-space-4);
 }
 .artifact-panel[data-expanded] .artifact-chart-shell:not([data-compact]) {
-  width: 100%;
+  flex: none;
+  align-self: flex-start;
+  width: min(100%, calc(min(68vh, 640px) * 16 / 9));
+  margin-inline: auto;
   height: auto;
   aspect-ratio: 16 / 9;
   min-height: 220px;

@@ -194,6 +194,24 @@ async function assertAttentionSurface(js, selector) {
 }
 
 export const renderedScenarios = new Map([
+  ["panel-dock-chart", async ({ cell, click, js, wait }) => {
+    await wait(".workspace-work-tab .artifact-chart-shell canvas");
+    if (cell.size === "700x560") {
+      assert.equal(await js(() => !!document.querySelector(".workspace-dock-options")), false);
+      return;
+    }
+    await click(".workspace-dock-options");
+    await wait("[data-workspace-expand]");
+    await click("[data-workspace-expand]");
+    const selector = ".artifact-panel[data-expanded] .artifact-chart-shell";
+    await wait(selector);
+    const { width, height } = await js(selector => {
+      const { width, height } = document.querySelector(selector).getBoundingClientRect();
+      return { width, height };
+    }, selector);
+    assert.ok(width > 720 && width <= 1200, `Expanded chart width: ${width}`);
+    assert.ok(Math.abs(height - width * 9 / 16) <= 1, `Expanded chart frame: ${width} × ${height}`);
+  }],
   ["chat-durable-save", async ui => {
     const { cell, click, js, probe, scroll, key, wait } = ui;
     const row = id => `[data-message-id="${id}"] .chat-receipt`;
