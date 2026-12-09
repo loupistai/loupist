@@ -5,23 +5,34 @@ const exchanges: Readonly<Record<string, (string | null)[][]>> = directory.excha
 const regionOptions = { type: "region", fallback: "none" } as const;
 const englishRegions = new Intl.DisplayNames("en", regionOptions);
 
-/** Stored raw board ids and the canonical codes those ids normalize to. */
-const KOREAN_BOARDS: Readonly<Record<string, { code: string; label: string }>> = {
-  kosdaq: { code: "KQ", label: "KOSDAQ SE" },
-  "kosdaq se": { code: "KQ", label: "KOSDAQ SE" },
-  코스닥: { code: "KQ", label: "KOSDAQ SE" },
-  kq: { code: "KQ", label: "KOSDAQ SE" },
-  kospi: { code: "KP", label: "Korea KOSPI SE" },
-  "korea kospi se": { code: "KP", label: "Korea KOSPI SE" },
-  코스피: { code: "KP", label: "Korea KOSPI SE" },
-  kp: { code: "KP", label: "Korea KOSPI SE" },
-  konex: { code: "KE", label: "KONEX" },
-  코넥스: { code: "KE", label: "KONEX" },
-  ke: { code: "KE", label: "KONEX" },
+/** Stored raw board ids and the OpenFIGI codes those ids normalize to. */
+const KOREAN_BOARDS: Readonly<Record<string, string>> = {
+  kosdaq: "KQ",
+  "kosdaq se": "KQ",
+  코스닥: "KQ",
+  kq: "KQ",
+  kospi: "KP",
+  "korea kospi se": "KP",
+  코스피: "KP",
+  kp: "KP",
+  konex: "KE",
+  코넥스: "KE",
+  ke: "KE",
 };
 
+/** The directory's venue name. A name that is itself an alias is shown whole; otherwise the leading alias token is (`KONEX` from the `KE` row). */
+function boardLabel(code: string, name: string) {
+  const aliases = Object.keys(KOREAN_BOARDS).filter((alias) => KOREAN_BOARDS[alias] === code);
+  if (aliases.includes(name.toLowerCase())) return name;
+  const token = name.split(" ")[0] ?? name;
+  return aliases.includes(token.toLowerCase()) ? token : name;
+}
+
 function koreanBoard(value: string | null | undefined) {
-  return KOREAN_BOARDS[value?.trim().toLowerCase() ?? ""] ?? null;
+  const code = KOREAN_BOARDS[value?.trim().toLowerCase() ?? ""];
+  const rows = code ? exchanges[code] : null;
+  const name = rows?.length === 1 ? rows[0]?.[0] : null;
+  return code && typeof name === "string" && name ? { code, label: boardLabel(code, name) } : null;
 }
 
 /** Country-wide OpenFIGI listings use a region name. Venue names retain the provider's spelling. */
