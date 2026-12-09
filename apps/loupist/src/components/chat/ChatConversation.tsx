@@ -51,6 +51,7 @@ function researchLinks(message: ChatMessage, threads: ReadonlyMap<string, ChatTh
     const thread = threads.get(link.chatId);
     return {
       chatId: link.chatId,
+      handoffId: thread?.research_handoff?.handoffId ?? ("handoffId" in link ? link.handoffId : undefined),
       title: thread?.title || ("title" in link ? link.title : undefined),
       status: thread?.research_handoff?.status ?? (thread?.handoff_run ? "running" : undefined),
     };

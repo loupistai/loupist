@@ -1,6 +1,6 @@
 import i18n from "@/i18n";
 import { formatNumber } from "@/i18n/format";
-import type { ChatArtifactRef, ChatDeepResearch, ChatSendRequest, DeepResearchMinutes, TurnBudget } from "../../contracts/chat";
+import type { ChatArtifactRef, ChatDeepResearch, ChatMessage, ChatSendRequest, DeepResearchMinutes, TurnBudget } from "../../contracts/chat";
 import type { ComposerChip } from "../../chat/composerChips";
 import { removeTextSpans, type ComposerInlineReference, type TextSpan } from "../../chat/composerInlineReferences";
 import { explicitSkillMentionSpans, type ProtectedTextRange } from "../../chat/composerMentions";
@@ -33,6 +33,15 @@ export type DeepOutcome = ChatDeepResearch["outcome"];
 export type DeepReply = ChatDeepResearch;
 /** How a message is deep research: a new request with the chip's limit, or Continue, whose message the host composes. */
 export type DeepResearchSend = NonNullable<ChatSubmission["deepResearch"]>;
+
+export function deepReport(message?: ChatMessage | null) {
+  if (!message?.deep) return undefined;
+  const documents = message.artifact_refs?.filter(ref => ref.kind === "markdown") ?? [];
+  const ref = message.deep.primaryReportRef;
+  if (ref) return documents.find(doc => doc.artifact_id === ref.artifact_id && doc.revision === ref.revision && doc.digest === ref.digest);
+  // Older completed replies did not identify their primary report.
+  return message.deep.outcome === "finished" && documents.length === 1 ? documents[0] : undefined;
+}
 
 const OUTCOMES: readonly DeepOutcome[] = ["finished", "limit", "stopped", "failed"];
 

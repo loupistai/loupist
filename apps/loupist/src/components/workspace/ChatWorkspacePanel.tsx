@@ -59,6 +59,7 @@ import { WorkVersionBar, WorkVersionMenu } from "./WorkspaceWorkVersions";
 import { evidenceProvenance } from "../../chat/evidence";
 import { errorMessage } from "../../lib/errors";
 import { focusForKeyboard } from "../../lib/inputModality";
+import { deepReport } from "../chat/deepResearch";
 import { ArtifactContent, ArtifactStatus, chatArtifactRef } from "../artifacts/ArtifactContent";
 import { WorkspaceFileProvider } from "./WorkspaceFileContext";
 import { BrowserWorkspaceView } from "./BrowserWorkspaceView";
@@ -656,6 +657,20 @@ function ScopedChatWorkspacePanel({
     [view, workMessages],
   );
 
+  const reportSummary = coversStage && openWork?.artifact.kind === "markdown" && openWork.threadId === threadId
+    ? workMessages?.find(message => {
+      const ref = deepReport(message);
+      return ref?.artifact_id === openWork.artifact.artifact_id && ref.revision === openWork.artifact.revision && ref.digest === openWork.artifact.digest;
+    }) : undefined;
+  const backToSummary = () => {
+    onClose();
+    if (reportSummary) requestAnimationFrame(() => {
+      const button = document.querySelector<HTMLButtonElement>(`[data-message-id="${CSS.escape(reportSummary.id)}"] [data-deep-research-report] button`);
+      button?.scrollIntoView({ block: "center" });
+      button?.focus({ preventScroll: true });
+    });
+  };
+
   if (!open) return null;
 
   const evidencePanel = evidenceSelected ? (
@@ -937,10 +952,15 @@ function ScopedChatWorkspacePanel({
               <DropdownMenuItem onSelect={() => onPlacementToggle(placement === "side" ? "bottom" : "side", dockKind)}>{placement === "side" ? <PanelBottomIcon aria-hidden="true" /> : <PanelRightIcon aria-hidden="true" />}{t(placement === "side" ? "chatWorkspacePanel.dockBottom" : "chatWorkspacePanel.dockSide")}</DropdownMenuItem>
               {onPinPlacement ? <><DropdownMenuSeparator /><DropdownMenuCheckboxItem checked={placementPinned} onCheckedChange={(checked) => onPinPlacement(checked === true)}>{t(placement === "side" ? "chatWorkspacePanel.alwaysDockSide" : "chatWorkspacePanel.alwaysDockBottom")}</DropdownMenuCheckboxItem></> : null}
             </DropdownMenuContent>
-          </DropdownMenu>}{coversStage
+          </DropdownMenu>}{reportSummary ? null : coversStage
             ? <Button ref={activeLayoutButtonRef} type="button" variant="ghost" size="sm" data-workspace-close data-back-to-chat onClick={onClose}><ArrowLeftIcon aria-hidden="true" />{t("chatWorkspacePanel.backToChat")}</Button>
             : <Button ref={activeLayoutButtonRef} type="button" variant="ghost" size="icon-sm" data-workspace-close aria-label={t("chatWorkspacePanel.closePanel")} title={t("chatWorkspacePanel.closePanel")} onClick={onClose}><XIcon aria-hidden="true" /></Button>}</>}
         />
+        {reportSummary && <div className="workspace-expanded-bar">
+          <Button ref={activeLayoutButtonRef} type="button" variant="ghost" size="sm" data-workspace-close data-back-to-summary onClick={backToSummary}>
+            <ArrowLeftIcon aria-hidden="true" />{t("chatWorkspacePanel.backToSummary")}
+          </Button>
+        </div>}
         {expanded ? <div className="workspace-expanded-bar">
           <Button ref={backToChatRef} type="button" variant="ghost" onClick={() => setExpanded(false)}><ArrowLeftIcon aria-hidden="true" />{t("chatWorkspacePanel.backToChat")}</Button>
         </div> : null}

@@ -79,12 +79,12 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { ChatErrorState, type ProviderErrorAction } from "./ChatErrorState";
 import { AsOfNote } from "./AsOfNote";
 import { AsOfTag } from "./ComposerAsOf";
-import { ResearchSessionLink, type ResearchSessionLinkProps } from "./ThreadLink";
+import { ResearchSessionBatch, ResearchSessionLink, type ResearchSessionLinkProps } from "./ThreadLink";
 import { ThreadCards } from "./ThreadCards";
 import type { LoupistAvatarId } from "../../contracts/loupist";
 import { BotHandoffOpening, HandoffNote } from "./HandoffNote";
 import { DeepResearchAfter, DeepResearchPlanLink } from "./DeepResearchControls";
-import { parseDeepReply, resolveDeepPlanPath } from "./deepResearch";
+import { deepReport, parseDeepReply, resolveDeepPlanPath } from "./deepResearch";
 
 const t = i18n.getFixedT(null, "chat");
 const tUsage = i18n.getFixedT(null, "settings", "usage");
@@ -469,13 +469,8 @@ function ChatMessageCardComponent({
   const markdownDocuments = (settledMessage?.artifact_refs ?? []).filter((artifact) => artifact.kind === "markdown");
   // Match the finished deep research report by exact (artifact_id, revision, digest), preserving all other documents/revisions.
   const deep = settledMessage ? parseDeepReply(settledMessage.deep) : undefined;
-  const primary = settledMessage?.deep?.primaryReportRef;
-  // Older replies with one document have an unambiguous report.
-  const report = deep && (primary ? markdownDocuments.find(item => item.artifact_id === primary.artifact_id && item.revision === primary.revision && item.digest === primary.digest)
-    : deep.outcome === "finished" && markdownDocuments.length === 1 ? markdownDocuments[0] : undefined);
-  const sameArtifactRef = (left: ChatArtifactRef, right: ChatArtifactRef) =>
-    left.artifact_id === right.artifact_id && left.revision === right.revision && left.digest === right.digest;
-  const documents = report ? markdownDocuments.filter((artifact) => !sameArtifactRef(artifact, report)) : markdownDocuments;
+  const report = deep ? deepReport(settledMessage) : undefined;
+  const documents = markdownDocuments.filter(artifact => artifact !== report);
   const planPath = resolveDeepPlanPath(message.progress);
   const deepAfterRow = deep ? <DeepResearchAfter deep={deep} report={report} chatId={chatId} planPath={planPath} continueBlocked={deepContinueBlocked}
     keepLearningBlocked={deepKeepLearningBlocked}
@@ -588,9 +583,10 @@ function ChatMessageCardComponent({
       {bridge ? connectionSetups.map(block => <TurnBlock key={block.key} kind="card">
         <ConnectionSetupCard bridge={bridge} loupistId={loupistId} entryId={block.entryId} onAskAgain={askAgain} />
       </TurnBlock>) : null}
-      {settledMessage ? researchSessions?.map(session => <TurnBlock key={session.chatId} kind="card">
-        <ResearchSessionLink {...session} />
-      </TurnBlock>) : null}
+      {settledMessage && researchSessions?.length ? <TurnBlock kind="card">
+        {researchSessions.length === 1 ? <ResearchSessionLink {...researchSessions[0]} />
+          : <ResearchSessionBatch sessions={researchSessions} onCompare={onFillComposer} />}
+      </TurnBlock> : null}
       {deliverableShelf}
 
       {/* Sent images are thumbnails above the text (SentImages); other files stay as rows. */}

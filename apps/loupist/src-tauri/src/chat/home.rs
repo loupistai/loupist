@@ -692,6 +692,8 @@ fn deliver_to_home(
                     Some(index)
                         if chat.messages[index].handoff.as_ref().is_some_and(|record| {
                             record.status == handoff.status
+                                && (handoff.message_id.is_none()
+                                    || !(record.answer_unavailable || record.digest_unavailable))
                                 && record.connection_id.as_deref() == handoff.link_connection_id()
                                 && record.stop_reason == handoff.stop_reason
                                 && record.memory_save_skip == handoff.memory_save_skip
@@ -824,6 +826,7 @@ fn deliver_to_home(
             let message =
                 super::handoff::message(state, &handoff, index.map(|i| &expected.messages[i]))?;
             match index {
+                Some(index) if chat.messages[index] == message => (),
                 Some(index) => {
                     chat.messages[index] = message;
                     changed += 1;

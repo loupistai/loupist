@@ -977,6 +977,12 @@ impl From<&crate::knowledge::ConnectionView> for HomeLink {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HomeHandoff {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    pub digest_unavailable: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    pub answer_unavailable: bool,
     pub handoff_id: String,
     pub chat_id: String,
     pub title: String,

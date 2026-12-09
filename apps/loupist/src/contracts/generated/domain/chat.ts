@@ -294,6 +294,8 @@ export type HomeDelivery = {
  * failed or stopped. A session at work posts nothing.
  */
 export type HomeHandoff = {
+  digestUnavailable?: boolean,
+  answerUnavailable?: boolean,
   handoffId: string,
   chatId: string,
   title: string,

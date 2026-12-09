@@ -107,7 +107,7 @@ it("filters research sessions across My research, Scheduled, and All sessions pe
   const user = userEvent.setup();
   const home = makeThread(`home-${loupist.id}`, "Bot", "2026-10-30T00:00:00Z", { home: true });
   const userSession = makeThread("chat-user-1", "HBM supply deep dive", "2026-10-29T10:00:00Z", {
-    messages: [{ id: "m1", role: "user", status: "complete", content: "Check HBM4", created_at: "2026-10-29T10:00:00Z" }],
+    messages: [{ id: "m1", role: "user", status: "complete", content: "$deep-research Check HBM4", created_at: "2026-10-29T10:00:00Z" }],
   });
   const scheduledHidden = makeThread("scheduled-chat-daily", "Morning filing watch", "2026-10-29T12:00:00Z", {
     hide_from_recent: true,
@@ -123,7 +123,7 @@ it("filters research sessions across My research, Scheduled, and All sessions pe
   });
   const allThreads = [home, userSession, scheduledHidden, priceSetupHidden, emptyHidden];
 
-  // Pure helper checks across all 3 modes.
+  expect(eligibleResearchSessions(allThreads, "deep").map(t => t.id)).toEqual(["chat-user-1"]);
   expect(eligibleResearchSessions(allThreads, "default").map(t => t.id)).toEqual(["chat-user-1"]);
   expect(eligibleResearchSessions(allThreads, "scheduled").map(t => t.id)).toEqual(["scheduled-chat-daily"]);
   expect(eligibleResearchSessions(allThreads, "all").map(t => t.id)).toEqual([
@@ -145,6 +145,11 @@ it("filters research sessions across My research, Scheduled, and All sessions pe
   expect(screen.getByText("HBM supply deep dive")).toBeVisible();
   expect(screen.queryByText("Morning filing watch")).toBeNull();
   expect(screen.queryByText("Price check setup")).toBeNull();
+
+  await user.click(filterBtn);
+  await user.click(await screen.findByRole("menuitemradio", { name: "Deep research" }));
+  expect(screen.getByRole("button", { name: "HBM supply deep dive" })).toHaveAccessibleDescription("Deep research");
+  expect(screen.queryByText("Morning filing watch")).toBeNull();
 
   // Switch to Scheduled: shows only scheduled sessions and marks filter active.
   await user.click(filterBtn);

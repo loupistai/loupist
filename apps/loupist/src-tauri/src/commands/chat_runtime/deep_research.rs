@@ -147,7 +147,7 @@ fn active_plan(chat: &ChatSession, reply: &ChatMessage) -> Option<String> {
 }
 
 const CONTINUE_EN: &str = "Continue this deep research from its plan file: keep the finished steps, go on from the first unfinished one, and read again what the report will cite.";
-const CONTINUE_KO: &str = "계획 파일에 따라 이 심층 리서치를 계속하십시오. 완료된 단계는 그대로 두고 완료되지 않은 첫 단계부터 진행하며, 보고서에 인용할 자료는 다시 읽으십시오.";
+const CONTINUE_KO: &str = "계획 파일에 따라 심층 리서치를 이어 가고 싶습니다. 아직 마치지 않은 첫 단계부터 진행하고, 보고서에 인용할 자료는 다시 확인해 주시면 좋겠습니다.";
 
 /// The host-composed Continue message. The `$deep-research` mention selects
 /// the Skill; the Skill recognizes a resume by its plan file.

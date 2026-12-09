@@ -1,9 +1,20 @@
+import { DEEP_RESEARCH_SKILL_ID, selectsDeepResearch } from "../chat/deepResearch";
 import { emptyChatThread, isEmptyChatThreadId } from "../../app/emptyChat";
 import type { ChatThread } from "../../types";
 
 export const RECENT_CHAT_COUNT = 5;
 
-export type ResearchSessionFilter = "default" | "scheduled" | "all";
+export type ResearchSessionFilter = "default" | "deep" | "scheduled" | "all";
+
+export function isDeepResearchSession(thread: ChatThread) {
+  return !thread.home && thread.messages.some(message => {
+    if (message.deep || message.turn_budget) return true;
+    if (message.role !== "user" || message.steer) return false;
+    if (message.historical_selections?.some(selection =>
+      selection.kind === "bundled_skill" && selection.id === DEEP_RESEARCH_SKILL_ID)) return true;
+    return selectsDeepResearch(message.content);
+  });
+}
 
 /** Whether a thread was started by a scheduled task (strictly by opening origin). */
 export function isScheduledSession(thread: ChatThread) {
@@ -15,6 +26,7 @@ export function eligibleResearchSessions(threads: ChatThread[] = [], filter: Res
   return threads
     .filter((thread) => {
       if (thread.home || isEmptyChatThreadId(thread.id)) return false;
+      if (filter === "deep") return isDeepResearchSession(thread);
       if (filter === "scheduled") return isScheduledSession(thread);
       if (filter === "all") return thread.messages.length > 0 || !thread.hide_from_recent;
       return !thread.hide_from_recent;
@@ -37,6 +49,7 @@ export function getLoupistChatList(
   const nonHome = saved
     .filter((thread) => {
       if (thread.home) return false;
+      if (filter === "deep") return isDeepResearchSession(thread) || thread.id === activeThreadId;
       if (filter === "scheduled") return isScheduledSession(thread) || thread.id === activeThreadId;
       if (filter === "all") return thread.messages.length > 0 || !thread.hide_from_recent || thread.id === activeThreadId;
       return !thread.hide_from_recent || thread.id === activeThreadId;

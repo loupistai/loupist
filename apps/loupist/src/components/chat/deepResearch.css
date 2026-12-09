@@ -104,6 +104,17 @@ button.deep-research-header-waiting:hover { opacity: 0.85; }
 .deep-research-continue-detail { opacity: 0.8; font-weight: var(--gg-weight-regular); }
 .deep-research-blocked { order: 1; color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); flex-basis: 100%; }
 
+/* Keep the controls together while the elapsed time and waiting link share a second line. */
+/* token-exception: breakpoint; vars unsupported in query conditions */
+@container chat-workspace (max-width: 700px) {
+  .deep-research-header-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+  .deep-research-header-actions { grid-area: 1 / 3; }
+  .deep-research-header-status { grid-area: 2 / 1 / auto / -1; }
+  .deep-research-header-title { overflow-wrap: anywhere; }
+}
+.deep-research-report-copy { overflow-wrap: anywhere; }
+.deep-research-report > button { flex: none; }
+
 @media (prefers-reduced-motion: reduce) {
   .deep-research-header-meter > span { transition: none; }
 }

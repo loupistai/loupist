@@ -119,7 +119,7 @@ usage or the full test gate. Install the driver once with
 Chromium matrix across English and Korean, light and dark, and 700 × 560
 and 1280 × 820 CSS pixels. It covers the Schedule starter and legacy reader, the composer dock, finished research and
 Markdown tables, chat text and grid selection styles alongside their controls,
-the Following asset sidebar and Bot draft handoff, Updates settings
+the live Deep research header, completed and time-limited report actions, narrow report return, twelve mixed-state sibling hand-offs, the Following asset sidebar and Bot draft handoff, Updates settings
 with a blocker, the update offer over Chat, and dismissal of a forwarded
 question from the Needs you worklist and its settled status in Bot. The same matrix runs in
 `sh apps/loupist/scripts/check.sh web --only chat-layout`. Successful cells
