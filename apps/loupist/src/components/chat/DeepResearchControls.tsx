@@ -93,7 +93,7 @@ export function DeepResearchHeader({ budget, stopping = false, waiting = false, 
   children?: ReactNode;
 }) {
   useTranslation("chat");
-  const now = useNow(budget.pausedAtMs == null);
+  const now = useNow(budget.pausedAtMs == null, budget.elapsedMs != null);
   const clock = deepResearchClock(budget, now);
   const limit = formatNumber(limitMinutes(budget.limitMs));
   return <section className="deep-research-header" data-deep-research-header data-over-limit={clock.overLimit || undefined} data-waiting={waiting || undefined} data-paused={clock.paused || undefined} aria-label={t("deep.name")}>

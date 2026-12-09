@@ -129,7 +129,8 @@ export function useChatRunState({
   }, [abort, bridge, hostedRunId, localIsRunning, onAbortRecoveredRun, recovering]);
   const streamingAssistant = isRunning && lastMessage?.role === "assistant" && lastMessage.status === "streaming" ? lastMessage : undefined;
   const deepBudget = streamingAssistant?.turn_budget;
-  const deepStep = deepBudget ? streamingAssistant.progress?.items.filter(isActionItem).at(-1) : undefined;
+  const actions = deepBudget ? streamingAssistant.progress?.items.filter(isActionItem).reverse() : undefined;
+  const deepStep = actions?.find((action) => action.status === "running") ?? actions?.[0];
   const deepPlanPath = deepBudget ? resolveDeepPlanPath(streamingAssistant.progress) : undefined;
   const deepWaitingRequestId = deepBudget
     ? (

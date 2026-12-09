@@ -1537,6 +1537,19 @@ fn commit_staged_chat_turn(
         prep_lease,
     } = *staged;
     *phase = ChatStartPhase::Transcript;
+    let mut on_event = on_event;
+    let deep = on_event.deep_research(ChatMessageStatus::Aborted);
+    if deep.is_some() {
+        let store = Arc::clone(&state.store);
+        let owner = profile.id.clone();
+        let thread = chat.id.clone();
+        let request = user_message_id.clone();
+        on_event.checkpoint_plan = Some(Arc::new(move |path| {
+            store
+                .checkpoint_deep_plan(&owner, &thread, &request, path)
+                .map_err(|_| ())
+        }));
+    }
     chat.messages.push(pending_user_message);
     chat.memory_policy = MemoryPolicy {
         use_memory: request.use_memory,
@@ -1551,16 +1564,29 @@ fn commit_staged_chat_turn(
     if !scheduled_custom {
         chat.updated_at_ms = timestamp;
     }
+    let checkpoint = |tx: &rusqlite::Transaction<'_>| {
+        if let Some(deep) = deep {
+            crate::store::SqliteStore::checkpoint_deep_turn(
+                tx,
+                &request.thread_id,
+                &user_message_id,
+                deep.limit_ms,
+                continue_plan_path.as_deref(),
+            )?;
+        }
+        Ok(())
+    };
     let saved = if replace {
         state
             .store
-            .replace_chat(&expected_chat, &chat)
+            .replace_chat_with(&expected_chat, &chat, checkpoint)
             .map_err(map_store)
     } else {
         super::saves::append_after_receipts(
             state,
             &expected_chat,
             &mut chat,
+            checkpoint,
             inbox.as_deref().map(|claim| {
                 (
                     claim,

@@ -13,6 +13,48 @@ use crate::{
 
 use super::{from_json, to_json, StoreError, StoreResult};
 
+/// One checkpoint per session, keyed to the exact request that will be admitted.
+impl super::SqliteStore {
+    pub(crate) fn checkpoint_deep_turn(
+        conn: &rusqlite::Transaction,
+        thread: &str,
+        request: &str,
+        limit: u64,
+        plan: Option<&str>,
+    ) -> StoreResult<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS deep_turn_checkpoints (
+            thread TEXT PRIMARY KEY REFERENCES chat_sessions(id) ON DELETE CASCADE,
+            request TEXT NOT NULL, limit_ms INTEGER NOT NULL, plan TEXT) STRICT",
+        )?;
+        conn.execute(
+            "INSERT OR REPLACE INTO deep_turn_checkpoints VALUES (?1, ?2, ?3, ?4)",
+            params![
+                thread,
+                request,
+                i64::try_from(limit)
+                    .map_err(|_| StoreError::Invalid("Invalid time limit".into()))?,
+                plan
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn checkpoint_deep_plan(
+        &self,
+        owner: &str,
+        thread: &str,
+        request: &str,
+        plan: &str,
+    ) -> StoreResult<()> {
+        self.lock_loupist(owner)?.execute(
+            "UPDATE deep_turn_checkpoints SET plan=?3 WHERE thread=?1 AND request=?2",
+            params![thread, request, plan],
+        )?;
+        Ok(())
+    }
+}
+
 /// The app catalog retains queued inputs even when their folders are offline.
 pub(super) fn recover_bot_inbox(connection: &mut Connection) -> StoreResult<()> {
     crate::chat::bot_inbox::recover(connection)
@@ -27,6 +69,7 @@ pub(super) fn stop_interrupted_turns(
     loupist_id: &str,
 ) -> StoreResult<()> {
     let bound = bot_inbox::interrupted_ids(catalog, loupist_id)?;
+    let has_checkpoints: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='deep_turn_checkpoints')", [], |row| row.get(0))?;
     let interrupted = {
         let mut statement = connection.prepare(
             "SELECT id, data_json FROM chat_sessions WHERE loupist_id = ?1
@@ -57,7 +100,7 @@ pub(super) fn stop_interrupted_turns(
                 continue;
             };
             let finished_at_ms = now_ms().max(chat.updated_at_ms.saturating_add(1));
-            let reply = ChatMessage::terminal_reply(
+            let mut reply = ChatMessage::terminal_reply(
                 bound
                     .get(&request.id)
                     .cloned()
@@ -75,6 +118,19 @@ pub(super) fn stop_interrupted_turns(
                 request.as_of.clone(),
             )
             .map_err(|error| StoreError::Invalid(error.to_string()))?;
+            if has_checkpoints {
+                use rusqlite::OptionalExtension;
+                if let Some((limit_ms, plan)) = connection.query_row(
+                    "SELECT limit_ms, plan FROM deep_turn_checkpoints WHERE thread=?1 AND request=?2",
+                    params![id, request.id], |row| Ok((u64::from(row.get::<_, u32>(0)?), row.get::<_, Option<String>>(1)?))
+                ).optional()? {
+                    reply.deep = Some(crate::domain::DeepResearchTurn { limit_ms, reached_limit: false }.settle(reply.status));
+                    if let Some(path) = plan {
+                        reply.progress = crate::chat::progress::ChatProgressProjection::new(request.created_at_ms)
+                            .with_active_plan(Some(path)).finish(finished_at_ms, true);
+                    }
+                }
+            }
             chat.messages.push(reply);
             for record in chat.control_receipts.values_mut() {
                 if matches!(record.outcome, ChatControlOutcome::Pending) {

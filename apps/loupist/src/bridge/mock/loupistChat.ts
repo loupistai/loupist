@@ -873,7 +873,7 @@ const streamChat = async (
   try {
     observer({ type: "started", run_id });
     if (deepLimitMs) {
-      observer({ type: "turn_budget", run_id, budget: { startedAtMs: Date.now(), limitMs: deepLimitMs } });
+      observer({ type: "turn_budget", run_id, budget: { startedAtMs: Date.now(), limitMs: deepLimitMs, elapsedMs: 0, pausedAtMs: null } });
     }
     if (state.chat_stream_gate) await waitForStreamResume(state, controller.signal);
     if (request.prompt.includes("patch timeline")) {

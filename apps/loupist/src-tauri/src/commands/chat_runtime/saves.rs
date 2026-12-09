@@ -598,6 +598,7 @@ pub(super) fn append_after_receipts(
     state: &AppState,
     expected: &crate::domain::ChatSession,
     chat: &mut crate::domain::ChatSession,
+    checkpoint: impl Fn(&rusqlite::Transaction) -> crate::store::StoreResult<()>,
     inbox: Option<(&crate::chat::bot_inbox::Claim, &str, &str)>,
 ) -> Result<(), CommandError> {
     let mut base = expected.clone();
@@ -606,7 +607,7 @@ pub(super) fn append_after_receipts(
             Some((claim, user, answer)) => state
                 .store
                 .admit_bot_inbox_chat(&base, chat, claim, user, answer),
-            None => state.store.replace_chat(&base, chat),
+            None => state.store.replace_chat_with(&base, chat, &checkpoint),
         };
         match saved {
             Ok(()) => return Ok(()),

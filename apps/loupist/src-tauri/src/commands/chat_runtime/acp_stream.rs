@@ -25,6 +25,8 @@ pub(crate) struct AcpBudgetTracker<'a> {
     active_calls: std::collections::BTreeSet<String>,
     rounds: u32,
     tool_batches: u32,
+    result_since_batch: bool,
+    request_ids: std::collections::BTreeSet<String>,
 }
 
 impl<'a> AcpBudgetTracker<'a> {
@@ -38,6 +40,8 @@ impl<'a> AcpBudgetTracker<'a> {
             active_calls: std::collections::BTreeSet::new(),
             rounds: 0,
             tool_batches: 0,
+            result_since_batch: false,
+            request_ids: Default::default(),
         }
     }
 
@@ -58,8 +62,11 @@ impl<'a> AcpBudgetTracker<'a> {
 
     pub(crate) fn observe_tool_start(&mut self, call_id: &str, now: Instant) {
         let was_empty = self.active_calls.is_empty();
-        self.active_calls.insert(call_id.to_owned());
-        if was_empty {
+        if !self.active_calls.insert(call_id.to_owned()) {
+            return;
+        }
+        if was_empty || self.result_since_batch {
+            self.result_since_batch = false;
             self.tool_batches = self.tool_batches.saturating_add(1);
             self.rounds = self.rounds.max(self.tool_batches);
         }
@@ -70,11 +77,14 @@ impl<'a> AcpBudgetTracker<'a> {
     }
 
     pub(crate) fn observe_tool_finish(&mut self, call_id: &str) {
-        self.active_calls.remove(call_id);
+        self.result_since_batch |= self.active_calls.remove(call_id);
     }
 
-    pub(crate) fn observe_usage_round(&mut self, requests: u32, now: Instant) {
-        self.rounds = self.rounds.max(requests);
+    pub(crate) fn observe_usage_round(&mut self, request_id: Option<String>, now: Instant) {
+        if let Some(id) = request_id {
+            self.request_ids.insert(id);
+        }
+        self.rounds = self.rounds.max(1).max(self.request_ids.len() as u32);
         if let Some(budget) = self.budget {
             budget.observe(self.rounds, now, std::iter::empty());
             self.push_scheduled_soft_note_if_due();
@@ -207,9 +217,13 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
         };
     }
 
-    let prompt_id = match client.send_prompt_blocks(prompt_blocks).await {
+    let mut wrap_up_prompt = None;
+    let mut prompt_id = match client.send_prompt_blocks(prompt_blocks).await {
         Ok(id) => id,
         Err(error) => {
+            on_event.set_retry_after_seconds(
+                AccountError::from_io(&error).and_then(|account| account.1),
+            );
             failure = Some(map_acp_error(error));
             return StreamedChatTurn {
                 content,
@@ -244,7 +258,13 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
                 );
             }
             if step.note && !step.cancel {
-                push_host_note(host_notes, crate::runs::budget::time_limit_note());
+                // ACP accepts a new prompt after the active prompt has settled.
+                // Cancel its generation, retaining the session and research context.
+                wrap_up_prompt = Some(AcpPromptBlock::Text(crate::runs::budget::time_limit_note()));
+                if let Err(error) = client.cancel_session().await {
+                    failure = Some(map_acp_error(error));
+                    break;
+                }
             }
             if step.cancel {
                 let _ = app_state
@@ -477,6 +497,7 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
                         assistant_capture.observe_tool_call();
                         pending_tool_calls.insert(tool_call_id.clone());
                         budget_tracker.observe_tool_start(&tool_call_id, now);
+                        token_usage.requests = budget_tracker.rounds();
                         on_event.tool_trace.observe_start(&tool_call_id, &stripped, &args);
                         let started_at = now_ms();
                         let input_path = args.get("path").and_then(Value::as_str);
@@ -550,13 +571,14 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
                         publish_progress(on_event, task_run_id, &mut progress, &mut commentary);
                     }
                     Ok(AcpMessage::Event(AcpEvent::UsageUpdate {
-                        input_tokens,
+                        request_id, input_tokens,
                         output_tokens,
                         cached_tokens,
                         used_tokens,
                         cost_usd,
                     })) => {
-                        token_usage.requests = token_usage.requests.saturating_add(1);
+                        budget_tracker.observe_usage_round(request_id, now);
+                        token_usage.requests = budget_tracker.rounds();
                         if let Some(input) = input_tokens.or(used_tokens) {
                             token_usage.input = input;
                             token_usage.tokens_measured = true;
@@ -572,7 +594,7 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
                         if let Some(cost) = cost_usd {
                             token_usage.cost.observe(&serde_json::json!({ "total": cost }));
                         }
-                        budget_tracker.observe_usage_round(token_usage.requests, now);
+
                         if budget.as_ref().is_none_or(|budget| !budget.scheduled())
                             && budget_tracker.rounds() >= super::stream::MAX_CHAT_MODEL_ROUNDS
                             && assistant_capture.finish_settled().is_err()
@@ -581,6 +603,16 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
                             failure = Some(super::stream::MODEL_ROUND_LIMIT_REACHED.into());
                             let _ = client.cancel_session().await;
                             break;
+                        }
+                    }
+                    Ok(AcpMessage::Completed(AcpStopReason::Cancelled)) if wrap_up_prompt.is_some() && !*cancel.borrow() => {
+                        progress.finish_assistant_turn(false);
+                        assistant_capture = AssistantTurnCapture::default();
+                        assistant_message_open = false;
+                        let note = wrap_up_prompt.take().unwrap();
+                        match client.send_prompt_blocks(&[note]).await {
+                            Ok(id) => prompt_id = id,
+                            Err(error) => { failure = Some(map_acp_error(error)); break; }
                         }
                     }
                     Ok(AcpMessage::Completed(AcpStopReason::Cancelled)) => {
@@ -685,7 +717,8 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
                         break;
                     }
                     Err(error) => {
-                        failure = Some(map_acp_error(error));
+                        on_event.set_retry_after_seconds(AccountError::from_io(&error).and_then(|account| account.1));
+            failure = Some(map_acp_error(error));
                         break;
                     }
                 }
@@ -734,10 +767,7 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
 }
 
 fn map_acp_error(error: std::io::Error) -> String {
-    if let Some(account) = error
-        .get_ref()
-        .and_then(|source| source.downcast_ref::<AccountError>())
-    {
+    if let Some(account) = AccountError::from_io(&error) {
         return account.0.host_message().to_owned();
     }
     if error.kind() == std::io::ErrorKind::PermissionDenied {
@@ -833,6 +863,7 @@ mod tests {
             BTreeSet::from(["web-research".into()]),
             BTreeSet::from(["web-research".into()]),
             vec![],
+            Default::default(),
         );
         let limit = TimeLimit::freeze(Some(15), 30, Instant::now(), 1_000);
         let _lease = BudgetLease::bind_time(&policy.loupist_id, &policy.session_id, limit);
@@ -840,6 +871,15 @@ mod tests {
         // Even before any ACP event is processed on the stream loop, Form::Time
         // must not hang waiting for call_id registration or deny the read.
         push_host_note(&adapter.host_notes(), soft_time_limit_note(4));
+        let mut failed_delivery = adapter.delivery();
+        let _ = adapter
+            .handle_rpc(
+                json!({"jsonrpc":"2.0","id":0,"method":"tools/call",
+            "params":{"name":"web_search","arguments":{"query":"prior"}}}),
+                &mut failed_delivery,
+            )
+            .await;
+        failed_delivery.settle(&adapter, false).await.unwrap();
         let result = tokio::time::timeout(
             Duration::from_millis(500),
             call_mcp_tool(&adapter, 1, "web_search", json!({ "query": "SK Hynix" })),
@@ -860,6 +900,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn filings_prompt_references_resolve_without_workspace_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let skills = vec!["filings".into()];
+        let (prompt, references) =
+            super::super::acp_launch::build_acp_system_prompt(&skills, &skills, false, &[]);
+        assert!(prompt.contains("references/earnings-review.md"));
+        let bytes = references["references/earnings-review.md"];
+        let broker = Arc::new(InProcessBroker::new(
+            acp_test_policy("skills"),
+            Arc::new(StubExecutor::default()),
+        ));
+        let (tx, _rx) = tokio::sync::mpsc::channel(16);
+        let adapter = McpAdapter::new(
+            tx,
+            broker,
+            temp.path().into(),
+            Default::default(),
+            Default::default(),
+            vec![],
+            references,
+        );
+        let read = |path| call_mcp_tool(&adapter, 1, "read", json!({"path":path}));
+        assert_eq!(
+            read("references/earnings-review.md").await["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .trim(),
+            std::str::from_utf8(bytes).unwrap().trim()
+        );
+        for path in ["references/../SKILL.md", "references/missing.md"] {
+            assert_eq!(read(path).await["isError"], true);
+        }
+    }
+
+    #[tokio::test]
     async fn scheduled_acp_parallel_reads_admit_soft_note_and_enforce_hard_ceiling() {
         let policy = acp_test_policy("thread-acp-scheduled");
         let broker = Arc::new(InProcessBroker::new(
@@ -876,6 +951,7 @@ mod tests {
             BTreeSet::from(["web-research".into(), "memory-save".into()]),
             BTreeSet::from(["web-research".into(), "memory-save".into()]),
             vec![],
+            Default::default(),
         );
         let total = 3 + crate::runs::budget::GRACE_ROUNDS;
         let frozen = RunBudget::freeze(LearningBudget { soft: 2, hard: 3 }, total, total);
@@ -952,12 +1028,34 @@ mod tests {
     }
 
     #[test]
+    fn budget_counts_new_batches_while_one_tool_is_still_running() {
+        let mut tracker = AcpBudgetTracker::new(None, None);
+        let now = Instant::now();
+        tracker.observe_tool_start("pending", now);
+        for index in 0..300 {
+            let call = index.to_string();
+            tracker.observe_tool_start(&call, now);
+            tracker.observe_tool_finish(&call);
+            assert_eq!(tracker.rounds(), index + 1);
+        }
+    }
+
+    #[test]
+    fn budget_counts_distinct_identified_requests_and_ignores_usage_revisions() {
+        let mut tracker = AcpBudgetTracker::new(None, None);
+        for id in [None, Some("a"), Some("a"), None, Some("b"), Some("b")] {
+            tracker.observe_usage_round(id.map(str::to_owned), Instant::now());
+        }
+        assert_eq!(tracker.rounds(), 2);
+    }
+
+    #[test]
     fn map_acp_error_preserves_account_failure_kinds() {
         let cases = [
             (
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
-                    AccountError(ProviderFailure::PlanLimit),
+                    AccountError(ProviderFailure::PlanLimit, None),
                 ),
                 crate::pi::provider_failure::PLAN_LIMIT,
                 ChatFailureKind::PlanLimit,
@@ -965,7 +1063,7 @@ mod tests {
             (
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
-                    AccountError(ProviderFailure::RateLimited),
+                    AccountError(ProviderFailure::RateLimited, None),
                 ),
                 crate::pi::provider_failure::RATE_LIMITED,
                 ChatFailureKind::RateLimited,
@@ -973,7 +1071,7 @@ mod tests {
             (
                 std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
-                    AccountError(ProviderFailure::NeedsReconnect),
+                    AccountError(ProviderFailure::NeedsReconnect, None),
                 ),
                 crate::pi::provider_failure::NEEDS_RECONNECT,
                 ChatFailureKind::NeedsReconnect,

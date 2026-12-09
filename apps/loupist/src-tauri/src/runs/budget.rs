@@ -120,19 +120,21 @@ impl TimeLimit {
     /// What the stream sends at the reply's start.
     #[cfg(test)]
     pub(crate) fn turn_budget(&self) -> crate::commands::types::TurnBudget {
-        self.turn_budget_with_pause(None, None)
+        self.turn_budget_with_pause(None, None, 0)
     }
 
     pub(crate) fn turn_budget_with_pause(
         &self,
         paused_ms: Option<u64>,
         paused_at_ms: Option<i64>,
+        elapsed_ms: u64,
     ) -> crate::commands::types::TurnBudget {
         crate::commands::types::TurnBudget {
             started_at_ms: self.started_at_ms,
             limit_ms: self.limit_ms(),
             paused_ms,
             paused_at_ms,
+            elapsed_ms: Some(elapsed_ms),
         }
     }
 
@@ -320,6 +322,10 @@ impl TurnBudget {
     }
 
     pub(crate) fn turn_budget(&self) -> Option<crate::commands::types::TurnBudget> {
+        self.turn_budget_at(Instant::now())
+    }
+
+    fn turn_budget_at(&self, now: Instant) -> Option<crate::commands::types::TurnBudget> {
         let Form::Time(limit) = &self.form else {
             return None;
         };
@@ -330,7 +336,11 @@ impl TurnBudget {
         let paused_total_ms = u64::try_from(progress.paused_total.as_millis()).unwrap_or(u64::MAX);
         let paused_at_ms = progress.paused_since.map(|(_, at_ms)| at_ms);
         let paused_ms = (paused_total_ms > 0 || paused_at_ms.is_some()).then_some(paused_total_ms);
-        Some(limit.turn_budget_with_pause(paused_ms, paused_at_ms))
+        let sample = progress.paused_since.map_or(now, |(at, _)| at);
+        let elapsed = sample
+            .saturating_duration_since(limit.started_at)
+            .saturating_sub(progress.paused_total);
+        Some(limit.turn_budget_with_pause(paused_ms, paused_at_ms, elapsed.as_millis() as u64))
     }
 
     pub(crate) fn pause_at(&self, now: Instant, now_ms: i64) {
@@ -724,6 +734,7 @@ mod tests {
                 limit_ms: 900_000,
                 paused_ms: Some(0),
                 paused_at_ms: Some(61_000),
+                elapsed_ms: Some(60_000),
             })
         );
         // While paused, passing the raw limit does not fire notes or exhaust.
@@ -743,12 +754,13 @@ mod tests {
         let pause = Duration::from_secs(120);
         assert_eq!(budget.deadline(), soft_limit + pause);
         assert_eq!(
-            budget.turn_budget(),
+            budget.turn_budget_at(started + Duration::from_secs(190)),
             Some(crate::commands::types::TurnBudget {
                 started_at_ms: 1_000,
                 limit_ms: 900_000,
                 paused_ms: Some(120_000),
                 paused_at_ms: None,
+                elapsed_ms: Some(70_000),
             })
         );
         assert!(!budget.take_time_note(limit + pause - Duration::from_millis(1)));

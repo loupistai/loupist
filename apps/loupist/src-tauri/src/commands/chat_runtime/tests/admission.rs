@@ -9,6 +9,61 @@ use crate::{
     },
 };
 
+#[tokio::test]
+async fn crash_recovery_tests_deep_admission_preserves_limit_plan_and_cutoff() {
+    let fixture = AdmissionFixture::new();
+    fixture.connect(&[("openai-codex", Some("fixture"))]);
+    let mut request = fixture.request("deep-crash", "deep-session", "openai-codex/fixture");
+    request.prompt = "$deep-research earnings".into();
+    request.deep_research = Some(crate::commands::types::ChatDeepResearchRequest { minutes: 15 });
+    request.as_of = Some("2025-12-31".into());
+    let turn = fixture.admit(request);
+    let path = "outputs/earnings/plan.md";
+    let file = Path::new(&fixture.profile.workspace_root).join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, "# Earnings").unwrap();
+    let mut projection =
+        crate::chat::progress::ChatProgressProjection::new(turn.progress_started_at_ms);
+    projection.start_tool(
+        "write-plan",
+        "write",
+        &json!({"path":path}),
+        None,
+        turn.progress_started_at_ms,
+    );
+    projection.attach_activity(
+        "write-plan",
+        crate::chat::activity::ActivityReference {
+            detail_id: "b".repeat(32),
+            file_path: Some(path.into()),
+        },
+    );
+    projection.finish_tool("write-plan", false, turn.progress_started_at_ms + 1, None);
+    turn.on_event
+        .send(ChatStreamEvent::ProgressPatch {
+            run_id: turn.run_id.clone(),
+            patch: projection.take_patch().unwrap(),
+        })
+        .unwrap();
+    drop(turn);
+    fixture.state.close_for_restart_test();
+    let state = AppState::for_folder_test(fixture.root.path().join("app"));
+    let chat = state
+        .store
+        .get_chat_in_loupist(&fixture.profile.id, "deep-session")
+        .unwrap()
+        .unwrap();
+    let reply = chat.messages.last().unwrap();
+    assert_eq!(reply.status, ChatMessageStatus::Aborted);
+    assert_eq!(reply.deep.unwrap().limit_ms, 900_000);
+    assert_eq!(
+        reply.deep.unwrap().outcome,
+        crate::domain::DeepResearchOutcome::Stopped
+    );
+    assert_eq!(reply.progress.as_ref().unwrap().active_plan(), Some(path));
+    assert_eq!(reply.as_of.as_deref(), Some("2025-12-31"));
+}
+
 fn stopped_exchange(fixture: &AdmissionFixture) -> crate::domain::ChatSession {
     let mut stopped = chat("chat-retry-admission", &fixture.profile.id, 1);
     let mut question =

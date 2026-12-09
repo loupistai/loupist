@@ -108,6 +108,7 @@ export type CommandErrorCode =
   | "preset_slot"
   | "private_storage"
   | "provider_connect_failed"
+  | "provider_plan_limit"
   | "provider_plan_required"
   | "provider_unavailable"
   | "publish_denied"

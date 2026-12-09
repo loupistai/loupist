@@ -13,6 +13,7 @@ import type { ChatDeepResearchContinueRequest, ChatMessage, ChatSendRequest, Cha
 import { LearnRequestProvider, type LearnBlock } from "../briefings/LearnRequest";
 import { OpenProvider } from "../navigation/Open";
 import { TooltipProvider } from "../ui/tooltip";
+import { DeepResearchHeader } from "./DeepResearchControls";
 import { ChatView } from "../ChatView";
 import { attentionTransport, requestRow } from "../../test/attention";
 import { completedRun } from "../../test/streamFixtures";
@@ -691,11 +692,15 @@ describe("the session header while such a reply runs", () => {
           category: "files",
           operation: "read",
           action: "Read the 2025 annual report",
-          target: null,
+          target: "annual.md",
           href: null,
           status: "running",
           startedAtMs: 2,
           finishedAtMs: null,
+        }, {
+          kind: "tool", id: "read-b", toolName: "read", category: "files", operation: "read",
+          action: "Read B", target: "completed.md", href: null, status: "succeeded",
+          startedAtMs: 3, finishedAtMs: 4,
         }],
       },
     });
@@ -704,7 +709,7 @@ describe("the session header while such a reply runs", () => {
     expect(within(header).getByRole("timer")).toHaveTextContent("12:04 of 30 min");
     act(() => { vi.advanceTimersByTime(MINUTE); });
     expect(within(header).getByRole("timer")).toHaveTextContent("13:04 of 30 min");
-    expect(header.querySelector(".deep-research-header-step")).toHaveTextContent("Reading a file");
+    expect(header.querySelector(".deep-research-header-step")).toHaveTextContent("annual.md");
     expect(within(header).getByRole("button", { name: "Open the plan" })).toBeVisible();
     expect(screen.getByTestId("turn-live")).toHaveTextContent("Reading a file");
     within(header).getByRole("button", { name: "Stop" }).click();
@@ -833,6 +838,34 @@ describe("the wire", () => {
     const message = await last(stream as ReadableStream<never>);
     expect(sent[0]).toMatchObject({ prompt: "$deep-research Nordlys", deepResearch: { minutes: 15 } });
     expect(message?.turn_budget).toEqual({ startedAtMs: 1_000, limitMs: 15 * MINUTE });
+  });
+
+  it("resumes the header from the host sample across system clock corrections", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setInterval", "clearInterval"] });
+    try {
+      const chatSend = async (args: ChatSendRequest, emit: (event: ChatStreamEvent) => void) => {
+        emit({ type: "started", run_id: args.run_id });
+        const transition = (elapsedMs: number, pausedAtMs: number | null, pausedMs: number) =>
+          emit({ type: "turn_budget", run_id: args.run_id, budget: { startedAtMs: 1_000, limitMs: 15 * MINUTE, elapsedMs, pausedAtMs, pausedMs } });
+        transition(0, null, 0);
+        transition(60_000, 61_000, 0);
+        transition(60_000, null, 30_000);
+        emit({ type: "completed", run_id: args.run_id, message_id: "m", final_text: "", created_at: "2026-03-02T09:00:00Z", ...completedRun } as ChatStreamEvent);
+        return {run_id: args.run_id};
+      };
+      const transport = new TauriChatTransport({chatSend, chatAbort: vi.fn()} as unknown as LoupistBridge);
+      const message = await last(await transport.sendMessages({...request("Research"), body}) as ReadableStream<never>);
+      render(<DeepResearchHeader budget={message!.turn_budget!} onStop={vi.fn()} />);
+      for (const [correction, expected] of [[3_600_000, "1:05"], [-7_200_000, "1:10"]] as const) {
+        vi.setSystemTime(Date.now() + correction);
+        act(() => { vi.advanceTimersByTime(5_000); });
+        expect(screen.getByRole("timer")).toHaveTextContent(expected);
+      }
+      expect(screen.getByRole("timer")).toHaveTextContent("1:10 of 15 min");
+      expect(screen.getByRole("timer")).not.toHaveTextContent(/paused/i);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sends an ordinary request without the field", async () => {

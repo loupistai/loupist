@@ -52,6 +52,8 @@ pub(crate) enum McpToolEvent {
     },
 }
 
+pub(crate) type SkillReferences = std::collections::BTreeMap<String, &'static [u8]>;
+
 pub(crate) struct McpBridgeConfig {
     pub policy: ToolPolicy,
     pub executor: Arc<dyn ToolExecutor>,
@@ -60,6 +62,7 @@ pub(crate) struct McpBridgeConfig {
     pub workspace_dir: PathBuf,
     pub enabled_capabilities: BTreeSet<String>,
     pub preloaded_capabilities: BTreeSet<String>,
+    pub skill_references: SkillReferences,
     pub initial_mcp_tools: Vec<McpConnectionTool>,
 }
 
@@ -88,6 +91,7 @@ impl McpBridgeHandle {
             config.enabled_capabilities,
             config.preloaded_capabilities,
             config.initial_mcp_tools,
+            config.skill_references,
         );
         let host_notes = adapter.host_notes();
         let expected_peer_pid = Arc::new(AtomicU32::new(PEER_PID_UNSET));
@@ -397,6 +401,7 @@ mod tests {
             workspace_dir: ws.clone(),
             enabled_capabilities: enabled,
             preloaded_capabilities: BTreeSet::new(),
+            skill_references: Default::default(),
             initial_mcp_tools: vec![],
         })
         .await
@@ -561,6 +566,7 @@ mod tests {
             workspace_dir: tmp.path().to_owned(),
             enabled_capabilities: BTreeSet::from(["web-research".into()]),
             preloaded_capabilities: BTreeSet::new(),
+            skill_references: Default::default(),
             initial_mcp_tools: vec![],
         })
         .await
@@ -614,6 +620,7 @@ mod tests {
                 BTreeSet::from(["memory-save".into()]),
                 BTreeSet::new(),
                 vec![],
+                Default::default(),
             );
             let (_shutdown, shutdown_rx) = watch::channel(false);
             // A one-byte transport window prevents completion of write_all until
@@ -687,8 +694,15 @@ mod tests {
 
         let broker = Arc::new(InProcessBroker::new(test_policy(false, false), executor));
         let (events, _rx) = tokio::sync::mpsc::channel(16);
-        let adapter =
-            adapter::McpAdapter::new(events, broker, ws, enabled, BTreeSet::new(), vec![]);
+        let adapter = adapter::McpAdapter::new(
+            events,
+            broker,
+            ws,
+            enabled,
+            BTreeSet::new(),
+            vec![],
+            Default::default(),
+        );
 
         // Enabled component tools are exposed eagerly for Antigravity compatibility
         assert!(adapter

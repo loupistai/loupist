@@ -257,7 +257,7 @@ mod tests {
             .unwrap(),
             serde_json::json!({
                 "type": "turn_budget", "run_id": "run-1",
-                "budget": {"startedAtMs": 1_732_000_000_000_i64, "limitMs": 900_000}
+                "budget": {"startedAtMs": 1_732_000_000_000_i64, "limitMs": 900_000, "elapsedMs": 0, "pausedAtMs": null}
             })
         );
     }

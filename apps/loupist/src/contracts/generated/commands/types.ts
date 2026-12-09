@@ -579,5 +579,6 @@ export type TurnBudget = {
   startedAtMs: number,
   limitMs: number,
   pausedMs?: number,
-  pausedAtMs?: number,
+  elapsedMs?: number,
+  pausedAtMs?: number | null,
 };

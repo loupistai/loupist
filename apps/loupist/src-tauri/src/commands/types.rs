@@ -657,6 +657,8 @@ pub struct TurnBudget {
     pub paused_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
+    pub elapsed_ms: Option<u64>,
+    #[cfg_attr(test, ts(optional = nullable))]
     pub paused_at_ms: Option<i64>,
 }
 

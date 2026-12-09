@@ -477,7 +477,7 @@ export type ChatSendRequest = {
 
 export type DeepResearchMinutes = 15 | 30 | 60;
 /** When a deep research reply's clock started and how long it may run (`turn_budget` stream event). */
-export type TurnBudget = Wire.TurnBudget;
+export type TurnBudget = Wire.TurnBudget & { receivedAt?: number };
 /** A deep research reply's frozen limit and how it ended; absent on an ordinary reply. */
 export type ChatDeepResearch = Wire.ChatDeepResearch;
 /** The composer's current choices for Continue; the host composes the message. */
@@ -515,7 +515,7 @@ export type ChatStreamEvent =
     }
   | { type: "progress_patch"; run_id: string; patch: ChatProgressPatch }
   /** A deep research reply's frozen time limit, at its start. */
-  | { type: "turn_budget"; run_id: string; budget: TurnBudget }
+  | { type: "turn_budget"; run_id: string; budget: Wire.TurnBudget }
   | { type: "phase"; run_id: string; phase: ChatRunPhase }
   | Extract<Wire.ChatStreamEvent, { type: "saving" }>
   | {

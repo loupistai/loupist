@@ -126,11 +126,29 @@ pub(crate) fn workspace_tool_descriptors() -> Vec<McpToolDescriptor> {
 pub(crate) async fn execute_workspace_tool(
     broker: &mut BrokerDelivery<'_>,
     workspace_dir: &Path,
+    references: &super::SkillReferences,
     name: &str,
     arguments: Value,
     call_id: Option<&str>,
 ) -> Result<Value, Value> {
     match name {
+        "read"
+            if !references.is_empty()
+                && arguments["path"]
+                    .as_str()
+                    .is_some_and(|p| p.starts_with("references/")) =>
+        {
+            let bytes = references
+                .get(arguments["path"].as_str().unwrap())
+                .ok_or_else(|| malformed("Unknown bundled Skill reference."))?;
+            let (offset, limit) = read_range(&arguments);
+            Ok(mcp_text_ok(display_text(
+                bytes,
+                offset,
+                limit,
+                MAX_TEXT_OUTPUT_BYTES,
+            )?))
+        }
         "read" => execute_read(broker, workspace_dir, arguments, call_id).await,
         "write" => execute_write(broker, workspace_dir, arguments, call_id).await,
         "edit" => execute_edit(broker, workspace_dir, arguments, call_id).await,
@@ -157,17 +175,7 @@ async fn execute_read(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| malformed("Missing required 'path' argument."))?;
-    let line_offset = arguments
-        .get("offset")
-        .and_then(Value::as_u64)
-        .unwrap_or(1)
-        .max(1) as usize;
-    let line_limit = arguments
-        .get("limit")
-        .and_then(Value::as_u64)
-        .map(|n| n.max(1) as usize)
-        .unwrap_or(DEFAULT_READ_LINES);
-
+    let (line_offset, line_limit) = read_range(&arguments);
     let target = resolve_tool_path(workspace_dir, raw_path);
     let auth = broker
         .call(
@@ -202,7 +210,51 @@ async fn execute_read(
         }
     }
 
-    let text = String::from_utf8_lossy(&bytes);
+    let byte_limit = if untrusted {
+        MAX_TEXT_OUTPUT_BYTES.saturating_sub(wrap_untrusted_text("").len())
+    } else {
+        MAX_TEXT_OUTPUT_BYTES
+    };
+    let out = display_text(&bytes, line_offset, line_limit, byte_limit)?;
+    if untrusted && !out.is_empty() {
+        broker
+            .call(
+                ToolMethod::NativeDeliveredText,
+                json!({ "parts": [out] }),
+                call_id,
+            )
+            .await?;
+    }
+
+    Ok(mcp_text_ok(if untrusted {
+        wrap_untrusted_text(&out)
+    } else {
+        out
+    }))
+}
+
+fn read_range(arguments: &Value) -> (usize, usize) {
+    let line_offset = arguments
+        .get("offset")
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .max(1) as usize;
+    let line_limit = arguments
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map(|n| n.max(1) as usize)
+        .unwrap_or(DEFAULT_READ_LINES);
+
+    (line_offset, line_limit)
+}
+
+fn display_text(
+    bytes: &[u8],
+    line_offset: usize,
+    line_limit: usize,
+    byte_limit: usize,
+) -> Result<String, Value> {
+    let text = String::from_utf8_lossy(bytes);
     let lines: Vec<&str> = text.lines().collect();
     let total_lines = lines.len();
     if total_lines > 0 && line_offset > total_lines {
@@ -219,12 +271,17 @@ async fn execute_read(
     let mut shown_lines = 0usize;
     let mut truncated_by_bytes = false;
     for line in lines.iter().skip(start_idx).take(line_limit) {
-        let addition_len = line.len() + if out.is_empty() { 0 } else { 1 };
-        if out.len() + addition_len > MAX_TEXT_OUTPUT_BYTES && !out.is_empty() {
+        let addition_len = line.len() + if shown_lines == 0 { 0 } else { 1 };
+        if out.len() + addition_len > byte_limit {
+            if shown_lines == 0 {
+                let end = line.floor_char_boundary(byte_limit);
+                out.push_str(&line[..end]);
+                shown_lines += 1;
+            }
             truncated_by_bytes = true;
             break;
         }
-        if !out.is_empty() {
+        if shown_lines > 0 {
             out.push('\n');
         }
         out.push_str(line);
@@ -233,29 +290,21 @@ async fn execute_read(
 
     let end_line = start_idx + shown_lines;
     if truncated_by_bytes || end_line < total_lines {
-        out.push_str(&format!(
-            "\n\n[Showing lines {}-{} of {total_lines}. Use offset={} to continue.]",
-            start_idx + 1,
-            end_line,
-            end_line + 1
-        ));
-    }
-
-    if untrusted && !out.is_empty() {
-        broker
-            .call(
-                ToolMethod::NativeDeliveredText,
-                json!({ "parts": [out] }),
-                call_id,
+        let footer = if end_line == total_lines {
+            "\n\n[Line truncated at the display limit.]".into()
+        } else {
+            format!(
+                "\n\n[Showing lines {}-{} of {total_lines}. Use offset={} to continue.]",
+                start_idx + 1,
+                end_line,
+                end_line + 1
             )
-            .await?;
+        };
+        out.truncate(out.floor_char_boundary(byte_limit - footer.len()));
+        out.push_str(&footer);
     }
 
-    Ok(mcp_text_ok(if untrusted {
-        wrap_untrusted_text(&out)
-    } else {
-        out
-    }))
+    Ok(out)
 }
 
 async fn execute_write(
@@ -1051,6 +1100,15 @@ fn mcp_text_ok(text: String) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn display_bounds_even_a_single_long_utf8_line() {
+        let line = "안".repeat(super::MAX_TEXT_OUTPUT_BYTES);
+        let text =
+            super::display_text(line.as_bytes(), 1, 1, super::MAX_TEXT_OUTPUT_BYTES).unwrap();
+        assert!(text.starts_with("안"));
+        assert!(text.len() <= super::MAX_TEXT_OUTPUT_BYTES);
+    }
+
     use super::*;
 
     #[test]

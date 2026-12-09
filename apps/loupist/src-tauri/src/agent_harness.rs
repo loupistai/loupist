@@ -949,6 +949,10 @@ pub(crate) fn bundled_skill_file_names(id: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+pub(crate) fn bundled_skill_support_files(id: &str) -> &'static [(&'static str, &'static [u8])] {
+    bundled_skill(id).map_or(&[], |skill| skill.support_files)
+}
+
 pub(crate) fn bundled_skill_content(id: &str) -> Option<&'static [u8]> {
     bundled_skill(id).ok().map(|skill| skill.content)
 }

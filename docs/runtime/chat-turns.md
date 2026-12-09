@@ -430,14 +430,18 @@ plus five minutes the host cancels the reply as an unattended
 budget cancel does (`budget.outcome = cancelled`): the reply is stopped, files stay
 and staged Memory is dropped. The time form never refuses a read.
 
-The stream sends `turn_budget` with `budget {startedAtMs, limitMs}` when such a
-reply starts.
+The host sends a `turn_budget` snapshot at start and on pause and resume.
+Each snapshot includes the frozen limit and monotonic active time (`elapsedMs`).
+The renderer advances the sample on its monotonic clock until the next snapshot.
+A non-null `pausedAtMs` freezes the display. Resume explicitly clears it.
+At the time limit ACP cancels the active prompt and sends the wrap-up instruction
+in a new prompt on the same session once the previous generation settles.
 The stored reply keeps `deep {limitMs, outcome}`, and every message read returns it;
 a reply without it, including every reply stored before it, is ordinary. The
 reply's stored status settles `outcome` in one place (`DeepResearchTurn::settle`):
 `finished` before the note, `limit` after it, `stopped` for Stop, the hard stop or a
-quit, and `failed` for an error, including one before the reply streams. A reply
-settled at startup recovery has no `deep`.
+quit, and `failed` for an error, including one before the reply streams. Startup recovery matches the admitted request to its frozen limit and last
+validated plan checkpoint. The stopped reply carries these and the request’s as-of date.
 
 `chat_deep_research_continue` takes the composer's current choices and submits the
 host-composed Continue message for the session's last reply when that is a deep

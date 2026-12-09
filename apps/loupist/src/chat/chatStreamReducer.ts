@@ -281,7 +281,10 @@ export function reduceChatStreamEvent(
     return { state: next, chunks, effects };
   }
   if (event.type === "turn_budget") {
-    chunks.push({ type: "message-metadata", messageMetadata: { turn_budget: event.budget } });
+    const budget = event.budget.elapsedMs == null
+      ? event.budget
+      : { ...event.budget, receivedAt: performance.now() };
+    chunks.push({ type: "message-metadata", messageMetadata: { turn_budget: budget } });
     return { state: next, chunks, effects };
   }
   if (event.type === "phase") {

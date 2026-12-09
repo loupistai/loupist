@@ -304,6 +304,27 @@ pub(crate) fn has_offered_profile(state: &AppState, model_profile_id: &str) -> b
         .is_some_and(|id| offered(state, id))
 }
 
+pub(super) fn handshake_error(error: io::Error) -> CommandError {
+    if let Some(account) = super::acp::AccountError::from_io(&error) {
+        use crate::pi::provider_failure::ProviderFailure;
+        let code = match account.0 {
+            ProviderFailure::NeedsReconnect => "authorization_required",
+            ProviderFailure::PlanLimit => "provider_plan_limit",
+            ProviderFailure::RateLimited => "rate_limited",
+            _ => "provider_unavailable",
+        };
+        CommandError::with_detail(
+            code,
+            account.0.host_message(),
+            serde_json::json!({"retryAfterSeconds": account.1}),
+        )
+    } else if error.kind() == io::ErrorKind::InvalidInput {
+        CommandError::invalid(error.to_string())
+    } else {
+        unavailable()
+    }
+}
+
 fn unavailable() -> CommandError {
     CommandError::new(
         "provider_unavailable",
@@ -429,8 +450,7 @@ async fn open_inner(
         _ = cancel.changed() => Err(CommandError::conflict("The response was stopped")),
         result = tokio::time::timeout(Duration::from_secs(30), handshake) => match result {
             Ok(Ok(configured)) => Ok(configured),
-            Ok(Err(error)) if error.kind() == io::ErrorKind::InvalidInput =>
-                Err(CommandError::invalid(error.to_string())),
+            Ok(Err(error)) => Err(handshake_error(error)),
             _ => Err(unavailable()),
         },
     };
