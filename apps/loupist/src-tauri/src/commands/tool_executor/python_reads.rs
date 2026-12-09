@@ -1475,6 +1475,168 @@ mod tests {
     }
 
     #[test]
+    fn readers_clear_listing_krw_already_stored_on_an_index_level() {
+        use crate::commands::assets::wire::{
+            AssetOpenRequest, AssetReferenceFields, AssetReferenceOrigin, AssetsListRequest,
+            CurrencySource,
+        };
+        use crate::commands::assets::{asset_page_get, watchlist_quotes, with_assets};
+        use tauri::Manager;
+
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(root.path().join("app"));
+        let loupist = "research";
+        crate::test_fixtures::create_folder_loupist(
+            &state.store,
+            loupist,
+            &root.path().join("workspace"),
+        );
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        app.manage(state.clone());
+        let follow = |name: &str, ticker: &str, exchange: &str| {
+            state
+                .store
+                .asset_follow_name(
+                    loupist,
+                    name,
+                    Some(AssetReferenceFields {
+                        ticker: Some(ticker.into()),
+                        exchange: Some(exchange.into()),
+                        security_type: Some("Index".into()),
+                        ..Default::default()
+                    }),
+                    AssetReferenceOrigin::User,
+                    1,
+                )
+                .unwrap()
+        };
+        let kosdaq = follow("KOSDAQ", "KOSDAQ", "kosdaq");
+        let kq = follow("KQ Index", "KQINDEX", "KQ");
+        assert_eq!(
+            kosdaq
+                .reference
+                .as_ref()
+                .unwrap()
+                .fields
+                .exchange
+                .as_deref(),
+            Some("kosdaq")
+        );
+        assert_eq!(
+            kq.reference.as_ref().unwrap().fields.exchange.as_deref(),
+            Some("KQ")
+        );
+        for asset in [&kosdaq, &kq] {
+            with_assets(&state, loupist, true, |tx| {
+                crate::knowledge::assets::ensure_asset_page(tx, loupist, asset, 1)?;
+                crate::knowledge::assets::saved_read::save(
+                    tx,
+                    loupist,
+                    &crate::knowledge::assets::saved_read::StagedPriceRead {
+                        ack_ref: None,
+                        expected: None,
+                        expected_follow: None,
+                        needs_follow: false,
+                        history_dataset: None,
+                        asset_id: asset.asset_id.clone(),
+                        exchange: asset.reference.as_ref().unwrap().fields.exchange.clone(),
+                        read: serde_json::from_value(json!({
+                            "state": "ready",
+                            "current": {
+                                "tool": "kis_read",
+                                "arguments": {
+                                    "operation_id": "domestic_stock.inquire_index_price"
+                                },
+                                "fields": {"value": "/value", "date": "/date", "currency": null}
+                            }
+                        }))?,
+                        price: serde_json::from_value(json!({
+                            "value": 850.0,
+                            "date": "2026-12-09",
+                            "currency": "KRW",
+                            "currencySource": "listing",
+                            "provider": "kis",
+                            "dataset": {"dataset_id": "fixture", "revision": 1, "digest": "fixture"}
+                        }))?,
+                        history: Vec::new(),
+                    },
+                )
+            })
+            .unwrap();
+        }
+
+        let quotes = watchlist_quotes(
+            app.state(),
+            AssetsListRequest {
+                loupist_id: loupist.into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(quotes.len(), 2);
+        for quote in &quotes {
+            assert_eq!(quote.price.value, 850.0);
+            assert_eq!(quote.price.currency, None);
+            assert_eq!(quote.price.currency_source, CurrencySource::None);
+        }
+
+        let executor = AppToolExecutor::for_host(&state, loupist, BTreeSet::new());
+        let policy = ToolPolicy {
+            loupist_id: loupist.into(),
+            session_id: "check".into(),
+            use_memory: true,
+            propose_memory_updates: false,
+            memory_proposal_budget: 0,
+            as_of: None,
+            display_currency: None,
+        };
+        for asset in [&kosdaq, &kq] {
+            let page = asset_page_get(
+                app.state(),
+                AssetOpenRequest {
+                    loupist_id: loupist.into(),
+                    asset_id: Some(asset.asset_id.clone()),
+                    ticker: None,
+                    entity_id: None,
+                    stored_only: Some(true),
+                    as_of: None,
+                },
+            )
+            .unwrap();
+            let page_price = page.current_price.unwrap();
+            assert_eq!(page_price.value, 850.0);
+            assert_eq!(page_price.currency, None);
+            assert_eq!(page_price.currency_source, CurrencySource::None);
+
+            let read = with_assets(&state, loupist, false, |tx| {
+                crate::knowledge::assets::model_read(tx, loupist, asset.clone(), None)
+            })
+            .unwrap();
+            assert!(read["currentPrice"]["currency"].is_null());
+            assert_eq!(read["currentPrice"]["currencySource"], json!("none"));
+            assert_eq!(read["currentPrice"]["value"], json!(850.0));
+
+            let python_price = executor
+                .python_saved_price(&policy, json!({"asset_id": asset.asset_id}))
+                .unwrap();
+            assert!(python_price["currency"].is_null());
+            assert_eq!(python_price["currencySource"], json!("none"));
+            assert_eq!(python_price["value"], json!(850.0));
+
+            let stored = with_assets(&state, loupist, false, |tx| {
+                crate::knowledge::assets::saved_read::load(tx, loupist, &asset.asset_id)
+            })
+            .unwrap()
+            .unwrap();
+            let saved = stored.price.unwrap();
+            assert_eq!(saved.currency.as_deref(), Some("KRW"));
+            assert_eq!(saved.currency_source, CurrencySource::Listing);
+            assert_eq!(saved.value, 850.0);
+        }
+    }
+
+    #[test]
     fn legacy_template_verdicts_are_dated_by_each_met_observation() {
         use crate::scheduled_tasks::types::TriggerOutcome;
         let now = chrono::DateTime::parse_from_rfc3339("2026-11-25T18:00:00+09:00").unwrap();

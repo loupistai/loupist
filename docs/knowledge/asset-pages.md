@@ -101,7 +101,9 @@ already saved price, and do not rewrite the row. The helper leaves an index
 level unitless: security type `Index` or `Equity Index`, or a KIS index price
 operation (`inquire_index_price`, `inquire_daily_indexchartprice`,
 `inquire_index_daily_price`, `inquire_time_indexchartprice`), does not gain a
-listing currency. A currency the result already states is kept. A follow that
+listing currency. A listing currency already saved on that index is cleared in
+memory, and the stored row is left unchanged. A currency the result already
+states is kept. A follow that
 records raw `kospi`, `kosdaq` or `konex` stores `KP`, `KQ` or `KONEX`, and does
 not replace an OpenFIGI figi. Matching a follow treats one ticker on equivalent
 boards as the same listing: `kosdaq`, `KQ`, `KOSDAQ SE` and `코스닥`; `kospi`,

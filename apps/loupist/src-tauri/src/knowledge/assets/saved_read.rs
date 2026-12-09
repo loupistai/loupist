@@ -518,7 +518,8 @@ const INDEX_PRICE_OPERATIONS: &[&str] = &[
 ];
 
 /// Completes a saved price in memory for every reader. An index level stays
-/// unitless. A currency the result already states is kept. This edits `price`
+/// unitless, and a listing-inferred currency already stored on that level is
+/// cleared. A currency the result already states is kept. This edits `price`
 /// only: it runs no SQL, so a `query_only` transaction can call it.
 pub(crate) fn project_saved_price(
     price: &mut AssetStoredPrice,
@@ -528,6 +529,9 @@ pub(crate) fn project_saved_price(
     call: Option<&SavedReadCall>,
 ) {
     if unitless_index(listing, call) {
+        if price.currency_source == CurrencySource::Listing {
+            price.currency = None;
+        }
         if price.currency.is_none() {
             price.currency_source = CurrencySource::None;
         }
@@ -1309,13 +1313,69 @@ mod tests {
             &mut stated,
             AssetReferenceFields {
                 security_type: Some("Index".into()),
-                ..kosdaq
+                ..kosdaq.clone()
             },
             json!({"query": {"operation_id": "domestic_stock.inquire_index_price"}}),
         );
         assert_eq!(
             (stated.currency.as_deref(), stated.currency_source),
             (Some("USD"), CurrencySource::Result)
+        );
+
+        // An old save that already stored listing-inferred KRW on an index is
+        // cleared in memory. A result currency, and an equity's listing
+        // currency, stay.
+        for exchange in ["kosdaq", "KQ"] {
+            let mut stale = unknown(850.0);
+            stale.currency = Some("KRW".into());
+            stale.currency_source = CurrencySource::Listing;
+            project(
+                &mut stale,
+                AssetReferenceFields {
+                    exchange: Some(exchange.into()),
+                    security_type: Some("Index".into()),
+                    ..kosdaq.clone()
+                },
+                json!({"operation_id": "domestic_stock.inquire_index_price"}),
+            );
+            assert_eq!(
+                (stale.currency.as_deref(), stale.currency_source),
+                (None, CurrencySource::None),
+                "{exchange}"
+            );
+        }
+        let mut stated_krw = unknown(850.0);
+        stated_krw.currency = Some("KRW".into());
+        stated_krw.currency_source = CurrencySource::Result;
+        project(
+            &mut stated_krw,
+            AssetReferenceFields {
+                security_type: Some("Index".into()),
+                ..kosdaq.clone()
+            },
+            json!({"operation_id": "domestic_stock.inquire_index_price"}),
+        );
+        assert_eq!(
+            (stated_krw.currency.as_deref(), stated_krw.currency_source),
+            (Some("KRW"), CurrencySource::Result)
+        );
+        let mut equity_listing = unknown(35_700.0);
+        equity_listing.currency = Some("KRW".into());
+        equity_listing.currency_source = CurrencySource::Listing;
+        project(
+            &mut equity_listing,
+            AssetReferenceFields {
+                security_type: Some("Common Stock".into()),
+                ..kosdaq
+            },
+            json!({"operation_id": "domestic_stock.inquire_price", "symbol": "005290"}),
+        );
+        assert_eq!(
+            (
+                equity_listing.currency.as_deref(),
+                equity_listing.currency_source
+            ),
+            (Some("KRW"), CurrencySource::Listing)
         );
     }
 
