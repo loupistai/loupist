@@ -1,6 +1,8 @@
 //! Launch only the pinned official client, under an AppContainer token, with
 //! three explicit handles. Rust owns the job before any vendor code runs.
-use super::{acp, control, google::Process, OfficialClient};
+use super::{
+    acp, control, google::Process, windows_profile_acl::protected_parent_sddl, OfficialClient,
+};
 use crate::process_lease::ChildProcessJob;
 use std::{
     ffi::{c_void, OsStr},
@@ -115,51 +117,65 @@ fn profile_sddl(user: &str, package: &str, rights: &str) -> String {
 }
 
 fn permissions(path: &Path, user: &str, package: &str, rights: &str) -> io::Result<()> {
-    let sddl = wide(profile_sddl(user, package, rights));
-    let mut sd = null_mut();
-    ok(unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl.as_ptr(),
-            SDDL_REVISION_1,
-            &mut sd,
-            null_mut(),
-        )
-    })?;
-    let result = (|| {
-        let (mut present, mut defaulted, mut acl) = (0, 0, null_mut());
-        ok(unsafe { GetSecurityDescriptorDacl(sd, &mut present, &mut acl, &mut defaulted) })?;
-        if present == 0 || acl.is_null() {
-            return Err(control::invalid());
-        }
-        let mut label = null_mut();
-        ok(unsafe { GetSecurityDescriptorSacl(sd, &mut present, &mut label, &mut defaulted) })?;
-        if present == 0 || label.is_null() {
-            return Err(control::invalid());
-        }
-        // AppContainer writes require both the package DACL and a Low
-        // mandatory label. The policy files retain their read-only DACL.
-        let code = unsafe {
-            SetNamedSecurityInfoW(
-                wide(path).as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION
-                    | PROTECTED_DACL_SECURITY_INFORMATION
-                    | LABEL_SECURITY_INFORMATION,
-                null_mut(),
-                null_mut(),
-                acl,
-                label,
-            )
-        };
-        if code != 0 {
-            return Err(io::Error::from_raw_os_error(code as i32));
-        }
-        Ok(())
-    })();
-    unsafe {
-        LocalFree(sd);
+    permissions_sddl(path, &profile_sddl(user, package, rights))
+}
+
+fn permissions_sddl(path: &Path, sddl: &str) -> io::Result<()> {
+    let mut descriptor = crate::fs::windows::security_descriptor(sddl)?;
+    let sd = descriptor.as_mut_ptr().cast();
+    let (mut present, mut defaulted, mut acl) = (0, 0, null_mut());
+    ok(unsafe { GetSecurityDescriptorDacl(sd, &mut present, &mut acl, &mut defaulted) })?;
+    if present == 0 || acl.is_null() {
+        return Err(control::invalid());
     }
-    result
+    let mut label = null_mut();
+    ok(unsafe { GetSecurityDescriptorSacl(sd, &mut present, &mut label, &mut defaulted) })?;
+    if present == 0 || label.is_null() {
+        return Err(control::invalid());
+    }
+    // AppContainer writes require both the package DACL and a Low
+    // mandatory label. The policy files retain their read-only DACL.
+    let code = unsafe {
+        SetNamedSecurityInfoW(
+            wide(path).as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION
+                | PROTECTED_DACL_SECURITY_INFORMATION
+                | LABEL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            acl,
+            label,
+        )
+    };
+    if code != 0 {
+        return Err(io::Error::from_raw_os_error(code as i32));
+    }
+    Ok(())
+}
+
+fn apply_profile_permissions(profile: &Path, user: &str, package: &str) -> io::Result<()> {
+    use crate::fs::windows::{
+        number_of_links, open_directory_no_reparse, open_parent_directories_no_reparse,
+        open_regular_no_reparse,
+    };
+    let app_data = profile.join("antigravity-cli");
+    let settings = app_data.join("settings.json");
+    let config = profile.join("config");
+    // Pin every named ACL target before changing an existing profile by path.
+    let _parents = open_parent_directories_no_reparse(&settings)?;
+    let _config = open_directory_no_reparse(&config)?;
+    let settings_file = open_regular_no_reparse(&settings)?;
+    if number_of_links(&settings_file)? != 1 {
+        return Err(control::invalid());
+    }
+    // Protect both policies first. SetNamedSecurityInfoW then updates inherited
+    // ACEs on existing token files while the protected policy DACLs stop inheritance.
+    permissions(&config, user, package, "GRGX")?;
+    permissions(&settings, user, package, "GR")?;
+    let parent_sddl = protected_parent_sddl(user, package);
+    permissions_sddl(&app_data, &parent_sddl)?;
+    permissions_sddl(profile, &parent_sddl)
 }
 
 fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
@@ -359,6 +375,29 @@ fn create_runtime(base: &Path) -> io::Result<Vec<File>> {
     Ok(guards)
 }
 
+fn prepare_profile(profile: &Path, persistent: bool, user: &str, sid: &str) -> io::Result<()> {
+    if profile.try_exists()? {
+        return apply_profile_permissions(profile, user, sid);
+    }
+    let parent = profile.parent().ok_or_else(control::invalid)?;
+    if persistent {
+        crate::fs::artifact_trust::ensure_private_directory(
+            parent.parent().ok_or_else(control::invalid)?,
+        )
+        .map_err(io::Error::other)?;
+        crate::fs::artifact_trust::ensure_private_directory(parent).map_err(io::Error::other)?;
+    }
+    let staged = tempfile::tempdir_in(parent)?;
+    acp::initialize_profile(staged.path())?;
+    apply_profile_permissions(staged.path(), user, sid)?;
+    for dir in ["log", "cache"] {
+        let path = staged.path().join("antigravity-cli").join(dir);
+        std::fs::create_dir(&path)?;
+        permissions(&path, user, sid, "0x1301bf")?;
+    }
+    std::fs::rename(staged.path(), profile)
+}
+
 fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<Process> {
     use crate::fs::windows::{
         open_directory_no_reparse, open_parent_directories_no_reparse, open_regular_no_reparse,
@@ -394,41 +433,7 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
     }
     permissions(&executable, &user, &sid, "GRGX")?;
     guards.push(pin_verified_agy(&executable)?);
-    if !profile.try_exists()? {
-        let parent = profile.parent().ok_or_else(control::invalid)?;
-        if account.is_some() {
-            crate::fs::artifact_trust::ensure_private_directory(
-                parent.parent().ok_or_else(control::invalid)?,
-            )
-            .map_err(io::Error::other)?;
-            crate::fs::artifact_trust::ensure_private_directory(parent)
-                .map_err(io::Error::other)?;
-        }
-        let staged = tempfile::tempdir_in(parent)?;
-        acp::initialize_profile(staged.path())?;
-        // Read, traverse and create new files or directories, without permission
-        // to remove existing children or replace the profile policy by rename.
-        permissions(staged.path(), &user, &sid, "0x1200af")?;
-        permissions(
-            &staged.path().join("antigravity-cli"),
-            &user,
-            &sid,
-            "0x1200af",
-        )?;
-        permissions(&staged.path().join("config"), &user, &sid, "GRGX")?;
-        permissions(
-            &staged.path().join("antigravity-cli/settings.json"),
-            &user,
-            &sid,
-            "GR",
-        )?;
-        for dir in ["log", "cache"] {
-            let path = staged.path().join("antigravity-cli").join(dir);
-            std::fs::create_dir(&path)?;
-            permissions(&path, &user, &sid, "0x1301bf")?;
-        }
-        std::fs::rename(staged.path(), &profile)?;
-    }
+    prepare_profile(&profile, account.is_some(), &user, &sid)?;
     guards.extend(open_parent_directories_no_reparse(&profile)?);
     guards.push(open_directory_no_reparse(&profile)?);
     for (name, expected, legacy_v1) in [
@@ -523,6 +528,9 @@ fn replace_policy(path: &Path, bytes: &[u8], user: &str, package: &str) -> io::R
     }
     publish
 }
+
+#[cfg(test)]
+mod profile_tests;
 
 #[cfg(test)]
 #[test]

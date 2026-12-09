@@ -12,6 +12,8 @@ mod macos;
 mod windows;
 #[cfg(any(windows, test))]
 mod windows_agy;
+#[cfg(any(windows, test))]
+mod windows_profile_acl;
 
 #[derive(Clone, Copy, serde::Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
