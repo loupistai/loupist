@@ -209,7 +209,7 @@ const SELECTABLE_SKILLS: &[BundledSkill] = &[
         default_enabled: true,
         relative_path: "skills/deep-research/SKILL.md",
         content: include_bytes!("../../agent/skills/deep-research/SKILL.md"),
-        support_files: &[],
+        support_files: &[KOREA_STATEMENTS],
     },
     BundledSkill {
         id: VALUATION_SKILL_ID,
@@ -248,10 +248,7 @@ const SELECTABLE_SKILLS: &[BundledSkill] = &[
                 "skills/filings/references/filing-changes.md",
                 include_bytes!("../../agent/skills/filings/references/filing-changes.md"),
             ),
-            (
-                "skills/filings/references/korea-statements.md",
-                include_bytes!("../../agent/skills/filings/references/korea-statements.md"),
-            ),
+            KOREA_STATEMENTS,
         ],
     },
     BundledSkill {
@@ -378,6 +375,11 @@ struct BundledSkill {
     content: &'static [u8],
     support_files: &'static [(&'static str, &'static [u8])],
 }
+
+const KOREA_STATEMENTS: (&str, &[u8]) = (
+    "skills/filings/references/korea-statements.md",
+    include_bytes!("../../agent/skills/filings/references/korea-statements.md"),
+);
 
 fn skill_files(skill: &BundledSkill) -> impl Iterator<Item = (&'static str, &'static [u8])> + '_ {
     std::iter::once((skill.relative_path, skill.content)).chain(skill.support_files.iter().copied())

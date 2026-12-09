@@ -109,6 +109,8 @@ pub enum WebError {
     EmptyContent,
     #[error("web feed could not be read as RSS or Atom entries")]
     UnreadableFeed,
+    #[error("Use page_start and page_end only for a PDF, within its page count and at most 100 consecutive pages per read.")]
+    InvalidPageRange,
     #[error("web document content offset is outside the extracted text")]
     InvalidContentOffset,
     #[error("web request exceeded its redirect limit")]
@@ -210,6 +212,8 @@ pub struct WebFetchOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record_id: Option<String>,
     pub page_count: Option<u32>,
+    #[serde(flatten)]
+    pub pdf_navigation: Option<document::PdfNavigation>,
     pub content: String,
     pub content_offset: usize,
     pub content_bytes: usize,
@@ -245,6 +249,7 @@ pub(crate) struct WebFetchSnapshot {
     representation_provider: Option<&'static str>,
     record_id: Option<String>,
     page_count: Option<u32>,
+    pdf_navigation: Option<document::PdfNavigation>,
     content: String,
     extraction_truncated: bool,
     quality_warnings: Vec<&'static str>,
@@ -331,6 +336,7 @@ impl WebFetchSnapshot {
             representation_provider: self.representation_provider,
             record_id: self.record_id.clone(),
             page_count: self.page_count,
+            pdf_navigation: self.pdf_navigation.clone(),
             content,
             content_offset,
             content_bytes,
@@ -621,35 +627,47 @@ async fn await_sec_slot(deadline: Instant) -> Result<(), WebError> {
 
 #[cfg(test)]
 pub(crate) async fn fetch(source: &WebSource) -> Result<WebFetchSnapshot, WebError> {
-    fetch_with_sec_contact(source, None).await
+    fetch_with_sec_contact(source, None, None).await
 }
 
 pub(crate) async fn fetch_with_sec_contact(
     source: &WebSource,
     contact: Option<&str>,
+    range: Option<document::PdfRange>,
 ) -> Result<WebFetchSnapshot, WebError> {
     let requested = validate_source_url(&source.url)?;
     if let Some(target) = official::match_official(&requested) {
+        if range.is_some() {
+            return Err(WebError::InvalidPageRange);
+        }
         match fetch_official(source, &target).await {
             Ok(snapshot) => return Ok(snapshot),
             Err(error) if official_allows_generic_fallback(&error) => {
                 let mut snapshot =
-                    fetch_generic(source, &requested, FetchAccess::Standard(contact)).await?;
+                    fetch_generic(source, &requested, FetchAccess::Standard(contact), range)
+                        .await?;
                 push_warning(&mut snapshot.quality_warnings, "official_fallback");
                 return Ok(snapshot);
             }
             Err(error) => return Err(error),
         }
     }
-    fetch_generic(source, &requested, FetchAccess::Standard(contact)).await
+    fetch_generic(source, &requested, FetchAccess::Standard(contact), range).await
 }
 
 pub(crate) async fn fetch_public_document(
     source: &WebSource,
+    range: Option<document::PdfRange>,
     admit_url: &(dyn Fn(&Url) -> bool + Send + Sync),
 ) -> Result<WebFetchSnapshot, WebError> {
     let requested = validate_source_url(&source.url)?;
-    fetch_generic(source, &requested, FetchAccess::PublicDocument(admit_url)).await
+    fetch_generic(
+        source,
+        &requested,
+        FetchAccess::PublicDocument(admit_url),
+        range,
+    )
+    .await
 }
 
 fn official_allows_generic_fallback(error: &WebError) -> bool {
@@ -716,6 +734,7 @@ async fn fetch_official(
         representation_provider: Some(target.provider.as_str()),
         record_id: Some(record_id.clone()),
         page_count: None,
+        pdf_navigation: None,
         content: content.clone(),
         extraction_truncated,
         quality_warnings: quality_warnings(&content, false),
@@ -729,8 +748,12 @@ async fn fetch_generic(
     source: &WebSource,
     requested: &Url,
     access: FetchAccess<'_>,
+    range: Option<document::PdfRange>,
 ) -> Result<WebFetchSnapshot, WebError> {
-    let response = get_with_429_retry(requested.clone(), FETCH_ACCEPT, access).await?;
+    // A mobile permalink is the first and only representation requested.
+    // Keep the user's URL for attribution and apply the grant to every hop.
+    let locator = official::naver_mobile_post(requested).unwrap_or_else(|| requested.clone());
+    let response = get_with_429_retry(locator, FETCH_ACCEPT, access).await?;
     if response.challenge
         || response.final_url.host_str() == Some("unblock.federalregister.gov")
         || (response.status == StatusCode::FORBIDDEN
@@ -757,12 +780,13 @@ async fn fetch_generic(
     let decoded = tokio::time::timeout(
         EXTRACT_TIMEOUT,
         tokio::task::spawn_blocking(move || {
-            decode_fetched_content(
+            decode_fetched_range(
                 &bytes,
                 &raw_content_type,
                 &decode_content_type,
                 &fallback_title,
                 &base_url,
+                range,
             )
         }),
     )
@@ -786,6 +810,7 @@ async fn fetch_generic(
         representation_provider: None,
         record_id: None,
         page_count: decoded.page_count,
+        pdf_navigation: decoded.pdf_navigation,
         content: decoded.content.clone(),
         extraction_truncated: decoded.extraction_truncated,
         quality_warnings: {
@@ -1355,6 +1380,7 @@ struct DecodedContent {
     document_kind: String,
     extraction_method: &'static str,
     page_count: Option<u32>,
+    pdf_navigation: Option<document::PdfNavigation>,
     extraction_truncated: bool,
     alternates: Vec<WebAlternate>,
     published_at: Option<String>,
@@ -1367,6 +1393,7 @@ pub(crate) fn is_listing_projection(method: &str) -> bool {
     matches!(method, "html_listing" | "json_ld_listing" | "rss" | "atom")
 }
 
+#[cfg(test)]
 fn decode_fetched_content(
     bytes: &[u8],
     raw_content_type: &str,
@@ -1374,21 +1401,43 @@ fn decode_fetched_content(
     fallback_title: &str,
     base_url: &Url,
 ) -> Result<DecodedContent, WebError> {
+    decode_fetched_range(
+        bytes,
+        raw_content_type,
+        content_type,
+        fallback_title,
+        base_url,
+        None,
+    )
+}
+
+fn decode_fetched_range(
+    bytes: &[u8],
+    raw_content_type: &str,
+    content_type: &str,
+    fallback_title: &str,
+    base_url: &Url,
+    range: Option<document::PdfRange>,
+) -> Result<DecodedContent, WebError> {
+    if range.is_some() && !document::looks_like_pdf(bytes) {
+        return Err(WebError::InvalidPageRange);
+    }
     if crate::web::document::looks_like_pdf(bytes)
         || crate::web::document::looks_like_zip(bytes)
         || crate::web::document::looks_like_ole(bytes)
         || is_document_content_type(content_type)
     {
         let extracted =
-            document::extract(bytes, content_type, MAX_FETCH_EXTRACTED_BYTES).map_err(|error| {
-                if matches!(error, document::DocumentError::NoTextLayer)
-                    && !document::looks_like_pdf(bytes)
-                {
-                    WebError::EmptyContent
-                } else {
-                    document_error(error)
-                }
-            })?;
+            document::extract_range(bytes, content_type, MAX_FETCH_EXTRACTED_BYTES, range)
+                .map_err(|error| {
+                    if matches!(error, document::DocumentError::NoTextLayer)
+                        && !document::looks_like_pdf(bytes)
+                    {
+                        WebError::EmptyContent
+                    } else {
+                        document_error(error)
+                    }
+                })?;
         let extraction_method = if extracted.kind == crate::web::document::DocumentKind::Pdf {
             "pdf"
         } else if extracted.kind == crate::web::document::DocumentKind::Html {
@@ -1409,6 +1458,7 @@ fn decode_fetched_content(
             document_kind: extracted.kind.as_str().to_owned(),
             extraction_method,
             page_count: extracted.page_count,
+            pdf_navigation: extracted.pdf_navigation,
             extraction_truncated: extracted.truncated,
             alternates: Vec::new(),
             published_at: None,
@@ -1533,6 +1583,18 @@ fn decode_fetched_content(
                 if page.markdown.trim().is_empty() {
                     page.markdown = "This page needs JavaScript to render its content.".into();
                 }
+                if let Some(feed) = alternates
+                    .iter()
+                    .find(|link| matches!(link.kind, "rss" | "atom"))
+                {
+                    // Returning the exact advertised link in delivered text lets
+                    // B88 admit that locator on a separate brokered fetch.
+                    page.markdown.push_str(&format!(
+                        "\n\nAdvertised {} feed for discovery: <{}>",
+                        feed.kind, feed.url
+                    ));
+                    warnings.push("feed_available");
+                }
             }
             (
                 title,
@@ -1575,6 +1637,7 @@ fn decode_fetched_content(
         document_kind: kind.to_owned(),
         extraction_method,
         page_count: None,
+        pdf_navigation: None,
         extraction_truncated: extraction_truncated || listing_truncated,
         alternates,
         published_at,
@@ -1840,6 +1903,7 @@ fn resolve_alternate(
 
 fn document_error(error: crate::web::document::DocumentError) -> WebError {
     match error {
+        document::DocumentError::InvalidPageRange => WebError::InvalidPageRange,
         crate::web::document::DocumentError::NoTextLayer => WebError::NoTextLayer,
         crate::web::document::DocumentError::ArchiveLimit => WebError::ResponseTooLarge,
         crate::web::document::DocumentError::TypeMismatch => WebError::TypeMismatch,
@@ -2859,6 +2923,63 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn mobile_blog_post_preserves_grant_and_keeps_http_refusals_final() {
+        let desktop = "https://blog.naver.com/market_notes/9001";
+        let mobile = "https://m.blog.naver.com/market_notes/9001";
+        let source = source_from_url(desktop).unwrap();
+        let _guard = script::install(vec![(
+            mobile,
+            vec![
+                script::ok("text/plain", b"Public post"),
+                script::ScriptedResponse {
+                    status: 403,
+                    ..script::ok("text/plain", b"Denied")
+                },
+                script::ScriptedResponse {
+                    status: 302,
+                    location: Some("https://other.example/restricted?key=1".into()),
+                    ..script::ok("text/plain", b"")
+                },
+            ],
+        )]);
+        let admit = |url: &Url| url.as_str() == mobile;
+        let snapshot = fetch_public_document(&source, None, &admit).await.unwrap();
+        assert_eq!(snapshot.requested_url, desktop);
+        assert_eq!(snapshot.final_url, mobile);
+        assert!(matches!(
+            fetch_public_document(&source, None, &admit).await,
+            Err(WebError::ProviderStatus(403))
+        ));
+        assert!(matches!(
+            fetch_public_document(&source, None, &admit).await,
+            Err(WebError::PublicDocumentUrlDenied)
+        ));
+        assert_eq!(script::requests().len(), 3);
+        assert!(script::requests().iter().all(|(url, _)| url == mobile));
+    }
+
+    #[test]
+    fn javascript_shell_offers_advertised_feed_for_a_separately_authorized_read() {
+        for kind in ["rss", "atom"] {
+            let html = format!(
+                r#"<html><head><link rel="alternate" type="application/{kind}+xml" href="/posts.xml"></head><body><p>Please enable JavaScript</p></body></html>"#
+            );
+            let base = Url::parse("https://publisher.example/posts").unwrap();
+            let page = decode_fetched_content(
+                html.as_bytes(),
+                "text/html",
+                "text/html",
+                "Publisher",
+                &base,
+            )
+            .unwrap();
+            assert!(page.warnings.contains(&"feed_available"));
+            assert!(page.content.contains("https://publisher.example/posts.xml"));
+            assert!(page.suppress_publication);
+        }
+    }
+
     #[test]
     fn advertised_feeds_resolve_relative_to_the_html_document_base() {
         let base = Url::parse("https://publisher.example/news/index").unwrap();
@@ -3164,7 +3285,7 @@ mod tests {
             String::new(),
             None,
         );
-        fetch_with_sec_contact(&source, Some("research@example.com"))
+        fetch_with_sec_contact(&source, Some("research@example.com"), None)
             .await
             .unwrap();
         assert_eq!(

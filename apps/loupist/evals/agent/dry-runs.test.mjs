@@ -39,13 +39,13 @@ const write = { name: 'write', outcome: 'ok', args: { path: 'outputs/harrowfen-r
 const fetch = { name: 'web_fetch', outcome: 'ok', args: { url: 'https://fictional.example/deep-research/harrowfen-q2-2026-results' } };
 
 test('the deep research run hands the runner its long turn, and the grader reads where the plan came', async () => {
-  const planned = await dryRun('deep-research-v1.json', ['--turn-timeout-ms', '2400000'], [write, fetch]);
+  const planned = await dryRun('deep-research-v1.json', ['--turn-timeout-ms', '4200000'], [write, fetch]);
   assert.match(planned.output, /\/run\/traces\.jsonl$/u);
-  assert.deepEqual(planned.argv.slice(-6), ['--out', planned.output, '--turn-timeout-ms', '2400000', '--trials', '1']);
+  assert.deepEqual(planned.argv.slice(-6), ['--out', planned.output, '--turn-timeout-ms', '4200000', '--trials', '1']);
   assert.equal(planned.graded.unmatched, 0);
   const plan = (results) => results.find((row) => row.assert === 'file_written_before').pass;
   assert.equal(plan(planned.results), true);
-  const late = await dryRun('deep-research-v1.json', ['--turn-timeout-ms', '2400000'], [fetch, write]);
+  const late = await dryRun('deep-research-v1.json', ['--turn-timeout-ms', '4200000'], [fetch, write]);
   assert.equal(plan(late.results), false, 'a web read before the plan fails the unit');
 });
 

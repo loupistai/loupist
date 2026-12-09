@@ -430,6 +430,14 @@ plus five minutes the host cancels the reply as an unattended
 budget cancel does (`budget.outcome = cancelled`): the reply is stopped, files stay
 and staged Memory is dropped. The time form never refuses a read.
 
+The plan starts with `loupist-research-plan/1` YAML frontmatter recording markets,
+subjects, open questions, cutoff and status, followed by a Markdown checklist.
+At 75% of active time, the host asks Pi or ACP to begin synthesis. In Pi, the
+model sees the latest six tool rounds in full. Earlier web fetches and large
+structured results from this reply keep their exact source handles and citations
+in the projected context. The host keeps the original evidence. At 400 of 512
+results or 24 of 32 MiB (including staged reads), Pi warns the model once.
+
 The host sends a `turn_budget` snapshot at start and on pause and resume.
 Each snapshot includes the frozen limit and monotonic active time (`elapsedMs`).
 The renderer advances the sample on its monotonic clock until the next snapshot.

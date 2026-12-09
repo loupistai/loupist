@@ -275,7 +275,7 @@ pub(super) fn rejected_mcp_result(result: &crate::mcp::McpCallResult) -> BrokerE
             if marker.is_some_and(|marker| marker["provider"] == "sec") =>
         {
             return BrokerError::SecContactRequired("SEC answers only requests that declare a contact, and none is set in this app, so the sec provider was not used.")
-                .with_next("Call this tool again with another provider listed for it. Tell the user that adding their contact under Settings > Data connections > SEC EDGAR enables SEC data.");
+                .with_next(crate::commands::tool_executor::research::SEC_FALLBACK);
         }
         Some("alpha_vantage_paid_plan_required") => {
             return BrokerError::Execution("This needs a paid Alpha Vantage plan.".into());

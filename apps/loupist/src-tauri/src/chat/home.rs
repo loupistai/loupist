@@ -227,6 +227,7 @@ pub(crate) fn delivery_message(state: &AppState, run: &Run) -> Result<ChatMessag
         }),
         as_of: None,
         number_checks: Vec::new(),
+        checks_overflow: false,
         as_of_report: None,
         alert: None,
 
@@ -367,6 +368,7 @@ pub(crate) fn alert_message(
         delivery: None,
         as_of: None,
         number_checks: Vec::new(),
+        checks_overflow: false,
         as_of_report: None,
         alert: Some(HomeAlert {
             asset_id: alert.asset_id.clone(),
@@ -441,6 +443,7 @@ pub(crate) fn host_message(
         delivery: None,
         as_of: None,
         number_checks: Vec::new(),
+        checks_overflow: false,
         as_of_report: None,
         alert: None,
 

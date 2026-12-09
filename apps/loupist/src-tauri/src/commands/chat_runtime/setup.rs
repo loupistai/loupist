@@ -1339,6 +1339,7 @@ fn stage_admitted_chat_turn(
         replaced_model: None,
         as_of: request.as_of.clone(),
         number_checks: Vec::new(),
+        checks_overflow: false,
         as_of_report: None,
         alert: None,
 

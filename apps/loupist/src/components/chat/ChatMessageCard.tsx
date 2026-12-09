@@ -682,6 +682,7 @@ function ChatMessageCardComponent({
       </>}
     </div>
   ) : null;
+  const checkLimit = message.checks_overflow && <p>{t("artifactContent.checkLimit")}</p>;
   const asOfNote = message.role === "assistant" && complete && message.as_of_report ? <AsOfNote report={message.as_of_report} loupistName={loupistName} /> : null;
   const nextSteps = message.role === "assistant" && complete && onNextStep ? <NextSteps loupistId={loupistId} chatId={chatId} messageId={message.id} onAsk={onNextStep} /> : null;
 
@@ -722,6 +723,7 @@ function ChatMessageCardComponent({
               {memoryRow}
             </> : null}
           </TurnFooter>
+          {checkLimit}
           {asOfNote}
           {nextSteps}
         </div>
@@ -795,6 +797,7 @@ function ChatMessageCardComponent({
           {runState}
         </> : null}
       </TurnFooter> : null}
+      {checkLimit}
       {asOfNote}
       {nextSteps}
       {message.role === "user" && !message.steer && (onEditUser || onEarlierVersion || onLaterVersion) ? <div className="message-actions message-action-bar" data-print="omit">

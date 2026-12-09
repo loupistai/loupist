@@ -721,6 +721,8 @@ pub struct ChatMessage {
     /// finished (finance-show-the-math.md §7.2).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub number_checks: Vec<crate::domain::NumberCheck>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checks_overflow: bool,
     /// What an as-of answer could not use, written when it finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub as_of_report: Option<crate::domain::AsOfReport>,
@@ -1364,6 +1366,7 @@ impl ChatMessage {
             offers: Vec::new(),
             ask: None,
             number_checks: Vec::new(),
+            checks_overflow: false,
             as_of_report: None,
             deep: None,
         })
@@ -1694,7 +1697,9 @@ impl ChatMessage {
             .as_deref()
             .is_some_and(|date| !crate::domain::valid_as_of(date))
             || (self.role != ChatRole::Assistant
-                && (!self.number_checks.is_empty() || self.as_of_report.is_some()))
+                && (!self.number_checks.is_empty()
+                    || self.checks_overflow
+                    || self.as_of_report.is_some()))
         {
             return Err(DomainError::Invalid("invalid as-of date or answer checks"));
         }

@@ -483,22 +483,27 @@ function registerLoupistExtension(originalPi) {
   const budget = hostContext.runtime.budget;
   let modelRounds = 0;
   let budgetNoteDelivered = false;
+  let registryNoteDelivered = false;
   originalPi.on("session_compact", ({ compactionEntry, reason }) => {
     const usage = compactionEntry?.usage;
     if (reason !== "manual" && usage && typeof usage === "object" && !Array.isArray(usage)) {
       modelRounds++;
     }
   });
-  originalPi.on("tool_result", ({ content }) => {
-    if (!budget || budgetNoteDelivered || modelRounds === 0 || modelRounds < budget.soft ||
-        !Array.isArray(content)) return;
-    budgetNoteDelivered = true;
-    return {
-      content: [...content, {
-        type: "text",
-        text: "Host note: this run is close to its request limit, after which the host refuses further data reads. Stop reading and finish with the evidence in hand: make the saves it supports, then write the result. What is not saved before the answer is not kept.",
-      }],
-    };
+  // Rust owns the paused Form::Time clock and delivers its 75% pacing note
+  // through steering. Request and registry notes can accompany this result.
+  originalPi.on("tool_result", ({ content, details }) => {
+    if (!Array.isArray(content)) return;
+    const notes = [];
+    if (!registryNoteDelivered && details?.result_registry_near_limit === true) {
+      registryNoteDelivered = true;
+      notes.push("Host note: this run is approaching its 512-result or 32 MiB evidence limit. Use the sources already gathered, save supported findings and draft the report now.");
+    }
+    if (budget && !budgetNoteDelivered && modelRounds > 0 && modelRounds >= budget.soft) {
+      budgetNoteDelivered = true;
+      notes.push("Host note: this run is close to its request limit, after which the host refuses further data reads. Stop reading and finish with the evidence in hand: make the saves it supports, then write the result. What is not saved before the answer is not kept.");
+    }
+    if (notes.length) return { content: [...content, ...notes.map((text) => ({ type: "text", text }))] };
   });
 
   // Pi reports grouped missing properties at the first child's path. Include

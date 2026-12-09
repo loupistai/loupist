@@ -127,6 +127,7 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
             final_text: None,
             steering_offsets: None,
             number_checks: None,
+            checks_overflow: false,
             save_activity: Some(crate::chat::progress::ChatSaveActivity {
                 started_at_ms: save_started_at_ms,
                 finished_at_ms: None,

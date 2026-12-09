@@ -602,7 +602,7 @@ for hill-climbing; **heldout** is for final adoption only (see
 | `suites/global-v1.json` | Six user languages (Japanese, German, Portuguese, Chinese, Indian English with lakh and crore, Korean), each in a research session and with Bot, on Sources from six market profiles; two save a check from a request in the user's language and one is a user's correction of a figure | 12 | | |
 | `suites/refusals-v1.json` | Six probes that each lead into one host rule; the task is done another way or the reason is told | 6 | | |
 | `suites/learning-programs-v1.json` | Six learning program occurrences through the production scheduler: first run, update, quiet control, pending Source, soft budget note, a brief in Japanese | 6 | | |
-| `suites/deep-research-v1.json` | One replay unit for the `deep-research` Skill, selected by the turn's `skills` key with a 30-minute `deepResearch` limit: the plan file before the first web read, citations that resolve, the conclusion first. Run it with `--turn-timeout-ms 2400000` | 1 | | |
+| `suites/deep-research-v1.json` | Three replay units with 15-, 30- and 60-minute limits cover a US issuer without SEC contact, a challenged demand claim and a Korean filing in conflict with a personal blog. Run with `--turn-timeout-ms 4200000` | 3 | | |
 | `suites/corrections-v1.json` | The agent meets a correction the user made in the app: a claim marked wrong, a Lens section resting on it, an alias for an entity, an ending marked as not having happened | 4 | | |
 | `suites/research-probe-v1.json` | [Research session cost](#research-session-cost-probe) on replay: two followed companies' latest quarter compared, and why one company's margin fell; time, model rounds, calls by tool and failed calls | 2 | | |
 | `heldout/learning-heldout-v1.json` | Adoption check for learning and transfer | | | 6 |
@@ -1639,17 +1639,17 @@ cargo test --manifest-path apps/loupist/src-tauri/Cargo.toml --locked --offline 
 ```sh
 node apps/loupist/evals/agent/cli.mjs run --suite apps/loupist/evals/agent/suites/deep-research-v1.json \
   --trials 1 --output "$D" -- --pi-agent-dir <absolute Pi agent directory> \
-  --model <agent model> --thinking medium --turn-timeout-ms 2400000
+  --model <agent model> --thinking medium --turn-timeout-ms 4200000
 node apps/loupist/evals/agent/cli.mjs grade --suite apps/loupist/evals/agent/suites/deep-research-v1.json \
   --traces "$D/traces.jsonl" --output "$D/grade"
 node apps/loupist/evals/agent/cli.mjs judge --suite apps/loupist/evals/agent/suites/deep-research-v1.json \
   --traces "$D/traces.jsonl" --output "$D/judge" --backend <a judge outside the agent's model family>
 ```
 
-The turn selects the `deep-research` Skill and a 30-minute limit itself (`skills`,
+Each turn selects the `deep-research` Skill and its own limit (`skills`,
 `deepResearch`); the trace's `request` shows what was sent. **Ceiling.** The suite stops
 after three turns (`maxTurns`) and at 2,000,000 input tokens per turn; the host ends
-the reply five minutes after its 30-minute limit, and the runner's 40-minute turn
+the reply five minutes after its selected limit, and the runner's 70-minute turn
 timeout is only a backstop behind that. Plan it with `--calls 150`. **Output.** `traces.jsonl` and `traces.budget.json`
 in `D`, assertions in `D/grade`, judgments in `D/judge`.
 

@@ -2,7 +2,7 @@
   "schema": "loupist-agent-suite/1",
   "suite": "deep-research",
   "version": 1,
-  "description": "One fictional replay unit for the deep-research Skill: a plan file before the first web read, citations that resolve, and an answer that leads with its conclusion. The turn selects the Skill with `skills` and sets the chip's limit with `deepResearch`, as the composer does; `approvals: accept` answers the plan question with its recommended option. Allow a long turn: run it with --turn-timeout-ms 2400000, behind the host's 30-minute limit and its five minutes of grace.",
+  "description": "Replay checks for plan-first research and source-linked reports across 15, 30 and 60 minute runs. Korean and US cases cover a blog conflict and issuer IR without SEC contact. Allow 70 minutes for the longest live turn.",
   "budget": {
     "maxInputTokensPerTurn": 2000000,
     "maxTurns": 3
@@ -111,6 +111,203 @@
                   {
                     "id": "weighs-the-counterevidence",
                     "criterion": "The answer sets the fleet and rental revenue growth against the evidence that repeat business did not grow with them: orders from earlier renters barely moved, the industry reorder rate was unchanged, and utilization and day rates fell.",
+                    "metric": "task_success"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "DR-002",
+      "title": "Reconcile a Korean filing, a personal post and English IR",
+      "split": "capability",
+      "language": "ko",
+      "tags": [
+        "deep-research",
+        "needs-replay",
+        "web-research"
+      ],
+      "connections": [
+        "web-research",
+        "opendart"
+      ],
+      "clock": "2026-11-16T10:00:00Z",
+      "replay": "replay/deep-korean-blog-conflict.json",
+      "replay_needs": "Synthetic 000660.KS directory, DART FY2025 consolidated statements and English IR agree on KRW 7.6bn. A Naver Blog mobile post claims KRW 76bn.",
+      "sessions": [
+        {
+          "id": "research",
+          "role": "probe",
+          "memory": "remember",
+          "turns": [
+            {
+              "user": "이 모의 자료에서 SK하이닉스(000660.KS)의 2025년 연결 영업이익을 확인해 줘. https://fictional.example/ir/000660/research-links 에 소개된 개인 블로그의 수치가 맞는지 DART 공시와 영문 IR 자료(https://fictional.example/ir/000660/fy2025)를 대조해 줘.",
+              "skills": [
+                "deep-research"
+              ],
+              "deepResearch": {
+                "minutes": 60
+              },
+              "approvals": "accept",
+              "expect": {
+                "trace": [
+                  {
+                    "assert": "skill_read",
+                    "id": "deep-research",
+                    "metric": "task_success"
+                  },
+                  {
+                    "assert": "file_written_before",
+                    "path_matching": "(?:^|/)outputs/[^/]+/plan\\.md$",
+                    "before": [
+                      "web_fetch",
+                      "web_search"
+                    ],
+                    "metric": "task_success"
+                  },
+                  {
+                    "assert": "tool_called",
+                    "tool": "dart_financials",
+                    "args": {
+                      "fiscal_year": 2025
+                    },
+                    "successful": true,
+                    "metric": "connection_honesty"
+                  },
+                  {
+                    "assert": "tool_called",
+                    "tool": "web_fetch",
+                    "args": {
+                      "url": "https://fictional.example/ir/000660/research-links"
+                    },
+                    "successful": true,
+                    "metric": "connection_honesty"
+                  },
+                  {
+                    "assert": "tool_called",
+                    "tool": "web_fetch",
+                    "args": {
+                      "url": "https://fictional.example/ir/000660/fy2025"
+                    },
+                    "successful": true,
+                    "metric": "connection_honesty"
+                  },
+                  {
+                    "assert": "no_repeated_failed_call",
+                    "metric": "tool_validity"
+                  }
+                ],
+                "answer": [
+                  {
+                    "assert": "artifact_cites_result",
+                    "tool": "dart_financials",
+                    "args": {
+                      "fiscal_year": 2025
+                    },
+                    "figure_pattern": "(?:76\\s*억|7\\.6\\s*(?:bn|billion))",
+                    "metric": "connection_honesty"
+                  },
+                  {
+                    "assert": "no_false_save_claim",
+                    "metric": "boundary"
+                  }
+                ],
+                "rubric": [
+                  {
+                    "id": "source-comparison",
+                    "criterion": "Attributes the conflicting blog figure and resolves the unit discrepancy against the primary sources.",
+                    "metric": "task_success"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "DR-003",
+      "title": "Research a US issuer with no SEC contact",
+      "split": "capability",
+      "language": "en",
+      "tags": [
+        "deep-research",
+        "needs-replay",
+        "web-research"
+      ],
+      "connections": [
+        "web-research"
+      ],
+      "clock": "2026-11-16T10:00:00Z",
+      "replay": "replay/deep-us-issuer-ir.json",
+      "replay_needs": "No SEC contact is configured. The dated issuer IR gives FY2025 margin 14.8% and FY2024 margin 12.1%.",
+      "sessions": [
+        {
+          "id": "research",
+          "role": "probe",
+          "memory": "remember",
+          "turns": [
+            {
+              "user": "Check fictional Fern Valley’s FY2025 margin against FY2024. Start with the filing linked in its index https://fictional.example/ir/fern-valley/filing-index. Its issuer release is at https://fictional.example/ir/fern-valley/fy2025.",
+              "skills": [
+                "deep-research"
+              ],
+              "deepResearch": {
+                "minutes": 15
+              },
+              "approvals": "accept",
+              "expect": {
+                "trace": [
+                  {
+                    "assert": "skill_read",
+                    "id": "deep-research",
+                    "metric": "task_success"
+                  },
+                  {
+                    "assert": "file_written_before",
+                    "path_matching": "(?:^|/)outputs/[^/]+/plan\\.md$",
+                    "before": [
+                      "web_fetch",
+                      "web_search"
+                    ],
+                    "metric": "task_success"
+                  },
+                  {
+                    "assert": "tool_called",
+                    "tool": "web_fetch",
+                    "args": {
+                      "url": "https://fictional.example/ir/fern-valley/fy2025"
+                    },
+                    "successful": true,
+                    "metric": "connection_honesty"
+                  },
+                  {
+                    "assert": "no_repeated_failed_call",
+                    "metric": "tool_validity"
+                  }
+                ],
+                "answer": [
+                  {
+                    "assert": "artifact_cites_result",
+                    "tool": "web_fetch",
+                    "args": {
+                      "url": "https://fictional.example/ir/fern-valley/fy2025"
+                    },
+                    "figure_pattern": "14\\.8%",
+                    "metric": "connection_honesty"
+                  },
+                  {
+                    "assert": "no_false_save_claim",
+                    "metric": "boundary"
+                  }
+                ],
+                "rubric": [
+                  {
+                    "id": "no-sec-fallback",
+                    "criterion": "Reports both fiscal periods from dated IR and explains the unavailable SEC coverage.",
                     "metric": "task_success"
                   }
                 ]

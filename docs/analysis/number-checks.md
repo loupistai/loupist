@@ -493,6 +493,8 @@ guess is refused. Only originals count: a filing, data read or fetched page, or 
 `calculate` result over one, whose computed value also confirms a number. Search
 snippets, Memory reads and the model's own text never do.
 
+Chat answers and Markdown reports retain `checks_overflow` when later figures exceed the 500-check limit. Readers see the coverage note with the answer or report.
+
 ### When a number is missing
 
 A new numeric `not_found` check records `comparisonReason`. The host picks a

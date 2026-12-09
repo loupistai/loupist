@@ -208,6 +208,7 @@ export type ChatMessageDto = {
   as_of?: string,
   /** Number links Rust checked against their evidence (W16.3). */
   number_checks?: Array<NumberCheck>,
+  checks_overflow?: boolean,
   /** What an as-of answer could not use (W16.5). */
   as_of_report?: AsOfReport,
   id: string,
@@ -323,6 +324,7 @@ export type ChatStreamEvent =
     /** Updated UTF-8 answer offsets keyed by delivered instruction message ID. */
     steering_offsets?: { [key in string]: number },
     number_checks?: Array<NumberCheck>,
+    checks_overflow?: boolean,
     save_activity?: ChatSaveActivity,
   }
   | { "type": "memory_update", run_id: string, result: MemoryUpdateResult }
@@ -353,6 +355,7 @@ export type ChatStreamEvent =
     replaced_model?: string,
     as_of?: string,
     number_checks?: Array<NumberCheck>,
+    checks_overflow?: boolean,
     as_of_report?: AsOfReport,
   }
   | { "type": "aborted", run_id: string }

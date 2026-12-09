@@ -561,8 +561,8 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         // Rust checks each number link against the evidence it names; the
         // answer's text cannot set a status (docs/analysis/number-checks.md#number-checks).
         // A link it rebinds to this reply's evidence is stored rebound.
-        let number_checks = if host_composed {
-            Vec::new()
+        let (number_checks, checks_overflow) = if host_composed {
+            (Vec::new(), false)
         } else {
             match tokio::time::timeout(
                 Duration::from_secs(2),
@@ -576,11 +576,11 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
             {
                 Ok(checked) => {
                     content = checked.content;
-                    checked.checks
+                    (checked.checks, checked.overflow)
                 }
                 Err(_) => {
                     missing_snapshot = true;
-                    Vec::new()
+                    (Vec::new(), false)
                 }
             }
         };
@@ -710,6 +710,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
             replaced_model: on_event.replaced_model(),
             as_of: capture.turn_as_of.clone(),
             number_checks: number_checks.clone(),
+            checks_overflow,
             as_of_report: as_of_report.clone(),
             alert: None,
 
@@ -764,6 +765,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                 steering_offsets: (!host_composed && !steering_offsets.is_empty())
                     .then(|| steering_offsets.clone()),
                 number_checks: (!host_composed).then_some(number_checks),
+                checks_overflow,
                 save_activity: Some(activity.clone()),
             });
         }
@@ -993,6 +995,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                 final_text: None,
                 steering_offsets: None,
                 number_checks: None,
+                checks_overflow: false,
                 save_activity: Some(activity.clone()),
             });
             emit_checkpoint(
@@ -1052,6 +1055,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                             final_text: None,
                             steering_offsets: None,
                             number_checks: None,
+                            checks_overflow: false,
                             save_activity: Some(activity.clone()),
                         });
                         // A released save keeps its wait in memory: writing it

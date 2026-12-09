@@ -300,7 +300,7 @@ export function reduceChatStreamEvent(
         memorySaving: { run_id, waiting_for_other_chat, blocking_chat_id: blocking_chat_id ?? null },
         ...(final_text !== undefined ? { final_text } : {}),
         ...(steering_offsets ? { steering_offsets } : {}),
-        ...(number_checks !== undefined ? { number_checks } : {}),
+        ...(number_checks !== undefined ? { number_checks, checks_overflow: event.checks_overflow } : {}),
         ...(save_activity ? { saveActivity: { ...save_activity, blockingChatId: save_activity.blockingChatId ?? null } } : {}),
       },
     });
@@ -375,6 +375,7 @@ export function reduceChatStreamEvent(
         unsaved_theses: event.unsaved_theses,
         as_of: event.as_of,
         number_checks: event.number_checks,
+        checks_overflow: event.checks_overflow,
         as_of_report: event.as_of_report,
         performance: event.performance,
       },

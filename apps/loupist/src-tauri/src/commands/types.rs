@@ -239,6 +239,9 @@ pub struct ChatMessageDto {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(optional = nullable))]
     pub number_checks: Vec<crate::domain::NumberCheck>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub checks_overflow: bool,
     /// What an as-of answer could not use (W16.5).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -971,6 +974,9 @@ pub enum ChatStreamEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         number_checks: Option<Vec<crate::domain::NumberCheck>>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(test, ts(optional = nullable))]
+        checks_overflow: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         save_activity: Option<crate::chat::progress::ChatSaveActivity>,
@@ -1043,6 +1049,9 @@ pub enum ChatStreamEvent {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         #[cfg_attr(test, ts(optional = nullable))]
         number_checks: Vec<crate::domain::NumberCheck>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(test, ts(optional = nullable))]
+        checks_overflow: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         as_of_report: Option<Box<crate::domain::AsOfReport>>,
@@ -1280,6 +1289,7 @@ pub(crate) fn chat_dto(chat: &ChatSession) -> Result<ChatThreadDto, CommandError
                 scheduled: message.scheduled.clone(),
                 as_of: message.as_of.clone(),
                 number_checks: message.number_checks.clone(),
+                checks_overflow: message.checks_overflow,
                 as_of_report: message.as_of_report.clone(),
                 id: message.id.clone(),
                 role,

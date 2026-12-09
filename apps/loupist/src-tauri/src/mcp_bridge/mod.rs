@@ -605,6 +605,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn research_reads_sealed_korean_statements_reference() {
+        let executor = Arc::new(MockExecutor::new());
+        let broker = InProcessBroker::new(test_policy(false, false), executor);
+        let refs = crate::agent_harness::bundled_skill_support_files("deep-research")
+            .iter()
+            .map(|(path, bytes)| {
+                (
+                    format!("references/{}", path.rsplit('/').next().unwrap()),
+                    *bytes,
+                )
+            })
+            .collect();
+        let mut delivery = broker.delivery();
+        let response = workspace_mcp::execute_workspace_tool(
+            &mut delivery,
+            std::path::Path::new(""),
+            &refs,
+            "read",
+            json!({"path":"references/korea-statements.md"}),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(response["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Statement basis"));
+    }
+
+    #[tokio::test]
     async fn http_receipt_commits_after_response_write_and_discards_on_disconnect() {
         for disconnect in [true, false] {
             let executor = Arc::new(MockExecutor::new());

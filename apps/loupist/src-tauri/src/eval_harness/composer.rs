@@ -126,9 +126,11 @@ mod tests {
         let bytes = std::fs::read(suites.join("deep-research-v1.json")).unwrap();
         let (suite, _) = super::super::contract::load(&bytes).unwrap();
         super::super::validate_suite(&suite).unwrap();
-        let [scenario] = suite.scenarios.as_slice() else {
-            panic!("one unit")
-        };
+        let scenario = suite
+            .scenarios
+            .iter()
+            .find(|scenario| scenario.id == "DR-001")
+            .unwrap();
         let turn = &scenario.sessions[0].turns[0];
         let prompt = message(&turn.skills, &turn.user);
         let selected = crate::agent_harness::explicit_skill_names(&prompt);

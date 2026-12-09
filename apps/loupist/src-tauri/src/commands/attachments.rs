@@ -87,7 +87,9 @@ fn extract_attachment(bytes: &[u8], media_type: &str) -> AttachmentExtractStatus
         Err(DocumentError::UnsupportedEncryption) => {
             AttachmentExtractStatus::Failed("unsupported_encryption")
         }
-        Err(DocumentError::Unsupported) => AttachmentExtractStatus::Failed("unsupported"),
+        Err(DocumentError::InvalidPageRange | DocumentError::Unsupported) => {
+            AttachmentExtractStatus::Failed("unsupported")
+        }
         Err(DocumentError::TypeMismatch) => AttachmentExtractStatus::Failed("type_mismatch"),
         Err(DocumentError::InvalidText) => AttachmentExtractStatus::Failed("invalid_text"),
         Err(DocumentError::Parse) => AttachmentExtractStatus::Failed("parse"),

@@ -906,6 +906,11 @@ pub(crate) fn delimit_untrusted_bodies(
             let source = base.unwrap_or("web page").to_owned();
             delivery.wrap_text(delivered.get_mut("title"), &source);
             delivery.wrap_text(delivered.get_mut("content"), &source);
+            if let Some(toc) = delivered.get_mut("toc").and_then(Value::as_array_mut) {
+                for entry in toc {
+                    delivery.wrap_text(entry.get_mut("title"), &source);
+                }
+            }
         }
         ToolMethod::WebSearch => {
             let results = delivered.get_mut("results").and_then(Value::as_array_mut);

@@ -42,6 +42,7 @@ export type LoupistChatMetadata = HostPostRecords & Pick<ChatMessage, "itemOutco
   unsaved_theses?: ChatMessage["unsaved_theses"];
   as_of?: string;
   number_checks?: ChatMessage["number_checks"];
+  checks_overflow?: boolean;
   as_of_report?: ChatMessage["as_of_report"];
   feedback?: ChatMessage["feedback"];
   /** A host-authored request occupies a request slot in the SDK transcript. */
@@ -216,6 +217,7 @@ export const toLoupistUIMessage = (message: ChatMessage): LoupistUIMessage => {
       unsaved_theses: message.unsaved_theses,
       as_of: message.as_of,
       number_checks: message.number_checks,
+      checks_overflow: message.checks_overflow,
       as_of_report: message.as_of_report,
       performance: message.performance,
       feedback: message.feedback,
@@ -367,6 +369,7 @@ export const fromLoupistUIMessage = (message: LoupistUIMessage): ChatMessage => 
     replaced_model: message.metadata?.replaced_model,
     ...(message.metadata?.unsaved_theses?.length ? { unsaved_theses: message.metadata.unsaved_theses } : {}),
     ...(message.metadata?.as_of ? { as_of: message.metadata.as_of } : {}),
+    ...(message.metadata?.checks_overflow ? { checks_overflow: true } : {}),
     ...(message.metadata?.number_checks?.length ? { number_checks: message.metadata.number_checks } : {}),
     ...(message.metadata?.as_of_report ? { as_of_report: message.metadata.as_of_report } : {}),
     performance: message.metadata?.performance,

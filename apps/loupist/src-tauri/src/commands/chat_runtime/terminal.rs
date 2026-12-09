@@ -119,6 +119,7 @@ pub(in crate::commands) fn emit_completed_chat(
         replaced_model: message.replaced_model.clone(),
         as_of: message.as_of.clone(),
         number_checks: message.number_checks.clone(),
+        checks_overflow: message.checks_overflow,
         as_of_report: message.as_of_report.clone().map(Box::new),
     });
 }
