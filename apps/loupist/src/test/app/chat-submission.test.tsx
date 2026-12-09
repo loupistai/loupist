@@ -100,7 +100,9 @@ describe("Chat submission ownership", () => {
     await user.click(screen.getByRole("button", {name:"How should we read the margin decline?"}));
     await send(user, "Second queued request", "Queue next");
     const queue = screen.getByLabelText("Pending chat instructions");
-    expect(within(queue).getByText("First pending request")).toBeVisible();
+    const conversation = screen.getByLabelText("Conversation");
+    expect(within(conversation).getByText("First pending request")).toBeVisible();
+    expect(within(queue).queryByText("First pending request")).toBeNull();
     expect(within(queue).getByText("Second queued request")).toBeVisible();
     await act(async () => admission.open());
     await waitFor(() => expect(chatSend).toHaveBeenCalledTimes(2));
