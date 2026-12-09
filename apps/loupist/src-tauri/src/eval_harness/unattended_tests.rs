@@ -541,6 +541,12 @@ mod runtime {
         let handoff = handoff::commit_standalone(&state, &loupist.id, &staged).unwrap();
         let run_id = "eval-delegated";
         let (admission, prompt) = handoff::claim_fixture(&state, &handoff, run_id);
+        // Bot-initiated hand-offs lead with the assigned question and brief.
+        // The parent Bot message stays below as labeled background context.
+        let delegated_prompt = handoff::model_prompt(
+            &prompt,
+            &admission.handoff.as_ref().expect("delegated hand-off").note,
+        );
         let capture = Arc::new(Mutex::new(observation::TurnObservation::default()));
         let observer = capture.clone();
         let (lifetime, mut settled) = tokio::sync::watch::channel(());
@@ -583,7 +589,7 @@ mod runtime {
         let mut record = json!({});
         capture.lock().unwrap().write_projection(&mut record);
         assert_eq!(record["admission"]["surface"], "delegated", "{record}");
-        assert_eq!(record["admission"]["prompt"], staged.request.question);
+        assert_eq!(record["admission"]["prompt"], delegated_prompt, "{record}");
         assert_eq!(record["terminal_event"]["status"], "completed");
         let call: Value = serde_json::from_str(
             fs::read_to_string(root.path().join("research-open-calls.jsonl"))

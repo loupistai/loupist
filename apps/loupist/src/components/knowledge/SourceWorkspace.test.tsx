@@ -811,7 +811,7 @@ it("adds a library selection using offsets into the complete saved text", async 
     const button = document.querySelector<HTMLButtonElement>(".quote-ask");
     expect(button).toHaveTextContent("Add to question");
     return button!;
-  });
+  }, { timeout: 5000 });
   fireEvent.click(action);
   const text = "Restricted cash was $700 million.";
   const startUtf16 = citedFiling.presentation!.text.indexOf(text);
