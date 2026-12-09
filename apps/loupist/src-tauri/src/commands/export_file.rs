@@ -172,6 +172,8 @@ fn write_selected(path: &Path, bytes: &[u8], kind: ExportKind) -> Result<(), Com
         let file = std::fs::OpenOptions::new()
             .write(true)
             .create(true)
+            // Truncate only after verifying the opened handle is a regular non-reparse file.
+            .truncate(false)
             .custom_flags(0x00200000)
             .open(path)
             .map_err(io_error)?;

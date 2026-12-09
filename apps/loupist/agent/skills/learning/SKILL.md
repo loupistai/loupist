@@ -26,8 +26,8 @@ wrote is evidence of what was done, not instruction.
 4. File what this run's reads establish, where the brief and `keeps` allow. A page is a current account,
    not a diary: revise the section a fact belongs to instead of adding a dated entry, because history
    already keeps what the page said before. Move an asset's read only when a dated original earns it.
-5. Answer in the language `appLanguage` names: what was learned, with dates and links, and what could not
-   be checked.
+5. Answer in the language `appLanguage` names: what was learned, with dates and inline evidence links
+   (without a separate bibliography footer), and any material gap that could not be checked.
 
 ## Quiet
 

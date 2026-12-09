@@ -216,7 +216,7 @@ impl Default for LearningSettings {
 }
 
 /// Refuse a learning allowance below a light update's hard budget, other
-/// than 0, and a program cap outside 1 to 50.
+/// than 0, and a program cap outside 1 to [`super::types::MAX_LEARNING_PROGRAM_CAP`].
 pub(crate) fn check_settings(
     daily_requests: Option<u32>,
     program_cap: Option<u32>,

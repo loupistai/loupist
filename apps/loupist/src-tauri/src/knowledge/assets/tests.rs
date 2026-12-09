@@ -473,3 +473,24 @@ fn a_line_needs_a_number_and_only_lines_may_skip_the_date() {
         .unwrap();
     assert_eq!(context["dueJournals"], serde_json::json!([]));
 }
+
+#[test]
+fn model_read_executes_zero_writes_on_query_only_connection() {
+    let root = tempfile::tempdir().unwrap();
+    let db_path = root.path().join("knowledge.sqlite");
+    let store = KnowledgeStore::open(&db_path).unwrap();
+    let fresh = asset();
+    drop(store);
+
+    let mut readonly =
+        rusqlite::Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    readonly.execute_batch("PRAGMA query_only = ON;").unwrap();
+    let tx = readonly.transaction().unwrap();
+    let result = model_read(&tx, LOUPIST, fresh.clone(), None).unwrap();
+    assert_eq!(result["assetId"], serde_json::json!(fresh.asset_id));
+    assert_eq!(result["name"], serde_json::json!(fresh.name));
+    assert_eq!(result["reasons"], serde_json::json!([]));
+    assert_eq!(result["lines"], serde_json::json!([]));
+    assert!(get_page(&tx, LOUPIST, &fresh.asset_id).unwrap().is_none());
+}

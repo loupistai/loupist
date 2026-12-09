@@ -312,7 +312,7 @@ export function ModelSettingsPanel({
               <ProviderCard searchControls={searchControls}
                 key={option.id}
                 option={option}
-                canReload={option.id !== "google-antigravity"}
+                canReload
                 models={modelsForProvider(catalog, option.id)}
                 hiddenModels={hiddenModels}
                 chatModel={chatModelProfileId ? (chatDefault?.provider === option.id ? chatDefault : undefined) : null}

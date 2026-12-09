@@ -663,6 +663,7 @@ fn project_price(
     saved_read::complete_currency(
         &mut price,
         quoted_currency,
+        saved_read::requested_symbol(&call.arguments, &payload),
         korean_listing.as_ref().or(listing),
     );
     Ok(price)
@@ -694,7 +695,7 @@ async fn replay(
         as_of: None,
         display_currency: None,
     };
-    let result = executor.replay_price_call(&policy, call, max_age).await;
+    let result = Box::pin(executor.replay_price_call(&policy, call, max_age)).await;
     executor.host_shutdown().await;
     result
 }

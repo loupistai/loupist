@@ -68,10 +68,14 @@ ISO date arguments. The series keeps one point per stated date.
 ### Price currency
 
 The stored price records `currencySource`. `result` means the read states the
-currency (its `fields.currency` pointer), or a quote for the same symbol in the
-saving reply stated exactly one three-letter currency. The saved read keeps that
-quote currency as `quotedCurrency` for its repeats. `listing` means neither did
-and the asset's listing names an exchange whose venues quote one currency in
+currency (its `fields.currency` pointer), a quote for the same symbol in the
+saving reply stated exactly one three-letter currency, or the read's symbol is
+one pair whose suffix is a canonical ISO 4217 quote currency (`BASE-QUOTE` or
+`BASE/QUOTE`). The base is not read as a coin or a ticker. A list of symbols, a
+suffix that is not that canonical code, and a minor-unit spelling such as `GBp`
+stay unknown until a later source supplies one. The saved read keeps a same-reply
+quote currency as `quotedCurrency` for its repeats. `listing` means none of those
+stated a currency, and the asset's listing names an exchange whose venues quote one currency in
 major units: an OpenFIGI code of the US, Korean or Japanese venues
 (`finance_data/openfigi::listing_currency` reads the bundled directory's
 country), or NYSE, NASDAQ, Nasdaq or New York Stock Exchange. Venues that quote
@@ -84,7 +88,8 @@ The Agent Brief and Bot's tile write "Currency unknown" after a price whose
 currency is `none`. The price's receipt adds a Currency row for `listing`.
 `price_read_save` echoes the price with its source and a `currencyNote`. A saved
 read without a recorded source reads a stated currency as `result`. One without
-a currency gains one on its next repeat, when the listing has it.
+a currency gains one on its next repeat, when the symbol names an ISO quote
+currency or the listing has one.
 
 ## Host reads and refresh
 
@@ -94,7 +99,8 @@ with the Loupist's captured connection grants and records the returned
 provider, value, date, currency and retained dataset reference. The Agent Brief
 and Bot use the same stored value. The source chip in the brief opens the
 receipt with the dataset ID, revision and available provider link. A repeat completes
-the currency as the save did ([price currency](#price-currency)).
+the currency as the save did, including a quote-currency suffix on the requested
+symbol ([price currency](#price-currency)).
 
 A failed replay preserves the last successful price and marks the read
 `failed`. Losing the connection marks it `needs_connection`. A later turn
@@ -159,7 +165,11 @@ Both price surfaces read stored points solely for the previous-close comparison.
 The brief shows the World description, the latest read with its evidence and Undo
 when available, and up to four facts or changes with Sources. The brief uses the same
 status labels for World facts and changes, including the stated validity end date for
-ended facts. While World is reading and there is no brief yet, the drawer shows
+ended facts. An added or active fact is hidden only when its wording repeats a summary
+clause after case, whitespace and final-period normalization. Summary formatting preserves
+quantities and source URLs. An issuer header is omitted only when its name matches the
+asset or World entity and its parenthesized fields contain identifiers. While World is reading
+and there is no brief yet, the drawer shows
 learning progress. Once idle, an empty brief offers an editable research draft. The drawer
 refreshes its stored read when World finishes building. View in World opens the matched
 entity with its full facts and history. Its link shows the supplier and customer counts
@@ -200,4 +210,4 @@ After the user sends a tracking request, Bot proposes a task for review and conf
 The drawer lists related research sessions and tasks matching the asset's ID, trigger asset
 IDs or case-insensitive subject name.
 
-Attached tasks appear in priority order (awaiting confirmation, running/active, paused) with their compact local cadence, latest run/check outcome or hold sentence, and a trailing inline action: single-subject active/paused tasks offer Pause or Resume directly, multi-subject shared programs show a Shared tag and open in Schedule, confirmable or tested-check proposals offer one-click Turn on, and untested check proposals offer Review to open Schedule directly on the check's dry run. Unfollowed assets show a calm follow prompt with zero disabled switches or delegation buttons. Offline mode keeps local schedule controls enabled and adds a quiet note that Bot requests queue until back online. Loupist settings → Learning links to learning programs, names the default weekday time (06:30 in the viewer's time zone), and holds the daily learning allowance (`learning_daily_requests`, inside the background allowance; 0 turns learning runs off and says so; otherwise at least a light update's budget) and the cap of active programs (`learning_program_cap`, 1 to 50). Each saves on its own; the host's refusal shows under its field, worded from its reason and bounds.
+Attached tasks appear in priority order (awaiting confirmation, running/active, paused) with their compact local cadence, latest run/check outcome or hold sentence, and a trailing inline action: single-subject active/paused tasks offer Pause or Resume directly, multi-subject shared programs show a Shared tag and open in Schedule, confirmable or tested-check proposals offer one-click Turn on, and untested check proposals offer Review to open Schedule directly on the check's dry run. Unfollowed assets show a calm follow prompt with zero disabled switches or delegation buttons. Offline mode keeps local schedule controls enabled and adds a quiet note that Bot requests queue until back online. Loupist settings → Learning links to learning programs, names the default weekday time (06:30 in the viewer's time zone), and holds the daily learning allowance (`learning_daily_requests`, inside the background allowance; 0 turns learning runs off and says so; otherwise at least a light update's budget) and the cap of active programs (`learning_program_cap`, 1 to 150). Each saves on its own; the host's refusal shows under its field, worded from its reason and bounds.

@@ -4,6 +4,8 @@ The panel holds a conversation’s **Chat materials** (대화 자료), under thr
 
 A new profile starts with the panel closed. A saved layout restores through Rust's bounded workspace UI state. A dock choice is stored there with the panel dimensions. Narrow windows retain the existing focus-trapped sheet instead of forcing a split that cannot fit. The retained readers stay per-chat bounded typed references.
 
+Startup calls `browserTabsReset` before reading that saved layout. `BrowserManager::reset` drains every child webview and bumps generation, so a restored tab cannot attach to a webview from the previous page load. The command is `browser_tabs_reset` in `command_signatures` and `tauriBridge.ts` (`browserTabsReset`). History flags and layout stay in [Evidence and the browser](evidence-browser.md#chat-reading-column-and-in-app-browser).
+
 The panel lists work created in the open conversation and restores only bounded references. It does not open itself for an empty state or by moving keyboard focus. The first names a chat saves open the Learned tab beside that chat when the window is at least 1280px wide and the panel is not the narrow sheet. If the user closed the panel in that chat, it stays closed. If they are already reading another tab, the Learned tab is marked instead of taking over.
 
 The Evidence reader explains extraction warnings in the interface language on a soft warning background, including when page navigation surrounds the saved passage. Unrecognized warning codes show a general source limitation. An accent tint follows the cited words across line breaks. Markdown blockquotes use a neutral background in chat and saved readers.

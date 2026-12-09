@@ -1,5 +1,5 @@
 import { onTestFinished } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ChatStreamEvent, InboxChangedEvent } from "../../types";
 import { App } from "../../App";
@@ -155,6 +155,36 @@ describe("Loupist · Chat streaming and concurrency", () => {
     expect(screen.queryByText("Response could not be completed.")).not.toBeInTheDocument();
     expect(screen.queryByText("Partial line 10.")).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Message Loupist" })).toBeEnabled());
+  });
+
+  it("keeps a failed card-only reply and its retry visible with a non-null composer error", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const skipError = "The save could not be skipped.";
+    vi.spyOn(bridge, "chatAbort").mockRejectedValue(new Error(skipError));
+    let fail!: () => void;
+    vi.spyOn(bridge, "chatSend").mockImplementation(async (request, emit) => {
+      const { run_id } = request;
+      fail = () => emit({ type: "error", run_id, failure_kind: "provider_error", message: "Response could not be completed.",
+        message_id: "failed-card-reply", final_text: "", placeholder: true, ...terminal });
+      emit({ type: "started", run_id });
+      emit({ type: "artifact", run_id, artifact: { artifact_id: "retained-report", title: "Retained report", kind: "markdown", revision: 1, digest: "b".repeat(64) } });
+      emit({ type: "saving", run_id, waiting_for_other_chat: false });
+      return { run_id };
+    });
+    await openApp(bridge);
+    fireEvent.change(screen.getByRole("textbox", { name: "Message Loupist" }), { target: { value: "Prepare the report." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Skip saving" }));
+    expect(await screen.findByText(skipError)).toBeVisible();
+    await act(async () => fail());
+
+    const report = await screen.findByRole("button", { name: "Open document Retained report" });
+    const article = report.closest("article")!;
+    expect(article).toHaveAttribute("data-message-id", "failed-card-reply");
+    expect(article.querySelector('[data-turn-item="prose"]')).toBeNull();
+    expect(within(article).getByRole("alert")).toBeVisible();
+    expect(within(article).getByRole("button", { name: "Try again" })).toBeEnabled();
+    expect(screen.getByText(skipError)).toBeVisible();
   });
 
   it("runs distinct Loupists concurrently and stops only the selected run", async () => {

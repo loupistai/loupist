@@ -386,14 +386,14 @@ impl ScheduledSupervisor {
         task_id: &str,
         manual: bool,
     ) -> Result<Option<Run>, CommandError> {
-        self.dispatch_inner(
+        Box::pin(self.dispatch_inner(
             state,
             loupist_id,
             task_id,
             DispatchMode::without_confirmation(manual),
             #[cfg(feature = "eval-harness")]
             None,
-        )
+        ))
         .await
     }
 
@@ -404,14 +404,14 @@ impl ScheduledSupervisor {
         task_id: &str,
         confirmed: bool,
     ) -> Result<Option<Run>, CommandError> {
-        self.dispatch_inner(
+        Box::pin(self.dispatch_inner(
             state,
             loupist_id,
             task_id,
             DispatchMode::Manual { confirmed },
             #[cfg(feature = "eval-harness")]
             None,
-        )
+        ))
         .await
     }
 
@@ -426,13 +426,13 @@ impl ScheduledSupervisor {
         at_ms: Option<i64>,
         observer: EvalObserver,
     ) -> Result<Option<Run>, CommandError> {
-        self.dispatch_inner(
+        Box::pin(self.dispatch_inner(
             state,
             loupist_id,
             task_id,
             DispatchMode::without_confirmation(manual),
             Some(EvalDispatch { at_ms, observer }),
-        )
+        ))
         .await
     }
 
@@ -492,7 +492,7 @@ impl ScheduledSupervisor {
             let result = tokio::select! {
                 biased;
                 _ = stopped.changed() => return Ok(None),
-                result = self.evaluate_due(state, loupist_id, task_id, now, &evaluation) => result,
+                result = Box::pin(self.evaluate_due(state, loupist_id, task_id, now, &evaluation)) => result,
             };
             Some((claim, evaluation, result))
         } else {
@@ -628,7 +628,7 @@ impl ScheduledSupervisor {
         };
         // Completion delivery owns the live entry once ordinary Chat launch starts.
         preparing.detach();
-        if let Err(error) = send_chat(request, sink, state, Some(admission)).await {
+        if let Err(error) = Box::pin(send_chat(request, sink, state, Some(admission))).await {
             if let Ok(mut live) = self.inner.live.lock() {
                 live.remove(&run_id);
             }
@@ -692,9 +692,9 @@ impl ScheduledSupervisor {
         let provider = definition.as_ref().and_then(|task| {
             let (id, effort, options) = run_settings(state, task);
             state
-                .pi_execution(&id, &effort, &options)
+                .chat_execution(&id, &effort, &options)
                 .ok()
-                .map(|execution| execution.model.provider)
+                .map(|execution| execution.model().provider.clone())
         });
         let scope = if let Some(task) = definition
             .filter(|task| task.watch.preset.is_some() && !task.awaiting_confirmation)

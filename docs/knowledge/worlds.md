@@ -382,9 +382,9 @@ code when the worker cannot run. Batch retry returns `allowance_changed` if
 the confirmed allowance differs from the current settings. Continuing a Source stopped at its request cap applies a fresh allowance at the configured per-Source limit. A queued Source held for plan limits or credit keeps its waiting status in the Library and is excluded from the active count.
 
 World jobs wait in each Loupist's folder database and survive restarts. The graph
-worker (`knowledge/graph_service.rs`) serves up to two Loupists at once. Each
+worker (`knowledge/graph_service.rs`) serves up to four Loupists at once. Each
 can run three extraction Maps and one ordered Reduce. A shared permit pool
-admits four paid calls across the lanes. Among jobs that can
+admits eight paid calls across the lanes. Among jobs that can
 run, a Try again, Continue or Read now attempt goes first, then jobs whose Source
 was saved in a Chat turn or by the user (`origin` `chat`), then background work,
 oldest first inside each class. The Source save stores the origin admitted for
@@ -562,10 +562,10 @@ identity: an old worker cannot record calls or publish after reclamation.
   `failed_extraction`. It records `failure.kind` and does not quarantine the World
   or become `reconciled_without_retry`.
 - **The World is nearly full**: before the first paid call, a head that already
-  holds at least 95% of the node limit or the claim limit pauses as `paused_budget`
-  with `failure.kind` `world_full`. The later hard limit still applies. Resume does
-  not clear this pause; only Try again checks the limit again, and no model call
-  is made while the head is still that full.
+  holds at least 95% of the node limit, the claim limit, or the 900 MB snapshot
+  limit pauses as `paused_budget` with `failure.kind` `world_full`. The later hard
+  limit still applies. Resume does not clear this pause; only Try again checks the
+  limit again, and no model call is made while the head is still that full.
 
 A queued Source span also waits on the local-day allowance (`scheduled_tasks::allowance`).
 An automatic episode can start with six daily calls left, or with fewer when
@@ -677,18 +677,19 @@ and possibly published work keeps its status; calls already spent stay recorded 
 the row and none is sent again. The pass reads each waiting span once per process,
 changes nothing when run again, and logs only how many jobs left the queue.
 
-### Keeping the Mac awake
+### Keeping the computer awake
 
 Loupist settings → World building offers one application-wide choice, off by default:
-keep this Mac awake during World building (`keep_awake` in the host
-`application_settings` row, read once at startup). Rust holds a single
+keep this computer awake while World is being built (`keep_awake` in the host
+`application_settings` row, read once at startup). The control is hidden when the
+platform reports the choice unsupported. On a Mac, Rust holds a single
 `PreventUserIdleSystemSleep` IOKit assertion exactly while the choice is on, World
 jobs are running and the Mac is not on battery or UPS power; an unknown power source
 counts as AC (`power.rs`). The display may still sleep and closing the lid still
 sleeps the Mac. While the hold is wanted the graph worker re-checks the power source
 every minute, so unplugging releases it; a queue that cannot move on its own
 (stalled, blocked, waiting for a provider) releases it too, and shutdown drops it.
-The panel shows "Keeping this Mac awake · n sources left" while it holds. Work cut
+The panel shows "Keeping this computer awake · n sources left" while it holds. Work cut
 off by sleep with the choice off resumes as [interruptions](#queue-and-interruptions)
 describe. Other platforms report the choice as unsupported and the panel hides it.
 
@@ -997,8 +998,10 @@ the registered workspace binding and hold its lifecycle lock for the checkout.
 
 Full World reads use `Tier::All`. Extraction and due-ending scheduling request
 `Tier::Live`. Both scopes cover the same claims in Release A, which supports
-10,000 claims and 10,000 nodes per World. Connections takes its data from the
-publication body. [Release gate for table-backed Worlds](../runtime/storage-authority.md#world-storage-release-gate)
+100,000 claims and 50,000 nodes per World. The sealed snapshot must also stay
+under 900 MB (`MAX_WORLD_SNAPSHOT_BYTES`), below SQLite's 1 GB bind ceiling, so a
+legal node count cannot fail at bind time with `SQLITE_TOOBIG`. Connections takes
+its data from the publication body. [Release gate for table-backed Worlds](../runtime/storage-authority.md#world-storage-release-gate)
 
 ### Retained World revisions and checkpoints
 

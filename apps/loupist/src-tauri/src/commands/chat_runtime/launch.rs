@@ -3,7 +3,11 @@
 //! stops what already started and records the reply as failed or stopped.
 use super::setup::{AdmittedChatTurn, TurnEnvelopeInputs};
 use super::*;
-use crate::{broker::ToolBrokerHandle, chat::activity::ActivityRecorder, domain::LoupistProfile};
+use crate::{
+    broker::ToolBrokerHandle,
+    chat::activity::ActivityRecorder,
+    domain::{ChatSession, LoupistProfile},
+};
 
 const PENDING_ATTENTION_HINT: &str = "Items are waiting in Needs you. When the user approves, changes, answers, cancels or replaces one (such as \"turn it on\", \"change it to 8am and turn it on\", \"cancel that\" or \"just check it once now\"), call attention_list first.";
 
@@ -14,6 +18,57 @@ pub(super) enum CardUpdate {
 }
 
 pub(super) type CardReceiver = tokio::sync::mpsc::UnboundedReceiver<(Option<String>, CardUpdate)>;
+
+pub(super) struct PiTurnRuntime {
+    pub(super) pi: PiProcess,
+    pub(super) pi_events: tokio::sync::broadcast::Receiver<PiEvent>,
+    pub(super) broker: ToolBrokerHandle,
+    pub(super) cache_seal: PiCacheSeal,
+    pub(super) prompt_request_id: u64,
+    pub(super) resumed: bool,
+}
+
+pub(super) enum ChatTurnRuntime {
+    Pi(Box<PiTurnRuntime>),
+    AntigravityAcp {
+        client: Box<crate::commands::provider_runtimes::google::Client>,
+        mcp_bridge: crate::mcp_bridge::McpBridgeHandle,
+        prompt_blocks: Vec<crate::commands::provider_runtimes::acp::AcpPromptBlock>,
+    },
+}
+
+pub(super) struct CaptureBundle {
+    pub capture: Arc<ToolCapture>,
+    pub result_rx: std::sync::mpsc::Receiver<(String, String)>,
+    pub entity_rx: std::sync::mpsc::Receiver<(String, Vec<String>)>,
+    pub card_rx: CardReceiver,
+}
+
+pub(super) struct CaptureSetupParams<'a> {
+    pub state: &'a AppState,
+    pub profile: &'a LoupistProfile,
+    pub run_id: &'a str,
+    pub request: &'a ChatSendRequest,
+    pub chat: &'a ChatSession,
+    pub assistant_message_id: &'a str,
+    pub user_message_id: &'a str,
+    pub reset_witness: crate::knowledge::memory_reset::ResetWitness,
+    pub surface: &'a crate::chat::surface::ChatSurface,
+    pub host_handoff: bool,
+    pub untrusted_context: bool,
+    pub retained_handoff_text: bool,
+    pub handoff_trust: Option<&'a crate::chat::handoff::HandoffTrust>,
+    pub has_attachments_or_images: bool,
+    pub envelope: &'a TurnEnvelopeInputs,
+    pub native_roots: crate::agent_harness::native_policy::NativeRoots,
+    pub scratch_dir: &'a Path,
+    pub saved_keys_needing_permission: &'a std::collections::BTreeSet<String>,
+    pub web_search_policy: crate::web::WebSearchPolicy,
+    pub provider: &'a str,
+    pub execution_model: &'a ExecutionModelLock,
+    pub on_event: &'a ChatEventSink,
+    pub cancel: tokio::sync::watch::Receiver<bool>,
+}
 
 /// Launch → stream → finalize: the live turn that the spawned task owns.
 ///
@@ -31,25 +86,20 @@ pub(super) struct LaunchedChatTurn {
     pub entity_links: std::sync::mpsc::Receiver<(String, Vec<String>)>,
     pub card_rx: CardReceiver,
     pub cancel: tokio::sync::watch::Receiver<bool>,
-    pub pi: PiProcess,
+    pub runtime: ChatTurnRuntime,
     pub chat_controls: ChatControlReceiver,
-    pub pi_events: tokio::sync::broadcast::Receiver<PiEvent>,
     pub activity_recorder: ActivityRecorder,
     pub capture: Arc<ToolCapture>,
     pub app_state: AppState,
     pub loupist_id: String,
     pub thread_id: String,
-    pub prompt_request_id: u64,
     pub chat_started_at: Instant,
     pub setup_ms: u64,
-    pub resumed: bool,
     pub turn_resources: ChatTurnResources,
-    pub cache_seal: PiCacheSeal,
     pub harness: AgentHarnessSnapshot,
     pub use_memory: bool,
     pub update_memory: bool,
     pub execution_model: ExecutionModelLock,
-    pub broker: ToolBrokerHandle,
     pub message_id: String,
     pub memory_revision: Option<String>,
     pub should_generate_title: bool,
@@ -121,7 +171,8 @@ pub(super) async fn launch_chat_turn(
         pi_artifacts,
         configured_model,
         profile,
-        pi_execution,
+        execution,
+        preopened_acp,
         skill_files,
         connector_authority,
         web_search_policy,
@@ -159,158 +210,186 @@ pub(super) async fn launch_chat_turn(
         memory_revision: &memory_revision,
         harness: &harness,
     };
-    let broker_socket =
-        tool_broker_endpoint(state.artifacts.broker_dir.join(format!("{run_id}.sock")));
-    let result_links = std::sync::mpsc::channel::<(String, String)>();
-    let entity_links = std::sync::mpsc::channel::<(String, Vec<String>)>();
-    // Approval and question cards wake the run loop even while a tool waits and no Pi event arrives.
-    let (card_tx, card_rx) = tokio::sync::mpsc::unbounded_channel::<(Option<String>, CardUpdate)>();
-    agent_harness::interface::resolve_language(&mut envelope.appearance.language);
-    let capture = {
-        let mut capture = ToolCapture::for_chat(assistant_message_id.clone());
-        capture.reset_witness = Some(reset_witness);
-        let budget = crate::runs::budget::for_chat(&profile.id, &chat.id);
-        let learning = budget.as_ref().and_then(|budget| budget.learning());
-        // A store miss leaves the bounds unset so this run still starts.
-        bind_scheduled_run_context(&mut capture, state, &profile.id, &run_id);
-        capture.unattended_run_id = (!surface.interactive()).then(|| run_id.clone());
-        capture.surface = Some(surface.clone());
-        capture.host_handoff = host_handoff;
-        if !prepared_attachments.is_empty() || !current_pi_images.is_empty() {
-            capture.turn_taint.mark_approval_tainted();
-        }
-        capture.interface_locale = surface.interactive().then(|| {
-            agent_harness::interface::InterfaceLocale::from_language(&envelope.appearance.language)
-        });
-        capture.price_setup_connect_failed = on_event.price_setup_connect_failed.clone();
-        capture.tool_trace = on_event.tool_trace.clone();
-        // A previous run's summary from an answer that read third-party text
-        // arrives delimited and raises the tier, as `chat_history` returns it.
-        capture.admit_untrusted_context(
-            untrusted_context
-                || learning.is_some_and(|learning| learning.untrusted)
-                || retained_handoff_text
-                || envelope.trigger.is_some()
-                || chat
-                    .messages
-                    .iter()
-                    .any(crate::domain::ChatMessage::has_trigger_card)
-                || handoff_trust
-                    .as_ref()
-                    .is_some_and(|trust| trust.untrusted())
-                || envelope
-                    .previous_run
-                    .as_ref()
-                    .is_some_and(|run| run.untrusted),
-        );
-        if let Some(trust) = &handoff_trust {
-            trust.restore_custom(&capture.turn_taint);
-        }
-        capture.native = crate::commands::tool_executor::NativeGate::for_turn(native_roots);
-        #[cfg(feature = "eval-harness")]
-        {
-            capture.eval_native_read = on_event.eval_native_read.clone();
-        }
-        // Sites the user names stay readable after third-party text arrives.
-        // URLs in untrusted context do not confer the same authority.
-        if !untrusted_context
-            && chat
-                .messages
-                .last()
-                .is_none_or(|message| message.handoff_action.is_none())
-        {
-            capture.turn_taint.note_user_text(&request.prompt);
-        }
-        capture.tool_refusals = on_event.tool_refusals.clone();
-        capture.bound_chat_id = Some(chat.id.clone());
-        capture.chat_run_id = Some(request.run_id.clone());
-        capture.file_labels = crate::chat::local_files::FileLabels::for_chat(&chat);
-        capture.opening_task_id = chat
-            .opening_scheduled_turn()
-            .map(|turn| turn.task_id.clone());
-        capture.turn_as_of = request.as_of.clone();
-        capture.principle_user_message_id = Some(user_message_id.clone());
-        capture.bot_memory_review = envelope
-            .bot_memory
-            .as_ref()
-            .map(|memory| memory.reviewed.clone())
-            .unwrap_or_default();
-        capture.bot_memory_basis = surface.is_bot().then(|| chat.bot_memory.clone());
-        if surface.is_bot() {
-            let model = pi_execution.model_lock();
-            match crate::commands::workspace_ui::composer_model::for_bot_request(
-                state,
-                &profile.id,
-                &request.model_profile_id,
-                &model,
+
+    let pi_execution = match execution {
+        crate::app::ResolvedExecution::AntigravityAcp { .. } => {
+            let pre = *preopened_acp
+                .ok_or_else(|| CommandError::internal("Antigravity ACP turn was not preopened"))?;
+            let is_handoff = handoff_trust.is_some();
+            let defer_bot_replies = surface.is_bot();
+            let rendered_turn_envelope = agent_harness::render_turn_context(&pre.turn_envelope);
+            let mut historical_images = Vec::new();
+            let history_slice = &chat.messages[..chat.messages.len().saturating_sub(1)];
+            let acp_prompt = match crate::commands::attachments::pi_chat_turn_prompt_with_material(
+                &current_prompt,
+                &rendered_turn_envelope,
+                is_handoff,
+                Some(ColdChatBootstrap {
+                    attachments_root: &chat_attachments,
+                    thread_id: &chat.id,
+                    history: history_slice,
+                    defer_bot_replies,
+                    current_image_bytes,
+                    current_image_count: current_pi_images.len(),
+                    historical_images: &mut historical_images,
+                }),
             ) {
-                Ok(selection) => capture
-                    .research_handoffs
-                    .get_mut()
-                    .bind_model(model, selection),
-                Err(error) => {
-                    eprintln!("Could not verify the Bot composer selection for research ({error})")
+                Ok((prompt, material)) => {
+                    material.admit(&pre.capture);
+                    prompt
                 }
+                Err(error) => {
+                    on_event.set_failure_kind(classify_turn_failure(
+                        &CommandError::internal(error.to_string()),
+                        ChatFailureKind::ProtocolError,
+                    ));
+                    let exec_model = pre.execution_model.clone();
+                    pre.close(true).await;
+                    return Ok(ControlFlow::Break(
+                        reply.failed_with_stop_precedence(exec_model, None),
+                    ));
+                }
+            };
+            #[cfg(feature = "eval-harness")]
+            if let Some(observe) = &on_event.eval_pi_event {
+                let language = if pre.language == "system" {
+                    crate::briefings::system_language()
+                } else {
+                    pre.language.clone()
+                };
+                observe(&serde_json::json!({
+                    "type": "eval_admission",
+                    "run_id": run_id,
+                    "thread_id": request.thread_id,
+                    "surface": surface.name(),
+                    "prompt": (!surface.interactive()).then_some(&current_prompt),
+                    "resolved_appearance": language,
+                    "display_currency": pre.display_currency,
+                    "interface_name_count": pre.trace_payload["interface"]["names"]
+                        .as_object()
+                        .map_or(0, |names| names.len()),
+                    "resumed": false,
+                }));
             }
-        }
-        capture.schedule_context =
-            Some(crate::commands::tool_executor::schedules::ScheduleContext {
-                model_profile_id: request.model_profile_id.clone(),
-                thinking_level: request.thinking_level.clone(),
-                run_options: request.run_options.clone(),
+            let mut images = historical_images;
+            images.extend(current_pi_images);
+            let prompt_blocks = super::acp_launch::build_acp_prompt_blocks(acp_prompt, images);
+            let setup_ms = elapsed_millis(chat_started_at);
+            #[cfg(feature = "e2e")]
+            eprintln!("Loupist E2E Chat diagnostic: phase=prompt category=sent");
+            let provider_wait_started_at = Instant::now();
+            let provider_idle_timeout = crate::pi::PI_HTTP_IDLE_TIMEOUT;
+            #[cfg(test)]
+            let provider_idle_timeout = on_event
+                .provider_idle_timeout
+                .unwrap_or(provider_idle_timeout);
+            if *cancel.borrow() {
+                let exec_model = pre.execution_model.clone();
+                pre.close(true).await;
+                return Ok(ControlFlow::Break(
+                    reply.failed_with_stop_precedence(exec_model, None),
+                ));
+            }
+            let fallback_title = continue_title.unwrap_or_else(|| {
+                fallback_request_title(
+                    &prompt,
+                    if prompt.is_empty() {
+                        Some(prepared_attachments[0].record.filename.as_str())
+                    } else {
+                        None
+                    },
+                )
+            });
+            let _ = &envelope;
+            let _ = &skill_files;
+            let _ = &connector_authority;
+            let _ = &web_search_policy;
+            let _ = &runtime_policy_sha256;
+            let _ = &runtime_surface_sha256;
+            let _ = &policy;
+            let _ = &native_roots;
+            let _ = &host_context;
+            let _ = &had_prior_messages;
+            let _ = &intended_cache;
+            let _ = &from_bot_inbox;
+            memo_on_early_exit.launched();
+            return Ok(ControlFlow::Continue(LaunchedChatTurn {
+                progress_started_at_ms,
+                provider_wait_started_at,
+                provider_idle_timeout,
+                result_links: pre.result_links,
+                on_event,
+                run_id,
+                entity_links: pre.entity_links,
+                card_rx: pre.card_rx,
+                cancel,
+                runtime: ChatTurnRuntime::AntigravityAcp {
+                    client: Box::new(pre.client),
+                    mcp_bridge: pre.mcp_bridge,
+                    prompt_blocks,
+                },
+                chat_controls,
+                activity_recorder,
+                capture: pre.capture,
+                app_state: state.clone(),
+                loupist_id: profile.id,
+                thread_id: chat.id,
+                chat_started_at,
+                setup_ms,
+                turn_resources,
+                harness,
                 use_memory: request.use_memory,
                 update_memory: request.update_memory,
-            });
-        let schedule_sink = on_event.clone();
-        let schedule_run_id = run_id.clone();
-        capture.schedule_sink = Some(Arc::new(move |receipt| {
-            let _ = schedule_sink.send(ChatStreamEvent::Schedule {
-                run_id: schedule_run_id.clone(),
-                receipt,
-            });
-        }));
-        let evidence_event_sink = on_event.clone();
-        let evidence_run_id = run_id.clone();
-        let result_link_tx = result_links.0.clone();
-        capture.evidence_sink = Some(Arc::new(move |evidence, call_id| {
-            if let Some(call_id) = call_id {
-                let _ = result_link_tx.send((call_id, evidence.snapshot.id.clone()));
-            }
-            let _ = evidence_event_sink.send(ChatStreamEvent::Evidence {
-                run_id: evidence_run_id.clone(),
-                evidence: Box::new(evidence),
-            });
-        }));
-        let artifact_event_sink = on_event.clone();
-        let artifact_run_id = run_id.clone();
-        capture.artifact_sink = Some(Arc::new(move |view| {
-            let _ = artifact_event_sink.send(ChatStreamEvent::ArtifactStaged {
-                run_id: artifact_run_id.clone(),
-                view: Box::new(view),
-            });
-        }));
-        let entity_link_tx = entity_links.0.clone();
-        capture.entity_sink = Some(Arc::new(move |call_id, ids| {
-            let _ = entity_link_tx.send((call_id, ids));
-        }));
-        let approval_tx = card_tx.clone();
-        capture.approval_sink = Some(Arc::new(move |call_id, approval| {
-            let _ = approval_tx.send((call_id, CardUpdate::Approval(approval)));
-        }));
-        if !host_handoff {
-            capture.question_sink = Some(Arc::new(move |call_id, question| {
-                let _ = card_tx.send((call_id, CardUpdate::Question(question)));
+                execution_model: pre.execution_model,
+                message_id: assistant_message_id,
+                memory_revision,
+                should_generate_title,
+                fallback_title,
+                continue_plan_path,
+                pins: request.pins,
+                gone_retry: None,
+                carried_progress: None,
             }));
         }
-        capture.mcp_scratch_root = Some(turn_resources.run_scratch_path().join("mcp"));
-        capture.saved_keys_needing_permission =
-            connector_authority.saved_keys_needing_permission.clone();
-        capture.mcp_pool = Some(state.mcp_pool.clone());
-        capture.web_search_policy = web_search_policy;
-        capture.set_chat_provider(&configured_model.provider);
-        capture.search_cancel = crate::web::SearchCancel::from_watch(cancel.clone());
-        Arc::new(capture)
+        crate::app::ResolvedExecution::Pi(pi_execution) => *pi_execution,
     };
+
+    let pi_artifacts = pi_artifacts.ok_or_else(|| CommandError::unavailable("pi"))?;
+    let broker_socket =
+        tool_broker_endpoint(state.artifacts.broker_dir.join(format!("{run_id}.sock")));
+    agent_harness::interface::resolve_language(&mut envelope.appearance.language);
+    let execution_model_lock = pi_execution.model_lock();
+    let CaptureBundle {
+        capture,
+        result_rx,
+        entity_rx,
+        card_rx,
+    } = build_turn_capture(CaptureSetupParams {
+        state,
+        profile: &profile,
+        run_id: &run_id,
+        request: &request,
+        chat: &chat,
+        assistant_message_id: &assistant_message_id,
+        user_message_id: &user_message_id,
+        reset_witness,
+        surface: &surface,
+        host_handoff,
+        untrusted_context,
+        retained_handoff_text,
+        handoff_trust: handoff_trust.as_ref(),
+        has_attachments_or_images: !prepared_attachments.is_empty()
+            || !current_pi_images.is_empty(),
+        envelope: &envelope,
+        native_roots,
+        scratch_dir: turn_resources.run_scratch_path(),
+        saved_keys_needing_permission: &connector_authority.saved_keys_needing_permission,
+        web_search_policy,
+        provider: &configured_model.provider,
+        execution_model: &execution_model_lock,
+        on_event: &on_event,
+        cancel: cancel.clone(),
+    });
     let app_state = state.clone();
     let executor = Arc::new(AppToolExecutor {
         state: app_state.clone(),
@@ -335,14 +414,14 @@ pub(super) async fn launch_chat_turn(
     }
     #[cfg(feature = "eval-harness")]
     let eval_appearance = envelope.appearance.clone();
-    let turn_envelope = match build_turn_envelope(
+    let turn_envelope = match Box::pin(build_turn_envelope(
         envelope,
         state,
         &profile,
         request.use_memory,
         &surface,
         &capture,
-    )
+    ))
     .await
     {
         Ok(envelope) => envelope,
@@ -435,12 +514,14 @@ pub(super) async fn launch_chat_turn(
         turn_resources.pi_session().pi_session_id(),
         || uuid::Uuid::new_v4().to_string(),
     );
-    let (pi, pi_events, execution_model, session_state, resumed) = match launch_chat_pi_resuming(
-        pi_config.clone(),
-        &pi_execution,
-        turn_resources.pi_session_mut(),
-        resume,
-        &mut cancel,
+    let (pi, pi_events, execution_model, session_state, resumed) = match Box::pin(
+        launch_chat_pi_resuming(
+            pi_config.clone(),
+            &pi_execution,
+            turn_resources.pi_session_mut(),
+            resume,
+            &mut cancel,
+        ),
     )
     .await
     {
@@ -606,38 +687,40 @@ pub(super) async fn launch_chat_turn(
         progress_started_at_ms,
         provider_wait_started_at,
         provider_idle_timeout,
-        result_links: result_links.1,
+        result_links: result_rx,
         on_event,
         run_id: task_run_id,
-        entity_links: entity_links.1,
+        entity_links: entity_rx,
         card_rx,
         cancel,
-        pi,
+        runtime: ChatTurnRuntime::Pi(Box::new(PiTurnRuntime {
+            pi,
+            pi_events,
+            broker,
+            cache_seal: PiCacheSeal {
+                connector_authority_cacheable: task_connector_authority_cacheable,
+                connector_authority_sha256: task_connector_authority_sha256,
+                runtime_policy_sha256,
+                runtime_surface_sha256,
+                derived_session_id: task_derived_session_id,
+                sent_envelope_digest,
+            },
+            prompt_request_id,
+            resumed,
+        })),
         chat_controls,
-        pi_events,
         activity_recorder,
         capture,
         app_state,
         loupist_id: task_loupist_id,
         thread_id,
-        prompt_request_id,
         chat_started_at,
         setup_ms,
-        resumed,
         turn_resources,
-        cache_seal: PiCacheSeal {
-            connector_authority_cacheable: task_connector_authority_cacheable,
-            connector_authority_sha256: task_connector_authority_sha256,
-            runtime_policy_sha256,
-            runtime_surface_sha256,
-            derived_session_id: task_derived_session_id,
-            sent_envelope_digest,
-        },
         harness,
         use_memory: task_use_memory,
         update_memory: task_update_memory,
         execution_model,
-        broker,
         message_id: task_message_id,
         memory_revision,
         should_generate_title,
@@ -647,6 +730,182 @@ pub(super) async fn launch_chat_turn(
         gone_retry,
         carried_progress: None,
     }))
+}
+
+pub(super) fn build_turn_capture(params: CaptureSetupParams<'_>) -> CaptureBundle {
+    let CaptureSetupParams {
+        state,
+        profile,
+        run_id,
+        request,
+        chat,
+        assistant_message_id,
+        user_message_id,
+        reset_witness,
+        surface,
+        host_handoff,
+        untrusted_context,
+        retained_handoff_text,
+        handoff_trust,
+        has_attachments_or_images,
+        envelope,
+        native_roots,
+        scratch_dir,
+        saved_keys_needing_permission,
+        web_search_policy,
+        provider,
+        execution_model,
+        on_event,
+        cancel,
+    } = params;
+    let result_links = std::sync::mpsc::channel::<(String, String)>();
+    let entity_links = std::sync::mpsc::channel::<(String, Vec<String>)>();
+    // Approval and question cards wake the run loop even while a tool waits and no Pi event arrives.
+    let (card_tx, card_rx) = tokio::sync::mpsc::unbounded_channel::<(Option<String>, CardUpdate)>();
+    let mut capture = ToolCapture::for_chat(assistant_message_id.to_owned());
+    capture.reset_witness = Some(reset_witness);
+    let budget = crate::runs::budget::for_chat(&profile.id, &chat.id);
+    let learning = budget.as_ref().and_then(|budget| budget.learning());
+    // A store miss leaves the bounds unset so this run still starts.
+    bind_scheduled_run_context(&mut capture, state, &profile.id, run_id);
+    capture.unattended_run_id = (!surface.interactive()).then(|| run_id.to_owned());
+    capture.surface = Some(surface.clone());
+    capture.host_handoff = host_handoff;
+    if has_attachments_or_images {
+        capture.turn_taint.mark_approval_tainted();
+    }
+    capture.interface_locale = surface.interactive().then(|| {
+        agent_harness::interface::InterfaceLocale::from_language(&envelope.appearance.language)
+    });
+    capture.price_setup_connect_failed = on_event.price_setup_connect_failed.clone();
+    capture.tool_trace = on_event.tool_trace.clone();
+    // A previous run's summary from an answer that read third-party text
+    // arrives delimited and raises the tier, as `chat_history` returns it.
+    capture.admit_untrusted_context(
+        untrusted_context
+            || learning.is_some_and(|learning| learning.untrusted)
+            || retained_handoff_text
+            || envelope.trigger.is_some()
+            || chat
+                .messages
+                .iter()
+                .any(crate::domain::ChatMessage::has_trigger_card)
+            || handoff_trust.is_some_and(|trust| trust.untrusted())
+            || envelope
+                .previous_run
+                .as_ref()
+                .is_some_and(|run| run.untrusted),
+    );
+    if let Some(trust) = handoff_trust {
+        trust.restore_custom(&capture.turn_taint);
+    }
+    capture.native = crate::commands::tool_executor::NativeGate::for_turn(native_roots);
+    #[cfg(feature = "eval-harness")]
+    {
+        capture.eval_native_read = on_event.eval_native_read.clone();
+    }
+    // Sites the user names stay readable after third-party text arrives.
+    // URLs in untrusted context do not confer the same authority.
+    if !untrusted_context
+        && chat
+            .messages
+            .last()
+            .is_none_or(|message| message.handoff_action.is_none())
+    {
+        capture.turn_taint.note_user_text(&request.prompt);
+    }
+    capture.tool_refusals = on_event.tool_refusals.clone();
+    capture.bound_chat_id = Some(chat.id.clone());
+    capture.chat_run_id = Some(request.run_id.clone());
+    capture.file_labels = crate::chat::local_files::FileLabels::for_chat(chat);
+    capture.opening_task_id = chat
+        .opening_scheduled_turn()
+        .map(|turn| turn.task_id.clone());
+    capture.turn_as_of = request.as_of.clone();
+    capture.principle_user_message_id = Some(user_message_id.to_owned());
+    capture.bot_memory_review = envelope
+        .bot_memory
+        .as_ref()
+        .map(|memory| memory.reviewed.clone())
+        .unwrap_or_default();
+    capture.bot_memory_basis = surface.is_bot().then(|| chat.bot_memory.clone());
+    if surface.is_bot() {
+        let model = execution_model.clone();
+        match crate::commands::workspace_ui::composer_model::for_bot_request(
+            state,
+            &profile.id,
+            &request.model_profile_id,
+            &model,
+        ) {
+            Ok(selection) => capture
+                .research_handoffs
+                .get_mut()
+                .bind_model(model, selection),
+            Err(error) => {
+                eprintln!("Could not verify the Bot composer selection for research ({error})")
+            }
+        }
+    }
+    capture.schedule_context = Some(crate::commands::tool_executor::schedules::ScheduleContext {
+        model_profile_id: request.model_profile_id.clone(),
+        thinking_level: request.thinking_level.clone(),
+        run_options: request.run_options.clone(),
+        use_memory: request.use_memory,
+        update_memory: request.update_memory,
+    });
+    let schedule_sink = on_event.clone();
+    let schedule_run_id = run_id.to_owned();
+    capture.schedule_sink = Some(Arc::new(move |receipt| {
+        let _ = schedule_sink.send(ChatStreamEvent::Schedule {
+            run_id: schedule_run_id.clone(),
+            receipt,
+        });
+    }));
+    let evidence_event_sink = on_event.clone();
+    let evidence_run_id = run_id.to_owned();
+    let result_link_tx = result_links.0.clone();
+    capture.evidence_sink = Some(Arc::new(move |evidence, call_id| {
+        if let Some(call_id) = call_id {
+            let _ = result_link_tx.send((call_id, evidence.snapshot.id.clone()));
+        }
+        let _ = evidence_event_sink.send(ChatStreamEvent::Evidence {
+            run_id: evidence_run_id.clone(),
+            evidence: Box::new(evidence),
+        });
+    }));
+    let artifact_event_sink = on_event.clone();
+    let artifact_run_id = run_id.to_owned();
+    capture.artifact_sink = Some(Arc::new(move |view| {
+        let _ = artifact_event_sink.send(ChatStreamEvent::ArtifactStaged {
+            run_id: artifact_run_id.clone(),
+            view: Box::new(view),
+        });
+    }));
+    let entity_link_tx = entity_links.0.clone();
+    capture.entity_sink = Some(Arc::new(move |call_id, ids| {
+        let _ = entity_link_tx.send((call_id, ids));
+    }));
+    let approval_tx = card_tx.clone();
+    capture.approval_sink = Some(Arc::new(move |call_id, approval| {
+        let _ = approval_tx.send((call_id, CardUpdate::Approval(approval)));
+    }));
+    if !host_handoff {
+        capture.question_sink = Some(Arc::new(move |call_id, question| {
+            let _ = card_tx.send((call_id, CardUpdate::Question(question)));
+        }));
+    }
+    capture.mcp_scratch_root = Some(scratch_dir.join("mcp"));
+    capture.saved_keys_needing_permission = saved_keys_needing_permission.clone();
+    capture.mcp_pool = Some(state.mcp_pool.clone());
+    capture.web_search_policy = web_search_policy;
+    capture.set_chat_provider(provider);
+    capture.search_cancel = crate::web::SearchCancel::from_watch(cancel);
+    CaptureBundle {
+        capture: Arc::new(capture),
+        result_rx: result_links.1,
+        entity_rx: entity_links.1,
+        card_rx,
+    }
 }
 
 /// Renders the per-turn context envelope sent with the prompt: live time, the

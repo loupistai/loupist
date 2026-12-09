@@ -2,11 +2,15 @@
 
 Provider accounts, Auto, and the shared World-processing model are host state. The renderer does not see tokens.
 
-Onboarding’s **Connect** step and **Settings → AI accounts → Add an AI account** list ChatGPT, SuperGrok and Google Antigravity together under **Sign in**. Selecting the row checks the standard install locations for the official CLI. Opening Chat, Settings or the provider picker does not run that check or launch the client. The Google panel links to the CLI installation guide and offers **Check again** if the client is missing. With the client installed, **Continue with Google Antigravity** verifies terminal sign-in support and starts the pinned client’s advertised `agy acp --login` flow with the same private profile. The protocol diagnostic under **Client diagnostics and FAQ** runs only on request. The connected panel offers **Reconnect or switch account** and **Disconnect**. Enter the one-time code from Google’s approval page in the open Connect form. The app lists Gemini models only after a fresh ACP session succeeds. Opening Chat never initiates browser sign-in. The client owns sign-in and account storage. Loupist retains model IDs and names after personal OAuth and disables fallback AI credits in its client profile. Disconnecting removes the local model list. Starting a replacement sign-in invalidates the previous list before the official client can change accounts. An interrupted replacement requires a new explicit connection. Google’s hosted account determines eligibility and quota. [Official authentication](https://antigravity.google/docs/install/?tab=cli) · [AI credits](https://antigravity.google/docs/cli/credits/)
+Onboarding’s **Connect** step and **Settings → AI accounts → Add an AI account** list ChatGPT, SuperGrok and Google Antigravity together under **Sign in**. Selecting the row checks the standard install locations for the official CLI. Opening Chat, Settings or the provider picker does not run that check or launch the client. The Google panel links to the CLI installation guide and offers **Check again** if the client is missing. With the client installed, **Continue with Google Antigravity** verifies terminal sign-in support and starts the pinned client’s advertised `agy acp --login` flow with the same private profile. The protocol diagnostic under **Client diagnostics and FAQ** runs only on request. The connected panel offers **Reconnect or switch account** and **Disconnect**. Enter the one-time code from Google’s approval page in the open Connect form. The app lists Gemini models only after a fresh ACP session succeeds. Opening Chat never initiates browser sign-in. The client owns sign-in and account storage. Loupist retains model IDs, names and advertised thinking levels after personal OAuth and disables fallback AI credits in its client profile. Disconnecting removes the local model list. Starting a replacement sign-in invalidates the previous list before the official client can change accounts. An interrupted replacement requires a new explicit connection. Google’s hosted account determines eligibility and quota. [Official authentication](https://antigravity.google/docs/install/?tab=cli) · [AI credits](https://antigravity.google/docs/cli/credits/)
 
-Chat requests for an explicitly selected Antigravity model start a fresh official ACP session. Loupist supplies the current text plus at most 32 confirmed prior text entries and 32 KiB of history from this Chat. ACP file and terminal capabilities, native agent tools and MCP servers are disabled. Attachments, pinned sources and Deep Research require another model. The renderer can queue another input while a request runs. A Google grant never selects a Pi API credential. The host opens a fresh signed-in session before admitting the user message. A disconnected account leaves the existing thread available.
+Chat’s model menu shows the thinking levels the Antigravity ACP session offers for the selected Gemini model. Models with a fixed tier retain their own model IDs. A connection saved by v0.2.1 keeps its models and uses the client’s default effort. Use **Reconnect or switch account** to discover the available levels for that account. When a turn specifies a level, the host selects the model and confirms the advertised level before admitting the message. The saved reply records the level the ACP session used.
 
-The client check verifies the installed vendor executable digest. Apple Silicon and Windows x64 exercise the Google protocol under an isolated unsigned-in profile. The separate connected Google path uses the platform account broker, a bounded child and an empty working directory. macOS applies a process and filesystem sandbox. Windows launches the child in AppContainer with only the designated handles and a single-process Job Object. Online sessions require outbound network access for the official client. Development builds additionally expose the official Claude Code help and executable check. Distributed builds retain the separate Anthropic API-key flow. [Google ACP](https://antigravity.google/docs/ide/extensions/acp/) · [Claude Code hosting terms](https://code.claude.com/docs/en/legal-and-compliance)
+Chat, Bot inbox, research handoffs, and scheduled runs dispatch `google-antigravity` through the unified `chat_runtime` pipeline (`setup` -> `launch` -> `stream` -> `finalize`) with full Loupist tool, workspace, Memory, staged-save, attachment, image input, thinking-level, `as_of`, and Auto selection parity. Before admitting a user turn, Rust acquires the `google_account` read lock and starts a turn-scoped in-process `loupist` MCP server backed directly by `ToolExecutor`, `ToolCapture`, `ToolPolicy`, `NativeGate`, and `brokered_io` over a canonical `0700` Unix domain socket (`unix://<sock>`, enforcing kernel `LOCAL_PEERPID`/`getpeereid`, 256-bit Bearer authentication, strict localhost `Host`, and `Origin` rejection; Windows falls back to loopback TCP with strict `Host` and Bearer auth pending Windows AppContainer `AF_UNIX` qualification). The host starts the official ACP session with `disableBuiltInTools: true` and `_meta.antigravity.systemPrompt.append`, while keeping built-in deny rules (`command(*)`, `read_file(*)`, `write_file(*)`, `read_url(*)`, `execute_url(*)`) active and atomically migrating legacy v1 policy profiles (`allow: ["mcp(loupist/*)"]`) without touching vendor credentials. World processing uses a separate sandboxed ACP session on the same account. Each request starts in an empty working directory with built-in tools disabled and an empty MCP server list.
+
+The bridge issues an `Mcp-Session-Id` at initialization and requires it on subsequent requests. It admits up to 32 connections per turn. A successful HTTP response write and flush acknowledges the broker delivery. Shutdown stops acceptance, cancels pending requests and joins their handlers before turn settlement. The host uses one invocation ID for MCP tool progress, activity and evidence links, including simultaneous calls to the same tool. Policy migration publishes each verified v1 file’s replacement from a synced private sibling, so existing readers keep their original snapshot.
+
+The client check verifies the installed vendor executable digest. Apple Silicon and Windows x64 exercise the Google protocol under an isolated unsigned-in profile. The separate connected Google path uses the platform account broker, a bounded child, an empty working directory, and the turn-scoped `MCP_SOCK` socket. macOS applies a process and filesystem sandbox (`macos-offline.sb` + `macos-google-account.sb`). Windows launches the child in AppContainer with only the designated handles. Online sessions require outbound network access for the official client. Development builds additionally expose the official Claude Code help and executable check. Distributed builds retain the separate Anthropic API-key flow. [Google ACP](https://antigravity.google/docs/ide/extensions/acp/) · [Claude Code hosting terms](https://code.claude.com/docs/en/legal-and-compliance)
 
 
 ## Provider manifest
@@ -35,11 +39,17 @@ launch (`gemini-3.5-flash-lite` on `google`); the extension answers each support
 command before any model request, so it is never called, and its key variable
 gets a non-secret placeholder.
 
-Adding a featured provider is one manifest entry. The remaining per-provider
+Adding a provider that can build Worlds touches the manifest
+(`isolated_inference`), [`world-model-defaults.json`](../../apps/loupist/world-model-defaults.json),
+the frozen [`world_defaults_earlier.json`](../../apps/loupist/src-tauri/src/providers/world_defaults_earlier.json),
+`world_defaults::new_settings`, `an_earlier_list_chose`, Settings and Onboarding
+`ProviderWays`, and the English and Korean locales. The remaining per-provider
 code is a native-search adapter (registered in `agent/loupist-native-search.mjs`
 and listed in `agent_harness.rs`, which a test requires), localized row copy
 (without it a row shows the manifest's label or name) and any provider-specific
-sign-in code in the provider extension.
+sign-in code in the provider extension. `google-antigravity` is not a manifest
+row; its isolated ACP session already supports World building
+([World building model](../knowledge/world-search.md#world-building-model)).
 
 ## Shared providers and World processing
 
@@ -51,11 +61,11 @@ under More providers. Dismissing the Settings picker or a step opened from it
 returns keyboard focus to the button that opened the picker. Connect and add
 stay at the bottom of the sheet while the fields scroll, so a short window does
 not leave the action below the sheet. Each Loupist saves its own World settings
-and processing bounds. Its World model follows the connected accounts, trying its Chat
+and processing bounds. An Antigravity account can build Worlds on its own. World prefers `gemini-4-hydrogen` and falls back to `gemini-4-neon` when Hydrogen is unavailable. Both prefer low thinking. A different account picker uses its lowest advertised level, and a fixed-tier model uses the client default. ACP confirms the selection before sending the prompt. A Google quota response holds background work until the next permitted probe. Its World model follows the connected accounts, trying its Chat
 default's provider first, until the user chooses one
 ([World building model](../knowledge/world-search.md#world-building-model)).
 
-Isolated inference reuses up to four Pi support workers for the app. Each
+Isolated inference reuses up to eight Pi support workers for the app. Each
 worker uses a private working directory, a stripped launch environment and no
 workspace tools or Chat session. One request runs at a time in each worker.
 Rust clears its request and reply files before reuse. Credential changes and
@@ -76,6 +86,8 @@ connected while Pi sent its own name keeps that name until the user signs in aga
 xAI signs in with a SuperGrok device code. Claude, Gemini, OpenRouter and Pi's
 other providers connect by API key only. A sign-in times out after 10 minutes. The legacy Codex client (`openai-codex`) exists only in debug
 builds, for the e2e harness and evaluations.
+
+Key pages, sign-in pages, and other external HTTP(S) links open through one launcher (`web/external_browser.rs`). When the default HTTPS handler is a known Chromium browser, Loupist starts that browser's executable directly with `--new-window` and passes the address as its own argument after `--`. On macOS the known handlers are Chrome, Chrome Canary, Chromium, Brave, Edge, and Vivaldi, matched by bundle id, and the app is activated afterwards. On Windows the known handlers are `chrome.exe`, `msedge.exe`, `brave.exe`, and `vivaldi.exe`, taken from the HTTPS UserChoice ProgId's open command. Safari, Firefox, Arc, and any other handler, and a failed direct launch, keep the system open (`/usr/bin/open -- <url>` or `ShellExecuteW`). The launcher does not use AppleScript, `open -n`, or `open --args`. Data connections setup and the provider connect sheet show “Opened in browser” beside the link once the open returns.
 
 The Pi-backed Anthropic connection uses an API key. Claude subscription OAuth belongs to the official Claude Code runtime under its [product hosting conditions](https://code.claude.com/docs/en/legal-and-compliance). The `anthropic`
 catalog entry has no sign-in flow, and `provider_connect` refuses it. At startup
@@ -189,7 +201,9 @@ files left by an interrupted process before another support operation starts.
 While a provider needs reconnect or carries a notice, World processing and method
 learning wait on it. Background inference records its outcomes too: Pi passes the
 provider's error text (at most 8,192 characters) to Rust only for this
-classification, and a completed call clears the hold. For a plan limit or out of
+classification, and a completed call clears the hold. ChatGPT's subscription-sharing
+usage limit is the same plan limit when Pi reports it as prose instead of the
+`subscription_sharing_usage_limit_exceeded` code. For a plan limit or out of
 credit, one background attempt per 30-minute window
 (`PROBE_WINDOW_MS`, claimed once in `provider_probe`) lets an account that
 recovered on its own clear; a reconnect or an ineligible plan waits for the user.
@@ -253,7 +267,7 @@ handoff uses the same saved Chat default, retaining the Bot's model and Memory f
 
 The 2026-11-12 World defaults review drops retiring `gpt-5-mini`, `gpt-4.1-mini`,
 `claude-sonnet-4-5` and Groq's `llama-3.3-70b-versatile`. It prefers `gpt-6.1-terra` before `gpt-5.6-terra`
-when the earlier Luna choices are unavailable. Every remaining recommendation
+when the earlier Luna choices are unavailable. Every remaining Pi recommendation
 and the support bootstrap model exists in the bundled Pi catalog. These choices
 apply to new Loupists; saved World choices and manual model availability keep
 their existing behavior.
@@ -307,7 +321,7 @@ that Loupist goes back to Recommended. This is deletion, not migration; stored
 answers keep their model record.
 
 World extraction builds each bounded prompt/schema in Rust and launches isolated
-Pi inference without Chat history, Skills, workspace instructions or tools. Returned JSON is locally validated; uncertain sent calls
+Pi or Antigravity inference without Chat history, Skills, workspace instructions or tools. Returned JSON is locally validated; uncertain sent calls
 are not automatically retried. Method-learning reviews use this same isolated
 call, one bounded request at a time, and are not repeated after an uncertain
 attempt. Embeddings remain local. See

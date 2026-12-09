@@ -50,7 +50,7 @@ fn stored_attachment(id: &str, filename: &str, media_type: &str, bytes: &[u8]) -
     }
 }
 
-fn pi_artifacts(
+pub(in crate::commands) fn pi_artifacts(
     executable: std::path::PathBuf,
     runtime_dir: std::path::PathBuf,
 ) -> crate::app::PiArtifacts {
@@ -478,12 +478,14 @@ fn completed_chat_performance_survives_reload_and_matches_live_completion() {
                 false,
                 Vec::new(),
                 Vec::new(),
-                None,
                 Vec::new(),
+                Vec::new(),
+                &Default::default(),
                 Some(performance.clone()),
                 Vec::new(),
                 None,
                 Vec::new(),
+                crate::agent_harness::interface::InterfaceLocale::English,
             )?);
             Ok(())
         })
@@ -2175,6 +2177,130 @@ pub(in crate::commands) async fn link_google_fixture(
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 #[tokio::test]
+async fn google_chat_runtime_restores_model_specific_thinking_and_checks_it_before_prompt() {
+    use crate::commands::{
+        chat_runtime::{send_chat, ChatEventSink},
+        provider_runtimes::google,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = temp.path().join("workspace");
+    initialized_workspace(&workspace, "thinking");
+    let app = temp.path().join("app");
+    let state = AppState::for_persistent_test(app.clone());
+    let fixtures = install_google_fixture(&state);
+    fs::write(fixtures.join("thinking-config"), []).unwrap();
+    let view = link_google_fixture(&state).await.unwrap();
+    let gemini = view
+        .models
+        .iter()
+        .find(|model| model.model == "fixture-gemini")
+        .unwrap();
+    let fixed = view
+        .models
+        .iter()
+        .find(|model| model.model == "fixture-fixed")
+        .unwrap();
+    assert_eq!(gemini.provider, google::PROVIDER);
+    assert!(gemini.reasoning);
+    assert_eq!(gemini.thinking_levels, ["low", "xhigh"]);
+    assert_eq!(gemini.thinking_level_map["xhigh"].as_deref(), Some("extra"));
+    assert!(!fixed.reasoning);
+    assert_eq!(fixed.thinking_levels, ["off"]);
+    assert!(fixed.thinking_level_map.is_empty());
+    let owner = profile("loupist-thinking", &workspace, 1);
+    seed_profile(state.store.as_ref(), &owner);
+    let thread = chat("chat-thinking", &owner.id, 1);
+    state.store.create_chat(&thread).unwrap();
+    state.close_after_turns_for_restart_test().await;
+    let reopened = AppState::for_persistent_test(app);
+    let restored = reopened.model_catalog_view().unwrap();
+    let restored = restored
+        .models
+        .iter()
+        .find(|model| model.id == gemini.id)
+        .unwrap();
+    assert_eq!(restored.thinking_level_map, gemini.thinking_level_map);
+    let request = |id: &str, model: &str, level: &str| ChatSendRequest {
+        model_profile_id: model.into(),
+        thinking_level: level.into(),
+        ..send_request(id, &owner.id, &thread.id, "synthetic thinking question")
+    };
+    let send = |id, model, level| {
+        send_chat(
+            request(id, model, level),
+            ChatEventSink::new(|_| Ok(())),
+            &reopened,
+            None,
+        )
+    };
+    for (id, model, level) in [
+        ("thinking-unknown", gemini.id.as_str(), "future"),
+        ("thinking-not-offered", gemini.id.as_str(), "high"),
+        ("thinking-fixed-invalid", fixed.id.as_str(), "high"),
+    ] {
+        let error = send(id, model, level).await.unwrap_err();
+        assert_eq!(error.code, "invalid_request");
+    }
+    let retired = fixtures.join("thinking-retired");
+    fs::write(&retired, []).unwrap();
+    let error = send("thinking-stale", &gemini.id, "xhigh")
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "invalid_request");
+    fs::remove_file(retired).unwrap();
+    let not_applied = fixtures.join("thinking-not-applied");
+    fs::write(&not_applied, []).unwrap();
+    let error = send("thinking-not-applied", &gemini.id, "xhigh")
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "provider_unavailable");
+    fs::remove_file(not_applied).unwrap();
+    assert!(!fixtures.join("google-turns.jsonl").exists());
+    assert!(reopened
+        .store
+        .get_chat(&thread.id)
+        .unwrap()
+        .unwrap()
+        .messages
+        .is_empty());
+    for (id, model, level) in [
+        ("thinking-selected", gemini.id.as_str(), "xhigh"),
+        ("thinking-default", gemini.id.as_str(), ""),
+        ("thinking-fixed", fixed.id.as_str(), "off"),
+    ] {
+        send(id, model, level).await.unwrap();
+        drain(&reopened).await;
+    }
+    let chat = reopened.store.get_chat(&thread.id).unwrap().unwrap();
+    let answers: Vec<_> = chat
+        .messages
+        .iter()
+        .filter_map(|message| message.execution_model.as_ref())
+        .collect();
+    assert_eq!(
+        answers
+            .iter()
+            .map(|lock| lock.thinking_level.as_str())
+            .collect::<Vec<_>>(),
+        ["xhigh", "low", "off"]
+    );
+    for lock in answers {
+        lock.validate().unwrap();
+    }
+    let receipts: Vec<serde_json::Value> = fs::read_to_string(fixtures.join("google-turns.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(receipts.len(), 3);
+    assert_eq!(receipts[0]["thought"], "extra");
+    assert_eq!(receipts[1]["thought"], "low");
+    assert_eq!(receipts[2]["model"], "fixture-fixed");
+    assert!(receipts[2]["thought"].is_null());
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+#[tokio::test]
 async fn research_chat_switches_from_google_to_chatgpt_and_back_after_restart() {
     use crate::commands::{
         chat_runtime::{send_chat, ChatEventSink},
@@ -2269,20 +2395,21 @@ async fn research_chat_switches_from_google_to_chatgpt_and_back_after_restart() 
         .collect();
     assert_eq!(receipts.len(), 2);
     assert_ne!(receipts[0]["session"], receipts[1]["session"]);
-    let history: serde_json::Value =
-        serde_json::from_str(receipts[1]["prompt"][0]["text"].as_str().unwrap()).unwrap();
-    let history = history["conversation_history"].as_array().unwrap();
-    assert_eq!(history.len(), 4);
-    for (item, text) in history.iter().zip(&texts[..4]) {
-        assert_eq!(item["text"].as_str(), Some(*text));
-        assert_eq!(item.as_object().unwrap().len(), 2);
+    let history_prompt = receipts[1]["prompt"][0]["text"].as_str().unwrap();
+    for text in &texts[..4] {
+        assert!(
+            history_prompt.contains(text),
+            "expected cold history prompt to preserve {text:?}"
+        );
     }
     // A model change while streaming cannot redirect the in-flight Google turn.
     let waiting = fixtures.join("google-waiting");
     send_chat(
         request("switch-stop", gemini, "wait for a synthetic stop", None),
         ChatEventSink::new(move |event| {
-            if matches!(event, ChatStreamEvent::Delta { ref text, .. } if text == "text before Stop") {
+            if serde_json::to_string(&event)
+                .is_ok_and(|payload| payload.contains("text before Stop"))
+            {
                 fs::write(&waiting, []).unwrap();
             }
             Ok(())
@@ -2324,22 +2451,33 @@ async fn research_chat_switches_from_google_to_chatgpt_and_back_after_restart() 
         stopped.messages.last().unwrap().status,
         crate::domain::ChatMessageStatus::Aborted
     );
-    assert_eq!(stopped.messages.last().unwrap().content, "text before Stop");
+    let stopped_reply = stopped.messages.last().unwrap();
+    assert!(
+        stopped_reply.content == crate::domain::STOPPED_REPLY_CONTENT
+            || stopped_reply.content == "text before Stop"
+    );
+    assert!(serde_json::to_string(stopped_reply)
+        .unwrap()
+        .contains("text before Stop"));
     // Official login can change the vendor account before model discovery fails.
     fs::write(fixtures.join("session-refused"), []).unwrap();
     assert!(link_google_fixture(&reopened).await.is_err());
     assert!(!google::offered(&reopened, "fixture-gemini"));
     fs::remove_file(fixtures.join("session-refused")).unwrap();
     let (_cancel_sender, mut cancel) = tokio::sync::watch::channel(false);
-    assert!(google::open(&reopened, "fixture-gemini", &mut cancel)
-        .await
-        .is_err());
+    assert!(
+        google::open(&reopened, "fixture-gemini", "off", &mut cancel)
+            .await
+            .is_err()
+    );
     link_google_fixture(&reopened).await.unwrap();
     assert!(google::offered(&reopened, "fixture-gemini"));
     reopened.provider_support.mark_google_shutdown_unconfirmed();
-    assert!(google::open(&reopened, "fixture-gemini", &mut cancel)
-        .await
-        .is_err());
+    assert!(
+        google::open(&reopened, "fixture-gemini", "off", &mut cancel)
+            .await
+            .is_err()
+    );
     assert!(link_google_fixture(&reopened).await.is_err());
     google::forget(&reopened).unwrap();
     assert!(send_chat(
@@ -2360,4 +2498,214 @@ async fn research_chat_switches_from_google_to_chatgpt_and_back_after_restart() 
             .len(),
         8
     );
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+#[tokio::test]
+async fn google_antigravity_runs_mcp_tools_commits_and_drops_staged_saves_on_abort() {
+    use crate::commands::{
+        bot_inbox::{submit, BotInboxDraft, BotInboxSubmitRequest},
+        chat_runtime::{send_chat, ChatEventSink},
+        provider_runtimes::google,
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = temp.path().join("workspace");
+    initialized_workspace(&workspace, "google-mcp");
+    for path in ["first-source.txt", "second-source.txt"] {
+        fs::write(workspace.join(path), format!("Evidence from {path}")).unwrap();
+    }
+    let app = temp.path().join("app");
+    let state = AppState::for_persistent_test(app);
+    let fixtures = install_google_fixture(&state);
+    fs::write(fixtures.join("thinking-config"), []).unwrap();
+    let view = link_google_fixture(&state).await.unwrap();
+    let gemini = view
+        .models
+        .iter()
+        .find(|model| model.provider == google::PROVIDER && model.reasoning)
+        .unwrap()
+        .id
+        .clone();
+    assert!(state
+        .pi_execution(&gemini, "low", &Default::default())
+        .is_err());
+
+    let owner = profile("loupist-google-mcp", &workspace, 1);
+    seed_profile(state.store.as_ref(), &owner);
+    let thread = chat("chat-google-mcp", &owner.id, 1);
+    state.store.create_chat(&thread).unwrap();
+
+    // 1. Live AF_UNIX MCP tool execution + staged save commit + image block forwarding
+    let seen_events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink_events = std::sync::Arc::clone(&seen_events);
+    let mut img_req = send_request(
+        "google-mcp-commit",
+        &owner.id,
+        &thread.id,
+        "exercise-mcp-tool",
+    );
+    img_req.use_memory = true;
+    img_req.update_memory = true;
+    img_req.model_profile_id = gemini.clone();
+    img_req.thinking_level = "xhigh".into();
+    img_req.attachments = vec![crate::commands::types::ChatAttachmentInput {
+        filename: "chart.png".into(),
+        media_type: "image/png".into(),
+        data_base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=".into(),
+    }];
+    send_chat(
+        img_req,
+        ChatEventSink::new(move |event| {
+            sink_events.lock().unwrap().push(event);
+            Ok(())
+        }),
+        &state,
+        None,
+    )
+    .await
+    .unwrap();
+    drain(&state).await;
+
+    assert_eq!(
+        fs::read_to_string(workspace.join("google-note.txt")).unwrap(),
+        "written via mcp"
+    );
+    let after_commit = state.store.get_chat(&thread.id).unwrap().unwrap();
+    let reply = after_commit.messages.last().unwrap();
+    assert_eq!(reply.content, "Google fixture completed MCP tool turn.");
+    assert_eq!(
+        reply.execution_model.as_ref().unwrap().thinking_level,
+        "xhigh"
+    );
+    let evidence_items: Vec<_> = reply
+        .progress
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            crate::chat::progress::ChatProgressItem::Tool {
+                tool_name,
+                target,
+                result_ids,
+                ..
+            } if tool_name.as_deref() == Some("workspace_capture") => {
+                Some((target.as_deref(), result_ids))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(evidence_items.len(), 2);
+    for path in ["first-source.txt", "second-source.txt"] {
+        let evidence = reply
+            .evidence_refs
+            .iter()
+            .find(|item| item.title == path)
+            .unwrap();
+        let (_, ids) = evidence_items
+            .iter()
+            .find(|(target, _)| *target == Some(path))
+            .unwrap();
+        assert_eq!(ids.as_slice(), std::slice::from_ref(&evidence.id));
+    }
+    let perf = reply.performance.as_ref().unwrap();
+    assert_eq!(perf.input_tokens, 120);
+    assert_eq!(perf.output_tokens, 55);
+    assert_eq!(perf.cache_read_tokens, 20);
+    let receipts: Vec<serde_json::Value> = fs::read_to_string(fixtures.join("google-turns.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(receipts[0]["mcp"]["disable_built_in_tools"], true);
+    assert!(receipts[0]["prompt"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|block| block["type"] == "image"));
+    let notes_after_commit = {
+        let conn = state.store.lock_loupist(&owner.id).unwrap();
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM knowledge_research_records",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        count
+    };
+    assert_eq!(notes_after_commit, 1);
+
+    // 2. Abort after MCP tool execution drops uncommitted staged saves while file write survives
+    fs::write(workspace.join("google-note.txt"), "before abort").unwrap();
+    let abort_thread = chat("chat-google-mcp-abort", &owner.id, 2);
+    state.store.create_chat(&abort_thread).unwrap();
+    let mut abort_req = send_request(
+        "google-mcp-abort",
+        &owner.id,
+        &abort_thread.id,
+        "exercise-abort-tool",
+    );
+    abort_req.use_memory = true;
+    abort_req.update_memory = true;
+    abort_req.model_profile_id = gemini.clone();
+    abort_req.thinking_level = "low".into();
+    send_chat(abort_req, ChatEventSink::new(|_| Ok(())), &state, None)
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !fixtures.join("mcp-tool-ran").exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    state
+        .cancel_run("google-mcp-abort", crate::runs::coordinator::RunKind::Chat)
+        .await
+        .unwrap();
+    drain(&state).await;
+    assert_eq!(
+        fs::read_to_string(workspace.join("google-note.txt")).unwrap(),
+        "written via mcp"
+    );
+    let notes_after_abort = {
+        let conn = state.store.lock_loupist(&owner.id).unwrap();
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM knowledge_research_records",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        count
+    };
+    assert_eq!(notes_after_abort, 1);
+
+    // 3. Rich Bot inbox draft (with attachment + as_of) is accepted
+    submit(
+        &state,
+        BotInboxSubmitRequest {
+            loupist_id: owner.id.clone(),
+            client_uuid: uuid::Uuid::new_v4().to_string(),
+            draft: BotInboxDraft {
+                plan_provider: None,
+                prompt: "Analyze chart".into(),
+                use_memory: true,
+                update_memory: true,
+                as_of: Some("2025-12-31".into()),
+                model_profile_id: gemini,
+                thinking_level: "low".into(),
+                run_options: Default::default(),
+                mentioned_connection_ids: Vec::new(),
+                attachments: vec![attachment_input("note.txt", "text/plain", b"hello")],
+                pins: Vec::new(),
+                selected_artifact: None,
+                deep_research: None,
+            },
+        },
+    )
+    .unwrap();
+    state.close_after_turns_for_restart_test().await;
 }

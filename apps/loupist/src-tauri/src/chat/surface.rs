@@ -142,7 +142,7 @@ impl ChatSurface {
     }
 
     pub(crate) fn typed_handoff_hint() -> &'static str {
-        "This is a research session Bot handed off. The message is what the user wrote to Bot, unchanged; Bot has replied to it there and passed the research here, and handoff.bot_note is Bot's own note on that research. This run cannot ask a question, so work it through with the tools allowed and finish with a complete answer. The user can open the session while it runs, and a further user message is their guidance for this run. Bot previews the answer's first prose paragraph. interface.language is the language of the app's screens, and the app's product names are in interface.names."
+        "This is a research session Bot handed off for one specific question. Your primary task is the assigned research question and brief at the start of the message (also in handoff.bot_note). The original Bot user message is background context only: Bot already handled the other parts of that parent request (such as following assets, inline comparisons, charts, or opening sibling research sessions), so do not redo them or apologize for tools unavailable here—work solely on this session's assigned research question. This run cannot ask a question, so work it through with the tools allowed and finish with a complete answer. The user can open the session while it runs, and a further user message is their guidance for this run. Bot previews the answer's first prose paragraph. interface.language is the language of the app's screens, and the app's product names are in interface.names."
     }
 
     pub(crate) fn link_handoff_hint() -> &'static str {
@@ -362,5 +362,16 @@ mod tests {
                 !surface.interactive()
             );
         }
+    }
+
+    #[test]
+    fn typed_handoff_hint_scopes_child_to_assigned_question_and_demotes_parent_request() {
+        let hint = ChatSurface::typed_handoff_hint();
+        assert!(hint.contains("Your primary task is the assigned research question and brief"));
+        assert!(hint.contains("handoff.bot_note"));
+        assert!(hint.contains("The original Bot user message is background context only"));
+        assert!(hint.contains("Bot already handled the other parts of that parent request"));
+        assert!(hint.contains("work solely on this session's assigned research question"));
+        assert!(!hint.contains("The message is what the user wrote to Bot, unchanged"));
     }
 }

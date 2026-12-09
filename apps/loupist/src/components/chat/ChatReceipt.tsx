@@ -4,11 +4,12 @@ import i18n, { useTranslation } from "@/i18n";
 import { localizedValue } from "@/i18n/localized";
 import { useContext, useId, useSyncExternalStore, type ReactNode } from "react";
 import { SaveItemOutcomes } from "./SaveItemOutcomes";
+import { numbersToCheck } from "../../chat/numberChecks";
 import { FigureWarnings } from "./FigureWarnings";
 import type { ChatMessage, ChatSaveRequest, MapKind, MemorySaveSkipReason, MemoryUpdateResult, SetupChange } from "../../types";
 import type { ChatReceiptData, SavedReceiptGroup, ThesisMove } from "../../chat/receipt";
 import { verdictLabel } from "../assets/assetText";
-import { ChevronRightIcon, CircleCheckIcon, TriangleAlertIcon } from "lucide-react";
+import { ChevronRightIcon, CircleCheckIcon } from "lucide-react";
 import { useChatSurface } from "./turnMotion";
 
 const t = i18n.getFixedT(null, "chat");
@@ -131,25 +132,25 @@ export function MemorySaveWarning({ reason, items, message, saveRequest, showOut
 /**
  * Bot's one line under an answer: how many figures were checked against their source
  * and how many sources it used. It opens the activity sheet at the sources; figures that
- * did not match have their own button, which lists the comparisons. Nothing at all when
+ * differ from a calculation have their own button, which lists the comparisons. Nothing at all when
  * the answer used no source and cited no figure.
  */
 export function AnswerTrace({ figures, sources, toCheck, onOpen, message }: { figures: number; sources: number; toCheck: number; onOpen: () => void; message: ChatMessage }) {
   useTranslation("chat");
+  const differences = toCheck ? numbersToCheck(message) : 0;
   const parts = [
     figures ? t("bot.figuresChecked", { count: figures, formattedCount: formatNumber(figures) }) : null,
     sources ? t("bot.sources", { count: sources, formattedCount: formatNumber(sources) }) : null,
   ].filter(Boolean);
-  if (!parts.length && !toCheck) return null;
+  if (!parts.length && !differences) return null;
   return <div className="bot-trace" role="group" aria-label={t("bot.traceLabel")}>
     {parts.length ? <button type="button" className="bot-trace-open" data-trace="sources" title={t("bot.openSourcesHint")} onClick={onOpen}>
       <CircleCheckIcon aria-hidden="true" />
       <span>{parts.join(" · ")}</span>
       <ChevronRightIcon className="bot-trace-chevron" aria-hidden="true" />
     </button> : null}
-    {toCheck ? <FigureWarnings message={message} label={t("bot.toCheck", { count: toCheck, formattedCount: formatNumber(toCheck) })}><button type="button" className="bot-trace-check" data-trace="check">
-      <TriangleAlertIcon aria-hidden="true" />
-      <span>{t("bot.toCheck", { count: toCheck, formattedCount: formatNumber(toCheck) })}</span>
+    {differences ? <FigureWarnings message={message} label={t("bot.toCheck", { count: differences, formattedCount: formatNumber(differences) })}><button type="button" data-trace="check">
+      <span>{t("bot.toCheck", { count: differences, formattedCount: formatNumber(differences) })}</span>
       <ChevronRightIcon className="bot-trace-chevron" aria-hidden="true" />
     </button></FigureWarnings> : null}
   </div>;
@@ -232,12 +233,12 @@ export function ChatReceipt({ receipt: given, showNothingNew, listId, listExpand
       >{count(savedKeys[group.kind], group.items.length)}</button> });
     }
   }
-  // Shown only when a number did not match its source; always after the other segments.
+  // Calculation differences open the receipt detail.
   if (receipt.numbersToCheck) {
     const label = count("chatReceipt.numbersToCheck", receipt.numbersToCheck);
     segments.push({ key: "numbers", node: message
-      ? <FigureWarnings message={message} label={label}><button type="button" className="chat-receipt-segment chat-receipt-check"><TriangleAlertIcon aria-hidden="true" />{label}</button></FigureWarnings>
-      : <span className="chat-receipt-text chat-receipt-check"><TriangleAlertIcon aria-hidden="true" />{label}</span> });
+      ? <FigureWarnings message={message} label={label}><button type="button" className="chat-receipt-segment">{label}</button></FigureWarnings>
+      : <span className="chat-receipt-text">{label}</span> });
   }
 
   const hasMarker = Boolean(message?.pendingSave || message?.pendingSaveReason);

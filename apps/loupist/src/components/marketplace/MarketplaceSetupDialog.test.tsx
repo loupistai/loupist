@@ -1,5 +1,6 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18n from "@/i18n";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import type { MarketplaceConnectorStatus } from "../../marketplace/types";
 import { MarketplaceSetupDialog } from "./MarketplaceSetupDialog";
@@ -49,9 +50,27 @@ describe("Marketplace setup feedback", () => {
     expect(save).toBeDisabled();
     await user.click(screen.getByRole("button", { name: /Get a key/ }));
     expect(open).toHaveBeenCalledWith("https://publicreporting.cftc.gov/signup");
+    expect(await screen.findByText("Opened in browser")).toBeVisible();
     await user.type(screen.getByLabelText("CFTC app token (optional)"), "fixture-token-123");
     await user.click(save);
     await waitFor(() => expect(verify).toHaveBeenCalledWith({ entry_id: entry.id }));
+  });
+
+  it("confirms the key link in Korean beside the control", async () => {
+    await i18n.changeLanguage("ko");
+    try {
+      const user = userEvent.setup();
+      const bridge = new MockLoupistBridge({ delay_ms: 0 });
+      const snapshot = await bridge.marketplaceSnapshot();
+      const entry = snapshot.catalog.entries.find(item => item.id === "cftc.commitments")!;
+      const connector = snapshot.connectors.find(item => item.entry_id === entry.id)!;
+      vi.spyOn(bridge, "openExternalUrl").mockResolvedValue(undefined);
+      render(<MarketplaceSetupDialog bridge={bridge} entry={entry} connector={connector} onClose={vi.fn()} onChanged={vi.fn()} />);
+      await user.click(screen.getByRole("button", { name: /키 발급/ }));
+      expect(await screen.findByText("브라우저에서 열었습니다")).toBeVisible();
+    } finally {
+      await act(() => i18n.changeLanguage("en"));
+    }
   });
 
   it("reports the saved KRX key's verified and unapproved markets separately", async () => {

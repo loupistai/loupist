@@ -2,7 +2,7 @@ import i18n, { useTranslation } from "@/i18n";
 import { formatNumber } from "@/i18n/format";
 import { chatSessionKey } from "../../chat/sessionRegistry";
 import { runningHandoffChats } from "../../chat/useHostedRun";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ApertureIcon, ArrowLeftIcon, CalendarClockIcon, ListFilterIcon, NetworkIcon, PlusIcon, SearchIcon, SettingsIcon, StarIcon, XIcon, type LucideIcon,
 } from "lucide-react";
@@ -30,7 +30,12 @@ import { matchesSetting, normalizeSetting, settingTranslations, type SettingResu
 import { APP_DESTINATIONS } from "../../app/navigation";
 import type { ChatThread, LoupistSummary } from "../../types";
 import { waitingLabel, type WorldProcessing } from "../../knowledge/mapProcessing";
+import type { UnsentDraftKeysStore } from "../../app/useChatDrafts";
 import "../../styles/navigation.css";
+
+const EMPTY_DRAFT_KEYS: ReadonlySet<string> = new Set();
+const NOOP_SUBSCRIBE = () => () => {};
+const EMPTY_DRAFT_KEYS_SNAPSHOT = () => EMPTY_DRAFT_KEYS;
 
 type Props = {
   attentionCount?: number | null;
@@ -58,6 +63,8 @@ type Props = {
   savingThreadKeys: ReadonlySet<string>;
   /** Chats with unsent composer text (keys from `chatSessionKey`). */
   draftThreadKeys?: ReadonlySet<string>;
+  /** Store-backed unsent draft keys so typing only re-renders navigation on empty/non-empty transitions. */
+  draftThreadKeysStore?: UnsentDraftKeysStore;
   settingsSection: SettingsSection;
   updateAvailable: boolean;
   onTabChange: (tab: AppTab) => void;
@@ -87,10 +94,15 @@ type Props = {
 export function AppNavigation({
   attentionCount = null, attentionIncomplete, finishedThreadKeys = new Set(), onOpenAttention, onAllSessions, tab, selectedLoupist, loupists, runningLoupists, unreadCounts,
   onSelectLoupist, onCreateLoupist, onLoupistSettings, loading, threadsByLoupist, activeThreadId,
-  runningThreadKeys, savingThreadKeys, draftThreadKeys = new Set(), settingsSection, settingsQuery: settingsSearch = "", onSettingsQuery: setSettingsSearch, indexedSettings, updateAvailable, onTabChange, onSettingsSectionChange, onExitSettings,
+  runningThreadKeys, savingThreadKeys, draftThreadKeys, draftThreadKeysStore, settingsSection, settingsQuery: settingsSearch = "", onSettingsQuery: setSettingsSearch, indexedSettings, updateAvailable, onTabChange, onSettingsSectionChange, onExitSettings,
   onCreateThread, onSelectThread, onRenameThread, onDeleteThread, onExportThread, onSearch, scheduleUnread = 0, scheduleRunning = [], mapProcessing, onDestination, covered = false, loupistSettingsOpen = false,
 }: Props) {
   useTranslation();
+  const subscribedDraftKeys = useSyncExternalStore(
+    draftThreadKeysStore ? draftThreadKeysStore.subscribe : NOOP_SUBSCRIBE,
+    draftThreadKeysStore ? draftThreadKeysStore.getSnapshot : EMPTY_DRAFT_KEYS_SNAPSHOT,
+  );
+  const resolvedDraftThreadKeys = draftThreadKeysStore ? subscribedDraftKeys : (draftThreadKeys ?? EMPTY_DRAFT_KEYS);
   const { isMobile, setOpenMobile, state } = useSidebar();
   const searchShortcut = shortcutFor("palette");
   const newChatShortcut = shortcutFor("newChat");
@@ -121,6 +133,17 @@ export function AppNavigation({
       ? i18n.t("app:shell.sessionsEmptyAll")
       : i18n.t("app:shell.sessionsEmpty");
   const iconOnly = !isMobile && state === "collapsed";
+  const [searchTooltipOpen, setSearchTooltipOpen] = useState(false);
+  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [filterTooltipOpen, setFilterTooltipOpen] = useState(false);
+  const [newTooltipOpen, setNewTooltipOpen] = useState(false);
+  const [settingsTooltipOpen, setSettingsTooltipOpen] = useState(false);
+  useEffect(() => {
+    setSearchTooltipOpen(false);
+    setFilterTooltipOpen(false);
+    setNewTooltipOpen(false);
+    setSettingsTooltipOpen(false);
+  }, [tab, iconOnly, selectedLoupist?.id]);
   // On a short window the section list scrolls above Back: the open section's row stays in view there.
   const settingsList = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -192,7 +215,7 @@ export function AppNavigation({
     // A session spins while a reply runs there; Bot, for its own reply or a hand-off it started,
     // only while it is not the open view: its header shows its own reply, the session's row the hand-off.
     const running = thread.home ? !active && (runningThreadKeys.has(key) || handoffs.size > 0) : runningThreadKeys.has(key) || handoffs.has(thread.id);
-    return <LoupistChatItem iconOnly={iconOnly} key={key} thread={thread} active={active} running={running} saving={savingThreadKeys.has(key)} finished={finishedThreadKeys.has(key)} draft={draftThreadKeys.has(key)}
+    return <LoupistChatItem iconOnly={iconOnly} key={key} thread={thread} active={active} running={running} saving={savingThreadKeys.has(key)} finished={finishedThreadKeys.has(key)} draft={resolvedDraftThreadKeys.has(key)}
       onSelect={item => { onSelectThread(item); closeMobile(); }} onSchedule={thread.home ? () => navigate("schedule") : undefined} onRename={onRenameThread} onDelete={onDeleteThread} onExport={onExportThread} />;
   };
   const closeMobile = () => { if (isMobile) setOpenMobile(false); };
@@ -249,18 +272,26 @@ export function AppNavigation({
   }
 
   return (
-    <Sidebar className="app-navigation" collapsible="icon" aria-label={i18n.t("app:appNavigation.applicationNavigation")}>
-      <SidebarHeader data-tauri-drag-region={isMacPlatform() ? "deep" : undefined}>
-        <div className="navigation-toolbar" data-tauri-drag-region={isMacPlatform() ? "deep" : undefined} />
-        {selectedLoupist ? <LoupistSwitcher loupist={selectedLoupist} loupists={loupists} runningLoupists={runningLoupists} unreadCounts={unreadCounts} iconOnly={iconOnly} active={loupistSettingsOpen}
-          onSelect={id => { onSelectLoupist(id); closeMobile(); }} onCreate={() => { onCreateLoupist(); closeMobile(); }} onSettings={() => { onLoupistSettings(); closeMobile(); }} /> : null}
-        <Button variant="ghost" className="navigation-command navigation-search" aria-label={iconOnly ? i18n.t("app:shell.search") : undefined}
-          title={i18n.t("app:shell.searchShortcut", { shortcut: searchShortcut })} onClick={() => { onSearch(); closeMobile(); }}>
-          <SearchIcon /><span>{i18n.t("app:shell.search")}</span><kbd aria-hidden="true">{searchShortcut}</kbd>
-        </Button>
-      </SidebarHeader>
-      <SidebarContent><SidebarGroup className="loupist-navigation" data-testid="loupist-navigation">
-        <TooltipProvider delayDuration={250}>
+    <TooltipProvider delayDuration={250}>
+      <Sidebar className="app-navigation" collapsible="icon" aria-label={i18n.t("app:appNavigation.applicationNavigation")}>
+        <SidebarHeader data-tauri-drag-region={isMacPlatform() ? "deep" : undefined}>
+          <div className="navigation-toolbar" data-tauri-drag-region={isMacPlatform() ? "deep" : undefined} />
+          {selectedLoupist ? <LoupistSwitcher loupist={selectedLoupist} loupists={loupists} runningLoupists={runningLoupists} unreadCounts={unreadCounts} iconOnly={iconOnly} active={loupistSettingsOpen}
+            locationKey={JSON.stringify([tab, activeThreadId, covered])}
+            onSelect={id => { onSelectLoupist(id); closeMobile(); }} onCreate={() => { onCreateLoupist(); closeMobile(); }} onSettings={() => { onLoupistSettings(); closeMobile(); }} /> : null}
+          <Tooltip open={iconOnly && searchTooltipOpen} onOpenChange={(next) => setSearchTooltipOpen(iconOnly ? next : false)}>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" className="navigation-command navigation-search" aria-label={iconOnly ? i18n.t("app:shell.searchShortcut", { shortcut: searchShortcut }) : undefined}
+                onClick={() => { setSearchTooltipOpen(false); onSearch(); closeMobile(); }}>
+                <SearchIcon /><span>{i18n.t("app:shell.search")}</span><kbd aria-hidden="true">{searchShortcut}</kbd>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="right" sideOffset={8}>
+              {i18n.t("app:shell.searchShortcut", { shortcut: searchShortcut })}
+            </TooltipContent>
+          </Tooltip>
+        </SidebarHeader>
+        <SidebarContent><SidebarGroup className="loupist-navigation" data-testid="loupist-navigation">
           <SidebarMenu className="loupist-places">{recent.filter(thread => thread.home).map(row)}
             {selectedLoupist ? <>
               {placeRow({ id: "following", icon: StarIcon, active: !covered && tab === "following", onClick: () => openDestination("following") })}
@@ -269,59 +300,82 @@ export function AppNavigation({
               {placeRow({ id: "schedule", icon: CalendarClockIcon, active: !covered && tab === "schedule", onClick: () => navigate("schedule"), unread: scheduleUnread, activity: scheduleActivity })}
             </> : null}
           </SidebarMenu>
-        </TooltipProvider>
-        {attentionEntry}
-        <div className="loupist-list-heading">
-          <SidebarGroupLabel>{i18n.t("app:shell.sessions")}</SidebarGroupLabel>
-          <div className="loupist-list-actions">
-            {!iconOnly && selectedLoupist ? (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="navigation-filter"
-                    data-testid="navigation-session-filter"
-                    data-filter={sessionFilter}
-                    data-active={sessionFilter !== "default" || undefined}
-                    aria-label={i18n.t("app:shell.sessionFilterAria", { filter: activeFilterLabel })}
-                    title={i18n.t("app:shell.sessionFilterAria", { filter: activeFilterLabel })}
-                  >
-                    <ListFilterIcon aria-hidden="true" />
+          {attentionEntry}
+          <div className="loupist-list-heading">
+            <SidebarGroupLabel>{i18n.t("app:shell.sessions")}</SidebarGroupLabel>
+            <div className="loupist-list-actions">
+              {!iconOnly && selectedLoupist ? (
+                <DropdownMenu open={filterMenuOpen} onOpenChange={(next) => { setFilterMenuOpen(next); if (next) setFilterTooltipOpen(false); }}>
+                  <Tooltip open={!filterMenuOpen && filterTooltipOpen} onOpenChange={(next) => setFilterTooltipOpen(filterMenuOpen ? false : next)}>
+                    <TooltipTrigger asChild>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          className="navigation-filter"
+                          data-testid="navigation-session-filter"
+                          data-filter={sessionFilter}
+                          data-active={sessionFilter !== "default" || undefined}
+                          aria-label={i18n.t("app:shell.sessionFilterAria", { filter: activeFilterLabel })}
+                        >
+                          <ListFilterIcon aria-hidden="true" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                    </TooltipTrigger>
+                    <TooltipContent side="right" sideOffset={8}>
+                      {i18n.t("app:shell.sessionFilterAria", { filter: activeFilterLabel })}
+                    </TooltipContent>
+                  </Tooltip>
+                  <DropdownMenuContent side="right" align="start">
+                    <DropdownMenuRadioGroup
+                      value={sessionFilter}
+                      onValueChange={(value) => {
+                        setSessionFilterByLoupist((prev) => ({ ...prev, [selectedLoupist.id]: value as ResearchSessionFilter }));
+                      }}
+                    >
+                      <DropdownMenuRadioItem value="default">{i18n.t("app:shell.sessionFilterDefault")}</DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem value="scheduled">{i18n.t("app:shell.sessionFilterScheduled")}</DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem value="all">{i18n.t("app:shell.sessionFilterAll")}</DropdownMenuRadioItem>
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : null}
+              <Tooltip open={newTooltipOpen} onOpenChange={setNewTooltipOpen}>
+                <TooltipTrigger asChild>
+                  <Button variant="ghost" size="icon-sm" className="navigation-new" data-testid="navigation-new" disabled={!canStartChat} aria-label={i18n.t("app:shell.newResearch")}
+                    onClick={() => { setNewTooltipOpen(false); if (selectedLoupist) onCreateThread(selectedLoupist.id); closeMobile(); }}>
+                    <PlusIcon aria-hidden="true" />
                   </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent side="right" align="start">
-                  <DropdownMenuRadioGroup
-                    value={sessionFilter}
-                    onValueChange={(value) => {
-                      setSessionFilterByLoupist((prev) => ({ ...prev, [selectedLoupist.id]: value as ResearchSessionFilter }));
-                    }}
-                  >
-                    <DropdownMenuRadioItem value="default">{i18n.t("app:shell.sessionFilterDefault")}</DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="scheduled">{i18n.t("app:shell.sessionFilterScheduled")}</DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="all">{i18n.t("app:shell.sessionFilterAll")}</DropdownMenuRadioItem>
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : null}
-            <Button variant="ghost" size="icon-sm" className="navigation-new" data-testid="navigation-new" disabled={!canStartChat} aria-label={i18n.t("app:shell.newResearch")}
-              title={`${i18n.t("app:shell.newResearchHint")} ${newChatShortcut}`} onClick={() => { if (selectedLoupist) onCreateThread(selectedLoupist.id); closeMobile(); }}>
-              <PlusIcon aria-hidden="true" />
-            </Button>
+                </TooltipTrigger>
+                <TooltipContent side="right" sideOffset={8}>
+                  {`${i18n.t("app:shell.newResearchHint")} ${newChatShortcut}`}
+                </TooltipContent>
+              </Tooltip>
+            </div>
           </div>
-        </div>
-        {iconOnly ? null : sessions.length ? <SidebarMenu className="loupist-sessions">{sessions.map(row)}</SidebarMenu>
-          : <p className="loupist-sessions-empty" data-sessions-empty>{emptySessionsText}</p>}
-        {!iconOnly && sessionFilter === "default" && eligibleSessions.length > RECENT_CHAT_COUNT && onAllSessions ? (
-          <button type="button" className="loupist-sessions-all" data-testid="sidebar-all-sessions" onClick={() => { onAllSessions(); closeMobile(); }}>
-            {i18n.t("app:shell.allSessions", { formattedCount: formatNumber(eligibleSessions.length) })}
-          </button>
-        ) : null}
-      </SidebarGroup></SidebarContent>
-      <SidebarFooter className="navigation-footer">
-        <SidebarMenu><SidebarMenuItem><SidebarMenuButton id="main-tab-settings" aria-label={i18n.t("app:shell.settings")} title={i18n.t("app:shell.settings")} onClick={() => navigate("settings")}><SettingsIcon /><span>{i18n.t("app:shell.settings")}</span>{updateAvailable ? <span className="shell-update-dot" aria-label={i18n.t("app:shell.updateAvailable")}><span className="sr-only">{i18n.t("app:shell.updateAvailable")}</span></span> : null}</SidebarMenuButton></SidebarMenuItem></SidebarMenu></SidebarFooter>
-      <SidebarResizeHandle />
-    </Sidebar>
+          {iconOnly ? null : sessions.length ? <SidebarMenu className="loupist-sessions">{sessions.map(row)}</SidebarMenu>
+            : <p className="loupist-sessions-empty" data-sessions-empty>{emptySessionsText}</p>}
+          {!iconOnly && sessionFilter === "default" && eligibleSessions.length > RECENT_CHAT_COUNT && onAllSessions ? (
+            <button type="button" className="loupist-sessions-all" data-testid="sidebar-all-sessions" onClick={() => { onAllSessions(); closeMobile(); }}>
+              {i18n.t("app:shell.allSessions", { formattedCount: formatNumber(eligibleSessions.length) })}
+            </button>
+          ) : null}
+        </SidebarGroup></SidebarContent>
+        <SidebarFooter className="navigation-footer">
+          <SidebarMenu><SidebarMenuItem>
+            <Tooltip open={iconOnly && settingsTooltipOpen} onOpenChange={(next) => setSettingsTooltipOpen(iconOnly ? next : false)}>
+              <TooltipTrigger asChild>
+                <SidebarMenuButton id="main-tab-settings" aria-label={i18n.t("app:shell.settings")} onClick={() => { setSettingsTooltipOpen(false); navigate("settings"); }}><SettingsIcon /><span>{i18n.t("app:shell.settings")}</span>{updateAvailable ? <span className="shell-update-dot" aria-label={i18n.t("app:shell.updateAvailable")}><span className="sr-only">{i18n.t("app:shell.updateAvailable")}</span></span> : null}</SidebarMenuButton>
+              </TooltipTrigger>
+              <TooltipContent side="right" sideOffset={8}>
+                {i18n.t("app:shell.settings")}
+              </TooltipContent>
+            </Tooltip>
+          </SidebarMenuItem></SidebarMenu>
+        </SidebarFooter>
+        <SidebarResizeHandle />
+      </Sidebar>
+    </TooltipProvider>
   );
 }
 

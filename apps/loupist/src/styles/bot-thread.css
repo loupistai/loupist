@@ -229,18 +229,6 @@
 .bot-trace > button > .bot-trace-chevron { width: 12px; height: 12px; color: var(--gg-color-text-tertiary); transition: transform var(--gg-motion-fast) var(--gg-ease-out), color var(--gg-motion-fast) var(--gg-ease-out); }
 .bot-trace > button:is(:hover, :focus-visible) > .bot-trace-chevron { color: var(--gg-color-text-primary); transform: translateX(1px); }
 .bot-trace-open > svg:first-child { color: var(--gg-color-positive); }
-.bot-trace-check {
-  border-color: color-mix(in srgb, var(--gg-color-warning) 35%, var(--gg-color-border-subtle));
-  background: var(--gg-color-warning-soft);
-  color: var(--gg-color-warning);
-}
-.bot-trace-check > svg:first-child,
-.bot-trace-check > .bot-trace-chevron { color: var(--gg-color-warning); }
-.bot-trace-check:is(:hover, :focus-visible) {
-  border-color: color-mix(in srgb, var(--gg-color-warning) 55%, var(--gg-color-border-subtle));
-  background: var(--gg-color-warning-soft);
-  color: var(--gg-color-warning);
-}
 /* Copy and feedback are quiet: they show with the pointer or keyboard focus on the message. */
 @media (hover: hover) {
   [data-surface="bot"] .message.assistant[data-bot-message] .message-action-bar > .message-actions { opacity: 0; transition: opacity var(--gg-motion-fast) var(--gg-ease-out); }

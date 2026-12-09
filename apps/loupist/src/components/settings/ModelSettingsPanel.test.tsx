@@ -214,7 +214,62 @@ it("words a busy model load in the reader's language and offers to try again", a
   expect(props.onLoadModels).toHaveBeenCalledTimes(2);
 });
 
-it("renders a connected Google Antigravity card from its models with Disconnect and no Reload models button", async () => {
+function googleCatalog(
+  statusOverrides: Partial<ProviderStatusView>,
+  credentialSource: ModelProviderOption["credential_source"] = "saved",
+): ModelCatalog {
+  const gemini = {
+    ...catalog.models[0]!,
+    id: "google-antigravity/gemini-2.5-pro",
+    provider: "google-antigravity",
+    name: "Gemini 2.5 Pro",
+  };
+  return {
+    ...catalog,
+    providers: [provider("google-antigravity", {
+      label: "Google Antigravity", api_key: false, oauth: null, group: "sign_in",
+      credential_source: credentialSource, status: status(statusOverrides),
+    })],
+    models: [gemini],
+  };
+}
+
+it("routes a disconnected Google Antigravity card to its sign-in sheet", async () => {
+  const user = userEvent.setup();
+  const props = panelProps();
+  props.catalog = googleCatalog({
+    state: "disconnected", credential_kind: "none", connected_at_ms: null,
+    used_by: { schedules: 1, chat_default: false, world_models: 0 },
+  }, "missing");
+  render(<ModelSettingsPanel {...props} />);
+  await user.click(screen.getByRole("button", { name: "Connect" }));
+  expect(document.querySelector("[data-connect-sheet]")).toHaveAttribute("data-connect-sheet", "google-antigravity");
+  expect(screen.queryByLabelText(/API key/)).toBeNull();
+});
+
+it("reconnects Google Antigravity from the card without opening an API-key sheet", async () => {
+  const user = userEvent.setup();
+  const props = panelProps();
+  props.catalog = googleCatalog({ state: "needs_reconnect" });
+  render(<ModelSettingsPanel {...props} />);
+  await user.click(screen.getByRole("button", { name: "Reconnect Google Antigravity" }));
+  expect(document.querySelector("[data-connect-sheet]")).toHaveAttribute("data-connect-sheet", "google-antigravity");
+  expect(screen.queryByLabelText(/API key/)).toBeNull();
+});
+
+it("keeps Manage usage off a Google Antigravity plan-limit card", async () => {
+  const props = panelProps();
+  props.catalog = googleCatalog({ notice: { kind: "plan_limit", at_ms: Date.UTC(2026, 9, 31, 15, 12) } });
+  render(<ModelSettingsPanel {...props} />);
+  await screen.findByText(/Last 7 days in Loupist: 0 requests/);
+  const card = screen.getByRole("article", { name: "Google Antigravity" });
+  expect(card).toHaveAttribute("data-state", "connected");
+  expect(within(card).getByRole("status")).toHaveTextContent(/Reached its plan limit/u);
+  expect(within(card).queryByRole("button", { name: "Manage usage" })).toBeNull();
+  expect(props.bridge.providerOpenUsage).not.toHaveBeenCalled();
+});
+
+it("renders a connected Google Antigravity card from its models with Disconnect and Reload models button", async () => {
   const user = userEvent.setup();
   const props = panelProps();
   const gemini = {
@@ -227,7 +282,8 @@ it("renders a connected Google Antigravity card from its models with Disconnect 
   render(<ModelSettingsPanel {...props} />);
   const card = screen.getByRole("article", { name: "Google Antigravity" });
   expect(card).toHaveAttribute("data-state", "connected");
-  expect(within(card).queryByRole("button", { name: /Reload models/u })).toBeNull();
+  await user.click(within(card).getByRole("button", { name: /Models \(1\)/u }));
+  expect(within(card).getByRole("button", { name: /Reload models/u })).toBeEnabled();
   await user.click(within(card).getByRole("button", { name: "More actions for Google Antigravity" }));
   await user.click(await screen.findByRole("menuitem", { name: "Disconnect Google Antigravity" }));
   const confirm = await screen.findByRole("dialog", { name: "Disconnect Google Antigravity?" });

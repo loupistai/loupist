@@ -301,12 +301,14 @@ describe("segments, in the order they happened", () => {
     expect(notesOnly.footer).toMatchObject({ copyText: "Checking the filing.\n\nThe segment table is on page twelve." });
   });
 
-  it("places a card where its publish step started, so a card made before the answer stands above it, live and after reload", () => {
+  it("keeps a chart publish in the ledger and keeps the transcript stable through commit", () => {
     const chart = step("chart", { toolName: "chart_publish", category: "artifact", operation: "publish", status: "running", target: "Margins", finishedAtMs: null });
     const live = view(message({ phase: "writing", draft: writing("commentary-9"), progress: { startedAtMs: start, items: [search, chart, draft], finishedAtMs: null } }));
-    expect(keys(live)).toEqual(["ledger:activity", "card:card:chart", "prose:commentary-9"]);
+    expect(keys(live)).toEqual(["ledger:activity", "prose:commentary-9"]);
+    expect(ledger(live)?.progress.items).toContainEqual(chart);
     const settled = view(message({ status: "complete", content: "Margin fell.", answer_key: "commentary-9", progress: { startedAtMs: start, finishedAtMs: start + 1, items: [search, { ...chart, status: "succeeded" }] } }));
     expect(keys(settled)).toEqual(keys(live));
+    expect(ledger(settled)?.progress.items).toContainEqual({ ...chart, status: "succeeded" });
   });
 
   it("places a question where it was asked and keeps it there when it settles", () => {

@@ -128,9 +128,13 @@ pub const DEFAULT_NODE_LIMIT: u32 = 25;
 pub const MAX_NODE_LIMIT: u32 = 100;
 pub const DEFAULT_BYTE_LIMIT: u32 = 262_144;
 pub const MAX_BYTE_LIMIT: u32 = 1_048_576;
-pub const MAX_WORLD_NODES: usize = 10_000;
+pub const MAX_WORLD_NODES: usize = 50_000;
 pub const MAX_WORLD_DEPENDENCIES: usize = 10_000;
-pub const MAX_WORLD_CLAIMS: usize = 10_000;
+pub const MAX_WORLD_CLAIMS: usize = 100_000;
+/// Serialized World JSON bound into SQLite. The default `SQLITE_MAX_LENGTH`
+/// is 1_000_000_000 bytes, and a legal node count can still pass that.
+pub const MAX_WORLD_SNAPSHOT_BYTES: usize = 900_000_000;
+const _: () = assert!(MAX_WORLD_SNAPSHOT_BYTES < 1_000_000_000);
 
 macro_rules! enum_str {
     ($ty:ident { $($variant:ident => $text:literal),+ $(,)? }) => {

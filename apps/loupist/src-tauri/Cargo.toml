@@ -1,6 +1,6 @@
 [package]
 name = "loupist-desktop"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 rust-version = "1.97"
 description = "Local native app for research with durable Loupist memory"
@@ -51,6 +51,7 @@ tauri-build = { version = "=2.7.4", features = [] }
 async-trait = "0.1"
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
+jsonschema = { version = "0.65", default-features = false }
 iana-time-zone = "0.1"
 cfb = "0.14"
 # Firefox's legacy-encoding detector, for web text that declares no charset.
@@ -71,7 +72,8 @@ pdf_oxide = { version = "0.3.77", default-features = false, features = ["legacy-
 reqwest = { version = "0.12", default-features = false, features = ["brotli", "deflate", "gzip", "json", "rustls-tls-native-roots", "stream"] }
 # Already in the tree through tokenizers; bounded entity-name admission patterns.
 regex = "1"
-rusqlite = { version = "0.41.1", features = ["backup", "bundled", "hooks"] }
+# `limits` reads SQLITE_LIMIT_LENGTH so a World snapshot is refused before SQLITE_TOOBIG.
+rusqlite = { version = "0.41.1", features = ["backup", "bundled", "hooks", "limits"] }
 rfd = { version = "0.17", features = ["common-controls-v6"] }
 roxmltree = "0.21"
 scraper = "0.24"
@@ -116,7 +118,7 @@ webkit2gtk = "=2.0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "=0.6.2"
 objc2 = "=0.6.5"
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSBitmapImageRep", "NSEvent", "NSImageRep", "NSMenu", "NSMenuItem", "NSPasteboard"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSBitmapImageRep", "NSEvent", "NSImageRep", "NSMenu", "NSMenuItem", "NSPasteboard", "NSRunningApplication"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSBundle", "NSData", "NSDictionary", "NSError", "NSString", "NSAppleEventManager", "NSAppleEventDescriptor"] }
 objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std", "WKWebView", "objc2-app-kit"] }
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger"] }
@@ -130,7 +132,7 @@ tauri-winrt-notification = "=0.8.1"
 webview2-com = "=0.39.1"
 windows = { version = "=0.62.2", features = ["UI_Notifications", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_Variant", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 keyring = { version = "=3.6.3", default-features = false, features = ["windows-native"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Isolation", "Win32_System_Pipes", "Win32_System_SystemServices", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Isolation", "Win32_System_Pipes", "Win32_System_SystemServices", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx"] }
 
 [dev-dependencies]
 tauri = { version = "=2.12.5", features = ["test", "unstable"] }

@@ -20,7 +20,7 @@ function merge(target: ObjectValue, patch: ObjectValue, source?: ConfigSource, s
 export const MOCK_DAILY_ALLOWANCE_DEFAULTS = { background_daily_requests: 2_000, world_chat_daily_requests: 2_000 };
 
 const defaults = (userSkills: boolean): EffectiveConfig => ({
-  ...MOCK_DAILY_ALLOWANCE_DEFAULTS, learning_daily_requests: 400, learning_program_cap: 40,
+  ...MOCK_DAILY_ALLOWANCE_DEFAULTS, learning_daily_requests: 1_000, learning_program_cap: 80,
   appearance: { theme: "system", language: "system", price_colors: "auto" }, models: { hidden_model_profile_ids: [] }, connectors: {},
   chat: { model_profile_id: null, thinking_level: null, run_options: {}, use_memory: true, update_memory: true, deep_research_minutes: 30 },
   skills: Object.fromEntries([...DEFAULT_AGENT_SKILL_IDS, ...(userSkills ? ["skill-creator"] : [])].map(id => [id, { enabled: id !== "skill-creator" }])),

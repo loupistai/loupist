@@ -34,6 +34,7 @@ it("warns that an OpenAI key replaces the ChatGPT sign-in and saves the key once
   expect(within(sheet).getByText("Your key stays on this computer. Requests go straight to OpenAI.")).toBeVisible();
   await user.click(within(sheet).getByRole("button", { name: "Get a key from OpenAI" }));
   expect(consolePage).toHaveBeenCalledWith({ provider: "openai" });
+  expect(await within(sheet).findByText("Opened in browser")).toBeVisible();
   const field = within(sheet).getByLabelText("API key");
   expect(field).toHaveAttribute("type", "password");
   await user.click(within(sheet).getByRole("button", { name: "Show" }));
@@ -216,6 +217,7 @@ it("keeps subscription terms available by keyboard before connecting or billing 
   terms.focus();
   await user.keyboard("{Enter}");
   expect(openExternal).toHaveBeenCalledWith("https://code.claude.com/docs/en/legal-and-compliance");
+  expect(await within(sheet).findByText("Opened in browser")).toBeVisible();
   expect(terms).toBeVisible();
   expect(connect).not.toHaveBeenCalled();
 });
@@ -238,10 +240,10 @@ const connectedGoogleCatalog = (catalog: ModelCatalog): ModelCatalog => ({
 });
 
 it.each([
-  { locale: "en", connected: false, group: "Sign in", label: googleLabel, state: "Connected", note: "Connect your personal Google subscription for text Chat (requires the official Antigravity client)." },
-  { locale: "en", connected: true, group: "Sign in", label: googleLabel, state: "Connected", note: "Connect your personal Google subscription for text Chat (requires the official Antigravity client)." },
-  { locale: "ko", connected: false, group: "로그인", label: "Google Antigravity로 계속하기", state: "연결됨", note: "개인 Google 구독으로 텍스트 채팅을 연결합니다(공식 Antigravity 클라이언트 필요)." },
-  { locale: "ko", connected: true, group: "로그인", label: "Google Antigravity로 계속하기", state: "연결됨", note: "개인 Google 구독으로 텍스트 채팅을 연결합니다(공식 Antigravity 클라이언트 필요)." },
+  { locale: "en", connected: false, group: "Sign in", label: googleLabel, state: "Connected", note: "Connect your personal Google subscription for Chat, research, schedules, and World building (requires the official Antigravity client)." },
+  { locale: "en", connected: true, group: "Sign in", label: googleLabel, state: "Connected", note: "Connect your personal Google subscription for Chat, research, schedules, and World building (requires the official Antigravity client)." },
+  { locale: "ko", connected: false, group: "로그인", label: "Google Antigravity로 계속하기", state: "연결됨", note: "개인 Google 구독으로 채팅, 리서치, 예약 작업 및 월드 구성을 연결합니다(공식 Antigravity 클라이언트 필요)." },
+  { locale: "ko", connected: true, group: "로그인", label: "Google Antigravity로 계속하기", state: "연결됨", note: "개인 Google 구독으로 채팅, 리서치, 예약 작업 및 월드 구성을 연결합니다(공식 Antigravity 클라이언트 필요)." },
 ])("shows a Google sign-in row in $locale with connected=$connected", async ({ locale, connected, group, label, state, note }) => {
   await i18n.changeLanguage(locale);
   try {
@@ -287,8 +289,11 @@ it("checks installation only on entry and guides the user through installing and
   expect(install).toHaveAttribute("href", installUrl);
   await user.click(install);
   expect(await within(sheet).findByRole("alert")).toHaveTextContent(installUrl);
+  expect(within(sheet).queryByText("Opened in browser")).toBeNull();
   await user.click(install);
   expect(browser).toHaveBeenLastCalledWith(installUrl);
+  expect(await within(sheet).findByText("Opened in browser")).toBeVisible();
+  expect(within(sheet).queryByRole("alert")).toBeNull();
 
   await user.click(within(sheet).getByRole("button", { name: "Check again" }));
   expect(await within(sheet).findByRole("button", { name: googleLabel })).toBeEnabled();
@@ -341,7 +346,7 @@ it("disconnects a connected Google account and shows a retryable failure if disc
   vi.spyOn(bridge, "providerRuntimeFiles").mockResolvedValue(["agy"]);
   await user.click(googleRow(sheet));
   expect(within(sheet).getByText("Connected")).toBeVisible();
-  expect(within(sheet).getByText(/available for text Chat only/)).toBeVisible();
+  expect(within(sheet).getByText(/Connected for Chat, research, World building, workspace tools, and schedules/)).toBeVisible();
   expect(await within(sheet).findByRole("button", { name: "Reconnect or switch account" })).toBeEnabled();
   const disconnect = within(sheet).getByRole("button", { name: "Disconnect" });
   await user.click(disconnect);
@@ -351,6 +356,28 @@ it("disconnects a connected Google account and shows a retryable failure if disc
   expect(onCatalogChange).toHaveBeenCalledOnce();
   expect(within(sheet).queryByText("Connected")).toBeNull();
   expect(within(sheet).getByRole("button", { name: googleLabel })).toBeEnabled();
+});
+
+it("keeps the Google sign-in control directly under its description", async () => {
+  const { bridge, user, sheet } = await open({ kind: "picker" });
+  vi.spyOn(bridge, "providerRuntimeFiles").mockResolvedValue(["agy"]);
+  await user.click(googleRow(sheet));
+  const signIn = await within(sheet).findByRole("button", { name: googleLabel });
+  const body = sheet.querySelector<HTMLElement>(".dialog-body")!;
+  const section = signIn.closest<HTMLElement>(".connect-sheet-section")!;
+  const instructions = within(section).getByText(/Sign in with your personal Google account through the official Antigravity CLI/);
+  // Nothing sits between the copy and the control, and the sheet rows stay content-sized
+  // so WKWebView cannot stretch the copy and push the control below the fold.
+  expect(instructions.nextElementSibling).toContainElement(signIn);
+  expect(section.querySelector(".connect-sheet-scroll")).toBeNull();
+  expect(getComputedStyle(body).alignContent).toBe("start");
+  expect(getComputedStyle(body).gridAutoRows).toBe("max-content");
+  expect(getComputedStyle(section).alignContent).toBe("start");
+  expect(getComputedStyle(section).gridAutoRows).toBe("max-content");
+  expect(signIn.closest("[data-connect-sheet]")).toBe(sheet);
+  await user.click(within(sheet).getByRole("button", { name: "All ways" }));
+  await user.click(within(sheet).getByRole("button", { name: "Anthropic" }));
+  expect(getComputedStyle(sheet.querySelector(".dialog-body")!).display).toBe("flex");
 });
 
 it("links the official Google session through its own provider without requesting an API key", async () => {

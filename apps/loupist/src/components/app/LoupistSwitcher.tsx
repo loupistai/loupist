@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ChevronsUpDownIcon, PlusIcon, Settings2Icon } from "lucide-react";
 import i18n, { useTranslation } from "@/i18n";
 import { formatNumber } from "@/i18n/format";
@@ -15,13 +15,14 @@ import { LoupistAvatar } from "./LoupistAvatar";
  * The first thing in the sidebar: the current Loupist's face, name and focus. The row opens
  * the switcher, which lists every Loupist, its settings and New Loupist.
  */
-export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCounts, iconOnly, active = false, onSelect, onCreate, onSettings }: {
+export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCounts, iconOnly, active = false, locationKey, onSelect, onCreate, onSettings }: {
   loupist: LoupistSummary;
   loupists: LoupistSummary[];
   runningLoupists: ReadonlySet<string>;
   unreadCounts: Record<string, number>;
   iconOnly: boolean;
   active?: boolean;
+  locationKey: string;
   onSelect: (id: string) => void;
   onCreate: () => void;
   onSettings: () => void;
@@ -29,16 +30,57 @@ export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCoun
   useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [tooltipOpen, setTooltipOpen] = useState(false);
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const windowFocused = useRef(document.hasFocus());
+  const dismissTooltip = useCallback(() => {
+    window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = undefined;
+    setTooltipOpen(false);
+  }, []);
+  useLayoutEffect(() => {
+    dismissTooltip();
+    const onBlur = () => { windowFocused.current = false; dismissTooltip(); };
+    const onFocus = () => { windowFocused.current = true; };
+    const onVisibility = () => { if (document.hidden) dismissTooltip(); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") dismissTooltip(); };
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearTimeout(hoverTimer.current);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [dismissTooltip, loupist.id, iconOnly, locationKey]);
   const { label, distinction } = loupistIdentity(loupist, loupists);
   const focus = distinction || loupist.philosophy.trim();
   // Unread scheduled results for the current Loupist show on its Schedule row; the switcher marks the others.
   const otherUnread = loupists.some(item => item.id !== loupist.id && (unreadCounts[item.id] ?? 0) > 0);
-  const tooltipSide = iconOnly ? "right" : "bottom";
+  // The menu may open to the right on the icon rail. The tooltip always opens
+  // below: a right-side tooltip is clamped to the trigger's bottom edge, which
+  // is the window-control band on Linux and Windows (no macOS titlebar spacer).
+  const menuSide = iconOnly ? "right" : "bottom";
   return <nav className="loupist-header-selector" data-testid="loupist-header-selector" aria-label={i18n.t("app:shell.loupists")}>
     <TooltipProvider delayDuration={300}>
-      <DropdownMenu open={menuOpen} onOpenChange={(next) => { setMenuOpen(next); if (next) setTooltipOpen(false); }}>
-        <Tooltip open={!menuOpen && tooltipOpen} onOpenChange={(next) => setTooltipOpen(menuOpen ? false : next)}>
-          <TooltipTrigger asChild>
+      <DropdownMenu open={menuOpen} onOpenChange={(next) => { setMenuOpen(next); if (next) dismissTooltip(); }}>
+        <Tooltip open={!menuOpen && tooltipOpen} onOpenChange={next => setTooltipOpen(next && !menuOpen && windowFocused.current && !document.hidden)}>
+          <TooltipTrigger asChild
+            onFocus={() => { windowFocused.current = document.hasFocus(); }}
+            onBlur={dismissTooltip}
+            onPointerLeave={dismissTooltip}
+            onPointerMove={event => {
+              // Own the hover delay so window blur and navigation can cancel it.
+              event.preventDefault();
+              if (event.pointerType === "touch" || !windowFocused.current || document.hidden
+                || menuOpen || tooltipOpen || hoverTimer.current !== undefined) return;
+              hoverTimer.current = window.setTimeout(() => {
+                hoverTimer.current = undefined;
+                if (windowFocused.current && !document.hidden) setTooltipOpen(true);
+              }, 300);
+            }}>
             <DropdownMenuTrigger asChild>
               <button type="button" className="loupist-header-identity" data-testid="loupist-header-identity" data-loupist-id={loupist.id} data-active={active || undefined}
                 aria-label={iconOnly || distinction ? label : undefined}>
@@ -54,15 +96,15 @@ export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCoun
             </DropdownMenuTrigger>
           </TooltipTrigger>
           <TooltipContent
-            side={tooltipSide}
+            side="bottom"
             align="start"
-            sideOffset={6}
-            collisionPadding={{ top: 52, right: 8, bottom: 8, left: 8 }}
+            sideOffset={12}
+            collisionPadding={{ top: 56, right: 8, bottom: 8, left: 8 }}
           >
             {i18n.t("app:shell.switchLoupist")}
           </TooltipContent>
         </Tooltip>
-        <DropdownMenuContent className="loupist-switcher-menu" align="start" side={tooltipSide}>
+        <DropdownMenuContent className="loupist-switcher-menu" align="start" side={menuSide}>
         <DropdownMenuLabel>{i18n.t("app:shell.loupists")}</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={loupist.id}>
           {loupists.map(item => {

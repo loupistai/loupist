@@ -577,13 +577,13 @@ it("uses Schedule's localized title on Bot cards and keeps a custom task with th
 
 it("keeps finished answers readable during a run and disables editing", async () => {
   const created_at = "2026-10-03T00:00:00Z";
-  const source = evidenceFixture({ id: "ev_filing", title: "Annual filing", excerpt: "The closing price was $42.10." });
+  const source = evidenceFixture({ id: "ev_filing", title: "Annual filing", excerpt: "The closing price was $42.30." });
   const props = viewProps([
     { id: "question", created_at, role: "user", content: "What is a closing price?", status: "complete" },
     { id: "finished", created_at, role: "assistant", content: "The final traded price was [$42.30](#evidence-ev_filing).", status: "complete",
       memory_update: { status: "applied", commitId: "save", changes: [{ kind: "Source", recordId: "filing", title: "Saved filing", operation: "create",
         lesson: "", basis: "", futureUse: "", knowledge: { kind: "source", recordId: "filing", revisionId: "rev", objectId: "filing" } }] },
-      evidence_refs: [source], number_checks: [{ text: "$42.30", evidence_id: source.id, link_index: 0, status: "not_found", kind: "passage" }] },
+      evidence_refs: [source], number_checks: [{ text: "$42.30", evidence_id: source.id, link_index: 0, status: "matched", kind: "passage" }] },
     { id: "followup", created_at, role: "user", content: "And last year?", status: "complete" },
     { id: "running", created_at, role: "assistant", content: "Looking at last year.", status: "streaming" },
   ]);
@@ -603,7 +603,7 @@ it("keeps finished answers readable during a run and disables editing", async ()
   await user.click(earlier.getByRole("button", { name: "Memory · 1 learned" }));
   await user.click(earlier.getByRole("button", { name: "Saved 1 source" }));
   expect(earlier.getByRole("list", { name: "Saved in this answer" })).toHaveTextContent("Saved filing");
-  await user.click(earlier.getByRole("button", { name: "1 source" }));
+  await user.click(earlier.getByRole("button", { name: "1 figure checked · 1 source" }));
   const activity = await screen.findByTestId("activity-sheet");
   const sources = within(activity).getByRole("heading", { name: /What it read/ }).closest("section")!;
   await user.click(within(sources).getByRole("button", { name: /Annual filing/ }));

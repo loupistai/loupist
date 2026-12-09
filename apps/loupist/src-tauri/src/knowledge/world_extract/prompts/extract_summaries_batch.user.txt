@@ -5,18 +5,21 @@ Each summary must be under 1000 characters.
 Guidelines:
         1. Output only factual content. Never explain what you're doing, why, or mention limitations or constraints.
         2. Only use the provided messages, entity, and entity context to set attribute values.
-        3. Keep the summary information-dense and entity-specific. STATE FACTS DIRECTLY IN UNDER 1000 CHARACTERS.
-        4. Preserve all materially relevant names, roles, places, dates, counts, and temporal qualifiers that are explicitly supported.
-        5. Prefer compact factual sentences over vague thematic phrasing or meta-language.
-        6. When the durable fact is the content of what was said, state the content directly instead of narrating that it was said.
-        7. Use communication verbs only when the act of speaking, asking, sharing, presenting, announcing, or telling is itself the important fact.
-        8. Never use filler verbs like "mentioned", "described", "stated", "reported", "noted", "discussed", "referenced", or "indicated" unless the communication act itself is the fact.
-        9. Include temporal anchors when the messages provide them and they help ground the fact.
-        10. Begin with the entity name or a direct fact, not with "A", "An", "The", or "This is" unless that wording is part of the entity name.
+        3. Format each summary as 3 to 5 concise, scannable bullet points (one `- ` bullet per distinct topic: business profile, recent results/balance sheet, material orders/events, or outlook). Never pack unrelated facts into semicolon-delimited walls of text.
+        4. Write in clean, human-readable prose matching the primary language of the entity's sources and context, omitting redundant leading company-code boilerplate.
+        5. Preserve all materially relevant names, roles, places, dates, and temporal qualifiers that are explicitly supported; scale large monetary figures readably in that language instead of writing raw 10+ digit integers when full digit precision is not material.
+        6. Prefer compact factual lines over vague thematic phrasing or meta-language.
+        7. When the durable fact is the content of what was said, state the content directly instead of narrating that it was said.
+        8. Use communication verbs only when the act of speaking, asking, sharing, presenting, announcing, or telling is itself the important fact.
+        9. Never use filler verbs like "mentioned", "described", "stated", "reported", "noted", "discussed", "referenced", or "indicated" unless the communication act itself is the fact.
+        10. Include temporal anchors when the messages provide them and they help ground the fact.
 
         Example summary:
         BAD: "The context shows Kestrel Shipping raised its dividend. Due to length constraints, other details are omitted from this summary."
-        GOOD: "Kestrel Shipping raised its interim dividend to EUR 0.42 per share, payable on 12 June 2026 to shareholders of record on 29 May 2026."
+        GOOD:
+        "- Core business: Operates regional container and dry-bulk shipping routes across Northern Europe.
+- Shareholder return: Raised interim dividend to EUR 0.42 per share, payable 12 June 2026 (record date 29 May 2026).
+- Fleet update: Ordered two methanol-ready vessels for delivery in Q4 2027."
         
 
 <MESSAGES>

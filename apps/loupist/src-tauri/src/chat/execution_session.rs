@@ -131,24 +131,17 @@ impl ChatExecutionSession {
     /// Durably quarantines this Chat's cache after a Pi process group could
     /// not be confirmed stopped. The marker survives a later cold-cache wipe
     /// and is resolved before any future launch is allowed to reuse the cache.
+    #[cfg(unix)]
     pub fn record_unconfirmed_pi_stop(&self, process_group_id: i32) -> Result<(), CommandError> {
-        #[cfg(unix)]
-        {
-            self.validate_current_binding()
-                .map_err(|_| pi_quarantine_unavailable())?;
-            write_unconfirmed_pi_stop(
-                self.runtime_directory_guard
-                    .as_ref()
-                    .ok_or_else(pi_quarantine_unavailable)?,
-                process_group_id,
-            )
-            .map_err(|_| pi_quarantine_unavailable())
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = process_group_id;
-            Ok(())
-        }
+        self.validate_current_binding()
+            .map_err(|_| pi_quarantine_unavailable())?;
+        write_unconfirmed_pi_stop(
+            self.runtime_directory_guard
+                .as_ref()
+                .ok_or_else(pi_quarantine_unavailable)?,
+            process_group_id,
+        )
+        .map_err(|_| pi_quarantine_unavailable())
     }
 
     /// Resolves the durable Pi-stop quarantine before a launch or cold cache

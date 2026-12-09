@@ -19,7 +19,7 @@ pub(crate) fn ensure_visible(state: &AppState, loupist_id: &str) -> Result<(), C
 
 pub(crate) fn validate_draft(state: &AppState, draft: &TaskDraft) -> Result<(), CommandError> {
     draft.validate().map_err(map_store)?;
-    state.pi_execution(
+    state.chat_execution(
         &draft.model_profile_id,
         &draft.thinking_level,
         &draft.run_options,

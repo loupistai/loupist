@@ -63,6 +63,8 @@ it("keeps last-known rows unavailable through a failed profile read and enables 
   expect(screen.getByText(/Some requests could not be updated/)).toBeVisible();
   expect(screen.getByRole("button", { name: /Review margins/ })).toBeDisabled();
   expect(entry).toHaveAccessibleName("Needs you · 1 (last known)");
+  expect(within(entry).getByText("1+")).toBeVisible();
+  expect(entry).not.toHaveTextContent("?");
   act(() => publish({ unavailableScopes: [] }));
   await userEvent.click(screen.getByRole("button", { name: /Review margins/ }));
   expect(navigate).toHaveBeenCalledWith(row);
@@ -104,6 +106,13 @@ it("gives quiet and loud watches their actual actions", async () => {
   await userEvent.click(await screen.findByRole("button", { name: "Needs you · 2" }));
   expect(screen.getByRole("button", { name: "Pause" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Deliver quietly" })).toBeVisible();
+});
+
+it("shows the last-known count with a plus and keeps the question mark out of the badge", () => {
+  render(<NeedsAttention count={3} incomplete onOpen={vi.fn()} />);
+  const entry = screen.getByRole("button", { name: "Needs you · 3 (last known)" });
+  expect(within(entry).getByText("3+")).toBeVisible();
+  expect(entry).not.toHaveTextContent("?");
 });
 
 it("keeps the count accessible in compact mode and offers an empty worklist", async () => {

@@ -455,6 +455,7 @@ fn reopen_directory_for_enumeration(directory: &File) -> io::Result<File> {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) enum DirectoryWalkError<E> {
     Io(io::Error),
     Visitor(E),

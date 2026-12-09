@@ -26,7 +26,7 @@ value they want.
 Cite at least one acknowledged Source, World or Lens read; a same-turn
 `source_save` saveRef counts. A `thesis {asset, role}` needs no read and records either why the user follows the asset (`reason`) or a level that would change their mind (`line`, with a `check` whose `byDate` is optional). Only lines are tested against later figures, so a stated level is never saved as a reason. A message that gives both is two `journal_save` calls, the reason first.
 
-Tell the user what was recorded.
+Confirm the recorded stance briefly without duplicating the save receipt; note any draft check awaiting acceptance or untracked level.
 
 ## Revisit with facts
 

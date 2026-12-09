@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { LoaderCircleIcon } from "lucide-react";
 import { useTranslation } from "@/i18n";
-import { ExternalLinkError, useExternalLink } from "@/components/navigation/ExternalLinkError";
+import { ExternalLinkError, ExternalLinkOpened, useExternalLink } from "@/components/navigation/ExternalLinkError";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import type { ClientCheck, OfficialClient } from "@/contracts/generated";
@@ -58,6 +58,7 @@ export function OfficialClientCheck({ client, checkClient, disabled, onChecking 
 export function ClaudeClientHelp({ actions, disabled }: { actions: ClientActions; disabled?: boolean }) {
   const { t } = useTranslation("onboarding");
   const browser = useExternalLink(actions.openExternalUrl);
+  const terms = "https://code.claude.com/docs/en/legal-and-compliance";
   const [status, setStatus] = useState<"idle" | "checking" | "found" | "missing" | "failed">("idle");
   const [checkingProtocol, setCheckingProtocol] = useState(false);
   const check = async () => {
@@ -67,7 +68,10 @@ export function ClaudeClientHelp({ actions, disabled }: { actions: ClientActions
   };
   return <Disclosure className="connect-dev-help" title={t("wizard.claudeSubscriptionTitle")}>
     <p className="connect-meta">{t("wizard.claudeSubscriptionHelp")}</p>
-    <a className="connect-link" href="https://code.claude.com/docs/en/legal-and-compliance" onClick={event => { event.preventDefault(); void browser.open(event.currentTarget.href); }}>{t("wizard.claudeTerms")}</a>
+    <div className="connect-link-row">
+      <a className="connect-link" href={terms} onClick={event => { event.preventDefault(); void browser.open(event.currentTarget.href); }}>{t("wizard.claudeTerms")}</a>
+      <ExternalLinkOpened active={browser.openedMark === terms} />
+    </div>
     <ExternalLinkError url={browser.failedUrl} />
     <div className="connect-actions connect-actions-start">
       <Button type="button" variant="outline" size="sm" disabled={disabled || status === "checking" || checkingProtocol} onClick={() => void check()}>{t("wizard.checkClients")}</Button>

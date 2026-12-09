@@ -6,8 +6,7 @@ import { checkFor, looksLikeNumber } from "../../chat/numberChecks";
 import { evidenceLinkStarts } from "../../chat/evidenceLinkOrder";
 import { keepNumberParticles } from "../../chat/keepParticles";
 import { evidenceLinkAliases } from "../../chat/evidenceLinkAliases";
-import { CitationChip, UnavailableCitation, UnlinkedFigure } from "../chat/CitationChip";
-import { replayWarning } from "../chat/FigureWarnings";
+import { CitationChip, UnavailableCitation } from "../chat/CitationChip";
 import { NumberChip, PendingNumber } from "../chat/NumberChip";
 import { useTurn } from "../chat/TurnProvider";
 import { useOpen, useOpenProps } from "../navigation/Open";
@@ -94,11 +93,10 @@ function EvidenceLink({ href, start, children }: { href: string; start?: number;
   const ordinal = start === undefined || !block ? -1 : block.starts.indexOf(start);
   const check = checkFor(numberChecks, block && ordinal >= 0 ? block.base + ordinal : undefined, evidenceId, linkText);
   if (!evidence) {
+    if (check) return <>{children}</>;
     const artifactId = artifactLinks.get(href);
-    const reason = check?.comparisonReplay?.reason === "evidence_unavailable" ? replayWarning(check) : undefined;
     return artifactId ? <ProseLink to={{ kind: "artifact-link", artifactId }} title={nodeText(children)}>{children}</ProseLink>
-      : check?.status === "unlinked" ? <UnlinkedFigure>{children}</UnlinkedFigure>
-      : <UnavailableCitation reason={reason}>{children}</UnavailableCitation>;
+      : <UnavailableCitation>{children}</UnavailableCitation>;
   }
   if (check) return <NumberChip check={check} checks={numberChecks} evidence={evidence} evidenceRefs={evidenceRefs} asOf={turn?.asOf}>{children}</NumberChip>;
   if (streaming && looksLikeNumber(linkText)) return <PendingNumber>{children}</PendingNumber>;

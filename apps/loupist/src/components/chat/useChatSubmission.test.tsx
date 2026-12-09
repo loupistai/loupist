@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Chat } from "@ai-sdk/react";
 import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import i18n, { useTranslation } from "@/i18n";
-import { emptyChatThread } from "../../app/emptyChat";
+import { EMPTY_CHAT_THREAD_ID, emptyChatThread } from "../../app/emptyChat";
+import { useChatViewModel } from "../../app/useChatViewModel";
 import { MOCK_LOUPISTS } from "../../bridge/mock/fixtures";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { MEMORY_BUSY, OFFLINE_WAIT, REPLY_FAILED, REPLY_STOPPED } from "../../chat/draftSession";
@@ -14,6 +15,11 @@ import { toLoupistUIMessage, type LoupistUIMessage } from "../../chat/ai-sdk";
 import { useLoupistChat } from "../../chat/useLoupistChat";
 import { deliveredSteerMessage } from "../../chat/visibleSteers";
 import type { ChatControlReceipt, ChatMessage, ChatThread, LoupistBridge, ModelCatalog } from "../../types";
+import { useChatDrafts } from "../../app/useChatDrafts";
+import { usePersistedChatDraft } from "../../app/usePersistedChatDraft";
+import { chatSessionKey } from "../../chat/sessionRegistry";
+import { LoupistChatItem } from "../app/LoupistChatItem";
+import { SidebarProvider } from "@/components/ui/sidebar";
 import { useChatSubmission } from "./useChatSubmission";
 
 const catalog = {
@@ -437,6 +443,271 @@ describe("useChatSubmission", () => {
     await act(async () => { expect(await api.send!("look at cash")).toBe(true); });
     expect(steer).toHaveBeenCalledWith("look at cash", expect.any(String), "run");
     expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("clears the sidebar draft dot and the saved draft while Guide now is still awaiting acknowledgment", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const thread: ChatThread = { ...emptyChatThread(loupist.id), id: "inventory", title: "Inventory" };
+    const text = "Check inventory days";
+    const identity = { loupist_id: loupist.id, thread_id: thread.id };
+    let release: (receipt: ChatControlReceipt) => void = () => {};
+    const steer = vi.fn((sent: string, clientId: string) => new Promise<ChatControlReceipt>((resolve) => {
+      release = () => resolve(steerReceipt("ack", sent, clientId));
+    }));
+    const api: { send?: () => Promise<boolean>; setPrompt?: (value: string) => void; prompt?: string; unsent?: string[] } = {};
+    function GuideNow() {
+      const drafts = useChatDrafts();
+      const key = chatSessionKey(loupist.id, thread.id);
+      const draft = drafts.get(key);
+      const writes = useRef(Promise.resolve());
+      usePersistedChatDraft(
+        bridge, draft, key, loupist.id, thread.id, undefined, () => {}, drafts.refresh, writes, drafts.subscribePrompt,
+      );
+      const unsent = useSyncExternalStore(drafts.unsentStore.subscribe, drafts.unsentStore.getSnapshot);
+      const submission = useChatSubmission({
+        bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
+        messages: [{ id: "asst", role: "assistant", content: "Writing", created_at: "2026-11-01T00:00:00Z", status: "streaming" }],
+        isRunning: true, memorySaving: false, submit: vi.fn(), steer, retryLast: vi.fn(),
+        replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(), onCreateThread: vi.fn(),
+        knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
+        sessionDrafts: drafts.getSession(loupist.id), draft, onDraftChange: (prompt) => drafts.setPrompt(key, prompt),
+      });
+      api.send = () => submission.send();
+      api.setPrompt = submission.setPrompt;
+      api.prompt = submission.prompt;
+      api.unsent = Array.from(unsent);
+      return (
+        <SidebarProvider>
+          <LoupistChatItem
+            thread={thread} active={false} running={false} draft={unsent.has(key)}
+            onSelect={() => {}} onRename={() => {}} onDelete={() => {}}
+          />
+        </SidebarProvider>
+      );
+    }
+    const view = render(<GuideNow />);
+    act(() => api.setPrompt!(text));
+    await waitFor(async () => {
+      expect(view.container.querySelector(".loupist-draft-dot")).toBeInTheDocument();
+      expect((await bridge.chatDraftRead(identity))?.prompt).toBe(text);
+    });
+    let pending!: Promise<boolean>;
+    act(() => { pending = api.send!(); });
+    await waitFor(async () => {
+      expect(view.container.querySelector(".loupist-draft-dot")).not.toBeInTheDocument();
+      expect((await bridge.chatDraftRead(identity))?.prompt).toBe("");
+    });
+    expect(api.prompt).toBe("");
+    expect(steer).toHaveBeenCalledOnce();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 750)); });
+    expect(view.container.querySelector(".loupist-draft-dot")).not.toBeInTheDocument();
+    expect((await bridge.chatDraftRead(identity))?.prompt).toBe("");
+    await act(async () => {
+      release(steerReceipt("ack", text, steer.mock.calls[0]![1]));
+      expect(await pending).toBe(true);
+    });
+    expect(view.container.querySelector(".loupist-draft-dot")).not.toBeInTheDocument();
+    expect((await bridge.chatDraftRead(identity))?.prompt).toBe("");
+    view.unmount();
+  });
+
+  it("clears composer, durable draft storage, and sidebar draft dot when the first send adopts an empty thread", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const empty = emptyChatThread(loupist.id);
+    const created: ChatThread = { ...empty, id: "first-adopted-thread", title: "Revenue mix" };
+    const emptyKey = chatSessionKey(loupist.id, EMPTY_CHAT_THREAD_ID);
+    const savedKey = chatSessionKey(loupist.id, created.id);
+    const emptyIdentity = { loupist_id: loupist.id, thread_id: EMPTY_CHAT_THREAD_ID };
+    const savedIdentity = { loupist_id: loupist.id, thread_id: created.id };
+    const firstPrompt = "Analyze Q4 revenue mix";
+    const submit = vi.fn(async (_threadId: string, _text: string) => ({ accepted: true as const, runId: "first-run" }));
+    const api: { send?: () => Promise<boolean>; setPrompt?: (value: string) => void; prompt?: string; unsent?: string[] } = {};
+
+    function FirstSendAdoption() {
+      const [activeThreadId, setActiveThreadId] = useState<string>(EMPTY_CHAT_THREAD_ID);
+      const [threads, setThreads] = useState<ChatThread[]>([]);
+      const drafts = useChatDrafts();
+      const draftWrites = useRef(Promise.resolve());
+      const fileWrites = useRef(Promise.resolve());
+      const effectiveChatKey = chatSessionKey(loupist.id, activeThreadId);
+      const activeDraft = drafts.get(effectiveChatKey);
+      usePersistedChatDraft(
+        bridge,
+        activeDraft,
+        effectiveChatKey,
+        loupist.id,
+        activeThreadId,
+        undefined,
+        () => {},
+        drafts.refresh,
+        draftWrites,
+        drafts.subscribePrompt,
+      );
+      const unsent = useSyncExternalStore(drafts.unsentStore.subscribe, drafts.unsentStore.getSnapshot);
+      const viewModel = useChatViewModel({
+        bridge,
+        active: true,
+        theme: "dark",
+        selectedLoupist: loupist,
+        activeChat: chat,
+        recoveredChat: undefined,
+        threads,
+        activeThreadId,
+        effectiveThreadId: activeThreadId,
+        persistedThreadId: activeThreadId === EMPTY_CHAT_THREAD_ID ? null : activeThreadId,
+        effectiveChatKey,
+        activeDraft,
+        draftSaveError: null,
+        progressFocus: null,
+        chat: {
+          setThreadsForLoupist: vi.fn(),
+          setActiveThreadForLoupist: vi.fn(),
+          runRegistry: { abortRecoveredChat: vi.fn(), waitForMemory: vi.fn() },
+          chatRegistry: { watchHosted: vi.fn(() => () => {}) },
+          pendingSaves: undefined,
+          botInbox: undefined,
+        },
+        model: {
+          catalog,
+          selections: {},
+          lastSentLoaded: true,
+          lastSent: undefined,
+          selectionReadError: null,
+          needsVisibleModels: false,
+          restoreSelection: vi.fn(),
+          moveSelection: vi.fn(),
+          changeSelection: vi.fn(),
+          resetSelection: vi.fn(),
+          acknowledgeModelNotice: vi.fn(),
+          saveSent: vi.fn(async () => {
+            // Yield a macrotask so React commits the adopted thread render before applyCleanup runs,
+            // matching real native persistence timing.
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          }),
+        },
+        configuration: {
+          snapshot: {
+            modelSelection: { model: catalog.models[0], is_default: false, thinking_level: "low", run_controls: [], run_options: {} },
+            diagnostics: [],
+            effective: { chat: { use_memory: true, update_memory: true, thinking_level: "low", run_options: {} }, models: { hidden_model_profile_ids: [] }, skills: {} },
+          },
+          error: undefined,
+          reload: async () => null,
+        },
+        loupist: { recordLastModel: vi.fn() },
+        workspace: { selectedArtifacts: {}, selectArtifactForChat: vi.fn(), consumeArtifactForChat: vi.fn() },
+        drafts,
+        threadActions: {
+          createThreadForLoupist: async () => {
+            setThreads([created]);
+            setActiveThreadId(created.id);
+            return created;
+          },
+          renameThread: vi.fn(),
+        },
+        draftWrites,
+        fileWrites,
+        refreshKnowledge: vi.fn(),
+        onOpenModelSettings: vi.fn(),
+        onOpenChatPreferences: vi.fn(),
+        onOpenFollowing: vi.fn(),
+      } as unknown as Parameters<typeof useChatViewModel>[0])!;
+
+      const activeThread = threads.find((thread) => thread.id === activeThreadId) ?? empty;
+      const submission = useChatSubmission({
+        bridge,
+        chat,
+        loupist,
+        threads,
+        activeThread,
+        activeThreadId,
+        messages: [],
+        isRunning: false,
+        memorySaving: false,
+        submit,
+        steer: vi.fn(),
+        retryLast: vi.fn(),
+        replaceThread: vi.fn(),
+        deepSkillEnabled: false,
+        onOpenChat: vi.fn(),
+        onCreateThread: viewModel.onCreateThread,
+        knowledgePins: [],
+        modelCatalog: catalog,
+        modelSelection,
+        onModelUsed: vi.fn(),
+        onStoreComposerModel: viewModel.onStoreComposerModel,
+        sessionDrafts: viewModel.sessionDrafts,
+        draft: viewModel.draft,
+        draftRevision: viewModel.draftRevision,
+        initialPrompt: viewModel.initialPrompt,
+        onDraftChange: viewModel.onDraftChange,
+      });
+
+      api.send = () => submission.send();
+      api.setPrompt = submission.setPrompt;
+      api.prompt = submission.prompt;
+      api.unsent = Array.from(unsent);
+
+      return (
+        <SidebarProvider>
+          <textarea
+            aria-label="Message Loupist"
+            value={submission.prompt}
+            onChange={(event) => submission.setPrompt(event.target.value)}
+          />
+          <div data-testid="empty-dot">{unsent.has(emptyKey) ? "dot" : ""}</div>
+          {threads.map((thread) => (
+            <LoupistChatItem
+              key={thread.id}
+              thread={thread}
+              active={activeThreadId === thread.id}
+              running={false}
+              draft={unsent.has(chatSessionKey(loupist.id, thread.id))}
+              onSelect={() => {}}
+              onRename={() => {}}
+              onDelete={() => {}}
+            />
+          ))}
+        </SidebarProvider>
+      );
+    }
+
+    const view = render(<FirstSendAdoption />);
+    act(() => api.setPrompt!(firstPrompt));
+    await waitFor(async () => {
+      expect(screen.getByRole("textbox", { name: "Message Loupist" })).toHaveValue(firstPrompt);
+      expect(screen.getByTestId("empty-dot")).toHaveTextContent("dot");
+      expect((await bridge.chatDraftRead(emptyIdentity))?.prompt).toBe(firstPrompt);
+    });
+
+    await act(async () => {
+      expect(await api.send!()).toBe(true);
+    });
+
+    await waitFor(async () => {
+      expect(submit).toHaveBeenCalledOnce();
+      expect(submit.mock.calls[0]?.[0]).toBe(created.id);
+      expect(submit.mock.calls[0]?.[1]).toBe(firstPrompt);
+      expect(screen.getByRole("textbox", { name: "Message Loupist" })).toHaveValue("");
+      expect(api.prompt).toBe("");
+      expect(api.unsent).toEqual([]);
+      expect(screen.getByTestId("empty-dot")).toHaveTextContent("");
+      expect(view.container.querySelector(".loupist-draft-dot")).not.toBeInTheDocument();
+      expect((await bridge.chatDraftRead(savedIdentity))?.prompt ?? "").toBe("");
+      expect((await bridge.chatDraftRead(emptyIdentity))?.prompt ?? "").toBe("");
+    });
+
+    // Stay cleared past the persistence debounce / drain window.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 750)); });
+    expect(screen.getByRole("textbox", { name: "Message Loupist" })).toHaveValue("");
+    expect(api.prompt).toBe("");
+    expect(api.unsent).toEqual([]);
+    expect(screen.getByTestId("empty-dot")).toHaveTextContent("");
+    expect(view.container.querySelector(".loupist-draft-dot")).not.toBeInTheDocument();
+    expect((await bridge.chatDraftRead(savedIdentity))?.prompt ?? "").toBe("");
+    expect((await bridge.chatDraftRead(emptyIdentity))?.prompt ?? "").toBe("");
+    expect(savedKey).not.toBe(emptyKey);
+    view.unmount();
   });
 
   it("restores a lost-receipt draft on return to the thread and retries with its original client ID", async () => {

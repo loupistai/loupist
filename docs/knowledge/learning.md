@@ -6,8 +6,8 @@ run opens a fresh research session, with the most recent completed run as the
 starting point for changes. A failed or stopped run keeps the previous starting
 point. That start is what `world_changes` calls `previous_run`, and the feed
 reports `first_run` true until a run of the program has succeeded. Each
-Loupist can enable up to 20 programs. Its config's `learning_program_cap`
-sets this from 1 to 50.
+Loupist can enable 80 programs by default. Its config's `learning_program_cap`
+sets this from 1 to 150.
 
 Track daily creates one program for a followed asset. After the first run,
 it runs on weekdays at 06:30 in the local time zone at activation. It checks for material
@@ -42,7 +42,7 @@ fallback answers `schedule_list.local_timezone` and sets the daily digest time.
 ## Budget and delivery
 
 One program can run at a time across the app. The allowance view reports whether
-that slot is occupied. The default learning allowance is 400 requests per Loupist per local day,
+that slot is occupied. The default learning allowance is 1,000 requests per Loupist per local day,
 within the shared background allowance.
 The Loupist's config sets this as `learning_daily_requests`. At 0 every
 learning run is held for the allowance. Any other value must be at least

@@ -85,6 +85,11 @@ fn e2e_provider_failures_emit_only_fixed_categories_and_details() {
             "unclassified",
         ),
         (
+            "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.",
+            "rate_limit",
+            "plan_limit",
+        ),
+        (
             "fetch failed private-token-never-emit",
             "transport",
             "unclassified",

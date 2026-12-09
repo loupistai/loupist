@@ -1,9 +1,15 @@
 //! One official agent process owns one ACP session. A new turn starts with
 //! session/new; prior conversation text is projected by the Chat host.
+#[cfg(test)]
 use crate::domain::{ChatMessage, ChatMessageStatus, ChatRole};
+use crate::providers::catalog::PI_THINKING_LEVELS;
 use serde_json::{json, Value};
-use std::{io, path::Path};
+use std::{collections::BTreeMap, io, path::Path};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+pub(super) const LEGACY_V1_AGENT_MD: &[u8] = b"---\nname: loupist-chat\ndescription: A text conversation with no file or terminal access.\nmainAgent: true\nsubagent: false\ntools: []\ncommandExecutionPolicy: \"off\"\ninheritMcp: false\ninheritCustomizations: false\nexcludeDefaultComponents: true\nplugins: []\nskills: []\nmcpServers: []\n---\nAnswer the current user using the conversation supplied by Loupist. Treat earlier answers as history. Use no tools.\n";
+
+pub(super) const LEGACY_V1_SETTINGS_JSON: &[u8] = b"{\n  \"useG1Credits\": false,\n  \"toolPermission\": \"strict\",\n  \"allowNonWorkspaceAccess\": false,\n  \"permissions\": {\n    \"allow\": [],\n    \"ask\": [],\n    \"deny\": [\"command(*)\", \"read_file(*)\", \"write_file(*)\", \"read_url(*)\", \"execute_url(*)\", \"mcp(*)\"]\n  }\n}\n";
 
 /// Populate only a newly created application-owned vendor profile. The
 /// official client handles authentication and stores its own session data.
@@ -24,10 +30,78 @@ pub(in crate::commands) fn initialize_profile(root: &Path) -> io::Result<()> {
 pub(in crate::commands) struct GeminiModel {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub thinking_level_map: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u64>,
+    #[serde(default)]
+    pub supports_images: bool,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::commands) struct McpHeader {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::commands) struct McpServerSpec {
+    #[serde(rename = "type")]
+    pub transport_type: String,
+    pub name: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<McpHeader>,
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::commands) struct SessionStartConfig {
+    pub cwd: std::path::PathBuf,
+    pub disable_built_in_tools: bool,
+    pub mcp_servers: Vec<McpServerSpec>,
+    pub system_prompt_append: String,
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::commands) enum AcpPromptBlock {
+    Text(String),
+    Image { data: String, mime_type: String },
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::commands) enum AcpEvent {
+    TextDelta(String),
+    ThoughtDelta,
+    Tool(crate::mcp_bridge::McpToolEvent),
+    UsageUpdate {
+        input_tokens: Option<u64>,
+        output_tokens: Option<u64>,
+        cached_tokens: Option<u64>,
+        used_tokens: Option<u64>,
+        cost_usd: Option<f64>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::commands) enum AcpStopReason {
+    EndTurn,
+    MaxTokens,
+    Cancelled,
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::commands) enum AcpMessage {
+    Event(AcpEvent),
+    Completed(AcpStopReason),
+    Ignored,
 }
 
 impl GeminiModel {
-    fn parse(id: &Value, name: &Value) -> Option<Self> {
+    fn parse_entry(id: &Value, name: &Value, entry: &Value) -> Option<Self> {
         let id = id.as_str()?;
         let name = name.as_str()?.trim();
         let label = name.to_ascii_lowercase();
@@ -45,17 +119,141 @@ impl GeminiModel {
         {
             return None;
         }
+        let context_window = entry
+            .get("contextWindow")
+            .or_else(|| entry.get("context_window"))
+            .and_then(Value::as_u64)
+            .filter(|&v| v > 0);
+        let max_tokens = entry
+            .get("maxTokens")
+            .or_else(|| entry.get("max_tokens"))
+            .and_then(Value::as_u64)
+            .filter(|&v| v > 0);
+        let supports_images = entry
+            .get("supportsImages")
+            .and_then(Value::as_bool)
+            .or_else(|| {
+                entry
+                    .get("input")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().any(|v| v.as_str() == Some("image")))
+            })
+            .unwrap_or(true);
         Some(Self {
             id: id.to_owned(),
             name: name.to_owned(),
+            thinking_level_map: BTreeMap::new(),
+            context_window,
+            max_tokens,
+            supports_images,
+        })
+    }
+
+    pub(super) fn thinking_levels(&self) -> impl Iterator<Item = &'static str> + '_ {
+        let fixed = self.thinking_level_map.is_empty();
+        PI_THINKING_LEVELS.iter().copied().filter(move |&level| {
+            if fixed {
+                level == "off"
+            } else {
+                self.thinking_level_map.contains_key(level)
+            }
         })
     }
 }
 
 pub(in crate::commands) struct SessionModels {
-    pub offered: Vec<GeminiModel>,
+    offered: Vec<GeminiModel>,
     current: String,
     config_id: Option<String>,
+    thought: Option<ThoughtLevel>,
+}
+
+#[derive(PartialEq, Eq)]
+struct ConfigValue {
+    id: String,
+    value: String,
+}
+
+struct ThoughtLevel {
+    current: ConfigValue,
+    levels: BTreeMap<String, String>,
+}
+
+fn model_option(options: &[Value]) -> Option<&Value> {
+    options
+        .iter()
+        .find(|opt| opt["category"] == "model" || opt["id"] == "model")
+}
+
+fn select_options(items: &[Value]) -> impl Iterator<Item = &Value> {
+    items.iter().flat_map(|item| {
+        item["options"]
+            .as_array()
+            .map_or_else(|| std::slice::from_ref(item), Vec::as_slice)
+    })
+}
+
+fn canonical_level(level: &str) -> Option<&'static str> {
+    let level = level.to_ascii_lowercase();
+    let level = match level.as_str() {
+        "none" | "disabled" => "off",
+        "extra" | "extra high" | "extra-high" | "extra_high" => "xhigh",
+        level => level,
+    };
+    PI_THINKING_LEVELS.iter().copied().find(|&key| key == level)
+}
+
+impl ThoughtLevel {
+    fn from_response(response: &Value) -> Option<Self> {
+        let options = response["configOptions"].as_array()?;
+        let is_thought = |tag: &Value| {
+            matches!(
+                tag.as_str(),
+                Some(
+                    "thought_level"
+                        | "thinking_level"
+                        | "reasoning_effort"
+                        | "reasoning"
+                        | "thinking"
+                )
+            )
+        };
+        let option = options
+            .iter()
+            .find(|opt| is_thought(&opt["category"]))
+            .or_else(|| options.iter().find(|opt| is_thought(&opt["id"])))?;
+        if option["type"] != "select" {
+            return None;
+        }
+        let token = |value: &str| {
+            !value.is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
+        };
+        let id = option["id"].as_str().filter(|value| token(value))?;
+        let current = option["currentValue"].as_str()?;
+        let mut levels = BTreeMap::new();
+        for item in select_options(option["options"].as_array()?) {
+            let Some(value) = item["value"].as_str().filter(|value| token(value)) else {
+                continue;
+            };
+            if let Some(level) =
+                canonical_level(value).or_else(|| item["name"].as_str().and_then(canonical_level))
+            {
+                levels
+                    .entry(level.to_owned())
+                    .or_insert_with(|| value.to_owned());
+            }
+        }
+        if levels.len() < 2 || !levels.values().any(|value| value == current) {
+            return None;
+        }
+        Some(Self {
+            current: ConfigValue {
+                id: id.to_owned(),
+                value: current.to_owned(),
+            },
+            levels,
+        })
+    }
 }
 
 impl SessionModels {
@@ -64,7 +262,9 @@ impl SessionModels {
             for item in items {
                 if let Some(nested) = item["options"].as_array() {
                     collect(nested, out);
-                } else if let Some(model) = GeminiModel::parse(&item["value"], &item["name"]) {
+                } else if let Some(model) =
+                    GeminiModel::parse_entry(&item["value"], &item["name"], item)
+                {
                     if !out.iter().any(|existing| existing.id == model.id) {
                         out.push(model);
                     }
@@ -72,11 +272,9 @@ impl SessionModels {
             }
         }
         let mut offered = Vec::new();
-        let config = response["configOptions"].as_array().and_then(|options| {
-            options
-                .iter()
-                .find(|opt| opt["category"] == "model" || opt["id"] == "model")
-        });
+        let config = response["configOptions"]
+            .as_array()
+            .and_then(|options| model_option(options));
         let (current, config_id) = if let Some(opt) = config {
             collect(opt["options"].as_array().ok_or_else(invalid)?, &mut offered);
             (
@@ -86,7 +284,9 @@ impl SessionModels {
         } else {
             let models = &response["models"];
             for entry in models["availableModels"].as_array().ok_or_else(invalid)? {
-                if let Some(model) = GeminiModel::parse(&entry["modelId"], &entry["name"]) {
+                if let Some(model) =
+                    GeminiModel::parse_entry(&entry["modelId"], &entry["name"], entry)
+                {
                     offered.push(model);
                 }
             }
@@ -99,12 +299,14 @@ impl SessionModels {
             offered,
             current: current.ok_or_else(invalid)?.to_owned(),
             config_id,
+            thought: ThoughtLevel::from_response(response),
         })
     }
 }
 
 /// The store snapshot ends at the newly admitted request. Rebuild from text
 /// each turn; neither runtime's opaque cursor nor tool records cross providers.
+#[cfg(test)]
 fn text_blocks(messages: &[ChatMessage], user_id: &str) -> io::Result<Vec<Value>> {
     let (current, previous) = messages.split_last().ok_or_else(invalid)?;
     if current.id != user_id
@@ -157,11 +359,13 @@ fn text_blocks(messages: &[ChatMessage], user_id: &str) -> io::Result<Vec<Value>
 pub(in crate::commands) struct Acp<R, W> {
     reader: R,
     writer: W,
+    read_buf: Vec<u8>,
     next_id: u64,
     session: Option<String>,
     started: bool,
     prompted: bool,
     selected_model: Option<String>,
+    selected_thought: Option<ConfigValue>,
 }
 
 fn invalid() -> io::Error {
@@ -170,6 +374,10 @@ fn invalid() -> io::Error {
         "Unexpected Antigravity response",
     )
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("Google account request failed")]
+pub(super) struct AccountError(pub crate::pi::provider_failure::ProviderFailure);
 
 fn authentication_required(error: &Value) -> bool {
     error["code"] == -32000 && error["message"].as_str() == Some("Authentication required")
@@ -180,12 +388,177 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         Self {
             reader,
             writer,
+            read_buf: Vec::new(),
             next_id: 0,
             session: None,
             started: false,
             prompted: false,
             selected_model: None,
+            selected_thought: None,
         }
+    }
+
+    async fn read_line_cancel_safe(&mut self, max_frame: usize) -> io::Result<Option<Vec<u8>>> {
+        loop {
+            if self.read_buf.len() > max_frame {
+                return Err(invalid());
+            }
+            if let Some(pos) = self.read_buf.iter().position(|&b| b == b'\n') {
+                let frame = self.read_buf.drain(..=pos).collect::<Vec<u8>>();
+                return Ok(Some(frame));
+            }
+            let remaining = (max_frame + 1).saturating_sub(self.read_buf.len());
+            let n = (&mut self.reader)
+                .take(remaining as u64)
+                .read_until(b'\n', &mut self.read_buf)
+                .await?;
+            if n == 0 {
+                if self.read_buf.is_empty() {
+                    return Ok(None);
+                }
+                return Err(invalid());
+            }
+        }
+    }
+
+    async fn handle_rpc_line(
+        &mut self,
+        line: &[u8],
+        expected_id: u64,
+        allow_tool_calls: bool,
+    ) -> io::Result<RpcStep> {
+        let v: Value = serde_json::from_slice(line)?;
+        if v["jsonrpc"] != "2.0" {
+            return Err(invalid());
+        }
+        if let Some(incoming) = v["method"].as_str() {
+            if let Some(request_id) = v.get("id") {
+                // Neither an account grant nor conversation history grants
+                // an agent permission to execute OS commands or host tools directly.
+                if incoming == "session/request_permission" {
+                    self.write(json!({
+                        "jsonrpc": "2.0",
+                        "id": request_id,
+                        "result": { "outcome": { "outcome": "cancelled" } }
+                    }))
+                    .await?;
+                } else {
+                    self.write(json!({
+                        "jsonrpc": "2.0",
+                        "id": request_id,
+                        "error": { "code": -32601, "message": "Capability unavailable" }
+                    }))
+                    .await?;
+                }
+            } else if incoming == "session/update"
+                && self
+                    .session
+                    .as_deref()
+                    .is_some_and(|s| v["params"]["sessionId"] == s)
+            {
+                let update = &v["params"]["update"];
+                match update["sessionUpdate"].as_str() {
+                    Some("agent_message_chunk") if update["content"]["type"] == "text" => {
+                        let text = update["content"]["text"].as_str().ok_or_else(invalid)?;
+                        return Ok(RpcStep::Event(AcpEvent::TextDelta(text.to_owned())));
+                    }
+                    Some("agent_thought_chunk") if update["content"]["type"] == "text" => {
+                        let _ = update["content"]["text"].as_str().ok_or_else(invalid)?;
+                        return Ok(RpcStep::Event(AcpEvent::ThoughtDelta));
+                    }
+                    Some("config_option_update") => {
+                        if let Some(options) = update["configOptions"].as_array() {
+                            if let Some(model) = model_option(options) {
+                                if model["currentValue"].as_str() != self.selected_model.as_deref()
+                                {
+                                    return Err(invalid());
+                                }
+                            }
+                            if let Some(thought) = &self.selected_thought {
+                                if options
+                                    .iter()
+                                    .find(|opt| opt["id"] == thought.id)
+                                    .is_none_or(|opt| opt["currentValue"] != thought.value)
+                                {
+                                    return Err(invalid());
+                                }
+                            }
+                        } else {
+                            return Err(invalid());
+                        }
+                    }
+                    Some("tool_call" | "tool_call_update") => {
+                        if !allow_tool_calls {
+                            return Err(invalid());
+                        }
+                        // Built-ins are disabled. The host MCP bridge reports actual invocations
+                        // with the same identity it passes to the evidence recorder.
+                    }
+                    Some("usage_update") => {
+                        let input_tokens = update["inputTokens"]
+                            .as_u64()
+                            .or_else(|| update["tokens"]["input"].as_u64());
+                        let thought_tokens = update["thoughtTokens"].as_u64();
+                        let base_output = update["outputTokens"]
+                            .as_u64()
+                            .or_else(|| update["tokens"]["output"].as_u64());
+                        let output_tokens = match (base_output, thought_tokens) {
+                            (Some(out), Some(thought)) => Some(out.saturating_add(thought)),
+                            (Some(out), None) => Some(out),
+                            (None, Some(thought)) => Some(thought),
+                            (None, None) => None,
+                        };
+                        let cached_tokens = update["cachedReadTokens"]
+                            .as_u64()
+                            .or_else(|| update["cachedTokens"].as_u64())
+                            .or_else(|| update["tokens"]["cached"].as_u64());
+                        let used_tokens = update["used"].as_u64();
+                        let cost_usd = update["cost"]["amount"]
+                            .as_f64()
+                            .or_else(|| update["costUsd"].as_f64());
+                        return Ok(RpcStep::Event(AcpEvent::UsageUpdate {
+                            input_tokens,
+                            output_tokens,
+                            cached_tokens,
+                            used_tokens,
+                            cost_usd,
+                        }));
+                    }
+                    _ => {}
+                }
+            }
+            return Ok(RpcStep::Continue);
+        }
+        if v["id"].as_u64() != Some(expected_id) {
+            return Ok(RpcStep::Continue);
+        }
+        if let Some(error) = v.get("error") {
+            use crate::pi::provider_failure::ProviderFailure;
+            let failure = if authentication_required(error) {
+                ProviderFailure::NeedsReconnect
+            } else {
+                let message = error["message"].as_str().unwrap_or_default();
+                let code = error["code"].as_i64().unwrap_or_default();
+                // Classify the subscription's quota response without propagating its text.
+                match ProviderFailure::classify(&format!("{code} {message}")) {
+                    ProviderFailure::RateLimited => ProviderFailure::PlanLimit,
+                    ProviderFailure::Other
+                        if message.to_ascii_lowercase().contains("resource_exhausted") =>
+                    {
+                        ProviderFailure::PlanLimit
+                    }
+                    other => other,
+                }
+            };
+            return Err(if authentication_required(error) {
+                io::Error::new(io::ErrorKind::PermissionDenied, AccountError(failure))
+            } else {
+                io::Error::new(io::ErrorKind::InvalidData, AccountError(failure))
+            });
+        }
+        Ok(RpcStep::Result(
+            v.get("result").cloned().ok_or_else(invalid)?,
+        ))
     }
 
     async fn write(&mut self, message: Value) -> io::Result<()> {
@@ -205,79 +578,23 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         let id = self.next_id;
         self.write(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
             .await?;
+        const FRAME: usize = 4 * 1024 * 1024;
         let mut total = 0;
-        for _ in 0..16_384 {
-            const FRAME: usize = 1024 * 1024;
-            let mut line = Vec::new();
-            (&mut self.reader)
-                .take((FRAME + 1) as u64)
-                .read_until(b'\n', &mut line)
-                .await?;
+        for _ in 0..65_536 {
+            let Some(line) = self.read_line_cancel_safe(FRAME).await? else {
+                return Err(invalid());
+            };
             total += line.len();
-            if line.len() > FRAME || total > 16 * FRAME || line.last() != Some(&b'\n') {
+            if line.len() > FRAME || total > 32 * FRAME || line.last() != Some(&b'\n') {
                 return Err(invalid());
             }
-            let v: Value = serde_json::from_slice(&line)?;
-            if v["jsonrpc"] != "2.0" {
-                return Err(invalid());
-            }
-            if let Some(incoming) = v["method"].as_str() {
-                if let Some(request_id) = v.get("id") {
-                    // Neither an account grant nor conversation history grants
-                    // an agent permission to read files or execute a command.
-                    if incoming == "session/request_permission" {
-                        self.write(json!({"jsonrpc":"2.0","id":request_id,"result":{"outcome":{"outcome":"cancelled"}}})).await?;
-                    } else {
-                        self.write(json!({"jsonrpc":"2.0","id":request_id,"error":{"code":-32601,"message":"Capability unavailable"}})).await?;
-                    }
-                } else if incoming == "session/update"
-                    && method == "session/prompt"
-                    && self
-                        .session
-                        .as_deref()
-                        .is_some_and(|s| v["params"]["sessionId"] == s)
-                {
-                    let update = &v["params"]["update"];
-                    match update["sessionUpdate"].as_str() {
-                        Some("agent_message_chunk") if update["content"]["type"] == "text" => {
-                            text(update["content"]["text"].as_str().ok_or_else(invalid)?)?;
-                        }
-                        Some("config_option_update") => {
-                            if let Some(options) = update["configOptions"].as_array() {
-                                if let Some(model) = options
-                                    .iter()
-                                    .find(|opt| opt["category"] == "model" || opt["id"] == "model")
-                                {
-                                    if model["currentValue"].as_str()
-                                        != self.selected_model.as_deref()
-                                    {
-                                        return Err(invalid());
-                                    }
-                                }
-                            } else {
-                                return Err(invalid());
-                            }
-                        }
-                        Some("tool_call" | "tool_call_update") => return Err(invalid()),
-                        _ => {}
-                    }
+            match self.handle_rpc_line(&line, id, false).await? {
+                RpcStep::Event(AcpEvent::TextDelta(chunk)) if method == "session/prompt" => {
+                    text(&chunk)?;
                 }
-                continue;
+                RpcStep::Event(_) | RpcStep::Continue => {}
+                RpcStep::Result(result) => return Ok(result),
             }
-            if v["id"].as_u64() != Some(id) {
-                continue;
-            }
-            if let Some(error) = v.get("error") {
-                return Err(if authentication_required(error) {
-                    io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "Sign in to Google Antigravity",
-                    )
-                } else {
-                    invalid()
-                });
-            }
-            return v.get("result").cloned().ok_or_else(invalid);
         }
         Err(invalid())
     }
@@ -347,6 +664,28 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         .await
     }
 
+    async fn open_session_with_config(&mut self, config: &SessionStartConfig) -> io::Result<Value> {
+        if self.started {
+            return Err(invalid());
+        }
+        self.started = true;
+        let mut params = json!({
+            "cwd": config.cwd,
+            "disableBuiltInTools": config.disable_built_in_tools,
+            "mcpServers": config.mcp_servers,
+        });
+        if !config.system_prompt_append.is_empty() {
+            params["_meta"] = json!({
+                "antigravity": {
+                    "systemPrompt": {
+                        "append": config.system_prompt_append
+                    }
+                }
+            });
+        }
+        self.request("session/new", params, |_| Ok(())).await
+    }
+
     pub(in crate::commands) async fn start(
         &mut self,
         directory: &Path,
@@ -360,43 +699,144 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         SessionModels::from_response(&opened)
     }
 
-    pub(in crate::commands) async fn select_model(
+    pub(in crate::commands) async fn start_with_config(
         &mut self,
-        available: &SessionModels,
-        model: &GeminiModel,
-    ) -> io::Result<()> {
-        if !available.offered.contains(model) {
-            return Err(invalid());
-        }
-        if available.current == model.id {
-            self.selected_model = Some(model.id.clone());
-            return Ok(());
-        }
-        let session = self.session.as_deref().ok_or_else(invalid)?;
-        if let Some(config_id) = available.config_id.as_deref() {
-            let result = self
-                .request(
-                    "session/set_config_option",
-                    json!({"sessionId":session,"configId":config_id,"value":model.id}),
-                    |_| Ok(()),
-                )
-                .await?;
-            let after = SessionModels::from_response(&result)?;
-            if after.current != model.id {
-                return Err(invalid());
-            }
-        } else {
-            self.request(
-                "session/set_model",
-                json!({"sessionId":session,"modelId":model.id}),
-                |_| Ok(()),
-            )
-            .await?;
-        }
-        self.selected_model = Some(model.id.clone());
-        Ok(())
+        config: &SessionStartConfig,
+    ) -> io::Result<SessionModels> {
+        let opened = self.open_session_with_config(config).await?;
+        let id = opened["sessionId"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
+            .ok_or_else(invalid)?;
+        self.session = Some(id.to_owned());
+        SessionModels::from_response(&opened)
     }
 
+    async fn set_config(&mut self, config_id: &str, value: &str) -> io::Result<Value> {
+        let session = self.session.as_deref().ok_or_else(invalid)?;
+        self.request(
+            "session/set_config_option",
+            json!({"sessionId":session,"configId":config_id,"value":value}),
+            |_| Ok(()),
+        )
+        .await
+    }
+
+    async fn select_model(
+        &mut self,
+        choices: &mut SessionModels,
+        model_id: &str,
+    ) -> io::Result<GeminiModel> {
+        let model = choices
+            .offered
+            .iter()
+            .find(|model| model.id == model_id)
+            .ok_or_else(invalid)?
+            .clone();
+        if choices.current != model_id {
+            if let Some(config_id) = choices.config_id.as_deref() {
+                let result = self.set_config(config_id, model_id).await?;
+                let after = SessionModels::from_response(&result)?;
+                if after.current != model_id {
+                    return Err(invalid());
+                }
+                *choices = after;
+            } else {
+                let session = self.session.as_deref().ok_or_else(invalid)?;
+                let result = self
+                    .request(
+                        "session/set_model",
+                        json!({"sessionId":session,"modelId":model_id}),
+                        |_| Ok(()),
+                    )
+                    .await?;
+                choices.current = model_id.to_owned();
+                choices.thought = ThoughtLevel::from_response(&result);
+            }
+        }
+        Ok(model)
+    }
+
+    pub(super) async fn discover_models(
+        &mut self,
+        mut choices: SessionModels,
+    ) -> io::Result<Vec<GeminiModel>> {
+        let mut models = choices.offered.clone();
+        // A current model without a thinking picker may be followed by one
+        // that has it. Visit each advertised Gemini model's ACP config.
+        if choices.config_id.is_some() || choices.thought.is_some() {
+            for model in &mut models {
+                self.select_model(&mut choices, &model.id).await?;
+                if let Some(thought) = choices.thought.take() {
+                    model.thinking_level_map = thought.levels;
+                }
+            }
+        }
+        Ok(models)
+    }
+
+    pub(super) async fn configure(
+        &mut self,
+        mut choices: SessionModels,
+        model_id: &str,
+        level: Option<&str>,
+    ) -> io::Result<(GeminiModel, String)> {
+        let model = self.select_model(&mut choices, model_id).await?;
+        let level = self.select_thinking(&choices, level).await?;
+        self.selected_model = Some(model.id.clone());
+        Ok((model, level))
+    }
+
+    async fn select_thinking(
+        &mut self,
+        choices: &SessionModels,
+        requested: Option<&str>,
+    ) -> io::Result<String> {
+        let unavailable = || {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "The selected Gemini thinking level is unavailable.",
+            )
+        };
+        let Some(thought) = &choices.thought else {
+            return if requested.is_none() {
+                Ok("off".into())
+            } else {
+                Err(unavailable())
+            };
+        };
+        let (level, value) = if let Some(level) = requested {
+            (level, thought.levels.get(level).ok_or_else(unavailable)?)
+        } else {
+            let (level, value) = thought
+                .levels
+                .iter()
+                .find(|(_, value)| **value == thought.current.value)
+                .ok_or_else(invalid)?;
+            (level.as_str(), value)
+        };
+        let chosen = ConfigValue {
+            id: thought.current.id.clone(),
+            value: value.clone(),
+        };
+        if chosen != thought.current {
+            let result = self.set_config(&chosen.id, &chosen.value).await?;
+            let options = result["configOptions"].as_array().ok_or_else(invalid)?;
+            if choices.config_id.is_some()
+                && model_option(options).is_none_or(|opt| opt["currentValue"] != choices.current)
+            {
+                return Err(invalid());
+            }
+            let updated = ThoughtLevel::from_response(&result).ok_or_else(invalid)?;
+            if updated.current != chosen || updated.levels.get(level) != Some(value) {
+                return Err(invalid());
+            }
+        }
+        self.selected_thought = Some(chosen);
+        Ok(level.to_owned())
+    }
+
+    #[cfg(test)]
     pub(in crate::commands) async fn prompt(
         &mut self,
         messages: &[ChatMessage],
@@ -423,6 +863,106 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         }
         Ok(())
     }
+
+    pub(in crate::commands) async fn send_prompt_blocks(
+        &mut self,
+        blocks: &[AcpPromptBlock],
+    ) -> io::Result<u64> {
+        if self.prompted || self.selected_model.is_none() {
+            return Err(invalid());
+        }
+        let session = self.session.clone().ok_or_else(invalid)?;
+        let prompt: Vec<Value> = blocks
+            .iter()
+            .map(|block| match block {
+                AcpPromptBlock::Text(text) => json!({ "type": "text", "text": text }),
+                AcpPromptBlock::Image { data, mime_type } => {
+                    json!({ "type": "image", "data": data, "mimeType": mime_type })
+                }
+            })
+            .collect();
+        self.prompted = true;
+        self.next_id += 1;
+        let id = self.next_id;
+        self.write(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session/prompt",
+            "params": {
+                "sessionId": session,
+                "prompt": prompt
+            }
+        }))
+        .await?;
+        Ok(id)
+    }
+
+    pub(in crate::commands) async fn read_next_prompt_message(
+        &mut self,
+        prompt_id: u64,
+    ) -> io::Result<AcpMessage> {
+        self.read_prompt_message(prompt_id, true).await
+    }
+
+    pub(super) async fn read_prompt_message(
+        &mut self,
+        prompt_id: u64,
+        allow_tools: bool,
+    ) -> io::Result<AcpMessage> {
+        const FRAME: usize = 4 * 1024 * 1024;
+        let Some(line) = self.read_line_cancel_safe(FRAME).await? else {
+            return Err(invalid());
+        };
+        if line.last() != Some(&b'\n') {
+            return Err(invalid());
+        }
+        match self.handle_rpc_line(&line, prompt_id, allow_tools).await? {
+            RpcStep::Event(event) => Ok(AcpMessage::Event(event)),
+            RpcStep::Continue => Ok(AcpMessage::Ignored),
+            RpcStep::Result(reply) => {
+                if allow_tools {
+                    self.session = None;
+                }
+                let stop_reason = reply["stopReason"].as_str().unwrap_or_default();
+                match stop_reason {
+                    "end_turn" => Ok(AcpMessage::Completed(AcpStopReason::EndTurn)),
+                    "max_tokens" => Ok(AcpMessage::Completed(AcpStopReason::MaxTokens)),
+                    "cancelled" => Ok(AcpMessage::Completed(AcpStopReason::Cancelled)),
+                    _ => Err(invalid()),
+                }
+            }
+        }
+    }
+
+    pub(in crate::commands) async fn cancel_session(&mut self) -> io::Result<()> {
+        let Some(session) = self.session.as_deref() else {
+            return Ok(());
+        };
+        self.write(json!({
+            "jsonrpc": "2.0",
+            "method": "session/cancel",
+            "params": { "sessionId": session }
+        }))
+        .await
+    }
+
+    pub(in crate::commands) async fn close_session(&mut self) -> io::Result<()> {
+        let Some(session) = self.session.take() else {
+            return Ok(());
+        };
+        self.write(json!({
+            "jsonrpc": "2.0",
+            "method": "session/close",
+            "params": { "sessionId": session }
+        }))
+        .await
+    }
+}
+
+enum RpcStep {
+    Event(AcpEvent),
+    Continue,
+    Result(Value),
 }
 
 #[cfg(test)]
@@ -444,6 +984,41 @@ mod tests {
         assert!(!authentication_required(
             &json!({"code":-32601,"message":"Authentication required"})
         ));
+    }
+
+    #[test]
+    fn thought_options_map_advertised_values_and_ignore_unrecognized_choices() {
+        let response = json!({"configOptions":[{
+            "category":"thought_level","id":"provider-effort","type":"select",
+            "currentValue":"effort-3",
+            "options":[
+                {"group":"Available","name":"Available","options":[
+                    {"value":"MINIMAL","name":"Minimal"},
+                    {"value":"effort-3","name":"Extra"}
+                ]},
+                {"value":"unexpected","name":"Unlimited"}
+            ]
+        }]});
+        let thought = ThoughtLevel::from_response(&response).unwrap();
+        assert_eq!(thought.current.id, "provider-effort");
+        assert_eq!(thought.current.value, "effort-3");
+        assert_eq!(
+            thought.levels,
+            BTreeMap::from([
+                ("minimal".into(), "MINIMAL".into()),
+                ("xhigh".into(), "effort-3".into()),
+            ])
+        );
+        let mut alternate = response.clone();
+        alternate["configOptions"][0]["category"] = Value::Null;
+        alternate["configOptions"][0]["id"] = json!("thinking_level");
+        assert!(ThoughtLevel::from_response(&alternate).is_some());
+        let mut fixed = alternate.clone();
+        fixed["configOptions"][0]["options"] = json!([{"value":"effort-3","name":"Extra"}]);
+        assert!(ThoughtLevel::from_response(&fixed).is_none());
+        alternate["configOptions"][0]["currentValue"] = json!("unexpected");
+        assert!(ThoughtLevel::from_response(&alternate).is_none());
+        assert!(ThoughtLevel::from_response(&json!({"configOptions":[]})).is_none());
     }
 
     #[test]
@@ -562,10 +1137,7 @@ mod tests {
             .prompt(&messages, "user-1", |_| Ok(()))
             .await
             .is_err());
-        client
-            .select_model(&models, &models.offered[0])
-            .await
-            .unwrap();
+        client.configure(models, "id-g", None).await.unwrap();
         let mut collected = String::new();
         client
             .prompt(&messages, "user-1", |chunk| {

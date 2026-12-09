@@ -121,7 +121,7 @@ pub(crate) async fn scheduled_task_from_preset(
     request: PresetCommand,
     state: State<'_, AppState>,
 ) -> Result<Task, CommandError> {
-    open_preset(request, &state).await
+    Box::pin(open_preset(request, &state)).await
 }
 
 pub(crate) async fn open_preset(
@@ -560,12 +560,12 @@ pub(crate) async fn scheduled_task_run_now(
     request: RunNowRequest,
     state: State<'_, AppState>,
 ) -> Result<Run, CommandError> {
-    service::run_now(
+    Box::pin(service::run_now(
         &state,
         &request.loupist_id,
         &request.task_id,
         request.confirm.unwrap_or(false),
-    )
+    ))
     .await
 }
 

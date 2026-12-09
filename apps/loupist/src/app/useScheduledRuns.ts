@@ -5,14 +5,30 @@ import { isEmptyChatThreadId } from "./emptyChat";
 
 const windowVisible = () => document.visibilityState !== "hidden";
 
+export const ACTIVE_POLL_MS = 2_000;
+export const IDLE_POLL_MS = 30_000;
+
 /** Discover native work without changing the selected Chat, draft or reader. */
 export function useScheduledRuns(bridge: LoupistBridge, loupistId: string | null, chat: ChatSessions) {
   const tracked = useRef(new Map<string, ScheduledRun>());
+  const inboxVersionRef = useRef(new Map<string, number>());
+  const syncedVersionRef = useRef(new Map<string, number>());
   const [activity, setActivity] = useState<{ loupistId: string; titles: string[] } | null>(null);
   const { chatRegistry, runRegistry, setThreadsForLoupist, threadsByLoupistRef, activeThreadIdsRef, setActiveThreadForLoupist, readWorkspace } = chat;
 
+  const hasPendingInbox = useCallback(
+    (id: string) =>
+      (inboxVersionRef.current.get(id) ?? 0) > (syncedVersionRef.current.get(id) ?? 0),
+    [],
+  );
+
+  const markInboxDirty = useCallback((id: string) => {
+    inboxVersionRef.current.set(id, (inboxVersionRef.current.get(id) ?? 0) + 1);
+  }, []);
+
   /** Reads the Loupist's chats again; resolves with the ids the host has now. */
   const refreshThreads = useCallback(async (id: string) => {
+    const versionAtStart = inboxVersionRef.current.get(id) ?? 0;
     // Captured before the read, so a session opened while it is in flight is not
     // treated as one the host deleted. A running turn's refresh must not close it.
     const presentAtRead = new Set((threadsByLoupistRef.current[id] ?? []).map((thread) => thread.id));
@@ -30,6 +46,10 @@ export function useScheduledRuns(bridge: LoupistBridge, loupistId: string | null
       return [...canonical, ...kept];
     });
     if (gone && activeThreadIdsRef.current[id] === active) setActiveThreadForLoupist(id, null);
+    const synced = syncedVersionRef.current.get(id) ?? 0;
+    if (versionAtStart > synced) {
+      syncedVersionRef.current.set(id, versionAtStart);
+    }
     return known;
   }, [readWorkspace, chatRegistry, setThreadsForLoupist, threadsByLoupistRef, activeThreadIdsRef, setActiveThreadForLoupist]);
 
@@ -37,24 +57,49 @@ export function useScheduledRuns(bridge: LoupistBridge, loupistId: string | null
     if (!loupistId) return;
     let active = true;
     let polling = false;
-    let timer: ReturnType<typeof setTimeout>;
-    // A host write the last refresh could not read; the next poll reads it again.
-    let unread = false;
-    const refreshAfterHostWrite = () => refreshThreads(loupistId).then(() => { unread = false; }, () => { unread = true; });
+    let repoll = false;
+    let hasRunning = false;
+    let lastPollFailed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refreshActiveAfterHostWrite = () =>
+      refreshThreads(loupistId).then(
+        () => {
+          if (active && windowVisible() && hasPendingInbox(loupistId)) {
+            scheduleNextPoll();
+          }
+        },
+        () => {
+          if (active && windowVisible()) {
+            scheduleNextPoll();
+          }
+        },
+      );
     const scheduleNextPoll = () => {
       clearTimeout(timer);
-      if (active) timer = setTimeout(() => void poll(), windowVisible() ? 2_000 : 30_000);
+      timer = undefined;
+      if (!active || !windowVisible()) return;
+      const delay = hasRunning || runRegistry.hasMemoryWaiters || hasPendingInbox(loupistId) || lastPollFailed
+        ? ACTIVE_POLL_MS
+        : IDLE_POLL_MS;
+      timer = setTimeout(() => void poll(), delay);
     };
     const poll = async () => {
-      if (!active || polling) return;
+      if (!active || !windowVisible()) return;
+      if (polling) {
+        repoll = true;
+        return;
+      }
       clearTimeout(timer);
+      timer = undefined;
       polling = true;
       const checkingMemory = runRegistry.hasMemoryWaiters;
       if (checkingMemory) void runRegistry.hydrateLoupist(loupistId);
       try {
         const runs = await bridge.scheduledTasksActivity({ loupist_id: loupistId });
         if (!active) return;
+        lastPollFailed = false;
         const running = runs.filter((run) => run.status === "running");
+        hasRunning = running.length > 0;
         const titles = running.map((run) => run.task_title);
         setActivity(current => {
           if (!titles.length) return null;
@@ -69,9 +114,9 @@ export function useScheduledRuns(bridge: LoupistBridge, loupistId: string | null
         });
         for (const run of running) chatRegistry.resumeScheduled(run);
         if (!checkingMemory && running.length > 0) void runRegistry.hydrateLoupist(loupistId);
-        if (changed || unread) {
+        if (!windowVisible()) return;
+        if (changed || hasPendingInbox(loupistId)) {
           await refreshThreads(loupistId);
-          unread = false;
           if (!active) return;
           // A failed refresh must leave the previous receipt set intact so the
           // next poll retries even when no run was ever observed live.
@@ -79,26 +124,68 @@ export function useScheduledRuns(bridge: LoupistBridge, loupistId: string | null
           for (const run of runs) tracked.current.set(run.run_id, run);
         }
       } catch {
+        lastPollFailed = true;
         // Retain run identities and retry; a discovery failure is not completion.
       } finally {
         polling = false;
-        scheduleNextPoll();
+        if (repoll && active && windowVisible()) {
+          repoll = false;
+          void poll();
+        } else {
+          scheduleNextPoll();
+        }
+      }
+    };
+    const flushOtherDirtyProfiles = () => {
+      if (!windowVisible()) return;
+      for (const [id, threads] of Object.entries(threadsByLoupistRef.current)) {
+        if (id === loupistId || !threads || !hasPendingInbox(id)) continue;
+        void refreshThreads(id).catch(() => undefined);
       }
     };
     const visibilityChanged = () => {
-      if (windowVisible()) void poll();
-      else scheduleNextPoll();
+      if (windowVisible()) {
+        void poll();
+        flushOtherDirtyProfiles();
+      } else {
+        clearTimeout(timer);
+        timer = undefined;
+      }
     };
-    const focused = () => { void poll(); };
-    void poll();
+    const focused = () => {
+      if (windowVisible()) {
+        void poll();
+        flushOtherDirtyProfiles();
+      }
+    };
+    if (windowVisible()) void poll();
     document.addEventListener("visibilitychange", visibilityChanged);
     window.addEventListener("focus", focused);
-    const unsubscribe = bridge.onInboxChanged(event => {
-      if (event.loupistId === loupistId) void refreshAfterHostWrite();
-      else if (threadsByLoupistRef.current[event.loupistId]) void refreshThreads(event.loupistId).catch(() => undefined);
+    const stopWaiters = runRegistry.onMemoryWaiter?.(() => {
+      if (active && windowVisible()) scheduleNextPoll();
     });
-    return () => { active = false; clearTimeout(timer); document.removeEventListener("visibilitychange", visibilityChanged); window.removeEventListener("focus", focused); unsubscribe(); };
-  }, [bridge, chatRegistry, loupistId, refreshThreads, runRegistry, threadsByLoupistRef]);
+    const unsubscribe = bridge.onInboxChanged(event => {
+      if (event.loupistId === loupistId) {
+        markInboxDirty(loupistId);
+        if (!windowVisible()) return;
+        refreshActiveAfterHostWrite();
+        void poll();
+      } else if (threadsByLoupistRef.current[event.loupistId]) {
+        markInboxDirty(event.loupistId);
+        if (windowVisible()) {
+          void refreshThreads(event.loupistId).catch(() => undefined);
+        }
+      }
+    });
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibilityChanged);
+      window.removeEventListener("focus", focused);
+      stopWaiters?.();
+      unsubscribe();
+    };
+  }, [bridge, chatRegistry, hasPendingInbox, loupistId, markInboxDirty, refreshThreads, runRegistry, threadsByLoupistRef]);
 
   return { refreshThreads, runningTitles: activity?.loupistId === loupistId ? activity.titles : undefined };
 }

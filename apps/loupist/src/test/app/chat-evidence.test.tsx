@@ -46,11 +46,9 @@ describe("Loupist · Chat evidence", () => {
     const mark = await screen.findByRole("button", { name: /^383,285,/u });
     expect(mark).toHaveAttribute("data-status", "matched");
     expect(mark).toHaveAccessibleDescription("Matches the source’s number; the answer does not state a unit.");
-    const receipt = within(mark.closest("article")!).getByTestId("memory-row");
-    await userEvent.click(within(receipt).getByRole("button", { name: "1 number to check" }));
-    const list = await screen.findByRole("dialog");
-    expect(list).toHaveTextContent("400,000");
-    expect(list).not.toHaveTextContent("383,285");
+    const article = mark.closest("article")!;
+    expect(article).toHaveTextContent("Target was 400,000.");
+    expect(within(article).queryByRole("button", { name: /400,000|difference/u })).toBeNull();
   });
 
   it("opens each filing figure at its own passage and opens the receipt at the first", async () => {
@@ -134,14 +132,14 @@ describe("Loupist · Chat evidence", () => {
     await openFigure(/^73\.9 percent/u);
     await expectPassage("2 of 2", "73.9%");
 
-    await user.click(screen.getByRole("button", { name: "1 number to check" }));
-    await user.click(await screen.findByRole("button", { name: "Open the source" }));
+    await user.click(screen.getByRole("button", { name: "Chat details" }));
+    const checksPanel = await screen.findByRole("complementary", { name: "Chat details" });
+    const unresolved = within(checksPanel).getByText("74.0%").closest("li")!;
+    await user.click(within(unresolved).getByRole("button", { name: source.title }));
     await expectPassage("2 of 2", "73.9%");
     expect(read.mock.lastCall?.[0].figure).toEqual({ ...first, linkIndex: 2 });
 
-    await user.click(screen.getByRole("button", { name: "Chat details" }));
-    const activity = await screen.findByRole("complementary", { name: "Chat details" });
-    const checkRow = within(activity).getAllByRole("listitem").find(item => item.textContent?.includes("96,169"))!;
+    const checkRow = within(checksPanel).getByText("96,169").closest("li")!;
     await user.click(within(checkRow).getByRole("button", { name: source.title }));
     await expectPassage("1 of 2", "96,169");
     expect(read.mock.lastCall?.[0].figure).toEqual(first);

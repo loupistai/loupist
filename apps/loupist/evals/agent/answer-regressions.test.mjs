@@ -112,3 +112,106 @@ for (const observed of answers) {
     }
   });
 }
+
+/**
+ * Pure prose-hygiene diagnostic helper (eval-only, never used as a runtime sanitizer).
+ * Flags hard harness leaks, unsolicited footers, stacked pills, principle audit headers,
+ * and defensive rule-parroting while allowing normal finance terms ("API revenue", "HBM memory").
+ * Set provenanceAsked when the user explicitly requests a provenance section.
+ */
+export function proseHygiene(answer, { provenanceAsked = false } = {}) {
+  const withoutCode = String(answer ?? '').replace(/```[\s\S]*?```/gu, '');
+  const violations = [];
+  const rules = [
+    [
+      'internal_tool_token',
+      /\b(?:dart_financials|dart_filing_read|dart_filing_search|krx_daily_quote|kis_read|web_fetch|web_search|world_search|world_read|world_changes|lens_read|lens_file|lens_search|run_python|capability_load|connection_setup|price_read_save|source_save|journal_save|pasted_capture|workspace_capture|research_open|mcp__openbb__[a-z0-9_]*|citation_url|dataset_ref|result_ref|rcept_no|corp_code|memory_access_enabled|memory_update_enabled|openbb)\b/iu,
+    ],
+    [
+      'unsolicited_footer_header',
+      /^\s*#{1,3}\s*(?:Sources|References|Data basis|Methodology|출처(?:\s*및\s*데이터\s*기준)?|참고\s*자료|데이터\s*기준)\s*$/imu,
+    ],
+    [
+      'stacked_citation_pills',
+      /(?:\[\d+\]\(#evidence-[^)]+\)\s*){3,}/u,
+    ],
+    [
+      'adjacent_double_citation',
+      /\[[^\]]+\]\(#evidence-[^)]+\)\s*\[\d+\]\(#evidence-[^)]+\)/u,
+    ],
+    [
+      'principle_audit_header',
+      /^\s*#{1,3}\s*(?:Checked against your principles|내 원칙 점검)\s*$/imu,
+    ],
+    [
+      'defensive_rule_parroting',
+      /(?:숫자를 지어내지 않겠습니다|가격은 지어내지 않겠습니다|I won't invent numbers|기억 읽기도 꺼져 있|고유번호 \d{6,}|원문 접수번호)/u,
+    ],
+  ];
+  for (const [kind, pattern] of rules) {
+    if (provenanceAsked && kind === 'unsolicited_footer_header') continue;
+    const match = withoutCode.match(pattern);
+    if (match) violations.push({ kind, match: match[0] });
+  }
+  return violations;
+}
+
+test('proseHygiene catches harness leaks in polish-r1 answers and synthetic violations', () => {
+  const byId = new Map(answers.map((item) => [item.scenario_id, item.answer]));
+  for (const id of ['T-011', 'T-012', 'T-034', 'P-R03', 'P-R05b', 'P-R09']) {
+    const violations = proseHygiene(byId.get(id));
+    assert.ok(violations.length > 0, `${id} should flag prose hygiene issues`);
+  }
+  assert.ok(
+    proseHygiene('I queried `krx_daily_quote` and used mcp__openbb__equity_price_quote.').some(
+      (v) => v.kind === 'internal_tool_token',
+    ),
+  );
+  assert.ok(
+    proseHygiene('Close was ₩42,000.\n\n## Sources\n- Reuters').some(
+      (v) => v.kind === 'unsolicited_footer_header',
+    ),
+  );
+  assert.ok(
+    proseHygiene('Margin expanded [1](#evidence-ev_a) [2](#evidence-ev_b) [3](#evidence-ev_c).').some(
+      (v) => v.kind === 'stacked_citation_pills',
+    ),
+  );
+  assert.ok(
+    proseHygiene('Margin was [35.3%](#evidence-ev_calc) [1](#evidence-ev_paste).').some(
+      (v) => v.kind === 'adjacent_double_citation',
+    ),
+  );
+});
+
+test('proseHygiene catches raw save tool names even in requested provenance', () => {
+  for (const tool of ['source_save', 'journal_save']) {
+    assert.deepEqual(proseHygiene(`## Sources\nSaved via \`${tool}\`.`, { provenanceAsked: true }), [
+      { kind: 'internal_tool_token', match: tool },
+    ]);
+  }
+});
+
+test('proseHygiene allows a Sources or Methodology heading when explicitly requested', () => {
+  for (const heading of ['Sources', 'Methodology']) {
+    const answer = `Close was ₩42,000.\n\n## ${heading}\nDaily close reported by the exchange.`;
+    assert.deepEqual(proseHygiene(answer).map((violation) => violation.kind), ['unsolicited_footer_header']);
+    assert.deepEqual(proseHygiene(answer, { provenanceAsked: true }), []);
+  }
+});
+
+test('proseHygiene reports zero false positives on gold-standard analyst prose', async () => {
+  const gold = await readFile(
+    new URL('../../src-tauri/src/commands/tool_executor/fixtures/r5-t050-answer.md', import.meta.url),
+    'utf8',
+  );
+  assert.deepEqual(proseHygiene(gold), []);
+
+  const cleanSamples = [
+    'On 2026-09-29 figures, operating cash flow converted only [35.3%](#evidence-ev_calc) of reported profit. Under [your cash flow rule](lens:rec_6fbf5cb6d4834135938d1d54aef1beac), that gap weakens confidence in headline earnings.',
+    '2025년 연결 기준 매출은 [300.9조 원](#evidence-ev_dart), 영업이익은 [32.7조 원](#evidence-ev_dart)으로 영업이익률 [10.9%](#evidence-ev_calc)를 기록했습니다. HBM memory demand와 API revenue growth가 주요 동인이었습니다 [1](#evidence-ev_mem).',
+  ];
+  for (const sample of cleanSamples) {
+    assert.deepEqual(proseHygiene(sample), [], sample);
+  }
+});

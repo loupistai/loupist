@@ -244,7 +244,7 @@ pub fn admit(
     thinking_level: &str,
     run_options: &BTreeMap<String, String>,
 ) -> Result<AutoChoice, crate::app::CommandError> {
-    let catalog = state.model_catalog()?;
+    let catalog = state.full_model_catalog()?;
     if let Some(choice) = explicit_choice(&catalog, model_profile_id, thinking_level, run_options) {
         return Ok(choice);
     }

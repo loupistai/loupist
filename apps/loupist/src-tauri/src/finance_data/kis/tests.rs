@@ -86,6 +86,121 @@ fn one_page(raw: RawProviderResponse) -> KisPages {
 }
 
 #[test]
+fn investor_trade_replay_carries_million_won_units_into_number_checks() {
+    use crate::knowledge::numbers::{
+        check_citation, data_candidates, parse_printed, Place, Verdict,
+    };
+
+    let manifest = manifest();
+    let prepared = prepare_kis_request(
+        &manifest,
+        &KisToolQuery {
+            operation_id: "domestic_stock.investor_trade_by_stock_daily".to_owned(),
+            params: BTreeMap::from([
+                ("fid_cond_mrkt_div_code".to_owned(), "J".to_owned()),
+                ("fid_input_iscd".to_owned(), "990417".to_owned()),
+                ("fid_input_date_1".to_owned(), "20261030".to_owned()),
+            ]),
+        },
+        KisEnvironment::Real,
+        None,
+        KisRequestAuthority::AgentRead,
+    )
+    .unwrap();
+    assert_eq!(prepared.tr_id, "FHPTJ04160001");
+    let replay: Value = serde_json::from_str(include_str!(
+        "../../../../evals/agent/suites/replay/kis-bada-flows.json"
+    ))
+    .unwrap();
+    let entry = replay["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["request"]["tr_id"] == prepared.tr_id)
+        .unwrap();
+    let mut body = entry["response"]["body"].clone();
+    let normalize = |body: &Value| {
+        let raw = raw_response(&prepared, &serde_json::to_vec(body).unwrap());
+        normalize_kis_market_response(&prepared, &one_page(raw), None).unwrap()
+    };
+    let recorded = normalize(&body);
+    assert_eq!(
+        recorded["data"]["response"]["output2"][0]["frgn_ntby_tr_pbmn"],
+        "2140"
+    );
+    assert_eq!(
+        check_citation(
+            &parse_printed("+21.4억 원").unwrap(),
+            &data_candidates(&recorded),
+            false
+        )
+        .0,
+        Verdict::Rounded
+    );
+
+    // The checked-in replay is fictional. Exercise the reported amounts in the
+    // same provider envelope without changing the eval's ten-session sums.
+    body["output2"][0] = json!({
+        "stck_bsop_date": "20261030",
+        "frgn_ntby_tr_pbmn": "-201100",
+        "orgn_ntby_tr_pbmn": "-11395",
+        "prsn_ntby_tr_pbmn": "-515000",
+        "etc_corp_ntby_tr_pbmn": "-97000",
+        "stck_clpr": "186200",
+        "prdy_vrss": "700"
+    });
+    let result = normalize(&body);
+    let candidates = data_candidates(&result);
+    for (text, field) in [
+        ("-2,011억 원", "frgn_ntby_tr_pbmn"),
+        ("-114억 원", "orgn_ntby_tr_pbmn"),
+        ("-5,150억 원", "prsn_ntby_tr_pbmn"),
+        ("-970억 원", "etc_corp_ntby_tr_pbmn"),
+        ("186,200원", "stck_clpr"),
+        ("+700원", "prdy_vrss"),
+    ] {
+        let (verdict, index) = check_citation(&parse_printed(text).unwrap(), &candidates, false);
+        assert!(
+            matches!(verdict, Verdict::Matched | Verdict::Rounded),
+            "{text}: {verdict:?}"
+        );
+        assert_eq!(
+            candidates[index.unwrap()].place,
+            Place::Pointer(format!("/data/response/output2/0/{field}"))
+        );
+    }
+    assert_eq!(
+        check_citation(&parse_printed("-9,999억 원").unwrap(), &candidates, false).0,
+        Verdict::NotFound
+    );
+}
+
+#[test]
+fn amount_units_are_scoped_to_reviewed_kis_operations() {
+    let manifest = manifest();
+    let flows = manifest
+        .operation("domestic_stock.investor_trade_by_stock_daily")
+        .unwrap();
+    assert_eq!(flows.response.field_units["acml_tr_pbmn"], "KRW million");
+    assert!(!flows.response.field_units.contains_key("stck_clpr"));
+    assert!(!flows.response.field_units.contains_key("prdy_vrss"));
+    let shares = manifest
+        .operation("domestic_stock.foreign_institution_total")
+        .unwrap();
+    assert_eq!(
+        shares.response.field_units["frgn_ntby_tr_pbmn"],
+        "KRW million"
+    );
+    let price = manifest.operation("domestic_stock.inquire_price").unwrap();
+    assert!(price
+        .response
+        .allowed_fields
+        .iter()
+        .any(|field| field == "acml_tr_pbmn"));
+    assert!(price.response.field_units.is_empty());
+}
+
+#[test]
 fn manifest_excludes_writes_and_every_read_prepares_on_its_fixed_host() {
     let manifest = manifest();
     assert!(manifest
@@ -242,13 +357,18 @@ fn market_normalization_rejects_sensitive_fields_and_drops_unreviewed_ones() {
 
     let additive = raw_response(
         &prepared,
-        br#"{"rt_cd":"0","msg_cd":"MCA00000","msg1":"ok","provider_meta":"ignored","output":{"stck_shrn_iscd":"005930","future_field":"ignored"}}"#,
+        br#"{"rt_cd":"0","msg_cd":"MCA00000","msg1":"ok","provider_meta":"ignored","output":{"stck_shrn_iscd":"005930","prdy_ctrt":"5.20","future_field":"ignored"}}"#,
     );
     let result = normalize_kis_market_response(&prepared, &one_page(additive), None).unwrap();
     let response = &result["data"]["response"];
     assert_eq!(response["output"]["stck_shrn_iscd"], "005930");
     assert!(response.get("provider_meta").is_none());
     assert!(response["output"].get("future_field").is_none());
+    assert_eq!(result["data"]["field_units"]["prdy_ctrt"], "%");
+    assert_eq!(
+        crate::knowledge::numbers::find(5.2, crate::knowledge::numbers::Unit::Percent, &result),
+        Some(5.2)
+    );
     assert_eq!(result["provenance"]["raw_persisted"], false);
 }
 

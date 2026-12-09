@@ -52,16 +52,22 @@ that day, or "Results expected around {date}" for an estimate.
 
 Following is a search field and the selected Loupist's followed assets (`assets_list`), in one column under
 the shell header, which is the page's only title (`src/components/briefings/FollowingPage.tsx`).
-Rows sort by name and refresh after follows, removals and host asset changes. The row
+Rows sort by localized display name, and the first twelve rows load their stored
+details before the list appears. Ticker-only names resolve before this ordering is final. Rows refresh after follows, removals, host asset
+changes and completed World processing. The row
 opens the asset's Agent Brief beside the list, including when the user clicks its stored
 price. Below 900 px of Following width, the brief overlays the list and the covered
 controls leave the keyboard and accessibility order. Dismissing the brief returns focus
 to the selected row's trigger when it is visible. The focused control draws the row's only
 focus outline. When the brief is docked, selecting a different row
-switches the brief in place.
+switches the brief in place. Drag its left edge or use the arrow keys on the separator
+to resize it. Home and End select the minimum and maximum. Double-click or press
+Enter to reset its saved width to 420 px. Resizing reserves at least 520 px for
+the list. The overlay keeps its own width.
 
 Each row shows the name, ticker and listing, with a security type for listings other than
-common stock. A name-only follow shows its name-only status. Status badges summarize new
+common stock. World aliases come from the selected Loupist and stay visible while
+its names refresh. A completed World build reloads those names together with row highlights. A name-only follow shows its name-only status. Status badges summarize new
 changes, the verdict and attached tasks. When the highlight comes from a World change,
 it keeps the change label and any stated validity end date. A stored quote includes its
 date and a change when an earlier close is known. Missing prices stay quiet except during

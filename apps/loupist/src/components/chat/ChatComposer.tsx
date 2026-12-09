@@ -302,9 +302,12 @@ export function ChatComposer({
     // A classic (always shown) scrollbar narrows the textarea's lines; the highlight wraps at the same width.
     const style = getComputedStyle(target);
     const scrollbar = Math.max(0, target.offsetWidth - target.clientWidth - (parseFloat(style.borderLeftWidth) || 0) - (parseFloat(style.borderRightWidth) || 0));
-    highlight.style.setProperty("--composer-scrollbar", `${scrollbar}px`);
-    highlight.scrollTop = target.scrollTop;
-    highlight.scrollLeft = target.scrollLeft;
+    const nextScrollbar = `${scrollbar}px`;
+    if (highlight.style.getPropertyValue("--composer-scrollbar") !== nextScrollbar) {
+      highlight.style.setProperty("--composer-scrollbar", nextScrollbar);
+    }
+    if (highlight.scrollTop !== target.scrollTop) highlight.scrollTop = target.scrollTop;
+    if (highlight.scrollLeft !== target.scrollLeft) highlight.scrollLeft = target.scrollLeft;
   };
 
   useLayoutEffect(() => {

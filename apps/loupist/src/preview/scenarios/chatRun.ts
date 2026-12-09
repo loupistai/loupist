@@ -4,6 +4,7 @@ import i18n from "../../i18n";
 import { CHART_SCHEMA, type ChatRunPhase } from "../../contracts/chat";
 import { executionModelLock } from "../../bridge/mock/models";
 import type { ChartDataset, ChatArtifactRef, ChatEvidenceRef, NumberCheck } from "../../types";
+import { liveGridArtifact } from "../gridScenarios";
 import { approvalFor, approvalRun, approvalSteps, asSession, base, centerOn, click, contextTitleLandmark, hasLayout, longThread, openNavigation, prepareAttention, pressMenu, runningHeader, select, submitPrompt, until, visible, type PreviewScenario } from "./kit";
 
 /** A reply that stays in flight on a running step; `phase: "tool"` sends no answer text. */
@@ -21,7 +22,7 @@ function liveRun(bridge: PreviewBridge, phase: ChatRunPhase) {
   };
 }
 
-/** A reply that stays in flight while the Loupist publishes a chart, so the answer holds its reserved card. */
+/** A reply that stays in flight while the Loupist publishes a chart. */
 function chartRun(bridge: PreviewBridge) {
   bridge.chatSend = async (request, observer) => {
     const run_id = request.run_id;
@@ -33,6 +34,22 @@ function chartRun(bridge: PreviewBridge) {
       { id: "preview-chart", kind: "tool", toolName: "chart_publish", category: "artifact", operation: "publish", action: "Made a chart", running: "Making a chart", target: "Margin vs utilization", status: "running", href: null, startedAtMs: 0, finishedAtMs: null },
     ], finishedAtMs: null } });
     observer({ type: "phase", run_id, phase: "tool" });
+    return { run_id };
+  };
+}
+
+/** Bot shows a staged grid while Memory saves. The layout contract cancels that save. */
+async function botDiscardLayout(bridge: PreviewBridge) {
+  await prepareFixture(bridge, "answer");
+  longThread(bridge);
+  bridge.chatSend = async (request, emit) => {
+    const { run_id } = request;
+    const { view } = liveGridArtifact();
+    const text = "The table compares the three companies.";
+    emit({ type: "started", run_id });
+    emit({ type: "artifact_staged", run_id, view });
+    emit({ type: "saving", run_id, final_text: text, waiting_for_other_chat: false });
+    window.addEventListener("preview:discard-bot-artifact", () => emit({ type: "aborted", run_id }), { once: true });
     return { run_id };
   };
 }
@@ -246,7 +263,9 @@ export const chatRunScenarios: PreviewScenario[] = [
   { ...base("chat-completion-layout", "A research reply waits for the layout suite to advance it from writing to saving and completion",
     () => select('[data-turn-latest] .message.assistant.streaming h3:last-of-type'),
     root => submitPrompt(root, "Compare the most recent deliveries with the prior periods.")), setup: completionLayout },
-  { ...base("chat-chart-building", "A chart reserves its card while it is built", () => select('.chat-artifact-block[data-state="building"]'), root => submitPrompt(root, "Chart Hanul Precision’s margin against utilization.")), setup: async (bridge) => { await prepareFixture(bridge, "answer"); chartRun(bridge); } },
+  { ...base("bot-discard-layout", "Bot holds its scroll range when a staged table leaves",
+    () => select('[data-surface="bot"] [data-turn-latest] .grid-card'), root => submitPrompt(root, "Compare the three companies.")), setup: botDiscardLayout },
+  { ...base("chat-chart-building", "The live line shows that a chart is being built", () => select('.message.assistant.streaming .turn-live'), root => submitPrompt(root, "Chart Hanul Precision’s margin against utilization.")), setup: async (bridge) => { await prepareFixture(bridge, "answer"); chartRun(bridge); } },
   { ...base("chat-chart-failed", "A failed chart leaves a compact explanation below the answer", () => select('.chat-artifact-block[data-state="failed"] [role="alert"]'), centerOn('.chat-artifact-block[data-state="failed"]')), setup: async bridge => {
     await prepareFixture(bridge, "answer");
     const original = bridge.loupistSelect.bind(bridge);
@@ -261,12 +280,12 @@ export const chatRunScenarios: PreviewScenario[] = [
   } },
   { ...base("chat-plan-running", "A multi-step reply works through its plan", () => {
     const active = select('.chat-plan [aria-current="step"]');
-    return active && select('.turn-ledger[data-live] .chat-progress-toggle') && select('.chat-artifact-block[data-state="building"]') ? select(".chat-plan") : null;
+    return active && select('.turn-ledger[data-live] .chat-progress-toggle') ? select(".chat-plan") : null;
   }, async (root) => {
     await submitPrompt(root, "Why did Hanul Precision’s margin fall while revenue grew?");
     await click("button[data-research-summary]", root);
     await until(() => select(".chat-plan"), "Plan did not appear");
-    // A short window follows the reserved chart card; scroll back to the plan, which shows the status pill.
+    // At short heights, scroll back to the plan to show the status pill.
     const thread = select(".message-scroll");
     if (!hasLayout() || !thread || thread.scrollHeight - thread.clientHeight <= 120) return;
     thread.scrollTop = 0;

@@ -38,6 +38,8 @@ export const SCOPE_FADE_MS = 120;
 export const SETTLE_MS = 700;
 /** Pointing at or selecting a name brightens its neighbourhood and dims the rest over this long. */
 export const FOCUS_FADE_MS = 160;
+/** Idle window after user interaction before pausing force-graph's 60 Hz animation loop. */
+export const IDLE_PAUSE_MS = 350;
 /** 0 below `from`, 1 above `to`, eased between: names fade in as the Map zooms in. */
 const ramp = (value: number, from: number, to: number) => { const t = Math.min(1, Math.max(0, (value - from) / (to - from))); return t * t * (3 - 2 * t); };
 type Offset = { dx: number; dy: number };
@@ -158,7 +160,8 @@ function framesNames(camera: Camera, shown: readonly PositionedNode[], size: Siz
   }).length;
   return inside * 2 >= shown.length && camera.scale * 2 >= framing(shown, size, insets).scale;
 }
-function MapCanvas({ nodes, edges, scopeKey, selectedId, focalId, controls, onSelect, onClear, stats, dataArrivedAt, overlayId, overlayIds, highlightIds, replayAt, compact, learnedIds, learningGlowIds, emphasisEdgeId, reserveLegend = false, reserveOverlay = false }: {
+function MapCanvas({ active = true, nodes, edges, scopeKey, selectedId, focalId, controls, onSelect, onClear, stats, dataArrivedAt, overlayId, overlayIds, highlightIds, replayAt, compact, learnedIds, learningGlowIds, emphasisEdgeId, reserveLegend = false, reserveOverlay = false }: {
+  active?: boolean;
   /** A relationship the inspector points at (chip hover): its line is drawn wider. */
   emphasisEdgeId?: string;
   learnedIds?: ReadonlySet<string>; learningGlowIds?: ReadonlySet<string>;
@@ -466,12 +469,18 @@ function MapCanvas({ nodes, edges, scopeKey, selectedId, focalId, controls, onSe
   }, [reserveLegend, reserveOverlay]);
   const panFrame = useRef(0);
   useEffect(() => () => cancelAnimationFrame(panFrame.current), []);
+  const animPaused = useRef(false);
+  const pauseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const wakeUntil = useRef(0);
+  const pauseLoopRef = useRef<() => void>(() => {});
+  const wakeLoopRef = useRef<(holdMs?: number, forceRepaint?: boolean) => void>(() => {});
   const duration = () => reduced ? 0 : parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--gg-motion-normal")) || 180;
   const pan = (x: number, y: number) => {
     cancelAnimationFrame(panFrame.current);
     const graph = api.current;
     if (!graph) return;
     const ms = duration(), start = graph.centerAt();
+    wakeLoopRef.current(ms + 60);
     if (!ms || !start) { graph.centerAt(x, y, 0); return; }
     const curve = (getComputedStyle(document.documentElement).getPropertyValue("--gg-ease-in-out").match(/-?\d*\.?\d+/g) ?? [".4", "0", ".2", "1"]).map(Number);
     const began = performance.now();
@@ -515,6 +524,7 @@ function MapCanvas({ nodes, edges, scopeKey, selectedId, focalId, controls, onSe
     if (length > 0) placedUntil.current = now + length;
     api.current?.zoom(view.scale, length);
     api.current?.centerAt(view.x, view.y, length);
+    wakeLoopRef.current(length > 0 ? length + 60 : 34);
     return true;
   };
   const fit = (ms = duration()) => {
@@ -609,12 +619,114 @@ function MapCanvas({ nodes, edges, scopeKey, selectedId, focalId, controls, onSe
     priorViewport.current = { ...size, left: insets.left, right: insets.right, top: insets.top, bottom: insets.bottom, card, selectedId, drawn: selectionDrawn };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- re-places the view on selection, size and inset changes; `fit` and `focus` read the current data.
   }, [selectedId, selectionDrawn, size.width, size.height, insets]);
-  // Between transitions the renderer draws only when asked. A timer can end a transition (settle, scope or
-  // focus fade, pulse, glow, replay) before any frame showed its final state, so ending one draws that frame.
+  // Between transitions the renderer pauses its animation loop when idle, hidden, or inactive.
+  // A timer can end a transition (settle, scope or focus fade, pulse, glow, replay) before any frame
+  // showed its final state, so ending one draws that frame before pausing.
   const pausable = !probeEnabled && !pulsing && !compactGlowing && !liveFading && !replayAnimating && !scopeFading && !settling && !focusFading;
+  const pausableRef = useRef(pausable);
+  pausableRef.current = pausable;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const drawnRef = useRef(drawn);
+  drawnRef.current = drawn;
+  const pauseLoop = () => {
+    clearTimeout(pauseTimer.current);
+    pauseTimer.current = undefined;
+    wakeUntil.current = 0;
+    if (!animPaused.current) {
+      animPaused.current = true;
+      api.current?.pauseAnimation?.();
+    }
+  };
+  const scheduleIdlePause = (delayMs: number) => {
+    clearTimeout(pauseTimer.current);
+    pauseTimer.current = setTimeout(() => {
+      pauseTimer.current = undefined;
+      if (document.hidden || !activeRef.current || !drawnRef.current) {
+        pauseLoopRef.current();
+        return;
+      }
+      if (!pausableRef.current) return;
+      const remaining = wakeUntil.current - performance.now();
+      if (remaining > 0) {
+        scheduleIdlePause(remaining);
+        return;
+      }
+      pauseLoopRef.current();
+    }, delayMs);
+  };
+  const wakeLoop = (holdMs = 0, forceRepaint = false) => {
+    if (document.hidden || !activeRef.current || !drawnRef.current) {
+      pauseLoop();
+      return;
+    }
+    if (holdMs > 0) {
+      wakeUntil.current = Math.max(wakeUntil.current, performance.now() + holdMs);
+    }
+    if (forceRepaint) {
+      repaint();
+    }
+    if (animPaused.current) {
+      animPaused.current = false;
+      api.current?.resumeAnimation?.();
+    }
+    if (pausableRef.current) {
+      const remaining = Math.max(0, wakeUntil.current - performance.now());
+      scheduleIdlePause(Math.max(34, remaining));
+    } else {
+      clearTimeout(pauseTimer.current);
+      pauseTimer.current = undefined;
+    }
+  };
+  pauseLoopRef.current = pauseLoop;
+  wakeLoopRef.current = wakeLoop;
   useEffect(() => {
-    if (pausable) repaint();
-  }, [pausable]);
+    const onVisibility = () => {
+      if (document.hidden) pauseLoopRef.current();
+      else wakeLoopRef.current(0, true);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      clearTimeout(pauseTimer.current);
+      pauseTimer.current = undefined;
+    };
+  }, []);
+  const prevPausable = useRef(pausable);
+  const prevActive = useRef(active);
+  const prevLanguage = useRef(i18n.language);
+  useEffect(() => {
+    const becamePausable = pausable && !prevPausable.current;
+    const becameActive = active && !prevActive.current;
+    const languageChanged = i18n.language !== prevLanguage.current;
+    prevPausable.current = pausable;
+    prevActive.current = active;
+    prevLanguage.current = i18n.language;
+    if (!drawn) {
+      clearTimeout(pauseTimer.current);
+      pauseTimer.current = undefined;
+      animPaused.current = false;
+      return;
+    }
+    if (!active || document.hidden) {
+      pauseLoopRef.current();
+      return;
+    }
+    if (!pausable) {
+      wakeLoopRef.current(0, false);
+      return;
+    }
+    const cameraMoving = placedUntil.current > performance.now();
+    wakeLoopRef.current(
+      0,
+      !cameraMoving && (becamePausable || becameActive || languageChanged || animPaused.current),
+    );
+  }, [
+    drawn, active, pausable, data, palette, selectedId, hovered, hoveredEdge,
+    overlayId, overlayIds, highlightIds, learnedIds, learningGlowIds, emphasisEdgeId,
+    exportLabels, size.width, size.height, insets, visibleIds, replayAt,
+    compact, focalId, reduced, i18n.language,
+  ]);
   const activeLink = (link: Link) => endpoint(link.source) === (hovered?.id ?? selectedId) || endpoint(link.target) === (hovered?.id ?? selectedId);
   useEffect(() => {
     if (!drawProbe || !size.width || !nodes.length) return;
@@ -701,7 +813,16 @@ function MapCanvas({ nodes, edges, scopeKey, selectedId, focalId, controls, onSe
   const labelFrame = createLabelFrame();
   // A pan or zoom of the person's own makes the view theirs: it is no longer framed again on resize.
   const takeCamera = () => { following.current = null; };
-  return <div ref={host} className="map-canvas" data-testid="map-canvas" role="img" aria-label={stats} onPointerDown={takeCamera} onWheel={takeCamera}>
+  return <div ref={host} className="map-canvas" data-testid="map-canvas" role="img" aria-label={stats}
+    onPointerEnter={() => wakeLoopRef.current(IDLE_PAUSE_MS)}
+    onPointerMove={() => wakeLoopRef.current(IDLE_PAUSE_MS)}
+    onPointerDown={() => { takeCamera(); wakeLoopRef.current(IDLE_PAUSE_MS); }}
+    onPointerUp={() => wakeLoopRef.current(60)}
+    onPointerLeave={() => wakeLoopRef.current(60)}
+    onWheel={() => { takeCamera(); wakeLoopRef.current(IDLE_PAUSE_MS); }}
+    onTouchStart={() => { takeCamera(); wakeLoopRef.current(IDLE_PAUSE_MS); }}
+    onTouchMove={() => wakeLoopRef.current(IDLE_PAUSE_MS)}
+  >
     {drawn ? <ForceGraph<PositionedNode, Link> ref={api} width={size.width} height={size.height} graphData={data}
       nodeVisibility={node => visibleIds.has(node.id) || ghostIds.has(node.id)} linkVisibility={link => edgeVisible(link) || ghostEdgeIds.has(link.id)}
       autoPauseRedraw={pausable} backgroundColor={palette.colors.bg} minZoom={.3} maxZoom={4} cooldownTicks={0} warmupTicks={0} enableNodeDrag={false} nodeLabel={() => ""}
@@ -890,7 +1011,8 @@ function MapCanvas({ nodes, edges, scopeKey, selectedId, focalId, controls, onSe
         }
         ctx.restore();
       }} onNodeHover={setHovered} onNodeClick={(node) => onSelect(node)} onBackgroundClick={onClear}
-      onZoom={(transform) => { const center = api.current?.centerAt(); if (center && finiteCamera({ ...center, scale: transform.k })) { camera.current = { ...center, scale: transform.k }; cameras.set(scopeKey, camera.current); while (cameras.size > 12) cameras.delete(cameras.keys().next().value!); } }}
+      onZoom={(transform) => { wakeLoopRef.current(IDLE_PAUSE_MS); const center = api.current?.centerAt(); if (center && finiteCamera({ ...center, scale: transform.k })) { camera.current = { ...center, scale: transform.k }; cameras.set(scopeKey, camera.current); while (cameras.size > 12) cameras.delete(cameras.keys().next().value!); } }}
+      onZoomEnd={() => wakeLoopRef.current(60)}
     /> : null}
     {tooltip ? <div className="map-tooltip" role="tooltip"><strong>{entityLabel(tooltip, i18n.language)}</strong><small>{t(`map.kind.${nodeCategory(tooltip)}`)} · {t("map.relationships", { count: tooltip.degree })}{tooltip.firstSeenAtMs ? ` · ${t("map.firstSeen", { date: dateValue(new Date(tooltip.firstSeenAtMs).toISOString()) })}` : ""}</small></div> : null}
     {hoveredEdge?.relation && !tooltip ? <div className="map-tooltip" role="tooltip">{relationName(hoveredEdge.relation, t)}</div> : null}

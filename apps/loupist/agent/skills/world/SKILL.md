@@ -36,4 +36,4 @@ that disagree stay a conflict: give both.
 
 To add to World, save a Source that says something in words (a filing, an article, a transcript): World building extracts names and relationships after the reply. Price data adds nothing to World. `world_job` reports committed processing only.
 
-Explain findings with attribution, dates, uncertainty and readable source titles.
+Explain findings with dates and uncertainty; name a source in prose when attribution or a conflict matters, relying on figure links and the app's Sources list instead of repeating source titles or bibliographies.

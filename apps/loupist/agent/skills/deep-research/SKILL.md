@@ -48,6 +48,9 @@ established, as in any research.
 ## Deliver
 
 Publish the report with `artifact_publish`: the conclusion first, then the
-evidence for and against it, what remains open, and citations as in an answer.
-The answer leads with the conclusion in a few sentences and points to the
-report. If the work stops short of the plan, say which steps remain.
+evidence for and against it, what remains open, and inline figure and claim
+citations linking each material finding in the report to this reply's
+evidence. Keep the accompanying chat summary concise—lead with the conclusion
+and key linked figures in a few sentences and point to the report without
+narrating plan steps or tool runs. If the work stops short of the plan, state
+briefly what remains open.

@@ -133,7 +133,7 @@ features or the agent.
 The global `catalog.sqlite3` and every folder's `loupist.sqlite3` share one schema
 (`initialize_schema` in `store/schema.rs`) and one upgrade ladder
 (`store/upgrade.rs`). The store schema is version 15 (`PRAGMA user_version`), the
-Knowledge schema version 16 (`knowledge_schema`) and the Knowledge format version 1.
+Knowledge schema version 17 (`knowledge_schema`) and the Knowledge format version 1.
 A fresh database is created at the current versions.
 
 The global `app_settings` entry `default_model:<loupist_id>` records the last
@@ -237,6 +237,10 @@ The forward step creates an empty table and leaves Knowledge unchanged. The
 Loupist database owns each version's code, hash, origin and run metadata.
 [Saved Python scripts](../capabilities/scripts.md) describes the library.
 
+Store 14 gives each briefing an edition. `store_13_to_14` sets a missing
+briefing `edition` to `morning`, drops `one_briefing_per_loupist`, and creates
+`one_briefing_per_edition`.
+
 Store 15 indexes reserved local `pending-save/v1/` settings by owner, thread
 and checkpoint order. The same numbered migration covers the catalog,
 registered folders and import rehearsal. A Store 14 reader, including one
@@ -283,6 +287,11 @@ binding, owner incarnation, generation and World publication together. A
 continuation uses that same view. Reset and erasure invalidate older views.
 World reconstruction goes through the World store and its retained checkpoint
 and publication history.
+
+Knowledge 17 adds `close_value` on `knowledge_asset_price_points`
+(`knowledge_16_to_17`). A session's confirmed close is stored separately from
+the last observed price. Schema 16 rows keep an unknown close until a provider
+supplies one.
 
 World storage checks keep content-free evidence in the folder's
 `world_storage_evidence:<world_record_id>` setting. During publication, a
@@ -514,9 +523,9 @@ original message or link also stops the row. Completed rows keep their recorded
 status and target. The first message of a started hand-off stores its optional
 note and action attribution alongside the request.
 
-This pre-release hand-off change keeps store version 11 by owner decision.
-Use a build with receipt validation when opening pending hand-offs. An earlier
-store-11 launcher has no guard for the added authority.
+Those hand-off fields did not take a store step of their own. The current
+store schema is version 15. Use a build with receipt validation when opening
+pending hand-offs. A store-11 launcher has no guard for the added authority.
 
 Input that crosses a boundary stays strict (`deny_unknown_fields`): renderer
 requests, model tool arguments, Pi and MCP output, bundled catalogs, shared packs
@@ -545,7 +554,7 @@ one whose profile, tasks or runs fail to decode or validate, as it refuses a dig
 mismatch. Records a newer build wrote under the rules above decode and pass.
 
 SQL addresses stored JSON by serde name (`json_extract`, `json_set`, partial
-indexes such as one briefing per edition on `$.kind` and `$.edition`). `store/tests/chat.rs` and
+indexes such as one briefing per edition (Store 14) on `$.kind` and `$.edition`). `store/tests/chat.rs` and
 `scheduled_tasks/tests.rs` serialize the real types and check each path and value
 the SQL uses, so a serde rename fails a test instead of a query.
 

@@ -175,5 +175,50 @@ class OpenBBInventorySmokeTest(unittest.TestCase):
                     SIDECARS.openbb_smoke(self.executable, self.runtime)
 
 
+class AntigravityPolicyTest(unittest.TestCase):
+    controls = (
+        Path(__file__).resolve().parents[1] / "src-tauri/src/commands/provider_runtimes"
+    )
+
+    def test_checked_in_policy_and_agent_meet_v2_contract(self):
+        SIDECARS.validate_antigravity_policy(self.controls)
+
+    def test_rejects_builtin_allow_or_mcp_servers_regression(self):
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            settings = json.loads(
+                (self.controls / "antigravity-settings.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            settings["permissions"]["deny"] = ["command(*)"]
+            (root / "antigravity-settings.json").write_text(
+                json.dumps(settings), encoding="utf-8"
+            )
+            (root / "antigravity-agent.md").write_text(
+                (self.controls / "antigravity-agent.md").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(RuntimeError, "deny all built-in tools"):
+                SIDECARS.validate_antigravity_policy(root)
+
+            (root / "antigravity-settings.json").write_text(
+                (self.controls / "antigravity-settings.json").read_text(
+                    encoding="utf-8"
+                ),
+                encoding="utf-8",
+            )
+            (root / "antigravity-agent.md").write_text(
+                (self.controls / "antigravity-agent.md").read_text(encoding="utf-8")
+                + '\nmcpServers: ["loupist"]\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(RuntimeError, "must omit mcpServers"):
+                SIDECARS.validate_antigravity_policy(root)
+
+
 if __name__ == "__main__":
     unittest.main()

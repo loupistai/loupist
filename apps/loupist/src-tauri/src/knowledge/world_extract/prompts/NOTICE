@@ -16,7 +16,7 @@ Files Loupist changed (Apache License, Version 2.0, section 4(b)):
   against REFERENCE_TIME, at the precision given, a numeric date of uncertain day and month
   order at year precision) and the reference basis; company examples.
 - resolve_edge.user.txt: same_assertion_facts; six examples in place of three.
-- extract_summaries_batch.user.txt: the example summary.
+- extract_summaries_batch.user.txt: concise bulleted summary format, source-language readability, scaled figure guidance, and the example summary.
 
 Unchanged from graphiti-core: extract_text.system.txt, dedupe_nodes.system.txt,
 resolve_edge.system.txt, extract_summaries_batch.system.txt.

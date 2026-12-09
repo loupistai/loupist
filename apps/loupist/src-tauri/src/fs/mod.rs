@@ -5,6 +5,7 @@ pub(crate) mod artifact_trust;
 #[cfg(unix)]
 pub(crate) mod filesystem_identity;
 pub(crate) mod loupist_root;
+#[cfg(unix)]
 pub(crate) mod pinned_root;
 pub(crate) mod secure_delete;
 #[cfg(windows)]

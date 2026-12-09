@@ -157,7 +157,7 @@ fn yahoo_statement_argument(marker: &Value) -> Option<BrokerError> {
         "limit" => {
             let minimum = marker["minimum"].as_u64()?;
             let maximum = marker["maximum"].as_u64()?;
-            format!("An integer from {minimum} to {maximum}. The yfinance provider returns at most {maximum} periods of a statement in one call: ask for {maximum} or fewer, and say in the answer how many periods were read. Use another provider listed for this tool only if it accepts more.")
+            format!("An integer from {minimum} to {maximum}. The yfinance provider returns at most {maximum} periods of a statement in one call: ask for {maximum} or fewer, and state the covered period if that truncates what was asked. Use another provider listed for this tool only if it accepts more.")
         }
         "period" if marker["allowed_values"] == json!(["annual", "quarter"]) => {
             "annual or quarter. The yfinance provider has no trailing-twelve-month statement: read the last four quarters and add them with calculate, or use another provider listed for this tool if it offers that period.".to_owned()
@@ -666,6 +666,22 @@ mod tests {
             Some("Find the series id with economy_fred_search, then read it again."),
         );
         assert!(!error.to_string().contains("private-canary"));
+
+        let limit_err = yahoo_statement_argument(&json!({
+            "field": "limit",
+            "minimum": 1,
+            "maximum": 4
+        }))
+        .unwrap();
+        let limit_text = limit_err.to_string();
+        assert!(
+            limit_text.contains("covered period if that truncates"),
+            "{limit_text}"
+        );
+        assert!(
+            !limit_text.contains("how many periods were read"),
+            "{limit_text}"
+        );
 
         for content in [
             json!({"code":-32602, "message":"private-canary"}),

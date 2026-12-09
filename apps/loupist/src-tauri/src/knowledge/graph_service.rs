@@ -95,10 +95,11 @@ struct Inner {
 }
 
 /// World jobs that run at once, each for a different Loupist.
-pub(crate) const MAX_WORLD_JOBS: usize = 2;
+pub(crate) const MAX_WORLD_JOBS: usize = 4;
 /// Paid World model calls in flight at once. Several jobs, and calls one
 /// episode sends together, share them, so a provider sees a bounded load.
-pub(crate) const MAX_WORLD_CALLS: usize = 4;
+/// The inference pool has one Pi worker slot for each of these calls.
+pub(crate) const MAX_WORLD_CALLS: usize = 8;
 /// A Loupist with a Chat turn this recent goes first.
 const ATTENTION_WINDOW_MS: i64 = 30 * 60 * 1000;
 
@@ -1291,13 +1292,13 @@ impl Inner {
         ordered: bool,
     ) -> (bool, KnowledgeResult<Option<String>>) {
         let attempt_id = job.document.attempt_id.clone().expect("acquired attempt");
-        let future = self.run_world_phase(
+        let future = Box::pin(self.run_world_phase(
             knowledge,
             job,
             selected.settings.clone(),
             selected.auth_mode.clone(),
             followed,
-        );
+        ));
         let result = run_live_attempt(&self.live_attempts, attempt_id, future).await;
         (ordered, result)
     }

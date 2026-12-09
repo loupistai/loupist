@@ -37,6 +37,7 @@
 .onboarding-step .signin-body,
 .signin-body { margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-body); line-height: var(--gg-leading-body); }
 .signin-actions { display: flex; flex-wrap: wrap; gap: var(--gg-space-2); }
+.connect-link-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-2); }
 .signin-link,
 .connect-link { display: inline-flex; align-items: center; gap: var(--gg-space-1); justify-self: start; min-height: var(--gg-size-control-sm); padding: 0; border: 0; background: none; color: var(--gg-color-text-primary); font: inherit; font-size: var(--gg-text-control); line-height: var(--gg-leading-control); font-weight: var(--gg-weight-medium); text-decoration: underline; text-decoration-color: var(--gg-color-border-strong); text-underline-offset: 3px; cursor: pointer; }
 /* Neutral like every other text link: amber is kept for "needs you" and "learned this". */
@@ -76,7 +77,10 @@
 .connect-sheet-header { gap: var(--gg-space-2); }
 .connect-sheet-back { align-self: flex-start; margin-left: calc(-1 * var(--gg-space-2)); height: var(--gg-size-control-sm); }
 .connect-sheet .dialog-title { font-size: var(--gg-text-title); line-height: var(--gg-leading-title); }
-.connect-sheet-section { display: grid; gap: var(--gg-space-4); min-width: 0; }
+/* WKWebView stretches an auto row in the sheet's scrollport up to the viewport,
+   which parks the sign-in control below the fold. Rows keep their content height. */
+.connect-sheet .dialog-body { align-content: start; grid-auto-rows: max-content; }
+.connect-sheet-section { display: grid; gap: var(--gg-space-4); min-width: 0; align-content: start; grid-auto-rows: max-content; }
 .connect-field { display: grid; gap: var(--gg-space-2); min-width: 0; }
 .connect-field-label { color: var(--gg-color-text-primary); font-size: var(--gg-text-control); line-height: var(--gg-leading-control); font-weight: var(--gg-weight-medium); }
 .connect-field input:not([type="radio"]):not([type="checkbox"]) { height: var(--gg-size-field); }

@@ -66,6 +66,78 @@ afterEach(async () => {
 });
 
 describe("AssetBriefDrawer", () => {
+  it("resizes the docked brief by dragging or keyboard and resets its saved width", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const asset = bridge.assets.installAsset(NVIDIA);
+    const props = { bridge, loupist, target: { loupistId: loupist.id, assetId: asset.assetId }, onClose: vi.fn() };
+    const pref = "loupist.panelWidth.followingAssetBrief";
+    const { rerender } = render(<AssetBriefDrawer {...props} dockedShellWidth={1200} />);
+    const drawer = screen.getByTestId("asset-brief-drawer");
+    await within(drawer).findByRole("heading", { name: NVIDIA.name });
+    const handle = within(drawer).getByRole("separator", { name: "Resize asset brief" });
+    expect(handle).toHaveAttribute("aria-controls", drawer.id);
+    const pointer = (el: Element | Window, type: string, clientX: number) =>
+      fireEvent(el, Object.assign(new MouseEvent(type, { clientX, bubbles: true }), { pointerId: 1 }));
+    pointer(handle, "pointerdown", 650);
+    pointer(window, "pointermove", 550);
+    await waitFor(() => expect(drawer).toHaveStyle({ width: "520px" }));
+    pointer(window, "pointerup", 550);
+    expect(localStorage.getItem(pref)).toBe("520");
+    expect(props.onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    expect(drawer).toHaveStyle({ width: "544px" });
+    rerender(<AssetBriefDrawer {...props} />);
+    expect(within(drawer).queryByRole("separator")).toBeNull();
+    expect(drawer.style.width).toBe("");
+    rerender(<AssetBriefDrawer {...props} dockedShellWidth={900} />);
+    expect(drawer).toHaveStyle({ width: "380px" });
+    rerender(<AssetBriefDrawer {...props} dockedShellWidth={1200} />);
+    expect(drawer).toHaveStyle({ width: "544px" });
+    fireEvent.doubleClick(handle);
+    expect(drawer).toHaveStyle({ width: "420px" });
+    expect(localStorage.getItem(pref)).toBeNull();
+  });
+
+  it("keeps the Korean display name while stored asset and alias reads settle", async () => {
+    await act(async () => { await i18n.changeLanguage("ko"); });
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const asset = bridge.assets.installAsset({ ...SAMSUNG, name: "SAMSUNG ELECTRONICS CO LTD" });
+    const page = await bridge.assetPageGet({ loupistId: loupist.id, assetId: asset.assetId });
+    vi.spyOn(bridge, "assetPageGet").mockResolvedValue({ ...page, entityId: "samsung" });
+    const map = await bridge.knowledgeMap({ loupistId: loupist.id, maxNodes: 1000 });
+    let resolveFirstRead!: (value: typeof map) => void;
+    const firstRead = new Promise<typeof map>(resolve => { resolveFirstRead = resolve; });
+    let rejectRefresh!: (reason: Error) => void;
+    const refresh = new Promise<typeof map>((_, reject) => { rejectRefresh = reject; });
+    const mapRead = vi.spyOn(bridge, "knowledgeMap")
+      .mockReturnValueOnce(firstRead)
+      .mockReturnValueOnce(refresh);
+
+    render(
+      <OpenProvider open={vi.fn(async () => undefined)}>
+        <AssetBriefDrawer bridge={bridge} loupist={loupist}
+          target={{ loupistId: loupist.id, assetId: asset.assetId, name: SAMSUNG.name }} onClose={vi.fn()} />
+      </OpenProvider>,
+    );
+    const heading = () => within(screen.getByTestId("asset-brief-drawer")).getByRole("heading", { level: 2 });
+    await waitFor(() => expect(bridge.assetPageGet).toHaveBeenCalledTimes(1));
+    expect(heading()).toHaveAccessibleName(SAMSUNG.name);
+    await act(async () => {
+      resolveFirstRead({
+        ...map,
+        nodes: [{ id: "samsung", kind: "entity", label: "Samsung Electronics", localNames: [SAMSUNG.name], degree: 0, watched: true }],
+      });
+    });
+    expect(screen.getByTestId("asset-brief-drawer")).not.toHaveAttribute("aria-busy");
+    expect(heading()).toHaveAccessibleName(SAMSUNG.name);
+
+    act(() => bridge.assets.changed());
+    await waitFor(() => expect(mapRead).toHaveBeenCalledTimes(2));
+    expect(heading()).toHaveAccessibleName(SAMSUNG.name);
+    await act(async () => { rejectRefresh(new Error("Map temporarily unavailable")); });
+    expect(heading()).toHaveAccessibleName(SAMSUNG.name);
+  });
+
   it("builds openRequest from assetId first and falls back to ticker", () => {
     expect(openRequest({ loupistId: "lou", assetId: "ast-1", ticker: "NVDA" })).toEqual({
       loupistId: "lou",
@@ -114,7 +186,7 @@ describe("AssetBriefDrawer", () => {
 
     const drawer = await screen.findByTestId("asset-brief-drawer");
     expect(within(drawer).getByRole("heading", { level: 2, name: "삼성전자" })).toBeVisible();
-    expect(within(drawer).getByText("₩58,400")).toBeVisible();
+    expect(await within(drawer).findByText("₩58,400")).toBeVisible();
     expect(drawer.querySelector(".asset-drawer-meta")).toHaveTextContent("005930");
     expect(within(drawer).getByText(/Not refreshed/)).toBeVisible();
     expect(within(drawer).getByText("You're offline. Showing the stored price.")).toBeVisible();
@@ -170,11 +242,19 @@ describe("AssetBriefDrawer", () => {
     }));
     expect(onChanged).toHaveBeenCalled();
 
-    // Unfollow without daily task, then re-follow.
-    await user.click(within(drawer).getByRole("button", { name: "Following" }));
-    await waitFor(() => expect(within(drawer).getByRole("button", { name: "Follow" })).toBeVisible());
+    // Unfollow without daily task, then re-follow, verifying unmistakable toggle state.
+    const followBtn = within(drawer).getByRole("button", { name: "Following" });
+    expect(followBtn).toHaveAttribute("aria-pressed", "true");
+    expect(followBtn).toHaveAttribute("data-followed", "true");
+    await user.click(followBtn);
+    await waitFor(() => {
+      const btn = within(drawer).getByRole("button", { name: "Follow" });
+      expect(btn).toBeVisible();
+      expect(btn).toHaveAttribute("aria-pressed", "false");
+      expect(btn).not.toHaveAttribute("data-followed");
+    });
     await user.click(within(drawer).getByRole("button", { name: "Follow" }));
-    await waitFor(() => expect(within(drawer).getByRole("button", { name: "Following" })).toBeVisible());
+    await waitFor(() => expect(within(drawer).getByRole("button", { name: "Following" })).toHaveAttribute("data-followed", "true"));
   });
 
   it("opens UnfollowDailyDialog when stopping an asset with an active Track daily job", async () => {
@@ -716,5 +796,74 @@ describe("AssetBriefDrawer", () => {
     expect(await screen.findByText("Couldn't open this brief.")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { level: 2, name: "NVIDIA CORP" })).toBeVisible();
+  });
+
+  it("renders long semicolon-packed World summaries as clamped structured bullets, deduplicates redundant added feed items, and shows KO follow state", async () => {
+    await i18n.changeLanguage("ko");
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const hanmi = bridge.assets.installAsset({ name: "HANMI SEMICONDUCTOR CO LTD", ticker: "042700", exchange: "KP" });
+    const basePage = await bridge.assetPageGet({ loupistId: loupist.id, assetId: hanmi.assetId });
+    const entityId = "ent-hanmi";
+    const hanmiRaw =
+      "Hanmi Semiconductor (한미반도체(주), 042700:KS, 00161383). Plant 7 (2026-11-30 corr. of 2025-06-20): 44,555,485,000 won incl. VAT, 8.24% of 2024 YE K-IFRS equity 540,887,863,389; HBM hybrid-bonder 2025-08-01–2027-06-30. SK Hynix sales; 2026-10-02 P/O Samsung Electro-Mechanics; 2026-06-08 P/O SK Hynix HBM4 TC BONDER 4.5 GRIFFIN 44,200,000,000 excl. VAT to 2026-09-02. Consol. 11012 filed 2026-08-14 as of 2026-06-30: 자본과부채총계 881,563,965,518; 지배기업 소유주 귀속 자본 746,888,948,978; 2026-01-01–2026-06-30 당기순이익 127,462,500,631. IR (filing 20261203800123, decided 2026-12-03): Macquarie Asia Conference 2026 one-on-one/group meetings with overseas institutions, sponsored by Macquarie Securities; Boston 2026-12-07, New York 12/8–12/9, San Francisco 12/10 (may change). 2027 strategy: TC bonder expansion (HBM4/4e, CoWoS) and plants 7–8; MSVP singulation for panel-level packaging, FCBGA, glass substrate; US market/new customers via TC bonder (AI package/HBM) and aerospace EMI equipment.";
+    const redundantAdded =
+      "SK Hynix sales.";
+    const distinctEnded = "Previous 2024 customer exclusivity clause expired at quarter end.";
+
+    vi.spyOn(bridge, "assetPageGet").mockResolvedValue({
+      ...basePage,
+      entityId,
+      sinceRead: {
+        counts: { added: 1, ended: 1 },
+        changes: [
+          { kind: "added", claimId: "c-dup", proposition: redundantAdded, source: { publicationTime: "2026-06-08" } },
+          { kind: "ended", claimId: "c-end", proposition: distinctEnded, invalidAt: { precision: "day", value: "2026-09-30" }, source: { publicationTime: "2026-10-01" } },
+        ],
+        lens: [],
+        pending: 0,
+        failed: 0,
+        capped: false,
+        next: "",
+      },
+    });
+    vi.spyOn(bridge, "knowledgeCatalog").mockResolvedValue({
+      worlds: [{ recordId: "world-1", revisionId: "wrev-1" }],
+      sources: [],
+    } as never);
+    vi.spyOn(bridge, "knowledgeWorldQuery").mockResolvedValue({
+      nodes: [{ id: entityId, kind: "company", name: "Hanmi Semiconductor", aliases: ["한미반도체"], description: hanmiRaw }],
+      edges: [],
+      sourceTargets: {},
+    } as never);
+    const map = await bridge.knowledgeMap({ loupistId: loupist.id, maxNodes: 1000 });
+    vi.spyOn(bridge, "knowledgeMap").mockResolvedValue({
+      ...map,
+      nodes: [{ id: entityId, kind: "entity", label: "Hanmi Semiconductor", localNames: ["한미반도체"], entityKind: "Organization", degree: 1, watched: true }],
+    });
+
+    const user = userEvent.setup();
+    render(
+      <OpenProvider open={vi.fn(async () => undefined)}>
+        <AssetBriefDrawer bridge={bridge} loupist={loupist} target={{ loupistId: loupist.id, assetId: hanmi.assetId }} onClose={vi.fn()} />
+      </OpenProvider>,
+    );
+
+    const drawer = await screen.findByTestId("asset-brief-drawer");
+    expect(await within(drawer).findByRole("heading", { level: 2, name: "한미반도체" })).toBeVisible();
+    expect(within(drawer).getByRole("button", { name: "관심 중" })).toHaveAttribute("data-followed", "true");
+
+    // Structured bullets clamp initially and expand cleanly.
+    expect(drawer.querySelectorAll(".asset-drawer-bullet")).toHaveLength(4);
+    expect(drawer.textContent).not.toContain("00161383");
+    expect(drawer.textContent).toContain("445.6억");
+    const expandBtn = within(drawer).getByRole("button", { name: /전체 보기/ });
+    await user.click(expandBtn);
+    expect(drawer.querySelectorAll(".asset-drawer-bullet").length).toBeGreaterThanOrEqual(6);
+    await user.click(within(drawer).getByRole("button", { name: "접기" }));
+    expect(drawer.querySelectorAll(".asset-drawer-bullet")).toHaveLength(4);
+
+    // Redundant raw English added card is deduplicated, while ended change remains visible.
+    expect(within(drawer).queryByText(redundantAdded)).toBeNull();
+    expect(await within(drawer).findByText(distinctEnded)).toBeVisible();
   });
 });

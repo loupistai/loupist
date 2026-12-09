@@ -13,9 +13,9 @@ mod world_bank;
 
 pub(crate) use defillama::DEFILLAMA_SOURCE_ID;
 pub(crate) use entity::DartResolution;
-pub(crate) use kis::KisAccountProfile;
 use kis::*;
-pub(crate) use percent_fields::is_percent_field;
+pub(crate) use kis::{hydrate_kis_field_units, KisAccountProfile};
+pub(crate) use percent_fields::is_market_percent_field;
 use provider_common::*;
 #[cfg(test)]
 pub(crate) use provider_korea::recorded_statements;
@@ -51,7 +51,7 @@ const KIS_DEMO_API_ROOT: &str = "https://openapivts.koreainvestment.com:29443";
 const KIS_TOKEN_PATH: &str = "/oauth2/tokenP";
 const KIS_UPSTREAM_COMMIT: &str = "b093e42ba32d1df5f5ddad7a71cb715cbc800832";
 const KIS_MANIFEST_SHA256: &str =
-    "e0a63b24cbbea825501ca1584e7995713fdc037c6b4b6d6f9ada80fb4f3ee9c4";
+    "bc05d3b98ec5b94a6ba7f0e2f54895c1a2a2c7882c497b7c1be0c3939b1c2d7f";
 const KIS_EXCLUDED_WRITE_OPERATION_IDS: [&str; 18] = [
     "domestic_bond.buy",
     "domestic_bond.order_rvsecncl",
@@ -329,7 +329,7 @@ pub struct FinanceDataService {
     client: Client,
     /// The client for OpenDART, whose servers need the system's TLS (see `new`).
     dart_client: Client,
-    kis_manifest: Arc<KisManifest>,
+    kis_manifest: &'static KisManifest,
     kis_read_pace: Arc<KisReadPace>,
     kis_tokens: Arc<Mutex<KisTokenCache>>,
     kis_tokens_invalidated: Arc<std::sync::atomic::AtomicBool>,
@@ -354,7 +354,7 @@ struct RawProviderResponse {
 
 impl FinanceDataService {
     pub fn new() -> Result<Self, FinanceDataError> {
-        let kis_manifest = Arc::new(KisManifest::parse(KIS_MANIFEST_JSON)?);
+        let kis_manifest = KisManifest::bundled()?;
         let builder = || {
             Client::builder()
                 .https_only(true)

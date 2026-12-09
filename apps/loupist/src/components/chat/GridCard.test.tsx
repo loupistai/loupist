@@ -72,11 +72,11 @@ describe("GridCard", () => {
     expect(asset).toHaveTextContent("990221 · KRX");
     // Values reuse the number chip and its popover.
     expect(within(table).getByRole("button", { name: /₩452\.3bn, from OpenDART/u })).toHaveAttribute("data-status", "rounded");
-    expect(within(table).getByText("42.0%").closest("button")).toHaveAttribute("data-status", "differs");
+    expect(within(table).getByRole("cell", { name: "42.0%" }).querySelector("button")).toBeNull();
     // The empty reason is spoken with its row and column, never as a zero.
     expect(within(table).getByRole("button", { name: "Hanbit Chem, Payout from earnings: Not reported" })).toHaveTextContent("Not reported");
-    expect(screen.getByText(/2 assets × 2 measures · 3 values with sources/u)).toBeVisible();
-    expect(screen.getByRole("button", { name: "1 number to check" })).toBeVisible();
+    expect(screen.getByText(/2 assets × 2 measures · 2 verified figures/u)).toBeVisible();
+    expect(screen.getByRole("button", { name: "1 difference" })).toBeVisible();
     expect(screen.getByText(/Known as of Apr 1, 2026/u)).toBeVisible();
     expect(screen.getByRole("region", { name: "Table, scroll sideways" })).toHaveAttribute("tabindex", "0");
   });
@@ -112,10 +112,10 @@ describe("GridCard", () => {
     await waitFor(() => expect(document.querySelector(".grid-card-note")).toBeNull());
   });
 
-  it("opens the first number to check from the caption and keeps the thread there", async () => {
+  it("opens the calculation detail from the caption and keeps the thread there", async () => {
     renderGrid();
-    await userEvent.setup().click(screen.getByRole("button", { name: "1 number to check" }));
-    expect(await screen.findByRole("dialog")).toHaveTextContent(/The calculation gave/u);
+    await userEvent.setup().click(screen.getByRole("button", { name: "1 difference" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("42.0%");
     expect(scroll.holdScrollPosition).toHaveBeenCalled();
   });
 
@@ -244,7 +244,7 @@ describe("GridCard asset names", () => {
     expect(scroll.holdScrollPosition).toHaveBeenCalledOnce();
   });
 
-  it("opens a staged table's names while the answer streams and after the host saves it", async () => {
+  it("opens a table's names when the finished answer is saving and after the host saves it", async () => {
     const user = userEvent.setup({ skipHover: true });
     const view = (digest: string): ChatArtifactView => ({
       artifact: { id: "grid-1", chat_session_id: "chat", kind: "grid", title: "Revenue", current_revision: 1, created_at_ms: 0, updated_at_ms: 0 },
@@ -262,6 +262,8 @@ describe("GridCard asset names", () => {
       <ChatMessageCard message={message} loupistId="loupist-a" chatId="chat" loupistName="Loupist" onReadAttachment={vi.fn()} />
     </ChatExecutionProvider></TooltipProvider>;
     const { open, rerender } = renderWithOpen(answer(streaming));
+    expect(screen.queryByRole("table", { name: "Revenue" })).toBeNull();
+    rerender(answer({ ...streaming, memorySaving: { run_id: "run", waiting_for_other_chat: true } }));
     const table = await screen.findByRole("table", { name: "Revenue" });
     await user.click(within(table).getByRole("button", { name: "Berkshire Hathaway" }));
     rerender(answer({ ...streaming, status: "complete", created_at: host, artifact_refs: [{ artifact_id: "grid-1", revision: 1, kind: "grid", title: "Revenue", digest: "c".repeat(64) }] }));
@@ -444,7 +446,7 @@ describe("wide grids", () => {
       expect(within(table).queryByRole("button", { name: /Revenue/u })).toBeNull();
       expect(table.querySelector("[aria-sort]")).toBeNull();
       // Cells are unchanged: chips with their status, empty reasons spoken with asset and measure.
-      expect(within(table).getByText("42.0%").closest("button")).toHaveAttribute("data-status", "differs");
+      expect(within(table).getByRole("cell", { name: "42.0%" }).querySelector("button")).toBeNull();
       expect(within(table).getByRole("button", { name: "Hanbit Chem, Payout from earnings: Not reported" })).toBeVisible();
       // One row per measure, its cells in asset order.
       expect(within(table).getAllByRole("row")[3]!.textContent).toMatch(/^Dividend yieldOct 313\.1%.*Hanbit Chem, Dividend yield: Couldn't get$/u);

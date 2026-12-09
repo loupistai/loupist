@@ -3,16 +3,21 @@
   "page": {
     "checking": "{{name}} 확인 중…",
     "followToggle": {
-      "on": "관심 자산",
+      "on": "관심 중",
       "off": "관심 추가"
     },
     "unfollowed": "{{name}}을(를) 관심 자산에서 뺐습니다."
   },
   "drawer": {
+    "resize": "자산 브리핑 너비 조절",
     "label": "{{name}} 브리프",
     "moreActions": "{{name}} 추가 옵션",
     "askButton": "{{loupist}}에게 묻기",
     "briefTitle": "에이전트가 학습한 요약",
+    "showFullBrief": "전체 보기 ({{count}}개 더)",
+    "showLessBrief": "접기",
+    "recentChangesTitle": "최근 변화",
+    "keyFactsTitle": "핵심 사실",
     "briefPending_other": "{{name}} 관련 자료 {{formattedCount}}개를 백그라운드에서 읽고 있습니다.",
     "viewInWorld": "월드에서 보기",
     "trackingTitle": "추적 및 리서치",

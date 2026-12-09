@@ -10,6 +10,7 @@ async fn spawn(
     leases: &Path,
     account_root: Option<&Path>,
     login: bool,
+    mcp_socket: Option<&Path>,
 ) -> io::Result<super::google::Process> {
     let installed = installed.to_owned();
     let online = account_root.is_some();
@@ -53,6 +54,12 @@ async fn spawn(
     command
         .arg("-D")
         .arg(format!("PROFILE={}", profile.display()));
+    if let Some(sock) = mcp_socket {
+        let canonical = sock.canonicalize().unwrap_or_else(|_| sock.to_path_buf());
+        command
+            .arg("-D")
+            .arg(format!("MCP_SOCK={}", canonical.display()));
+    }
     command
         .arg("-D")
         .arg(format!("CLIENT={}", executable.display()))
@@ -126,16 +133,19 @@ fn personal_profile(root: &Path) -> io::Result<std::path::PathBuf> {
     if profile.canonicalize()? != profile {
         return Err(super::control::invalid());
     }
-    for (name, expected) in [
+    for (name, expected, legacy_v1) in [
         (
             "config/agents/loupist-chat/agent.md",
             include_bytes!("antigravity-agent.md").as_slice(),
+            super::acp::LEGACY_V1_AGENT_MD,
         ),
         (
             "antigravity-cli/settings.json",
             include_bytes!("antigravity-settings.json").as_slice(),
+            super::acp::LEGACY_V1_SETTINGS_JSON,
         ),
     ] {
+        use std::os::unix::fs::MetadataExt;
         let path = profile.join(name);
         if path.canonicalize()? != path {
             return Err(super::control::invalid());
@@ -143,13 +153,45 @@ fn personal_profile(root: &Path) -> io::Result<std::path::PathBuf> {
         let f = std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)?;
-        if !f.metadata()?.is_file() {
+            .open(&path)?;
+        let meta = f.metadata()?;
+        if !meta.is_file() {
             return Err(super::control::invalid());
         }
+        let max_len = expected.len().max(legacy_v1.len()) as u64 + 1;
         let mut bytes = Vec::new();
-        f.take(expected.len() as u64 + 1).read_to_end(&mut bytes)?;
-        if bytes != expected {
+        (&f).take(max_len).read_to_end(&mut bytes)?;
+        if bytes == legacy_v1 {
+            use std::io::Write;
+            let parent = path.parent().ok_or_else(super::control::invalid)?;
+            let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+            staged.write_all(expected)?;
+            staged.as_file().sync_all()?;
+            let current = std::fs::symlink_metadata(&path)?;
+            if current.dev() != meta.dev()
+                || current.ino() != meta.ino()
+                || path.canonicalize()? != path
+            {
+                return Err(super::control::invalid());
+            }
+            staged.persist(&path)?;
+            std::fs::File::open(parent)?.sync_all()?;
+            let verified = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(&path)?;
+            let vmeta = verified.metadata()?;
+            if !vmeta.is_file() || path.canonicalize()? != path {
+                return Err(super::control::invalid());
+            }
+            let mut reread = Vec::new();
+            verified
+                .take(expected.len() as u64 + 1)
+                .read_to_end(&mut reread)?;
+            if reread != expected {
+                return Err(super::control::invalid());
+            }
+        } else if bytes != expected {
             return Err(super::control::invalid());
         }
     }
@@ -161,11 +203,55 @@ pub(super) async fn spawn_chat(
     leases: &Path,
     root: &Path,
     login: bool,
+    mcp_socket: Option<&Path>,
 ) -> io::Result<super::google::Process> {
-    spawn(installed, leases, Some(root), login).await
+    spawn(installed, leases, Some(root), login, mcp_socket).await
 }
 
 pub(super) async fn check(installed: &Path, leases: &Path) -> io::Result<()> {
-    let process = spawn(installed, leases, None, false).await?;
+    let process = spawn(installed, leases, None, false, None).await?;
     super::google::check_offline(process).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn personal_profile_migrates_v1_policy_to_v2_and_rejects_tampered_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let canonical = tmp.path().canonicalize().unwrap();
+        let root = canonical.join("google-profile");
+        std::fs::create_dir_all(&root).unwrap();
+        let vendor = root.join("vendor");
+        std::fs::create_dir_all(vendor.join("config/agents/loupist-chat")).unwrap();
+        std::fs::create_dir_all(vendor.join("antigravity-cli")).unwrap();
+        let agent_path = vendor.join("config/agents/loupist-chat/agent.md");
+        let settings_path = vendor.join("antigravity-cli/settings.json");
+
+        std::fs::write(&agent_path, super::super::acp::LEGACY_V1_AGENT_MD).unwrap();
+        std::fs::write(&settings_path, super::super::acp::LEGACY_V1_SETTINGS_JSON).unwrap();
+
+        use std::io::Read;
+        let mut old_settings = std::fs::File::open(&settings_path).unwrap();
+        let opened = personal_profile(&root).unwrap();
+        assert_eq!(opened, vendor);
+        let mut retained = Vec::new();
+        old_settings.read_to_end(&mut retained).unwrap();
+        assert_eq!(retained, super::super::acp::LEGACY_V1_SETTINGS_JSON);
+        assert_eq!(
+            std::fs::read(&agent_path).unwrap(),
+            include_bytes!("antigravity-agent.md").as_slice()
+        );
+        assert_eq!(
+            std::fs::read(&settings_path).unwrap(),
+            include_bytes!("antigravity-settings.json").as_slice()
+        );
+
+        // Tampered settings bytes must fail closed and never be overwritten.
+        let tampered = b"{\"permissions\":{\"allow\":[\"command(*)\"]}}\n";
+        std::fs::write(&settings_path, tampered).unwrap();
+        assert!(personal_profile(&root).is_err());
+        assert_eq!(std::fs::read(&settings_path).unwrap(), tampered);
+    }
 }

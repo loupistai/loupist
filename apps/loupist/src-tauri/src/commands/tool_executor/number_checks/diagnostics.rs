@@ -460,15 +460,13 @@ pub(super) fn explain(
         if let Some(stdout) = payload["stdout"].as_str() {
             search.text(stdout, Location::Field("/stdout"));
         }
-    } else if result.producer.runtime_id == "openbb"
-        && result.producer.tool_name == "economy_fred_series"
-    {
-        search.fields(
-            payload,
-            &numbers::fred_observations(payload, None),
-            false,
-            None,
-        );
+    } else if let Some(observations) = super::mcp_host::openbb::observation_candidates(
+        &result.producer.runtime_id,
+        &result.producer.tool_name,
+        payload,
+        None,
+    ) {
+        search.fields(payload, &observations, false, None);
     } else {
         search.fields(payload, candidates, false, None);
     }

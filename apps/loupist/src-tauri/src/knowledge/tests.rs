@@ -1210,9 +1210,9 @@ fn blob_publication_rejects_symlink_parents_and_unverifiable_bytes() {
 fn world_size_caps_are_enforced() {
     let (_directory, store) = open_store();
     let record = create(&store, "loupist-cap", RecordKind::World, "Too many nodes");
-    let too_many = (0..=MAX_WORLD_NODES)
-        .map(|index| node(&format!("n{index}"), "n", "concept", BTreeMap::new()))
-        .collect();
+    // The length gate returns before it reads node ids, so one repeated node
+    // still proves the cap without building 50_000 distinct rows.
+    let too_many = vec![node("n", "n", "concept", BTreeMap::new()); MAX_WORLD_NODES + 1];
     let refused = store.seal_world(SealWorld {
         loupist_id: "loupist-cap".into(),
         record_id: record.record_id,
@@ -1224,6 +1224,151 @@ fn world_size_caps_are_enforced() {
         dependencies: Vec::new(),
     });
     assert!(refused.is_err());
+}
+
+#[test]
+fn world_snapshot_byte_cap_refuses_before_sqlite_toobig() {
+    let (_directory, store) = open_store();
+    let record = create(&store, "loupist-bytes", RecordKind::World, "Wide nodes");
+    let wide_node = |id: &str| {
+        let wide = "w".repeat(4_000);
+        let mut properties = BTreeMap::new();
+        for index in 0..6 {
+            properties.insert(format!("p{index}"), Value::String(wide.clone()));
+        }
+        let mut row = node(id, "Firm", "concept", properties);
+        row.description = wide;
+        row
+    };
+    let publish = |record_id: &str, expected: Option<String>, nodes: Vec<GraphNode>| {
+        store.seal_world(SealWorld {
+            loupist_id: "loupist-bytes".into(),
+            record_id: record_id.to_string(),
+            expected_revision_id: expected,
+            at_ms: AT,
+            nodes,
+            claims: Vec::new(),
+            annotations: Vec::new(),
+            dependencies: Vec::new(),
+        })
+    };
+    let snapshot_bytes = |record_id: &str| {
+        store
+            .read(|write| {
+                write
+                    .tx
+                    .query_row(
+                        "SELECT length(CAST(snapshot_json AS BLOB))
+                         FROM knowledge_world_snapshots WHERE record_id = ?1",
+                        [record_id],
+                        |row| row.get(0),
+                    )
+                    .map_err(KnowledgeError::from)
+            })
+            .unwrap()
+    };
+    let one = publish(&record.record_id, None, vec![wide_node("n0")]).expect("one node");
+    let one_bytes: i64 = snapshot_bytes(&record.record_id);
+    let two = publish(
+        &record.record_id,
+        Some(one.revision_id),
+        vec![wide_node("n0"), wide_node("n1")],
+    )
+    .expect("two nodes");
+    let two_bytes: i64 = snapshot_bytes(&record.record_id);
+    let marginal = two_bytes - one_bytes;
+    // 42_000 nodes is still under the 50_000 node cap. The serialized snapshot
+    // of that many wide nodes crosses both the product cap and SQLite's ceiling.
+    let projected = u128::try_from(one_bytes).unwrap() + u128::try_from(marginal).unwrap() * 41_999;
+    assert!(
+        projected > 1_000_000_000,
+        "projected {projected} from {one_bytes} + {marginal}"
+    );
+    assert!(projected > u128::try_from(MAX_WORLD_SNAPSHOT_BYTES).unwrap());
+
+    store
+        .transact(|write| {
+            write.tx.set_limit(
+                rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH,
+                i32::try_from(two_bytes).unwrap(),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let small_record = create(&store, "loupist-small", RecordKind::World, "Small");
+    store
+        .seal_world(SealWorld {
+            loupist_id: "loupist-small".into(),
+            record_id: small_record.record_id,
+            expected_revision_id: None,
+            at_ms: AT,
+            nodes: vec![node("n", "n", "concept", BTreeMap::new())],
+            claims: Vec::new(),
+            annotations: Vec::new(),
+            dependencies: Vec::new(),
+        })
+        .expect("a small snapshot still fits under the lowered ceiling");
+    let refused = publish(
+        &record.record_id,
+        Some(two.revision_id.clone()),
+        vec![wide_node("n0"), wide_node("n1")],
+    );
+    assert!(
+        matches!(
+            refused,
+            Err(KnowledgeError::Invalid("world snapshot is too large"))
+        ),
+        "{refused:?}"
+    );
+    let head: String = store
+        .read(|write| {
+            write
+                .tx
+                .query_row(
+                    "SELECT revision_id FROM knowledge_record_heads WHERE record_id = ?1",
+                    [&record.record_id],
+                    |row| row.get(0),
+                )
+                .map_err(KnowledgeError::from)
+        })
+        .unwrap();
+    assert_eq!(head, two.revision_id);
+}
+
+#[test]
+fn head_snapshot_byte_count_uses_octets() {
+    let (_directory, store) = open_store();
+    let record = create(&store, "loupist-octets", RecordKind::World, "Seoul");
+    store
+        .seal_world(SealWorld {
+            loupist_id: "loupist-octets".into(),
+            record_id: record.record_id.clone(),
+            expected_revision_id: None,
+            at_ms: AT,
+            nodes: vec![node("n", "서울", "concept", BTreeMap::new())],
+            claims: Vec::new(),
+            annotations: Vec::new(),
+            dependencies: Vec::new(),
+        })
+        .expect("seal");
+    let (size, chars, octets) = store
+        .read(|write| {
+            let size = world_store::live_size(write.tx, "loupist-octets", &record.record_id)?;
+            let (chars, octets): (i64, i64) = write
+                .tx
+                .query_row(
+                    "SELECT length(snapshot_json), octet_length(snapshot_json)
+                     FROM knowledge_world_snapshots WHERE record_id = ?1",
+                    [&record.record_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(KnowledgeError::from)?;
+            Ok((size, chars, octets))
+        })
+        .unwrap();
+    assert_eq!(size.0, 1);
+    assert!(octets > chars, "octets {octets} characters {chars}");
+    assert_eq!(size.2, usize::try_from(octets).unwrap());
 }
 
 #[test]

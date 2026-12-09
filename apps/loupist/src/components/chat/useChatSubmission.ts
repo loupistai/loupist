@@ -306,6 +306,7 @@ export function useChatSubmission({
   onAcknowledgeModelNotice,
   hostAuto = false,
   initialPrompt,
+  draftRevision = 0,
   pendingSend,
   onPendingSendDone,
   draft,
@@ -349,11 +350,12 @@ export function useChatSubmission({
   onAcknowledgeModelNotice?: (id: string) => void;
   hostAuto?: boolean;
   initialPrompt?: string;
+  draftRevision?: number;
   pendingSend?: { id: number; clientUuid?: string; threadId: string; text: string };
   onPendingSendDone?: (id: number) => void;
   draft?: ChatDraft;
   sessionDrafts?: ChatSessionDrafts;
-  onDraftChange?: (prompt: string) => void;
+  onDraftChange?: (prompt: string, target?: ChatDraft) => void;
   onChipsChange?: (chips: ComposerChip[]) => void;
   onAsOfChange?: (asOf: string | undefined) => void;
   onModelUsed: (selection: ModelRunSelection) => void;
@@ -364,9 +366,12 @@ export function useChatSubmission({
 }) {
   const visibleDraft = useRef(draft);
   visibleDraft.current = draft;
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
   const [prompt, setLocalPrompt] = useState(() => initialPrompt ?? "");
   const promptRef = useRef(prompt);
   promptRef.current = prompt;
+  const getPrompt = useCallback(() => promptRef.current, []);
   const setPrompt = useCallback((nextPrompt: string) => {
     promptRef.current = nextPrompt;
     setLocalPrompt(nextPrompt);
@@ -491,8 +496,11 @@ export function useChatSubmission({
   }, []);
 
   useEffect(() => {
-    setLocalPrompt(initialPrompt ?? "");
-  }, [activeThreadId, initialPrompt]);
+    const next = visibleDraft.current && onDraftChange ? visibleDraft.current.prompt : (initialPrompt ?? "");
+    if (next === promptRef.current) return;
+    promptRef.current = next;
+    setLocalPrompt(next);
+  }, [activeThreadId, initialPrompt, draftRevision, onDraftChange]);
 
   useEffect(() => {
     if (memoryChoices.current.loupistId !== loupist.id || memoryChoices.current.threadId !== activeThread?.id) memoryChoices.current = { loupistId: loupist.id, threadId: activeThread?.id };
@@ -993,7 +1001,7 @@ export function useChatSubmission({
   ) => {
     if (selectedArtifact) onConsumeSelectedArtifact?.(selectedArtifact, promoteBotDeep ? originThreadId : threadId);
     onConsumeKnowledgePins?.(knowledgePins);
-    const currentPrompt = target && onDraftChange ? target.prompt : promptRef.current;
+    const currentPrompt = target && (onDraftChange || onDraftChangeRef.current) ? target.prompt : promptRef.current;
     const cleanup = planPostSendDraftCleanup({
       promoteBotDeep,
       currentPrompt,
@@ -1009,9 +1017,17 @@ export function useChatSubmission({
       return;
     }
     if (promoteBotDeep || cleanup.remainingPrompt !== currentPrompt) {
-      if (onDraftChange) target.prompt = cleanup.remainingPrompt;
-      if (visibleDraft.current === target) setLocalPrompt(cleanup.remainingPrompt);
-      onDraftChange?.(cleanup.remainingPrompt);
+      const remaining = cleanup.remainingPrompt;
+      // One notifying write routed through the draft's current post-adoption identity.
+      // Assigning the draft first would make setPrompt see the same text and skip the
+      // sidebar dot and the durable save.
+      if (visibleDraft.current === target) {
+        promptRef.current = remaining;
+        setLocalPrompt(remaining);
+      }
+      const notifyDraft = visibleDraft.current === target ? onDraftChangeRef.current : onDraftChange;
+      if (notifyDraft) notifyDraft(remaining, target);
+      else target.prompt = remaining;
     }
     if (promoteBotDeep || submittedChips.length > 0) {
       const remaining = (target.chips ?? []).filter((chip) => !submittedChips.includes(chip));
@@ -1910,6 +1926,23 @@ export function useChatSubmission({
     setPrivateChat(value);
   };
 
+  const latestConversationActions = useRef({
+    continueDeepResearch,
+    retryFailed,
+    sendQueuedNow,
+    switchVersion,
+  });
+  latestConversationActions.current = {
+    continueDeepResearch,
+    retryFailed,
+    sendQueuedNow,
+    switchVersion,
+  };
+  const stableContinueDeepResearch = useCallback(() => latestConversationActions.current.continueDeepResearch(), []);
+  const stableRetryFailed = useCallback(() => latestConversationActions.current.retryFailed(), []);
+  const stableSendQueuedNow = useCallback((id: string) => latestConversationActions.current.sendQueuedNow(id), []);
+  const stableSwitchVersion = useCallback((versionId: string) => latestConversationActions.current.switchVersion(versionId), []);
+
   const activeQueued = activeThread?.id ? queuedByThread[activeThread.id] ?? [] : [];
   const activeReady = activeThread?.id ? readyByThread[activeThread.id] ?? [] : [];
   const pendingItem = activeQueued[0] && activeReady.includes(activeQueued[0].id) ? activeQueued[0] : undefined;
@@ -1917,6 +1950,7 @@ export function useChatSubmission({
 
   return {
     prompt,
+    getPrompt,
     setPrompt,
     privateChat,
     setPrivateChatChoice,
@@ -1955,13 +1989,13 @@ export function useChatSubmission({
     removeQueuedItem,
     send,
     enqueueFollowUp,
-    sendQueuedNow,
+    sendQueuedNow: stableSendQueuedNow,
     steerQueued,
     steeringQueuedId,
-    retryFailed,
-    continueDeepResearch,
+    retryFailed: stableRetryFailed,
+    continueDeepResearch: stableContinueDeepResearch,
     editUser,
-    switchVersion,
+    switchVersion: stableSwitchVersion,
     composerChoices,
     localSendToken: activeThread?.id ? (localSendTokenByThread[activeThread.id] ?? 0) : 0,
   };

@@ -113,8 +113,6 @@ export type TurnSegment =
       memoryReads: MemoryRef[];
       live: boolean;
     }
-  /** A chart or table card, where its publish step started. `chartBlocks`/`gridBlocks` decide its state. */
-  | { kind: "card"; key: string; itemId: string; tool: "chart_publish" | "grid_publish" }
   | { kind: "question"; key: string; question: ChatQuestion }
   | { kind: "approval"; key: string; approval: ChatApproval };
 
@@ -176,7 +174,6 @@ const startedAt = (message: ChatMessage) => message.progress?.startedAtMs ?? Dat
 
 /** The plan and the question line stand for their steps; they are not counted and have no row. */
 const isCounted = isTrailStep;
-const isCardTool = (tool: string | undefined): tool is "chart_publish" | "grid_publish" => tool === "chart_publish" || tool === "grid_publish";
 
 /** Changes whenever the host reports a step, prose/commentary delta, phase, plan, or approval change. */
 function activityKey(message: ChatMessage | undefined): string {
@@ -420,11 +417,10 @@ export const isShortNote = (text: string) => {
 };
 
 /**
- * Everything an assistant turn shows, in the order it happened: notes, one
- * ledger for every step of the turn (where the first step happened), cards
- * where their publish step started, questions and approvals where they were
- * asked, the answer, and a footer slot that keeps its height from the live
- * line to the settled action row. New things are appended; nothing is
+ * The transcript in the order it happened: notes, one ledger for every step
+ * of the turn (where the first step happened), questions and approvals where
+ * they were asked, and the answer. The footer signals when results can follow
+ * the answer. New things are appended; nothing is
  * inserted above what is on screen, except that a short note gives its place
  * to the text that follows it.
  */
@@ -508,7 +504,6 @@ export function deriveTurnView(input: TurnInput): TurnView {
     if (isCounted(step)) {
       placeLedger();
       timeline.push(step);
-      if (step.kind === "tool" && isCardTool(step.toolName)) segments.push({ kind: "card", key: `card:${step.id}`, itemId: step.id, tool: step.toolName });
     } else if (item.kind === "tool" && item.toolName === "plan_update" && progress?.plan) placeLedger();
     placeAsks(item.id);
   }

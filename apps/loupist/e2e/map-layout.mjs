@@ -18,7 +18,7 @@ export function measureMapOverlays() {
     const stage = view.querySelector(":scope > .map-body > .map-stage");
     if (!stage || !shown(stage)) return [];
     // A side inspector shrinks the stage; only a panel laid over it covers part of the canvas.
-    const covers = [...view.querySelectorAll(":scope > .map-body > :is(.map-library, .map-inspector)")]
+    const covers = [...view.querySelectorAll(":scope > .map-body > .map-library, :scope > .map-body > .map-inspector-panel > .map-inspector")]
       .filter(panel => shown(panel) && getComputedStyle(panel).position === "absolute")
       .map(panel => ({ name: name(panel), box: box(panel) }));
     const overlays = [...stage.querySelectorAll(".map-stats, .map-overlay-pill, .map-pick-hint, .map-no-neighbors, details.map-legend, .map-fit, .map-tooltip, .map-empty > *")]

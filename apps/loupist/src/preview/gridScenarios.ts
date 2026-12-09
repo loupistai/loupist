@@ -382,9 +382,9 @@ export function gridScenarios({ base, select, until, click, selectPanel, hasLayo
   };
   return [
     gridScenario("chat-grid-card", "A grid answer: every value links its source or formula", '.grid-card[data-layout="assets"] .number-chip', "card"),
-    { ...base("chat-grid-building", "A table reserves its card while it is built", () => select('.grid-card-reserved[data-state="building"]'), async (root) => {
+    { ...base("chat-grid-building", "The live line shows that a table is being built", () => select(".message.assistant.streaming .turn-live"), async (root) => {
       await submitPrompt(root, gridQuestion());
-      reveal(await until(() => select('.grid-card-reserved[data-state="building"]'), "The reserved table did not appear"));
+      reveal(await until(() => select(".message.assistant.streaming .turn-live"), "The live table step did not appear"));
     }), setup: async (bridge) => {
       await prepareFixture(bridge, "streaming");
       bridge.chatSend = async (request, observer) => {
@@ -411,7 +411,7 @@ export function gridScenarios({ base, select, until, click, selectPanel, hasLayo
       () => select('.grid-card .grid-card-shared-period'), async (root) => { await cardLoaded(root); }), setup: (bridge) => prepareComparison(bridge, "pair") },
     { ...base("chat-grid-periods", "Three companies on three measures of different periods: each column carries its own",
       () => select('.grid-card-table thead .grid-card-period'), async (root) => { await cardLoaded(root); }), setup: (bridge) => prepareComparison(bridge, "periods") },
-    gridScenario("chat-grid-differs", "A cell that differs from its calculation is marked", '.number-chip-popover .number-chip-status[data-status="differs"]', "differs", async (root) => {
+    gridScenario("chat-grid-differs", "A calculation difference opens from the grid caption", ".figure-warning-list", "differs", async (root) => {
       await cardLoaded(root);
       await click(".grid-card .grid-card-check", root);
     }),

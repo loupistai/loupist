@@ -1,8 +1,6 @@
-import { comparisonTitle, warningReason, WarningAction, WarningDetails } from "./FigureWarnings";
 import { useCopyFeedback } from "../../hooks/useCopyFeedback";
 import "@/styles/answer-checks.css";
 import i18n, { useTranslation } from "@/i18n";
-import { TriangleAlertIcon } from "lucide-react";
 import { Popover } from "radix-ui";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { ChatEvidenceRef, NumberCheck } from "../../types";
@@ -11,7 +9,7 @@ import { formatAsOf } from "../../chat/asOf";
 import { byteMatchParts, evidenceProvenance, evidenceTitle, sourceIdentityLabel } from "../../chat/evidence";
 import { quoteEvidence } from "../../chat/quoteEvidence";
 import { QuoteEvidenceBody } from "./QuoteEvidence";
-import { calculationCheck, citationNumber, copiedFormula, formulaLines, needsChecking, spokenNumber, unbroken } from "../../chat/numberChecks";
+import { citationNumber, copiedFormula, formulaLines, isVerifiedFigure, spokenNumber, unbroken } from "../../chat/numberChecks";
 import { calcView, dataRows, exactAmount, matchedConversion, shownExactly } from "../../chat/numberText";
 import { narrowWindow } from "../../chat/narrowWindow";
 import { wantsExternal } from "../../chat/navigation";
@@ -28,7 +26,6 @@ const FORMULA_LINES = 4;
 function StatusLine({ check, exact, matchDetail, asOf, id }: { check: NumberCheck; exact: string; matchDetail?: string; asOf?: string; id: string }) {
   useTranslation("chat");
   return <>
-    {check.status === "differs" && !check.comparisonReplay ? <p id={id} className="number-chip-status" data-status="differs"><TriangleAlertIcon aria-hidden="true" />{t("numberChip.differs", { nearest: check.nearest ?? "", shown: check.text })}</p> : null}
     {check.status === "rounded" && check.exact && !shownExactly(check) ? <p id={id} className="number-chip-status" data-status="rounded">{t("numberChip.rounded", { exact })}</p> : null}
     {matchDetail ? <p id={id} className="number-chip-status" data-status="matched">{matchDetail}</p> : null}
     {asOf ? <p className="number-chip-status" data-status="as_of">{t("numberChip.knownAsOf", { date: unbroken(formatAsOf(asOf)) })}</p> : null}
@@ -132,7 +129,7 @@ function CalculatedBody({ check, view, evidenceRefs }: { check: NumberCheck; vie
  * (Ctrl elsewhere) or a middle click opens the source page in the system browser.
  * Rust's check decides the status; the renderer never recomputes it.
  */
-export function NumberChip({ check, checks = [check], evidence, evidenceRefs, asOf, asset, children }: {
+type NumberChipProps = {
   check: NumberCheck;
   /** Every check of this answer: inputs and grids read their amounts and range from the others. */
   checks?: readonly NumberCheck[];
@@ -142,7 +139,14 @@ export function NumberChip({ check, checks = [check], evidence, evidenceRefs, as
   /** Exact ticker of the grid row. A quote cell uses it only when it names one saved symbol. */
   asset?: string;
   children: ReactNode;
-}) {
+};
+
+export function NumberChip(props: NumberChipProps) {
+  if (!isVerifiedFigure(props.check)) return <>{props.children}</>;
+  return <VerifiedNumberChip {...props} />;
+}
+
+function VerifiedNumberChip({ check, checks = [check], evidence, evidenceRefs, asOf, asset, children }: NumberChipProps) {
   useTranslation("chat");
   const conversation = useConversationScroll();
   const [open, setOpen] = useState(false);
@@ -238,14 +242,9 @@ export function NumberChip({ check, checks = [check], evidence, evidenceRefs, as
     (next ?? chip.current)?.focus();
   };
 
-  const flagged = check.status === "not_found" || Boolean(check.comparisonReplay);
-  const unavailable = check.comparisonReplay?.reason === "evidence_unavailable";
-  const calculation = calculationCheck(check, evidence);
-  const source = flagged ? comparisonTitle(check, evidence) : sourceIdentityLabel(evidence);
+  const source = sourceIdentityLabel(evidence);
   const value = spokenNumber(check.text);
-  // A number its source does not hold is never named as coming from it.
-  const label = unavailable ? value : flagged ? t("numberChip.labelUnmatched", { value, source })
-    : check.kind === "calculated" ? t("numberChip.labelCalculated", { value }) : t("numberChip.labelSourced", { value, source });
+  const label = check.kind === "calculated" ? t("numberChip.labelCalculated", { value }) : t("numberChip.labelSourced", { value, source });
   // "Rounded from …" only when the printed value is not the source value itself.
   const conversion = matchedConversion(check);
   const matchDetail = conversion ?? (check.status === "matched" && check.unstated_scale
@@ -253,7 +252,7 @@ export function NumberChip({ check, checks = [check], evidence, evidenceRefs, as
     : (check.status === "matched" || check.status === "rounded") && check.sourceSign === "outflow"
       ? t("numberChip.sourceOutflow")
       : undefined);
-  const status = matchDetail || needsChecking(check) || (check.status === "rounded" && !shownExactly(check)) ? statusId : undefined;
+  const status = matchDetail || (check.status === "rounded" && !shownExactly(check)) ? statusId : undefined;
   // Worded only while open: popovers mount lazily (finance-show-the-math.md §3.3).
   const view = useMemo(() => open && check.kind === "calculated" && check.calc ? calcView(check, checks) : undefined, [open, check, checks]);
   const exact = useMemo(() => check.status === "rounded" && check.exact ? exactAmount(check, evidence, checks) : "", [check, evidence, checks]);
@@ -274,6 +273,7 @@ export function NumberChip({ check, checks = [check], evidence, evidenceRefs, as
   const cell = check.pointer ? check.fields?.find((field) => field.matched) : undefined;
   const stepLink = useOpenProps({ kind: "evidence", evidence });
   const sourceLink = useOpenProps({ kind: "evidence", evidence,
+    ...(check.kind === "passage" && (check.span || check.context) ? { step: { label: "", comparison: check } } : {}),
     ...(evidence.kind === "saved_context" && evidence.read_ref ? { figureCheck: check } : {}),
     cell: cell && check.pointer ? { pointer: check.pointer, key: cell.key, value: cell.value } : undefined });
   const closeThen = (action: (event: MouseEvent<HTMLElement>) => void) => (event: MouseEvent<HTMLElement>) => {
@@ -286,7 +286,7 @@ export function NumberChip({ check, checks = [check], evidence, evidenceRefs, as
   const showStep = closeThen(python ? () => window.dispatchEvent(new CustomEvent("loupist:open-activity", {
     detail: { tab: "steps", pythonEvidenceId: evidence.id },
   })) : stepLink.activate);
-  const origin = open ? evidenceProvenance(evidence, check.kind === "data" && !flagged ? providerText(evidence) ?? source : source) : null;
+  const origin = open ? evidenceProvenance(evidence, check.kind === "data" ? providerText(evidence) ?? source : source) : null;
   const passageMeta = origin ? [origin.attribution, origin.publication?.label ?? origin.fetchLabel].filter(Boolean).join(" · ") : "";
   const dataMeta = !evidence.memory_origin && origin?.publication && origin.fetched
     ? t("numberChip.filedFetched", { provider: origin.name, filed: unbroken(origin.publication.date), fetched: unbroken(origin.fetched) })
@@ -295,7 +295,6 @@ export function NumberChip({ check, checks = [check], evidence, evidenceRefs, as
   return <Popover.Root open={open} onOpenChange={(next) => { if (!next) { setOpen(false); setPinned(false); } }}>
     <Popover.Anchor asChild>
       <button ref={chip} type="button" className="number-chip" data-testid="number-chip" data-status={check.status} data-kind={check.kind}
-        data-number-check={needsChecking(check) ? "check" : undefined}
         aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? popoverId : undefined} aria-label={label} aria-describedby={status}
         onPointerEnter={() => { if (!narrowWindow()) schedule(true, OPEN_DELAY_MS); }}
         onPointerLeave={() => { if (!pinned) schedule(false, CLOSE_DELAY_MS); }}
@@ -306,18 +305,16 @@ export function NumberChip({ check, checks = [check], evidence, evidenceRefs, as
           if (!pinned && !content.current?.contains(event.relatedTarget as Node | null)) schedule(false, CLOSE_DELAY_MS);
         }}
         onKeyDown={onChipKeyDown}
-        onAuxClick={unavailable ? undefined : sourceLink.props.onAuxClick}
+        onAuxClick={sourceLink.props.onAuxClick}
         onClick={(event) => {
           if (timer.current !== null) window.clearTimeout(timer.current);
-          if (!unavailable && sourceLink.external && wantsExternal(event)) { setOpen(false); setPinned(false); sourceLink.activate(event); return; }
+          if (sourceLink.external && wantsExternal(event)) { setOpen(false); setPinned(false); sourceLink.activate(event); return; }
           show(true);
         }}>
         {children}
-        {/* A quiet mark after a number its source does not hold, so it never reads as checked. */}
-        {check.status === "not_found" ? <span className="number-chip-unmatched" aria-hidden="true" /> : null}
       </button>
     </Popover.Anchor>
-    {status ? <span id={statusId} hidden>{matchDetail ?? (flagged ? warningReason(check, calculation) : check.status === "differs" ? t("numberChip.differs", { nearest: check.nearest ?? "", shown: check.text }) : t("numberChip.rounded", { exact }))}</span> : null}
+    {status ? <span id={statusId} hidden>{matchDetail ?? t("numberChip.rounded", { exact })}</span> : null}
     {open ? <Popover.Portal>
       {/* A non-modal dialog whether opened by hover, focus or click: it holds buttons, so it is never a tooltip. */}
       <Popover.Content ref={contentRef} id={popoverId} role="dialog" aria-modal={false} aria-labelledby={titleId}
@@ -337,11 +334,9 @@ export function NumberChip({ check, checks = [check], evidence, evidenceRefs, as
         onKeyDown={onContentKeyDown}
         onEscapeKeyDown={(event) => { event.preventDefault(); dismiss(); }}>
         <div className="number-chip-head">
-          <strong id={titleId}>{flagged ? source : check.kind === "step" ? t("numberChip.fromStep") : headTitle}</strong>
-          {!flagged && headValue ? <span className="gg-num">{headValue}</span> : null}
+          <strong id={titleId}>{check.kind === "step" ? t("numberChip.fromStep") : headTitle}</strong>
+          {headValue ? <span className="gg-num">{headValue}</span> : null}
         </div>
-        {flagged && evidence.memory_origin && passageMeta ? <small className="number-chip-meta">{passageMeta}</small> : null}
-        {flagged ? <WarningDetails check={check} calculation={calculation} /> : <>
         {quote ? <QuoteEvidenceBody read={quote} evidence={evidence} mode="cell" checked={checked} /> : null}
         {!quote && check.kind === "calculated" && check.calc && view ? <CalculatedBody check={check} view={view} evidenceRefs={evidenceRefs} /> : null}
         {!quote && check.kind === "passage" ? <PassageBody evidence={evidence} span={check.span} context={check.context}
@@ -354,16 +349,15 @@ export function NumberChip({ check, checks = [check], evidence, evidenceRefs, as
           {dataMeta ? <small className="number-chip-meta">{dataMeta}</small> : null}
         </> : null}
         {check.kind === "step" && !observation ? <p className="number-chip-meta">{evidenceTitle(evidence)}</p> : null}
-        </>}
-        {origin?.route && (!quote || flagged) ? <small className="number-chip-meta">{origin.route}</small> : null}
+        {origin?.route && !quote ? <small className="number-chip-meta">{origin.route}</small> : null}
         {/* The status and actions stay in view when a short window makes the popover scroll. */}
         <div className="number-chip-foot">
           <StatusLine check={check} exact={exact} matchDetail={matchDetail} asOf={asOf} id={`${statusId}-line`} />
           <div className="number-chip-actions">
-            {flagged ? <WarningAction check={check} evidence={evidence} close={() => { setOpen(false); setPinned(false); }} /> : quote ? null : check.kind === "calculated" || check.kind === "step"
+            {quote ? null : check.kind === "calculated" || check.kind === "step"
               ? (python || stepLink.available) ? <Button type="button" variant="ghost" size="sm" onClick={showStep}>{t(python ? "python.showMath" : "numberChip.showStep")}</Button> : null
               : sourceLink.available ? <Button type="button" variant="ghost" size="sm" onClick={closeThen(sourceLink.activate)} onAuxClick={sourceLink.props.onAuxClick}>{t("numberChip.openEvidence")}</Button> : null}
-            {!flagged && check.kind === "calculated" && !check.calc?.grid ? <Button type="button" variant="ghost" size="sm" onClick={() => {
+            {check.kind === "calculated" && !check.calc?.grid ? <Button type="button" variant="ghost" size="sm" onClick={() => {
               void copyText(copiedFormula(check, evidenceRefs));
             }}>{copied ? t("numberChip.copied") : t("numberChip.copyFormula")}</Button> : null}
           </div>

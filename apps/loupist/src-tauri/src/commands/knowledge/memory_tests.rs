@@ -1133,7 +1133,7 @@ fn source_catalog_reports_rejected_world_text_and_keeps_the_original_bytes() {
         ..Default::default()
     };
     let cases = [
-        ("large", vec![b'a'; 1_000_001], "no_text"),
+        ("large", vec![b'a'; 4_000_001], "no_text"),
         ("encoding", b"Report \xff".to_vec(), "no_text"),
         ("control", b"Report\0 text".to_vec(), "no_text"),
         (

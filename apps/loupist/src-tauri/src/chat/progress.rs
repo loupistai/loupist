@@ -1290,6 +1290,10 @@ impl ChatProgressProjection {
         }
     }
 
+    pub(crate) fn has_tool(&self, call_id: &str) -> bool {
+        self.tool_items.contains_key(call_id)
+    }
+
     /// Links a host-issued result to the tool call that produced it.
     pub fn attach_result(&mut self, tool_call_id: &str, evidence_id: &str) {
         let Some(id) = self.tool_items.get(tool_call_id).cloned() else {

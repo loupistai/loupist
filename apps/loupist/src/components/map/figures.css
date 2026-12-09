@@ -2,7 +2,7 @@
 .figures { display: grid; gap: var(--gg-space-2); min-width: 0; }
 .figures h3 { margin: 0; }
 .figures-as-of { margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
-.figures-scroll { position: relative; overflow-x: auto; max-width: 100%; border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-md); }
+.figures-scroll { position: relative; isolation: isolate; overflow-x: auto; max-width: 100%; border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-md); }
 .figures-scroll[data-overflow-right] { -webkit-mask-image: linear-gradient(to right, var(--gg-color-text-primary) calc(100% - var(--gg-space-5)), transparent); mask-image: linear-gradient(to right, var(--gg-color-text-primary) calc(100% - var(--gg-space-5)), transparent); }
 .figures-scroll:focus-visible { outline: 2px solid var(--gg-color-focus); outline-offset: 2px; }
 .figures-scroll table { border-collapse: separate; border-spacing: 0; font-size: var(--gg-text-body); }

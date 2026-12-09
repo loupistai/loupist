@@ -24,6 +24,7 @@ export type MapRevealResult = "opened" | "badged" | "none";
 const ChatMapContext = createContext<ChatMapState | null>(null);
 export const useChatMap = () => useContext(ChatMapContext);
 const emptyIds = new Set<string>();
+const EMPTY_EVENTS: GrowthEvent[] = [];
 const POLL_INTERVAL_MS = 5000;
 // A legacy receipt or unavailable job can only be checked for a bounded time.
 const MAX_UNCONFIRMED_POLLS = 36;
@@ -41,6 +42,8 @@ export function ChatMapProvider(props: { bridge: LoupistBridge; loupistId: strin
   const [glow, setGlow] = useState<{ scopeKey?: string; nodeIds: ReadonlySet<string>; edgeIds: ReadonlySet<string> }>({ nodeIds: emptyIds, edgeIds: emptyIds });
   const observed = useRef<{ scopeKey: string; ids: Set<string>; hadNames: boolean } | null>(null);
   const [badge, setBadge] = useState<string>();
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
   const firstNames = useRef(onFirstNames);
   firstNames.current = onFirstNames;
   const glowTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -146,11 +149,61 @@ export function ChatMapProvider(props: { bridge: LoupistBridge; loupistId: strin
   const liveKey = live?.scopeKey === scopeKey ? live.key : "";
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `messageKey` names the messages the map reads.
   const scoped = useMemo(() => result?.scopeKey === scopeKey ? { ...result.map, ...chatMapData(result.map, messages, result.events, chatId, liveKey ? liveKey.split("\n") : []) } : undefined, [result, messageKey, chatId, scopeKey, liveKey]);
-  const select = useCallback((ids: ReadonlySet<string> = emptyIds) => { setHighlightIds(ids); setActiveScope(scopeKey); setBadge(undefined); onOpen(); }, [onOpen, scopeKey]);
+  const select = useCallback((ids: ReadonlySet<string> = emptyIds) => { setHighlightIds(ids); setActiveScope(scopeKey); setBadge(undefined); onOpenRef.current(); }, [scopeKey]);
+  const retry = useCallback(() => setRevision(value => value + 1), []);
+  const deselect = useCallback(() => setActiveScope(undefined), []);
   // Names the running reply's steps read glow on the map while it runs; the canvas fades them after.
   const liveNodeIds = useMemo(() => {
     const ids = liveKey ? liveKey.split("\n").filter(id => scoped?.nodes.some(node => node.id === id)) : [];
     return ids.length ? new Set(ids) : emptyIds;
   }, [liveKey, scoped]);
-  return <ChatMapContext.Provider value={{ loupistId, chatId, map: scoped, events: result?.scopeKey === scopeKey ? result.events : [], learningPending: learning?.scopeKey === scopeKey && !learning.waiting, learningWaiting: learning?.scopeKey === scopeKey ? learning.waiting : undefined, loading: loading || !scoped && !error, error, retry: () => setRevision(value => value + 1), active: activeScope === scopeKey, select, deselect: () => setActiveScope(undefined), highlightIds: activeScope === scopeKey ? highlightIds : emptyIds, glowNodeIds: glow.scopeKey === scopeKey ? glow.nodeIds : emptyIds, glowEdgeIds: glow.scopeKey === scopeKey ? glow.edgeIds : emptyIds, liveNodeIds, reportLive, badged: badge === scopeKey && activeScope !== scopeKey }}>{children}</ChatMapContext.Provider>;
+  const scopedEvents = result?.scopeKey === scopeKey ? result.events : EMPTY_EVENTS;
+  const learningPending = learning?.scopeKey === scopeKey && !learning.waiting;
+  const learningWaiting = learning?.scopeKey === scopeKey ? learning.waiting : undefined;
+  const isLoading = loading || (!scoped && !error);
+  const isActive = activeScope === scopeKey;
+  const activeHighlightIds = isActive ? highlightIds : emptyIds;
+  const activeGlowNodeIds = glow.scopeKey === scopeKey ? glow.nodeIds : emptyIds;
+  const activeGlowEdgeIds = glow.scopeKey === scopeKey ? glow.edgeIds : emptyIds;
+  const isBadged = badge === scopeKey && !isActive;
+  const contextValue = useMemo<ChatMapState>(() => ({
+    loupistId,
+    chatId,
+    map: scoped,
+    events: scopedEvents,
+    learningPending,
+    learningWaiting,
+    loading: isLoading,
+    error,
+    retry,
+    active: isActive,
+    select,
+    deselect,
+    highlightIds: activeHighlightIds,
+    glowNodeIds: activeGlowNodeIds,
+    glowEdgeIds: activeGlowEdgeIds,
+    liveNodeIds,
+    reportLive,
+    badged: isBadged,
+  }), [
+    loupistId,
+    chatId,
+    scoped,
+    scopedEvents,
+    learningPending,
+    learningWaiting,
+    isLoading,
+    error,
+    retry,
+    isActive,
+    select,
+    deselect,
+    activeHighlightIds,
+    activeGlowNodeIds,
+    activeGlowEdgeIds,
+    liveNodeIds,
+    reportLive,
+    isBadged,
+  ]);
+  return <ChatMapContext.Provider value={contextValue}>{children}</ChatMapContext.Provider>;
 }

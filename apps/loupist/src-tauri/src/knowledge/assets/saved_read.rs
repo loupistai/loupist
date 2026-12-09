@@ -508,11 +508,14 @@ pub(crate) fn price(
 }
 
 /// Completes the currency of a price whose own result states none: first the
-/// currency a quote for the same symbol stated when the read was saved, then
-/// the listing the asset is bound to. Otherwise the currency stays unknown.
+/// currency a quote for the same symbol stated when the read was saved, then a
+/// single `BASE-QUOTE` or `BASE/QUOTE` symbol whose quote suffix is a canonical
+/// ISO 4217 code, then the listing the asset is bound to. Otherwise the
+/// currency stays unknown.
 pub(crate) fn complete_currency(
     price: &mut AssetStoredPrice,
     quoted: Option<&str>,
+    symbol: Option<&str>,
     listing: Option<&AssetReferenceFields>,
 ) {
     if price.currency.is_some() {
@@ -521,12 +524,57 @@ pub(crate) fn complete_currency(
     if let Some(quoted) = quoted {
         price.currency = Some(quoted.to_owned());
         price.currency_source = CurrencySource::Result;
+    } else if let Some(currency) = symbol.and_then(pair_quote_currency) {
+        price.currency = Some(currency);
+        price.currency_source = CurrencySource::Result;
     } else if let Some(currency) = listing.and_then(listing_currency) {
         price.currency = Some(currency.to_owned());
         price.currency_source = CurrencySource::Listing;
     } else {
         price.currency_source = CurrencySource::None;
     }
+}
+
+/// The single symbol a price call asked for. A list, or a symbol that contains
+/// whitespace, does not lend a currency.
+pub(crate) fn requested_symbol<'a>(arguments: &'a Value, payload: &'a Value) -> Option<&'a str> {
+    for slot in [
+        arguments.get("symbol").and_then(Value::as_str),
+        payload.get("symbol").and_then(Value::as_str),
+        payload
+            .pointer("/structuredContent/symbol")
+            .and_then(Value::as_str),
+    ] {
+        let Some(value) = slot.map(str::trim).filter(|value| !value.is_empty()) else {
+            continue;
+        };
+        if value.contains(',') || value.contains(char::is_whitespace) {
+            return None;
+        }
+        return Some(value);
+    }
+    None
+}
+
+/// Quote currency of one `BASE-QUOTE` or `BASE/QUOTE` pair. The suffix must be
+/// the canonical uppercase ISO code. A minor-unit spelling, a non-code, and a
+/// glued symbol stay unknown. The base is not interpreted.
+pub(crate) fn pair_quote_currency(symbol: &str) -> Option<String> {
+    let symbol = symbol.trim();
+    if symbol.is_empty() || symbol.contains(',') || symbol.contains(char::is_whitespace) {
+        return None;
+    }
+    let (base, quote) = symbol
+        .rsplit_once('-')
+        .or_else(|| symbol.rsplit_once('/'))?;
+    if base.is_empty()
+        || quote.len() != 3
+        || !quote.bytes().all(|byte| byte.is_ascii_uppercase())
+        || !super::iso4217::is_iso4217(quote)
+    {
+        return None;
+    }
+    Some(quote.to_owned())
 }
 
 /// The quote currency of the listing an asset is bound to, when its exchange says it.
@@ -643,6 +691,22 @@ mod tests {
     use super::*;
     use crate::commands::assets::wire::SavedReadCall;
     use serde_json::json;
+
+    #[test]
+    fn pair_quote_currency_uses_iso4217_and_a_nonempty_base() {
+        assert_eq!(pair_quote_currency("BTC-USD").as_deref(), Some("USD"));
+        assert_eq!(pair_quote_currency("BTC-AED").as_deref(), Some("AED"));
+        assert_eq!(pair_quote_currency("BTC-SAR").as_deref(), Some("SAR"));
+        assert_eq!(pair_quote_currency("BTC-KRW").as_deref(), Some("KRW"));
+        assert_eq!(pair_quote_currency("BTC-EUR").as_deref(), Some("EUR"));
+        assert_eq!(pair_quote_currency("BTC-JPY").as_deref(), Some("JPY"));
+        assert_eq!(pair_quote_currency("BTC-GBP").as_deref(), Some("GBP"));
+        assert_eq!(pair_quote_currency("BTC-CNH"), None);
+        assert_eq!(pair_quote_currency("-USD"), None);
+        assert_eq!(pair_quote_currency("BRK-B"), None);
+        assert!(super::super::iso4217::is_iso4217("AED"));
+        assert!(!super::super::iso4217::is_iso4217("CNH"));
+    }
 
     fn fields() -> PriceFields {
         PriceFields {
@@ -956,13 +1020,19 @@ mod tests {
             (bare.currency.as_deref(), bare.currency_source),
             (None, CurrencySource::None)
         );
-        let completed = |quoted: Option<&str>, reference: Option<AssetReferenceFields>| {
+        let completed = |quoted: Option<&str>,
+                         symbol: Option<&str>,
+                         reference: Option<AssetReferenceFields>| {
             let mut price = bare.clone();
-            complete_currency(&mut price, quoted, reference.as_ref());
+            complete_currency(&mut price, quoted, symbol, reference.as_ref());
             (price.currency, price.currency_source)
         };
         assert_eq!(
-            completed(Some("USD"), Some(listing(Some("KS"), None))),
+            completed(
+                Some("USD"),
+                Some("AAA-KRW"),
+                Some(listing(Some("KS"), None))
+            ),
             (Some("USD".into()), CurrencySource::Result)
         );
         for (exchange, name, currency) in [
@@ -976,7 +1046,7 @@ mod tests {
             (Some("JT"), None, "JPY"),
         ] {
             assert_eq!(
-                completed(None, Some(listing(exchange, name))),
+                completed(None, None, Some(listing(exchange, name))),
                 (Some(currency.into()), CurrencySource::Listing),
                 "{exchange:?} {name:?}"
             );
@@ -994,12 +1064,60 @@ mod tests {
             (Some("nyse"), None),
         ] {
             assert_eq!(
-                completed(None, Some(listing(exchange, name))),
+                completed(None, None, Some(listing(exchange, name))),
                 (None, CurrencySource::None),
                 "{exchange:?} {name:?}"
             );
         }
-        assert_eq!(completed(None, None), (None, CurrencySource::None));
+        assert_eq!(completed(None, None, None), (None, CurrencySource::None));
+        // A pair suffix is the result's quote currency. The base is not a coin list.
+        assert_eq!(
+            completed(None, Some("AAA-USD"), Some(listing(Some("KS"), None))),
+            (Some("USD".into()), CurrencySource::Result)
+        );
+        assert_eq!(
+            completed(None, Some("BBB/KRW"), None),
+            (Some("KRW".into()), CurrencySource::Result)
+        );
+        assert_eq!(
+            completed(None, Some("BRK-B-USD"), None),
+            (Some("USD".into()), CurrencySource::Result)
+        );
+        assert_eq!(
+            requested_symbol(&json!({"symbol": "CCC-JPY"}), &json!({})),
+            Some("CCC-JPY")
+        );
+        assert_eq!(
+            requested_symbol(
+                &json!({}),
+                &json!({"structuredContent": {"symbol": "DDD-EUR"}})
+            ),
+            Some("DDD-EUR")
+        );
+        for symbol in [
+            "BASE-ETH",
+            "BRK-B",
+            "NOT-A-CODE",
+            "AAA-USD,BBB-KRW",
+            "AAA USD",
+            "BASE-USDT",
+            "GLUEDUSD",
+            "EEE-usd",
+            "FFF-GBp",
+        ] {
+            assert_eq!(
+                completed(None, Some(symbol), None),
+                (None, CurrencySource::None),
+                "{symbol}"
+            );
+        }
+        assert_eq!(
+            requested_symbol(
+                &json!({"symbol": "AAA-USD,BBB-KRW"}),
+                &json!({"symbol": "AAA-USD"})
+            ),
+            None
+        );
         // A currency the result states is never replaced.
         let mut stated = price(
             &json!({"bars":[{"close":"73400","date":"2026-03-03","currency":"KRW"}]}),
@@ -1009,7 +1127,12 @@ mod tests {
             fixture_dataset(),
         )
         .unwrap();
-        complete_currency(&mut stated, Some("USD"), Some(&listing(Some("US"), None)));
+        complete_currency(
+            &mut stated,
+            Some("USD"),
+            Some("GGG-USD"),
+            Some(&listing(Some("US"), None)),
+        );
         assert_eq!(
             (stated.currency.as_deref(), stated.currency_source),
             (Some("KRW"), CurrencySource::Result)

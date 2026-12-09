@@ -4,7 +4,7 @@ import i18n, { useTranslation } from "@/i18n";
 import { formatNumber } from "@/i18n/format";
 import { localizedValue } from "@/i18n/localized";
 import { useEffect, useId, useRef, useState } from "react";
-import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, NetworkIcon, TriangleAlertIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, NetworkIcon } from "lucide-react";
 import { requestLibrary } from "../map/libraryState";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
@@ -279,8 +279,8 @@ export function MessageMemoryRow({
                 <span className="chat-receipt-item" data-receipt="numbers">
                   <span className="chat-receipt-separator" aria-hidden="true">·</span>
                   <FigureWarnings message={message} label={numbersLabel}>
-                    <button type="button" className="chat-receipt-segment chat-receipt-check">
-                      <TriangleAlertIcon aria-hidden="true" />{numbersLabel}
+                    <button type="button" className="chat-receipt-segment">
+                      {numbersLabel}
                     </button>
                   </FigureWarnings>
                 </span>

@@ -15,9 +15,11 @@ use crate::{
 };
 
 pub(super) struct PreparedChatTurn {
-    pub execution: PiExecutionConfig,
+    pub execution: crate::app::ResolvedExecution,
     pub context: AgentHostContext,
     pub skill_files: Vec<PathBuf>,
+    pub enabled_skill_ids: Vec<String>,
+    pub learning_skill_active: bool,
     pub connector_authority: ChatConnectorAuthority,
     pub web_search_policy: crate::web::WebSearchPolicy,
     pub bound_workspace: BoundLoupistRoot,
@@ -34,7 +36,7 @@ impl PreparedChatTurn {
         state: &AppState,
         request: &ChatSendRequest,
         profile: &LoupistProfile,
-        mut execution: PiExecutionConfig,
+        mut execution: crate::app::ResolvedExecution,
         prompt: &str,
         surface: ChatSurface,
         learning: Option<&crate::scheduled_tasks::types::Task>,
@@ -44,15 +46,20 @@ impl PreparedChatTurn {
         let config = loupist_configuration(state, &profile.id)?;
         let skill_ids = config.enabled_skill_ids();
         let mut run_skill_ids = agent_harness::run_skill_ids(&skill_ids).map_err(map_internal)?;
-        if learning.is_some() && !run_skill_ids.iter().any(|id| id == "learning") {
+        let learning_skill_active = learning.is_some();
+        if learning_skill_active && !run_skill_ids.iter().any(|id| id == "learning") {
             run_skill_ids.push("learning".into());
         }
-        let agent_root =
-            execution.artifacts.system_prompt.parent().ok_or_else(|| {
-                CommandError::new("pi_unavailable", "Pi agent resource is invalid")
-            })?;
-        let skill_files = agent_harness::resolve_skill_paths(agent_root, &run_skill_ids)
-            .map_err(|error| CommandError::new("pi_unavailable", error.to_string()))?;
+        let skill_files = match &execution {
+            crate::app::ResolvedExecution::Pi(pi) => {
+                let agent_root = pi.artifacts.system_prompt.parent().ok_or_else(|| {
+                    CommandError::new("pi_unavailable", "Pi agent resource is invalid")
+                })?;
+                agent_harness::resolve_skill_paths(agent_root, &run_skill_ids)
+                    .map_err(|error| CommandError::new("pi_unavailable", error.to_string()))?
+            }
+            crate::app::ResolvedExecution::AntigravityAcp { .. } => Vec::new(),
+        };
         *phase = ChatStartPhase::ConnectorAuthority;
         let mut connector_authority = capture_chat_connector_authority(state, &profile.id)?;
         let program = learning.and_then(|task| task.program.as_ref());
@@ -107,10 +114,14 @@ impl PreparedChatTurn {
             )
             .as_bytes(),
         );
-        execution.pi_settings = config.pi;
+        if let crate::app::ResolvedExecution::Pi(pi) = &mut execution {
+            pi.pi_settings = config.pi;
+        }
         Ok(Self {
             execution,
             skill_files,
+            enabled_skill_ids: skill_ids,
+            learning_skill_active,
             connector_authority,
             web_search_policy,
             bound_workspace,
@@ -319,10 +330,11 @@ pub(super) struct AdmittedChatTurn {
     pub reset_witness: crate::knowledge::memory_reset::ResetWitness,
     pub prompt: String,
     pub prepared_attachments: Vec<PreparedChatAttachment>,
-    pub pi_artifacts: crate::app::PiArtifacts,
+    pub pi_artifacts: Option<crate::app::PiArtifacts>,
     pub configured_model: ConfiguredModel,
     pub profile: LoupistProfile,
-    pub pi_execution: PiExecutionConfig,
+    pub execution: crate::app::ResolvedExecution,
+    pub preopened_acp: Option<Box<super::acp_launch::PreopenedAcpTurn>>,
     pub skill_files: Vec<PathBuf>,
     pub connector_authority: ChatConnectorAuthority,
     pub web_search_policy: crate::web::WebSearchPolicy,
@@ -400,6 +412,7 @@ pub(super) fn deep_research_limit(
 
 /// `Err` returns before the user turn is appended. `Break` means the user
 /// turn is durable and its reply already ended (failed, or stopped first).
+#[cfg(test)]
 pub(super) fn admit_chat_turn(
     request: impl Into<InteractiveChatSendRequest>,
     on_event: ChatEventSink,
@@ -407,11 +420,234 @@ pub(super) fn admit_chat_turn(
     admission: Option<ChatAdmission>,
 ) -> Result<ControlFlow<RunStarted, AdmittedChatTurn>, ChatStartError> {
     let mut phase = ChatStartPhase::Request;
-    prepare_chat_turn(request.into(), on_event, state, admission, &mut phase)
-        .map_err(|error| ChatStartError { phase, error })
+    let admitted_setup =
+        validate_and_admit_chat_turn(request.into(), on_event, state, admission, &mut phase)
+            .map_err(|error| ChatStartError { phase, error })?;
+    let prep_lease = if admitted_setup.request.use_memory {
+        if *admitted_setup.admission.cancellation().borrow() {
+            return Err(ChatStartError {
+                phase,
+                error: stopped_while_waiting(),
+            });
+        }
+        Some(TurnPrepLease::acquire_blocking(
+            &state.artifacts.app_data_dir,
+            &admitted_setup.profile.id,
+        ))
+    } else {
+        None
+    };
+    let staged = stage_admitted_chat_turn(admitted_setup, state, &mut phase, prep_lease)
+        .map_err(|error| ChatStartError { phase, error })?;
+    commit_staged_chat_turn(state, staged, None, &mut phase)
+        .map_err(|(error, _)| ChatStartError { phase, error })
+        .map(|flow| match flow {
+            ControlFlow::Continue(admitted) => ControlFlow::Continue(*admitted),
+            ControlFlow::Break((settled, _)) => ControlFlow::Break(settled),
+        })
 }
 
-fn prepare_chat_turn(
+pub(super) async fn admit_chat_turn_async(
+    request: impl Into<InteractiveChatSendRequest>,
+    on_event: ChatEventSink,
+    state: &AppState,
+    admission: Option<ChatAdmission>,
+) -> Result<ControlFlow<RunStarted, Box<AdmittedChatTurn>>, ChatStartError> {
+    let mut phase = ChatStartPhase::Request;
+    let admitted_setup =
+        validate_and_admit_chat_turn(request.into(), on_event, state, admission, &mut phase)
+            .map_err(|error| ChatStartError { phase, error })?;
+    let prep_lease = if admitted_setup.request.use_memory {
+        let mut cancel = admitted_setup.admission.cancellation();
+        Some(
+            TurnPrepLease::acquire_cancelable(
+                &state.artifacts.app_data_dir,
+                &admitted_setup.profile.id,
+                &mut cancel,
+            )
+            .await
+            .map_err(|error| ChatStartError { phase, error })?,
+        )
+    } else {
+        None
+    };
+    let mut staged = stage_admitted_chat_turn(admitted_setup, state, &mut phase, prep_lease)
+        .map_err(|error| ChatStartError { phase, error })?;
+
+    let preopened_acp = if let crate::app::ResolvedExecution::AntigravityAcp {
+        model,
+        thinking_level,
+    } = staged.execution.clone()
+    {
+        phase = ChatStartPhase::Model;
+        let has_attachments_or_images =
+            !staged.prepared_attachments.is_empty() || !staged.current_pi_images.is_empty();
+        let envelope_inputs = staged
+            .envelope_inputs
+            .take()
+            .expect("turn envelope inputs initialized");
+        let execution_model = staged.execution.model_lock();
+        let params = super::acp_launch::PreopenAcpParams {
+            state,
+            run_id: &staged.run_id,
+            request: &staged.request,
+            profile: &staged.profile,
+            workspace_dir: staged.bound_workspace.path(),
+            scratch_dir: staged.turn_resources.run_scratch_path(),
+            policy: staged.policy.clone(),
+            native_roots: staged.native_roots.clone(),
+            harness: &staged.harness,
+            preloaded_capabilities: staged.preload_component_ids.iter().cloned().collect(),
+            enabled_component_ids: &staged.enabled_component_ids,
+            runtime_components: &staged.runtime_components,
+            model: &model,
+            thinking_level: &thinking_level,
+            execution_model,
+            chat: &staged.chat,
+            assistant_message_id: &staged.assistant_message_id,
+            user_message_id: &staged.user_message_id,
+            reset_witness: staged.reset_witness.clone(),
+            surface: &staged.surface,
+            host_handoff: staged.host_handoff,
+            untrusted_context: staged.untrusted_context,
+            retained_handoff_text: staged.retained_handoff_text,
+            handoff_trust: staged.handoff_trust.as_ref(),
+            has_attachments_or_images,
+            saved_keys_needing_permission: &staged
+                .connector_authority
+                .saved_keys_needing_permission,
+            web_search_policy: staged.web_search_policy,
+            envelope: envelope_inputs,
+            continue_plan_path: staged.continue_plan_path.as_deref(),
+            pending_user_message: &staged.pending_user_message,
+            explicit_skill_names: &staged.explicit_skill_names,
+            enabled_skill_ids: &staged.enabled_skill_ids,
+            learning_skill_active: staged.learning_skill_active,
+            on_event: &staged.on_event,
+            cancel: &mut staged.cancel,
+        };
+        match Box::pin(super::acp_launch::preopen_acp_turn(params)).await {
+            Ok(preopened) => Some(Box::new(preopened)),
+            Err(error) => {
+                if let Some(pending) = staged.pending_attachments {
+                    let _ = pending.rollback();
+                }
+                return Err(ChatStartError { phase, error });
+            }
+        }
+    } else {
+        None
+    };
+
+    match commit_staged_chat_turn(state, staged, preopened_acp, &mut phase) {
+        Ok(ControlFlow::Continue(admitted)) => Ok(ControlFlow::Continue(admitted)),
+        Ok(ControlFlow::Break((settled, orphan))) => {
+            if let Some(pre) = orphan {
+                pre.close(true).await;
+            }
+            Ok(ControlFlow::Break(settled))
+        }
+        Err((error, orphan)) => {
+            if let Some(pre) = orphan {
+                pre.close(true).await;
+            }
+            Err(ChatStartError { phase, error })
+        }
+    }
+}
+
+struct StagedChatTurn {
+    memo_on_early_exit: ClearWorldMemoOnEarlyExit,
+    #[cfg(feature = "eval-harness")]
+    pi_agent_data_dir: PathBuf,
+    request: ChatSendRequest,
+    inbox: Option<std::sync::Arc<crate::chat::bot_inbox::Claim>>,
+    on_event: ChatEventSink,
+    surface: ChatSurface,
+    host_handoff: bool,
+    untrusted_context: bool,
+    handoff_trust: Option<crate::chat::handoff::HandoffTrust>,
+    retained_handoff_text: bool,
+    chat_started_at: Instant,
+    run_id: String,
+    chat_controls: ChatControlReceiver,
+    cancel: tokio::sync::watch::Receiver<bool>,
+    progress_started_at_ms: i64,
+    reset_witness: crate::knowledge::memory_reset::ResetWitness,
+    prompt: String,
+    prepared_attachments: Vec<PreparedChatAttachment>,
+    pending_attachments: Option<crate::commands::attachments::PendingChatAttachments>,
+    pi_artifacts: Option<crate::app::PiArtifacts>,
+    configured_model: ConfiguredModel,
+    profile: LoupistProfile,
+    execution: crate::app::ResolvedExecution,
+    skill_files: Vec<PathBuf>,
+    enabled_skill_ids: Vec<String>,
+    learning_skill_active: bool,
+    preload_component_ids: Vec<String>,
+    enabled_component_ids: Vec<String>,
+    runtime_components: Vec<crate::agent_harness::AgentRuntimeComponent>,
+    explicit_skill_names: Vec<String>,
+    connector_authority: ChatConnectorAuthority,
+    web_search_policy: crate::web::WebSearchPolicy,
+    bound_workspace: BoundLoupistRoot,
+    runtime_policy_sha256: String,
+    runtime_surface_sha256: String,
+    policy: crate::broker::ToolPolicy,
+    native_roots: crate::agent_harness::native_policy::NativeRoots,
+    host_context: String,
+    harness: AgentHarnessSnapshot,
+    chat_attachments: PathBuf,
+    expected_chat: ChatSession,
+    chat: ChatSession,
+    replace: bool,
+    scheduled_custom: bool,
+    continue_from: Option<String>,
+    had_prior_messages: bool,
+    appearance: crate::scoped_config::ResolvedAppearanceConfig,
+    envelope_inputs: Option<TurnEnvelopeInputs>,
+    activity_recorder: ActivityRecorder,
+    memory_revision: Option<String>,
+    turn_resources: ChatTurnResources,
+    timestamp: i64,
+    user_message_id: String,
+    assistant_message_id: String,
+    current_prompt: String,
+    current_image_bytes: usize,
+    current_pi_images: Vec<PiImageContent>,
+    intended_cache: Option<PiSessionCache>,
+    continue_plan_path: Option<String>,
+    continue_title: Option<String>,
+    pending_user_message: ChatMessage,
+    /// Held from the stable context read through the user-message and last-model
+    /// commits, so a sibling research handoff does not commit between the stamps.
+    prep_lease: Option<TurnPrepLease>,
+}
+
+struct AdmittedTurnSetup {
+    #[cfg(feature = "eval-harness")]
+    pi_agent_data_dir: PathBuf,
+    request: ChatSendRequest,
+    replace_last_exchange: Option<crate::domain::ChatRetryIntent>,
+    edit_message_id: Option<String>,
+    continue_from: Option<String>,
+    on_event: ChatEventSink,
+    admission: ChatAdmission,
+    interactive: bool,
+    replace: bool,
+    chat_started_at: Instant,
+    run_id: String,
+    prompt: String,
+    prepared_attachments: Vec<PreparedChatAttachment>,
+    execution: crate::app::ResolvedExecution,
+    pi_artifacts: Option<crate::app::PiArtifacts>,
+    configured_model: ConfiguredModel,
+    profile: LoupistProfile,
+}
+
+/// Validates the request, confirms the owner exists and is available, and registers
+/// the active turn BEFORE touching or waiting on the per-Loupist preparation gate.
+fn validate_and_admit_chat_turn(
     InteractiveChatSendRequest {
         turn: mut request,
         replace_last_exchange,
@@ -422,7 +658,7 @@ fn prepare_chat_turn(
     state: &AppState,
     admission: Option<ChatAdmission>,
     phase: &mut ChatStartPhase,
-) -> Result<ControlFlow<RunStarted, AdmittedChatTurn>, CommandError> {
+) -> Result<Box<AdmittedTurnSetup>, CommandError> {
     // Resolve the eval/live override before admission, events, scratch files
     // or a durable user message. Launch must not discover this failure after
     // starting the broker.
@@ -444,7 +680,8 @@ fn prepare_chat_turn(
     require_text(&request.thread_id, "Chat thread", 512)?;
     *phase = ChatStartPhase::RunAdmission;
     state.ensure_loupist_available(&request.loupist_id)?;
-    // Stop remains available while subsequent setup awaits external processes.
+    // Stop remains available while subsequent setup awaits the per-Loupist permit
+    // or external processes.
     let admission = match admission {
         Some(admission)
             if admission.run_id == run_id
@@ -456,23 +693,7 @@ fn prepare_chat_turn(
         Some(_) => return Err(CommandError::invalid("Chat admission binding changed")),
         None => ChatAdmission::new(state, &run_id, &request.loupist_id, &request.thread_id)?,
     };
-    let memo_on_early_exit = admission.memo_on_early_exit;
-    let inbox = admission.bot_inbox;
-    let untrusted_context = admission.untrusted_text;
-    let scheduled_turn = admission.scheduled;
-    let previous_run = admission.previous_run;
-    let trigger_context = admission.trigger;
-    let scheduled_followed_ids = admission.scheduled_followed_ids;
-    let scheduled_custom = scheduled_turn.as_ref().is_some_and(|turn| {
-        matches!(
-            turn.task_kind,
-            crate::scheduled_tasks::types::TaskKind::Custom
-                | crate::scheduled_tasks::types::TaskKind::Briefing
-                | crate::scheduled_tasks::types::TaskKind::Learning
-        )
-    });
-    let mut handoff = admission.handoff;
-    let host_handoff = handoff.is_some();
+    let host_handoff = admission.handoff.is_some();
     if interactive
         && !host_handoff
         && request.thread_id != crate::chat::home::home_thread_id(&request.loupist_id)
@@ -482,25 +703,8 @@ fn prepare_chat_turn(
             "This research session is waiting to start",
         ));
     }
-    let registration = admission.registration;
-    let chat_controls = admission.controls;
-    let cancel = registration.cancel;
-    let mut run_lease = registration.lease;
-    *phase = ChatStartPhase::Scratch;
-    let run_scratch = crate::runs::scratch::RunScratch::create(
-        state.artifacts.deletion_root.clone(),
-        &request.loupist_id,
-        &run_id,
-    )?;
-    let progress_started_at_ms = now_ms();
-    let reset_witness = crate::store::pending_save::capture_witness(
-        &state.store,
-        &request.loupist_id,
-        progress_started_at_ms,
-    )
-    .map_err(map_store)?;
     *phase = ChatStartPhase::Request;
-    let prompt = if handoff.is_some() {
+    let prompt = if host_handoff {
         request.prompt.clone()
     } else {
         request.prompt.trim().to_owned()
@@ -519,7 +723,7 @@ fn prepare_chat_turn(
         ));
     }
     *phase = ChatStartPhase::Model;
-    let level = if request.thinking_level.is_empty() && inbox.is_none() {
+    let level = if request.thinking_level.is_empty() && admission.bot_inbox.is_none() {
         crate::providers::auto::research_level(
             state,
             &request.loupist_id,
@@ -528,42 +732,60 @@ fn prepare_chat_turn(
     } else {
         request.thinking_level.clone()
     };
-    let mut pi_execution =
-        state.pi_execution(&request.model_profile_id, &level, &request.run_options)?;
+    let mut execution =
+        state.chat_execution(&request.model_profile_id, &level, &request.run_options)?;
     if let Some(provider) = &request.plan_provider {
-        if &pi_execution.model.provider != provider
-            || pi_execution.model.id != request.model_profile_id
-        {
-            return Err(CommandError::new(
-                "provider_unavailable",
-                "The selected subscription model is unavailable.",
-            ));
+        match &mut execution {
+            crate::app::ResolvedExecution::Pi(pi_execution) => {
+                if &pi_execution.model.provider != provider
+                    || pi_execution.model.id != request.model_profile_id
+                {
+                    return Err(CommandError::new(
+                        "provider_unavailable",
+                        "The selected subscription model is unavailable.",
+                    ));
+                }
+                pi_execution.artifacts.provider_credential = None;
+            }
+            crate::app::ResolvedExecution::AntigravityAcp { .. } => {
+                return Err(CommandError::new(
+                    "provider_unavailable",
+                    "The selected subscription model is unavailable.",
+                ));
+            }
         }
-        pi_execution.artifacts.provider_credential = None;
     }
-    if (handoff.is_some() || inbox.is_some())
-        && (request.model_profile_id != pi_execution.model.id
-            || request.thinking_level != pi_execution.thinking_level
-            || request.run_options != pi_execution.run_options)
+    let resolved_run_options = execution.run_options();
+    if (host_handoff || admission.bot_inbox.is_some())
+        && (request.model_profile_id != execution.model().id
+            || request.thinking_level != execution.thinking_level()
+            || request.run_options != resolved_run_options)
     {
-        return Err(CommandError::invalid(if inbox.is_some() {
+        return Err(CommandError::invalid(if admission.bot_inbox.is_some() {
             "the queued Bot input's selected Chat settings are unavailable"
         } else {
             "the hand-off's selected Chat settings are unavailable"
         }));
     }
-    if let Some(admission) = &handoff {
-        request.update_memory &= !admission.trust.dont_save();
+    if let Some(handoff) = &admission.handoff {
+        request.update_memory &= !handoff.trust.dont_save();
     }
-    let pi_artifacts = pi_execution.artifacts.clone();
-    let configured_model = pi_execution.model.clone();
+    let pi_artifacts = match &execution {
+        crate::app::ResolvedExecution::Pi(pi_execution) => Some(pi_execution.artifacts.clone()),
+        crate::app::ResolvedExecution::AntigravityAcp { .. } => None,
+    };
+    let configured_model = execution.model().clone();
     #[cfg(feature = "e2e")]
-    let pi_artifacts = crate::commands::handoff_fixture::select(
-        state,
-        &configured_model.id,
-        host_handoff,
-        pi_artifacts,
-    )?;
+    let pi_artifacts = pi_artifacts
+        .map(|artifacts| {
+            crate::commands::handoff_fixture::select(
+                state,
+                &configured_model.id,
+                host_handoff,
+                artifacts,
+            )
+        })
+        .transpose()?;
     let has_images = prepared_attachments
         .iter()
         .any(|attachment| attachment.record.media_type.starts_with("image/"));
@@ -589,6 +811,89 @@ fn prepare_chat_turn(
         .get_loupist(&request.loupist_id)
         .map_err(map_store)?
         .ok_or_else(|| CommandError::not_found("Loupist"))?;
+    Ok(Box::new(AdmittedTurnSetup {
+        #[cfg(feature = "eval-harness")]
+        pi_agent_data_dir,
+        request,
+        replace_last_exchange,
+        edit_message_id,
+        continue_from,
+        on_event,
+        admission,
+        interactive,
+        replace,
+        chat_started_at,
+        run_id,
+        prompt,
+        prepared_attachments,
+        execution,
+        pi_artifacts,
+        configured_model,
+        profile,
+    }))
+}
+
+fn stage_admitted_chat_turn(
+    admitted_setup: Box<AdmittedTurnSetup>,
+    state: &AppState,
+    phase: &mut ChatStartPhase,
+    prep_lease: Option<TurnPrepLease>,
+) -> Result<Box<StagedChatTurn>, CommandError> {
+    let AdmittedTurnSetup {
+        #[cfg(feature = "eval-harness")]
+        pi_agent_data_dir,
+        mut request,
+        replace_last_exchange,
+        edit_message_id,
+        continue_from,
+        on_event,
+        admission,
+        interactive,
+        replace,
+        chat_started_at,
+        run_id,
+        prompt,
+        prepared_attachments,
+        execution,
+        pi_artifacts,
+        configured_model,
+        profile,
+    } = *admitted_setup;
+    let memo_on_early_exit = admission.memo_on_early_exit;
+    let inbox = admission.bot_inbox;
+    let untrusted_context = admission.untrusted_text;
+    let scheduled_turn = admission.scheduled;
+    let previous_run = admission.previous_run;
+    let trigger_context = admission.trigger;
+    let scheduled_followed_ids = admission.scheduled_followed_ids;
+    let scheduled_custom = scheduled_turn.as_ref().is_some_and(|turn| {
+        matches!(
+            turn.task_kind,
+            crate::scheduled_tasks::types::TaskKind::Custom
+                | crate::scheduled_tasks::types::TaskKind::Briefing
+                | crate::scheduled_tasks::types::TaskKind::Learning
+        )
+    });
+    let mut handoff = admission.handoff;
+    let host_handoff = handoff.is_some();
+    let registration = admission.registration;
+    let chat_controls = admission.controls;
+    let cancel = registration.cancel;
+    let mut run_lease = registration.lease;
+    *phase = ChatStartPhase::Scratch;
+    let run_scratch = crate::runs::scratch::RunScratch::create(
+        state.artifacts.deletion_root.clone(),
+        &request.loupist_id,
+        &run_id,
+    )?;
+    let progress_started_at_ms = now_ms();
+    let reset_witness = crate::store::pending_save::capture_witness(
+        &state.store,
+        &request.loupist_id,
+        progress_started_at_ms,
+    )
+    .map_err(map_store)?;
+    *phase = ChatStartPhase::WorkspaceContext;
     let surface = if admission.price_setup {
         ChatSurface::PriceSetup
     } else if handoff.as_ref().is_some_and(|admission| {
@@ -628,9 +933,11 @@ fn prepare_chat_turn(
         .transpose()?
         .flatten();
     let setup::PreparedChatTurn {
-        execution: pi_execution,
+        execution,
         mut context,
         skill_files,
+        enabled_skill_ids,
+        learning_skill_active,
         connector_authority,
         web_search_policy,
         bound_workspace,
@@ -642,7 +949,7 @@ fn prepare_chat_turn(
         state,
         &request,
         &profile,
-        pi_execution,
+        execution,
         if handoff.is_some() { "" } else { &prompt },
         surface,
         learning_task.as_ref(),
@@ -776,6 +1083,15 @@ fn prepare_chat_turn(
         Vec::new()
     };
     let surface = context.surface;
+    let preload_component_ids = context.preload_component_ids.clone();
+    let enabled_component_ids: Vec<String> = context
+        .agent_runtime
+        .components
+        .iter()
+        .map(|component| component.id.clone())
+        .collect();
+    let runtime_components = context.agent_runtime.components;
+    let explicit_skill_names = context.explicit_skill_names.clone();
     let harness = context.agent_harness;
     *phase = ChatStartPhase::Transcript;
     let chat_attachments = state.loupist_files_root(&profile.id)?.absolute_path(
@@ -784,21 +1100,24 @@ fn prepare_chat_turn(
             .join("attachments"),
     )?;
     let as_of = request.as_of.clone();
-    let ReadTurnContext {
-        expected_chat,
-        mut chat,
-        continue_plan_path,
-        continue_title,
-        retry_context,
-        selected_artifact,
-        host_memory,
-        followed,
-        selected_references,
-        working_context,
-        bot_memory,
-        standing_preferences,
-        left_out,
-    } = read_stable_context(
+    let (
+        ReadTurnContext {
+            expected_chat,
+            chat,
+            continue_plan_path,
+            continue_title,
+            retry_context,
+            selected_artifact,
+            host_memory,
+            followed,
+            selected_references,
+            working_context,
+            bot_memory,
+            standing_preferences,
+            left_out,
+        },
+        prep_lease,
+    ) = read_stable_context(
         state,
         &profile.id,
         request.use_memory,
@@ -852,6 +1171,7 @@ fn prepare_chat_turn(
                 phase,
             )
         },
+        prep_lease,
     )?;
     let had_prior_messages = !chat.messages.is_empty();
     let retained_handoff_text = chat.messages.iter().any(|message| {
@@ -886,8 +1206,14 @@ fn prepare_chat_turn(
     let turn_resources = ChatTurnResources::new(run_lease, run_scratch, execution_session);
     let timestamp = now_ms().max(chat.updated_at_ms + 1);
     let user_message_id = new_id("message");
+    let model_prompt = match handoff.as_ref() {
+        Some(admission) if admission.action.is_none() => {
+            crate::chat::handoff::model_prompt(&prompt, &admission.note)
+        }
+        _ => prompt.clone(),
+    };
     let current_prompt = attachment_prompt(
-        &prompt,
+        &model_prompt,
         bound_workspace.path(),
         &chat_attachments,
         &chat.id,
@@ -907,7 +1233,7 @@ fn prepare_chat_turn(
             mime_type: attachment.record.media_type.clone(),
         })
         .collect::<Vec<_>>();
-    let requested_execution_model = pi_execution.model_lock();
+    let requested_execution_model = execution.model_lock();
     if let Some((_, record)) = on_event
         .run_log
         .lock()
@@ -925,11 +1251,15 @@ fn prepare_chat_turn(
         memory_update_enabled: request.update_memory,
         execution_model: &requested_execution_model,
     };
-    let intended_cache = connector_authority
-        .cacheable
-        .then(|| chat.pi_session_cache.clone())
-        .flatten()
-        .filter(|cache| cache.matches(&requested_cache_scope));
+    let intended_cache = if matches!(execution, crate::app::ResolvedExecution::Pi(_)) {
+        connector_authority
+            .cacheable
+            .then(|| chat.pi_session_cache.clone())
+            .flatten()
+            .filter(|cache| cache.matches(&requested_cache_scope))
+    } else {
+        None
+    };
     *phase = ChatStartPhase::Transcript;
     let pending_attachments = persist_chat_attachments(
         state,
@@ -957,7 +1287,7 @@ fn prepare_chat_turn(
             return Err(error);
         }
     };
-    let native_roots = crate::agent_harness::native_policy::NativeRoots::new(
+    let mut native_roots = crate::agent_harness::native_policy::NativeRoots::new(
         &instruction_roots.0,
         &instruction_roots.1,
         &state.artifacts.app_data_dir,
@@ -972,13 +1302,6 @@ fn prepare_chat_turn(
         &chat_attachments.join(&chat.id),
         host_home().as_deref(),
     )
-    .with_agent_skills(
-        &pi_artifacts
-            .system_prompt
-            .parent()
-            .ok_or_else(|| CommandError::internal("Pi agent resource is invalid"))?
-            .join("skills"),
-    )
     .with_bound_workspace(&bound_workspace)
     .with_bound_scratch(
         &turn_resources
@@ -988,7 +1311,15 @@ fn prepare_chat_turn(
         turn_resources.pi_session().scratch_directory_guard(),
     )
     .with_bound_attachments(&chat_attachments.join(&chat.id), attachments_guard.as_ref());
-    chat.messages.push(ChatMessage {
+    if let Some(pi) = &pi_artifacts {
+        native_roots = native_roots.with_agent_skills(
+            &pi.system_prompt
+                .parent()
+                .ok_or_else(|| CommandError::internal("Pi agent resource is invalid"))?
+                .join("skills"),
+        );
+    }
+    let pending_user_message = ChatMessage {
         deep: None,
         tool_refusals: Vec::new(),
         performance: None,
@@ -1044,7 +1375,169 @@ fn prepare_chat_turn(
         artifact_refs: Vec::new(),
         evidence_refs: Vec::new(),
         progress: None,
-    });
+    };
+    let assistant_message_id = new_id("message");
+    let current_message = (surface.interactive() && !host_handoff).then(|| prompt.clone());
+    Ok(Box::new(StagedChatTurn {
+        memo_on_early_exit,
+        #[cfg(feature = "eval-harness")]
+        pi_agent_data_dir,
+        request,
+        inbox,
+        on_event,
+        surface,
+        host_handoff,
+        untrusted_context,
+        handoff_trust: handoff.map(|admission| admission.trust),
+        retained_handoff_text,
+        chat_started_at,
+        run_id,
+        chat_controls,
+        cancel,
+        progress_started_at_ms,
+        reset_witness,
+        prompt,
+        prepared_attachments,
+        pending_attachments,
+        pi_artifacts,
+        configured_model,
+        profile,
+        execution,
+        skill_files,
+        enabled_skill_ids,
+        learning_skill_active,
+        preload_component_ids,
+        enabled_component_ids,
+        runtime_components,
+        explicit_skill_names,
+        connector_authority,
+        web_search_policy,
+        bound_workspace,
+        runtime_policy_sha256,
+        runtime_surface_sha256,
+        policy,
+        native_roots,
+        host_context,
+        harness,
+        chat_attachments,
+        expected_chat,
+        chat,
+        replace,
+        scheduled_custom,
+        continue_from,
+        had_prior_messages,
+        envelope_inputs: Some(TurnEnvelopeInputs {
+            appearance: appearance.clone(),
+            mentioned_connections,
+            selected_artifact,
+            host_memory,
+            followed,
+            selected_references,
+            working_context,
+            bot_memory,
+            standing_preferences,
+            left_out,
+            previous_run,
+            trigger: trigger_context,
+            current_message,
+        }),
+        appearance,
+        activity_recorder,
+        memory_revision,
+        turn_resources,
+        timestamp,
+        user_message_id,
+        assistant_message_id,
+        current_prompt,
+        current_image_bytes,
+        current_pi_images,
+        intended_cache,
+        continue_plan_path,
+        continue_title,
+        pending_user_message,
+        prep_lease,
+    }))
+}
+
+type PreopenedAcp = Option<Box<super::acp_launch::PreopenedAcpTurn>>;
+type CommitStagedOutcome = Result<
+    ControlFlow<(RunStarted, PreopenedAcp), Box<AdmittedChatTurn>>,
+    (CommandError, PreopenedAcp),
+>;
+
+fn commit_staged_chat_turn(
+    state: &AppState,
+    staged: Box<StagedChatTurn>,
+    preopened_acp: PreopenedAcp,
+    phase: &mut ChatStartPhase,
+) -> CommitStagedOutcome {
+    let StagedChatTurn {
+        memo_on_early_exit,
+        #[cfg(feature = "eval-harness")]
+        pi_agent_data_dir,
+        request,
+        inbox,
+        on_event,
+        surface,
+        host_handoff,
+        untrusted_context,
+        handoff_trust,
+        retained_handoff_text,
+        chat_started_at,
+        run_id,
+        chat_controls,
+        cancel,
+        progress_started_at_ms,
+        reset_witness,
+        prompt,
+        prepared_attachments,
+        pending_attachments,
+        pi_artifacts,
+        configured_model,
+        profile,
+        execution,
+        skill_files,
+        enabled_skill_ids: _,
+        learning_skill_active: _,
+        preload_component_ids: _,
+        enabled_component_ids: _,
+        runtime_components: _,
+        explicit_skill_names: _,
+        connector_authority,
+        web_search_policy,
+        bound_workspace,
+        runtime_policy_sha256,
+        runtime_surface_sha256,
+        policy,
+        native_roots,
+        host_context,
+        harness,
+        chat_attachments,
+        expected_chat,
+        mut chat,
+        replace,
+        scheduled_custom,
+        continue_from,
+        had_prior_messages,
+        appearance,
+        envelope_inputs,
+        activity_recorder,
+        memory_revision,
+        turn_resources,
+        timestamp,
+        user_message_id,
+        assistant_message_id,
+        current_prompt,
+        current_image_bytes,
+        current_pi_images,
+        intended_cache,
+        continue_plan_path,
+        continue_title,
+        pending_user_message,
+        prep_lease,
+    } = *staged;
+    *phase = ChatStartPhase::Transcript;
+    chat.messages.push(pending_user_message);
     chat.memory_policy = MemoryPolicy {
         use_memory: request.use_memory,
         update_memory: request.update_memory,
@@ -1058,10 +1551,7 @@ fn prepare_chat_turn(
     if !scheduled_custom {
         chat.updated_at_ms = timestamp;
     }
-    let assistant_message_id = new_id("message");
     let saved = if replace {
-        // Commit the removal and the new request as one exact SQLite CAS.
-        // A concurrent receipt invalidates the snapshot before it can be removed.
         state
             .store
             .replace_chat(&expected_chat, &chat)
@@ -1082,9 +1572,11 @@ fn prepare_chat_turn(
     };
     if let Err(error) = saved {
         if let Some(pending) = pending_attachments {
-            pending.rollback()?;
+            if let Err(rollback_err) = pending.rollback() {
+                return Err((rollback_err, preopened_acp));
+            }
         }
-        return Err(error);
+        return Err((error, preopened_acp));
     }
     if let Some(pending) = pending_attachments {
         pending.commit();
@@ -1109,13 +1601,16 @@ fn prepare_chat_turn(
     // provisionally: the next finished reply titles it as it would an untitled one.
     let should_generate_title =
         chat.takes_reply_title() && (continue_from.is_none() || continue_title.is_some());
-    if state
-        .store
-        .set_loupist_last_model_profile(&profile.id, &configured_model.id, timestamp)
-        .is_err()
-    {
+    let model_lock = execution.model_lock();
+    let model_profile_saved =
+        state
+            .store
+            .set_loupist_last_model_profile(&profile.id, &configured_model.id, timestamp);
+    // The sibling handoff may read now. Its stamps cannot see this commit mid-read.
+    drop(prep_lease);
+    if model_profile_saved.is_err() {
         on_event.set_failure_kind(ChatFailureKind::StoreFailed);
-        return Ok(ControlFlow::Break(
+        return Ok(ControlFlow::Break((
             persist_or_emit_failed_chat_with_stop_precedence(
                 state,
                 &on_event,
@@ -1123,15 +1618,16 @@ fn prepare_chat_turn(
                 &chat.id,
                 &assistant_message_id,
                 memory_revision.clone(),
-                pi_execution.model_lock(),
+                model_lock,
                 harness.clone(),
                 None,
             ),
-        ));
+            preopened_acp,
+        )));
     }
 
     if *cancel.borrow() {
-        return Ok(ControlFlow::Break(
+        return Ok(ControlFlow::Break((
             persist_or_emit_failed_chat_with_stop_precedence(
                 state,
                 &on_event,
@@ -1139,14 +1635,14 @@ fn prepare_chat_turn(
                 &chat.id,
                 &assistant_message_id,
                 memory_revision.clone(),
-                pi_execution.model_lock(),
+                model_lock,
                 harness.clone(),
                 None,
             ),
-        ));
+            preopened_acp,
+        )));
     }
-    let current_message = (surface.interactive() && !host_handoff).then(|| prompt.clone());
-    Ok(ControlFlow::Continue(AdmittedChatTurn {
+    Ok(ControlFlow::Continue(Box::new(AdmittedChatTurn {
         memo_on_early_exit,
         #[cfg(feature = "eval-harness")]
         pi_agent_data_dir,
@@ -1156,7 +1652,7 @@ fn prepare_chat_turn(
         surface,
         host_handoff,
         untrusted_context,
-        handoff_trust: handoff.map(|admission| admission.trust),
+        handoff_trust,
         retained_handoff_text,
         chat_started_at,
         run_id,
@@ -1169,7 +1665,8 @@ fn prepare_chat_turn(
         pi_artifacts,
         configured_model,
         profile,
-        pi_execution,
+        execution,
+        preopened_acp,
         skill_files,
         connector_authority,
         web_search_policy,
@@ -1183,21 +1680,21 @@ fn prepare_chat_turn(
         chat_attachments,
         chat,
         had_prior_messages,
-        envelope: TurnEnvelopeInputs {
+        envelope: envelope_inputs.unwrap_or_else(|| TurnEnvelopeInputs {
             appearance,
-            mentioned_connections,
-            selected_artifact,
-            host_memory,
-            followed,
-            selected_references,
-            working_context,
-            bot_memory,
-            standing_preferences,
-            left_out,
-            previous_run,
-            trigger: trigger_context,
-            current_message,
-        },
+            mentioned_connections: Vec::new(),
+            selected_artifact: None,
+            host_memory: None,
+            followed: None,
+            selected_references: None,
+            working_context: None,
+            bot_memory: None,
+            standing_preferences: None,
+            left_out: Default::default(),
+            previous_run: None,
+            trigger: None,
+            current_message: None,
+        }),
         activity_recorder,
         memory_revision,
         turn_resources,
@@ -1210,7 +1707,7 @@ fn prepare_chat_turn(
         continue_plan_path,
         continue_title,
         assistant_message_id,
-    }))
+    })))
 }
 
 struct ReadTurnContext {
@@ -1408,6 +1905,172 @@ fn read_turn_context(
     })
 }
 
+type PrepGateKey = (PathBuf, String);
+
+/// One workspace-context assembly per Loupist. The permit stays alive until the
+/// turn drops it, after that turn's user message and last-model write.
+/// `OwnedSemaphorePermit` is `Send` and releases on drop, so the owner can await
+/// ACP without parking a Tokio worker on a condition variable.
+struct TurnPrepLease {
+    // Field drop order matters: release the permit (and its Arc<Semaphore>) first,
+    // then prune the Weak gate entry if no holders or waiters remain.
+    _permit: tokio::sync::OwnedSemaphorePermit,
+    _prune: GatePruneOnDrop,
+}
+
+static PREPARATION_GATES: std::sync::LazyLock<
+    std::sync::Mutex<
+        std::collections::HashMap<PrepGateKey, std::sync::Weak<tokio::sync::Semaphore>>,
+    >,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+fn preparation_gate(key: &PrepGateKey) -> std::sync::Arc<tokio::sync::Semaphore> {
+    let mut gates = PREPARATION_GATES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(gate) = gates.get(key).and_then(std::sync::Weak::upgrade) {
+        return gate;
+    }
+    gates.retain(|_, weak| weak.strong_count() > 0);
+    let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+    gates.insert(key.clone(), std::sync::Arc::downgrade(&gate));
+    gate
+}
+
+fn prune_preparation_gate(key: &PrepGateKey) {
+    let mut gates = PREPARATION_GATES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if gates.get(key).is_some_and(|weak| weak.strong_count() == 0) {
+        gates.remove(key);
+    }
+}
+
+#[cfg(test)]
+fn preparation_gate_contains(app_data_dir: &Path, owner: &str) -> bool {
+    PREPARATION_GATES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .contains_key(&(app_data_dir.to_path_buf(), owner.to_owned()))
+}
+
+#[cfg(test)]
+fn preparation_gate_has_owner(owner: &str) -> bool {
+    PREPARATION_GATES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .keys()
+        .any(|(_, candidate)| candidate == owner)
+}
+
+struct GatePruneOnDrop(PrepGateKey);
+
+impl Drop for GatePruneOnDrop {
+    fn drop(&mut self) {
+        prune_preparation_gate(&self.0);
+    }
+}
+
+fn stopped_while_waiting() -> CommandError {
+    CommandError::conflict("The response was stopped")
+}
+
+impl TurnPrepLease {
+    async fn acquire_cancelable(
+        app_data_dir: &Path,
+        owner: &str,
+        cancel: &mut tokio::sync::watch::Receiver<bool>,
+    ) -> Result<Self, CommandError> {
+        if *cancel.borrow() {
+            return Err(stopped_while_waiting());
+        }
+        // `prune` is declared before `gate` so that if waiting is cancelled or dropped,
+        // the `Arc<Semaphore>` inside `permit_fut` drops before `prune` checks strong_count.
+        let key = (app_data_dir.to_path_buf(), owner.to_owned());
+        let prune = GatePruneOnDrop(key.clone());
+        let gate = preparation_gate(&key);
+        let permit = {
+            let permit_fut = gate.acquire_owned();
+            tokio::pin!(permit_fut);
+            loop {
+                if *cancel.borrow() {
+                    return Err(stopped_while_waiting());
+                }
+                tokio::select! {
+                    biased;
+                    changed = cancel.changed() => {
+                        if changed.is_err() || *cancel.borrow() {
+                            return Err(stopped_while_waiting());
+                        }
+                    }
+                    permit = &mut permit_fut => break permit.expect("turn preparation permit"),
+                }
+            }
+        };
+        if *cancel.borrow() {
+            drop(permit);
+            return Err(stopped_while_waiting());
+        }
+        Ok(Self {
+            _permit: permit,
+            _prune: prune,
+        })
+    }
+
+    #[cfg(test)]
+    async fn acquire_for(app_data_dir: &Path, owner: &str) -> Self {
+        let key = (app_data_dir.to_path_buf(), owner.to_owned());
+        let prune = GatePruneOnDrop(key.clone());
+        let permit = preparation_gate(&key)
+            .acquire_owned()
+            .await
+            .expect("turn preparation permit");
+        Self {
+            _permit: permit,
+            _prune: prune,
+        }
+    }
+
+    #[cfg(test)]
+    async fn acquire(owner: &str) -> Self {
+        Self::acquire_for(Path::new(""), owner).await
+    }
+
+    /// Synchronous callers are tests on an OS thread. A free permit is taken
+    /// without a runtime. A contended permit waits on a private runtime so it
+    /// does not park the worker that the holder needs in order to release it.
+    #[cfg(test)]
+    fn acquire_blocking(app_data_dir: &Path, owner: &str) -> Self {
+        let key = (app_data_dir.to_path_buf(), owner.to_owned());
+        let prune = GatePruneOnDrop(key.clone());
+        let gate = preparation_gate(&key);
+        if let Ok(permit) = gate.clone().try_acquire_owned() {
+            return Self {
+                _permit: permit,
+                _prune: prune,
+            };
+        }
+        if tokio::runtime::Handle::try_current().is_ok() {
+            panic!(
+                "turn preparation permit is contended on a Tokio worker; await TurnPrepLease::acquire"
+            );
+        }
+        let permit = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("turn preparation runtime")
+            .block_on(gate.acquire_owned())
+            .expect("turn preparation permit");
+        Self {
+            _permit: permit,
+            _prune: prune,
+        }
+    }
+}
+
+/// Reads that may overlap a commit, then give up. The first two tries stay
+/// immediate so a single overlapping write still settles on the next read.
+pub(in crate::commands) const PREP_ATTEMPTS: usize = 8;
+
 /// Only retry the reads that supply this envelope. Registration, inbox claim,
 /// transcript admission, attachment installation and provider launch each run once.
 fn read_stable_context(
@@ -1416,9 +2079,10 @@ fn read_stable_context(
     use_memory: bool,
     mut still_authorized: impl FnMut() -> Result<bool, CommandError>,
     mut read: impl FnMut() -> Result<ReadTurnContext, CommandError>,
-) -> Result<ReadTurnContext, CommandError> {
+    prep_lease: Option<TurnPrepLease>,
+) -> Result<(ReadTurnContext, Option<TurnPrepLease>), CommandError> {
     if !use_memory {
-        return read();
+        return Ok((read()?, None));
     }
     let conflict = || {
         CommandError::new(
@@ -1426,8 +2090,14 @@ fn read_stable_context(
             "Memory changed while preparing this turn. Start the turn again.",
         )
     };
+    let lease = prep_lease.expect("a memory turn acquires its preparation permit before setup");
     let mut before = setup_read_stamp(state, owner)?;
-    for attempt in 0..3 {
+    for attempt in 0..PREP_ATTEMPTS {
+        if attempt > 2 {
+            std::thread::sleep(std::time::Duration::from_millis(
+                20 * u64::try_from(attempt - 2).unwrap_or(1),
+            ));
+        }
         if attempt > 0 && !still_authorized()? {
             return Err(conflict());
         }
@@ -1449,7 +2119,7 @@ fn read_stable_context(
         }
         let after = setup_read_stamp(state, owner)?;
         if before.unchanged(&after) {
-            return value;
+            return value.map(|context| (context, Some(lease)));
         }
         if before.binding != after.binding {
             return Err(conflict());
@@ -1766,6 +2436,251 @@ pub(in crate::commands) mod context_probe {
             if before != after {
                 eprintln!("synthetic context transaction: folder {:?} -> {:?}, catalog {:?} -> {:?}, same binding {}", before.folder, after.folder, before.catalog, after.catalog, before.binding == after.binding);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod prep_permit_tests {
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use super::{
+        admit_chat_turn_async, preparation_gate_contains, preparation_gate_has_owner, TurnPrepLease,
+    };
+    use crate::{
+        app::{AppState, CommandErrorCode, QuarantineSource},
+        commands::{
+            chat_runtime::ChatEventSink,
+            tests::{
+                chat,
+                chat_behavior::{pi_artifacts, send_request},
+                initialized_workspace, profile, seed_profile,
+            },
+        },
+        runs::coordinator::RunKind,
+    };
+
+    /// One worker. Owner A holds the permit across an await. Sibling B waits for
+    /// the same Loupist. Unrelated C must finish before A releases, then B runs.
+    #[tokio::test(flavor = "current_thread")]
+    async fn same_loupist_permit_yields_the_worker() {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let owner = format!("prep-permit-{id}");
+        let other = format!("prep-permit-other-{id}");
+        let order = Arc::new(Mutex::new(Vec::new()));
+
+        let (holding_tx, holding_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let owner_a = owner.clone();
+        let order_a = Arc::clone(&order);
+        let task_a = tokio::spawn(async move {
+            let lease = TurnPrepLease::acquire(&owner_a).await;
+            order_a.lock().expect("order").push("A-held");
+            holding_tx.send(()).expect("holding");
+            release_rx.await.expect("release");
+            drop(lease);
+            order_a.lock().expect("order").push("A-done");
+        });
+        tokio::time::timeout(Duration::from_secs(2), holding_rx)
+            .await
+            .expect("A never acquired")
+            .expect("A dropped");
+
+        let (waiting_tx, waiting_rx) = tokio::sync::oneshot::channel();
+        let order_b = Arc::clone(&order);
+        let owner_b = owner.clone();
+        let task_b = tokio::spawn(async move {
+            order_b.lock().expect("order").push("B-waiting");
+            waiting_tx.send(()).expect("waiting");
+            let lease = TurnPrepLease::acquire(&owner_b).await;
+            order_b.lock().expect("order").push("B-held");
+            drop(lease);
+        });
+        tokio::time::timeout(Duration::from_secs(2), waiting_rx)
+            .await
+            .expect("B never started")
+            .expect("B dropped");
+        tokio::task::yield_now().await;
+
+        let order_c = Arc::clone(&order);
+        let other_c = other.clone();
+        let task_c = tokio::spawn(async move {
+            let lease = TurnPrepLease::acquire(&other_c).await;
+            order_c.lock().expect("order").push("C-done");
+            drop(lease);
+        });
+        tokio::time::timeout(Duration::from_secs(2), task_c)
+            .await
+            .expect("C starved while A held the permit")
+            .expect("C panicked");
+        assert!(
+            !order.lock().expect("order").contains(&"B-held"),
+            "B took the permit before A released it"
+        );
+
+        release_tx.send(()).expect("release");
+        tokio::time::timeout(Duration::from_secs(2), task_a)
+            .await
+            .expect("A deadlocked")
+            .expect("A panicked");
+        tokio::time::timeout(Duration::from_secs(2), task_b)
+            .await
+            .expect("B deadlocked")
+            .expect("B panicked");
+
+        let seen = order.lock().expect("order").clone();
+        let at = |mark: &str| seen.iter().position(|entry| *entry == mark).unwrap();
+        assert!(at("C-done") < at("A-done"));
+        assert!(at("A-done") < at("B-held"));
+        assert!(!preparation_gate_has_owner(&owner));
+        assert!(!preparation_gate_has_owner(&other));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn cancelling_a_queued_interactive_turn_stops_immediately_without_starting() {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("workspace");
+        initialized_workspace(&workspace, "queued-cancel");
+        let mut state = AppState::for_test(root.path().join("app"));
+        Arc::make_mut(&mut state.artifacts).pi = Some(pi_artifacts(
+            root.path().join("unused-pi"),
+            root.path().join("unused-runtime"),
+        ));
+        let owner = format!("loupist-queued-cancel-{}", uuid::Uuid::new_v4().simple());
+        let loupist = profile(&owner, &workspace, 1);
+        seed_profile(&state.store, &loupist);
+        let thread = chat("chat-queued-cancel", &owner, 1);
+        state.store.create_chat(&thread).unwrap();
+
+        // Hold the per-Loupist preparation permit as if another turn is in setup/ACP preopen.
+        let held_lease = TurnPrepLease::acquire_for(&state.artifacts.app_data_dir, &owner).await;
+        assert!(preparation_gate_contains(
+            &state.artifacts.app_data_dir,
+            &owner
+        ));
+
+        let mut changes = state.run_coordinator.subscribe();
+        let mut request = send_request(
+            "queued-interactive-run",
+            &owner,
+            &thread.id,
+            "Check margins",
+        );
+        request.use_memory = true;
+        let emitted = Arc::new(AtomicUsize::new(0));
+        let seen_events = Arc::clone(&emitted);
+        let sink = ChatEventSink::new(move |_| {
+            seen_events.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+        let state_for_turn = state.clone();
+        let queued_task = tokio::spawn(async move {
+            admit_chat_turn_async(request, sink, &state_for_turn, None).await
+        });
+
+        // Wait until the queued turn registers itself before blocking on the permit.
+        tokio::time::timeout(Duration::from_secs(2), changes.changed())
+            .await
+            .expect("queued turn never registered before waiting on the permit")
+            .expect("coordinator closed");
+        tokio::task::yield_now().await;
+
+        // First Stop attempt must succeed immediately while the permit is still held.
+        state
+            .cancel_run("queued-interactive-run", RunKind::Chat)
+            .await
+            .expect("Stop must find a queued turn immediately");
+
+        let outcome = tokio::time::timeout(Duration::from_secs(2), queued_task)
+            .await
+            .expect("cancelled queued turn waited for the held permit")
+            .expect("queued turn panicked");
+        let failure = outcome.err().expect("cancelled queued turn must not admit");
+        assert_eq!(failure.error.code, CommandErrorCode::Conflict);
+        assert_eq!(emitted.load(Ordering::SeqCst), 0);
+        assert!(state
+            .store
+            .get_chat(&thread.id)
+            .unwrap()
+            .unwrap()
+            .messages
+            .is_empty());
+        // Registration must have been cleaned up on early exit.
+        assert!(state
+            .cancel_run("queued-interactive-run", RunKind::Chat)
+            .await
+            .is_err());
+
+        // Dropping the held permit must never start the stopped turn and must prune the gate.
+        drop(held_lease);
+        tokio::task::yield_now().await;
+        assert!(state
+            .store
+            .get_chat(&thread.id)
+            .unwrap()
+            .unwrap()
+            .messages
+            .is_empty());
+        assert!(!preparation_gate_contains(
+            &state.artifacts.app_data_dir,
+            &owner
+        ));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn rejected_owner_validation_never_inserts_or_retains_a_permit_gate() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = AppState::for_test(root.path().join("app"));
+        Arc::make_mut(&mut state.artifacts).pi = Some(pi_artifacts(
+            root.path().join("unused-pi"),
+            root.path().join("unused-runtime"),
+        ));
+
+        let invalid_owner = format!("invalid\0owner-{}", uuid::Uuid::new_v4().simple());
+        let quarantined_owner = format!("quarantined-owner-{}", uuid::Uuid::new_v4().simple());
+        let missing_owner = format!("missing-owner-{}", uuid::Uuid::new_v4().simple());
+        state.quarantine_loupist(
+            &quarantined_owner,
+            QuarantineSource::Deletion,
+            "pending deletion",
+        );
+
+        for (run_id, owner, expected_code) in [
+            (
+                "rejected-invalid",
+                invalid_owner.as_str(),
+                CommandErrorCode::InvalidRequest,
+            ),
+            (
+                "rejected-quarantined",
+                quarantined_owner.as_str(),
+                CommandErrorCode::LoupistStorageUnavailable,
+            ),
+            (
+                "rejected-missing",
+                missing_owner.as_str(),
+                CommandErrorCode::NotFound,
+            ),
+        ] {
+            let mut request = send_request(run_id, owner, "chat-any", "Check margins");
+            request.use_memory = true;
+            let error = admit_chat_turn_async(
+                request,
+                ChatEventSink::new(|_| panic!("rejected owner emitted an event")),
+                &state,
+                None,
+            )
+            .await
+            .err()
+            .expect("rejected owner must fail admission");
+            assert_eq!(error.error.code, expected_code, "owner={owner}");
+            assert!(
+                !preparation_gate_has_owner(owner),
+                "rejected owner `{owner}` must not insert or retain a preparation gate"
+            );
         }
     }
 }

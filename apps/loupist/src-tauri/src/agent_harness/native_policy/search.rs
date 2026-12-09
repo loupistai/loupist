@@ -567,7 +567,7 @@ pub fn snapshot(
     }))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -591,7 +591,6 @@ mod tests {
         )
     }
 
-    #[cfg(unix)]
     #[test]
     fn refused_directory_handle_never_reads_ignore_or_children_and_marks_partial() {
         use std::os::unix::fs::PermissionsExt;

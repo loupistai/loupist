@@ -772,32 +772,46 @@ fn check_with_window(
     let kind = kind_of(result);
     let payload = &result.payload;
     let excerpt = evidence.map(|evidence| evidence.excerpt.as_str());
-    let fred_series = result.producer.runtime_id == "openbb"
-        && result.producer.tool_name == "economy_fred_series";
     let python = kind == NumberCheckKind::Step && result.producer.tool_name == "run_python";
     let amount = (matches!(printed_number.unit, Unit::Amount(_))
         && (kind == NumberCheckKind::Passage || python))
         .then_some(printed_number);
     // Saved Sources can embed either a web capture or a dataset. Preserve
     // decoded passage bytes for web results and select the row for datasets.
-    let saved = (result.producer.tool_name == "world_read")
+    let mut saved = (result.producer.tool_name == "world_read")
         .then(|| payload["text"].as_str())
         .flatten()
         .filter(|text| text.trim_start().starts_with('{'))
         .and_then(|text| serde_json::from_str::<Value>(text).ok());
-    let saved_page = saved.as_ref().filter(|page| page["content"].is_string());
-    let saved_data = saved.as_ref().filter(|data| {
-        result.producer.origin == RunResultOrigin::SavedContext
+    let (saved_data, saved_page) = saved.as_mut().map_or((None, None), |decoded| {
+        let is_dataset = result.producer.origin == RunResultOrigin::SavedContext
             && payload["scope"] == "source"
-            && data["dataset_ref"].is_object()
-            && (data["data"].is_object()
-                || data["data"].is_array()
-                || data["structuredContent"].is_object())
-    });
-    let mut candidates = match kind {
-        NumberCheckKind::Data if fred_series => {
-            numbers::series_observations(payload, &printed_number)
+            && decoded["dataset_ref"].is_object()
+            && (decoded["data"].is_object()
+                || decoded["data"].is_array()
+                || decoded["structuredContent"].is_object());
+        if is_dataset {
+            crate::finance_data::hydrate_kis_field_units(decoded);
         }
+        let decoded = &*decoded;
+        (
+            is_dataset.then_some(decoded),
+            decoded["content"].is_string().then_some(decoded),
+        )
+    });
+    let observations = (kind == NumberCheckKind::Data)
+        .then(|| {
+            mcp_host::openbb::observation_candidates(
+                &result.producer.runtime_id,
+                &result.producer.tool_name,
+                payload,
+                Some(&printed_number),
+            )
+        })
+        .flatten();
+    let observation_only = observations.is_some();
+    let mut candidates = match kind {
+        NumberCheckKind::Data => observations.unwrap_or_else(|| numbers::data_candidates(payload)),
         NumberCheckKind::Calculated => calc_candidates(payload),
         NumberCheckKind::Step if python => {
             let mut out = numbers::checked_passage_candidates(
@@ -817,7 +831,7 @@ fn check_with_window(
         {
             numbers::query_candidates(payload)
         }
-        NumberCheckKind::Data | NumberCheckKind::Step => numbers::data_candidates(payload),
+        NumberCheckKind::Step => numbers::data_candidates(payload),
         NumberCheckKind::Passage => match (saved_data, saved_page) {
             (Some(data), _) => numbers::data_candidates(data),
             (_, Some(_)) => Vec::new(),
@@ -906,7 +920,7 @@ fn check_with_window(
     // Unsigned data magnitudes may describe a fall in words. Explicit signs
     // (including accounting marks) always retain their ordinary meaning.
     if kind == NumberCheckKind::Data
-        && !fred_series
+        && !observation_only
         && verdict == Verdict::NotFound
         && !printed_number.signed
         && printed_number.value > 0.0
@@ -1476,22 +1490,20 @@ mod tests {
     }
 
     #[test]
-    fn kis_investor_trade_values_verify_the_cited_scale() {
-        let kis = result(
-            "kis_read",
+    fn declared_field_units_verify_the_cited_scale() {
+        let data = result(
+            "connector_read",
             RunResultOrigin::AcquiredOriginal,
             json!({"dataset_ref": {"dataset_id": "ds_flow", "revision": 1},
-                "source_id": crate::finance_data::KIS_SOURCE_ID,
-                "query": {"operation_id": "domestic_stock.investor_trade_by_stock_daily"},
-                "data": {"response": {"output2": [{"frgn_ntby_tr_pbmn": "2140", "orgn_ntby_tr_pbmn": -610}]}}}),
+                "data": {"field_units": {"foreign_net": "KRW million", "institutional_net": "KRW million"}, "response": {"output2": [{"foreign_net": "2140", "institutional_net": -610}]}}}),
         );
         let registry = RunResultRegistry::default();
-        let check = |text| check_link(&link(text), &kis, None, &registry).unwrap();
+        let check = |text| check_link(&link(text), &data, None, &registry).unwrap();
         let buys = check("+21.4억 원");
         assert_eq!(buys.status, NumberCheckStatus::Matched);
         assert_eq!(
             buys.pointer.as_deref(),
-            Some("/data/response/output2/0/frgn_ntby_tr_pbmn")
+            Some("/data/response/output2/0/foreign_net")
         );
         assert_eq!(check("-6.1억 원").status, NumberCheckStatus::Matched);
         assert_eq!(check("+214억 원").status, NumberCheckStatus::NotFound);
@@ -1501,56 +1513,6 @@ mod tests {
             unstated.unstated_scale,
             Some(crate::domain::answer_checks::UnstatedScale::Answer)
         );
-    }
-
-    #[test]
-    fn kis_uses_only_documented_operation_and_field_units() {
-        let registry = RunResultRegistry::default();
-        for (operation, container, field, expected) in [
-            (
-                "domestic_stock.investor_trade_by_stock_daily",
-                "output2",
-                "etc_corp_ntby_tr_pbmn",
-                NumberCheckStatus::Matched,
-            ),
-            (
-                "domestic_stock.investor_trade_by_stock_daily",
-                "output2",
-                "frgn_shnu_tr_pbmn",
-                NumberCheckStatus::NotFound,
-            ),
-            (
-                "domestic_stock.investor_trade_by_stock_daily",
-                "output2",
-                "unknown_ntby_tr_pbmn",
-                NumberCheckStatus::NotFound,
-            ),
-            (
-                "domestic_stock.investor_trade_by_stock_daily",
-                "output1",
-                "frgn_ntby_tr_pbmn",
-                NumberCheckStatus::NotFound,
-            ),
-            (
-                "domestic_stock.inquire_investor",
-                "output",
-                "frgn_ntby_tr_pbmn",
-                NumberCheckStatus::NotFound,
-            ),
-        ] {
-            let kis = result(
-                "kis_read",
-                RunResultOrigin::AcquiredOriginal,
-                json!({
-                    "dataset_ref": {"dataset_id": "ds_flow", "revision": 1},
-                    "source_id": crate::finance_data::KIS_SOURCE_ID,
-                    "query": {"operation_id": operation},
-                    "data": {"response": {(container): [{(field): "2140"}]}}
-                }),
-            );
-            let check = check_link(&link("+21.4억 원"), &kis, None, &registry).unwrap();
-            assert_eq!(check.status, expected, "{operation} {container} {field}");
-        }
     }
 
     #[test]

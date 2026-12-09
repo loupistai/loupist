@@ -103,15 +103,19 @@ impl Drop for Package {
 // The SID is allocated by userenv. Only its owner frees it, after the child.
 unsafe impl Send for Package {}
 
-fn permissions(path: &Path, user: &str, package: &str, rights: &str) -> io::Result<()> {
+fn profile_sddl(user: &str, package: &str, rights: &str) -> String {
     let integrity = if matches!(rights, "GR" | "GRGX") {
         "ME"
     } else {
         "LW"
     };
-    let sddl = wide(format!(
+    format!(
         "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{user})(A;OICI;{rights};;;{package})S:(ML;OICI;NW;;;{integrity})"
-    ));
+    )
+}
+
+fn permissions(path: &Path, user: &str, package: &str, rights: &str) -> io::Result<()> {
+    let sddl = wide(profile_sddl(user, package, rights));
     let mut sd = null_mut();
     ok(unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -280,6 +284,7 @@ pub(super) async fn spawn(
     installed: PathBuf,
     account: Option<PathBuf>,
     login: bool,
+    _mcp_socket: Option<PathBuf>,
 ) -> io::Result<Process> {
     tokio::task::spawn_blocking(move || prepare(&installed, account.as_deref(), login))
         .await
@@ -391,28 +396,42 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
     guards.extend(open_parent_directories_no_reparse(&profile)?);
     guards.push(open_directory_no_reparse(&profile)?);
     guards.push(open_regular_no_reparse(&executable)?);
-    for (name, expected) in [
+    for (name, expected, legacy_v1) in [
         (
             "config/agents/loupist-chat/agent.md",
             include_bytes!("antigravity-agent.md").as_slice(),
+            super::acp::LEGACY_V1_AGENT_MD,
         ),
         (
             "antigravity-cli/settings.json",
             include_bytes!("antigravity-settings.json").as_slice(),
+            super::acp::LEGACY_V1_SETTINGS_JSON,
         ),
     ] {
         use std::io::Read;
         let path = profile.join(name);
         guards.extend(open_parent_directories_no_reparse(&path)?);
         let file = open_regular_no_reparse(&path)?;
+        let max_len = expected.len().max(legacy_v1.len()) as u64 + 1;
         let mut actual = Vec::new();
-        (&file)
-            .take(expected.len() as u64 + 1)
-            .read_to_end(&mut actual)?;
-        if actual != expected {
+        (&file).take(max_len).read_to_end(&mut actual)?;
+        if actual == legacy_v1 {
+            drop(file);
+            replace_policy(&path, expected, &user, &sid)?;
+            let verified = open_regular_no_reparse(&path)?;
+            let mut reread = Vec::new();
+            (&verified)
+                .take(expected.len() as u64 + 1)
+                .read_to_end(&mut reread)?;
+            if reread != expected {
+                return Err(control::invalid());
+            }
+            guards.push(verified);
+        } else if actual == expected {
+            guards.push(file);
+        } else {
             return Err(control::invalid());
         }
-        guards.push(file);
     }
     let mut native = launch(
         package,
@@ -429,6 +448,64 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
         files,
         workspace,
     })
+}
+
+fn replace_policy(path: &Path, bytes: &[u8], user: &str, package: &str) -> io::Result<()> {
+    use crate::fs::windows::{
+        mark_delete_on_close, open_child_no_reparse, open_directory_no_reparse,
+        rename_child_replace, security_descriptor,
+    };
+    use std::io::Write;
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_GENERIC_WRITE, FILE_SHARE_READ};
+
+    let parent = path.parent().ok_or_else(control::invalid)?;
+    let directory = open_directory_no_reparse(parent)?;
+    let temporary = format!(".{}.tmp", uuid::Uuid::new_v4().simple());
+    let descriptor = security_descriptor(&profile_sddl(user, package, "GR"))?;
+    // SAFETY: create an ordinary sibling under the pinned parent with the final read-only package DACL.
+    let mut staged = unsafe {
+        open_child_no_reparse(
+            &directory,
+            OsStr::new(&temporary),
+            FILE_GENERIC_WRITE | DELETE,
+            FILE_SHARE_READ,
+            2,
+            0x40,
+            Some(&descriptor),
+        )
+    }?;
+    let publish = (|| {
+        staged.write_all(bytes)?;
+        staged.sync_all()?;
+        rename_child_replace(
+            &staged,
+            &directory,
+            path.file_name().ok_or_else(control::invalid)?,
+        )
+    })();
+    if publish.is_err() {
+        let _ = mark_delete_on_close(&staged);
+    }
+    publish
+}
+
+#[cfg(test)]
+#[test]
+fn policy_replacement_preserves_open_v1_snapshot() {
+    use std::io::Read;
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join("settings.json");
+    let v1 = acp::LEGACY_V1_SETTINGS_JSON;
+    let v2 = include_bytes!("antigravity-settings.json");
+    std::fs::write(&path, v1).unwrap();
+    let mut old = crate::fs::windows::open_atomic_snapshot_no_reparse(&path).unwrap();
+    let user = crate::broker::current_user_sid_string().unwrap();
+    // A synthetic AppContainer SID is sufficient for constructing the file ACL.
+    replace_policy(&path, v2, &user, "S-1-15-2-1-2-3-4-5-6-7").unwrap();
+    let mut retained = Vec::new();
+    old.read_to_end(&mut retained).unwrap();
+    assert_eq!(retained, v1);
+    assert_eq!(std::fs::read(path).unwrap(), v2);
 }
 
 /// Real-parent handle inheritance would expose pipes to concurrent app

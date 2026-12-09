@@ -25,13 +25,15 @@ use crate::{domain::RootFilesystemIdentity, fs::WindowsEntryPolicy};
 
 mod private;
 mod relative;
-pub(crate) use private::private_directory_security;
+pub(crate) use private::{private_directory_security, security_descriptor};
+#[cfg(any(test, not(debug_assertions), feature = "windows-distribution"))]
+pub(crate) use relative::DirectoryWalkError;
 pub(crate) use relative::{
     create_child_directory, for_each_directory_entry, open_child_directory,
     open_child_directory_for_list, open_child_directory_no_reparse, open_child_for_probe,
     open_child_for_reveal, open_child_for_search_metadata, open_child_no_reparse,
     open_child_regular, open_child_regular_for_access, open_child_regular_for_write,
-    open_child_with_policy_case, rename_child_replace, DirectoryWalkError,
+    open_child_with_policy_case, rename_child_replace,
 };
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
@@ -173,8 +175,11 @@ fn cld_api() -> &'static CldApi {
         // SAFETY: `module` is a loaded OS DLL; procedure names are NUL-terminated ASCII exports
         // matching Windows SDK `cfapi.h` signatures.
         unsafe {
-            let p1 = GetProcAddress(module, b"CfGetPlaceholderStateFromAttributeTag\0".as_ptr());
-            let p2 = GetProcAddress(module, b"CfGetPlaceholderInfo\0".as_ptr());
+            let p1 = GetProcAddress(
+                module,
+                c"CfGetPlaceholderStateFromAttributeTag".as_ptr().cast(),
+            );
+            let p2 = GetProcAddress(module, c"CfGetPlaceholderInfo".as_ptr().cast());
             CldApi {
                 state_from_attr_tag: (!p1.is_null()).then(|| std::mem::transmute(p1)),
                 placeholder_info: (!p2.is_null()).then(|| std::mem::transmute(p2)),
@@ -429,6 +434,7 @@ pub(crate) fn open_directory_no_reparse(path: &Path) -> io::Result<File> {
     )
 }
 
+#[cfg(any(test, not(debug_assertions), feature = "windows-distribution"))]
 pub(crate) fn open_directory_no_reparse_with_access(path: &Path, access: u32) -> io::Result<File> {
     open_directory(path, access, WindowsEntryPolicy::StrictNoReparse)
 }
@@ -825,9 +831,9 @@ unsafe fn signer_certificate_from_state(state_data: *mut c_void) -> Option<Vec<u
         return None;
     }
     let provider_proc =
-        unsafe { GetProcAddress(module, b"WTHelperProvDataFromStateData\0".as_ptr()) };
+        unsafe { GetProcAddress(module, c"WTHelperProvDataFromStateData".as_ptr().cast()) };
     let signer_proc =
-        unsafe { GetProcAddress(module, b"WTHelperGetProvSignerFromChain\0".as_ptr()) };
+        unsafe { GetProcAddress(module, c"WTHelperGetProvSignerFromChain".as_ptr().cast()) };
     if provider_proc.is_null() || signer_proc.is_null() {
         return None;
     }

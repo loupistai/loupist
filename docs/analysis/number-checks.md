@@ -1,8 +1,6 @@
 # Number checks
 
-A number chip is a host check of a figure the answer used against a pinned input. The chip does not make the figure advice.
-
-A figure warning names the document it checked in the popover and receipt. If the document has no title, the warning uses its hostname when available. Calculator and Python checks name the calculation result.
+A number chip opens the pinned input that matched a figure in the answer. The receipt detail shows figures that differ from a calculation and opens the corresponding result.
 
 ## Number checks
 
@@ -25,9 +23,8 @@ id, the link is inline and the number check against that result does not fail
 (`matched` or `rounded`), the host rebinds the stored answer's link to that id and
 records the written id as `repairedFrom`; the reader sees an ordinary citation.
 Two near candidates, a failing check, a reference-style link or a third edit keep
-the link as written, with status `unlinked`. An `unlinked` number is drawn as a
-figure to check: Activity lists it under the figures checked, the reply's receipt
-counts it, and its line reads "No source is linked to this number in this reply."
+the link as written, with status `unlinked`. The renderer displays that figure as
+plain text.
 The next reply's envelope carries `previous_reply_unlinked_figures` with each such
 number and the link it wrote, so the model can read the source again and cite it.
 A link that is not a number keeps rendering as "Source unavailable in this reply".
@@ -69,7 +66,11 @@ an integer a figure, except a reference marker: a bare integer that trails text 
 its cell or clause with only spacing or punctuation after it (`숫자 없음 [2]`) stays
 a citation. Read-time replay drops a stored unresolved check of such a link.
 
-While the answer streams, a complete currency link stays underlined as one figure. When both amounts in a stored warning state different currencies, the warning names them.
+A complete currency link uses a pending underline while the answer streams.
+After finalization, only `matched` and `rounded` checks use number chips and count
+toward the figures checked. This includes matches against calculations. Other
+checked figures read as plain text. A `differs` result is available in the
+receipt detail.
 
 The linked result decides the check's kind and candidates:
 
@@ -95,6 +96,17 @@ Lowercase `try`, `ron` and `php` leave neighboring figures plain. Uppercase
 `PHP 8.2` remains an amount even in a passage about a software version; decimal
 syntax alone cannot distinguish that version from an amount.
 
+A structured connector or query can attach a `field_units` object beside its
+rows or higher in the data envelope. Each key is an exact field name and each
+value is a unit string, for example
+`{"field_units":{"net_buying":"KRW million","revenue":"USD million","margin":"%"}}`.
+A declaration applies to numeric values and numeric strings in the object and
+its descendants, including rows inside arrays. A nested `field_units` object
+sets a new scope. Valid declarations take precedence over row units and
+name-based hints. Missing or unrecognized units use the normal fallback. The
+metadata supplies no candidates of its own. The verifier retains each original
+value and JSON Pointer, including after conversion.
+
 For structured `data` checks other than signed FRED observations, an unsigned positive
 figure may match the magnitude of a negative source value: the surrounding words
 can state the fall or distance below. The checker first tries the ordinary signed
@@ -106,8 +118,9 @@ and a row or field states it by its nature
 ([Outflows stated as amounts](#outflows-stated-as-amounts)).
 
 For a FRED series read, the host checks the dated observation in the named series
-column. OpenBB supplies its units at `extra.results_metadata.<series>.units`.
-A stated scale governs conversion. When the series has no unit metadata, the
+column. The OpenBB adapter maps `extra.results_metadata.<series>.units` to
+`field_units` on the structured result, including when checking a retained
+series saved before the declaration was added. A stated scale governs conversion. When the series has no unit metadata, the
 printed figure can add a unit only if its signed numeric value agrees exactly
 with the observation. The checker ignores dates, metadata and the MCP text echo.
 In a filing table, a blank line between a monetary section label and its numbered
@@ -170,13 +183,11 @@ the retained record.
 `calculate` inputs and asset-page line readings. Each candidate keeps the unit the
 evidence states (`%`, `%p`/`pp`, `bp`, `x`/`배`, a scale word such as million or 억
 with a currency, or a structured row's `unit`, `scale` or `currency` field) and its
-place: a byte range in text or a JSON Pointer. Provider fields documented as
-percents (`finance_data/percent_fields.rs`: KRX `FLUC_RT`, KIS `*_ctrt`, `*_rate`,
-`*_rt`, `rate` and `n_rate`, and `change_percent`, `*_percent`, `*_pct` and `*_pc`)
-read as percents. The 13 net-purchase fields in the KIS daily investor rows
-(`domestic_stock.investor_trade_by_stock_daily`, `output2`) use millions of won.
-The read manifest lists their names. The [filings reference](../../apps/loupist/agent/skills/filings/references/korea-statements.md#investor-flows)
-supplies their unit. Other unlabelled structured numbers, including `*_ratio` fields, are raw values. Fields that name, date, order or locate a row are never candidates:
+place: a byte range in text or a JSON Pointer. Connectors declare known percentages and amount scales in
+`field_units`. A declaration applies through nested objects and arrays until an
+inner object supplies its own map. Query columns can identify a field by `id`
+or `name`, including in positional rows. Unlabelled values, including ratios,
+are raw values. Fields that name, date, order or locate a row are never candidates:
 identifiers and codes (`rcept_no`, `corp_code`, `symbol`, `*_cd`, `*_no`, `*_id`),
 dates and times (`date`, `bsns_year`, `*_dd`, `*_at`, `createdAtMs`), offsets,
 sequence, rank and page fields, revisions, versions, digests, URLs and status. In
@@ -509,14 +520,12 @@ the replay reason is `evidence_unavailable`.
 These diagnostics are projected at read time from the evidence the host can
 still inspect. They do not change the saved answer.
 
-Opening a flagged figure names the Source or calculation result, then shows the
+Opening the receipt's calculation differences names the result, then shows the
 answer’s figure beside the host’s printed candidate and its stated unit and
 scale. The sentence explains the recorded difference. A missing candidate has
 only the answer’s figure and names the saved passage when the host supplies its
-scope. The popover and the receipt distinguish a figure absent from the saved
-passage from one whose evidence is no longer stored. When the evidence is gone,
-the receipt and popover omit the source action. The receipt’s count opens a list
-of all flagged figures.
+scope. When the evidence is gone, the receipt omits the source action. The receipt’s
+count opens the list of calculation differences.
 Each comparison opens its own retained source passage, structured field or
 calculation step. Bot opens the selected calculation output in Activity. A
 research session expands the step in its timeline. If a saved excerpt ends

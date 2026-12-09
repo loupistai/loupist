@@ -362,6 +362,7 @@
     "chooseZip": "ZIP 선택"
   },
   "updateSettingsCard": {
+    "microsoftStoreManaged": "Microsoft Store에서 업데이트를 제공합니다.",
     "downloadProgress": "업데이트 다운로드 및 확인 중… {{progress}}",
     "downloadBytesMb": "{{downloaded}} / {{total}} MB",
     "downloadBytesKb": "{{downloaded}} / {{total}} KB",

@@ -750,6 +750,7 @@ fn normalize_krx_quotes(
                 "timezone": "Asia/Seoul"
             },
             "bars": bars,
+            "field_units": {"change_percent": "%"},
             "missing_dates": missing.iter().map(NaiveDate::to_string).collect::<Vec<_>>()
         }),
         &raw,
@@ -940,6 +941,15 @@ mod tests {
         assert_eq!(bars[0]["close"], "1050");
         assert_eq!(bars[0]["volume"], "12345");
         assert_eq!(bars[0]["change"], "-50");
+        assert_eq!(result["data"]["field_units"]["change_percent"], "%");
+        assert_eq!(
+            crate::knowledge::numbers::find(
+                -4.76,
+                crate::knowledge::numbers::Unit::Percent,
+                &result
+            ),
+            Some(-4.76)
+        );
         assert_eq!(bars[0]["listing_market"], "KOSDAQ");
         assert_eq!(result["data"]["instrument"]["listing_market"], "KOSDAQ");
         assert!(bars[0]["dividend"].is_null());

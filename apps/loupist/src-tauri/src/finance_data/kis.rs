@@ -99,6 +99,29 @@ impl KisAccountProfile {
         })
     }
 }
+/// Project reviewed units onto a decoded legacy read without altering the
+/// stored revision or interpreting the operation's actual values.
+pub(crate) fn hydrate_kis_field_units(payload: &mut Value) {
+    if payload["source_id"] != KIS_SOURCE_ID
+        || !matches!(
+            payload["schema_version"].as_str(),
+            Some("loupist-kis-result/1" | "loupist-kis-account-result/1")
+        )
+    {
+        return;
+    }
+    let Ok(manifest) = KisManifest::bundled() else {
+        return;
+    };
+    let operation = payload
+        .pointer("/data/operation/id")
+        .and_then(Value::as_str)
+        .and_then(|id| manifest.operation(id));
+    if let (Some(operation), Some(data)) = (operation, payload.get_mut("data")) {
+        declare_kis_field_units(data, operation);
+    }
+}
+
 impl FinanceDataService {
     /// How the reviewed catalog treats one KIS operation (account-field redaction).
     pub(crate) fn kis_account_review(
@@ -256,7 +279,7 @@ impl FinanceDataService {
         // Reject operations and parameters at the native authority boundary
         // before credentials are used for a provider token request.
         let prepared = prepare_kis_request(
-            &self.kis_manifest,
+            self.kis_manifest,
             &query,
             environment,
             profile,

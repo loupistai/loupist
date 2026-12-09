@@ -323,6 +323,52 @@ pub(crate) async fn off_main_thread<T: Send + 'static>(
         .map_err(|_| CommandError::internal("a background task stopped unexpectedly"))?
 }
 
+#[derive(Clone)]
+pub enum ResolvedExecution {
+    Pi(Box<PiExecutionConfig>),
+    AntigravityAcp {
+        model: Box<ConfiguredModel>,
+        thinking_level: String,
+    },
+}
+
+impl ResolvedExecution {
+    pub fn model(&self) -> &ConfiguredModel {
+        match self {
+            Self::Pi(config) => &config.model,
+            Self::AntigravityAcp { model, .. } => model,
+        }
+    }
+
+    pub fn thinking_level(&self) -> &str {
+        match self {
+            Self::Pi(config) => &config.thinking_level,
+            Self::AntigravityAcp { thinking_level, .. } => thinking_level,
+        }
+    }
+
+    pub fn run_options(&self) -> std::collections::BTreeMap<String, String> {
+        match self {
+            Self::Pi(config) => config.run_options.clone(),
+            Self::AntigravityAcp { .. } => Default::default(),
+        }
+    }
+
+    pub fn model_lock(&self) -> crate::providers::catalog::ExecutionModelLock {
+        match self {
+            Self::Pi(config) => config.model_lock(),
+            Self::AntigravityAcp {
+                model,
+                thinking_level,
+            } => crate::providers::catalog::ExecutionModelLock::from_model(
+                model,
+                thinking_level,
+                &Default::default(),
+            ),
+        }
+    }
+}
+
 impl AppState {
     #[cfg(feature = "eval-harness")]
     pub(crate) fn for_eval(app_data_dir: PathBuf) -> Self {
@@ -484,6 +530,7 @@ impl AppState {
             inference_agent_data_dir(&app_data_dir)?,
             maintenance.clone(),
             store.clone(),
+            provider_support.clone(),
         );
         let state = Self {
             #[cfg(feature = "eval-harness")]
@@ -538,20 +585,45 @@ impl AppState {
         Ok(state)
     }
 
-    pub fn pi_execution(
+    pub fn chat_execution(
         &self,
         model_profile_id: &str,
         thinking_level: &str,
         run_options: &std::collections::BTreeMap<String, String>,
-    ) -> Result<PiExecutionConfig, CommandError> {
+    ) -> Result<ResolvedExecution, CommandError> {
+        if model_profile_id.starts_with(&format!(
+            "{}/",
+            crate::commands::provider_runtimes::google::PROVIDER
+        )) && !crate::commands::provider_runtimes::google::has_offered_profile(
+            self,
+            model_profile_id,
+        ) {
+            return Err(CommandError::new(
+                "provider_unavailable",
+                "Sign in to Google Antigravity before chatting.",
+            ));
+        }
         // An empty choice is Auto; a choice that left the catalog falls back to
         // Auto at this use (W17.5). Both resolve here, in Rust.
         let choice =
             crate::providers::auto::admit(self, model_profile_id, thinking_level, run_options)?;
         if !self.model_visibility()?.is_visible(&choice.model.id) {
             return Err(CommandError::invalid(
-                "the selected Pi model is hidden from Chat",
+                "the selected model is hidden from Chat",
             ));
+        }
+        if choice.model.backend() == crate::providers::catalog::ModelBackendKind::AntigravityAcp {
+            let resolved_thinking = if thinking_level.is_empty()
+                && !crate::providers::auto::uses_default(model_profile_id)
+            {
+                String::new()
+            } else {
+                choice.thinking_level
+            };
+            return Ok(ResolvedExecution::AntigravityAcp {
+                model: Box::new(choice.model),
+                thinking_level: resolved_thinking,
+            });
         }
         let mut pi = self
             .artifacts
@@ -559,12 +631,27 @@ impl AppState {
             .clone()
             .ok_or_else(|| CommandError::unavailable("pi"))?;
         pi.provider_credential = provider_credential_from_environment(&choice.model.provider);
-        PiExecutionConfig::new(
+        let config = PiExecutionConfig::new(
             pi,
             choice.model,
             &choice.thinking_level,
             &choice.run_options,
-        )
+        )?;
+        Ok(ResolvedExecution::Pi(Box::new(config)))
+    }
+
+    pub fn pi_execution(
+        &self,
+        model_profile_id: &str,
+        thinking_level: &str,
+        run_options: &std::collections::BTreeMap<String, String>,
+    ) -> Result<PiExecutionConfig, CommandError> {
+        match self.chat_execution(model_profile_id, thinking_level, run_options)? {
+            ResolvedExecution::Pi(config) => Ok(*config),
+            ResolvedExecution::AntigravityAcp { .. } => Err(CommandError::invalid(
+                "Google Antigravity models cannot run on the Pi backend",
+            )),
+        }
     }
 
     pub fn pi_agent_data_dir(&self) -> Result<PathBuf, CommandError> {
@@ -586,6 +673,15 @@ impl AppState {
             .map(|catalog| catalog.clone())
     }
 
+    pub fn full_model_catalog(&self) -> Result<ModelCatalog, CommandError> {
+        let mut catalog = self.model_catalog()?;
+        crate::commands::provider_runtimes::google::include_models(
+            &mut catalog,
+            &self.artifacts.app_data_dir,
+        );
+        Ok(catalog)
+    }
+
     pub fn model_visibility(&self) -> Result<ModelVisibility, CommandError> {
         Ok(ModelVisibility {
             hidden_model_profile_ids: crate::scoped_config::read_hidden_model_profile_ids(
@@ -599,14 +695,13 @@ impl AppState {
     pub fn model_catalog_view(&self) -> Result<ModelCatalogView, CommandError> {
         let mut snapshot = self.selection_catalog()?;
         snapshot.view.default_selection = Some(snapshot.selection("", "", &Default::default()));
-        crate::commands::provider_runtimes::google::append_models(self, &mut snapshot.view);
         Ok(snapshot.view)
     }
 
     pub(crate) fn selection_catalog(
         &self,
     ) -> Result<crate::providers::selection::SelectionCatalog, CommandError> {
-        self.selection_catalog_for(self.model_catalog()?)
+        self.selection_catalog_for(self.full_model_catalog()?)
     }
 
     pub(crate) fn selection_catalog_for(
@@ -893,6 +988,7 @@ impl AppState {
                 },
             );
             self.mcp_pool.shutdown().await;
+            self.browser.shutdown().await;
             cancellation?;
             runs?;
             inference.map_err(|error| CommandError::internal(error.to_string()))?;
@@ -1114,6 +1210,7 @@ impl AppState {
             inference_agent_data_dir(&app_data_dir).expect("provider app data"),
             maintenance.clone(),
             store.clone(),
+            provider_support.clone(),
         );
         let state = Self {
             #[cfg(feature = "eval-harness")]

@@ -1,9 +1,9 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
-import type { MemoryUpdateChange } from "../../types";
+import type { ChatMessage, MemoryUpdateChange } from "../../types";
 import { chatReceipt, type ChatReceiptData } from "../../chat/receipt";
-import { ChatReceipt } from "./ChatReceipt";
+import { AnswerTrace, ChatReceipt } from "./ChatReceipt";
 
 const saved = (kind: "Source" | "principle", recordId: string) => ({ kind, recordId, operation: "create", title: recordId, lesson: "", basis: "", futureUse: "", knowledge: { kind: kind === "principle" ? "lens" : "source", recordId, revisionId: "r", objectId: recordId } }) as MemoryUpdateChange;
 const empty: ChatReceiptData = { names: 0, relationships: 0, thesisMoves: [], unsavedTheses: [], skippedKinds: [], setup: [], mapHighlightIds: new Set(), usedPrinciples: [], usedMethods: [], usedPages: [], learned: null, saved: [], numbersToCheck: 0, empty: true };
@@ -14,6 +14,21 @@ function renderReceipt(receipt: Partial<ChatReceiptData>, showNothingNew = false
   render(<ChatReceipt receipt={{ ...empty, ...receipt, empty: false }} showNothingNew={showNothingNew} listId="list" listExpanded={false} {...handlers} />);
   return handlers;
 }
+
+it("counts verified figures in the Bot trace without a warning for unresolved figures", () => {
+  const message: ChatMessage = {
+    id: "answer", role: "assistant", created_at: "", status: "complete", content: "",
+    number_checks: [
+      { link_index: 0, evidence_id: "source", text: "100%", kind: "data", status: "matched" },
+      { link_index: 1, evidence_id: "source", text: "200%", kind: "data", status: "not_found" },
+      { link_index: 2, evidence_id: "missing", text: "300%", kind: "data", status: "unlinked" },
+    ],
+  };
+  render(<AnswerTrace figures={1} sources={1} toCheck={2} onOpen={vi.fn()} message={message} />);
+  const controls = screen.getAllByRole("button");
+  expect(controls).toHaveLength(1);
+  expect(controls[0]).toHaveAccessibleName("1 figure checked · 1 source");
+});
 
 it("lists what the answer learned, put in World and used in a fixed order, each segment a link", async () => {
   const highlight = new Set(["a", "b"]);

@@ -2,7 +2,7 @@ import { useCopyFeedback } from "../../hooks/useCopyFeedback";
 import { formatDateTime } from "@/i18n/format";
 import { ChartBoundary } from "./ChartBoundary";
 import i18n, { useTranslation } from "@/i18n";
-import { lazy, Suspense, useEffect, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CheckIcon, ClipboardIcon, MessageCircleIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -57,7 +57,7 @@ export function ArtifactStatus({ view, version }: { view: ChatArtifactView; vers
   </>;
 }
 
-export function ArtifactContent({
+export const ArtifactContent = memo(function ArtifactContent({
   view,
   theme,
   workspacePath,
@@ -121,6 +121,14 @@ export function ArtifactContent({
     if (view.revision.payload.kind !== "markdown") return;
     await copy(view.revision.payload.markdown);
   };
+
+  const handleAskRange = useCallback(
+    (range: { start: string; end: string }) => {
+      onAsk?.({ ...chatArtifactRef(view), selected_range: range });
+    },
+    [onAsk, view],
+  );
+  const onAskRange = onAsk && !askDisabled ? handleAskRange : undefined;
 
   if (view.revision.payload.kind === "chart" && view.revision.payload.schema !== CHART_SCHEMA) {
     return <div className="artifact-panel-state" role="alert">{t("artifactChart.unsupportedFormat")}</div>;
@@ -224,7 +232,7 @@ export function ArtifactContent({
           >
             <ChartSnapshotContext.Provider value={snapshot}>
               <ArtifactChart
-                onAskRange={onAsk && !askDisabled ? (range) => onAsk({ ...chatArtifactRef(view), selected_range: range }) : undefined}
+                onAskRange={onAskRange}
                 chart={view.revision.payload.chart}
                 dataset={view.chart_dataset}
                 theme={theme}
@@ -238,4 +246,4 @@ export function ArtifactContent({
       </div>
     </div>
   );
-}
+});

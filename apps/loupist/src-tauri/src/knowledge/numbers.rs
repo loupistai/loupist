@@ -389,7 +389,7 @@ impl Unit {
             (Self::Multiple, Self::Multiple | Self::Plain | Self::Raw) => Some(value),
             (Self::Plain, Self::Plain | Self::Raw | Self::Multiple) => Some(value),
             (Self::Amount(_), Self::Amount(scale)) => Some(value * scale),
-            // Structured rows carry base units (DART and OpenBB report raw values).
+            // Unscaled structured amounts are read in base units.
             (Self::Amount(_), Self::Raw) => Some(value),
             _ => None,
         }
@@ -2375,18 +2375,46 @@ fn identifier_key(key: &str) -> bool {
         })
 }
 
-/// A field's stated percent unit, from the providers' documented fields.
-fn key_unit(key: &str) -> Option<Unit> {
-    crate::finance_data::is_percent_field(key).then_some(Unit::Percent)
-}
-
 fn pointer_token(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 
+/// A declared field unit uses the same vocabulary as a stated unit in prose.
+pub(crate) fn declared_field_unit(text: &str) -> Option<(Unit, Option<Currency>)> {
+    let unit = Unit::of_line(Some(text)).ok()?;
+    (unit != Unit::Plain).then(|| (unit, stated_currency(text)))
+}
+
+#[derive(Clone, Copy, Default)]
+struct FieldUnits<'a> {
+    unit: Option<(Unit, Option<Currency>)>,
+    declared: Option<&'a Map<String, Value>>,
+}
+
+impl<'a> FieldUnits<'a> {
+    fn in_object(self, object: &'a Map<String, Value>) -> Self {
+        Self {
+            unit: row_unit(object),
+            declared: object
+                .get("field_units")
+                .and_then(Value::as_object)
+                .or(self.declared),
+        }
+    }
+
+    fn for_key(self, key: &str) -> Option<(Unit, Option<Currency>)> {
+        let declared = self
+            .declared
+            .and_then(|units| units.get(key))
+            .and_then(Value::as_str)
+            .and_then(declared_field_unit);
+        declared.or(self.unit)
+    }
+}
+
 fn collect(
     value: &Value,
-    unit: Option<(Unit, Option<Currency>)>,
+    units: FieldUnits<'_>,
     pointer: &mut String,
     out: &mut Vec<Candidate>,
     text_budget: &mut usize,
@@ -2397,6 +2425,7 @@ fn collect(
     }
     match value {
         Value::Number(number) => {
+            let unit = units.unit;
             if let Some(value) = number.as_f64().filter(|value| value.is_finite()) {
                 out.push(Candidate {
                     value,
@@ -2433,15 +2462,27 @@ fn collect(
                 let length = pointer.len();
                 pointer.push('/');
                 pointer.push_str(&index.to_string());
-                collect(item, None, pointer, out, text_budget, amount);
+                collect(
+                    item,
+                    FieldUnits {
+                        unit: None,
+                        ..units
+                    },
+                    pointer,
+                    out,
+                    text_budget,
+                    amount,
+                );
                 pointer.truncate(length);
             }
         }
         Value::Object(map) => {
-            let row = row_unit(map);
+            let row = units.in_object(map);
             let label = row_label(map);
             for (key, item) in map {
-                if matches!(key.as_str(), "unit" | "scale" | "currency") || identifier_key(key) {
+                if matches!(key.as_str(), "unit" | "scale" | "currency" | "field_units")
+                    || identifier_key(key)
+                {
                     continue;
                 }
                 let length = pointer.len();
@@ -2503,13 +2544,13 @@ fn field_number_text(item: &Value) -> Option<f64> {
 fn collect_field(
     key: &str,
     item: &Value,
-    row: Option<(Unit, Option<Currency>)>,
+    row: FieldUnits<'_>,
     pointer: &mut String,
     out: &mut Vec<Candidate>,
     text_budget: &mut usize,
     amount: Option<&Printed>,
 ) {
-    let unit = key_unit(key).map(|unit| (unit, None)).or(row);
+    let unit = row.for_key(key);
     // Providers often send row values as strings ("41,200").
     if let Some(value) = item.as_str().and_then(field_number) {
         if out.len() < MAX_CANDIDATES {
@@ -2529,7 +2570,17 @@ fn collect_field(
     } else {
         let numeric = item.is_number().then_some(unit).flatten();
         let start = out.len();
-        collect(item, numeric, pointer, out, text_budget, amount);
+        collect(
+            item,
+            FieldUnits {
+                unit: numeric,
+                ..row
+            },
+            pointer,
+            out,
+            text_budget,
+            amount,
+        );
         if item.is_string() {
             let row_currency = unit.and_then(|(_, currency)| currency);
             for candidate in &mut out[start..] {
@@ -2540,24 +2591,6 @@ fn collect_field(
         }
     }
 }
-
-/// Daily investor net-purchase fields from the KIS read manifest. The investor flows
-/// section in `agent/skills/filings/references/korea-statements.md` gives their unit.
-const KIS_DAILY_NET_PURCHASES_KRW_MILLIONS: &[&str] = &[
-    "bank_ntby_tr_pbmn",
-    "etc_corp_ntby_tr_pbmn",
-    "etc_ntby_tr_pbmn",
-    "etc_orgt_ntby_tr_pbmn",
-    "frgn_ntby_tr_pbmn",
-    "fund_ntby_tr_pbmn",
-    "insu_ntby_tr_pbmn",
-    "ivtr_ntby_tr_pbmn",
-    "mrbn_ntby_tr_pbmn",
-    "orgn_ntby_tr_pbmn",
-    "pe_fund_ntby_tr_pbmn",
-    "prsn_ntby_tr_pbmn",
-    "scrt_ntby_tr_pbmn",
-];
 
 /// Units for one column, read from its own metadata and display labels.
 fn column_unit(column: &Value) -> Option<(Unit, Option<Currency>)> {
@@ -2615,6 +2648,7 @@ pub(crate) fn query_candidates(payload: &Value) -> Vec<Candidate> {
     let Some(rows) = payload["rows"].as_array() else {
         return Vec::new();
     };
+    let declared = payload.get("field_units").and_then(Value::as_object);
     let columns = column_descriptors(payload);
     let named_units: std::collections::BTreeMap<_, _> = match columns {
         Some(Value::Object(columns)) => columns
@@ -2634,7 +2668,10 @@ pub(crate) fn query_candidates(payload: &Value) -> Vec<Candidate> {
         columns
             .iter()
             .map(|column| {
-                let key = column["id"].as_str().unwrap_or_default();
+                let key = column["id"]
+                    .as_str()
+                    .or_else(|| column["name"].as_str())
+                    .unwrap_or_default();
                 let dimension = identifier_key(key)
                     || matches!(
                         column["kind"].as_str(),
@@ -2651,18 +2688,28 @@ pub(crate) fn query_candidates(payload: &Value) -> Vec<Candidate> {
             break;
         }
         if let Some(row) = row.as_object() {
-            let stated = row_unit(row);
+            let stated = FieldUnits {
+                unit: None,
+                declared,
+            }
+            .in_object(row);
             let label = row_label(row);
             for (key, item) in row {
-                if identifier_key(key) || matches!(key.as_str(), "unit" | "currency" | "scale") {
+                if identifier_key(key)
+                    || matches!(key.as_str(), "unit" | "currency" | "scale" | "field_units")
+                {
                     continue;
                 }
-                let unit = named_units.get(key.as_str()).copied().flatten().or(stated);
+                let unit = named_units
+                    .get(key.as_str())
+                    .copied()
+                    .flatten()
+                    .or(stated.unit);
                 let start = out.len();
                 collect_field(
                     key,
                     item,
-                    unit,
+                    FieldUnits { unit, ..stated },
                     &mut format!("/rows/{index}/{}", pointer_token(key)),
                     &mut out,
                     &mut budget,
@@ -2677,7 +2724,7 @@ pub(crate) fn query_candidates(payload: &Value) -> Vec<Candidate> {
                     collect_field(
                         key,
                         item,
-                        unit,
+                        FieldUnits { unit, declared },
                         &mut format!("/rows/{index}/{column}"),
                         &mut out,
                         &mut budget,
@@ -2689,7 +2736,10 @@ pub(crate) fn query_candidates(payload: &Value) -> Vec<Candidate> {
         } else {
             collect(
                 row,
-                None,
+                FieldUnits {
+                    unit: None,
+                    declared,
+                },
                 &mut format!("/rows/{index}"),
                 &mut out,
                 &mut budget,
@@ -2707,49 +2757,23 @@ pub fn data_candidates(payload: &Value) -> Vec<Candidate> {
     let mut budget = MAX_TEXT_BYTES;
     collect(
         payload,
-        None,
+        FieldUnits::default(),
         &mut String::new(),
         &mut out,
         &mut budget,
         None,
     );
-    if payload["source_id"] == crate::finance_data::KIS_SOURCE_ID
-        && payload
-            .pointer("/query/operation_id")
-            .and_then(Value::as_str)
-            == Some("domestic_stock.investor_trade_by_stock_daily")
-    {
-        for candidate in &mut out {
-            let Place::Pointer(path) = &candidate.place else {
-                continue;
-            };
-            let field = path
-                .strip_prefix("/data/response/output2/")
-                .and_then(|row| row.rsplit('/').next());
-            if candidate.unit == Unit::Raw
-                && field.is_some_and(|key| KIS_DAILY_NET_PURCHASES_KRW_MILLIONS.contains(&key))
-            {
-                candidate.unit = Unit::Amount(1e6);
-                candidate.currency = Some("KRW");
-            }
-        }
-    }
     out
 }
 
-/// OpenBB returns dated observations by series symbol; units live in the
-/// corresponding results_metadata entry. Only measurements are candidates,
-/// even when the MCP envelope also echoes the response as text.
-pub fn series_observations(payload: &Value, printed: &Printed) -> Vec<Candidate> {
-    fred_observations(payload, Some(printed))
-}
-
-pub(crate) fn fred_observations(payload: &Value, printed: Option<&Printed>) -> Vec<Candidate> {
-    let body = &payload["structuredContent"];
-    let metadata = &body["extra"]["results_metadata"];
-    let Some(rows) = body["results"].as_array() else {
-        return Vec::new();
-    };
+/// A dated series contributes only its observation cells. Missing units
+/// allow an exact digit match, while stated units govern conversion.
+pub(crate) fn dated_observations(
+    rows: &[Value],
+    path: &str,
+    field_units: &Map<String, Value>,
+    printed: Option<&Printed>,
+) -> Vec<Candidate> {
     let mut candidates = Vec::new();
     let mut remaining = MAX_CANDIDATES;
     for (index, row) in rows.iter().take(MAX_CANDIDATES).enumerate() {
@@ -2770,8 +2794,9 @@ pub(crate) fn fred_observations(payload: &Value, printed: Option<&Printed>) -> V
             else {
                 continue;
             };
-            let stated = metadata[series]["units"]
-                .as_str()
+            let stated = field_units
+                .get(series)
+                .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|unit| !unit.is_empty());
             let unit = match stated {
@@ -2790,10 +2815,7 @@ pub(crate) fn fred_observations(payload: &Value, printed: Option<&Printed>) -> V
                 value,
                 unit,
                 currency: stated.and_then(stated_currency),
-                place: Place::Pointer(format!(
-                    "/structuredContent/results/{index}/{}",
-                    pointer_token(series)
-                )),
+                place: Place::Pointer(format!("{path}/{index}/{}", pointer_token(series))),
                 inferred_scale: stated.is_none(),
                 direction: None,
                 cell: None,
@@ -2811,6 +2833,7 @@ const CONTENT_KEYS: &[&str] = &[
 
 fn collect_content(
     value: &Value,
+    units: FieldUnits<'_>,
     pointer: &mut String,
     out: &mut Vec<Candidate>,
     text_budget: &mut usize,
@@ -2821,9 +2844,9 @@ fn collect_content(
     }
     match value {
         Value::Object(map) => {
-            let row = row_unit(map);
+            let row = units.in_object(map);
             for (key, item) in map {
-                if identifier_key(key) {
+                if key == "field_units" || identifier_key(key) {
                     continue;
                 }
                 let length = pointer.len();
@@ -2832,7 +2855,7 @@ fn collect_content(
                 if CONTENT_KEYS.contains(&key.to_ascii_lowercase().as_str()) {
                     collect_field(key, item, row, pointer, out, text_budget, amount);
                 } else if item.is_object() || item.is_array() {
-                    collect_content(item, pointer, out, text_budget, amount);
+                    collect_content(item, row, pointer, out, text_budget, amount);
                 }
                 pointer.truncate(length);
             }
@@ -2842,13 +2865,20 @@ fn collect_content(
                 let length = pointer.len();
                 pointer.push('/');
                 pointer.push_str(&index.to_string());
-                collect_content(item, pointer, out, text_budget, amount);
+                collect_content(item, units, pointer, out, text_budget, amount);
                 pointer.truncate(length);
             }
         }
         // A result that is only text is all content.
         Value::String(_) if pointer.is_empty() => {
-            collect(value, None, pointer, out, text_budget, amount);
+            collect(
+                value,
+                FieldUnits::default(),
+                pointer,
+                out,
+                text_budget,
+                amount,
+            );
         }
         _ => {}
     }
@@ -2859,7 +2889,14 @@ fn collect_content(
 pub fn content_candidates(payload: &Value, amount: Option<&Printed>) -> Vec<Candidate> {
     let mut out = Vec::new();
     let mut budget = MAX_TEXT_BYTES;
-    collect_content(payload, &mut String::new(), &mut out, &mut budget, amount);
+    collect_content(
+        payload,
+        FieldUnits::default(),
+        &mut String::new(),
+        &mut out,
+        &mut budget,
+        amount,
+    );
     out
 }
 
@@ -3807,6 +3844,74 @@ mod tests {
     }
 
     #[test]
+    fn field_units_verify_scaled_values_with_original_pointers() {
+        use serde_json::json;
+
+        let payload = json!({
+            "field_units": {"flow": "KRW million", "revenue": "USD million", "rate": "%", "bad": "unknown 99"},
+            "rows": [
+                {"flow": "-201100", "revenue": 4500, "rate": "3.2", "bad": 125},
+                {"field_units": {"flow": "JPY thousand"}, "flow": 120000, "revenue": 4500},
+                {"unit": "EUR", "flow": "-201100", "other": 99}
+            ],
+            "quote": {"field_units": {"price": "KRW"}, "price": "186200"},
+            "unrelated": {"field_units": {}, "flow": "-201100"}
+        });
+        let candidates = data_candidates(&payload);
+        for (text, pointer) in [
+            ("-2,011억 원", "/rows/0/flow"),
+            ("1.2億円", "/rows/1/flow"),
+            ("$4.5B", "/rows/0/revenue"),
+            ("3.2%", "/rows/0/rate"),
+            ("186,200원", "/quote/price"),
+        ] {
+            let (verdict, index) = check(&parse_printed(text).unwrap(), &candidates, false);
+            assert!(
+                matches!(verdict, Verdict::Matched | Verdict::Rounded),
+                "{text}: {verdict:?}"
+            );
+            assert_eq!(
+                candidates[index.unwrap()].place,
+                Place::Pointer(pointer.into())
+            );
+        }
+        for (pointer, expected) in [
+            ("/rows/0/bad", (Unit::Raw, None)),
+            ("/rows/1/revenue", (Unit::Raw, None)),
+            ("/rows/2/flow", (Unit::Amount(1e6), Some("KRW"))),
+            ("/rows/2/other", (Unit::Amount(1.0), Some("EUR"))),
+            ("/unrelated/flow", (Unit::Raw, None)),
+        ] {
+            let candidate = candidates
+                .iter()
+                .find(|item| item.place == Place::Pointer(pointer.into()))
+                .unwrap();
+            assert_eq!((candidate.unit, candidate.currency), expected);
+        }
+        assert_eq!(candidates.len(), 10);
+        assert_eq!(
+            check(&parse_printed("-9,999억 원").unwrap(), &candidates, false).0,
+            Verdict::NotFound
+        );
+    }
+
+    #[test]
+    fn query_field_units_apply_to_named_and_indexed_cells() {
+        let payload = serde_json::json!({
+            "field_units": {"revenue": "USD million"},
+            "columns": [{"name": "revenue"}, {"name": "date"}],
+            "rows": [{"revenue": "4500", "field_units": {"revenue": "JPY thousand"}}, [4500, 20261030]]
+        });
+        let candidates = query_candidates(&payload);
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].currency, Some("JPY"));
+        assert_eq!(candidates[0].unit, Unit::Amount(1e3));
+        assert_eq!(candidates[1].currency, Some("USD"));
+        assert_eq!(candidates[1].unit, Unit::Amount(1e6));
+        assert_eq!(candidates[1].place, Place::Pointer("/rows/1/0".into()));
+    }
+
+    #[test]
     fn v008_currency_and_scale_orders_work_in_passages_and_answers() {
         for (text, base, currency) in [
             ("USD 20 million", 20e6, "USD"),
@@ -4079,7 +4184,7 @@ mod tests {
             Some(31.2)
         );
         // A structured row's own unit and scale decide.
-        let rows = json!({"facts": [
+        let rows = json!({"field_units": {"share_pct": "%"}, "facts": [
             {"canonical_concept": "revenue", "value": 452_300_000_000_i64, "unit": "KRW", "scale": "1"},
             {"label": "customer share", "value": 0.274},
             {"share_pct": 27.4}
@@ -4855,10 +4960,6 @@ mod tests {
         }
         assert_eq!(field_number("−1.20"), Some(-1.2));
         assert_eq!(field_number("(−1,234)"), None);
-        let krx = json!({"rows": [{"FLUC_RT": "−1.20"}]});
-        let found = data_candidates(&krx);
-        assert_eq!(found[0].unit, Unit::Percent);
-        assert_eq!(verdict("−1.2%", &found, false), Verdict::Matched);
     }
 
     fn check_direction(passage: &str, magnitude: &str, direction: Direction) {
@@ -5381,17 +5482,40 @@ mod tests {
     }
 
     #[test]
-    fn provider_percent_fields_are_percents_not_fractions() {
-        let krx = json!({"rows": [{"FLUC_RT": "-1.20", "TDD_CLSPRC": "41,200"}]});
-        let found = data_candidates(&krx);
-        assert_eq!(verdict("-1.20%", &found, false), Verdict::Matched);
-        // Never read as a fraction ×100.
-        assert_eq!(verdict("-120%", &found, false), Verdict::NotFound);
-        let kis = json!({"output": {"prdy_ctrt": "5.20", "evlu_pfls_rt": "12.3"}});
-        assert_eq!(
-            verdict("5.2%", &data_candidates(&kis), false),
-            Verdict::Matched
-        );
-        assert_eq!(find(12.3, Unit::Percent, &kis), Some(12.3));
+    fn only_declared_rates_are_percents() {
+        let payload = json!({
+            "field_units": {"growth": "%"},
+            "rows": [{"growth": "−1.20", "unlabelled_pct": "5.20"}]
+        });
+        let found = data_candidates(&payload);
+        assert_eq!(verdict("−1.20%", &found, false), Verdict::Matched);
+        assert_eq!(verdict("−120%", &found, false), Verdict::NotFound);
+        assert_eq!(verdict("5.20%", &found, false), Verdict::NotFound);
+    }
+
+    #[test]
+    fn content_candidates_inherit_units_through_nested_wrappers() {
+        let payload = json!({
+            "field_units": {"value": "USD million"},
+            "sections": {"rows": [
+                {"value": 4500},
+                {"field_units": {"value": "JPY thousand"}, "wrapper": {"value": "120000"}},
+                {"field_units": {}, "wrapper": {"value": 6}}
+            ]}
+        });
+        let candidates = content_candidates(&payload, None);
+        assert_eq!(candidates.len(), 3);
+        for (candidate, (path, unit, currency)) in candidates.iter().zip([
+            ("/sections/rows/0/value", Unit::Amount(1e6), Some("USD")),
+            (
+                "/sections/rows/1/wrapper/value",
+                Unit::Amount(1e3),
+                Some("JPY"),
+            ),
+            ("/sections/rows/2/wrapper/value", Unit::Raw, None),
+        ]) {
+            assert_eq!(candidate.place, Place::Pointer(path.into()));
+            assert_eq!((candidate.unit, candidate.currency), (unit, currency));
+        }
     }
 }

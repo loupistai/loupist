@@ -164,7 +164,7 @@ impl Replay<'_> {
             ChatEvidenceKind::UserProvided => RunResultOrigin::UserProvided,
             ChatEvidenceKind::SavedContext => RunResultOrigin::SavedContext,
         };
-        let payload = match kind {
+        let mut payload = match kind {
             NumberCheckKind::Passage if evidence.excerpt.trim().is_empty() => return None,
             NumberCheckKind::Passage if evidence.tool_name == "world_read" => {
                 json!({"scope": "source", "text": evidence.excerpt})
@@ -197,6 +197,9 @@ impl Replay<'_> {
                 None => return None,
             },
         };
+        if evidence.tool_name == "kis_read" {
+            crate::finance_data::hydrate_kis_field_units(&mut payload);
+        }
         let runtime_id = if evidence.tool_name == "economy_fred_series" {
             "openbb"
         } else {
@@ -1198,6 +1201,123 @@ mod tests {
             Some(ComparisonReplay::EvidenceUnavailable)
         );
         assert_eq!(projected, chat.messages[0].number_checks[0]);
+    }
+
+    #[test]
+    fn legacy_kis_daily_source_rechecks_with_reviewed_field_units() {
+        let scratch = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(scratch.path().join("app"));
+        let replay = Replay {
+            state: &state,
+            workspace: "loupist-a",
+            chat_id: "chat-a",
+        };
+        let source = json!({
+            "schema_version": "loupist-kis-result/1",
+            "source_id": crate::finance_data::KIS_SOURCE_ID,
+            "dataset_ref": {"dataset_id": "legacy-kis", "revision": 1},
+            "data": {
+                "operation": {"id": "domestic_stock.investor_trade_by_stock_daily"},
+                "response": {"output2": [{
+                    "stck_bsop_date": "20261030",
+                    "frgn_ntby_tr_pbmn": "2140"
+                }]}
+            }
+        });
+        let id = "ev_0123456789abcdef0123456789abcdef";
+        let figure = "+21.4억 원";
+        let mut reply = message("legacy-kis", &format!("[{figure}](#evidence-{id})"));
+        let original = source.to_string();
+        reply.evidence_refs = vec![saved_evidence(id, "world_read", "saved_context", &original)];
+        reply.number_checks = vec![unresolved_check(0, id, figure)];
+
+        let checks = replay
+            .message(&reply, &reply.number_checks, reply.evidence_refs.iter())
+            .unwrap();
+        assert_eq!(checks[0].status, NumberCheckStatus::Matched);
+        let scale = checks[0].scale_conversion.as_ref().unwrap();
+        assert_eq!((scale.source_scale, scale.answer_scale), (6, 8));
+        assert_eq!(scale.currency.as_deref(), Some("KRW"));
+        assert_eq!(reply.evidence_refs[0].excerpt, original);
+    }
+
+    #[test]
+    fn legacy_kis_daily_dataset_rechecks_with_reviewed_field_units() {
+        let scratch = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(scratch.path().join("app"));
+        let workspace = "loupist-a";
+        state
+            .store
+            .create_loupist(&crate::test_fixtures::loupist_profile(workspace))
+            .unwrap();
+        let operation = "domestic_stock.investor_trade_by_stock_daily";
+        let catalog: Value = serde_json::from_str(include_str!(
+            "../../../../../marketplace/kis-read-api-v1.json"
+        ))
+        .unwrap();
+        let fields = catalog["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == operation)
+            .unwrap()["response"]["field_units"]
+            .as_object()
+            .unwrap();
+        assert!(fields.len() >= 13);
+        let values: serde_json::Map<String, Value> = fields
+            .keys()
+            .enumerate()
+            .map(|(index, field)| (field.clone(), json!(((index + 1) * 1000).to_string())))
+            .collect();
+        let legacy = json!({
+            "schema_version": "loupist-kis-result/1",
+            "source_id": crate::finance_data::KIS_SOURCE_ID,
+            "data": {"operation": {"id": operation}, "response": {"output2": [values]}}
+        });
+        let stored = state
+            .store
+            .dataset_put(workspace, "legacy-kis", &legacy, json!({}))
+            .unwrap();
+        let id = "ev_0123456789abcdef0123456789abcdef";
+        let mut evidence = saved_evidence(id, "kis_read", "original", "{\"data\":");
+        evidence.excerpt_truncated = true;
+        evidence.dataset_ref = Some(stored.clone());
+        let replay = Replay {
+            state: &state,
+            workspace,
+            chat_id: "chat-a",
+        };
+        let mut budget = 1024 * 1024;
+        let retained = replay
+            .retained(&evidence, NumberCheckKind::Data, &mut budget)
+            .unwrap();
+        for (index, field) in fields.keys().enumerate() {
+            let text = format!("{} KRW billion", index + 1);
+            let link = EvidenceLink {
+                index: 0,
+                text: text.clone(),
+                evidence_id: id.into(),
+            };
+            let check = check_in_row(
+                &link,
+                crate::knowledge::numbers::parse_printed(&text).unwrap(),
+                None,
+                &retained,
+                Some(&evidence),
+                &RunResultRegistry::default(),
+            );
+            assert_eq!(check.status, NumberCheckStatus::Matched, "{field}");
+            assert_eq!(
+                check.pointer.as_deref(),
+                Some(format!("/data/response/output2/0/{field}").as_str())
+            );
+            assert!(check.scale_conversion.is_some(), "{field}");
+        }
+        let (_, persisted, _) = state
+            .store
+            .dataset(workspace, &stored.dataset_id, stored.revision)
+            .unwrap();
+        assert_eq!(persisted, legacy);
     }
 
     #[test]

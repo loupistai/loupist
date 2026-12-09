@@ -1089,7 +1089,7 @@ pub(super) fn dart_statement_table(result: &Value) -> Option<Value> {
         "columns": columns,
         "statements": table,
         "left_to_dataset": [],
-        "note": "Every line item of each statement as filed. Values are raw amounts in `unit`, not rescaled; a row with a fifth element names its own unit. In a quarterly read `value` is the quarter and `cumulative_value` the year to date; balance-sheet rows are at the period end. Write a figure from a row in the scale the answer uses and cite it with this result's citation_url: it is checked against the read's complete facts. Changes in equity and any statement named in left_to_dataset are in dataset_ref only."
+        "note": "Every line item of each statement as filed. Values are raw amounts in `unit`, not rescaled; a row with a fifth element names its own unit. In a quarterly read `value` is the quarter and `cumulative_value` the year to date; balance-sheet rows are at the period end. Link figures from a row in the answer's scale to this result's citation_url. Changes in equity and any statement named in left_to_dataset are in dataset_ref only."
     });
     while out.to_string().len() > MAX_STATEMENT_TABLE_BYTES {
         let Some((name, _)) = statements
@@ -1153,7 +1153,7 @@ pub(super) fn market_statement_table(result: &Value) -> Option<Value> {
         "provider": result.pointer("/structuredContent/provider"),
         "columns": columns,
         "rows": rows,
-        "note": "Every period this read returned, one row each, in the provider's own unit, not rescaled. Write a figure from a row in the scale the answer uses and cite it with this result's citation_url: it is checked against the complete result, which is in dataset_ref."
+        "note": "Every period this read returned, one row each, in the provider's own unit, not rescaled. Link figures from a row in the answer's scale to this result's citation_url; the complete result is in dataset_ref."
     });
     (out.to_string().len() <= MAX_STATEMENT_TABLE_BYTES).then_some(out)
 }
@@ -1341,6 +1341,27 @@ mod tests {
             market_statement_table(&json!({"structuredContent": {"results": []}})),
             None
         );
+        let note = table["note"].as_str().unwrap();
+        assert!(note.contains("citation_url"), "{note}");
+        assert!(!note.contains("checked against"), "{note}");
+
+        let dart_payload = json!({
+            "data": {
+                "period": {"report_period": "annual"},
+                "company": "Hanbit",
+                "facts": [{
+                    "statement": "IS",
+                    "label": "Revenue",
+                    "canonical_concept": "rev",
+                    "value": 100,
+                    "currency": "KRW"
+                }]
+            }
+        });
+        let dart_table = dart_statement_table(&dart_payload).unwrap();
+        let dart_note = dart_table["note"].as_str().unwrap();
+        assert!(dart_note.contains("citation_url"), "{dart_note}");
+        assert!(!dart_note.contains("checked against"), "{dart_note}");
     }
 
     #[test]

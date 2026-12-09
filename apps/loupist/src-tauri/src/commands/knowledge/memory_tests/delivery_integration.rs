@@ -56,12 +56,14 @@ fn quiet_finalize_preserves_the_chat_timestamp_and_hides_a_fresh_scheduled_sessi
                 false,
                 vec![],
                 vec![],
-                None,
                 vec![],
+                vec![],
+                &Default::default(),
                 None,
                 vec![],
                 Some((&claim.run.run_id, expected.updated_at_ms)),
                 Vec::new(),
+                crate::agent_harness::interface::InterfaceLocale::English,
             )?;
             Ok(())
         })
@@ -181,12 +183,14 @@ fn finalized_learning_report_opens_canonical_sources_lens_and_journal_even_when_
                 true,
                 changes,
                 Vec::new(),
-                None,
                 Vec::new(),
+                Vec::new(),
+                &Default::default(),
                 Some(performance.clone()),
                 Vec::new(),
                 Some(("no-longer-running", original.updated_at_ms)),
                 Vec::new(),
+                crate::agent_harness::interface::InterfaceLocale::English,
             )?);
             Ok(())
         })

@@ -311,7 +311,7 @@ pub enum ToolMethod {
 }
 
 impl ToolMethod {
-    fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         // Native and MCP administration are host-only; model-facing routes come from
         // the shared catalog, never from client-supplied schemas or aliases.
         match value {
@@ -347,6 +347,24 @@ impl ToolMethod {
             .find(|tool| name.as_str() == Some(tool.name.as_str()))
             .expect("broker method must have a tool contract")
             .permission
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::NativeAuthorize => "native.authorize",
+            Self::NativeDeliveredText => "native.delivered_text",
+            Self::McpConnect => "mcp.connect",
+            Self::McpCall => "mcp.call",
+            Self::PythonRun => "python.run",
+            other => {
+                let name = serde_json::to_value(other).expect("tool name serializes");
+                crate::broker::tools::TOOL_CATALOG
+                    .tools
+                    .iter()
+                    .find(|tool| name.as_str() == Some(tool.name.as_str()))
+                    .map_or("unknown", |tool| tool.name.as_str())
+            }
+        }
     }
 }
 
@@ -1454,7 +1472,7 @@ where
     let _ = reader.read(&mut byte).await;
 }
 
-fn new_broker_token() -> String {
+pub(crate) fn new_broker_token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
@@ -1667,7 +1685,7 @@ pub(crate) fn enforce_policy(policy: &ToolPolicy, method: ToolMethod) -> Result<
     }
 }
 
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }
@@ -2398,3 +2416,181 @@ impl Drop for ToolTraceGuard {
 
 #[cfg(test)]
 mod tests;
+
+/// Direct in-process broker surface for the turn-scoped Loupist MCP server.
+/// Preserves the exact admission, cardinality, budget, trace, and staged-delivery
+/// guarantees of the IPC broker without newline socket framing.
+pub(crate) struct InProcessBroker {
+    policy: ToolPolicy,
+    executor: Arc<dyn ToolExecutor>,
+    cardinality: SharedTransactionCardinality,
+}
+
+impl InProcessBroker {
+    pub(crate) fn new(policy: ToolPolicy, executor: Arc<dyn ToolExecutor>) -> Self {
+        Self {
+            policy,
+            executor,
+            cardinality: Arc::new(StdMutex::new(TransactionCardinality::default())),
+        }
+    }
+
+    pub(crate) fn policy(&self) -> &ToolPolicy {
+        &self.policy
+    }
+
+    pub(crate) fn delivery(&self) -> BrokerDelivery<'_> {
+        BrokerDelivery {
+            broker: self,
+            pending: Default::default(),
+        }
+    }
+}
+
+/// All broker operations contributing to one HTTP response share its receipt.
+pub(crate) struct BrokerDelivery<'a> {
+    broker: &'a InProcessBroker,
+    pending: std::collections::VecDeque<(String, TransactionReservation)>,
+}
+
+impl BrokerDelivery<'_> {
+    pub(crate) async fn discard(&mut self) {
+        while let Some((id, _)) = self.pending.back() {
+            self.broker
+                .executor
+                .discard_delivery(&self.broker.policy, id)
+                .await;
+            self.pending.pop_back();
+        }
+    }
+
+    pub(crate) async fn commit(mut self) -> Result<(), BrokerError> {
+        while let Some((id, reservation)) = self.pending.pop_front() {
+            if let Err(error) = self
+                .broker
+                .executor
+                .commit_delivery(&self.broker.policy, &id)
+                .await
+            {
+                self.broker
+                    .executor
+                    .discard_delivery(&self.broker.policy, &id)
+                    .await;
+                self.discard().await;
+                return Err(error);
+            }
+            reservation.commit();
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn call(
+        &mut self,
+        method: ToolMethod,
+        params: Value,
+        call_id: Option<&str>,
+    ) -> Result<Value, Value> {
+        let call_id_owned = match call_id {
+            Some(id) if id.is_empty() || id.len() > 256 || id.contains(['\n', '\r', '\0']) => {
+                return Err(error_body(&BrokerError::Malformed));
+            }
+            Some(id) => Some(id.to_owned()),
+            None => None,
+        };
+        let method_name = method.as_str();
+        let trace = if method != ToolMethod::NativeDeliveredText {
+            self.broker.executor.tool_trace().map(|capture| {
+                let spec = tools::TOOL_CATALOG.tools.iter().find(|tool| {
+                    tool.name == method_name || tool.method.as_deref() == Some(method_name)
+                });
+                let name = if method == ToolMethod::McpCall {
+                    params
+                        .get("tool_name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(method_name)
+                } else {
+                    spec.map_or(method_name, |tool| tool.name.as_str())
+                };
+                let component = spec.and_then(|tool| tool.component.as_deref()).or_else(|| {
+                    matches!(method, ToolMethod::McpCall | ToolMethod::McpConnect)
+                        .then(|| params.get("server_id").and_then(Value::as_str))
+                        .flatten()
+                });
+                let sanitized = trace_params_for_method(method_name, &params);
+                capture.begin(
+                    call_id_owned.as_deref(),
+                    name,
+                    component,
+                    Some(sanitized.as_ref()),
+                )
+            })
+        } else {
+            None
+        };
+
+        let previous = self.pending.len();
+        let result: Result<(Value, Option<u64>), BrokerError> = async {
+            if method != ToolMethod::NativeDeliveredText {
+                validate_argument_text(&params).map_err(|error| {
+                    if method == ToolMethod::InterfaceLabels {
+                        BrokerError::invalid_interface_labels()
+                    } else {
+                        error
+                    }
+                })?;
+            }
+            self.broker.executor.enforce_turn_policy(method, &params)?;
+            enforce_policy(&self.broker.policy, method)?;
+            tools::enforce_run_budget(
+                &self.broker.policy,
+                method,
+                &params,
+                call_id_owned.as_deref(),
+            )
+            .await?;
+            let reservation = TransactionReservation::reserve(
+                self.broker.cardinality.clone(),
+                method,
+                &self.broker.policy,
+            )?;
+            let id = new_broker_token();
+            self.pending.push_back((id.clone(), reservation));
+            let value = self
+                .broker
+                .executor
+                .execute_attributed(&self.broker.policy, method, params, &id, call_id_owned)
+                .await?;
+            let result_bytes = trace_result_size(&value);
+            if result_bytes.is_none_or(|n| n as usize > MAX_FRAME_BYTES) {
+                return Err(BrokerError::FrameTooLarge);
+            }
+            Ok((value, result_bytes))
+        }
+        .await;
+
+        match result {
+            Ok((value, result_bytes)) => {
+                if let Some(trace) = trace {
+                    trace.finish(None, result_bytes);
+                }
+                Ok(value)
+            }
+            Err(error) => {
+                // A compound tool (e.g. grep) can skip a failed file read and continue.
+                if let Some((id, _)) = self.pending.get(previous) {
+                    self.broker
+                        .executor
+                        .discard_delivery(&self.broker.policy, id)
+                        .await;
+                    self.pending.pop_back();
+                }
+                let body = error_body(&error);
+                if let Some(trace) = trace {
+                    let traced = trace_error(&body, error.trace_reason());
+                    trace.finish(Some(traced), None);
+                }
+                Err(body)
+            }
+        }
+    }
+}

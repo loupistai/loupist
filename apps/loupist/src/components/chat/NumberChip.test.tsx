@@ -556,18 +556,18 @@ it("Show step reveals the calculation inline and never opens Evidence", async ()
   await waitFor(() => expect(document.querySelector('.chat-progress-row[data-flash="true"]')).not.toBeNull());
 });
 
-it("marks a calculation that differs, says so in the popover and counts it in the receipt", async () => {
+it("shows calculation differences only in the receipt detail", async () => {
   const user = userEvent.setup();
   const differs = checks("differs");
   renderAnswer(answer({ number_checks: differs, memory_update: { status: "no_change", commitId: null, changes: [] } }));
-  const margin = await chip("8.5 percent");
-  expect(margin).toHaveAttribute("data-status", "differs");
-  expect(margin).toHaveAccessibleDescription("The calculation gave 8.42%. The answer says 8.5%.");
-  const segment = screen.getByRole("button", { name: "1 number to check" });
+  await waitFor(() => expect(document.querySelector(".message-content")).toHaveTextContent(/The margin was 8.5% on revenue/u));
+  expect(screen.queryByRole("button", { name: /^8.5 percent/ })).toBeNull();
+  const segment = screen.getByRole("button", { name: "1 difference" });
   await user.click(segment);
   const list = await screen.findByRole("dialog");
-  expect(list).toHaveTextContent("Loupist compared each cited figure with its source. These could not be confirmed.");
+  expect(list).toHaveTextContent("These figures differ from their calculation results.");
   expect(list).toHaveTextContent("8.5%");
+  expect(list).toHaveTextContent("8.42%");
   expect(list).toHaveTextContent("Different numbers");
   await user.click(within(list).getByRole("button", { name: "Open the step" }));
   expect(scroll.holdScrollPosition).toHaveBeenCalled();
@@ -576,52 +576,34 @@ it("marks a calculation that differs, says so in the popover and counts it in th
   expect(chatReceipt(answer({ number_checks: differs })).numbersToCheck).toBe(1);
 });
 
-it("keeps a legacy figure flagged and shows it in the receipt list", async () => {
-  const user = userEvent.setup();
-  const unmatched = checks().map((item) => item.link_index === 2 ? { ...item, status: "not_found" as const, span: undefined } : item);
-  renderAnswer(answer({ number_checks: unmatched, memory_update: { status: "no_change", commitId: null, changes: [] } }));
-  const guided = await chip("9.1 percent");
-  expect(guided).toHaveAttribute("data-status", "not_found");
-  expect(guided).toHaveAccessibleName(/^9\.1 percent, not found in /);
-  expect(guided).toHaveAccessibleDescription("This number isn't in the cited source as written. Check the source.");
-  expect(guided.querySelector(".number-chip-unmatched")).not.toBeNull();
-  // Its text stays the figure as written.
-  expect(guided).toHaveTextContent(/^9\.1%$/);
-  // A matched number carries no such mark.
-  expect((await chip("₩452.3bn")).querySelector(".number-chip-unmatched")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "1 number to check" }));
-  const list = await screen.findByRole("dialog");
-  expect(list).toHaveTextContent("9.1%");
-  expect(list).toHaveTextContent("Unconfirmed");
-  expect(within(list).getByRole("button", { name: "Open the source" })).toBeVisible();
-  expect(guided).toHaveAttribute("aria-expanded", "false");
-  await user.keyboard("{Escape}");
-  await user.click(guided);
-  expect(screen.getByRole("dialog")).toHaveTextContent("This number isn't in the cited source as written.");
-});
-
-it("marks a number whose link named no read of its reply, lists it to check and never draws it as a citation", async () => {
-  const user = userEvent.setup();
+it("keeps unmatched table figures and unlinked prose readable without a receipt warning", async () => {
   const written = "ev_a736684a94e3c46462331372b53d709d";
   const message = answer({
-    content: `Total revenues were [81,462백만 달러](#evidence-${written}) in 2022.`,
-    evidence_refs: [guide],
-    number_checks: [{ link_index: 0, text: "81,462백만 달러", evidence_id: written, kind: "passage", status: "unlinked" }],
+    content: `Total revenues were [81,462백만 달러](#evidence-${written}) in 2022.
+
+| Guidance | Revenue |
+| --- | --- |
+| [9.1%](#evidence-${guide.id}) | [₩452.3bn](#evidence-${dart.id}) |`,
+    evidence_refs: [guide, dart],
+    number_checks: [
+      { link_index: 0, text: "81,462백만 달러", evidence_id: written, kind: "passage", status: "unlinked" },
+      { ...checks()[2]!, link_index: 1, status: "not_found" },
+      { ...checks()[1]!, link_index: 2 },
+    ],
     memory_update: { status: "no_change", commitId: null, changes: [] },
   });
-  const { view } = renderAnswer(message);
-  const figure = await waitFor(() => { const element = view.container.querySelector<HTMLElement>('.number-chip[data-status="unlinked"]'); expect(element).not.toBeNull(); return element!; });
-  expect(figure).toHaveTextContent("81,462백만 달러 No source is linked to this number in this reply.");
-  expect(figure).toHaveAttribute("title", "No source is linked to this number in this reply.");
-  expect(figure.querySelector(".number-chip-unmatched")).not.toBeNull();
-  // Not a citation, not a number chip that opens a source, not the plain unavailable text.
-  expect(view.container.querySelector("button.loupist-citation, button.number-chip, .loupist-unavailable-citation")).toBeNull();
-  expect(chatReceipt(message).numbersToCheck).toBe(1);
-  await user.click(screen.getByRole("button", { name: "1 number to check" }));
-  const list = await screen.findByRole("dialog");
-  expect(list).toHaveTextContent("81,462백만 달러");
-  expect(list).toHaveTextContent("No source is linked to this number in this reply.");
-  expect(within(list).queryByRole("button", { name: "Open the source" })).toBeNull();
+  renderAnswer(message);
+  const prose = await waitFor(() => {
+    const node = document.querySelector(".message-content p")! as HTMLElement;
+    expect(node).toHaveTextContent("Total revenues were 81,462백만 달러 in 2022.");
+    return node;
+  });
+  expect(within(prose).queryByRole("button")).toBeNull();
+  const table = within(screen.getByRole("table"));
+  expect(table.getByRole("cell", { name: "9.1%" }).querySelector("a, button, [data-status]")).toBeNull();
+  expect(table.getByRole("button", { name: /₩452.3bn/ })).toHaveAttribute("data-status", "rounded");
+  expect(screen.queryByRole("button", { name: /difference|figures? to check/u })).toBeNull();
+  expect(chatReceipt(message).numbersToCheck).toBe(0);
   const markdown = chatMarkdown({ id: "chat", loupist_id: "l", title: "Revenue", updated_at: "", use_memory: true, update_memory: true, messages: [message] }, "Quality", Date.parse("2026-03-20"));
   expect(markdown).toContain("Total revenues were 81,462백만 달러[^1] in 2022.");
   expect(markdown).toContain("[^1]: No source is linked to this number in this reply.");
@@ -766,127 +748,6 @@ describe("a retained currency conversion", () => {
   });
 });
 
-const diagnosticExamples: [NumberCheck, string][] = [
-  [{
-    evidence_id: "ev", link_index: 0, kind: "passage", status: "not_found",
-    text: "575.38억 달러", comparedValue: "$ 57,583", nearest: "$ 57,583",
-    nearestSourceScale: 6, nearestSourceUnit: "$", comparisonReason: "digits_differ",
-    context: {"end": 124, "start": 116, "text": "pt number of shares, which are reflected in thousands, and per-share amounts) \n \n\n(1) Net sales by category:\niPhone $ 57,583 $ 49,025 $ 254,098 $ 209,586\nMac 10,792 8,726 37,929 33,708\niPad 6,229 6,952 27,929 28,023\nWearables, Home and Acce"},
-  }, "The numbers differ."],
-  [{
-    evidence_id: "ev", link_index: 0, kind: "step", status: "not_found",
-    text: "50.4억 달러", comparedValue: "50368.7433", nearest: "50368.7433",
-    nearestSourceScale: 6, nearestSourceUnit: "USD", comparisonReason: "scale_conflict",
-    pointer: "/stdout",
-  }, "The digits agree but the scale does not."],
-  [{
-    evidence_id: "ev", link_index: 0, kind: "passage", status: "not_found",
-    text: "-342.56달러", comparedValue: "342.56", nearest: "342.56",
-    nearestSourceScale: 0, nearestSourceUnit: "USD", comparisonReason: "sign_conflict",
-    span: {"end": 46, "start": 40},
-  }, "The sign differs."],
-  [{
-    evidence_id: "ev", link_index: 0, kind: "passage", status: "not_found",
-    text: "14,570,195달러", comparedValue: "14,570,195", nearest: "14,570,195",
-    nearestSourceScale: 3, nearestSourceUnit: "shares", comparisonReason: "incompatible_unit",
-    context: {"end": 125, "start": 115, "text": " 33,696\nTotal net sales $ 114,477 $ 102,466 $ 478,834 $ 416,161\nShares used in computing earnings per share:\nBasic 14,570,195 14,815,307 14,661,935 14,948,500\nDiluted 14,630,318 14,863,609 14,720,306 15,004,697\nEarnings per share:\nBasic $ 2"},
-  }, "The source's number is a different kind of quantity."],
-  [{
-    evidence_id: "ev", link_index: 0, kind: "passage", status: "not_found",
-    text: "8,761.43달러",
-    comparisonReason: "no_candidate",
-  }, "This value was not found in the source."],
-];
-
-it.each(diagnosticExamples)("explains the host comparison %#", async (check, reason) => {
-  const evidence = { ...guide, id: "ev", title: "Annual filing", tool_name: check.kind === "step" ? "run_python" : "web_fetch" };
-  renderWithOpen(<NumberChip check={check} evidence={evidence} evidenceRefs={[evidence]}>{check.text}</NumberChip>);
-  fireEvent.click(screen.getByTestId("number-chip"));
-  const dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.getByText(check.kind === "step" ? "Calculation result" : "Annual filing")).toBeVisible();
-  expect(dialog.getByText("In the answer")).toBeVisible();
-  expect(dialog.getByText(check.text)).toBeVisible();
-  expect(dialog.getByText(reason)).toBeVisible();
-  if (check.comparedValue) {
-    expect(dialog.getByText(check.kind === "step" ? "In the result" : "In the source")).toBeVisible();
-    expect(dialog.getByText(check.comparedValue)).toBeVisible();
-  } else expect(dialog.queryByText("In the source")).toBeNull();
-  if (check.nearestSourceScale === 6) expect(dialog.getByText(/in millions/)).toBeVisible();
-  if (check.nearestSourceScale === 3) expect(dialog.getByText("shares · in thousands")).toBeVisible();
-  expect(dialog.getAllByRole("button")).toHaveLength(1);
-});
-
-it("names the calculation result for a missing step figure, including a legacy check", async () => {
-  const check = { ...diagnosticExamples[4]![0], kind: "step" as const };
-  const evidence = { ...calc, tool_name: "run_python" };
-  const content = (record: NumberCheck) => <NumberChip check={record} evidence={evidence} evidenceRefs={[evidence]}>{record.text}</NumberChip>;
-  const view = renderWithOpen(content(check));
-  fireEvent.click(screen.getByTestId("number-chip"));
-  expect(await screen.findByRole("dialog")).toHaveTextContent("The calculation did not print this value.");
-  view.rerender(content({ ...check, comparisonReason: undefined }));
-  expect(screen.getByRole("dialog")).toHaveTextContent("Calculation result");
-  expect(screen.getByRole("dialog")).toHaveTextContent("This value could not be confirmed in the calculation result.");
-});
-
-it("opens each comparison in the receipt at its own passage or calculation output", async () => {
-  const user = userEvent.setup();
-  const sourceCheck = { ...diagnosticExamples[2]![0], evidence_id: guide.id };
-  const resultCheck = { ...diagnosticExamples[1]![0], link_index: 1, evidence_id: calc.id };
-  const result = { ...calc, tool_name: "run_python", excerpt: JSON.stringify({ input: "50368.7433", stdout: "Result: 50368.7433 million USD" }) };
-  const { onOpenEvidence } = renderAnswer(answer({
-    content: `[${sourceCheck.text}](#evidence-${guide.id}), [${resultCheck.text}](#evidence-${result.id})`,
-    evidence_refs: [guide, result], number_checks: [sourceCheck, resultCheck],
-  }));
-  const trigger = await screen.findByRole("button", { name: "2 numbers to check" });
-  await user.click(trigger);
-  const rows = within(await screen.findByRole("dialog")).getAllByRole("listitem");
-  expect(rows).toHaveLength(2);
-  expect(rows[0]).toHaveTextContent(guide.title);
-  expect(rows[1]).toHaveTextContent("Calculation result");
-  await user.click(within(rows[0]!).getByRole("button", { name: "Open the source" }));
-  expect(destinations(onOpenEvidence).at(-1)).toMatchObject({ evidence: guide, step: { comparison: sourceCheck } });
-  await user.click(trigger);
-  await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Open the step" }));
-  const field = await screen.findByLabelText("In the result");
-  expect(field).toHaveTextContent("Result: 50368.7433 million USD");
-  expect(field.querySelector("mark")).toHaveTextContent("50368.7433");
-  expect(screen.queryByRole("dialog")).toBeNull();
-});
-
-it("explains a Korean filing warning using the stated scale and keeps the printed value", async () => {
-  const language = i18n.language;
-  try {
-    await i18n.changeLanguage("ko");
-    const check = diagnosticExamples[0]![0];
-    renderWithOpen(<NumberChip check={check} evidence={guide} evidenceRefs={[guide]}>{check.text}</NumberChip>);
-    fireEvent.click(screen.getByTestId("number-chip"));
-    const dialog = within(await screen.findByRole("dialog"));
-    expect(dialog.getByText("자료의 값")).toBeVisible();
-    expect(dialog.getByText("$ 57,583")).toBeVisible();
-    expect(dialog.getByText("달러 · 백만 단위")).toBeVisible();
-    expect(dialog.getByText("두 수치가 다릅니다.")).toBeVisible();
-    expect(dialog.getByRole("button", { name: "자료 열기" })).toBeVisible();
-  } finally { await i18n.changeLanguage(language); }
-});
-
-it.each([
-  ["Apple FY2024 Form 10-K · Net sales", "Apple FY2024 Form 10-K · Net sales"],
-  ["  ", "data.sec.gov"],
-])("names the SEC comparison source in the popover and receipt for %j", async (title, expected) => {
-  const user = userEvent.setup();
-  const evidence = evidenceFixture({ id: "ev_sec", title, tool_name: "sec_company_concept", provider: "sec",
-    url: "https://data.sec.gov/api/xbrl/companyconcept/CIK0000320193/us-gaap/RevenueFromContractWithCustomerExcludingAssessedTax.json" });
-  const check: NumberCheck = { evidence_id: evidence.id, link_index: 0, kind: "data", status: "not_found", text: "383,285", comparisonReason: "no_candidate" };
-  renderAnswer(answer({ content: `[${check.text}](#evidence-${evidence.id})`, evidence_refs: [evidence], number_checks: [check] }));
-  const figure = await chip(check.text);
-  expect(figure).toHaveAccessibleName(`383,285, not found in ${expected}`);
-  fireEvent.click(figure);
-  expect(await screen.findByRole("dialog", { name: expected })).toBeVisible();
-  await user.keyboard("{Escape}");
-  await user.click(screen.getByRole("button", { name: "1 number to check" }));
-  expect(within(await screen.findByRole("dialog")).getByRole("listitem")).toHaveTextContent(expected);
-});
-
 it.each(["KRW 372", "372원", "NT$1,385", "US$ 3.2 billion", "372円", "1,385 TWD"])(
   "keeps the entire streamed currency figure %s pending",
   async text => {
@@ -896,25 +757,6 @@ it.each(["KRW 372", "372원", "NT$1,385", "US$ 3.2 billion", "372円", "1,385 TW
     expect(chip.textContent).toBe(text);
   },
 );
-
-it.each([
-  ["en", "372원", "The source states this amount in USD, the answer in KRW."],
-  ["ko", "372원", "자료는 이 금액을 달러로, 답변은 원으로 적었습니다."],
-  ["en", "372", "The source's number is a different kind of quantity."],
-])("explains a recorded currency mismatch in %s for %s", async (language, text, expected) => {
-  await i18n.changeLanguage(language);
-  try {
-    const check: NumberCheck = { evidence_id: guide.id, link_index: 0, kind: "passage", status: "not_found", text,
-      comparedValue: "US$372", nearestSourceUnit: "USD", comparisonReason: "incompatible_unit" };
-    renderWithOpen(<NumberChip check={check} evidence={guide} evidenceRefs={[guide]}>{text}</NumberChip>);
-    const chip = screen.getByTestId("number-chip");
-    expect(chip).toHaveAccessibleDescription(expected);
-    fireEvent.click(chip);
-    expect(within(await screen.findByRole("dialog")).getByText(expected)).toBeVisible();
-  } finally {
-    await i18n.changeLanguage("en");
-  }
-});
 
 const worldBankSaved = {
   route: "source" as const,

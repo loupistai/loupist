@@ -681,11 +681,12 @@ pub(in crate::knowledge) fn live_size(
     tx: &Transaction<'_>,
     owner: &str,
     world: &str,
-) -> KnowledgeResult<(usize, usize)> {
+) -> KnowledgeResult<(usize, usize, usize)> {
     let record = super::authority::require_record(tx, owner, world)?;
     if record.kind != RecordKind::World {
         return Err(KnowledgeError::NotFound);
     }
+    let snapshot_bytes = head_snapshot_bytes(tx, world)?;
     if mirrored(tx, world)? {
         let (nodes, claims): (i64, i64) = tx.query_row(
             "SELECT
@@ -697,10 +698,28 @@ pub(in crate::knowledge) fn live_size(
         return Ok((
             usize::try_from(nodes).unwrap_or(usize::MAX),
             usize::try_from(claims).unwrap_or(usize::MAX),
+            snapshot_bytes,
         ));
     }
     let (_, body) = load_body(tx, world, Tier::Live)?;
-    Ok((body.nodes.len(), body.claims.len()))
+    Ok((body.nodes.len(), body.claims.len(), snapshot_bytes))
+}
+
+/// Byte length of the head snapshot. `octet_length` stays in SQLite so a large
+/// snapshot is not copied into the process. It counts UTF-8 bytes, not characters.
+fn head_snapshot_bytes(tx: &Transaction<'_>, world: &str) -> KnowledgeResult<usize> {
+    let bytes: Option<i64> = tx
+        .query_row(
+            "SELECT octet_length(s.snapshot_json)
+             FROM knowledge_world_snapshots s
+             JOIN knowledge_record_heads h
+               ON h.record_id = s.record_id AND h.revision_id = s.revision_id
+             WHERE s.record_id = ?1",
+            [world],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(usize::try_from(bytes.unwrap_or(0)).unwrap_or(usize::MAX))
 }
 
 /// Vocabulary supplied to extraction. A fact about a single name (including

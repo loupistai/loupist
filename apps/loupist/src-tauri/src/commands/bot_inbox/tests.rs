@@ -251,7 +251,8 @@ async fn bot_inbox_live_turns_follow_a_released_save_and_deliver_host_cards_firs
 #[tokio::test]
 async fn repeated_memory_conflicts_keep_the_inbox_input_until_one_successful_dispatch() {
     use crate::commands::{
-        chat_runtime::setup::context_probe, tests::chat_behavior::install_chat_rpc_fixture,
+        chat_runtime::setup::{context_probe, PREP_ATTEMPTS},
+        tests::chat_behavior::install_chat_rpc_fixture,
     };
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
@@ -297,7 +298,7 @@ async fn repeated_memory_conflicts_keep_the_inbox_input_until_one_successful_dis
     };
     bot_inbox::wake(&state, owner);
     let held = wait(BotInboxState::Held).await;
-    assert_eq!(reads.load(Ordering::SeqCst), 3);
+    assert_eq!(reads.load(Ordering::SeqCst), PREP_ATTEMPTS);
     assert_eq!(held.seq, submitted.seq);
     assert_eq!(held.preview.unwrap().prompt, "Same question.");
     assert_eq!(
@@ -341,17 +342,18 @@ async fn google_bot_inbox_stops_before_text_delivers_one_card_and_resumes() {
     let owner = "google-bot-queue";
     create_folder_loupist(&state.store, owner, &root.path().join("workspace"));
     let fixtures = install_google_fixture(&state);
+    std::fs::write(fixtures.join("thinking-config"), []).unwrap();
     let catalog = link_google_fixture(&state).await.unwrap();
     let model = catalog
         .models
         .iter()
-        .find(|m| m.provider == "google-antigravity")
+        .find(|m| m.provider == "google-antigravity" && m.reasoning)
         .unwrap();
     let enqueue = |prompt: &str| {
         let mut entry = request(owner, &uuid::Uuid::new_v4().to_string(), true);
         entry.draft.as_of = None;
         entry.draft.model_profile_id = model.id.clone();
-        entry.draft.thinking_level = "off".into();
+        entry.draft.thinking_level = "xhigh".into();
         entry.draft.prompt = prompt.into();
         submit(&state, entry).unwrap()
     };
@@ -425,9 +427,19 @@ async fn google_bot_inbox_stops_before_text_delivers_one_card_and_resumes() {
     wait(1, BotInboxState::Completed).await;
     let transcript = std::fs::read_to_string(prompts).unwrap();
     assert_eq!(transcript.lines().count(), 2);
-    assert!(!transcript.contains("Card from another session"));
-    assert!(!transcript.contains(crate::domain::STOPPED_REPLY_CONTENT));
-    assert!(transcript.contains("answer from the resumed queue"));
+    for line in transcript.lines() {
+        let receipt: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(receipt["thought"], "extra");
+    }
+    let second_prompt =
+        serde_json::from_str::<serde_json::Value>(transcript.lines().nth(1).unwrap()).unwrap()
+            ["prompt"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    assert!(second_prompt.contains("Card from another session"));
+    assert!(second_prompt.contains(r#""status":"aborted""#));
+    assert!(second_prompt.contains("answer from the resumed queue"));
     // A queued draft retains its submitted branch until the user accepts a new one.
     bot_inbox::set_online(&state, false).unwrap();
     enqueue("queued before the history edit");

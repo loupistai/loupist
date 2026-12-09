@@ -262,7 +262,9 @@ saved. When the control used goes away or is disabled
 (saving, Turn on, Delete), focus moves to the result. Done, Close, Escape and the dialog's
 other exits ask before discarding a key that is typed but not saved. A choice list opened
 from the dialog, such as Live or Demo, is portaled onto the page at the dialog's stacking
-level and paints above the dialog.
+level and paints above the dialog. Get a key, setup help, and provider terms confirm
+“Opened in browser” beside the clicked link once the browser open returns. The provider
+connect sheet's Get a key control does the same.
 
 ## Code
 

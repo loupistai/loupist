@@ -1,7 +1,7 @@
 import { connectionText } from "@/lib/connectionCopy";
 import i18n, { useTranslation } from "@/i18n";
 import { Disclosure } from "../ui/disclosure";
-import { ExternalLinkError, useExternalLink } from "../navigation/ExternalLinkError";
+import { ExternalLinkError, ExternalLinkOpened, useExternalLink } from "../navigation/ExternalLinkError";
 import { ExternalLinkIcon, ShieldCheckIcon, LoaderCircleIcon, SlidersHorizontalIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { notifyConfigurationChanged } from "../../app/useConfiguration";
@@ -224,6 +224,7 @@ export function MarketplaceSetupDialog({
 
   async function saveSetup() {
     if (!entry?.setup || connector?.readiness === "runtime_unavailable" || activeOperationRef.current !== null) return;
+    browser.clear();
     restoreFocus.current = true;
     const setup = entry.setup;
     const operationEntryId = entry.id;
@@ -344,6 +345,7 @@ export function MarketplaceSetupDialog({
 
   async function deleteCredential() {
     if (!entry || activeOperationRef.current !== null) return;
+    browser.clear();
     const operationEntryId = entry.id;
     const operation = ++operationRef.current;
     activeOperationRef.current = operation;
@@ -395,6 +397,7 @@ export function MarketplaceSetupDialog({
 
   async function enableHere() {
     if (!entry || !here || hereBusy) return;
+    browser.clear();
     const operationEntryId = entry.id;
     restoreFocus.current = true;
     setHereBusy(true);
@@ -420,9 +423,9 @@ export function MarketplaceSetupDialog({
     && Boolean(connector?.credentials.some((credential) => credential.stored))
     && (entry?.setup?.config_fields ?? []).every((field) => (connector?.config[field.id] ?? "") === (configDraft[field.id] ?? "").trim());
 
-  function openSetupHelp(url: string) {
+  function openSetupHelp(url: string, mark: string) {
     setSetupMessage(null);
-    return browser.open(url);
+    return browser.open(url, mark);
   }
 
   return (
@@ -489,16 +492,19 @@ export function MarketplaceSetupDialog({
                           {!field.required && field.kind !== "select" ? i18n.t("connections:marketplaceSetupDialog.optionalField", { label: connectionText(field.label) }) : connectionText(field.label)}
                         </Label>
                         {field.help_url && (
-                          <Button
-                            type="button"
-                            variant="link"
-                            size="xs"
-                            aria-label={`${i18n.t("connections:marketplaceSetupDialog.setupHelp")} · ${i18n.t("connections:marketplaceSetupDialog.openSetupHelp", { label: connectionText(field.label) })}`}
-                            disabled={Boolean(setupBusy)}
-                            onClick={() => void openSetupHelp(field.help_url!)}
-                          >
-                            {i18n.t("connections:marketplaceSetupDialog.setupHelp")}<ExternalLinkIcon aria-hidden="true" />
-                          </Button>
+                          <span className="marketplace-setup-link">
+                            <Button
+                              type="button"
+                              variant="link"
+                              size="xs"
+                              aria-label={`${i18n.t("connections:marketplaceSetupDialog.setupHelp")} · ${i18n.t("connections:marketplaceSetupDialog.openSetupHelp", { label: connectionText(field.label) })}`}
+                              disabled={Boolean(setupBusy)}
+                              onClick={() => void openSetupHelp(field.help_url!, `config:${field.id}`)}
+                            >
+                              {i18n.t("connections:marketplaceSetupDialog.setupHelp")}<ExternalLinkIcon aria-hidden="true" />
+                            </Button>
+                            <ExternalLinkOpened active={browser.openedMark === `config:${field.id}`} />
+                          </span>
                         )}
                       </div>
                       {field.kind === "select" ? (
@@ -569,16 +575,19 @@ export function MarketplaceSetupDialog({
                           {!field.required && !isAssetLookup ? i18n.t("connections:marketplaceSetupDialog.optionalField", { label: connectionText(field.label) }) : connectionText(field.label)}
                         </Label>
                         {field.help_url && (
-                          <Button
-                            type="button"
-                            variant="link"
-                            size="xs"
-                            aria-label={`${i18n.t("connections:marketplaceSetupDialog.getAKey")} · ${i18n.t("connections:marketplaceSetupDialog.openSetupHelp", { label: connectionText(field.label) })}`}
-                            disabled={Boolean(setupBusy)}
-                            onClick={() => void openSetupHelp(field.help_url!)}
-                          >
-                            {i18n.t("connections:marketplaceSetupDialog.getAKey")}<ExternalLinkIcon aria-hidden="true" />
-                          </Button>
+                          <span className="marketplace-setup-link">
+                            <Button
+                              type="button"
+                              variant="link"
+                              size="xs"
+                              aria-label={`${i18n.t("connections:marketplaceSetupDialog.getAKey")} · ${i18n.t("connections:marketplaceSetupDialog.openSetupHelp", { label: connectionText(field.label) })}`}
+                              disabled={Boolean(setupBusy)}
+                              onClick={() => void openSetupHelp(field.help_url!, `credential:${field.id}`)}
+                            >
+                              {i18n.t("connections:marketplaceSetupDialog.getAKey")}<ExternalLinkIcon aria-hidden="true" />
+                            </Button>
+                            <ExternalLinkOpened active={browser.openedMark === `credential:${field.id}`} />
+                          </span>
                         )}
                       </div>
                       <Input
@@ -679,7 +688,10 @@ export function MarketplaceSetupDialog({
                   {entry.freshness.length ? <div><dt>{i18n.t("connections:marketplaceSetupDialog.freshness")}</dt><dd>{entry.freshness.map(connectionText).join(", ")}</dd></div> : null}
                   <div><dt>{i18n.t("connections:marketplaceSetupDialog.attribution")}</dt><dd>{connectionText(entry.attribution)}</dd></div>
                 </dl>
-                {entry.terms_url ? <Button type="button" variant="link" disabled={Boolean(setupBusy)} onClick={() => void openSetupHelp(entry.terms_url!)}>{i18n.t(entry.id === "cftc.commitments" ? "connections:marketplaceSetupDialog.appTokenInstructions" : "connections:marketplaceSetupDialog.providerTerms")}<ExternalLinkIcon /></Button> : null}
+                {entry.terms_url ? <span className="marketplace-setup-link">
+                  <Button type="button" variant="link" disabled={Boolean(setupBusy)} onClick={() => void openSetupHelp(entry.terms_url!, "terms")}>{i18n.t(entry.id === "cftc.commitments" ? "connections:marketplaceSetupDialog.appTokenInstructions" : "connections:marketplaceSetupDialog.providerTerms")}<ExternalLinkIcon /></Button>
+                  <ExternalLinkOpened active={browser.openedMark === "terms"} />
+                </span> : null}
               </Disclosure>
 
               {connector?.credentials.some((credential) => credential.stored) ? (

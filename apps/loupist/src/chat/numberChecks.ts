@@ -64,10 +64,15 @@ export function checkFor(checks: readonly NumberCheck[] | undefined, linkIndex: 
   return check && check.evidence_id === evidenceId && normalized(check.text) === normalized(text) ? check : undefined;
 }
 
-export const needsChecking = (check: Pick<NumberCheck, "status">) => check.status === "not_found" || check.status === "differs" || check.status === "unlinked";
+export const isVerifiedFigure = (check: Pick<NumberCheck, "status">) => check.status === "matched" || check.status === "rounded";
 
-/** Number links in a finished answer that did not match their source, or named none of its reply. */
-export const numbersToCheck = (message: Pick<ChatMessage, "number_checks">) => (message.number_checks ?? []).filter(needsChecking).length;
+// The trace counts verified figures by subtracting all unresolved checks.
+export const needsChecking = (check: Pick<NumberCheck, "status">) => !isVerifiedFigure(check);
+
+export const hasFigureDifference = (check: Pick<NumberCheck, "status">) => check.status === "differs";
+
+/** Calculation contradictions in a finished answer. */
+export const numbersToCheck = (message: Pick<ChatMessage, "number_checks">) => (message.number_checks ?? []).filter(hasFigureDifference).length;
 
 /** The number as spoken: "8.4 percent" for a percent, the printed text otherwise. */
 export function spokenNumber(text: string) {

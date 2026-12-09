@@ -459,6 +459,40 @@ export const renderedScenarios = new Map([
     assert.ok(state.width > state.height && state.height > 0, JSON.stringify(state));
     for (const [left, right] of state.borders) assert.equal(left, right, JSON.stringify(state));
   }],
+  ["bot-discard-layout", async ({ cell, js, wait }) => {
+    const grid = '[data-surface="bot"] [data-turn-latest] .grid-card';
+    await wait(`${grid} table`);
+    const measure = () => js(() => {
+      const thread = document.querySelector('.message-scroll[data-surface="bot"]');
+      const turn = thread.querySelector("[data-turn-latest]");
+      return {
+        top: thread.scrollTop,
+        limit: thread.scrollHeight - thread.clientHeight,
+        height: turn.getBoundingClientRect().height,
+        reserve: turn.hasAttribute("data-turn-reserve"),
+        gridHeight: turn.querySelector(".grid-card")?.getBoundingClientRect().height,
+      };
+    });
+    const initial = await measure();
+    assert.ok(initial.gridHeight > 200 && initial.limit > 120, JSON.stringify(initial));
+    assert.equal(initial.reserve, false);
+    await js(() => {
+      const thread = document.querySelector('.message-scroll[data-surface="bot"]');
+      thread.dispatchEvent(new WheelEvent("wheel", { deltaY: -80, bubbles: true }));
+      thread.scrollTop = thread.scrollHeight - thread.clientHeight - 80;
+      thread.dispatchEvent(new Event("scroll"));
+    });
+    await wait(".chat-status-pill-jump");
+    const before = await measure();
+    assert.ok(before.limit - before.top > 12 && before.limit - before.top < initial.gridHeight / 2, JSON.stringify(before));
+    await js(() => window.dispatchEvent(new Event("preview:discard-bot-artifact")));
+    await wait('[data-surface="bot"] [data-turn-latest]:has(.message-run-state[data-kind="stopped"]):not(:has(.grid-card))');
+    const after = await measure();
+    cell.discardLayout = { before, after };
+    assert.equal(after.reserve, false);
+    assert.ok(after.height >= before.height - 1 && after.limit >= before.limit - 1, JSON.stringify({ before, after }));
+    assert.ok(Math.abs(after.top - before.top) <= 2, JSON.stringify({ before, after }));
+  }],
   ["composer-dock-contract", async (ui) => exerciseComposerDock(ui, "dock-context.md")],
   ["composer-research-docked", async ({ probe, click, wait, js, type, cell, resize, escape }) => {
     const group = '.composer [data-slot="input-group"]';
@@ -968,6 +1002,28 @@ export const renderedScenarios = new Map([
     if (cell.size === "700x560") assert.ok(rows.horizontalScroll > 0, "Wide chat tables must still scroll sideways");
     await probe({ kind: "container", root: ".chat-reading-pane" });
   }],
+  ["chat-number-differs", async ({ js, wait, cell }) => {
+    await wait(".figure-warning-list");
+    const state = await js(() => {
+      const reply = document.querySelector('[data-bot-message]:has([data-trace="check"])');
+      const cells = [...reply.querySelectorAll("table td")].map(node => ({
+        value: node.textContent.trim(),
+        controls: node.querySelectorAll("button, a, [role=button]").length,
+        decoration: getComputedStyle(node).textDecorationLine,
+      }));
+      return {
+        cells,
+        summary: reply.querySelector('[data-trace="sources"]')?.textContent,
+        chips: reply.querySelectorAll('button[data-testid="number-chip"]').length,
+        detail: document.querySelector(".figure-warning-list").textContent,
+      };
+    });
+    assert.deepEqual(state.cells, ["13.2%", "14.3%"].map(value => ({ value, controls: 0, decoration: "none" })));
+    assert.equal(state.chips, 4);
+    assert.match(state.summary, cell.locale === "ko" ? /숫자 4개 확인/u : /4 figures checked/u);
+    assert.match(state.detail, /8.5%/u);
+    assert.match(state.detail, /8.42%/u);
+  }],
   ["chat-grid-card", async ({ probe, wait }) => {
     const card = '.grid-card[data-layout="assets"]';
     const firstRow = `${card} tbody tr:first-child`;
@@ -990,18 +1046,17 @@ export const renderedScenarios = new Map([
       const box = sel => row.querySelector(sel).getBoundingClientRect();
       const bounds = row.getBoundingClientRect();
       const edge = document.elementFromPoint(bounds.left + 2, bounds.top + 4);
-      const askBox = row.querySelector(".following-ask-btn")?.getBoundingClientRect();
       return {
         edgeOpensAsset: row.querySelector("button.following-open").contains(edge),
         narrow: pane.getBoundingClientRect().width,
         wrapped: box(".following-quote").top >= box(".following-names").bottom,
         menuAtTop: box('[aria-haspopup="menu"]').top < box(".following-names").bottom,
-        askFits: !askBox || askBox.right <= bounds.right + 1,
+        noClutterAskBtn: !row.querySelector(".following-ask-btn"),
         overflow: pane.scrollWidth - pane.clientWidth,
       };
     }, list);
     assert.equal(layout.narrow, 520);
-    assert.ok(layout.edgeOpensAsset && layout.wrapped && layout.menuAtTop && layout.askFits && layout.overflow <= 1, JSON.stringify(layout));
+    assert.ok(layout.edgeOpensAsset && layout.wrapped && layout.menuAtTop && layout.noClutterAskBtn && layout.overflow <= 1, JSON.stringify(layout));
     const hanul = list + ' [data-ticker="HNP"] .following-open';
     await probe({ kind: "hit", root: hanul });
     const pane = list + " .following-pane";
@@ -1049,8 +1104,37 @@ export const renderedScenarios = new Map([
       return { trigger: hasOutline(trigger), wrapper: hasOutline(trigger.closest(".following-row")) };
     }, restoredRow);
     assert.deepEqual(outlines, { trigger: true, wrapper: false }, "Only the focused Following control should draw an outline");
+
+    const switcher = "[data-testid=loupist-header-identity]";
+    const openSwitcherTooltip = async () => {
+      await js(selector => {
+        const button = document.querySelector(selector);
+        button.blur();
+        button.focus({ preventScroll: true });
+      }, switcher);
+      const id = await js(selector => document.querySelector(selector).getAttribute("aria-describedby"), switcher);
+      assert.ok(id, "The switcher must describe its open tooltip");
+      const tooltip = `[data-slot=tooltip-content][id="${id}"]`;
+      await wait(tooltip);
+      return tooltip;
+    };
+    let tooltip = await openSwitcherTooltip();
+    const top = await js(selector => document.querySelector(selector).getBoundingClientRect().top, tooltip);
+    assert.ok(top >= 56, `Switcher tooltip overlaps the window control area at ${top}px`);
+    await js(() => window.dispatchEvent(new Event("blur")));
+    await wait(tooltip, false);
+
+    tooltip = await openSwitcherTooltip();
+    await escape();
+    await wait(tooltip, false);
+
+    tooltip = await openSwitcherTooltip();
+    // Change destinations without moving focus off the trigger first.
+    await js(() => document.querySelector("[data-sidebar-place=schedule] button").click());
+    await wait(list, false);
+    await wait(tooltip, false);
   }],
-  ["asset-sidebar-contract", async ({ probe, scroll, click, wait, js, cell }) => {
+  ["asset-sidebar-contract", async ({ probe, scroll, click, wait, js, cell, key, resize }) => {
     const drawer = '[data-testid="asset-brief-drawer"]';
     await wait('[data-testid="asset-schedule-draft"]');
     const { content: assetName } = await probe({ kind: "copy", root: `${drawer} .asset-drawer-title h2` });
@@ -1058,7 +1142,42 @@ export const renderedScenarios = new Map([
     await probe({ kind: "copy", root: `${drawer} .asset-drawer-quote [data-price-date]` });
     const drawerContainer = await probe({ kind: "container", root: drawer });
     const listPane = await probe({ kind: "container", root: ".following-pane" });
-    if (cell.size === "1280x820") assert.ok(drawerContainer.bounds.left >= listPane.bounds.right - 1, "Drawer must sit beside the Following list on desktop");
+    const separator = drawer + ' [role="separator"]';
+    const desktop = cell.size === "1280x820";
+    if (desktop) {
+      assert.ok(drawerContainer.bounds.left >= listPane.bounds.right - 1, "Drawer must sit beside the Following list on desktop");
+      await click(separator);
+      await key("End", 35);
+      const maxWidth = Number(await js(s => document.querySelector(s).getAttribute("aria-valuemax"), separator));
+      const expanded = await probe({ kind: "container", root: drawer });
+      const remaining = await probe({ kind: "container", root: ".following-pane" });
+      assert.equal(Math.round(expanded.bounds.right - expanded.bounds.left), maxWidth);
+      assert.ok(remaining.bounds.right - remaining.bounds.left >= 519, "The docked list retains its reading width");
+      await resize(700, 560);
+    }
+    await wait(".following-pane[inert]");
+    await wait(separator, false);
+    const narrow = await js(() => {
+      const shell = document.querySelector(".following-shell");
+      const panel = document.querySelector(".asset-brief-drawer").getBoundingClientRect();
+      const bounds = shell.getBoundingClientRect();
+      return {
+        fits: panel.left >= bounds.left - 1 && panel.right <= bounds.right + 1,
+        sheetWidth: panel.width,
+        shellWidth: bounds.width,
+        listWidth: document.querySelector(".following-pane").getBoundingClientRect().width,
+        overflow: shell.scrollWidth - shell.clientWidth,
+      };
+    });
+    assert.ok(narrow.fits && narrow.overflow <= 1, JSON.stringify(narrow));
+    assert.equal(Math.round(narrow.sheetWidth), Math.round(Math.min(440, narrow.shellWidth)));
+    assert.equal(Math.round(narrow.listWidth), Math.round(narrow.shellWidth));
+    if (desktop) {
+      await resize(1280, 820);
+      await wait(separator);
+      await click(separator);
+      await key("Enter", 13);
+    }
     for (const root of [`${drawer} .asset-drawer-brief`, `${drawer} .asset-drawer-tracking`, `${drawer} .asset-drawer-world-link`]) {
       await probe({ kind: "container", root });
       await probe({ kind: "copy", root });
@@ -1070,7 +1189,7 @@ export const renderedScenarios = new Map([
         scrollWidth: el.scrollWidth,
         clientWidth: el.clientWidth,
       };
-    }, drawer);
+    }, drawer + " .asset-brief-scroll");
     assert.equal(drawerMetrics.hasFigures, false, "Agent Brief Drawer must not render a Figures matrix");
     assert.ok(drawerMetrics.scrollWidth <= drawerMetrics.clientWidth + 1, `Agent Brief Drawer overflows horizontally: ${JSON.stringify(drawerMetrics)}`);
     for (const button of [`${drawer} .asset-drawer-world-link button`, `${drawer} .asset-drawer-actions button:first-child`]) {

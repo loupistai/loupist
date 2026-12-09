@@ -589,6 +589,11 @@ class ChangeScopeTests(unittest.TestCase):
                 self.assertEqual(sorted(names), sorted(planned))
                 self.assertIn("if: matrix.runtime == 'true'", block)
                 self.assertIn('--only "${{ matrix.steps }}"', block)
+                self.assertIn(
+                    'elif [ "${{ matrix.leg }}" = "eval" ]; then\n'
+                    '            sh apps/loupist/scripts/check.sh rust --only "${{ matrix.steps }}" --timeout 2700',
+                    block,
+                )
 
     def test_unsigned_runtime_cache_cannot_feed_signed_staging(self) -> None:
         # Security invariant: only main pushes save. Signed builds stage afresh.

@@ -8,11 +8,12 @@ import { errorMessage } from "../lib/errors";
 import type { WatchHostedRun } from "../chat/useHostedRun";
 import { useChatMap } from "./workspace/ChatMapContext";
 import type { LoupistUIMessage } from "../chat/ai-sdk";
-import { OFFLINE_WAIT } from "../chat/draftSession";
+import { OFFLINE_WAIT, type QueueHold } from "../chat/draftSession";
 import type {
   ChatArtifactRef,
   ChatMessage,
   ChatThread,
+  ConfiguredModel,
   LoupistBridge,
   LoupistSummary,
   KnowledgePin,
@@ -21,6 +22,7 @@ import type {
   GraphJobView,
   ModelRunSelection,
 } from "../types";
+import type { ChatVersionSummary } from "../contracts/chat";
 import { hasAiAccount, visibleCatalogModels } from "../lib/modelSelection";
 import { quoteChip, type ComposerChip } from "../chat/composerChips";
 import { retainedEvidenceFor } from "../chat/links";
@@ -28,7 +30,7 @@ import { OpenProvider, useOpenLayer, type OpenLayer } from "./navigation/Open";
 import type { RecoveredChatRun } from "../chat/loupistRunRegistry";
 import { PendingSaveContext, type PendingSaves } from "../chat/pendingSaves";
 import { BotInboxStore, useBotInboxItems, useBotInboxMutating, useBotInboxRetired } from "../chat/botInboxStore";
-import type { BotQueuedItem } from "./chat/BotQueuedTurn";
+import type { BotQueueControls, BotQueuedItem } from "./chat/BotQueuedTurn";
 import { focusComposerAtEnd } from "./chat/focusComposer";
 import { ChatComposer } from "./chat/ChatComposer";
 import { DeepResearchHeader } from "./chat/DeepResearchControls";
@@ -59,6 +61,9 @@ import { focusComposerOnceGone, useChatSubmission, type ComposerModelForSend } f
 
 const t = i18n.getFixedT(null, "chat");
 const NO_CHIPS: ComposerChip[] = [];
+const EMPTY_VERSIONS: ChatVersionSummary[] = [];
+const EMPTY_MODELS: ConfiguredModel[] = [];
+const EMPTY_BOT_QUEUE: BotQueuedItem[] = [];
 
 type Props = {
   onOpenAttention?: (item: AttentionItem) => void;
@@ -110,10 +115,11 @@ type Props = {
   pendingSend?: { id: number; clientUuid?: string; threadId: string; text: string };
   onPendingSendDone?: (id: number) => void;
   draft?: ChatDraft;
+  draftRevision?: number;
   draftSaveError?: { kind: "too_large" | "save_failed"; message: string } | null;
   sessionDrafts?: ChatSessionDrafts;
   onConsumeKnowledgePins?: (pins: KnowledgePin[]) => void;
-  onDraftChange?: (prompt: string) => void;
+  onDraftChange?: (prompt: string, target?: ChatDraft) => void;
   /** Saves an inline title edit through the ordinary rename. */
   onRenameThread?: (thread: ChatThread, title: string) => Promise<boolean>;
   onChipsChange?: (chips: ComposerChip[]) => void;
@@ -178,6 +184,7 @@ export function ChatView({
   pendingSend,
   onPendingSendDone,
   draft,
+  draftRevision = 0,
   draftSaveError = null,
   sessionDrafts,
   onConsumeKnowledgePins,
@@ -256,7 +263,7 @@ export function ChatView({
     onOpenChat: (threadId) => { void open({ kind: "chat", threadId }); },
     onCreateThread, onWaitForMemory, knowledgePins, selectedArtifact, onConsumeSelectedArtifact, onConsumeKnowledgePins,
     modelCatalog, modelSelection, memoryDefaults, configurationReady, modelNotice, onAcknowledgeModelNotice, hostAuto,
-    initialPrompt, pendingSend, onPendingSendDone, draft, sessionDrafts, onDraftChange, onChipsChange, onAsOfChange,
+    initialPrompt, draftRevision, pendingSend, onPendingSendDone, draft, sessionDrafts, onDraftChange, onChipsChange, onAsOfChange,
     onModelUsed, onResolveModelSelection, onStoreComposerModel,
     botInbox: durableBotInbox ? effectiveBotInbox : undefined,
     botInboxItems: durableBotInbox ? botInboxItems : undefined,
@@ -264,7 +271,7 @@ export function ChatView({
   const hasLiveBotInbox = durableBotInbox && botInboxItems.some((item) => item.state === "claiming" || item.state === "admitted");
   const busy = run.isRunning || hasLiveBotInbox || submission.isCreatingThread || Boolean(submission.pendingSubmission);
   useReportChatRunning(busy, onRunningChange);
-  const { setConfigurationReadError, setPrompt } = submission;
+  const { setConfigurationReadError, setPrompt, getPrompt } = submission;
   const readAttachment = useCallback(async (messageId: string, attachmentId: string) => {
     if (!activeThread?.id) throw new Error(t("chatView.chatThreadIsUnavailable"));
     const result = await bridge.chatAttachmentRead(loupist.id, activeThread.id, messageId, attachmentId);
@@ -347,11 +354,13 @@ export function ChatView({
     onSelectArtifact(artifact);
     requestAnimationFrame(() => focusComposerAtEnd());
   } : undefined, [onSelectArtifact]);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const quoteToComposer = useCallback((messageId: string, text: string) => {
     const chip = quoteChip(messageId, text);
-    onChipsChange?.([...(draft?.chips ?? []).filter((existing) => existing.key !== chip.key), chip]);
+    onChipsChange?.([...(draftRef.current?.chips ?? []).filter((existing) => existing.key !== chip.key), chip]);
     requestAnimationFrame(() => focusComposerAtEnd());
-  }, [draft, onChipsChange]);
+  }, [onChipsChange]);
   const askFromMorningMessage = useCallback((question: string) => {
     setPrompt(question);
     requestAnimationFrame(() => focusComposerAtEnd());
@@ -434,6 +443,75 @@ export function ChatView({
     return { displayItems, userMessageToClientUuid, claimingId };
   }, [botInboxItems, botInboxMutating, botInboxRetired, durableBotInbox, effectiveBotInbox, loupist.id]);
 
+  const runStatus = useMemo(
+    () => ({ running: run.isRunning, stopping: run.localIsStopping }),
+    [run.isRunning, run.localIsStopping],
+  );
+  const activeThreadVersions = activeThread?.versions ?? EMPTY_VERSIONS;
+  const botQueueThreadId = activeThread?.home && !isEmptyChatThreadId(activeThread.id) ? activeThread.id : null;
+  const botQueueItems = botQueueThreadId
+    ? (durableBotQueue ? durableBotQueue.displayItems : (submission.queuedByThread[botQueueThreadId] ?? EMPTY_BOT_QUEUE))
+    : EMPTY_BOT_QUEUE;
+  const botQueueModels = modelCatalog?.models ?? EMPTY_MODELS;
+  const botQueueHoldReason: QueueHold | undefined = durableBotQueue ? null : holdReason;
+  const botQueueCanSendNow = !run.isRunning && !hasLiveBotInbox && workspaceAvailable && selectedModelAvailable;
+  const botQueueClaimingId = botQueueThreadId
+    ? (durableBotQueue ? durableBotQueue.claimingId : (submission.claimingByThread[botQueueThreadId] ?? null))
+    : null;
+  const botQueueEditingDrafts = botQueueThreadId ? submission.editingQueuedByThread[botQueueThreadId] : undefined;
+  const {
+    beginEditQueued,
+    setEditQueuedDraft,
+    endEditQueued,
+    removeQueuedItem,
+    editQueuedItem,
+    sendQueuedNow,
+  } = submission;
+  const botQueue = useMemo<BotQueueControls | undefined>(() => {
+    if (!botQueueThreadId) return undefined;
+    return {
+      items: botQueueItems,
+      models: botQueueModels,
+      holdReason: botQueueHoldReason,
+      offline: !online,
+      canSendNow: botQueueCanSendNow,
+      claimingId: botQueueClaimingId,
+      userMessageToClientUuid: durableBotQueue?.userMessageToClientUuid,
+      editingDrafts: botQueueEditingDrafts,
+      onBeginEdit: (id: string) => beginEditQueued(botQueueThreadId, id),
+      onEditDraftChange: (id: string, nextDraft: string) => setEditQueuedDraft(botQueueThreadId, id, nextDraft),
+      onCancelEdit: (id: string) => endEditQueued(botQueueThreadId, id),
+      onRemove: (id: string) => {
+        if (removeQueuedItem(botQueueThreadId, id)) focusComposerOnceGone();
+      },
+      onEdit: (id: string, text: string) => {
+        editQueuedItem(botQueueThreadId, id, text);
+      },
+      onSendNow: sendQueuedNow,
+    };
+  }, [
+    botQueueThreadId,
+    botQueueItems,
+    botQueueModels,
+    botQueueHoldReason,
+    online,
+    botQueueCanSendNow,
+    botQueueClaimingId,
+    durableBotQueue?.userMessageToClientUuid,
+    botQueueEditingDrafts,
+    beginEditQueued,
+    setEditQueuedDraft,
+    endEditQueued,
+    removeQueuedItem,
+    editQueuedItem,
+    sendQueuedNow,
+  ]);
+  const askWorkingNoteChange = useCallback(() => {
+    const currentPrompt = getPrompt();
+    setPrompt(currentPrompt.trim() ? t("chatView.appendWorkingNoteRequest", { prompt: currentPrompt }) : t("chatView.iDLikeToChangeTheWorkingNote"));
+    requestAnimationFrame(() => focusComposerAtEnd());
+  }, [getPrompt, setPrompt]);
+
   const conversation = <ChatExecutionProvider key={`${loupist.id}:${viewKey}`} value={executionScope}><WorkspaceFileProvider value={executionScope}><ArtifactReadLinksProvider messages={run.savingMessages}><ChatSetAsideProvider value={setAside}><PendingSaveContext.Provider value={pendingSaves}><ChatConversation
     active={active}
     messages={run.savingMessages}
@@ -459,14 +537,14 @@ export function ChatView({
     pendingSteers={submission.pendingSteers}
     home={activeThread?.home}
     offerQuestions={!(draft?.asOf && knowledgePins.some((pin) => pin.kind === "journal"))}
-    run={{ running: run.isRunning, stopping: run.localIsStopping }}
+    run={runStatus}
     onAskArtifact={askArtifact}
     onReadAttachment={readAttachment}
     mentionSkills={catalog.composerSkills}
     mentionPlugins={catalog.composerPlugins}
     bridge={bridge}
     onEditUser={submission.editUser}
-    versions={activeThread?.versions ?? []}
+    versions={activeThreadVersions}
     recoveryVersionId={activeThread?.recovery_version_id}
     onSwitchVersion={run.isRunning || run.replySaving || !activeThread?.id ? undefined : submission.switchVersion}
     providerLabel={providerLabel}
@@ -478,26 +556,7 @@ export function ChatView({
     onDeepContinue={activeThread?.home ? undefined : submission.continueDeepResearch}
     deepContinueBlocked={deepAvailability.available ? undefined : deepAvailability.reason}
     sendScrollToken={activeThread?.home ? submission.localSendToken : undefined}
-    botQueue={activeThread?.home && !isEmptyChatThreadId(activeThread.id) ? {
-      items: durableBotQueue ? durableBotQueue.displayItems : (submission.queuedByThread[activeThread.id] ?? []),
-      models: modelCatalog?.models ?? [],
-      holdReason: durableBotQueue ? null : holdReason,
-      offline: !online,
-      canSendNow: !run.isRunning && !hasLiveBotInbox && workspaceAvailable && selectedModelAvailable,
-      claimingId: durableBotQueue ? durableBotQueue.claimingId : (submission.claimingByThread[activeThread.id] ?? null),
-      userMessageToClientUuid: durableBotQueue?.userMessageToClientUuid,
-      editingDrafts: submission.editingQueuedByThread[activeThread.id],
-      onBeginEdit: (id) => submission.beginEditQueued(activeThread.id, id),
-      onEditDraftChange: (id, nextDraft) => submission.setEditQueuedDraft(activeThread.id, id, nextDraft),
-      onCancelEdit: (id) => submission.endEditQueued(activeThread.id, id),
-      onRemove: (id) => {
-        if (submission.removeQueuedItem(activeThread.id, id)) focusComposerOnceGone();
-      },
-      onEdit: (id, text) => {
-        submission.editQueuedItem(activeThread.id, id, text);
-      },
-      onSendNow: submission.sendQueuedNow,
-    } : undefined}
+    botQueue={botQueue}
   /></PendingSaveContext.Provider></ChatSetAsideProvider></ArtifactReadLinksProvider></WorkspaceFileProvider></ChatExecutionProvider>;
 
   return (
@@ -529,10 +588,7 @@ export function ChatView({
           chatId={activeThread?.id ?? ""}
           isRunning={run.isRunning}
           updateKey={`${lastMessage?.id ?? ""}:${lastMessage?.status ?? ""}`}
-          onAskForChange={() => {
-            submission.setPrompt(submission.prompt.trim() ? t("chatView.appendWorkingNoteRequest", { prompt: submission.prompt }) : t("chatView.iDLikeToChangeTheWorkingNote"));
-            requestAnimationFrame(() => focusComposerAtEnd());
-          }}
+          onAskForChange={askWorkingNoteChange}
         >
         {!online ? <p className="chat-offline-banner" role="status">{t("chatError.offline")}</p>
           : lastMessage?.role === "assistant" && lastMessage.offline_reads ? <p className="chat-offline-banner" role="status">{t("chatError.offlineReads")}</p> : null}

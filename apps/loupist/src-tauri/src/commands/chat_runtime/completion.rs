@@ -38,6 +38,14 @@ fn used_memory_tool(trace: &crate::domain::ChatToolTrace) -> bool {
     })
 }
 
+fn unsaved_response_content(host_composed: bool, content: String) -> String {
+    if host_composed {
+        FAILED_CHAT_CONTENT.into()
+    } else {
+        content
+    }
+}
+
 /// Stores the answer and its artifacts before the save waits. A reply whose
 /// save will wait on its own also takes its title here, since its
 /// conversation may start a newer turn before the save resolves.
@@ -496,12 +504,20 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
     } else {
         None
     };
+    // Asset pages change only with Memory saving on and never under an as-of date.
+    let asset_work = task_update_memory && !capture.as_of_turn();
+    let staged_price_reads = if asset_work {
+        snapshot!(capture.staged_price_reads)
+    } else {
+        Vec::new()
+    };
     let has_staged_memory = task_update_memory
         && (!saved_principles.is_empty()
             || !saved_sources.is_empty()
             || !saved_filings.is_empty()
             || saved_setup.is_some()
-            || saved_research.is_some());
+            || saved_research.is_some()
+            || !staged_price_reads.is_empty());
     if host_composed && !has_staged_memory {
         *failure = Some("Pi settled without an assistant message".into());
     } else {
@@ -519,7 +535,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                     Ok(trace) => trace,
                     Err(_) => {
                         reply.emit_unsaved_response(
-                            content,
+                            unsaved_response_content(host_composed, content),
                             execution_model.clone(),
                             finish_chat_progress(on_event, task_run_id, progress, now_ms(), false),
                             &BTreeMap::new(),
@@ -614,8 +630,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         } else {
             None
         };
-        // Asset pages change only with Memory saving on and never under an as-of date.
-        let asset_work = task_update_memory && !capture.as_of_turn();
         let saved_theses = if asset_work {
             snapshot!(capture.staged_theses)
         } else {
@@ -627,11 +641,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
             Vec::new()
         };
         let unattended = capture.unattended_run_id.is_some();
-        let staged_price_reads = if asset_work {
-            snapshot!(capture.staged_price_reads)
-        } else {
-            Vec::new()
-        };
         let tool_trace = on_event.tool_trace.snapshot();
         let interactive = capture.surface.as_ref().is_some_and(|s| s.interactive());
         // Keep Chat authority and the reader lease through the ordinary CAS.
@@ -648,7 +657,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                 .is_none_or(|(edits, _)| edits.is_empty())
             && saved_theses.is_empty()
             && saved_vocabulary.is_empty()
-            && staged_price_reads.is_empty()
             && citation_reads.is_empty()
             && !tool_trace.truncated
             && !used_memory_tool(&tool_trace)
@@ -893,7 +901,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                 Err(error) => {
                     record_commit_failure(on_event, CommitStage::Chat, error.code.as_str());
                     reply.emit_unsaved_response(
-                        content,
+                        unsaved_response_content(host_composed, content),
                         execution_model.clone(),
                         progress_snapshot,
                         &steering_offsets,
@@ -1132,6 +1140,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                             quiet: quiet_request,
                             live_handoffs: &live_handoffs,
                             live_read_only_deliveries: &live_read_only_deliveries,
+                            locale: capture.interface_locale,
                             local: true,
                             replay: false,
                         },
@@ -1309,6 +1318,7 @@ pub(super) fn apply_replay(
                 quiet: None,
                 live_handoffs: &[],
                 live_read_only_deliveries: &[],
+                locale: None,
                 local: prepared.admitted,
                 replay: true,
             },
@@ -1420,5 +1430,17 @@ mod commit_failure_tests {
         );
         // A lost compare-and-swap is retried; the final one is logged after.
         assert_eq!(reason(StoreError::Conflict("Chat compare-and-swap")), None);
+    }
+
+    #[test]
+    fn unsaved_response_content_hides_provisional_host_composed_text() {
+        assert_eq!(
+            unsaved_response_content(true, "Finalizing saved Memory.".into()),
+            FAILED_CHAT_CONTENT
+        );
+        assert_eq!(
+            unsaved_response_content(false, "Analyst answer.".into()),
+            "Analyst answer."
+        );
     }
 }

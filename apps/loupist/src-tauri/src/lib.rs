@@ -31,6 +31,7 @@ mod local_time;
 mod market_calendar;
 mod marketplace;
 mod mcp;
+mod mcp_bridge;
 #[cfg(test)]
 mod pending_crash_probe;
 mod pi;
@@ -123,7 +124,7 @@ pub fn run() {
     #[cfg(all(any(target_os = "macos", windows), not(feature = "e2e")))]
     let builder = builder.plugin(tauri_plugin_deep_link::init());
     #[cfg(all(any(target_os = "macos", windows), not(debug_assertions)))]
-    let builder = if updater::configured(&context.config().plugins, env!("CARGO_PKG_VERSION")) {
+    let builder = if updater::enabled(&context.config().plugins, env!("CARGO_PKG_VERSION")) {
         builder.plugin(tauri_plugin_updater::Builder::new().build())
     } else {
         builder
@@ -155,6 +156,9 @@ pub fn run() {
             webview.window().label(),
         );
         briefings::desktop::renderer_reset(webview);
+        if webview.label() == "main" {
+            web::browser::reset_window(webview);
+        }
         let _ = webview.reload();
     });
     builder
@@ -167,6 +171,9 @@ pub fn run() {
                     webview.window().label(),
                 );
                 briefings::desktop::renderer_reset(webview);
+                if webview.label() == "main" {
+                    web::browser::reset_window(webview);
+                }
             }
         })
         .on_window_event(|window, event| {
@@ -316,15 +323,6 @@ pub fn run() {
                 .await;
             });
             pi::shell_path::prewarm();
-            // The market-data runtime takes tens of seconds to start on a busy
-            // Mac. Start it off the launch path, after the first window has
-            // had a moment to paint; nothing starts when no Loupist enables it.
-            let market_data_app = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                let state = market_data_app.state::<app::AppState>();
-                commands::prewarm_market_data(&state).await;
-            });
             providers::status::install(app.handle());
             let tray = briefings::desktop::install(app.handle());
             #[cfg(target_os = "macos")]

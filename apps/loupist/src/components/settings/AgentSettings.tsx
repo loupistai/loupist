@@ -107,7 +107,7 @@ export function AgentSettings({ bridge, loupists, catalog, scope, onScopeChange,
     return update({ chat: { model_profile_id, run_options } }, obsolete);
   };
   const field = (path: string, label: string, description?: string): FieldProps => ({ snapshot: snapshot!, path, label, description, disabled, onReset: reset });
-  const models = visibleCatalogModels(catalog).filter((model) => model.provider !== "google-antigravity");
+  const models = visibleCatalogModels(catalog);
   const resolved = snapshot?.modelSelection;
   // A stored model that cannot run now stays shown here, by its name even after its
   // account's models left the catalog; Chat uses Auto until it can run.

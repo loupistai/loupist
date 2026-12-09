@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useTranslation } from "@/i18n";
-import { ExternalLinkError, useExternalLink } from "@/components/navigation/ExternalLinkError";
+import { ExternalLinkError, ExternalLinkOpened, useExternalLink } from "@/components/navigation/ExternalLinkError";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import type { ModelCatalog } from "@/types";
@@ -22,6 +22,8 @@ export function GoogleAntigravityStep({ catalog, actions, active, onBusy }: {
   const { t } = useTranslation("onboarding");
   const { t: ts } = useTranslation("settings");
   const browser = useExternalLink(actions.openExternalUrl);
+  const installGuide = "https://antigravity.google/docs/install/?tab=cli";
+  const accountHelp = "https://antigravity.google/docs/faq/";
   const connection = googleConnectionStatus(catalog);
   const [client, setClient] = useState<"checking" | "detected" | "missing" | "failed">("checking");
   const [checkingProtocol, setCheckingProtocol] = useState(false);
@@ -59,9 +61,12 @@ export function GoogleAntigravityStep({ catalog, actions, active, onBusy }: {
     {client === "checking" ? <ClientProgress>{t("wizard.googleCheckingInstall")}</ClientProgress> : null}
     {client === "missing" ? <div className="connect-field">
       <p className="connect-meta">{t("wizard.googleInstallHelp")}</p>
-      <a className="connect-link" href="https://antigravity.google/docs/install/?tab=cli" onClick={event => { event.preventDefault(); void browser.open(event.currentTarget.href); }}>
-        {t("wizard.googleInstallLink")} <ExternalLinkIcon aria-hidden="true" />
-      </a>
+      <div className="connect-link-row">
+        <a className="connect-link" href={installGuide} onClick={event => { event.preventDefault(); void browser.open(event.currentTarget.href); }}>
+          {t("wizard.googleInstallLink")} <ExternalLinkIcon aria-hidden="true" />
+        </a>
+        <ExternalLinkOpened active={browser.openedMark === installGuide} />
+      </div>
     </div> : null}
     {client === "failed" ? <p className="connect-note" data-tone="negative" role="alert">{t("wizard.clientCheckFailed")}</p> : null}
     {client === "missing" || client === "failed" ? <div className="connect-actions connect-actions-start">
@@ -80,9 +85,12 @@ export function GoogleAntigravityStep({ catalog, actions, active, onBusy }: {
 
     {client === "detected" ? <Disclosure title={t("wizard.googleDiagnostics")}>
       <OfficialClientCheck client="agy" checkClient={actions.checkClient} disabled={disconnecting} onChecking={setCheckingProtocol} />
-      <a className="connect-link" href="https://antigravity.google/docs/faq/" onClick={event => { event.preventDefault(); void browser.open(event.currentTarget.href); }}>
-        {t("wizard.googleAccountHelp")} <ExternalLinkIcon aria-hidden="true" />
-      </a>
+      <div className="connect-link-row">
+        <a className="connect-link" href={accountHelp} onClick={event => { event.preventDefault(); void browser.open(event.currentTarget.href); }}>
+          {t("wizard.googleAccountHelp")} <ExternalLinkIcon aria-hidden="true" />
+        </a>
+        <ExternalLinkOpened active={browser.openedMark === accountHelp} />
+      </div>
     </Disclosure> : null}
     <ExternalLinkError url={browser.failedUrl} />
   </div>;

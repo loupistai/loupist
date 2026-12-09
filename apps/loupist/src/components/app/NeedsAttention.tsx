@@ -74,7 +74,7 @@ export function NeedsAttention({ count, compact = false, incomplete = false, onO
     aria-haspopup="dialog" aria-label={label} title={label} onClick={onOpen}>
     <BellIcon aria-hidden="true" />
     {!compact && <span>{t("shell.needsAttention")}{count !== null && " ·"}</span>}
-    {(count !== null || incomplete) && <span className="attention-count" aria-hidden="true">{count !== null && formatNumber(count)}{incomplete && "?"}</span>}
+    {count !== null && <span className="attention-count" aria-hidden="true">{formatNumber(count)}{incomplete && "+"}</span>}
   </button>;
 }
 

@@ -744,7 +744,9 @@ async fn a_job_that_made_no_progress_waits_for_a_wake_from_outside_the_loop() {
 async fn the_loop_runs_world_jobs_for_different_loupists_up_to_the_job_limit() {
     let directory = tempfile::tempdir().unwrap();
     let (supervisor, knowledge) = supervised(directory.path(), None);
-    let loupists = ["loupist-a", "loupist-b", "loupist-c"];
+    let loupists: Vec<String> = (0..MAX_WORLD_JOBS)
+        .map(|index| format!("loupist-{index}"))
+        .collect();
     for (index, loupist) in loupists.iter().enumerate() {
         store_settings(
             &supervisor.inner.store.lock().unwrap(),
@@ -1144,7 +1146,7 @@ fn a_small_call_records_usage_and_quota_failure_for_its_actual_provider() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn world_extract_two_lanes_share_four_paid_permits_across_six_maps() {
+async fn world_extract_lanes_share_the_paid_permit_pool() {
     use crate::knowledge::{graph_jobs, world_extract};
     use std::sync::atomic::AtomicUsize;
     use std::time::Duration;
@@ -1153,7 +1155,13 @@ async fn world_extract_two_lanes_share_four_paid_permits_across_six_maps() {
     let settings = fixture_settings();
     let at = 1_760_000_000_000;
     let mut jobs = Vec::new();
-    for owner in ["loupist-lane-a", "loupist-lane-b"] {
+    // Three in-flight calls per lane (the head and two Maps). One more lane
+    // than the pool can hold, so a call has to wait.
+    let lanes = MAX_WORLD_CALLS / 3 + 1;
+    let owners: Vec<String> = (0..lanes)
+        .map(|index| format!("loupist-lane-{index}"))
+        .collect();
+    for owner in &owners {
         let ids = queued_jobs(&knowledge, owner, 4, at);
         let graph_jobs::GraphJobClaim::Acquired(head) =
             graph_jobs::claim_lane_head(&knowledge, &settings, &ids[0], at + 4, &[]).unwrap()
@@ -1168,16 +1176,18 @@ async fn world_extract_two_lanes_share_four_paid_permits_across_six_maps() {
         let maps =
             graph_jobs::claim_speculative_maps(&knowledge, &settings, &head, at + 4).unwrap();
         assert_eq!(maps.len(), 2);
-        assert!(maps.iter().all(|j| j.loupist_id == owner));
+        assert!(maps.iter().all(|j| j.loupist_id == *owner));
         jobs.push(head);
         jobs.extend(maps);
     }
+    let expected = jobs.len();
+    assert!(expected > MAX_WORLD_CALLS);
     let entered = AtomicUsize::new(0);
     let release = tokio::sync::Semaphore::new(0);
-    let four = Notify::new();
+    let filled = Notify::new();
     let mut tasks = FuturesUnordered::new();
     for job in jobs {
-        let (knowledge, four, entered, release) = (&knowledge, &four, &entered, &release);
+        let (knowledge, filled, entered, release) = (&knowledge, &filled, &entered, &release);
         let slots = supervisor.inner.call_slots.clone();
         let mut settings = settings.clone();
         tasks.push(async move {
@@ -1188,7 +1198,7 @@ async fn world_extract_two_lanes_share_four_paid_permits_across_six_maps() {
                 None, |_, _| Ok(()), |request, _| async move {
                     assert_eq!(request["stage"], "extract_nodes");
                     if entered.fetch_add(1, Ordering::SeqCst) + 1 == MAX_WORLD_CALLS {
-                        four.notify_one();
+                        filled.notify_one();
                     }
                     release.acquire().await.expect("release provider").forget();
                     crate::knowledge::graph_inference::InferenceReply {
@@ -1202,17 +1212,17 @@ async fn world_extract_two_lanes_share_four_paid_permits_across_six_maps() {
     }
     let collect = async { while tasks.next().await.is_some() {} };
     let observe = async {
-        four.notified().await;
+        filled.notified().await;
         tokio::time::sleep(Duration::from_millis(30)).await;
         assert_eq!(entered.load(Ordering::SeqCst), MAX_WORLD_CALLS);
-        release.add_permits(6);
+        release.add_permits(expected);
     };
     tokio::time::timeout(Duration::from_secs(25), async {
         tokio::join!(collect, observe);
     })
     .await
     .unwrap();
-    assert_eq!(entered.load(Ordering::SeqCst), 6);
+    assert_eq!(entered.load(Ordering::SeqCst), expected);
 }
 
 #[tokio::test]

@@ -11,8 +11,8 @@ answer it as one and leave this procedure; the worked-out reason goes to
 `research_open`.
 
 1. Measure the move from dated closes: the last close before the window and the
-   last close in it, with `calculate` `percent_change` citing both. Say which
-   dates it covers.
+   last close in it, with `calculate` `percent_change` passing both closes in
+   `input_sources`, and state the dates covered.
 2. Measure the market and the sector over the same dates the same way (an index
    or a sector fund). When no connected source has them, say the comparison was
    not checked.
@@ -21,8 +21,9 @@ answer it as one and leave this procedure; the worked-out reason goes to
    it, then timestamped news from official or keyed providers, then
    `web_search` and `web_fetch`. Add investor flows for those days when a
    connected source reports them.
-4. Cite dated sources for reported reasons, label your own inference as
-   inference and say what remains unexplained.
+4. Link each reported reason with its date (naming the publisher only when
+   attribution matters), label your own inference as inference, and state what
+   remains unexplained.
 
 Never invent a cause. Something published after the move did not cause it, and
 a source that only restates the move is not a reason. When nothing explains the

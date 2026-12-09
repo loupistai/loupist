@@ -561,4 +561,12 @@ fn google_antigravity_offered_models_persist_visibility_through_catalog_view() {
     assert!(state
         .set_model_visible("google-antigravity/unknown", false)
         .is_err());
+
+    // S7: Google Antigravity models never resolve onto the Pi backend.
+    assert!(state
+        .pi_execution(profile, "off", &std::collections::BTreeMap::new())
+        .is_err());
+    assert!(state
+        .chat_execution(profile, "off", &std::collections::BTreeMap::new())
+        .is_ok());
 }

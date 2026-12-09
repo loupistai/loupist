@@ -30,14 +30,14 @@ pub struct AgentToolSpec {
     pub component: Option<String>,
     // Model-facing fields are read by the Pi adapter only.
     #[serde(rename = "label")]
-    _label: Option<String>,
+    pub(crate) label: Option<String>,
     #[serde(rename = "description")]
-    _description: Option<String>,
+    pub(crate) description: Option<String>,
     // A catalog maintainer note, omitted from the registered tool definition.
     #[serde(rename = "_comment")]
     _comment: Option<String>,
     #[serde(rename = "parameters")]
-    _parameters: Option<serde_json::Value>,
+    pub(crate) parameters: Option<serde_json::Value>,
     /// Display rules for Chat progress. The Pi adapter registers only name,
     /// label, description and parameters, so this block never reaches the model.
     #[serde(default)]
@@ -284,7 +284,7 @@ mod attention_contract {
 
     #[test]
     fn attention_list_accepts_no_owner_or_query_overrides() {
-        let schema = tool("attention_list")._parameters.as_ref().unwrap();
+        let schema = tool("attention_list").parameters.as_ref().unwrap();
         assert_eq!(schema["type"], "object");
         assert_eq!(schema["additionalProperties"], false);
         assert_eq!(schema["properties"], json!({}));
@@ -328,7 +328,7 @@ mod attention_contract {
                 &["item_id", "kind", "expected_revision"][..],
             ),
         ] {
-            let schema = tool(name)._parameters.as_ref().unwrap();
+            let schema = tool(name).parameters.as_ref().unwrap();
             let props = &schema["properties"];
             assert_eq!(schema["type"], "object");
             assert_eq!(schema["additionalProperties"], false);

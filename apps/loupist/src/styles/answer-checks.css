@@ -36,14 +36,6 @@
   }
 }
 .number-chip:focus-visible { outline: 2px solid var(--gg-color-focus); outline-offset: 1px; }
-.number-chip[data-status="differs"] { text-decoration-style: wavy; text-decoration-color: var(--gg-color-warning); }
-/* Not in its source: no checked underline, a muted figure and a small raised "?". */
-.number-chip:is([data-status="not_found"], [data-status="unlinked"]) { color: var(--gg-color-text-secondary); text-decoration-style: dashed; text-decoration-color: var(--gg-color-warning); }
-/* Nothing to open: the reason is its name and its hover text. */
-.number-chip[data-status="unlinked"] { cursor: help; }
-.number-chip[data-status="unlinked"]:hover { background: transparent; }
-/* Generated content, so a copied selection keeps the figure as written. */
-.number-chip-unmatched::after { content: "?"; margin-inline-start: 1px; color: var(--gg-color-warning); font-size: 0.72em; font-weight: var(--gg-weight-medium); vertical-align: super; line-height: 0; }
 .number-chip[data-status="pending"] { cursor: text; text-decoration-color: var(--gg-color-border-subtle); }
 .number-chip[data-status="pending"]:hover { background: transparent; }
 /* A host table (grid, conflict) gives each figure a 28px line. A Markdown table cell
@@ -113,8 +105,6 @@ td:not([data-streamdown="table-cell"]) .number-chip { display: inline-block; min
 .number-chip-row th { padding: 2px var(--gg-space-2) 2px 0; color: var(--gg-color-text-secondary); font-weight: var(--gg-weight-regular); text-align: start; vertical-align: top; }
 .number-chip-row td { padding: 2px 0; text-align: end; }
 .number-chip-status { display: flex; align-items: flex-start; gap: var(--gg-space-1); color: var(--gg-color-text-secondary); }
-.number-chip-status svg { width: 16px; height: 16px; flex: none; color: var(--gg-color-warning); }
-.number-chip-status[data-status="differs"] { color: var(--gg-color-warning); }
 .number-chip-status[data-status="rounded"] { color: var(--gg-color-text-tertiary); }
 .number-chip-foot {
   position: sticky;
@@ -127,8 +117,6 @@ td:not([data-streamdown="table-cell"]) .number-chip { display: inline-block; min
 }
 .number-chip-popover[data-overflow] .number-chip-foot { padding-top: var(--gg-space-2); border-top: 1px solid var(--gg-color-border-subtle); }
 .number-chip-actions { display: flex; flex-wrap: wrap; gap: var(--gg-space-1); margin-inline-start: calc(-1 * var(--gg-space-2)); }
-.chat-receipt-check { display: inline-flex; align-items: center; gap: var(--gg-space-1); color: var(--gg-color-text-secondary); }
-.chat-receipt-check svg { width: 16px; height: 16px; flex: none; color: var(--gg-color-warning); }
 
 /* As-of: info color only on as-of elements. */
 .as-of-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 var(--gg-space-2); border-radius: var(--gg-radius-full); background: var(--gg-color-info-soft); color: var(--gg-color-info); font-size: var(--gg-text-caption); line-height: var(--gg-leading-caption); white-space: nowrap; }

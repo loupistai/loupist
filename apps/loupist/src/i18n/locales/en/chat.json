@@ -470,8 +470,8 @@
     "mapTracks": "The World now also tracks {{list}}",
     "journalNotSaved": "Journal entry not saved",
     "kindNotAdded": "{{name}}: not added to World",
-    "numbersToCheck_one": "{{formattedCount}} number to check",
-    "numbersToCheck_other": "{{formattedCount}} numbers to check",
+    "numbersToCheck_one": "{{formattedCount}} difference",
+    "numbersToCheck_other": "{{formattedCount}} differences",
     "learned_one": "Learned {{formattedCount}} thing",
     "learned_other": "Learned {{formattedCount}} things",
     "ideas_one": "{{formattedCount}} idea",
@@ -1912,33 +1912,23 @@
     "technicalOriginal": "Technical original"
   },
   "figureWarning": {
-    "explanation": "Loupist compared each cited figure with its source. These could not be confirmed.",
+    "explanation": "These figures differ from their calculation results.",
     "calculation": "Calculation result",
     "answer": "In the answer",
     "source": "In the source",
     "result": "In the result",
     "openSource": "Open the source",
     "openStep": "Open the step",
-    "legacyStep": "This value could not be confirmed in the calculation result.",
-    "missingStep": "The calculation did not print this value.",
     "replay": {
       "retainedPassage": "This value is not in the saved passage of this Source.",
       "evidenceUnavailable": "The evidence for this figure is no longer stored."
-    },
-    "reasons": {
-      "digits_differ": "The numbers differ.",
-      "scale_conflict": "The digits agree but the scale does not.",
-      "sign_conflict": "The sign differs.",
-      "incompatible_unit": "The source's number is a different kind of quantity.",
-      "no_candidate": "This value was not found in the source."
     },
     "short": {
       "digits_differ": "Different numbers",
       "scale_conflict": "Different scale",
       "sign_conflict": "Different sign",
       "incompatible_unit": "Different quantity",
-      "no_candidate": "Value not found",
-      "legacy": "Unconfirmed"
+      "no_candidate": "Value not found"
     },
     "scales": {
       "0": "in units",
@@ -1969,7 +1959,6 @@
     "incompatibleCurrency": "The source states this amount in {{sourceCurrency}}, the answer in {{answerCurrency}}.",
     "labelCalculated": "{{value}}, calculated. Show the math",
     "labelSourced": "{{value}}, from {{source}}",
-    "labelUnmatched": "{{value}}, not found in {{source}}",
     "inputs": "Inputs",
     "calculatedHere": "Calculated on this computer",
     "notLinked": "Not linked to a source",
@@ -1983,9 +1972,7 @@
     "openEvidence": "Open in Sources",
     "published": "published {{date}}",
     "filedFetched": "{{provider}} · filed {{filed}} · fetched {{fetched}}",
-    "notFound": "This number isn't in the cited source as written. Check the source.",
     "unlinked": "No source is linked to this number in this reply.",
-    "differs": "The calculation gave {{nearest}}. The answer says {{shown}}.",
     "matchedScaleConversion": "Matches the source: {{sourceValue}}{{currency}}, shown {{scale}}.",
     "unstatedSourceScale": "Matches the source’s number; the source’s unit is not stated in this passage.",
     "unstatedAnswerScale": "Matches the source’s number; the answer does not state a unit.",
@@ -2106,9 +2093,9 @@
       "notChecked": "Not checked"
     },
     "emptySpoken": "{{asset}}, {{measure}}: {{reason}}",
-    "caption": "{{rows}} assets × {{columns}} measures · {{linked}} values with sources",
-    "toCheck_one": "{{formattedCount}} number to check",
-    "toCheck_other": "{{formattedCount}} numbers to check",
+    "caption": "{{rows}} assets × {{columns}} measures · {{linked}} verified figures",
+    "toCheck_one": "{{formattedCount}} difference",
+    "toCheck_other": "{{formattedCount}} differences",
     "moreColumns_one": "{{formattedCount}} more",
     "moreColumns_other": "{{formattedCount}} more",
     "moreColumnsLabel_one": "Scroll to {{formattedCount}} more column",
@@ -2603,8 +2590,8 @@
     "figuresChecked_other": "{{formattedCount}} figures checked",
     "sources_one": "{{formattedCount}} source",
     "sources_other": "{{formattedCount}} sources",
-    "toCheck_one": "{{formattedCount}} figure to check",
-    "toCheck_other": "{{formattedCount}} figures to check",
+    "toCheck_one": "{{formattedCount}} difference",
+    "toCheck_other": "{{formattedCount}} differences",
     "traceLabel": "Sources and checked figures for this answer",
     "openSourcesHint": "Open verified figures and sources",
     "greeting": {

@@ -547,6 +547,7 @@ pub struct McpLaunchConfig {
     pub executable: PathBuf,
     pub arguments: Vec<String>,
     pub private_working_dir: PathBuf,
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub lease_dir: PathBuf,
     /// Non-secret environment required by a bundled runtime. Credentials must
     /// be sent in `bootstrap` instead of process arguments or environment.
@@ -730,7 +731,7 @@ impl McpSession {
     }
 
     /// A bundled start with an injected startup bound, for tests.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn spawn_with_startup_timeout(
         config: McpLaunchConfig,
         startup_timeout: Duration,
@@ -2249,6 +2250,86 @@ done
             .is_err());
         assert_eq!(pool.starting_count().await, 0);
         wait_for(|| leases_cleared(root.path())).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn idle_and_fresh_pooled_servers_are_actively_reaped_after_ttl_without_pool_calls() {
+        use crate::mcp::pool::{McpProcessPool, TurnMcpServer};
+
+        let _process_lock = MCP_PROCESS_TEST_LOCK.lock().await;
+        let root = tempfile::tempdir().unwrap();
+        let pool_root = root.path().join("pool");
+        crate::fs::artifact_trust::ensure_private_directory(&pool_root).unwrap();
+        let pool = McpProcessPool::with_limits(pool_root, Duration::from_millis(60), 4);
+        assert!(!pool.has_reaper().await);
+
+        let (idle, tools, _, _) = spawn_mock_mcp(&root, "reap-idle").await;
+        let idle_group = idle.group.process_group_id;
+        let mut server = pooled_mock(idle, tools);
+        server.pool_key = Some(pool_fixture_key("loupist-idle"));
+        pool.release(server).await;
+        assert_eq!(pool.idle_count().await, 1);
+        assert!(pool.has_reaper().await);
+
+        // Wait without calling acquire/lease_fresh/release; the reaper must evict and exit.
+        timeout(Duration::from_secs(3), async {
+            while pool.idle_count().await != 0 || pool.has_reaper().await {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("idle pooled server was not reaped actively after TTL");
+        assert!(crate::process_lease::confirm_process_group_exit(
+            idle_group,
+            Duration::from_secs(1)
+        )
+        .await
+        .is_confirmed());
+        wait_for(|| leases_cleared(root.path())).await;
+
+        // Fresh servers added in the background must also be reaped actively after TTL.
+        let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        assert!(
+            pool.prewarm(
+                &pool_fixture_key("loupist-fresh"),
+                counted_start(&root, "reap-fresh", starts.clone(), None),
+            )
+            .await
+        );
+        wait_for_pool(&pool, 0, 1).await;
+        assert!(pool.has_reaper().await);
+        timeout(Duration::from_secs(3), async {
+            while pool.fresh_count().await != 0 || pool.has_reaper().await {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("fresh pooled server was not reaped actively after TTL");
+        wait_for(|| leases_cleared(root.path())).await;
+
+        // Clean shutdown stops a sleeping long-TTL reaper without leaking a task.
+        let long_root = root.path().join("long-pool");
+        crate::fs::artifact_trust::ensure_private_directory(&long_root).unwrap();
+        let long_pool = McpProcessPool::with_limits(long_root, Duration::from_secs(600), 4);
+        let (retained, tools, _, _) = spawn_mock_mcp(&root, "reap-shutdown").await;
+        let retained_group = retained.group.process_group_id;
+        let mut retained_server: TurnMcpServer = pooled_mock(retained, tools);
+        retained_server.pool_key = Some(pool_fixture_key("loupist-shutdown"));
+        long_pool.release(retained_server).await;
+        assert!(long_pool.has_reaper().await);
+        timeout(Duration::from_secs(3), long_pool.shutdown())
+            .await
+            .expect("pool shutdown waited for long-TTL reaper");
+        assert_eq!(long_pool.idle_count().await, 0);
+        assert!(!long_pool.has_reaper().await);
+        assert!(crate::process_lease::confirm_process_group_exit(
+            retained_group,
+            Duration::from_secs(1)
+        )
+        .await
+        .is_confirmed());
+        pool.shutdown().await;
     }
 
     fn tool() -> McpTool {

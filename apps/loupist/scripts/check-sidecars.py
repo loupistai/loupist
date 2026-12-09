@@ -1715,6 +1715,48 @@ def official_client_query(
             finish_smoke_process(process, process.pid, job, completed=completed)
 
 
+def validate_antigravity_policy(controls: Path) -> None:
+    """Verify Antigravity's sealed agent and permission policy stay locked to loupist MCP."""
+    settings = json.loads(
+        (controls / "antigravity-settings.json").read_text(encoding="utf-8")
+    )
+    if settings.get("useG1Credits") is not False:
+        raise RuntimeError("Antigravity policy must set useG1Credits to false")
+    if settings.get("toolPermission") != "strict":
+        raise RuntimeError("Antigravity policy must set toolPermission to strict")
+    if settings.get("allowNonWorkspaceAccess") is not False:
+        raise RuntimeError(
+            "Antigravity policy must set allowNonWorkspaceAccess to false"
+        )
+    permissions = settings.get("permissions")
+    if not isinstance(permissions, dict):
+        raise RuntimeError("Antigravity policy must define permissions")
+    if permissions.get("allow") != ["mcp(loupist/*)"]:
+        raise RuntimeError("Antigravity policy must allow only mcp(loupist/*)")
+    if permissions.get("ask") != []:
+        raise RuntimeError("Antigravity policy must keep ask empty")
+    expected_deny = [
+        "command(*)",
+        "read_file(*)",
+        "write_file(*)",
+        "read_url(*)",
+        "execute_url(*)",
+    ]
+    if permissions.get("deny") != expected_deny:
+        raise RuntimeError("Antigravity policy must deny all built-in tools")
+    agent_text = (controls / "antigravity-agent.md").read_text(encoding="utf-8")
+    if "mcpServers:" in agent_text:
+        raise RuntimeError(
+            "Antigravity agent profile must omit mcpServers so agy agents keeps discovering loupist-chat"
+        )
+    if "inheritMcp: false" not in agent_text:
+        raise RuntimeError("Antigravity agent profile must keep inheritMcp: false")
+    if 'commandExecutionPolicy: "off"' not in agent_text:
+        raise RuntimeError(
+            'Antigravity agent profile must keep commandExecutionPolicy: "off"'
+        )
+
+
 def official_runtime_controls(name: str, executable: Path) -> int:
     """Only exercise protocol setup. No auth request, user message, inference or install."""
     if (
@@ -1762,6 +1804,7 @@ def official_runtime_controls(name: str, executable: Path) -> int:
                 Path(__file__).resolve().parents[1]
                 / "src-tauri/src/commands/provider_runtimes"
             )
+            validate_antigravity_policy(controls)
             agent = profile / "config/agents/loupist-chat/agent.md"
             agent.parent.mkdir(parents=True)
             agent.write_bytes((controls / "antigravity-agent.md").read_bytes())

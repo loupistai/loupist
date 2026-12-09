@@ -37,16 +37,21 @@ it("shows and submits the same saved reasoning default on both surfaces, preserv
   expect(await result.current!.onResolveModelSelection!()).toMatchObject({ thinking_level: "medium" });
 });
 
-it("requires an explicit Gemini choice when Google is the only linked account", async () => {
+it("resolves Google Antigravity as Auto when connected and fails closed when a selected Gemini model is disconnected", async () => {
   const props = input(false, null);
   const catalog = props.model.catalog!;
   const gemini = { ...catalog.models[0]!, id: "google-antigravity/fixture", provider: "google-antigravity" };
   props.model.catalog = { ...catalog, models: [gemini] };
   const snapshot = (await props.configuration.reload())!;
-  const selection = { ...snapshot.modelSelection!, model: null, unavailable_reason: "no_connected_account" as const };
+  const selection = { ...snapshot.modelSelection!, model: gemini, is_default: true };
   props.configuration.reload = async () => ({ ...snapshot, modelSelection: selection });
   const { result } = renderHook(() => useChatViewModel(props));
-  await expect(result.current!.onResolveModelSelection!()).rejects.toThrow("Choose one of your connected Gemini models");
+  await expect(result.current!.onResolveModelSelection!()).resolves.toMatchObject({ model_profile_id: "", auto: true });
+
+  const disconnected = input(false, null, { model_profile_id: "google-antigravity/fixture", thinking_level: "low", run_options: {} });
+  disconnected.model.catalog = { ...catalog, models: [] };
+  const { result: disconnectedResult } = renderHook(() => useChatViewModel(disconnected));
+  await expect(disconnectedResult.current!.onResolveModelSelection!()).rejects.toThrow("Could not verify a personal Google session");
 });
 
 it("retains a saved plan for busy input and control edits after its key replaces the subscription", async () => {

@@ -3,7 +3,11 @@ mod history;
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
@@ -18,6 +22,7 @@ use crate::app::{AppState, CommandError};
 
 const MAX_BROWSER_TABS: usize = 12;
 const MAX_URL_BYTES: usize = 8 * 1024;
+const DEFAULT_HIDDEN_TAB_IDLE_TTL: Duration = Duration::from_secs(3 * 60);
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -171,9 +176,12 @@ pub struct BrowserTabBoundsRequest {
 #[derive(Clone, Debug)]
 struct BrowserRecord {
     label: String,
+    bounds_lock: Arc<tokio::sync::Mutex<()>>,
     url: String,
     title: String,
     loading: bool,
+    visible: bool,
+    hidden_since: Option<tokio::time::Instant>,
     history: Option<(bool, bool)>,
     history_events: Option<tokio::sync::mpsc::UnboundedSender<BrowserTabEvent>>,
     #[cfg(windows)]
@@ -197,22 +205,82 @@ impl BrowserRecord {
 pub struct BrowserManager {
     registry: Arc<Mutex<BrowserRegistry>>,
     profile_dir: PathBuf,
+    idle_ttl: Duration,
+    closing: Arc<AtomicBool>,
+    changes: tokio::sync::watch::Sender<u64>,
 }
 
 struct BrowserRegistry {
     tabs: HashMap<String, BrowserRecord>,
     generation: u64,
+    reaper: Option<tokio::task::JoinHandle<()>>,
+}
+
+struct BoundsTransition {
+    tab_id: String,
+    label: String,
+    generation: u64,
+    visible: bool,
+    prev_visible: bool,
+    prev_hidden_since: Option<tokio::time::Instant>,
+}
+
+impl BrowserRegistry {
+    fn earliest_hidden_deadline(&self, ttl: Duration) -> Option<tokio::time::Instant> {
+        self.tabs
+            .values()
+            .filter(|record| !record.visible)
+            .filter_map(|record| record.hidden_since)
+            .min()
+            .map(|since| since + ttl)
+    }
+
+    fn take_expired_hidden(
+        &mut self,
+        ttl: Duration,
+        now: tokio::time::Instant,
+    ) -> Vec<BrowserRecord> {
+        let expired_ids = self
+            .tabs
+            .iter()
+            .filter(|(_, record)| {
+                !record.visible
+                    && record
+                        .hidden_since
+                        .is_some_and(|since| now.saturating_duration_since(since) >= ttl)
+            })
+            .map(|(tab_id, _)| tab_id.clone())
+            .collect::<Vec<_>>();
+        expired_ids
+            .into_iter()
+            .filter_map(|tab_id| self.tabs.remove(&tab_id))
+            .collect()
+    }
 }
 
 impl BrowserManager {
     pub fn new(profile_dir: PathBuf) -> Self {
+        Self::with_idle_ttl(profile_dir, DEFAULT_HIDDEN_TAB_IDLE_TTL)
+    }
+
+    pub(crate) fn with_idle_ttl(profile_dir: PathBuf, idle_ttl: Duration) -> Self {
+        let (changes, _) = tokio::sync::watch::channel(0);
         Self {
             registry: Arc::new(Mutex::new(BrowserRegistry {
                 tabs: HashMap::new(),
                 generation: 0,
+                reaper: None,
             })),
             profile_dir,
+            idle_ttl,
+            closing: Arc::new(AtomicBool::new(false)),
+            changes,
         }
+    }
+
+    fn notify_change(&self) {
+        self.changes
+            .send_modify(|revision| *revision = revision.wrapping_add(1));
     }
 
     fn reserve(&self, url: &tauri::Url) -> Result<(BrowserTabState, u64), CommandError> {
@@ -228,9 +296,12 @@ impl BrowserManager {
         let tab_id = Uuid::new_v4().to_string();
         let record = BrowserRecord {
             label: format!("browser-{tab_id}"),
+            bounds_lock: Arc::new(tokio::sync::Mutex::new(())),
             url: url.as_str().to_owned(),
             title: url.host_str().unwrap_or("Web page").to_owned(),
             loading: true,
+            visible: false,
+            hidden_since: None,
             history: None,
             history_events: None,
             #[cfg(windows)]
@@ -239,6 +310,274 @@ impl BrowserManager {
         let state = record.state(&tab_id);
         registry.tabs.insert(tab_id, record);
         Ok((state, registry.generation))
+    }
+
+    fn begin_set_bounds(
+        &self,
+        tab_id: &str,
+        visible: bool,
+    ) -> Result<BoundsTransition, CommandError> {
+        let transition = {
+            let mut registry = self
+                .registry
+                .lock()
+                .map_err(|_| CommandError::internal("browser registry lock was poisoned"))?;
+            let generation = registry.generation;
+            let record = registry
+                .tabs
+                .get_mut(tab_id)
+                .ok_or_else(|| CommandError::not_found("Browser tab"))?;
+            let transition = BoundsTransition {
+                tab_id: tab_id.to_owned(),
+                label: record.label.clone(),
+                generation,
+                visible,
+                prev_visible: record.visible,
+                prev_hidden_since: record.hidden_since,
+            };
+            if visible {
+                // Claim visibility atomically so the idle reaper cannot evict
+                // this tab while native bounds/show runs on the window.
+                record.visible = true;
+                record.hidden_since = None;
+            }
+            transition
+        };
+        if visible {
+            self.notify_change();
+        }
+        Ok(transition)
+    }
+
+    async fn set_bounds(
+        &self,
+        tab_id: &str,
+        visible: bool,
+        apply: impl AsyncFnOnce(&str) -> Result<(), CommandError>,
+        ensure_reaper: impl FnOnce(),
+    ) -> Result<(), CommandError> {
+        let bounds_lock = self
+            .registry
+            .lock()
+            .map_err(|_| CommandError::internal("browser registry lock was poisoned"))?
+            .tabs
+            .get(tab_id)
+            .ok_or_else(|| CommandError::not_found("Browser tab"))?
+            .bounds_lock
+            .clone();
+        // Keep the native dispatch and registry update in the same order
+        // when two panel mounts submit bounds for the same child.
+        let _bounds_guard = bounds_lock.lock().await;
+        let transition = self.begin_set_bounds(tab_id, visible)?;
+        let result = apply(&transition.label).await;
+        let finished =
+            self.finish_set_bounds(transition, result.is_ok(), tokio::time::Instant::now());
+        if matches!(finished, Ok(true)) {
+            ensure_reaper();
+        }
+        result.and(finished.map(|_| ()))
+    }
+
+    fn finish_set_bounds(
+        &self,
+        transition: BoundsTransition,
+        succeeded: bool,
+        now: tokio::time::Instant,
+    ) -> Result<bool, CommandError> {
+        let (notify, result) = {
+            let mut registry = self
+                .registry
+                .lock()
+                .map_err(|_| CommandError::internal("browser registry lock was poisoned"))?;
+            if !succeeded {
+                let mut notify = false;
+                let mut should_reap = false;
+                if transition.visible && registry.generation == transition.generation {
+                    if let Some(record) = registry.tabs.get_mut(&transition.tab_id) {
+                        record.visible = transition.prev_visible;
+                        record.hidden_since = transition.prev_hidden_since;
+                        notify = true;
+                        should_reap = !transition.prev_visible;
+                    }
+                }
+                (notify, Ok(should_reap))
+            } else if registry.generation != transition.generation {
+                (false, Err(CommandError::not_found("Browser tab")))
+            } else if let Some(record) = registry.tabs.get_mut(&transition.tab_id) {
+                if !transition.visible {
+                    record.visible = false;
+                    record.hidden_since.get_or_insert(now);
+                    (true, Ok(true))
+                } else {
+                    (false, Ok(false))
+                }
+            } else {
+                (false, Err(CommandError::not_found("Browser tab")))
+            }
+        };
+        if notify {
+            self.notify_change();
+        }
+        result
+    }
+
+    fn mark_visibility(&self, tab_id: &str, visible: bool, now: tokio::time::Instant) -> bool {
+        let updated = if let Ok(mut registry) = self.registry.lock() {
+            if let Some(record) = registry.tabs.get_mut(tab_id) {
+                record.visible = visible;
+                if visible {
+                    record.hidden_since = None;
+                } else {
+                    record.hidden_since.get_or_insert(now);
+                }
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if updated {
+            self.notify_change();
+        }
+        updated
+    }
+
+    fn touch_if_hidden(&self, tab_id: &str, now: tokio::time::Instant) {
+        let touched = if let Ok(mut registry) = self.registry.lock() {
+            if let Some(record) = registry.tabs.get_mut(tab_id) {
+                if !record.visible {
+                    record.hidden_since = Some(now);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if touched {
+            self.notify_change();
+        }
+    }
+
+    fn ensure_reaper_running(&self, window: &Window) {
+        let window = window.clone();
+        self.ensure_reaper_with_closer(move |record| {
+            let window = window.clone();
+            async move { close_record_webview(&window, record).await }
+        });
+    }
+
+    fn ensure_reaper_with_closer<F, Fut>(&self, close_record: F)
+    where
+        F: Fn(BrowserRecord) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        if self.closing.load(Ordering::Acquire) {
+            return;
+        }
+        let Ok(mut registry) = self.registry.lock() else {
+            return;
+        };
+        if registry.earliest_hidden_deadline(self.idle_ttl).is_none() {
+            return;
+        }
+        if registry
+            .reaper
+            .as_ref()
+            .is_some_and(|handle| !handle.is_finished())
+        {
+            self.notify_change();
+            return;
+        }
+        let manager = self.clone();
+        let close_record = Arc::new(close_record);
+        registry.reaper = Some(tokio::spawn(async move {
+            manager.run_reaper(close_record).await;
+        }));
+    }
+
+    async fn run_reaper<F, Fut>(&self, close_record: Arc<F>)
+    where
+        F: Fn(BrowserRecord) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let mut changes = self.changes.subscribe();
+        loop {
+            let (expired, next_deadline, should_exit) = {
+                let Ok(mut registry) = self.registry.lock() else {
+                    return;
+                };
+                changes.borrow_and_update();
+                if self.closing.load(Ordering::Acquire) {
+                    registry.reaper = None;
+                    (Vec::new(), None, true)
+                } else {
+                    let now = tokio::time::Instant::now();
+                    let expired = registry.take_expired_hidden(self.idle_ttl, now);
+                    if !expired.is_empty() {
+                        (expired, None, false)
+                    } else if let Some(deadline) = registry.earliest_hidden_deadline(self.idle_ttl)
+                    {
+                        (Vec::new(), Some(deadline), false)
+                    } else {
+                        registry.reaper = None;
+                        (Vec::new(), None, true)
+                    }
+                }
+            };
+            if !expired.is_empty() {
+                for record in expired {
+                    close_record(record).await;
+                }
+                continue;
+            }
+            if should_exit {
+                return;
+            }
+            if let Some(deadline) = next_deadline {
+                tokio::select! {
+                    biased;
+                    _ = changes.changed() => {}
+                    _ = tokio::time::sleep_until(deadline) => {}
+                }
+            }
+        }
+    }
+
+    pub(crate) async fn close_all_for_window(&self, window: &Window) -> Result<(), CommandError> {
+        let drained = self.reset()?;
+        self.notify_change();
+        for record in drained {
+            close_record_webview(window, record).await;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn shutdown(&self) {
+        self.closing.store(true, Ordering::Release);
+        self.notify_change();
+        let reaper = self
+            .registry
+            .lock()
+            .ok()
+            .and_then(|mut registry| registry.reaper.take());
+        if let Some(reaper) = reaper {
+            let _ = reaper.await;
+        }
+    }
+
+    #[cfg(test)]
+    fn has_reaper(&self) -> bool {
+        self.registry.lock().ok().is_some_and(|registry| {
+            registry
+                .reaper
+                .as_ref()
+                .is_some_and(|handle| !handle.is_finished())
+        })
     }
 
     fn owns(&self, tab_id: &str, generation: u64) -> Result<bool, CommandError> {
@@ -424,6 +763,29 @@ fn constrained_bounds(
     .constrained(size.width, size.height)
 }
 
+async fn close_record_webview(window: &Window, record: BrowserRecord) {
+    if let Some(webview) = window.get_webview(&record.label) {
+        #[cfg(windows)]
+        if let Some(token) = record.history_token {
+            history::detach_history_token(token, &webview).await;
+        }
+        let _ = webview.close();
+    }
+}
+
+pub(crate) fn reset_window(webview: &Webview) {
+    let app = webview.app_handle().clone();
+    let window = webview.window();
+    if window.label() != "main" {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        if let Some(state) = app.try_state::<AppState>() {
+            let _ = state.browser.close_all_for_window(&window).await;
+        }
+    });
+}
+
 fn browser_webview(
     window: &Window,
     manager: &BrowserManager,
@@ -587,7 +949,15 @@ pub async fn browser_tab_open(
         .attach_history(&tab_id, &webview, on_event)
         .await
     {
-        Ok(snapshot) => Ok(snapshot),
+        Ok(snapshot) => {
+            state
+                .browser
+                .mark_visibility(&tab_id, request.visible, tokio::time::Instant::now());
+            if !request.visible {
+                state.browser.ensure_reaper_running(&window);
+            }
+            Ok(snapshot)
+        }
         Err(error) => {
             #[cfg(windows)]
             if let Ok(Some(record)) = state.browser.remove(&tab_id) {
@@ -611,6 +981,9 @@ pub async fn browser_tab_navigate(
 ) -> Result<(), CommandError> {
     let window = main_window(&webview)?;
     let url = validated_http_url(&request.url)?;
+    state
+        .browser
+        .touch_if_hidden(&request.tab_id, tokio::time::Instant::now());
     browser_webview(&window, &state.browser, &request.tab_id)?
         .navigate(url)
         .map_err(|error| CommandError::internal(error.to_string()))
@@ -627,6 +1000,9 @@ pub async fn browser_tab_history(
         BrowserHistoryDirection::Back => "history.back()",
         BrowserHistoryDirection::Forward => "history.forward()",
     };
+    state
+        .browser
+        .touch_if_hidden(&request.tab_id, tokio::time::Instant::now());
     let child = browser_webview(&window, &state.browser, &request.tab_id)?;
     child
         .eval(script)
@@ -642,6 +1018,9 @@ pub async fn browser_tab_reload(
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
     let window = main_window(&webview)?;
+    state
+        .browser
+        .touch_if_hidden(&request.tab_id, tokio::time::Instant::now());
     browser_webview(&window, &state.browser, &request.tab_id)?
         .reload()
         .map_err(|error| CommandError::internal(error.to_string()))
@@ -654,20 +1033,35 @@ pub async fn browser_tab_set_bounds(
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
     let window = main_window(&webview)?;
-    let bounds = constrained_bounds(&window, &request.bounds)?;
-    let webview = browser_webview(&window, &state.browser, &request.tab_id)?;
-    webview
-        .set_bounds(tauri::Rect {
-            position: tauri::Position::Logical(LogicalPosition::new(bounds.x, bounds.y)),
-            size: tauri::Size::Logical(LogicalSize::new(bounds.width, bounds.height)),
-        })
-        .map_err(|error| CommandError::internal(error.to_string()))?;
-    if request.visible {
-        webview.show()
-    } else {
-        webview.hide()
-    }
-    .map_err(|error| CommandError::internal(error.to_string()))
+    state
+        .browser
+        .set_bounds(
+            &request.tab_id,
+            request.visible,
+            async |label| {
+                let bounds = constrained_bounds(&window, &request.bounds)?;
+                let webview = window
+                    .get_webview(label)
+                    .ok_or_else(|| CommandError::not_found("Browser webview"))?;
+                webview
+                    .set_bounds(tauri::Rect {
+                        position: tauri::Position::Logical(LogicalPosition::new(
+                            bounds.x, bounds.y,
+                        )),
+                        size: tauri::Size::Logical(LogicalSize::new(bounds.width, bounds.height)),
+                    })
+                    .and_then(|_| {
+                        if request.visible {
+                            webview.show()
+                        } else {
+                            webview.hide()
+                        }
+                    })
+                    .map_err(|error| CommandError::internal(error.to_string()))
+            },
+            || state.browser.ensure_reaper_running(&window),
+        )
+        .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -691,6 +1085,7 @@ pub async fn browser_tab_close(
         .browser
         .remove(&request.tab_id)?
         .ok_or_else(|| CommandError::not_found("Browser tab"))?;
+    state.browser.notify_change();
     Ok(())
 }
 
@@ -700,16 +1095,7 @@ pub async fn browser_tabs_reset(
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
     let window = main_window(&webview)?;
-    for record in state.browser.reset()? {
-        if let Some(webview) = window.get_webview(&record.label) {
-            #[cfg(windows)]
-            if let Some(token) = record.history_token {
-                history::detach_history_token(token, &webview).await;
-            }
-            let _ = webview.close();
-        }
-    }
-    Ok(())
+    state.browser.close_all_for_window(&window).await
 }
 
 #[cfg(test)]
@@ -885,5 +1271,206 @@ mod tests {
         manager.remove(&tab_ids[0]).unwrap().unwrap();
         assert!(manager.reserve(&url).is_ok());
         assert_eq!(manager.reset().unwrap().len(), MAX_BROWSER_TABS);
+    }
+
+    #[test]
+    fn fresh_manager_starts_without_tabs_or_reaper() {
+        let manager = BrowserManager::new(PathBuf::from("browser-test-profile"));
+        assert!(!manager.has_reaper());
+        assert!(manager.registry.lock().unwrap().tabs.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_reaper_destroys_hidden_tabs_after_ttl_without_disturbing_visible_tabs() {
+        let manager =
+            BrowserManager::with_idle_ttl(PathBuf::from("profile"), Duration::from_millis(50));
+        let closed = Arc::new(Mutex::new(Vec::<String>::new()));
+        let spawn_reaper = || {
+            let closed = closed.clone();
+            manager.ensure_reaper_with_closer(move |record| {
+                let closed = closed.clone();
+                async move {
+                    closed.lock().unwrap().push(record.label);
+                }
+            });
+        };
+
+        let url = validated_http_url("https://example.com").unwrap();
+        let (hidden_tab, _) = manager.reserve(&url).unwrap();
+        let (visible_tab, _) = manager.reserve(&url).unwrap();
+        let now = tokio::time::Instant::now();
+
+        assert!(manager.mark_visibility(&hidden_tab.tab_id, false, now));
+        assert!(manager.mark_visibility(&visible_tab.tab_id, true, now));
+        spawn_reaper();
+        assert!(manager.has_reaper());
+
+        // Repeated hidden updates must not postpone the original idle deadline.
+        tokio::time::advance(Duration::from_millis(30)).await;
+        assert!(manager.mark_visibility(
+            &hidden_tab.tab_id,
+            false,
+            now + Duration::from_millis(30)
+        ));
+        tokio::task::yield_now().await;
+        assert!(closed.lock().unwrap().is_empty());
+
+        // Advancing the remaining 20ms reaps the hidden tab and exits the reaper because the remaining tab is visible.
+        tokio::time::advance(Duration::from_millis(20)).await;
+        tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
+        assert_eq!(
+            closed.lock().unwrap().as_slice(),
+            &[format!("browser-{}", hidden_tab.tab_id)]
+        );
+        assert!(manager.label(&hidden_tab.tab_id).is_err());
+        assert!(manager.label(&visible_tab.tab_id).is_ok());
+        assert!(!manager.has_reaper());
+
+        // Even far past TTL, the visible tab remains alive.
+        tokio::time::advance(Duration::from_secs(600)).await;
+        assert!(manager.label(&visible_tab.tab_id).is_ok());
+
+        // Showing a hidden tab before TTL cancels reaping and lets the reaper exit cleanly.
+        assert!(manager.mark_visibility(&visible_tab.tab_id, false, tokio::time::Instant::now()));
+        spawn_reaper();
+        assert!(manager.has_reaper());
+        tokio::time::advance(Duration::from_millis(25)).await;
+        assert!(manager.mark_visibility(&visible_tab.tab_id, true, tokio::time::Instant::now()));
+        tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
+        assert!(!manager.has_reaper());
+        assert!(manager.label(&visible_tab.tab_id).is_ok());
+        assert_eq!(closed.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn browser_manager_shutdown_stops_sleeping_reaper_immediately() {
+        let manager =
+            BrowserManager::with_idle_ttl(PathBuf::from("profile"), Duration::from_secs(600));
+        let url = validated_http_url("https://example.com").unwrap();
+        let (tab, _) = manager.reserve(&url).unwrap();
+        assert!(manager.mark_visibility(&tab.tab_id, false, tokio::time::Instant::now()));
+        manager.ensure_reaper_with_closer(|_| async {});
+        assert!(manager.has_reaper());
+
+        tokio::time::timeout(Duration::from_millis(50), manager.shutdown())
+            .await
+            .expect("shutdown stopped sleeping browser reaper promptly");
+        assert!(!manager.has_reaper());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remounted_panel_show_keeps_native_tab_visible_past_idle_ttl() {
+        let manager = BrowserManager::new(PathBuf::from("profile"));
+        let url = validated_http_url("https://example.com").unwrap();
+        let (tab, _) = manager.reserve(&url).unwrap();
+        let now = tokio::time::Instant::now();
+        assert!(manager.mark_visibility(&tab.tab_id, true, now));
+        let native_visible = std::cell::Cell::new(true);
+        let (finish_hide, hide_finished) = tokio::sync::oneshot::channel();
+
+        // Chat A leaves for B. The native child is hidden, but the hide command
+        // has yet to commit its registry update.
+        let mut hide = std::pin::pin!(manager.set_bounds(
+            &tab.tab_id,
+            false,
+            async |_| {
+                native_visible.set(false);
+                hide_finished.await.unwrap();
+                Ok(())
+            },
+            || {},
+        ));
+        tokio::select! {
+            biased;
+            result = &mut hide => panic!("hide completed before release: {result:?}"),
+            () = std::future::ready(()) => {}
+        }
+        assert!(!native_visible.get());
+
+        // Chat A remounts and asks to show the same native child.
+        let mut show = std::pin::pin!(manager.set_bounds(
+            &tab.tab_id,
+            true,
+            async |_| {
+                native_visible.set(true);
+                Ok(())
+            },
+            || {},
+        ));
+        let early_show = tokio::select! {
+            biased;
+            result = &mut show => Some(result),
+            () = std::future::ready(()) => None,
+        };
+        finish_hide.send(()).unwrap();
+        hide.await.unwrap();
+        let overlapped = early_show.is_some();
+        match early_show {
+            Some(result) => result.unwrap(),
+            None => show.await.unwrap(),
+        }
+
+        assert!(native_visible.get());
+        let ttl = DEFAULT_HIDDEN_TAB_IDLE_TTL;
+        let mut registry = manager.registry.lock().unwrap();
+        assert!(registry.take_expired_hidden(ttl, now + ttl).is_empty());
+        let record = &registry.tabs[&tab.tab_id];
+        assert!(record.visible);
+        assert!(record.hidden_since.is_none());
+        assert!(!overlapped);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn set_bounds_show_races_atomically_with_reaping_and_removal() {
+        let manager =
+            BrowserManager::with_idle_ttl(PathBuf::from("profile"), Duration::from_millis(50));
+        let url = validated_http_url("https://example.com").unwrap();
+        let (tab, _) = manager.reserve(&url).unwrap();
+        let now = tokio::time::Instant::now();
+        assert!(manager.mark_visibility(&tab.tab_id, false, now));
+        manager.ensure_reaper_with_closer(|_| async {});
+
+        // Winning show before the TTL expires claims visibility atomically so the
+        // reaper cannot evict the tab while native set_bounds/show runs.
+        let transition = manager
+            .begin_set_bounds(&tab.tab_id, true)
+            .expect("tab is still alive before TTL");
+        tokio::time::advance(Duration::from_millis(100)).await;
+        tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
+        assert!(manager.label(&tab.tab_id).is_ok());
+        assert!(!manager.has_reaper());
+
+        // Rolling back a failed show restores the hidden state and reaper deadline.
+        assert!(manager
+            .finish_set_bounds(transition, false, tokio::time::Instant::now())
+            .unwrap());
+        manager.ensure_reaper_with_closer(|_| async {});
+        assert!(manager.has_reaper());
+
+        // Once the reaper evicts the tab, showing it returns not_found instead of Ok.
+        tokio::time::advance(Duration::from_millis(10)).await;
+        tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
+        let err = match manager.begin_set_bounds(&tab.tab_id, true) {
+            Err(err) => err,
+            Ok(_) => panic!("reaped tab must reject set_bounds/show"),
+        };
+        assert_eq!(err.code.as_str(), "not_found");
+
+        // Concurrent removal/reset between begin_set_bounds and finish_set_bounds fails closed.
+        for visible in [true, false] {
+            let (tab_removed, _) = manager.reserve(&url).unwrap();
+            let in_flight = manager
+                .begin_set_bounds(&tab_removed.tab_id, visible)
+                .unwrap();
+            let _ = manager.reset().unwrap();
+            let err = manager
+                .finish_set_bounds(in_flight, true, tokio::time::Instant::now())
+                .unwrap_err();
+            assert_eq!(err.code.as_str(), "not_found");
+        }
     }
 }

@@ -5,6 +5,10 @@ Loupist is a local-first financial research desktop app. It never trades.
 Start with `git status --short`. Preserve other sessions' edits and window ownership.
 Use `python3 scripts/guide.py <topic>` to find a section, then pass its
 `path#heading` back to read it. [Browse by area](docs/README.md).
+Cross-layer consumers live in
+[When changing X, also check Y](docs/dev/repository-guidance.md#when-changing-x-also-check-y).
+`scripts/guide.py` returns at most twelve sections, heading matches first.
+Open that table before searching the code.
 Update the owning section when behavior or a durable decision changes.
 When replacing a path, remove its obsolete implementation and dedicated tests.
 Preserve behavior coverage through the current entry point. Use the

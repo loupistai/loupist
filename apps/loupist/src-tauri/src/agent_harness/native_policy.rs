@@ -330,7 +330,7 @@ impl NativeRoots {
         self
     }
 
-    #[cfg(windows)]
+    #[cfg(all(windows, test))]
     pub(crate) fn with_python_workspace(
         mut self,
         declared: &Path,

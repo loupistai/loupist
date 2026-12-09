@@ -5,6 +5,7 @@ import type { ChatThread, ScheduledTaskListItem } from "../../types";
 import { readSentence } from "../assets/assetText";
 import { rowsFromFeed, worldChangeStatus } from "../assets/worldChanges";
 import { listingExchange } from "../assets/listingExchange";
+import { formatRowPreview } from "./briefFormat";
 import { scheduledTaskTitle, unreadableTask } from "./scheduledPresentation";
 
 type SecurityType = keyof typeof resources.en.briefings.following.securityType;
@@ -53,16 +54,23 @@ export function questionSubject(name: string, ticker?: string | null) {
 }
 
 /** Concise 1-line highlight of what the agent has learned about an asset, or null when none yet. */
-export function assetRowHighlight(page: AssetPage | null | undefined): string | null {
+export function assetRowHighlight(
+  page: AssetPage | null | undefined,
+  options?: { assetNames?: readonly string[]; language?: string },
+): string | null {
   if (!page) return null;
   if (page.read?.latestMove) {
-    const text = readSentence(page.read).text.trim();
+    const text = formatRowPreview(readSentence(page.read).text, options);
     if (text) return text;
   }
   const feedRows = rowsFromFeed(page.sinceRead?.changes ?? [], page.sinceRead?.lens ?? []);
-  const firstFeed = feedRows[0];
-  if (firstFeed) return [worldChangeStatus(firstFeed), firstFeed.proposition].filter(Boolean).join(" · ");
-  const firstReason = page.reasons[0]?.text?.trim();
+  for (const feed of feedRows) {
+    const cleaned = formatRowPreview(feed.proposition, options);
+    if (!cleaned) continue;
+    const combined = [worldChangeStatus(feed), cleaned].filter(Boolean).join(" · ");
+    if (combined) return combined;
+  }
+  const firstReason = formatRowPreview(page.reasons[0]?.text, options);
   return firstReason || null;
 }
 

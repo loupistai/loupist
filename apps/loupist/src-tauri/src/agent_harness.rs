@@ -1447,7 +1447,7 @@ pub fn attach_relevant_memory(envelope: &str, relevant: &[RelevantMemoryPointer]
     {
         if protocol.get("active").and_then(Value::as_bool) == Some(true) {
             protocol.insert("relevant".into(), json!(relevant));
-            protocol.insert("relevantHint".into(), json!("These are discovery pointers, not reads or receipts. Exact-read with the supplied tool and readArgs before relying on a match; say when a pointer does not apply. Pointers do not authorize Journals or citations."));
+            protocol.insert("relevantHint".into(), json!("These are discovery pointers, not reads or receipts. Exact-read with the supplied tool and readArgs before relying on a match; note a gap only when a missing or inapplicable pointer affects the requested finding. Pointers do not authorize Journals or citations."));
         }
     }
     value.to_string()
@@ -2847,5 +2847,29 @@ mod tests {
             );
             assert_eq!(policy.memory_proposal_budget > 0, write);
         }
+    }
+
+    #[test]
+    fn attach_relevant_memory_scopes_gap_reporting_to_requested_finding() {
+        let envelope = serde_json::json!({
+            "memory_protocol": {
+                "active": true
+            }
+        })
+        .to_string();
+        let pointer = RelevantMemoryPointer {
+            later_notes: Vec::new(),
+            kind: "lens".into(),
+            title: "Sample".into(),
+            as_of: "2026-01-01".into(),
+            snippet: "Snippet".into(),
+            tool: "lens_read".into(),
+            read_args: serde_json::json!({ "recordId": "rec_1" }),
+        };
+        let updated: Value =
+            serde_json::from_str(&attach_relevant_memory(&envelope, &[pointer])).unwrap();
+        let hint = updated["memory_protocol"]["relevantHint"].as_str().unwrap();
+        assert!(hint.contains("affects the requested finding"), "{hint}");
+        assert!(!hint.contains("say when a pointer does not apply"));
     }
 }

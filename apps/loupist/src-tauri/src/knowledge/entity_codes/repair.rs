@@ -8,7 +8,7 @@
 //! trailing capital is all they share ("Google AI", "Meta AI"), stay as the
 //! model resolved them.
 //!
-//! Bounds: the pass reads the World being sealed (at most 10,000 nodes) once
+//! Bounds: the pass reads the World being sealed (at most the node limit) once
 //! per round, compares only nodes that share a code value, and reads growth
 //! events only when two nodes share a code. Each round that merges removes at
 //! least one node, and a round without a merge ends the pass, so a second pass

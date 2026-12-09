@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use super::authority::{require_edit, require_record, OwnedRecordState};
 use super::canonical::{canonical_string, from_json, revision_digest, to_value};
 use super::error::{KnowledgeError, KnowledgeResult};
 use super::model::{
     mint_id, validate_digest, validate_knowledge_id, validate_optional_knowledge_id, validate_time,
-    EvidenceRevision, RecordKind, RecordRevision,
+    EvidenceRevision, RecordKind, RecordRevision, MAX_WORLD_SNAPSHOT_BYTES,
 };
 
 #[derive(Debug, Clone)]
@@ -109,6 +109,67 @@ pub(super) fn normalize_dependencies(
     Ok(normalized)
 }
 
+/// Widest `created_at_ms` encoding: serial type 6 and an 8-byte body.
+const SQLITE_WIDE_INTEGER_SERIAL: u64 = 6;
+const SQLITE_WIDE_INTEGER_BODY: usize = 8;
+/// Header and cell bytes the record-size formula does not model. A payload that
+/// passes is still inside `SQLITE_LIMIT_LENGTH` when SQLite encodes the row.
+const SQLITE_RECORD_FRAMING_MARGIN: usize = 32;
+
+fn sqlite_varint_len(mut value: u64) -> usize {
+    let mut len = 1;
+    while value >= 128 && len < 9 {
+        value >>= 7;
+        len += 1;
+    }
+    len
+}
+
+fn text_serial_len(bytes: usize) -> usize {
+    sqlite_varint_len((bytes as u64).saturating_mul(2).saturating_add(13))
+}
+
+/// SQLite record bytes for the text payload, the other text columns, and one
+/// widest integer. The header-size varint is included.
+fn sqlite_text_row_bytes(payload_bytes: usize, sibling_text_bytes: &[usize]) -> usize {
+    let mut serial = text_serial_len(payload_bytes) + sqlite_varint_len(SQLITE_WIDE_INTEGER_SERIAL);
+    let mut body = payload_bytes + SQLITE_WIDE_INTEGER_BODY;
+    for sibling in sibling_text_bytes {
+        serial += text_serial_len(*sibling);
+        body += *sibling;
+    }
+    let mut header = serial.saturating_add(1);
+    loop {
+        let next = serial.saturating_add(sqlite_varint_len(header as u64));
+        if next == header {
+            return header + body;
+        }
+        header = next;
+    }
+}
+
+/// Refuse a World snapshot before SQLite binds it. Exactly 900 MB is allowed.
+/// The whole revision or snapshot row, not only the JSON, must fit in
+/// `SQLITE_LIMIT_LENGTH` (equal to the limit is legal; one byte over is not).
+pub(super) fn ensure_world_snapshot_fits(
+    connection: &Connection,
+    payload_bytes: usize,
+    sibling_text_bytes: &[usize],
+) -> KnowledgeResult<()> {
+    if payload_bytes > MAX_WORLD_SNAPSHOT_BYTES {
+        return Err(KnowledgeError::Invalid("world snapshot is too large"));
+    }
+    let sqlite_limit =
+        usize::try_from(connection.limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH)?)
+            .unwrap_or(0);
+    let row = sqlite_text_row_bytes(payload_bytes, sibling_text_bytes)
+        .saturating_add(SQLITE_RECORD_FRAMING_MARGIN);
+    if payload_bytes > sqlite_limit || row > sqlite_limit {
+        return Err(KnowledgeError::Invalid("world snapshot is too large"));
+    }
+    Ok(())
+}
+
 pub(super) fn current_head(
     tx: &Transaction<'_>,
     record_id: &str,
@@ -146,6 +207,18 @@ pub(super) fn publish_revision(
     let revision_id = mint_id("rev");
     let payload_json = canonical_string(payload);
     let dependency_json = canonical_string(&to_value(&dependencies)?);
+    if module.kind == RecordKind::World {
+        ensure_world_snapshot_fits(
+            tx,
+            payload_json.len(),
+            &[
+                revision_id.len(),
+                module.record_id.len(),
+                digest.len(),
+                dependency_json.len(),
+            ],
+        )?;
+    }
     // The transaction replaces the current document atomically. Readers never
     // observe a missing head, and rollback restores the previous body in full.
     if let Some(previous) = &head {
@@ -380,4 +453,179 @@ pub(super) fn advance_read_incarnation(tx: &Transaction<'_>, owner: &str) -> Kno
     )?;
     super::world_store::known::clear_for_mutation(tx);
     Ok(())
+}
+
+#[cfg(test)]
+mod snapshot_row_tests {
+    use super::ensure_world_snapshot_fits;
+
+    const LIMIT: i32 = 64_000;
+
+    fn limited() -> rusqlite::Connection {
+        let connection = rusqlite::Connection::open_in_memory().expect("memory");
+        connection
+            .set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH, LIMIT)
+            .expect("limit");
+        connection
+    }
+
+    fn too_big(error: &rusqlite::Error) -> bool {
+        matches!(
+            error,
+            rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error {
+                    code: rusqlite::ErrorCode::TooBig,
+                    ..
+                },
+                _
+            )
+        )
+    }
+
+    fn largest_accepted(connection: &rusqlite::Connection, siblings: &[usize]) -> usize {
+        let mut low = 0usize;
+        let mut high = usize::try_from(LIMIT).unwrap();
+        while low < high {
+            let mid = low + (high - low).div_ceil(2);
+            if ensure_world_snapshot_fits(connection, mid, siblings).is_ok() {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        low
+    }
+
+    #[test]
+    fn revision_and_snapshot_rows_commit_or_are_refused_before_sqlite_toobig() {
+        let revision_siblings = [36usize, 36, 64, 2];
+        let snapshot_siblings = [36usize, 36, 36, 64];
+        let revision_id = format!("rev_{}", "a".repeat(32));
+        let record_id = format!("rec_{}", "b".repeat(32));
+        let digest = "c".repeat(64);
+        let snapshot_id = format!("snp_{}", "d".repeat(32));
+        assert_eq!(revision_id.len(), 36);
+        assert_eq!(record_id.len(), 36);
+        assert_eq!(digest.len(), 64);
+        assert_eq!(snapshot_id.len(), 36);
+
+        prove_revision(&revision_id, &record_id, &digest, &revision_siblings);
+        prove_snapshot(
+            &snapshot_id,
+            &record_id,
+            &revision_id,
+            &digest,
+            &snapshot_siblings,
+        );
+    }
+
+    fn prove_revision(revision_id: &str, record_id: &str, digest: &str, siblings: &[usize]) {
+        let connection = limited();
+        connection
+            .execute_batch(
+                "CREATE TABLE knowledge_record_revisions (
+                    revision_id TEXT PRIMARY KEY NOT NULL,
+                    record_id TEXT NOT NULL,
+                    revision_digest TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    dependency_json TEXT NOT NULL,
+                    created_at_ms INTEGER NOT NULL
+                );",
+            )
+            .expect("schema");
+        let overflow = "x".repeat(63_999);
+        assert!(ensure_world_snapshot_fits(&connection, overflow.len(), siblings).is_err());
+        let unguarded = connection.execute(
+            "INSERT INTO knowledge_record_revisions (
+                revision_id, record_id, revision_digest, payload_json, dependency_json, created_at_ms
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![revision_id, record_id, digest, overflow, "[]", i64::MAX],
+        );
+        assert!(too_big(
+            &unguarded.expect_err("unguarded overflow must fail")
+        ));
+
+        let accepted = largest_accepted(&connection, siblings);
+        let payload = "y".repeat(accepted);
+        assert!(ensure_world_snapshot_fits(&connection, payload.len(), siblings).is_ok());
+        assert!(ensure_world_snapshot_fits(&connection, payload.len() + 1, siblings).is_err());
+        let tx = connection.unchecked_transaction().expect("begin");
+        tx.execute(
+            "INSERT INTO knowledge_record_revisions (
+                revision_id, record_id, revision_digest, payload_json, dependency_json, created_at_ms
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![revision_id, record_id, digest, payload, "[]", i64::MAX],
+        )
+        .expect("accepted payload steps");
+        tx.commit().expect("commit");
+        let stored: i64 = connection
+            .query_row(
+                "SELECT length(CAST(payload_json AS BLOB)) FROM knowledge_record_revisions",
+                [],
+                |row| row.get(0),
+            )
+            .expect("stored");
+        assert_eq!(stored, i64::try_from(accepted).unwrap());
+    }
+
+    fn prove_snapshot(
+        snapshot_id: &str,
+        record_id: &str,
+        revision_id: &str,
+        digest: &str,
+        siblings: &[usize],
+    ) {
+        let connection = limited();
+        connection
+            .execute_batch(
+                "CREATE TABLE knowledge_world_snapshots (
+                    snapshot_id TEXT PRIMARY KEY NOT NULL,
+                    record_id TEXT NOT NULL,
+                    revision_id TEXT NOT NULL,
+                    revision_digest TEXT NOT NULL,
+                    snapshot_json TEXT NOT NULL,
+                    created_at_ms INTEGER NOT NULL
+                );",
+            )
+            .expect("schema");
+        let overflow = "x".repeat(63_999);
+        assert!(ensure_world_snapshot_fits(&connection, overflow.len(), siblings).is_err());
+        let unguarded = connection.execute(
+            "INSERT INTO knowledge_world_snapshots (
+                snapshot_id, record_id, revision_id, revision_digest, snapshot_json, created_at_ms
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![
+                snapshot_id,
+                record_id,
+                revision_id,
+                digest,
+                overflow,
+                i64::MAX
+            ],
+        );
+        assert!(too_big(
+            &unguarded.expect_err("unguarded overflow must fail")
+        ));
+
+        let accepted = largest_accepted(&connection, siblings);
+        let payload = "y".repeat(accepted);
+        assert!(ensure_world_snapshot_fits(&connection, payload.len(), siblings).is_ok());
+        assert!(ensure_world_snapshot_fits(&connection, payload.len() + 1, siblings).is_err());
+        let tx = connection.unchecked_transaction().expect("begin");
+        tx.execute(
+            "INSERT INTO knowledge_world_snapshots (
+                snapshot_id, record_id, revision_id, revision_digest, snapshot_json, created_at_ms
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![
+                snapshot_id,
+                record_id,
+                revision_id,
+                digest,
+                payload,
+                i64::MAX
+            ],
+        )
+        .expect("accepted payload steps");
+        tx.commit().expect("commit");
+    }
 }

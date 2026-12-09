@@ -3,7 +3,7 @@ import { botNewsDue } from "../../chat/morningMessage";
 import { lastSeenAt, useCurrentVisit } from "../../app/loupistVisit";
 import type { ChatVersionSummary } from "../../contracts/chat";
 import i18n, { useTranslation } from "@/i18n";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Conversation,
   ConversationContent,
@@ -140,7 +140,7 @@ type Props = {
   sendScrollToken?: number;
 };
 
-export function ChatConversation({
+export const ChatConversation = memo(function ChatConversation({
   onQuote,
   active = true,
   messages,
@@ -592,10 +592,9 @@ export function ChatConversation({
             <ThreadDelivery message={message} failureKind={deliveryFailures.get(message.id)} loupistName={loupistName} />
           ) : message.handoff ? (
             <ThreadHandoff message={message} loupistName={loupistName} />
-          ) : message.host_composed && (message.offers?.length || message.ask) ? (
+          ) : isStandaloneCardPost(message) ? (
             <ThreadCards host message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} />
           ) : (
-            <>
             <ChatMessageCard
               bridge={bridge}
               active={active}
@@ -649,8 +648,6 @@ export function ChatConversation({
               onDeepKeepLearning={message.deep && !message.schedule_receipts?.some(isLearningHandoffQuestion) ? keepLearning(index) : undefined}
               deepKeepLearningBlocked={keepLearningBlocked}
             />
-            {primary && (message.offers?.length || message.ask) ? <ThreadCards message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} /> : null}
-            </>
           )}
           {(message.delivery || message.handoff) && (message.offers?.length || message.ask)
             ? <ThreadCards message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} /> : null}
@@ -706,7 +703,7 @@ export function ChatConversation({
     </Conversation>
     </BotScheduleTasks.Provider></ChatSurfaceProvider>
   );
-}
+});
 
 /**
  * The thread as turns: each question (not a steer) starts one and holds every
@@ -725,3 +722,7 @@ function turnGroups(entries: readonly DisplayEntry[]): Array<{ start: number | n
 /** An answer that draws a chart or table card, whose Ask button waits while a reply runs. */
 const hasCards = (message: ChatMessage) => message.role === "assistant" && (Boolean(message.artifact_refs?.length)
   || (message.progress?.items ?? []).some((item) => item.kind === "tool" && (item.toolName === "chart_publish" || item.toolName === "grid_publish")));
+
+/** Scheduled offers and asks posted directly to Bot carry a host-assigned bot-card ID. */
+const isStandaloneCardPost = (message: ChatMessage) => message.role === "assistant" && message.status === "complete" && message.host_composed
+  && message.id.startsWith("bot-card-") && Boolean(message.offers?.length || message.ask);

@@ -2,7 +2,7 @@ import i18n from "@/i18n";
 import type { AssetsGrid, ChatEvidenceRef, GridCell, GridEmptyCell, GridEmptyReason, GridValueCell } from "../types";
 import { citedPlainText } from "./citedText";
 import { evidenceProvenance } from "./evidence";
-import { exportFootnote, needsChecking } from "./numberChecks";
+import { exportFootnote, hasFigureDifference, isVerifiedFigure } from "./numberChecks";
 import { providerName } from "../lib/marketProviderName";
 
 /**
@@ -52,7 +52,7 @@ export function sortedRows(grid: AssetsGrid, sort: GridSort): number[] {
 /** Linked value cells and cells to check, for the caption. */
 export function gridCounts(grid: AssetsGrid) {
   const values = grid.cells.flat().filter(isValueCell);
-  return { linked: values.length, toCheck: values.filter((cell) => needsChecking(cell.check)).length };
+  return { linked: values.filter((cell) => isVerifiedFigure(cell.check)).length, differences: values.filter((cell) => hasFigureDifference(cell.check)).map((cell) => cell.check) };
 }
 
 // One number in an amount, with more than two decimals: "₩32.765719조", "$394.3281bn".

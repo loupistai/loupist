@@ -362,6 +362,7 @@
     "overlayEmpty": "“{{title}}” hasn't been applied to anything yet. Ask a question in Chat and your Loupist will use it.",
     "disclosure": "AI can be wrong. Not a licensed financial adviser.",
     "close": "Close inspector",
+    "resizeInspector": "Resize World inspector",
     "more": "More",
     "less": "Less",
     "detailError": "Couldn’t load the details.",

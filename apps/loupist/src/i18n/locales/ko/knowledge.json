@@ -356,6 +356,7 @@
     "overlayEmpty": "“{{title}}” 렌즈는 아직 적용된 곳이 없습니다. 대화에서 질문하면 Loupist가 이 렌즈를 활용합니다.",
     "disclosure": "AI는 틀릴 수 있습니다. 투자자문업자가 아닙니다.",
     "close": "상세 정보 닫기",
+    "resizeInspector": "월드 상세 정보 너비 조절",
     "more": "더 보기",
     "less": "접기",
     "detailError": "상세 정보를 불러오지 못했습니다.",

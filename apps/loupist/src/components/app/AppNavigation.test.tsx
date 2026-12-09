@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import i18n from "@/i18n";
 import userEvent from "@testing-library/user-event";
 import { SidebarProvider } from "@/components/ui/sidebar";
@@ -294,6 +294,7 @@ it("places the top-left Loupist switcher tooltip below the button instead of via
   const switcher = screen.getByTestId("loupist-header-identity");
   expect(switcher).not.toHaveAttribute("title");
 
+  fireEvent.focus(window);
   await user.hover(switcher);
   const tooltip = await screen.findByRole("tooltip");
   expect(tooltip).toHaveTextContent("Switch Loupist, its settings or a new one");
@@ -304,4 +305,149 @@ it("places the top-left Loupist switcher tooltip below the button instead of via
   fireEvent.keyDown(switcher, { key: "Enter" });
   expect(await screen.findByRole("menuitem", { name: "New Loupist" })).toBeVisible();
   expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+it("opens the icon-rail switcher tooltip below the trigger", async () => {
+  const user = userEvent.setup();
+  renderNav({}, false);
+  const switcher = screen.getByTestId("loupist-header-identity");
+  expect(switcher).not.toHaveAttribute("title");
+  fireEvent.focus(window);
+  await user.hover(switcher);
+  const tooltip = await screen.findByRole("tooltip");
+  expect(tooltip.closest('[data-slot="tooltip-content"]')).toHaveAttribute("data-side", "bottom");
+});
+
+it.each(["window blur", "element blur", "pointer leave", "Escape"])("cancels pending switcher hover on %s", reason => {
+  vi.useFakeTimers();
+  try {
+    renderNav();
+    const trigger = screen.getByTestId("loupist-header-identity");
+    fireEvent.focus(window);
+    fireEvent.pointerMove(trigger, { pointerType: "mouse" });
+    act(() => vi.advanceTimersByTime(150));
+    if (reason === "window blur") fireEvent.blur(window);
+    if (reason === "element blur") fireEvent.blur(trigger);
+    if (reason === "pointer leave") fireEvent.pointerLeave(trigger);
+    if (reason === "Escape") fireEvent.keyDown(window, { key: "Escape" });
+    act(() => vi.advanceTimersByTime(300));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    fireEvent.focus(window);
+    fireEvent.pointerMove(trigger, { pointerType: "mouse" });
+    act(() => vi.advanceTimersByTime(300));
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Switch Loupist");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps sidebar search and icon controls free of native title tooltips over traffic lights, showing search tooltip only when collapsed", async () => {
+  const user = userEvent.setup();
+  const onSearch = vi.fn();
+  const { rerender } = renderNav({ onSearch });
+
+  const searchBtn = document.querySelector<HTMLButtonElement>(".navigation-search")!;
+  const filterBtn = screen.getByTestId("navigation-session-filter");
+  const newBtn = screen.getByTestId("navigation-new");
+  const settingsBtn = document.getElementById("main-tab-settings")!;
+
+  for (const el of [searchBtn, filterBtn, newBtn, settingsBtn]) {
+    expect(el).not.toHaveAttribute("title");
+  }
+
+  // Expanded sidebar already displays Search + shortcut inline, so hovering emits no redundant tooltip.
+  await user.hover(searchBtn);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 320)); });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  await user.unhover(searchBtn);
+
+  // Collapsed rail shows a right-positioned Radix tooltip for Search, never a native title over traffic lights.
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  const clientWidthSpy = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1280);
+  const clientHeightSpy = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(820);
+  try {
+    rerender(
+      <SidebarProvider open={false}>
+        <AppNavigation
+          tab="chat"
+          selectedLoupist={loupist}
+          loupists={[loupist]}
+          runningLoupists={new Set()}
+          unreadCounts={{}}
+          onSelectLoupist={vi.fn()}
+          onCreateLoupist={vi.fn()}
+          onLoupistSettings={vi.fn()}
+          loading={false}
+          threadsByLoupist={{ [loupist.id]: [makeThread(`home-${loupist.id}`, "Bot", "2026-10-30T00:00:00Z", { home: true })] }}
+          activeThreadId={`home-${loupist.id}`}
+          runningThreadKeys={new Set()}
+          savingThreadKeys={new Set()}
+          settingsSection="model"
+          updateAvailable={false}
+          onTabChange={vi.fn()}
+          onSettingsSectionChange={vi.fn()}
+          onExitSettings={vi.fn()}
+          onCreateThread={vi.fn()}
+          onSelectThread={vi.fn()}
+          onRenameThread={vi.fn()}
+          onDeleteThread={vi.fn()}
+          onSearch={onSearch}
+        />
+      </SidebarProvider>,
+    );
+    const collapsedSearch = document.querySelector<HTMLButtonElement>(".navigation-search")!;
+    vi.spyOn(collapsedSearch, "getBoundingClientRect").mockReturnValue({
+      x: 16, y: 92, left: 16, top: 92, right: 56, bottom: 126, width: 40, height: 34, toJSON: () => ({}),
+    });
+    expect(collapsedSearch).not.toHaveAttribute("title");
+    await user.hover(collapsedSearch);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent(/^검색 /);
+    expect(tooltip.closest('[data-slot="tooltip-content"]')).toHaveAttribute("data-side", "right");
+
+    // Clicking search immediately closes the tooltip so it never lingers across views.
+    await user.click(collapsedSearch);
+    expect(onSearch).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+
+    // Hovering again then switching tabs also clears any open sidebar tooltip immediately.
+    await user.unhover(collapsedSearch);
+    await user.hover(collapsedSearch);
+    await screen.findByRole("tooltip");
+    rerender(
+      <SidebarProvider open={false}>
+        <AppNavigation
+          tab="following"
+          selectedLoupist={loupist}
+          loupists={[loupist]}
+          runningLoupists={new Set()}
+          unreadCounts={{}}
+          onSelectLoupist={vi.fn()}
+          onCreateLoupist={vi.fn()}
+          onLoupistSettings={vi.fn()}
+          loading={false}
+          threadsByLoupist={{ [loupist.id]: [makeThread(`home-${loupist.id}`, "Bot", "2026-10-30T00:00:00Z", { home: true })] }}
+          activeThreadId={`home-${loupist.id}`}
+          runningThreadKeys={new Set()}
+          savingThreadKeys={new Set()}
+          settingsSection="model"
+          updateAvailable={false}
+          onTabChange={vi.fn()}
+          onSettingsSectionChange={vi.fn()}
+          onExitSettings={vi.fn()}
+          onCreateThread={vi.fn()}
+          onSelectThread={vi.fn()}
+          onRenameThread={vi.fn()}
+          onDeleteThread={vi.fn()}
+          onSearch={onSearch}
+        />
+      </SidebarProvider>,
+    );
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+  } finally {
+    clientWidthSpy.mockRestore();
+    clientHeightSpy.mockRestore();
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
 });

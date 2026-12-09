@@ -523,8 +523,9 @@ pub(in crate::knowledge) fn claim_empty_successor(
             return Ok(None);
         };
         require_world_write(tx, &job.loupist_id, &job.world_record_id, head)?;
-        let (nodes, claims) = world_store::live_size(tx, &job.loupist_id, &job.world_record_id)?;
-        if world_extract::world_is_full(nodes, claims) {
+        let (nodes, claims, snapshot_bytes) =
+            world_store::live_size(tx, &job.loupist_id, &job.world_record_id)?;
+        if world_extract::world_is_full(nodes, claims, snapshot_bytes) {
             return Ok(None);
         }
         if let GraphJobClaim::Acquired(job) =
@@ -674,8 +675,9 @@ pub(in crate::knowledge) fn active_phase_inputs(
         return Ok(false);
     }
     if world.head_revision_id.as_deref() != Some(&live.world_revision_id) {
-        let (nodes, claims) = world_store::live_size(tx, &live.loupist_id, &live.world_record_id)?;
-        if world_extract::world_is_full(nodes, claims) {
+        let (nodes, claims, snapshot_bytes) =
+            world_store::live_size(tx, &live.loupist_id, &live.world_record_id)?;
+        if world_extract::world_is_full(nodes, claims, snapshot_bytes) {
             return Ok(false);
         }
     }

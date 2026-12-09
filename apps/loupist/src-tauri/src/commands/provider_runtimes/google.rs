@@ -1,11 +1,10 @@
-//! Personal Antigravity sessions use the official agent's ACP pipe. Chat supplies
-//! text only; the runtime owns the account and its private profile.
+//! Personal Antigravity sessions use the official agent's ACP pipe and the
+//! turn-scoped Loupist MCP bridge; the runtime owns the account and its private profile.
+pub(crate) mod inference;
+
 use super::acp::{Acp, GeminiModel};
+use crate::app::{AppArtifacts, AppState, CommandError};
 use crate::providers::support::ProviderSupportLease;
-use crate::{
-    app::{AppState, CommandError},
-    domain::ChatMessage,
-};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -23,10 +22,12 @@ type Writer = tokio::fs::File;
 type Wire = Acp<BufReader<Reader>, Writer>;
 
 pub(crate) const PROVIDER: &str = "google-antigravity";
+const MODEL_SNAPSHOT_LIMIT: u64 = 64 * 1024;
 
 pub(in crate::commands) struct Client {
     wire: Wire,
     pub model: GeminiModel,
+    pub thinking_level: String,
     process: Process,
     _account: tokio::sync::OwnedRwLockReadGuard<()>,
     support: crate::providers::support::ProviderSupportCoordinator,
@@ -53,6 +54,17 @@ pub(super) fn unconfirmed_exit(error: impl std::fmt::Display) -> io::Error {
 }
 
 impl Process {
+    pub(super) fn pid(&self) -> Option<u32> {
+        #[cfg(unix)]
+        {
+            self.child.id()
+        }
+        #[cfg(windows)]
+        {
+            None
+        }
+    }
+
     fn pipes(&mut self) -> io::Result<(Reader, Writer)> {
         #[cfg(unix)]
         {
@@ -127,30 +139,43 @@ impl Process {
 impl Client {
     pub(in crate::commands) async fn close(self, stop: bool) -> io::Result<()> {
         let Self {
-            wire,
+            mut wire,
             process,
             _account,
             support,
             ..
         } = self;
+        if !stop {
+            let _ = wire.close_session().await;
+        }
         drop(wire);
         let result = close_owned(process, stop, &support).await;
         drop(_account);
         result
     }
-    pub(in crate::commands) async fn prompt(
+
+    pub(in crate::commands) async fn send_prompt_blocks(
         &mut self,
-        messages: &[ChatMessage],
-        current: &str,
-        delta: impl FnMut(&str) -> io::Result<()>,
-    ) -> io::Result<()> {
-        self.wire.prompt(messages, current, delta).await
+        blocks: &[super::acp::AcpPromptBlock],
+    ) -> io::Result<u64> {
+        self.wire.send_prompt_blocks(blocks).await
+    }
+
+    pub(in crate::commands) async fn read_next_prompt_message(
+        &mut self,
+        prompt_id: u64,
+    ) -> io::Result<super::acp::AcpMessage> {
+        self.wire.read_next_prompt_message(prompt_id).await
+    }
+
+    pub(in crate::commands) async fn cancel_session(&mut self) -> io::Result<()> {
+        self.wire.cancel_session().await
     }
 }
 
 #[cfg(windows)]
 pub(super) async fn check_windows(path: &Path) -> io::Result<()> {
-    let process = super::windows::spawn(path.to_owned(), None, false)
+    let process = super::windows::spawn(path.to_owned(), None, false, None)
         .await
         .map_err(|e| io::Error::new(e.kind(), format!("Windows AppContainer preparation: {e}")))?;
     check_offline(process).await
@@ -177,11 +202,95 @@ pub(super) async fn check_offline(mut process: Process) -> io::Result<()> {
     result
 }
 
+pub(super) fn runtime_dir_in(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join("official-clients/google-personal")
+}
+
 pub(super) fn runtime_dir(state: &AppState) -> PathBuf {
-    state
-        .artifacts
-        .app_data_dir
-        .join("official-clients/google-personal")
+    runtime_dir_in(&state.artifacts.app_data_dir)
+}
+
+pub(crate) fn is_connected_in_app_dir(app_data_dir: &Path) -> bool {
+    models(&runtime_dir_in(app_data_dir)).is_ok_and(|models| !models.is_empty())
+}
+
+pub(crate) fn is_connected(state: &AppState) -> bool {
+    is_connected_in_app_dir(&state.artifacts.app_data_dir)
+}
+
+/// Current platform client presence. The sandbox launcher verifies the pinned executable at use.
+pub(crate) fn runtime_available(_app_data_dir: &Path) -> bool {
+    #[cfg(all(test, unix))]
+    if _app_data_dir.join("fixtures/antigravity-acp").is_file() {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::home_dir().is_some_and(|home| {
+            super::client_location(super::OfficialClient::Agy, &home, None).is_file()
+        })
+    }
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .is_some_and(|local| {
+                super::client_location(super::OfficialClient::Agy, &local, Some(&local)).is_file()
+            })
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        false
+    }
+}
+
+pub(crate) fn include_models(
+    catalog: &mut crate::providers::catalog::ModelCatalog,
+    app_data_dir: &Path,
+) {
+    catalog.models.retain(|model| model.provider != PROVIDER);
+    catalog.models.extend(configured_models(app_data_dir));
+}
+
+pub(crate) fn configured_models(
+    app_data_dir: &Path,
+) -> Vec<crate::providers::catalog::ConfiguredModel> {
+    let Ok(models) = models(&runtime_dir_in(app_data_dir)) else {
+        return Vec::new();
+    };
+    models
+        .into_iter()
+        .map(|model| {
+            let mut thinking_levels: Vec<String> =
+                model.thinking_levels().map(str::to_owned).collect();
+            if thinking_levels.is_empty() {
+                thinking_levels.push("off".into());
+            }
+            let reasoning = thinking_levels.len() > 1;
+            let input = if model.supports_images {
+                vec!["text".into(), "image".into()]
+            } else {
+                vec!["text".into()]
+            };
+            crate::providers::catalog::ConfiguredModel {
+                id: format!("{PROVIDER}/{}", model.id),
+                name: model.name,
+                provider: PROVIDER.to_owned(),
+                model: model.id,
+                input,
+                reasoning,
+                context_window: model.context_window.unwrap_or(1_048_576),
+                max_tokens: model.max_tokens.unwrap_or(65_536),
+                thinking_levels,
+                thinking_level_map: model
+                    .thinking_level_map
+                    .into_iter()
+                    .map(|(level, value)| (level, Some(value)))
+                    .collect(),
+                run_controls: vec![],
+            }
+        })
+        .collect()
 }
 
 pub(in crate::commands) fn offered(state: &AppState, id: &str) -> bool {
@@ -195,9 +304,74 @@ pub(crate) fn has_offered_profile(state: &AppState, model_profile_id: &str) -> b
         .is_some_and(|id| offered(state, id))
 }
 
+fn unavailable() -> CommandError {
+    CommandError::new(
+        "provider_unavailable",
+        "Connect the official Google Antigravity client and choose an available Gemini model.",
+    )
+}
+
+pub(in crate::commands) fn validate_thinking_level<'a>(
+    state: &AppState,
+    model_id: &str,
+    level: &'a str,
+) -> Result<Option<&'a str>, CommandError> {
+    thinking_level_in(&state.artifacts.app_data_dir, model_id, level)
+}
+
+fn thinking_level_in<'a>(
+    app_data_dir: &Path,
+    model_id: &str,
+    level: &'a str,
+) -> Result<Option<&'a str>, CommandError> {
+    let model = models(&runtime_dir_in(app_data_dir))
+        .ok()
+        .and_then(|models| models.into_iter().find(|model| model.id == model_id))
+        .ok_or_else(unavailable)?;
+    if level.is_empty() || (level == "off" && model.thinking_level_map.is_empty()) {
+        return Ok(None);
+    }
+    if model.thinking_levels().any(|known| known == level) {
+        return Ok(Some(level));
+    }
+    Err(CommandError::invalid(
+        "The selected Gemini thinking level is unavailable.",
+    ))
+}
+
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64", debug_assertions))]
 pub(in crate::commands) async fn open(
     state: &AppState,
     model_id: &str,
+    thinking_level: &str,
+    cancel: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<Client, CommandError> {
+    open_inner(state, model_id, thinking_level, None, cancel).await
+}
+
+pub(in crate::commands) async fn open_for_turn(
+    state: &AppState,
+    model_id: &str,
+    thinking_level: &str,
+    system_prompt_append: String,
+    bridge: &crate::mcp_bridge::McpBridgeHandle,
+    cancel: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<Client, CommandError> {
+    open_inner(
+        state,
+        model_id,
+        thinking_level,
+        Some((system_prompt_append, bridge)),
+        cancel,
+    )
+    .await
+}
+
+async fn open_inner(
+    state: &AppState,
+    model_id: &str,
+    thinking_level: &str,
+    mcp: Option<(String, &crate::mcp_bridge::McpBridgeHandle)>,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<Client, CommandError> {
     let account = state
@@ -207,42 +381,64 @@ pub(in crate::commands) async fn open(
         .try_read_owned()
         .map_err(|_| CommandError::conflict("The Google connection is changing."))?;
     state.provider_support.ensure_google_process_stopped()?;
-    let unavailable = || {
-        CommandError::new(
-            "provider_unavailable",
-            "Connect the official Google Antigravity client and choose an available Gemini model.",
-        )
-    };
-    if !offered(state, model_id) {
-        return Err(unavailable());
+    if *cancel.borrow() {
+        return Err(CommandError::conflict("The response was stopped"));
     }
+    let level = validate_thinking_level(state, model_id, thinking_level)?;
+    let mcp_socket = mcp
+        .as_ref()
+        .and_then(|(_, bridge)| bridge.socket_path_opt());
     // Windows process creation can finish in a blocking task after Stop. Keep
     // the account and run leases until that child has been observed and closed.
-    let mut process = spawn(state, false).await.map_err(|_| unavailable())?;
+    let mut process = spawn_with_mcp(&state.artifacts, false, mcp_socket)
+        .await
+        .map_err(|_| unavailable())?;
+    if let (Some((_, bridge)), Some(pid)) = (&mcp, process.pid()) {
+        bridge.set_peer_pid(pid);
+    }
+    let session_config =
+        mcp.as_ref().map(
+            |(system_prompt_append, bridge)| super::acp::SessionStartConfig {
+                cwd: process.workspace.clone(),
+                disable_built_in_tools: true,
+                mcp_servers: vec![super::acp::McpServerSpec {
+                    transport_type: "http".to_owned(),
+                    name: "loupist".to_owned(),
+                    url: bridge.mcp_url.clone(),
+                    headers: vec![super::acp::McpHeader {
+                        name: "Authorization".to_owned(),
+                        value: format!("Bearer {}", bridge.token),
+                    }],
+                }],
+                system_prompt_append: system_prompt_append.clone(),
+            },
+        );
     let handshake = async {
         let (reader, writer) = process.pipes()?;
         let mut wire = Acp::new(BufReader::new(reader), writer);
         wire.initialize().await?;
-        let choices = wire.start(&process.workspace).await?;
-        let model = choices
-            .offered
-            .iter()
-            .find(|model| model.id == model_id)
-            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?
-            .clone();
-        wire.select_model(&choices, &model).await?;
-        Ok::<_, io::Error>((wire, model))
+        let choices = match &session_config {
+            Some(cfg) => wire.start_with_config(cfg).await?,
+            None => wire.start(&process.workspace).await?,
+        };
+        let (model, thinking_level) = wire.configure(choices, model_id, level).await?;
+        Ok::<_, io::Error>((wire, model, thinking_level))
     };
     let result = tokio::select! {
         biased;
         _ = cancel.changed() => Err(CommandError::conflict("The response was stopped")),
-        result = tokio::time::timeout(Duration::from_secs(30), handshake) =>
-            result.ok().and_then(Result::ok).ok_or_else(unavailable),
+        result = tokio::time::timeout(Duration::from_secs(30), handshake) => match result {
+            Ok(Ok(configured)) => Ok(configured),
+            Ok(Err(error)) if error.kind() == io::ErrorKind::InvalidInput =>
+                Err(CommandError::invalid(error.to_string())),
+            _ => Err(unavailable()),
+        },
     };
     match result {
-        Ok((wire, model)) => Ok(Client {
+        Ok((wire, model, thinking_level)) => Ok(Client {
             wire,
             model,
+            thinking_level,
             process,
             _account: account,
             support: state.provider_support.clone(),
@@ -272,12 +468,17 @@ async fn close_owned(
 }
 
 async fn spawn(state: &AppState, login: bool) -> io::Result<Process> {
+    spawn_with_mcp(&state.artifacts, login, None).await
+}
+
+async fn spawn_with_mcp(
+    artifacts: &AppArtifacts,
+    login: bool,
+    mcp_socket: Option<&Path>,
+) -> io::Result<Process> {
     #[cfg(all(test, unix))]
     {
-        let binary = state
-            .artifacts
-            .app_data_dir
-            .join("fixtures/antigravity-acp");
+        let binary = artifacts.app_data_dir.join("fixtures/antigravity-acp");
         if binary.is_file() {
             let files = tempfile::tempdir()?;
             let workspace = files.path().to_owned();
@@ -312,9 +513,10 @@ async fn spawn(state: &AppState, login: bool) -> io::Result<Process> {
         );
         super::macos::spawn_chat(
             &installed,
-            &state.artifacts.process_lease_dir,
-            &runtime_dir(state),
+            &artifacts.process_lease_dir,
+            &runtime_dir_in(&artifacts.app_data_dir),
             login,
+            mcp_socket,
         )
         .await
     }
@@ -324,11 +526,17 @@ async fn spawn(state: &AppState, login: bool) -> io::Result<Process> {
             .map(PathBuf::from)
             .ok_or_else(super::control::invalid)?;
         let installed = super::client_location(super::OfficialClient::Agy, &local, Some(&local));
-        super::windows::spawn(installed, Some(runtime_dir(state)), login).await
+        super::windows::spawn(
+            installed,
+            Some(runtime_dir_in(&artifacts.app_data_dir)),
+            login,
+            mcp_socket.map(Path::to_path_buf),
+        )
+        .await
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = (state, login);
+        let _ = (artifacts, login, mcp_socket);
         Err(io::Error::from(io::ErrorKind::Unsupported))
     }
 }
@@ -336,7 +544,7 @@ async fn spawn(state: &AppState, login: bool) -> io::Result<Process> {
 pub(super) fn models(root: &Path) -> io::Result<Vec<GeminiModel>> {
     let bytes = crate::fs::artifact_trust::read_private_regular_file_bounded(
         &root.join("connected-models.json"),
-        64 * 1024,
+        MODEL_SNAPSHOT_LIMIT,
     )
     .map_err(io::Error::other)?;
     Ok(serde_json::from_slice(&bytes)?)
@@ -510,7 +718,8 @@ pub(crate) async fn connect(
             let (reader, writer) = p.pipes()?;
             let mut wire = Acp::new(BufReader::new(reader), writer);
             wire.initialize().await?;
-            Ok(wire.start(&p.workspace).await?.offered)
+            let choices = wire.start(&p.workspace).await?;
+            wire.discover_models(choices).await
         })
         .await?;
         if lease.is_cancelled() {
@@ -520,6 +729,9 @@ pub(crate) async fn connect(
         std::fs::create_dir_all(&root)?;
         let mut file = tempfile::NamedTempFile::new_in(&root)?;
         serde_json::to_writer(&mut file, &offered)?;
+        if file.as_file().metadata()?.len() > MODEL_SNAPSHOT_LIMIT {
+            return Err(super::control::invalid());
+        }
         file.as_file().sync_all()?;
         file.persist(root.join("connected-models.json"))
             .map_err(|error| error.error)?;
@@ -538,7 +750,84 @@ pub(crate) async fn connect(
             "The official Google Antigravity client could not finish connecting.",
         ));
     }
+    let _ = crate::providers::status::record(
+        state,
+        PROVIDER,
+        crate::providers::status::Trigger::Connected(
+            crate::providers::status::CredentialKind::Plan,
+        ),
+    );
     state.model_catalog_view()
+}
+
+pub(crate) async fn refresh_models(state: &AppState) -> Result<(), CommandError> {
+    let _account = state
+        .provider_support
+        .google_account
+        .try_read()
+        .map_err(|_| {
+            CommandError::conflict("Stop the active Google turn before refreshing models.")
+        })?;
+    state.provider_support.ensure_google_process_stopped()?;
+    if !is_connected(state) {
+        return Err(unavailable());
+    }
+    let offered = async {
+        let mut process = spawn(state, false).await?;
+        let discovered = async {
+            let (reader, writer) = process.pipes()?;
+            let mut wire = Acp::new(BufReader::new(reader), writer);
+            tokio::time::timeout(Duration::from_secs(15), wire.initialize())
+                .await
+                .map_err(|_| {
+                    io::Error::new(io::ErrorKind::TimedOut, "ACP initialize deadline")
+                })??;
+            let choices =
+                tokio::time::timeout(Duration::from_secs(15), wire.start(&process.workspace))
+                    .await
+                    .map_err(|_| {
+                        io::Error::new(io::ErrorKind::TimedOut, "ACP session/new deadline")
+                    })??;
+            tokio::time::timeout(Duration::from_secs(30), wire.discover_models(choices))
+                .await
+                .map_err(|_| {
+                    io::Error::new(io::ErrorKind::TimedOut, "ACP model discovery deadline")
+                })?
+        }
+        .await;
+        let _ = close_owned(process, discovered.is_err(), &state.provider_support).await;
+        discovered
+    }
+    .await
+    .map_err(|error| {
+        if error.kind() == io::ErrorKind::PermissionDenied {
+            CommandError::new(
+                "provider_unavailable",
+                "Sign in to Google Antigravity before refreshing models.",
+            )
+        } else {
+            unavailable()
+        }
+    })?;
+    let root = runtime_dir(state);
+    std::fs::create_dir_all(&root).map_err(crate::commands::map_internal)?;
+    let mut file = tempfile::NamedTempFile::new_in(&root).map_err(crate::commands::map_internal)?;
+    serde_json::to_writer(&mut file, &offered).map_err(crate::commands::map_internal)?;
+    if file
+        .as_file()
+        .metadata()
+        .map_err(crate::commands::map_internal)?
+        .len()
+        > MODEL_SNAPSHOT_LIMIT
+    {
+        return Err(crate::commands::map_internal(super::control::invalid()));
+    }
+    file.as_file()
+        .sync_all()
+        .map_err(crate::commands::map_internal)?;
+    file.persist(root.join("connected-models.json"))
+        .map_err(|error| crate::commands::map_internal(error.error))?;
+    Ok(())
 }
 
 pub(crate) fn forget(
@@ -549,7 +838,24 @@ pub(crate) fn forget(
         .google_account
         .try_write()
         .map_err(|_| CommandError::conflict("Stop the active Google turn before disconnecting."))?;
+    if !is_connected(state)
+        && crate::providers::status::load(state, PROVIDER)?
+            .is_some_and(|row| row.state == crate::providers::status::ProviderState::Disconnected)
+    {
+        state
+            .store
+            .provider_status_delete(PROVIDER)
+            .map_err(crate::commands::map_internal)?;
+        return state.model_catalog_view();
+    }
     invalidate_models(state).map_err(crate::commands::map_internal)?;
+    let _ = crate::providers::status::record(
+        state,
+        PROVIDER,
+        crate::providers::status::Trigger::Disconnected(crate::providers::status::used_by(
+            state, PROVIDER,
+        )),
+    );
     state.model_catalog_view()
 }
 
@@ -560,27 +866,38 @@ fn invalidate_models(state: &AppState) -> io::Result<()> {
     }
 }
 
-pub(crate) fn append_models(
-    state: &AppState,
-    view: &mut crate::providers::catalog::ModelCatalogView,
-) {
-    use crate::providers::catalog::{ConfiguredModelView, CredentialSource};
-    if let Ok(models) = models(&runtime_dir(state)) {
-        for model in models {
-            view.models.push(ConfiguredModelView {
-                id: format!("{PROVIDER}/{}", model.id),
-                name: model.name,
-                provider: PROVIDER.to_owned(),
-                model: model.id,
-                input: vec!["text".into()],
-                reasoning: false,
-                context_window: 0,
-                max_tokens: 0,
-                thinking_levels: vec!["off".into()],
-                thinking_level_map: Default::default(),
-                run_controls: vec![],
-                credential_source: CredentialSource::Saved,
-            });
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn v021_connected_models_still_open_the_catalog_without_a_thinking_picker() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::for_persistent_test(temp.path().join("profile"));
+        let root = runtime_dir(&state);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut snapshot = tempfile::NamedTempFile::new_in(&root).unwrap();
+        snapshot
+            .write_all(br#"[{"id":"gemini-fixture-high","name":"Gemini Fixture (High)"}]"#)
+            .unwrap();
+        snapshot
+            .persist(root.join("connected-models.json"))
+            .unwrap();
+        let catalog = state.model_catalog_view().unwrap();
+        let model = catalog
+            .models
+            .iter()
+            .find(|model| model.provider == PROVIDER)
+            .unwrap();
+        assert_eq!(model.id, "google-antigravity/gemini-fixture-high");
+        assert_eq!(model.thinking_levels, ["off"]);
+        assert!(!model.reasoning);
+        assert!(model.thinking_level_map.is_empty());
+        assert_eq!(
+            validate_thinking_level(&state, &model.model, "off").unwrap(),
+            None
+        );
+        assert!(validate_thinking_level(&state, &model.model, "high").is_err());
     }
 }

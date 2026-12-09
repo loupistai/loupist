@@ -14,7 +14,7 @@ use super::model::{
     CONFLICTS_WITH_CLAIM, END_BASIS, MAX_WORLD_CLAIMS, MAX_WORLD_NODES, REOPENED_BY_SPAN,
     SUPERSEDED_BY_CLAIM, SUPERSEDED_BY_SPAN,
 };
-use super::revision::{normalize_dependencies, publish_revision};
+use super::revision::{ensure_world_snapshot_fits, normalize_dependencies, publish_revision};
 use super::world_episodes::WorldEpisode;
 use super::world_filter::{filter as filter_world, WorldFilters};
 use super::world_store::{self, Snapshot, Store, Tier};
@@ -1117,6 +1117,16 @@ pub(super) fn insert_snapshot(
     snapshot_json: &str,
     at_ms: i64,
 ) -> KnowledgeResult<()> {
+    ensure_world_snapshot_fits(
+        tx,
+        snapshot_json.len(),
+        &[
+            snapshot_id.len(),
+            record_id.len(),
+            revision_id.len(),
+            revision_digest.len(),
+        ],
+    )?;
     tx.execute(
         "INSERT INTO knowledge_world_snapshots (
             snapshot_id, record_id, revision_id, revision_digest, snapshot_json, created_at_ms

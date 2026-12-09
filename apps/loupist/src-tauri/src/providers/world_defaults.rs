@@ -134,7 +134,10 @@ impl Offered {
                 self.view.models.iter().find(|model| {
                     model.provider == provider
                         && model.model == candidate.id
-                        && model.thinking_levels.contains(&candidate.thinking_level)
+                        && (model.thinking_levels.contains(&candidate.thinking_level)
+                            || (model.provider
+                                == crate::commands::provider_runtimes::google::PROVIDER
+                                && !model.thinking_levels.is_empty()))
                         && self.usable(model)
                         && !self.hidden(model)
                 })
@@ -148,7 +151,13 @@ impl Offered {
                     profile_id: model.id.clone(),
                     provider: model.provider.clone(),
                     model: model.model.clone(),
-                    thinking_level: candidate.thinking_level.clone(),
+                    // Personal catalogs can offer fixed tiers or a narrower effort picker.
+                    thinking_level: model
+                        .thinking_levels
+                        .iter()
+                        .find(|level| **level == candidate.thinking_level)
+                        .unwrap_or(&model.thinking_levels[0])
+                        .clone(),
                     run_options: model
                         .run_controls
                         .iter()
@@ -180,7 +189,7 @@ impl WorldModels {
     }
 
     pub(crate) fn from_parts(
-        catalog: ModelCatalog,
+        mut catalog: ModelCatalog,
         agent_data_dir: &Path,
         app_data_dir: &Path,
         store: Arc<SqliteStore>,
@@ -192,6 +201,7 @@ impl WorldModels {
             .into_iter()
             .collect(),
         };
+        crate::commands::provider_runtimes::google::include_models(&mut catalog, app_data_dir);
         let view = catalog_view(&catalog, agent_data_dir, &visibility)?;
         let statuses = crate::providers::status::rows(&store);
         let chat_auto_provider = crate::providers::auto::resolve(&view, &catalog, &statuses)

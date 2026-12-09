@@ -166,8 +166,7 @@ impl AppToolExecutor {
         let as_of = effective_as_of(policy, &Value::Null)?;
         let asset_id = asset.asset_id.clone();
         let (mut result, since_ms, revision) = commands::with_assets(&self.state, &self.loupist_id, false, |tx| {
-            // A first agent read can inspect an empty page without persisting it.
-            assets::ensure_asset_page(tx, &self.loupist_id, &asset, crate::commands::now_ms())?;
+            // A first agent read inspects an empty page read-only without persisting it.
             let moved_at: Option<i64> = if as_of.is_none() {
                 tx.query_row(
                     "SELECT MAX(at_ms) FROM knowledge_asset_moves WHERE loupist_id = ?1 AND asset_id = ?2",
@@ -179,8 +178,8 @@ impl AppToolExecutor {
             };
             let mut result = assets::model_read(tx, &self.loupist_id, asset, as_of)?;
             result["exists"] = json!(true);
-            let revision=assets::get_page(tx,&self.loupist_id,&asset_id)?.map(|p|p.revision);
-            Ok((result, moved_at.unwrap_or(0),revision))
+            let revision = assets::get_page(tx, &self.loupist_id, &asset_id)?.map(|p| p.revision);
+            Ok((result, moved_at.unwrap_or(0), revision))
         })
         .map_err(command_error)?;
         if as_of.is_none() {
@@ -529,5 +528,116 @@ impl AppToolExecutor {
 impl ToolCapture {
     pub(in crate::commands) fn as_of_turn(&self) -> bool {
         self.turn_as_of.is_some() || self.as_of_turn.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::broker::{ToolExecutor as _, ToolMethod, ToolPolicy};
+
+    #[tokio::test]
+    async fn asset_page_read_succeeds_in_query_only_folder_read_transaction() {
+        let root = tempfile::tempdir().unwrap();
+        let loupist_id = "loupist-asset-read-ro";
+        let state = AppState::for_folder_test(root.path().join("app"));
+        crate::test_fixtures::create_folder_loupist(
+            &state.store,
+            loupist_id,
+            &root.path().join("workspace"),
+        );
+        state
+            .store
+            .create_chat(&crate::test_fixtures::chat_session("chat-ro", loupist_id))
+            .unwrap();
+
+        let nvda = state
+            .store
+            .seed_followed_listing(loupist_id, "NVDA", "NASDAQ", Some("NVIDIA"))
+            .unwrap();
+        let btc = state
+            .store
+            .seed_followed_listing(loupist_id, "BTC-USD", "CRYPTO", Some("Bitcoin"))
+            .unwrap();
+
+        // Confirm the folder read connection truly enforces PRAGMA query_only = ON.
+        {
+            let reader = state.store.lock_loupist_read(loupist_id).unwrap();
+            let query_only: i64 = reader
+                .query_row("PRAGMA query_only", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(query_only, 1);
+            assert!(reader
+                .execute(
+                    "INSERT OR IGNORE INTO knowledge_asset_pages(loupist_id,asset_id,display_name,created_at_ms,revision) VALUES(?1,?2,?3,1,1)",
+                    rusqlite::params![loupist_id, nvda.asset_id, nvda.name],
+                )
+                .is_err());
+        }
+
+        let executor = AppToolExecutor {
+            state: state.clone(),
+            capture: Arc::new(ToolCapture::default()),
+            loupist_id: loupist_id.to_owned(),
+            capability_ids: BTreeSet::new(),
+        };
+        let policy = ToolPolicy {
+            loupist_id: loupist_id.to_owned(),
+            session_id: "chat-ro".to_owned(),
+            use_memory: true,
+            propose_memory_updates: false,
+            memory_proposal_budget: 0,
+            as_of: None,
+            display_currency: None,
+        };
+
+        // 1. Freshly followed assets with no knowledge_asset_pages row yet.
+        for (query, expected) in [("NVDA", &nvda), ("BTC-USD", &btc)] {
+            let read = executor
+                .execute(&policy, ToolMethod::AssetPageRead, json!({"asset": query}))
+                .await
+                .unwrap();
+            assert_eq!(read["exists"], json!(true));
+            assert_eq!(read["assetId"], json!(expected.asset_id));
+            assert_eq!(read["name"], json!(expected.name));
+            assert_eq!(read["reasons"], json!([]));
+            assert_eq!(read["lines"], json!([]));
+            assert!(read.get("revision").is_none());
+        }
+
+        // Neither read persisted a page row.
+        let persisted = commands::with_assets(&state, loupist_id, false, |tx| {
+            assets::list_pages(tx, loupist_id)
+        })
+        .unwrap();
+        assert!(persisted.is_empty());
+
+        // 2. Persisted page row survives restart and still reads cleanly under query_only.
+        commands::with_assets(&state, loupist_id, true, |tx| {
+            assets::ensure_asset_page(tx, loupist_id, &nvda, 100)?;
+            Ok(())
+        })
+        .unwrap();
+        drop(executor);
+        state.close_for_restart_test();
+
+        let reopened = AppState::for_folder_test(root.path().join("app"));
+        let reopened_executor = AppToolExecutor {
+            state: reopened,
+            capture: Arc::new(ToolCapture::default()),
+            loupist_id: loupist_id.to_owned(),
+            capability_ids: BTreeSet::new(),
+        };
+        let after_restart = reopened_executor
+            .execute(
+                &policy,
+                ToolMethod::AssetPageRead,
+                json!({"assetId": nvda.asset_id}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(after_restart["exists"], json!(true));
+        assert_eq!(after_restart["assetId"], json!(nvda.asset_id));
+        assert_eq!(after_restart["revision"], json!(1));
     }
 }
