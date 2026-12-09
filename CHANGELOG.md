@@ -2,7 +2,7 @@
 
 ## 0.2.3 - 2026-12-09
 
-- On macOS, Loupist verifies the Google Antigravity client's signature before its first instruction runs. Sign-in explains when the installed client cannot be verified.
+- Google Antigravity sign-in verifies the installed client before it runs using Google’s Apple Developer ID on macOS and its Google LLC Authenticode signature on Windows. Official Windows client updates can pass verification without a new Loupist release.
 - Korean equity quotes from Korea Investment & Securities show prices in won, including previously saved quotes. Following recognizes equivalent KOSDAQ, KOSPI, and KONEX labels and keeps index levels free of currency symbols.
 - Loupist checks for updates on launch if the last successful check was at least 15 minutes ago, and every four hours while open. Check for Updates checks immediately. Available updates appear beside Settings even when the sidebar is collapsed.
 - On Windows and Linux, menu labels and actions update in place, keeping the window steady as their state changes.

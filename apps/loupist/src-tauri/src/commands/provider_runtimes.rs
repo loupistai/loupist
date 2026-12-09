@@ -10,6 +10,8 @@ mod isolated_test;
 mod macos;
 #[cfg(windows)]
 mod windows;
+#[cfg(any(windows, test))]
+mod windows_agy;
 
 #[derive(Clone, Copy, serde::Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]

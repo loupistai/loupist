@@ -291,27 +291,63 @@ pub(super) async fn spawn(
         .map_err(io::Error::other)?
 }
 
-fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<Process> {
+fn verification_error(error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::InvalidData {
+        control::unsupported_client_error()
+    } else {
+        error
+    }
+}
+
+fn stage_agy(installed: &Path, executable: &Path) -> io::Result<()> {
+    let _source_parents = crate::fs::windows::open_parent_directories_no_reparse(installed)
+        .map_err(verification_error)?;
+    let source = control::open_installed_client(OfficialClient::Agy, installed)
+        .map_err(verification_error)?;
+    let mut output = File::create_new(executable)?;
+    control::copy_bounded(source, &mut output).map_err(verification_error)?;
+    output.sync_all()
+}
+
+fn pin_verified_agy(executable: &Path) -> io::Result<File> {
+    // FILE_SHARE_READ excludes writes, renames and deletion. Launch retains this handle
+    // and the parent directory guards until the job has exited.
+    let mut pinned =
+        crate::fs::windows::open_regular_no_reparse(executable).map_err(verification_error)?;
+    super::windows_agy::verify(executable, &mut pinned).map_err(verification_error)?;
+    Ok(pinned)
+}
+
+pub(super) fn copy_verified_agy(installed: &Path, target: impl io::Write) -> io::Result<()> {
+    use io::Seek;
     let files = tempfile::tempdir()?;
+    let base = files.path().join("runtime");
+    let _guards = create_runtime(&base)?;
+    let executable = base.join("client.exe");
+    stage_agy(installed, &executable)?;
+    let mut pinned = pin_verified_agy(&executable)?;
+    pinned.rewind()?;
+    control::copy_bounded(pinned, target)
+}
+
+fn create_runtime(base: &Path) -> io::Result<Vec<File>> {
     // Start the private staging tree with a protected DACL at creation. Keep
     // every ancestor pinned until the process stops so path-based Windows
     // process creation observes the same verified files.
     use crate::fs::windows::{
-        open_child_no_reparse, open_directory_no_reparse, open_parent_directories_no_reparse,
-        open_regular_no_reparse, private_directory_security,
+        open_child_no_reparse, open_parent_directories_no_reparse, private_directory_security,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
     };
-    let base = files.path().join("runtime");
-    let mut guards = open_parent_directories_no_reparse(&base)?;
+    let mut guards = open_parent_directories_no_reparse(base)?;
     let descriptor = private_directory_security()?;
     // SAFETY: the descriptor owns all referenced fields. FILE_CREATE never
     // opens an existing object; FILE_DIRECTORY_FILE rejects other object types.
     let root = unsafe {
         open_child_no_reparse(
             guards.last().ok_or_else(control::invalid)?,
-            OsStr::new("runtime"),
+            base.file_name().ok_or_else(control::invalid)?,
             FILE_TRAVERSE,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             2,
@@ -320,6 +356,16 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
         )
     }?;
     guards.push(root);
+    Ok(guards)
+}
+
+fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<Process> {
+    use crate::fs::windows::{
+        open_directory_no_reparse, open_parent_directories_no_reparse, open_regular_no_reparse,
+    };
+    let files = tempfile::tempdir()?;
+    let base = files.path().join("runtime");
+    let mut guards = create_runtime(&base)?;
     let executable = base.join("client.exe");
     let workspace = base.join("work");
     let home = base.join("home");
@@ -334,15 +380,7 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
         ),
         None => format!("Loupist.Check.{}", uuid::Uuid::new_v4().simple()),
     };
-    let mut output = File::create_new(&executable)?;
-    control::copy_verified(OfficialClient::Agy, installed, &mut output).map_err(|e| {
-        if e.kind() == io::ErrorKind::InvalidData {
-            control::unsupported_client_error()
-        } else {
-            io::Error::new(e.kind(), format!("Windows client digest verification: {e}"))
-        }
-    })?;
-    drop(output);
+    stage_agy(installed, &executable)?;
     let package = Package::open(&name, account.is_none())?;
     let user = crate::broker::current_user_sid_string()?;
     let sid = package.sid_text()?;
@@ -355,6 +393,7 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
         std::fs::create_dir(home.join(name))?;
     }
     permissions(&executable, &user, &sid, "GRGX")?;
+    guards.push(pin_verified_agy(&executable)?);
     if !profile.try_exists()? {
         let parent = profile.parent().ok_or_else(control::invalid)?;
         if account.is_some() {
@@ -392,7 +431,6 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
     }
     guards.extend(open_parent_directories_no_reparse(&profile)?);
     guards.push(open_directory_no_reparse(&profile)?);
-    guards.push(open_regular_no_reparse(&executable)?);
     for (name, expected, legacy_v1) in [
         (
             "config/agents/loupist-chat/agent.md",

@@ -187,7 +187,25 @@ async fn official_client_answers_the_app_control_channel() {
     let path = PathBuf::from(std::env::var_os("LOUPIST_TEST_OFFICIAL_BINARY").unwrap());
     #[cfg(windows)]
     if matches!(client, OfficialClient::Agy) {
-        // The normal host path already verifies and stages its own private copy.
+        use std::io::{Read, Seek, SeekFrom, Write};
+        copy_verified(client, &path, io::sink()).expect("official Authenticode copy failed");
+        // Alter an Authenticode-covered DOS reserved byte without changing the PE or
+        // certificate table headers. The publisher is identical but the signature must fail.
+        let mut changed = tempfile::NamedTempFile::new().unwrap();
+        io::copy(
+            &mut std::fs::File::open(&path).unwrap(),
+            changed.as_file_mut(),
+        )
+        .unwrap();
+        changed.seek(SeekFrom::Start(0x28)).unwrap();
+        let mut byte = [0];
+        changed.read_exact(&mut byte).unwrap();
+        changed.seek(SeekFrom::Start(0x28)).unwrap();
+        changed.write_all(&[byte[0] ^ 1]).unwrap();
+        let changed_path = changed.into_temp_path();
+        let err = copy_verified(client, &changed_path, io::sink()).unwrap_err();
+        assert!(super::control::is_unsupported_client_error(&err), "{err}");
+
         super::google::check_windows(&path)
             .await
             .expect("Windows ACP host did not finish the offline protocol");

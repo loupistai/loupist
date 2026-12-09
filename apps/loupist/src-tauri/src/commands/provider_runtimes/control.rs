@@ -1,7 +1,8 @@
-//! Verify an installed official client before staging or executing it.
+//! Verify an installed official client before executing it.
 //! On macOS, `agy` is staged into a private non-writable file and verified
 //! against Google LLC's Apple Developer ID signature (`EQHXZ8M8AV`), bundle
 //! identifier (`cli`), Hardened Runtime flag, and native Mach-O architecture.
+//! Windows verifies the staged native PE with Authenticode and pins it through job exit.
 //! This entry point has no message, tool, credential, path or CLI argument input.
 use super::{client_location, OfficialClient};
 use crate::app::CommandError;
@@ -165,7 +166,10 @@ pub(super) fn invalid() -> io::Error {
     io::Error::from(io::ErrorKind::InvalidData)
 }
 
-fn open_installed_client(client: OfficialClient, installed: &Path) -> io::Result<std::fs::File> {
+pub(super) fn open_installed_client(
+    client: OfficialClient,
+    installed: &Path,
+) -> io::Result<std::fs::File> {
     #[cfg(windows)]
     {
         let _ = client;
@@ -201,8 +205,11 @@ fn open_installed_client(client: OfficialClient, installed: &Path) -> io::Result
     }
 }
 
-#[cfg(target_os = "macos")]
-fn copy_bounded(mut source: std::fs::File, mut target: impl io::Write) -> io::Result<()> {
+#[cfg(any(target_os = "macos", windows))]
+pub(super) fn copy_bounded(
+    mut source: std::fs::File,
+    mut target: impl io::Write,
+) -> io::Result<()> {
     use std::io::Read;
     let metadata = source.metadata()?;
     if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_CLIENT_BYTES {
@@ -749,16 +756,25 @@ pub(super) fn copy_verified(
         return copy_bounded(verified.pinned, target);
     }
 
-    use sha2::{Sha256, Sha512};
+    #[cfg(windows)]
+    if matches!(client, OfficialClient::Agy) {
+        return super::windows::copy_verified_agy(installed, target);
+    }
+
+    use sha2::Sha256;
     let source = open_installed_client(client, installed)?;
     // Unknown versions remain available through the vendor's own CLI.
     match (std::env::consts::OS, std::env::consts::ARCH, client) {
-        ("windows", "x86_64", OfficialClient::Agy) => copy_pinned::<Sha512>(source, target,
-            "e1fed5a7e87a1235822a3714f898481bffa0597be98fa72bc6b1fce7e31930daf1b0d47c1d6ba949202d8853862551b3c9ab382d7c935a7af0e1d0bbc646f2e5")?,
-        ("windows", "x86_64", OfficialClient::Claude) => copy_pinned::<Sha256>(source, target,
-            "e6652f9170a07df45f1db3e0520f1df0f7b385181ff74f70f49398a67b5fd320")?,
-        ("macos", "aarch64", OfficialClient::Claude) => copy_pinned::<Sha256>(source, target,
-            "5b8214f8f082f3187420b27b4063b9b4f4d9412cd66ea436d6d1966ad582700f")?,
+        ("windows", "x86_64", OfficialClient::Claude) => copy_pinned::<Sha256>(
+            source,
+            target,
+            "e6652f9170a07df45f1db3e0520f1df0f7b385181ff74f70f49398a67b5fd320",
+        )?,
+        ("macos", "aarch64", OfficialClient::Claude) => copy_pinned::<Sha256>(
+            source,
+            target,
+            "5b8214f8f082f3187420b27b4063b9b4f4d9412cd66ea436d6d1966ad582700f",
+        )?,
         _ => return Err(invalid()),
     }
     Ok(())

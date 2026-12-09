@@ -11,9 +11,9 @@ foreach ($name in @("claude", "agy")) {
       $algorithm = "SHA256"
       $digest = "e6652f9170a07df45f1db3e0520f1df0f7b385181ff74f70f49398a67b5fd320"
     } else {
-      $url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/windows-x64/cli_windows_x64.exe"
+      $url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.27-6126849739325440/windows-x64/cli_windows_x64.exe"
       $algorithm = "SHA512"
-      $digest = "e1fed5a7e87a1235822a3714f898481bffa0597be98fa72bc6b1fce7e31930daf1b0d47c1d6ba949202d8853862551b3c9ab382d7c935a7af0e1d0bbc646f2e5"
+      $digest = "de9b1eb9e7d32996152a3432ad3a6eadce4ca29ee60356e002a6d16849ffc15976bc8b3455d2289b2b661ec31c35e7ad7efb8cd58ecd495df73499493cdd0b39"
     }
     curl.exe --fail --location --retry 2 --max-time 240 --output $binary $url
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
