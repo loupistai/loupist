@@ -58,6 +58,62 @@ function renderNav(overrides: Partial<Parameters<typeof AppNavigation>[0]> = {},
   return { ...view, onAllSessions };
 }
 
+it("shows a compact update badge beside Settings, including the collapsed rail and Korean", async () => {
+  const { rerender } = renderNav({ updateAvailable: true });
+  const settings = document.getElementById("main-tab-settings")!;
+  const badge = settings.querySelector(".shell-update-badge");
+  expect(badge).toHaveTextContent("Update");
+  expect(settings).toHaveAccessibleName("Settings, update available");
+  expect(settings.querySelector(".shell-update-dot")).toBeNull();
+
+  rerender(
+    <SidebarProvider open={false}>
+      <AppNavigation
+        tab="chat"
+        selectedLoupist={loupist}
+        loupists={[loupist]}
+        runningLoupists={new Set()}
+        unreadCounts={{}}
+        onSelectLoupist={vi.fn()}
+        onCreateLoupist={vi.fn()}
+        onLoupistSettings={vi.fn()}
+        loading={false}
+        threadsByLoupist={{ [loupist.id]: [makeThread(`home-${loupist.id}`, "Bot", "2026-10-30T00:00:00Z", { home: true })] }}
+        activeThreadId={`home-${loupist.id}`}
+        runningThreadKeys={new Set()}
+        savingThreadKeys={new Set()}
+        settingsSection="model"
+        updateAvailable
+        onTabChange={vi.fn()}
+        onSettingsSectionChange={vi.fn()}
+        onExitSettings={vi.fn()}
+        onCreateThread={vi.fn()}
+        onSelectThread={vi.fn()}
+        onRenameThread={vi.fn()}
+        onDeleteThread={vi.fn()}
+        onSearch={vi.fn()}
+      />
+    </SidebarProvider>,
+  );
+  const collapsed = document.getElementById("main-tab-settings")!;
+  expect(collapsed.closest("[data-collapsible='icon']")).toBeTruthy();
+  expect(collapsed.querySelector(".shell-update-badge")).toHaveTextContent("Update");
+
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  try {
+    expect(document.getElementById("main-tab-settings")!.querySelector(".shell-update-badge")).toHaveTextContent("업데이트");
+    expect(document.getElementById("main-tab-settings")).toHaveAccessibleName("설정, 업데이트 가능");
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
+});
+
+it("shows the update badge on the Updates row in Settings", () => {
+  renderNav({ tab: "settings", settingsSection: "model", updateAvailable: true });
+  const updates = screen.getByRole("button", { name: /^Updates/ });
+  expect(updates.querySelector(".shell-update-badge")).toHaveTextContent("Update");
+});
+
 it("places NeedsAttention below the five primary navigation buttons and above Research sessions", () => {
   const { container } = renderNav({ attentionCount: 3 });
   const nav = container.querySelector<HTMLElement>("[data-testid=loupist-navigation]")!;

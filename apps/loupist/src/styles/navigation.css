@@ -84,7 +84,7 @@ html[data-desktop-platform="macos"] .settings-navigation .navigation-toolbar { d
 .navigation-footer [data-slot="sidebar-menu-button"] { gap: 10px; height: 34px; border-radius: var(--gg-radius-sm); padding-inline: 10px; color: var(--gg-color-text-secondary); font-size: var(--gg-text-control); font-weight: var(--gg-weight-regular); }
 .navigation-footer [data-slot="sidebar-menu-button"]:hover { background: var(--gg-color-bg-hover); color: var(--gg-color-text-primary); }
 .navigation-footer [data-slot="sidebar-menu-button"] svg { color: var(--gg-color-text-tertiary); }
-.shell-update-dot { margin-left: auto; width: var(--gg-space-2); height: var(--gg-space-2); border-radius: var(--gg-radius-full); background: var(--gg-color-accent); }
+.shell-update-badge { display: inline-flex; flex: none; align-items: center; margin-left: auto; padding-block: 0; padding-inline: var(--gg-space-2); border-radius: var(--gg-radius-full); background: var(--gg-color-accent-soft); color: var(--gg-color-accent-ink); font-size: var(--gg-text-caption); font-weight: var(--gg-weight-strong); line-height: var(--gg-leading-meta); white-space: nowrap; }
 .shell-unread { display: inline-flex; justify-content: center; align-items: center; min-width: 18px; height: 18px; margin-inline-start: auto; padding: 0 5px; border-radius: var(--gg-radius-full); background: var(--gg-color-accent); color: var(--gg-color-text-on-accent); font-size: var(--gg-text-caption); font-weight: var(--gg-weight-strong); font-variant-numeric: tabular-nums; }
 
 /* Settings navigation. Its sidebar is the column itself, not the kit's wrapper that the shell
@@ -137,7 +137,7 @@ html[data-desktop-platform="macos"] .settings-navigation .navigation-toolbar { d
 [data-collapsible="icon"] [data-slot="sidebar-header"] { padding-top: var(--gg-space-2); }
 [data-collapsible="icon"] .loupist-header-selector { display: flex; justify-content: center; width: 100%; }
 [data-collapsible="icon"] .loupist-header-identity { justify-content: center; width: 44px; height: 44px; padding: 0; }
-[data-collapsible="icon"] :is(.navigation-command span, .navigation-command kbd, .loupist-list-heading [data-slot="sidebar-group-label"], .loupist-place-key, #main-tab-settings > span) { display: none; }
+[data-collapsible="icon"] :is(.navigation-command span, .navigation-command kbd, .loupist-list-heading [data-slot="sidebar-group-label"], .loupist-place-key, #main-tab-settings > span:not(.shell-update-badge)) { display: none; }
 [data-collapsible="icon"] .navigation-search { flex: none; justify-content: center; width: 40px; padding: 0; }
 [data-collapsible="icon"] .loupist-list-heading { justify-content: center; margin-inline: 0; padding: 0; }
 [data-collapsible="icon"] :is(.loupist-chat-button, #main-tab-settings) { position: relative; justify-content: center; width: 40px !important; height: 34px !important; min-height: 34px; padding: 0 !important; }
@@ -149,7 +149,8 @@ html[data-desktop-platform="macos"] .settings-navigation .navigation-toolbar { d
 [data-collapsible="icon"] .loupist-chat-button > .thread-running { width: var(--gg-space-2); height: var(--gg-space-2); stroke-width: 3; }
 /* The rail keeps the unread count as a dot inside the button's rounded corner, so the icon stays centred and whole. */
 [data-collapsible="icon"] .loupist-chat-button .shell-unread { position: absolute; top: 4px; right: 4px; width: 6px; min-width: 6px; height: 6px; padding: 0; margin: 0; overflow: hidden; color: transparent; }
-[data-collapsible="icon"] #main-tab-settings > .shell-update-dot { display: block; position: absolute; top: var(--gg-space-1); right: var(--gg-space-1); width: 6px; height: 6px; margin: 0; }
+[data-collapsible="icon"] #main-tab-settings:has(> .shell-update-badge) { flex-direction: column; width: auto !important; max-width: calc(100% - var(--gg-space-1)); height: auto !important; gap: var(--gg-space-1); padding: var(--gg-space-1) !important; overflow: visible; }
+[data-collapsible="icon"] #main-tab-settings > .shell-update-badge { display: inline-flex; position: static; margin: 0; max-width: 100%; overflow: visible; text-overflow: clip; }
 
 
 /*

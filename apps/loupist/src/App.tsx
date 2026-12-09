@@ -465,7 +465,10 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     else if (action === "new-chat" && canCreateChat) startNewChat();
     else if (action === "new-loupist") openCreateLoupist();
     else if (isAppDestination(action) && canCreateChat) navigate(action);
-    else if (action === "check-updates") openSettings("updates");
+    else if (action === "check-updates") {
+      openSettings("updates");
+      void appUpdate.checkForUpdates();
+    }
     else if (action === "print-chat" && activeExportThread) exportThread(activeExportThread, "pdf");
     // Use the sidebar's own shortcut so it also toggles the narrow navigation sheet.
     else if (action === "toggle-sidebar" && sidebarCanToggle) window.dispatchEvent(new KeyboardEvent("keydown", { key: GLOBAL_KEYS.sidebar, metaKey: true, ctrlKey: true, bubbles: true }));

@@ -164,7 +164,7 @@ Loupist reads and researches. Every bundled data connector is read-only, and the
 - **Your AI provider** receives your messages and the Sources or saved notes used for an answer or World building. Each message includes your machine's UTC offset and local date (no time zone name or location). *Private chat* still sends messages to your chosen AI provider; local models stay on loopback.
 - **Data services you enable** receive the tickers, names, or queries you look up (asset lookup sends search text to OpenFIGI when enabled).
 - **The web** receives the pages Loupist opens and the searches it runs through your AI provider's search or Exa.
-- **Loupist's maintainers receive nothing**: no Loupist account, no cloud sync, no analytics, and no telemetry. The app checks GitHub for signed updates about once a day and always asks before installing.
+- **Loupist's maintainers receive nothing**: no Loupist account, no cloud sync, no analytics, and no telemetry. The app checks GitHub for signed updates about every 4 hours, and again on launch after at least 15 minutes, and always asks before installing.
 
 <details>
 <summary><b>How the app enforces these boundaries</b></summary>

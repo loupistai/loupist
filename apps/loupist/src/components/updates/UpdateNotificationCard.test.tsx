@@ -93,6 +93,29 @@ describe("UpdateNotificationCard", () => {
     expect(screen.queryByText(/^Loupist 0\.1\.9$/)).not.toBeInTheDocument();
   });
 
+  it("reappears after a blocking overlay closes and stays hidden after Later", () => {
+    const view = render(
+      <UpdateNotificationCard status={offerState} phase="idle" error={null} hidden onInstall={vi.fn()} />,
+    );
+    expect(screen.queryByTestId("update-notification-card")).not.toBeInTheDocument();
+
+    view.rerender(
+      <UpdateNotificationCard status={offerState} phase="idle" error={null} hidden={false} onInstall={vi.fn()} />,
+    );
+    expect(screen.getByTestId("update-notification-card")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    expect(screen.queryByTestId("update-notification-card")).not.toBeInTheDocument();
+
+    view.rerender(
+      <UpdateNotificationCard status={offerState} phase="idle" error={null} hidden onInstall={vi.fn()} />,
+    );
+    view.rerender(
+      <UpdateNotificationCard status={offerState} phase="idle" error={null} hidden={false} onInstall={vi.fn()} />,
+    );
+    expect(screen.queryByTestId("update-notification-card")).not.toBeInTheDocument();
+  });
+
   it("hides when marked hidden (e.g. already on Settings -> Updates or native browser visible)", () => {
     const { rerender } = render(
       <UpdateNotificationCard status={offerState} phase="idle" error={null} hidden onInstall={vi.fn()} />,

@@ -223,6 +223,8 @@ export function AppNavigation({
 
   const attentionEntry = onOpenAttention && <NeedsAttention count={attentionCount} incomplete={attentionIncomplete} compact={iconOnly && tab !== "settings"}
     onOpen={() => { closeMobile(); onOpenAttention(); }} />;
+  const updateBadge = updateAvailable ? <span className="shell-update-badge" data-testid="shell-update-badge" aria-label={i18n.t("app:shell.updateAvailable")}>{i18n.t("app:shell.updateBadge")}</span> : null;
+  const settingsLabel = updateAvailable ? i18n.t("app:shell.settingsWithUpdate") : i18n.t("app:shell.settings");
 
   if (tab === "settings") {
     return (
@@ -249,7 +251,7 @@ export function AppNavigation({
                       aria-current={settingsSection === item.id ? "page" : undefined}
                       onClick={() => { onSettingsSectionChange(item.id); closeMobile(); }}>
                       <span className="settings-nav-label"><span>{item.label}</span>{item.caption ? <small className="settings-nav-caption" aria-hidden="true">{item.caption}</small> : null}</span>
-                      {item.id === "updates" && updateAvailable ? <span className="shell-update-dot" aria-label={i18n.t("app:shell.updateAvailable")}><span className="sr-only">{i18n.t("app:shell.updateAvailable")}</span></span> : null}
+                      {item.id === "updates" ? updateBadge : null}
                     </SidebarMenuButton>
                   </SidebarMenuItem>)}
                 </SidebarMenu></SidebarGroupContent>
@@ -365,10 +367,10 @@ export function AppNavigation({
           <SidebarMenu><SidebarMenuItem>
             <Tooltip open={iconOnly && settingsTooltipOpen} onOpenChange={(next) => setSettingsTooltipOpen(iconOnly ? next : false)}>
               <TooltipTrigger asChild>
-                <SidebarMenuButton id="main-tab-settings" aria-label={i18n.t("app:shell.settings")} onClick={() => { setSettingsTooltipOpen(false); navigate("settings"); }}><SettingsIcon /><span>{i18n.t("app:shell.settings")}</span>{updateAvailable ? <span className="shell-update-dot" aria-label={i18n.t("app:shell.updateAvailable")}><span className="sr-only">{i18n.t("app:shell.updateAvailable")}</span></span> : null}</SidebarMenuButton>
+                <SidebarMenuButton id="main-tab-settings" aria-label={settingsLabel} onClick={() => { setSettingsTooltipOpen(false); navigate("settings"); }}><SettingsIcon /><span>{i18n.t("app:shell.settings")}</span>{updateBadge}</SidebarMenuButton>
               </TooltipTrigger>
               <TooltipContent side="right" sideOffset={8}>
-                {i18n.t("app:shell.settings")}
+                {settingsLabel}
               </TooltipContent>
             </Tooltip>
           </SidebarMenuItem></SidebarMenu>
