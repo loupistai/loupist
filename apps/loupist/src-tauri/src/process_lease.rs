@@ -101,7 +101,7 @@ pub enum ProcessLeaseError {
     LimitExceeded,
     #[error("leased process identity does not match the live process")]
     IdentityMismatch,
-    #[cfg(all(unix, any(target_os = "macos", test)))]
+    #[cfg(target_os = "macos")]
     #[error("live process failed post-exec signature verification")]
     VerificationFailed,
     #[cfg(unix)]
@@ -148,7 +148,7 @@ pub(crate) struct ExecutableIdentity {
     pub(crate) path_sha256: String,
 }
 
-#[cfg(all(unix, any(target_os = "macos", test)))]
+#[cfg(target_os = "macos")]
 impl ExecutableIdentity {
     /// Captures the immutable `(device, inode, canonical path digest)` from an
     /// already-opened regular file descriptor so lease registration never has to
@@ -478,7 +478,7 @@ impl ChildProcessLease {
     /// [`ExecutableIdentity`] and a caller-supplied live-PID cryptographic
     /// verifier (e.g. macOS `Security.framework` `SecCodeCheckValidity` +
     /// `CDHash` check). Never re-reads `fs::metadata` on a mutable pathname.
-    #[cfg(all(unix, any(target_os = "macos", test)))]
+    #[cfg(target_os = "macos")]
     pub(crate) fn register_verified(
         directory: &Path,
         kind: ProcessKind,
