@@ -77,6 +77,7 @@ export type LoupistChatMetadata = HostPostRecords & Pick<ChatMessage, "itemOutco
   performance?: ChatPerformance;
   deep?: ChatMessage["deep"];
   turn_budget?: ChatMessage["turn_budget"];
+  supports_steering?: ChatMessage["supports_steering"];
 };
 
 export type LoupistChatData = {
@@ -370,6 +371,7 @@ export const fromLoupistUIMessage = (message: LoupistUIMessage): ChatMessage => 
     feedback: message.metadata?.feedback,
     ...(message.metadata?.deep ? { deep: message.metadata.deep } : {}),
     ...(message.metadata?.turn_budget ? { turn_budget: message.metadata.turn_budget } : {}),
+    ...(message.metadata?.supports_steering !== undefined ? { supports_steering: message.metadata.supports_steering } : {}),
     progress,
     phase: message.metadata?.phase,
     draft: message.metadata?.draft,

@@ -377,7 +377,7 @@ fn invalid() -> io::Error {
 
 #[derive(Debug, thiserror::Error)]
 #[error("Google account request failed")]
-pub(super) struct AccountError(pub crate::pi::provider_failure::ProviderFailure);
+pub(crate) struct AccountError(pub crate::pi::provider_failure::ProviderFailure);
 
 fn authentication_required(error: &Value) -> bool {
     error["code"] == -32000 && error["message"].as_str() == Some("Authentication required")

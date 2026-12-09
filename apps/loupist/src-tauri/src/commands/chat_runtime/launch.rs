@@ -471,6 +471,18 @@ pub(super) async fn launch_chat_turn(
             !defer_bot_replies || !crate::commands::attachments::defer_bot_history_reply(message)
         });
     let turn_envelope = agent_harness::attach_unlinked_figures(&turn_envelope, previous_reply);
+    let turn_envelope = if let Some(limit) =
+        crate::runs::budget::for_chat(&profile.id, &chat.id).and_then(|budget| budget.time_limit())
+    {
+        agent_harness::attach_deep_research_budget(
+            &turn_envelope,
+            limit.limit_minutes(),
+            limit.grace_minutes(),
+            continue_plan_path.as_deref(),
+        )
+    } else {
+        turn_envelope
+    };
     let turn_envelope = if let Some(path) = &continue_plan_path {
         let mut fields: Value = serde_json::from_str(&turn_envelope).map_err(map_internal)?;
         fields[agent_harness::DEEP_RESEARCH_CONTINUE_BLOCK] =

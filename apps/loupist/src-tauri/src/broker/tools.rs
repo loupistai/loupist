@@ -133,6 +133,9 @@ pub(super) async fn enforce_run_budget(
         || method.producer().is_some()
         || matches!(method, McpConnect | McpCall);
     if reads {
+        if !budget.scheduled() {
+            return Ok(());
+        }
         if let Some(call_id) = call_id {
             if !budget.wait_for_call(call_id).await {
                 return Err(BrokerError::MethodDenied);
@@ -235,6 +238,32 @@ mod budget_tests {
                 assert!(for_chat(&policy.loupist_id, &policy.session_id).is_none());
             }
         }
+    }
+
+    #[tokio::test]
+    async fn time_budget_never_waits_or_denies_unobserved_reads() {
+        let policy = ToolPolicy {
+            loupist_id: "budget-time-test".into(),
+            session_id: "thread-time-test".into(),
+            use_memory: false,
+            propose_memory_updates: false,
+            memory_proposal_budget: 0,
+            as_of: None,
+            display_currency: None,
+        };
+        let limit = crate::runs::budget::TimeLimit::freeze(Some(15), 30, Instant::now(), 1_000);
+        let _lease = BudgetLease::bind_time(&policy.loupist_id, &policy.session_id, limit);
+        let args = json!({});
+        let outcome = tokio::time::timeout(
+            Duration::from_millis(200),
+            enforce_run_budget(&policy, ToolMethod::WebFetch, &args, Some("mcp-unobserved")),
+        )
+        .await
+        .expect("Form::Time must not block waiting for ACP call_id observation");
+        assert!(
+            outcome.is_ok(),
+            "Form::Time must never refuse reads in broker"
+        );
     }
 }
 

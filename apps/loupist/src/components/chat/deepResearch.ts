@@ -215,10 +215,18 @@ export function deepResearchAvailability({ accountConnected }: { accountConnecte
 export const deepResearchChipLabel = (minutes: DeepResearchMinutes) => t("deep.chip", { minutes: formatNumber(minutes) });
 export const deepResearchOptionLabel = (minutes: DeepResearchMinutes) => t("deep.option", { minutes: formatNumber(minutes) });
 
-/** The header's clock: elapsed time against the limit, and whether the limit has passed. */
+/** The header's clock: elapsed time against the limit (excluding paused intervals), and whether the limit has passed. */
 export function deepResearchClock(budget: TurnBudget, nowMs: number) {
-  const elapsedMs = Math.max(0, nowMs - budget.startedAtMs);
-  return { elapsedMs, overLimit: elapsedMs >= budget.limitMs, fraction: budget.limitMs > 0 ? Math.min(1, elapsedMs / budget.limitMs) : 1 };
+  const paused = budget.pausedAtMs != null;
+  const effectiveNow = budget.pausedAtMs ?? nowMs;
+  const pausedMs = Math.max(0, budget.pausedMs ?? 0);
+  const elapsedMs = Math.max(0, effectiveNow - budget.startedAtMs - pausedMs);
+  return {
+    elapsedMs,
+    overLimit: elapsedMs >= budget.limitMs,
+    fraction: budget.limitMs > 0 ? Math.min(1, elapsedMs / budget.limitMs) : 1,
+    paused,
+  };
 }
 
 export type DeepAfter = {

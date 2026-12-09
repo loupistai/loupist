@@ -1795,6 +1795,14 @@ impl AppToolExecutor {
 }
 
 impl AppToolExecutor {
+    pub(super) fn pause_turn_budget(&self) -> Option<crate::runs::budget::BudgetPauseGuard> {
+        self.capture
+            .bound_chat_id
+            .as_deref()
+            .and_then(|chat_id| crate::runs::budget::for_chat(&self.loupist_id, chat_id))
+            .and_then(|budget| budget.pause_guard())
+    }
+
     /// The reuse and dataset key of a persistent finance read. A KIS read also
     /// names the credential revision, account and environment that serve it,
     /// as a digest and never a secret, so `max_age` cannot hand one account's

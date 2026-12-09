@@ -469,6 +469,9 @@ pub struct ConfiguredModelView {
     pub thinking_level_map: std::collections::BTreeMap<String, Option<String>>,
     pub run_controls: Vec<ModelRunControl>,
     pub credential_source: CredentialSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub supports_steering: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -725,6 +728,7 @@ pub fn catalog_view(
                 } else {
                     credential_source
                 },
+                supports_steering: Some(model.provider != google),
             })
         })
         .collect::<Result<Vec<_>, CommandError>>()?;

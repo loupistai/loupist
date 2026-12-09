@@ -344,6 +344,8 @@ export type ChatMessage = HostPostRecords & Pick<Wire.ChatMessageDto,
   phase?: ChatRunPhase;
   /** A running deep research reply's `turn_budget` event. Not stored with the Chat message. */
   turn_budget?: TurnBudget;
+  /** Whether the active run supports live mid-turn steering (`started` stream event). Not stored. */
+  supports_steering?: boolean;
   memorySaving?: ChatMemorySaving;
   /**
    * The commentary the host is writing now, how long the answer was when it
@@ -486,7 +488,7 @@ export type ChatControlReceipt = Wire.ChatControlReceiptDto;
 
 /** One event on a Chat run's stream, as the renderer reads it (`ChatStreamEvent` in Rust). */
 export type ChatStreamEvent =
-  | { type: "started"; run_id: string }
+  | { type: "started"; run_id: string; supports_steering?: boolean }
   | Extract<Wire.ChatStreamEvent, { type: "instruction" }>
   | { type: "stream_reset"; run_id: string }
   | { type: "memory"; run_id: string; memories: MemoryRef[] }

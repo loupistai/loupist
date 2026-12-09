@@ -1,9 +1,9 @@
 //! MCP JSON-RPC 2.0 dispatcher backed by `InProcessBroker` and Loupist's active tool catalog.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     path::PathBuf,
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex, RwLock},
 };
 
 use serde_json::{json, Value};
@@ -22,6 +22,15 @@ use super::{
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 const DEFAULT_PROTOCOL_VERSION: &str = "2025-03-26";
 
+pub(crate) type HostNoteQueue = Arc<Mutex<VecDeque<String>>>;
+
+pub(crate) fn push_host_note(queue: &HostNoteQueue, note: String) {
+    queue
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .push_back(note);
+}
+
 pub(crate) struct McpAdapter {
     events: tokio::sync::mpsc::Sender<McpToolEvent>,
     broker: Arc<InProcessBroker>,
@@ -29,6 +38,7 @@ pub(crate) struct McpAdapter {
     enabled_capabilities: BTreeSet<String>,
     state: RwLock<AdapterState>,
     notifications: broadcast::Sender<String>,
+    host_notes: HostNoteQueue,
 }
 
 struct AdapterState {
@@ -41,14 +51,14 @@ pub(crate) enum DispatchOutcome {
     Accepted,
 }
 
-pub(super) struct McpDelivery<'a> {
+pub(crate) struct McpDelivery<'a> {
     receipt: BrokerDelivery<'a>,
     call_id: Option<String>,
     output: Value,
 }
 
 impl McpDelivery<'_> {
-    pub(super) async fn settle(self, adapter: &McpAdapter, delivered: bool) -> std::io::Result<()> {
+    pub(crate) async fn settle(self, adapter: &McpAdapter, delivered: bool) -> std::io::Result<()> {
         let Self {
             mut receipt,
             call_id,
@@ -105,14 +115,37 @@ impl McpAdapter {
                 loaded_components,
             }),
             notifications,
+            host_notes: Arc::default(),
         })
+    }
+
+    pub(crate) fn host_notes(&self) -> HostNoteQueue {
+        Arc::clone(&self.host_notes)
+    }
+
+    fn append_host_notes(&self, result: &mut Value) {
+        let pending: Vec<String> = {
+            let mut queue = self
+                .host_notes
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            queue.drain(..).collect()
+        };
+        if pending.is_empty() {
+            return;
+        }
+        if let Some(content) = result.get_mut("content").and_then(Value::as_array_mut) {
+            for note in pending {
+                content.push(json!({ "type": "text", "text": note }));
+            }
+        }
     }
 
     pub(crate) fn subscribe_notifications(&self) -> broadcast::Receiver<String> {
         self.notifications.subscribe()
     }
 
-    pub(super) fn delivery(&self) -> McpDelivery<'_> {
+    pub(crate) fn delivery(&self) -> McpDelivery<'_> {
         McpDelivery {
             receipt: self.broker.delivery(),
             call_id: None,
@@ -120,7 +153,7 @@ impl McpAdapter {
         }
     }
 
-    pub(super) async fn handle_rpc(
+    pub(crate) async fn handle_rpc(
         &self,
         message: Value,
         delivery: &mut McpDelivery<'_>,
@@ -277,13 +310,14 @@ impl McpAdapter {
                 .map(format_broker_success),
         };
 
-        let result = match outcome {
+        let mut result = match outcome {
             Ok(mcp_result) => mcp_result,
             Err(error_body) => {
                 receipt.discard().await;
                 format_broker_error(error_body)
             }
         };
+        self.append_host_notes(&mut result);
         delivery.output = result.clone();
         Ok(result)
     }

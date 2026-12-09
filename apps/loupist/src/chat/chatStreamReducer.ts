@@ -67,14 +67,25 @@ export function createChatStreamState(responseId: string): ChatStreamState {
 
 const idle = (state: ChatStreamState): ChatStreamReduction => ({ state, chunks: [], effects: [] });
 
-const begin = (state: ChatStreamState, createdAt: string | undefined, now: () => string, runId?: string): { state: ChatStreamState; chunks: Chunk[] } => {
+const begin = (
+  state: ChatStreamState,
+  createdAt: string | undefined,
+  now: () => string,
+  runId?: string,
+  supportsSteering?: boolean,
+): { state: ChatStreamState; chunks: Chunk[] } => {
   if (state.started) return { state, chunks: [] };
   return {
     state: { ...state, started: true },
     chunks: [{
       type: "start",
       messageId: state.responseId,
-      messageMetadata: { created_at: createdAt ?? now(), status: "streaming", liveRunId: runId },
+      messageMetadata: {
+        created_at: createdAt ?? now(),
+        status: "streaming",
+        liveRunId: runId,
+        ...(supportsSteering !== undefined ? { supports_steering: supportsSteering } : {}),
+      },
     }],
   };
 };
@@ -201,7 +212,7 @@ export function reduceChatStreamEvent(
   if (event.run_id !== options.runId) return idle(state);
   const effects: ChatStreamEffect[] = [{ type: "admit" }];
   if (event.type === "started") {
-    const opened = begin(state, undefined, now, event.run_id);
+    const opened = begin(state, undefined, now, event.run_id, event.supports_steering);
     return {
       state: opened.state,
       chunks: [...opened.chunks, { type: "data-run", data: { run_id: event.run_id } }],

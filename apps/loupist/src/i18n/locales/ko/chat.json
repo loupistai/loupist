@@ -78,6 +78,7 @@
     "steerShort": "지금 전달",
     "queueShort": "다음 턴 대기",
     "queueOnlyWithContext": "첨부·참조가 있어 다음 답변으로 예약됩니다",
+    "queueOnlyUnsupportedSteer": "이 모델은 답변 중 보낸 메시지를 다음 턴으로 예약합니다",
     "stopResponse": "응답 중지",
     "send": "보내기",
     "messageLoupist": "Loupist에게 메시지",
@@ -2624,6 +2625,7 @@
     "remove": "심층 리서치 빼기",
     "header": {
       "elapsed": "{{limit}}분 중 {{elapsed}}",
+      "paused": "일시정지 · {{limit}}분 중 {{elapsed}}",
       "finishing": "시간 종료 · 찾은 내용으로 마무리하는 중",
       "waiting": "답변을 기다리는 중",
       "stop": "중지"

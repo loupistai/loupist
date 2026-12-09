@@ -1588,6 +1588,7 @@ fn commit_staged_chat_turn(
     // request is durable so setup errors can keep the request and show recovery.
     let _ = on_event.send(ChatStreamEvent::Started {
         run_id: run_id.clone(),
+        supports_steering: Some(execution.supports_steering()),
     });
     emit_chat_progress_snapshot(
         &on_event,

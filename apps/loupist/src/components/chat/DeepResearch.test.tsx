@@ -103,6 +103,43 @@ describe("the session header while the turn runs", () => {
     expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
     expect(screen.getByText("Waiting for your answer")).toBeVisible();
   });
+
+  it("freezes the clock while paused, opens the live plan, and jumps to the waiting card", async () => {
+    const pausedAtMs = Date.now() - 3 * MINUTE;
+    const startedAtMs = Date.now() - (15 * MINUTE + 4_000);
+    const onJumpToWaiting = vi.fn();
+    const { open, rerender } = renderWithOpen(
+      <DeepResearchHeader
+        budget={{ startedAtMs, limitMs: 30 * MINUTE, pausedMs: MINUTE, pausedAtMs }}
+        waiting
+        planPath={PLAN}
+        onJumpToWaiting={onJumpToWaiting}
+        onStop={vi.fn()}
+      />,
+    );
+    const header = screen.getByRole("region", { name: "Deep research" });
+    expect(header).toHaveAttribute("data-paused", "true");
+    // Effective elapsed: (now - 3m) - (now - 15m04s) - 1m = 11:04
+    expect(within(header).getByRole("timer")).toHaveTextContent("Paused · 11:04 of 30 min");
+    act(() => { vi.advanceTimersByTime(60_000); });
+    // Clock stays frozen while paused.
+    expect(within(header).getByRole("timer")).toHaveTextContent("Paused · 11:04 of 30 min");
+
+    await user().click(within(header).getByRole("button", { name: "Waiting for your answer" }));
+    expect(onJumpToWaiting).toHaveBeenCalledOnce();
+    await user().click(within(header).getByRole("button", { name: "Open the plan" }));
+    expect(destinations(open)).toEqual([{ kind: "file", path: PLAN }]);
+
+    // After resuming, cumulative 4m paused (1m prior + 3m just ended) stays excluded.
+    rerender(
+      <DeepResearchHeader
+        budget={{ startedAtMs, limitMs: 30 * MINUTE, pausedMs: 4 * MINUTE }}
+        onStop={vi.fn()}
+      />,
+    );
+    expect(header).not.toHaveAttribute("data-paused");
+    expect(within(header).getByRole("timer")).toHaveTextContent("12:04 of 30 min");
+  });
 });
 
 describe("after the turn: every outcome", () => {

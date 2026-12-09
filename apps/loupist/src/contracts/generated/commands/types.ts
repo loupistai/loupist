@@ -292,7 +292,7 @@ export type ChatSendRequest = {
 };
 
 export type ChatStreamEvent =
-  | { "type": "started", run_id: string }
+  | { "type": "started", run_id: string, supports_steering?: boolean }
   | { "type": "stream_reset", run_id: string }
   | { "type": "memory", run_id: string, memories: Array<MemoryRefDto> }
   | {
@@ -574,5 +574,10 @@ export type SaveItemStatus =
 
 export type SourceTextSelection = { startUtf16: number, endUtf16: number, text: string };
 
-/** When a deep research reply's clock started and how long it may run. */
-export type TurnBudget = { startedAtMs: number, limitMs: number };
+/** When a deep research reply's clock started, paused time, and how long it may run. */
+export type TurnBudget = {
+  startedAtMs: number,
+  limitMs: number,
+  pausedMs?: number,
+  pausedAtMs?: number,
+};

@@ -78,6 +78,7 @@
     "steerShort": "Guide now",
     "queueShort": "Queue next",
     "queueOnlyWithContext": "Attachments and references queue for the next turn",
+    "queueOnlyUnsupportedSteer": "This model queues messages for the next turn while replying",
     "stopResponse": "Stop response",
     "send": "Send",
     "messageLoupist": "Message Loupist",
@@ -2693,6 +2694,7 @@
     "remove": "Remove deep research",
     "header": {
       "elapsed": "{{elapsed}} of {{limit}} min",
+      "paused": "Paused · {{elapsed}} of {{limit}} min",
       "finishing": "Time is up · finishing with what it found",
       "waiting": "Waiting for your answer",
       "stop": "Stop"

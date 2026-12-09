@@ -645,13 +645,19 @@ impl From<ChatSendRequest> for InteractiveChatSendRequest {
     }
 }
 
-/// When a deep research reply's clock started and how long it may run.
+/// When a deep research reply's clock started, paused time, and how long it may run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TurnBudget {
     pub started_at_ms: i64,
     pub limit_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub paused_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub paused_at_ms: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -887,6 +893,9 @@ impl From<crate::chat::artifacts::ChatArtifactSnapshot> for ChatArtifactViewDto 
 pub enum ChatStreamEvent {
     Started {
         run_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        supports_steering: Option<bool>,
     },
     StreamReset {
         run_id: String,

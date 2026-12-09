@@ -14,6 +14,7 @@ import { LearnRequestProvider, type LearnBlock } from "../briefings/LearnRequest
 import { OpenProvider } from "../navigation/Open";
 import { TooltipProvider } from "../ui/tooltip";
 import { ChatView } from "../ChatView";
+import { attentionTransport, requestRow } from "../../test/attention";
 import { completedRun } from "../../test/streamFixtures";
 
 // The composer, the session header and the after-turn row mounted in the session view,
@@ -674,20 +675,76 @@ describe("the session header while such a reply runs", () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] }); vi.setSystemTime(new Date("2026-03-02T09:12:04Z")); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it("shows the clock from the stream's turn budget, the current step and Stop", async () => {
-    const running = reply({ status: "streaming", content: "", turn_budget: { startedAtMs: Date.parse("2026-03-02T09:00:00Z"), limitMs: 30 * MINUTE },
-      progress: { startedAtMs: 1, finishedAtMs: null, items: [{ kind: "tool", id: "read", toolName: "read", category: "files", operation: "read", action: "Read the 2025 annual report",
-        target: null, href: null, status: "running", startedAtMs: 2, finishedAtMs: null }] } });
+  it("shows the clock from the stream's turn budget, the current step, live plan link and Stop", async () => {
+    const running = reply({
+      status: "streaming",
+      content: "",
+      turn_budget: { startedAtMs: Date.parse("2026-03-02T09:00:00Z"), limitMs: 30 * MINUTE },
+      progress: {
+        startedAtMs: 1,
+        finishedAtMs: null,
+        activePlanPath: "outputs/nordlys/plan.md",
+        items: [{
+          kind: "tool",
+          id: "read",
+          toolName: "read",
+          category: "files",
+          operation: "read",
+          action: "Read the 2025 annual report",
+          target: null,
+          href: null,
+          status: "running",
+          startedAtMs: 2,
+          finishedAtMs: null,
+        }],
+      },
+    });
     renderView(await viewProps([question, running]));
     const header = screen.getByRole("region", { name: "Deep research" });
     expect(within(header).getByRole("timer")).toHaveTextContent("12:04 of 30 min");
     act(() => { vi.advanceTimersByTime(MINUTE); });
     expect(within(header).getByRole("timer")).toHaveTextContent("13:04 of 30 min");
-    // The header keeps budget/timer/Stop without duplicating the inline live line's step label.
-    expect(header.querySelector(".deep-research-header-step")).toBeNull();
+    expect(header.querySelector(".deep-research-header-step")).toHaveTextContent("Reading a file");
+    expect(within(header).getByRole("button", { name: "Open the plan" })).toBeVisible();
     expect(screen.getByTestId("turn-live")).toHaveTextContent("Reading a file");
     within(header).getByRole("button", { name: "Stop" }).click();
     expect(actions.abort).toHaveBeenCalledOnce();
+  });
+
+  it("jumps focus from the header waiting button directly to the waiting question card", async () => {
+    const liveQuestion = {
+      requestId: "q-live",
+      question: "Which fiscal year should be the baseline?",
+      options: [{ label: "FY2025" }, { label: "FY2024" }],
+      state: "waiting" as const,
+      requestedAtMs: Date.parse("2026-03-02T09:12:00Z"),
+    };
+    const running = reply({
+      status: "streaming",
+      content: "",
+      turn_budget: {
+        startedAtMs: Date.parse("2026-03-02T09:00:00Z"),
+        limitMs: 30 * MINUTE,
+        pausedAtMs: Date.parse("2026-03-02T09:12:00Z"),
+      },
+      progress: {
+        startedAtMs: 1,
+        finishedAtMs: null,
+        activePlanPath: "outputs/nordlys/plan.md",
+        questions: [liveQuestion],
+        items: [],
+      },
+    });
+    const props = await viewProps([question, running]);
+    const host = attentionTransport([requestRow(props.loupist.id, "chat", "r", liveQuestion)]);
+    Object.assign(props.bridge, host.transport);
+    renderView(props);
+    const header = screen.getByRole("region", { name: "Deep research" });
+    expect(within(header).getByRole("timer")).toHaveTextContent("Paused · 12:00 of 30 min");
+    const card = await screen.findByRole("region", { name: "Question: Which fiscal year should be the baseline?" });
+    const waitButton = within(header).getByRole("button", { name: "Waiting for your answer" });
+    await user().click(waitButton);
+    expect(card).toHaveFocus();
   });
 
   it("is absent for an ordinary reply in progress", async () => {
