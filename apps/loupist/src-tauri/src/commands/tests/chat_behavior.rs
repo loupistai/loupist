@@ -2502,7 +2502,7 @@ async fn research_chat_switches_from_google_to_chatgpt_and_back_after_restart() 
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 #[tokio::test]
-async fn google_antigravity_runs_mcp_tools_commits_and_drops_staged_saves_on_abort() {
+async fn google_antigravity_acp_stream_checks_mcp_permissions_and_settles_staged_saves() {
     use crate::commands::{
         bot_inbox::{submit, BotInboxDraft, BotInboxSubmitRequest},
         chat_runtime::{send_chat, ChatEventSink},

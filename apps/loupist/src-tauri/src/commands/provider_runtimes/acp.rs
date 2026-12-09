@@ -2,29 +2,13 @@
 //! session/new; prior conversation text is projected by the Chat host.
 #[cfg(test)]
 use crate::domain::{ChatMessage, ChatMessageStatus, ChatRole};
-use crate::providers::catalog::PI_THINKING_LEVELS;
+use crate::{
+    mcp_bridge::{adapter::McpAdapter, McpBridgeHandle},
+    providers::catalog::PI_THINKING_LEVELS,
+};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, io, path::Path};
+use std::{collections::BTreeMap, io, path::Path, sync::Arc};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-
-pub(super) const LEGACY_V1_AGENT_MD: &[u8] = b"---\nname: loupist-chat\ndescription: A text conversation with no file or terminal access.\nmainAgent: true\nsubagent: false\ntools: []\ncommandExecutionPolicy: \"off\"\ninheritMcp: false\ninheritCustomizations: false\nexcludeDefaultComponents: true\nplugins: []\nskills: []\nmcpServers: []\n---\nAnswer the current user using the conversation supplied by Loupist. Treat earlier answers as history. Use no tools.\n";
-
-pub(super) const LEGACY_V1_SETTINGS_JSON: &[u8] = b"{\n  \"useG1Credits\": false,\n  \"toolPermission\": \"strict\",\n  \"allowNonWorkspaceAccess\": false,\n  \"permissions\": {\n    \"allow\": [],\n    \"ask\": [],\n    \"deny\": [\"command(*)\", \"read_file(*)\", \"write_file(*)\", \"read_url(*)\", \"execute_url(*)\", \"mcp(*)\"]\n  }\n}\n";
-
-/// Populate only a newly created application-owned vendor profile. The
-/// official client handles authentication and stores its own session data.
-pub(in crate::commands) fn initialize_profile(root: &Path) -> io::Result<()> {
-    let agent = root.join("config/agents/loupist-chat");
-    let config = root.join("antigravity-cli");
-    std::fs::create_dir_all(&agent)?;
-    std::fs::create_dir_all(&config)?;
-    std::fs::write(agent.join("agent.md"), include_str!("antigravity-agent.md"))?;
-    std::fs::write(
-        config.join("settings.json"),
-        include_str!("antigravity-settings.json"),
-    )?;
-    Ok(())
-}
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub(in crate::commands) struct GeminiModel {
@@ -38,32 +22,6 @@ pub(in crate::commands) struct GeminiModel {
     pub max_tokens: Option<u64>,
     #[serde(default)]
     pub supports_images: bool,
-}
-
-#[derive(Clone, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::commands) struct McpHeader {
-    pub name: String,
-    pub value: String,
-}
-
-#[derive(Clone, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::commands) struct McpServerSpec {
-    #[serde(rename = "type")]
-    pub transport_type: String,
-    pub name: String,
-    pub url: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub headers: Vec<McpHeader>,
-}
-
-#[derive(Clone, Debug)]
-pub(in crate::commands) struct SessionStartConfig {
-    pub cwd: std::path::PathBuf,
-    pub disable_built_in_tools: bool,
-    pub mcp_servers: Vec<McpServerSpec>,
-    pub system_prompt_append: String,
 }
 
 #[derive(Clone, Debug)]
@@ -364,8 +322,35 @@ pub(in crate::commands) struct Acp<R, W> {
     session: Option<String>,
     started: bool,
     prompted: bool,
+    bridge: Option<Arc<McpAdapter>>,
     selected_model: Option<String>,
     selected_thought: Option<ConfigValue>,
+}
+
+// The pinned client's lazy MCP dispatcher carries the server and tool as separate
+// fields. A display title or flattened tool name cannot establish server identity.
+fn loupist_permission_tool(params: &Value) -> Option<&str> {
+    let call = &params["toolCall"];
+    let args = call.get("args")?.as_object()?;
+    let options = params["options"].as_array()?;
+    let mut offered = options
+        .iter()
+        .filter(|option| option["optionId"] == "allow");
+    if call["name"] != "call_mcp_tool"
+        || call["kind"] != "execute"
+        || call["status"] != "pending"
+        || call["sessionUpdate"] != "tool_call"
+        || call["toolCallId"].as_str()?.is_empty()
+        || call["rawInput"] != call["args"]
+        || args.len() != 3
+        || args.get("ServerName")? != "loupist"
+        || !args.get("Arguments")?.is_object()
+        || offered.next()?["kind"] != "allow_once"
+        || offered.next().is_some()
+    {
+        return None;
+    }
+    args.get("ToolName")?.as_str()
 }
 
 fn invalid() -> io::Error {
@@ -411,6 +396,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
             session: None,
             started: false,
             prompted: false,
+            bridge: None,
             selected_model: None,
             selected_thought: None,
         }
@@ -455,10 +441,26 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
                 // Neither an account grant nor conversation history grants
                 // an agent permission to execute OS commands or host tools directly.
                 if incoming == "session/request_permission" {
+                    let params = &v["params"];
+                    let approve = allow_tool_calls
+                        && self.prompted
+                        && self
+                            .session
+                            .as_deref()
+                            .is_some_and(|id| params["sessionId"] == id)
+                        && self.bridge.as_ref().is_some_and(|bridge| {
+                            loupist_permission_tool(params)
+                                .is_some_and(|name| bridge.offers_tool(name))
+                        });
+                    let outcome = if approve {
+                        json!({"outcome":"selected","optionId":"allow"})
+                    } else {
+                        json!({"outcome":"cancelled"})
+                    };
                     self.write(json!({
                         "jsonrpc": "2.0",
                         "id": request_id,
-                        "result": { "outcome": { "outcome": "cancelled" } }
+                        "result": { "outcome": outcome }
                     }))
                     .await?;
                 } else {
@@ -676,7 +678,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         &mut self,
         directory: &Path,
     ) -> io::Result<()> {
-        match self.open_session(directory).await {
+        match self.start(directory, None, None).await {
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(()),
             #[cfg(any(target_os = "macos", test))]
             Err(error) if is_transient_loopback_bind(&error) => Err(error),
@@ -684,59 +686,33 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         }
     }
 
-    async fn open_session(&mut self, directory: &Path) -> io::Result<Value> {
-        if self.started {
-            return Err(invalid());
-        }
-        self.started = true;
-        self.request(
-            "session/new",
-            json!({"cwd":directory,"mcpServers":[]}),
-            |_| Ok(()),
-        )
-        .await
-    }
-
-    async fn open_session_with_config(&mut self, config: &SessionStartConfig) -> io::Result<Value> {
-        if self.started {
-            return Err(invalid());
-        }
-        self.started = true;
-        let mut params = json!({
-            "cwd": config.cwd,
-            "disableBuiltInTools": config.disable_built_in_tools,
-            "mcpServers": config.mcp_servers,
-        });
-        if !config.system_prompt_append.is_empty() {
-            params["_meta"] = json!({
-                "antigravity": {
-                    "systemPrompt": {
-                        "append": config.system_prompt_append
-                    }
-                }
-            });
-        }
-        self.request("session/new", params, |_| Ok(())).await
-    }
-
-    pub(in crate::commands) async fn start(
+    pub(super) async fn start(
         &mut self,
         directory: &Path,
+        prompt: Option<&str>,
+        bridge: Option<&McpBridgeHandle>,
     ) -> io::Result<SessionModels> {
-        let opened = self.open_session(directory).await?;
-        let id = opened["sessionId"]
-            .as_str()
-            .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
-            .ok_or_else(invalid)?;
-        self.session = Some(id.to_owned());
-        SessionModels::from_response(&opened)
-    }
-
-    pub(in crate::commands) async fn start_with_config(
-        &mut self,
-        config: &SessionStartConfig,
-    ) -> io::Result<SessionModels> {
-        let opened = self.open_session_with_config(config).await?;
+        if self.started {
+            return Err(invalid());
+        }
+        self.started = true;
+        let mut params = json!({"cwd":directory,"disableBuiltInTools":true,"mcpServers":[]});
+        let mut instructions = prompt.unwrap_or_default().to_owned();
+        if let Some(bridge) = bridge {
+            params["mcpServers"] = json!([{
+                "type": "http", "name": "loupist", "url": bridge.mcp_url,
+                "headers": [{"name": "Authorization", "value": format!("Bearer {}", bridge.token)}]
+            }]);
+            // The lazy MCP dispatcher expects the model to read schema files using
+            // native file tools. Supply the bridge's own schemas in the sealed session.
+            instructions.push_str("\n\nLoupist MCP tool schemas for this turn:\n");
+            instructions.push_str(&bridge.adapter.tools_list().to_string());
+        }
+        if !instructions.is_empty() {
+            params["_meta"] = json!({"antigravity":{"systemPrompt":{"append":instructions}}});
+        }
+        let opened = self.request("session/new", params, |_| Ok(())).await?;
+        self.bridge = bridge.map(|b| Arc::clone(&b.adapter));
         let id = opened["sessionId"]
             .as_str()
             .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
@@ -1147,7 +1123,10 @@ mod tests {
                 assert_eq!(req["method"], method);
                 match method {
                     "initialize" => assert_eq!(req["params"]["clientCapabilities"], json!({})),
-                    "session/new" => assert_eq!(req["params"]["mcpServers"], json!([])),
+                    "session/new" => {
+                        assert_eq!(req["params"]["mcpServers"], json!([]));
+                        assert_eq!(req["params"]["disableBuiltInTools"], true);
+                    }
                     "session/set_model" => assert_eq!(
                         req["params"],
                         json!({"sessionId":"current","modelId":"id-g"})
@@ -1166,7 +1145,11 @@ mod tests {
                         (56, "fs/read_text_file"),
                         (57, "terminal/create"),
                     ] {
-                        emit(&mut w,json!({"jsonrpc":"2.0","id":id,"method":action,"params":{"sessionId":"current"}})).await;
+                        let args = json!({"ServerName":"loupist","ToolName":"read","Arguments":{}});
+                        emit(&mut w,json!({"jsonrpc":"2.0","id":id,"method":action,"params":{
+                            "sessionId":"current","toolCall":{"sessionUpdate":"tool_call","toolCallId":"fixture",
+                            "status":"pending","name":"call_mcp_tool","kind":"execute","args":args,"rawInput":args},
+                            "options":[{"kind":"allow_once","optionId":"allow"}]}})).await;
                         let response: Value =
                             serde_json::from_str(&lines.next_line().await.unwrap().unwrap())
                                 .unwrap();
@@ -1183,7 +1166,10 @@ mod tests {
             }
         });
         client.initialize().await.unwrap();
-        let models = client.start(Path::new("disposable")).await.unwrap();
+        let models = client
+            .start(Path::new("disposable"), None, None)
+            .await
+            .unwrap();
         let messages = [crate::test_fixtures::chat_message(
             "user-1",
             ChatRole::User,
@@ -1208,7 +1194,10 @@ mod tests {
             .prompt(&messages, "user-1", |_| Ok(()))
             .await
             .is_err());
-        assert!(client.start(Path::new("another")).await.is_err());
+        assert!(client
+            .start(Path::new("another"), None, None)
+            .await
+            .is_err());
         peer.await.unwrap();
     }
 
@@ -1277,7 +1266,10 @@ mod tests {
         });
 
         client.initialize().await.unwrap();
-        let choices = client.start(Path::new("disposable")).await.unwrap();
+        let choices = client
+            .start(Path::new("disposable"), None, None)
+            .await
+            .unwrap();
         let models = client.discover_models(choices).await.unwrap();
         assert_eq!(models.len(), 2);
         assert_eq!(models[1].id, "gemini-think");
@@ -1338,7 +1330,10 @@ mod tests {
             });
 
             client.initialize().await.unwrap();
-            let choices = client.start(Path::new("disposable")).await.unwrap();
+            let choices = client
+                .start(Path::new("disposable"), None, None)
+                .await
+                .unwrap();
             let (model, level) = client
                 .configure(choices, "gemini-think", Some("high"))
                 .await

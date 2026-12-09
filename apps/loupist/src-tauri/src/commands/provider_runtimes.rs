@@ -8,6 +8,8 @@ pub(crate) mod google;
 mod isolated_test;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(target_os = "macos", windows, test))]
+mod profile;
 #[cfg(windows)]
 mod windows;
 #[cfg(any(windows, test))]

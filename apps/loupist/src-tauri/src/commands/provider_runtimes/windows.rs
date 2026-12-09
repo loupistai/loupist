@@ -1,7 +1,7 @@
 //! Launch only the pinned official client, under an AppContainer token, with
 //! three explicit handles. Rust owns the job before any vendor code runs.
 use super::{
-    acp, control, google::Process, windows_profile_acl::protected_parent_sddl, OfficialClient,
+    control, google::Process, profile, windows_profile_acl::protected_parent_sddl, OfficialClient,
 };
 use crate::process_lease::ChildProcessJob;
 use std::{
@@ -388,7 +388,7 @@ fn prepare_profile(profile: &Path, persistent: bool, user: &str, sid: &str) -> i
         crate::fs::artifact_trust::ensure_private_directory(parent).map_err(io::Error::other)?;
     }
     let staged = tempfile::tempdir_in(parent)?;
-    acp::initialize_profile(staged.path())?;
+    profile::initialize_profile(staged.path())?;
     apply_profile_permissions(staged.path(), user, sid)?;
     for dir in ["log", "cache"] {
         let path = staged.path().join("antigravity-cli").join(dir);
@@ -399,9 +399,7 @@ fn prepare_profile(profile: &Path, persistent: bool, user: &str, sid: &str) -> i
 }
 
 fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<Process> {
-    use crate::fs::windows::{
-        open_directory_no_reparse, open_parent_directories_no_reparse, open_regular_no_reparse,
-    };
+    use crate::fs::windows::{open_directory_no_reparse, open_parent_directories_no_reparse};
     let files = tempfile::tempdir()?;
     let base = files.path().join("runtime");
     let mut guards = create_runtime(&base)?;
@@ -436,43 +434,7 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
     prepare_profile(&profile, account.is_some(), &user, &sid)?;
     guards.extend(open_parent_directories_no_reparse(&profile)?);
     guards.push(open_directory_no_reparse(&profile)?);
-    for (name, expected, legacy_v1) in [
-        (
-            "config/agents/loupist-chat/agent.md",
-            include_bytes!("antigravity-agent.md").as_slice(),
-            super::acp::LEGACY_V1_AGENT_MD,
-        ),
-        (
-            "antigravity-cli/settings.json",
-            include_bytes!("antigravity-settings.json").as_slice(),
-            super::acp::LEGACY_V1_SETTINGS_JSON,
-        ),
-    ] {
-        use std::io::Read;
-        let path = profile.join(name);
-        guards.extend(open_parent_directories_no_reparse(&path)?);
-        let file = open_regular_no_reparse(&path)?;
-        let max_len = expected.len().max(legacy_v1.len()) as u64 + 1;
-        let mut actual = Vec::new();
-        (&file).take(max_len).read_to_end(&mut actual)?;
-        if actual == legacy_v1 {
-            drop(file);
-            replace_policy(&path, expected, &user, &sid)?;
-            let verified = open_regular_no_reparse(&path)?;
-            let mut reread = Vec::new();
-            (&verified)
-                .take(expected.len() as u64 + 1)
-                .read_to_end(&mut reread)?;
-            if reread != expected {
-                return Err(control::invalid());
-            }
-            guards.push(verified);
-        } else if actual == expected {
-            guards.push(file);
-        } else {
-            return Err(control::invalid());
-        }
-    }
+    pin_profile_policies(&profile, &user, &sid, &mut guards)?;
     let mut native = launch(
         package,
         &executable,
@@ -488,6 +450,38 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
         files,
         workspace,
     })
+}
+
+fn pin_profile_policies(
+    profile: &Path,
+    user: &str,
+    sid: &str,
+    guards: &mut Vec<File>,
+) -> io::Result<()> {
+    use crate::fs::windows::{open_parent_directories_no_reparse, open_regular_no_reparse};
+    use std::io::Read;
+    for policy in profile::PROFILE_POLICIES {
+        let expected = policy.current;
+        let path = profile.join(policy.path);
+        guards.extend(open_parent_directories_no_reparse(&path)?);
+        let file = open_regular_no_reparse(&path)?;
+        if policy.needs_upgrade(&file)? {
+            drop(file);
+            replace_policy(&path, expected, user, sid)?;
+            let verified = open_regular_no_reparse(&path)?;
+            let mut reread = Vec::new();
+            (&verified)
+                .take(expected.len() as u64 + 1)
+                .read_to_end(&mut reread)?;
+            if reread != expected {
+                return Err(control::invalid());
+            }
+            guards.push(verified);
+        } else {
+            guards.push(file);
+        }
+    }
+    Ok(())
 }
 
 fn replace_policy(path: &Path, bytes: &[u8], user: &str, package: &str) -> io::Result<()> {
@@ -534,21 +528,32 @@ mod profile_tests;
 
 #[cfg(test)]
 #[test]
-fn policy_replacement_preserves_open_v1_snapshot() {
+fn antigravity_migrates_both_sealed_profiles_and_rejects_unknown_policy() {
     use std::io::Read;
     let temporary = tempfile::tempdir().unwrap();
-    let path = temporary.path().join("settings.json");
-    let v1 = acp::LEGACY_V1_SETTINGS_JSON;
-    let v2 = include_bytes!("antigravity-settings.json");
-    std::fs::write(&path, v1).unwrap();
-    let mut old = crate::fs::windows::open_atomic_snapshot_no_reparse(&path).unwrap();
+    let root = temporary.path();
+    profile::initialize_profile(root).unwrap();
+    let path = root.join("antigravity-cli/settings.json");
     let user = crate::broker::current_user_sid_string().unwrap();
-    // A synthetic AppContainer SID is sufficient for constructing the file ACL.
-    replace_policy(&path, v2, &user, "S-1-15-2-1-2-3-4-5-6-7").unwrap();
-    let mut retained = Vec::new();
-    old.read_to_end(&mut retained).unwrap();
-    assert_eq!(retained, v1);
-    assert_eq!(std::fs::read(path).unwrap(), v2);
+    let sid = "S-1-15-2-1-2-3-4-5-6-7";
+    for legacy in [
+        profile::LEGACY_V1_SETTINGS_JSON,
+        profile::LEGACY_V2_SETTINGS_JSON,
+    ] {
+        std::fs::write(&path, legacy).unwrap();
+        let mut old = crate::fs::windows::open_atomic_snapshot_no_reparse(&path).unwrap();
+        pin_profile_policies(root, &user, sid, &mut Vec::new()).unwrap();
+        let mut retained = Vec::new();
+        old.read_to_end(&mut retained).unwrap();
+        assert_eq!(retained, legacy);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            include_bytes!("antigravity-settings.json").as_slice()
+        );
+    }
+    std::fs::write(&path, b"{}").unwrap();
+    assert!(pin_profile_policies(root, &user, sid, &mut Vec::new()).is_err());
+    assert_eq!(std::fs::read(path).unwrap(), b"{}");
 }
 
 /// Real-parent handle inheritance would expose pipes to concurrent app

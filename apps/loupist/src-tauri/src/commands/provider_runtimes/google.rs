@@ -2,7 +2,7 @@
 //! turn-scoped Loupist MCP bridge; the runtime owns the account and its private profile.
 pub(crate) mod inference;
 
-use super::acp::{Acp, GeminiModel, SessionModels, SessionStartConfig};
+use super::acp::{Acp, GeminiModel, SessionModels};
 use crate::app::{AppArtifacts, AppState, CommandError};
 use crate::mcp_bridge::McpBridgeHandle;
 use crate::providers::support::{ProviderSupportCoordinator, ProviderSupportLease};
@@ -482,29 +482,7 @@ async fn start_session(
             let (reader, writer) = process.pipes()?;
             let mut wire = Acp::new(BufReader::new(reader), writer);
             wire.initialize().await?;
-            let choices = if let Some(prompt) = prompt {
-                let mcp_servers = bridge
-                    .map(|bridge| super::acp::McpServerSpec {
-                        transport_type: "http".into(),
-                        name: "loupist".into(),
-                        url: bridge.mcp_url.clone(),
-                        headers: vec![super::acp::McpHeader {
-                            name: "Authorization".into(),
-                            value: format!("Bearer {}", bridge.token),
-                        }],
-                    })
-                    .into_iter()
-                    .collect();
-                wire.start_with_config(&SessionStartConfig {
-                    cwd: process.workspace.clone(),
-                    disable_built_in_tools: true,
-                    mcp_servers,
-                    system_prompt_append: prompt.to_owned(),
-                })
-                .await?
-            } else {
-                wire.start(&process.workspace).await?
-            };
+            let choices = wire.start(&process.workspace, prompt, bridge).await?;
             Ok((wire, choices))
         };
         let result = tokio::select! {

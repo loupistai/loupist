@@ -74,6 +74,37 @@ def call_unix_mcp(sock_path, token, rpc_id, method, params, session_id=None):
     return status_code, json.loads(body) if body else {}, issued_session
 
 
+def check_tool_permission(tool, arguments):
+    # agy 1.5.26 provides both structured copies. The title is only for display.
+    args = {"ServerName": "loupist", "ToolName": tool, "Arguments": arguments}
+    call = {"name": "call_mcp_tool", "args": args, "rawInput": args, "kind": "execute",
+            "sessionUpdate": "tool_call", "title": f"MCP Tool {tool}", "status": "pending"}
+    allow = {"optionId": "allow", "kind": "allow_once", "name": "Allow"}
+    deny = {"optionId": "deny", "kind": "reject_once", "name": "Deny"}
+    foreign = dict(args, ServerName="external")
+    unknown = dict(args, ToolName="unknown_fixture_tool")
+    cases = [
+        (session, dict(call, args=foreign, rawInput=foreign), [allow, deny], False),
+        (session, dict(call, args=foreign), [allow, deny], False),
+        (session, dict(call, args=unknown, rawInput=unknown), [allow, deny], False),
+        ("previous", call, [allow, deny], False),
+        (session, call, [dict(allow, kind="allow_always"), deny], False),
+        (session, call, [allow, dict(deny, optionId="allow")], False),
+        (session, call, [deny, allow], True),
+    ]
+    for builtin in ["run_command", "read_file", "write_file", "read_url", "execute_url"]:
+        cases.append((session, dict(call, name=builtin), [allow, deny], False))
+    for sid, step, options, approved in cases:
+        ident = str(uuid.uuid4())
+        print(json.dumps({"jsonrpc": "2.0", "id": ident, "method": "session/request_permission",
+                          "params": {"sessionId": sid, "toolCall": dict(step, toolCallId=ident),
+                                     "options": options}}), flush=True)
+        response = json.loads(sys.stdin.readline())
+        assert response["id"] == ident
+        expected = {"outcome": "selected", "optionId": "allow"} if approved else {"outcome": "cancelled"}
+        assert response["result"]["outcome"] == expected
+
+
 def emit_update(sess_id, update):
     print(json.dumps({
         "jsonrpc": "2.0",
@@ -128,6 +159,7 @@ for line in sys.stdin:
             sys.exit(1)
         assert (root / "linked-fixture").is_file()
         mcp_servers = frame["params"]["mcpServers"]
+        assert frame["params"]["disableBuiltInTools"] is True
         if mcp_servers != []:
             assert len(mcp_servers) == 1
             srv = mcp_servers[0]
@@ -136,7 +168,8 @@ for line in sys.stdin:
             assert srv["url"].startswith("unix://")
             assert frame["params"].get("disableBuiltInTools") is True
             append = frame["params"]["_meta"]["antigravity"]["systemPrompt"]["append"]
-            assert len(append) > 0
+            assert "call_mcp_tool" in append
+            session_tools = json.loads(append.split("Loupist MCP tool schemas for this turn:\n")[-1])["tools"]
             token = ""
             for hdr in srv.get("headers", []):
                 if hdr.get("name", "").lower() == "authorization":
@@ -197,6 +230,8 @@ for line in sys.stdin:
             tool_names = [t["name"] for t in list_resp["result"]["tools"]]
             assert "write" in tool_names and "note_save" in tool_names
 
+            assert {t["name"] for t in session_tools} == set(tool_names)
+            check_tool_permission("write", {"path": "google-note.txt", "content": "written via mcp"})
             call1 = "mcp-call-write"
             emit_update(session, {"sessionUpdate": "tool_call", "toolCallId": call1, "title": "mcp_loupist_write", "kind": "tool", "rawInput": {"path": "google-note.txt"}})
             sc, wresp, _ = call_unix_mcp(sock_path, token, 12, "tools/call", {"name": "write", "arguments": {"path": "google-note.txt", "content": "written via mcp"}}, mcp_session)

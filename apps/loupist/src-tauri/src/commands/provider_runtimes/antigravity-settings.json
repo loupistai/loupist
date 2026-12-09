@@ -3,8 +3,8 @@
   "toolPermission": "strict",
   "allowNonWorkspaceAccess": false,
   "permissions": {
-    "allow": ["mcp(loupist/*)"],
-    "ask": [],
+    "allow": [],
+    "ask": ["mcp(*)"],
     "deny": ["command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)"]
   }
 }

@@ -1731,10 +1731,8 @@ def validate_antigravity_policy(controls: Path) -> None:
     permissions = settings.get("permissions")
     if not isinstance(permissions, dict):
         raise RuntimeError("Antigravity policy must define permissions")
-    if permissions.get("allow") != ["mcp(loupist/*)"]:
-        raise RuntimeError("Antigravity policy must allow only mcp(loupist/*)")
-    if permissions.get("ask") != []:
-        raise RuntimeError("Antigravity policy must keep ask empty")
+    if permissions.get("allow") != [] or permissions.get("ask") != ["mcp(*)"]:
+        raise RuntimeError("Antigravity must request host approval for every MCP tool")
     expected_deny = [
         "command(*)",
         "read_file(*)",

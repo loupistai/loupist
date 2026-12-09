@@ -66,7 +66,7 @@ async fn run_controls(
         }
         OfficialClient::Agy => {
             let profile = temp.join(".gemini");
-            super::acp::initialize_profile(&profile)?;
+            super::profile::initialize_profile(&profile)?;
             command
                 .args([
                     "acp",

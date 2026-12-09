@@ -6,6 +6,7 @@ use super::{
         stage_verified_macos_agy, unsupported_client_error, verify_live_macos_agy_pid,
         VerifiedStagedBinary,
     },
+    profile,
 };
 use crate::process_lease::{OwnedProcessGroup, ProcessKind, ProcessLeaseError};
 use std::{
@@ -94,7 +95,7 @@ async fn spawn_staged(
             personal_profile(root)?
         } else {
             let profile = run.join(".gemini");
-            acp::initialize_profile(&profile)?;
+            profile::initialize_profile(&profile)?;
             profile
         };
         Ok((run, profile))
@@ -302,26 +303,16 @@ fn personal_profile(root: &Path) -> io::Result<std::path::PathBuf> {
     let profile = root.join("vendor");
     if !profile.exists() {
         let staged = tempfile::tempdir_in(root)?;
-        acp::initialize_profile(staged.path())?;
+        profile::initialize_profile(staged.path())?;
         std::fs::rename(staged.path(), &profile)?;
     }
     if profile.canonicalize()? != profile {
         return Err(super::control::invalid());
     }
-    for (name, expected, legacy_v1) in [
-        (
-            "config/agents/loupist-chat/agent.md",
-            include_bytes!("antigravity-agent.md").as_slice(),
-            super::acp::LEGACY_V1_AGENT_MD,
-        ),
-        (
-            "antigravity-cli/settings.json",
-            include_bytes!("antigravity-settings.json").as_slice(),
-            super::acp::LEGACY_V1_SETTINGS_JSON,
-        ),
-    ] {
+    for policy in profile::PROFILE_POLICIES {
+        let expected = policy.current;
         use std::os::unix::fs::MetadataExt;
-        let path = profile.join(name);
+        let path = profile.join(policy.path);
         if path.canonicalize()? != path {
             return Err(super::control::invalid());
         }
@@ -333,10 +324,7 @@ fn personal_profile(root: &Path) -> io::Result<std::path::PathBuf> {
         if !meta.is_file() {
             return Err(super::control::invalid());
         }
-        let max_len = expected.len().max(legacy_v1.len()) as u64 + 1;
-        let mut bytes = Vec::new();
-        (&f).take(max_len).read_to_end(&mut bytes)?;
-        if bytes == legacy_v1 {
+        if policy.needs_upgrade(&f)? {
             use std::io::Write;
             let parent = path.parent().ok_or_else(super::control::invalid)?;
             let mut staged = tempfile::NamedTempFile::new_in(parent)?;
@@ -366,8 +354,6 @@ fn personal_profile(root: &Path) -> io::Result<std::path::PathBuf> {
             if reread != expected {
                 return Err(super::control::invalid());
             }
-        } else if bytes != expected {
-            return Err(super::control::invalid());
         }
     }
     Ok(profile)
@@ -455,7 +441,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
     }
 
     #[test]
-    fn personal_profile_migrates_v1_policy_to_v2_and_rejects_tampered_bytes() {
+    fn antigravity_personal_profile_migrates_v1_and_v2_and_rejects_tampered_bytes() {
         let tmp = tempfile::tempdir().unwrap();
         let canonical = tmp.path().canonicalize().unwrap();
         let root = canonical.join("google-profile");
@@ -466,24 +452,29 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
         let agent_path = vendor.join("config/agents/loupist-chat/agent.md");
         let settings_path = vendor.join("antigravity-cli/settings.json");
 
-        std::fs::write(&agent_path, super::super::acp::LEGACY_V1_AGENT_MD).unwrap();
-        std::fs::write(&settings_path, super::super::acp::LEGACY_V1_SETTINGS_JSON).unwrap();
+        std::fs::write(&agent_path, profile::LEGACY_V1_AGENT_MD).unwrap();
+        for legacy in [
+            profile::LEGACY_V1_SETTINGS_JSON,
+            profile::LEGACY_V2_SETTINGS_JSON,
+        ] {
+            std::fs::write(&settings_path, legacy).unwrap();
 
-        use std::io::Read;
-        let mut old_settings = std::fs::File::open(&settings_path).unwrap();
-        let opened = personal_profile(&root).unwrap();
-        assert_eq!(opened, vendor);
-        let mut retained = Vec::new();
-        old_settings.read_to_end(&mut retained).unwrap();
-        assert_eq!(retained, super::super::acp::LEGACY_V1_SETTINGS_JSON);
-        assert_eq!(
-            std::fs::read(&agent_path).unwrap(),
-            include_bytes!("antigravity-agent.md").as_slice()
-        );
-        assert_eq!(
-            std::fs::read(&settings_path).unwrap(),
-            include_bytes!("antigravity-settings.json").as_slice()
-        );
+            use std::io::Read;
+            let mut old_settings = std::fs::File::open(&settings_path).unwrap();
+            let opened = personal_profile(&root).unwrap();
+            assert_eq!(opened, vendor);
+            let mut retained = Vec::new();
+            old_settings.read_to_end(&mut retained).unwrap();
+            assert_eq!(retained, legacy);
+            assert_eq!(
+                std::fs::read(&agent_path).unwrap(),
+                include_bytes!("antigravity-agent.md").as_slice()
+            );
+            assert_eq!(
+                std::fs::read(&settings_path).unwrap(),
+                include_bytes!("antigravity-settings.json").as_slice()
+            );
+        }
 
         // Tampered settings bytes must fail closed and never be overwritten.
         let tampered = b"{\"permissions\":{\"allow\":[\"command(*)\"]}}\n";

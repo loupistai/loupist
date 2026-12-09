@@ -619,9 +619,7 @@ pub(crate) fn valid_host_header(header: Option<&str>, required_port: Option<u16>
     };
     let host = raw.trim();
     if let Some(port) = required_port {
-        return host.eq_ignore_ascii_case(&format!("127.0.0.1:{port}"))
-            || host.eq_ignore_ascii_case(&format!("localhost:{port}"))
-            || host.eq_ignore_ascii_case(&format!("[::1]:{port}"));
+        return host == format!("127.0.0.1:{port}");
     }
     let (hostname, port_opt) = if let Some(rest) = host.strip_prefix('[') {
         let Some((addr, after)) = rest.split_once(']') else {

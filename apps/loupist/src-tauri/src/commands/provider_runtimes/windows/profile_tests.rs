@@ -193,14 +193,19 @@ fn appcontainer_can_refresh_tokens_and_cannot_change_policy_on_install_or_upgrad
     let sid = package.sid_text()?;
     let token = appcontainer_token(&package)?;
 
-    for legacy in [false, true] {
+    for legacy in [
+        None,
+        Some(profile::LEGACY_V1_SETTINGS_JSON),
+        Some(profile::LEGACY_V2_SETTINGS_JSON),
+    ] {
         let account = tempfile::tempdir_in(temporary.path())?;
         let profile = account.path().join("vendor");
         let app_data = profile.join("antigravity-cli");
         let creds = app_data.join("oauth_creds.json");
         let stale = app_data.join("token.tmp");
-        if legacy {
-            acp::initialize_profile(&profile)?;
+        if let Some(settings) = legacy {
+            profile::initialize_profile(&profile)?;
+            fs::write(app_data.join("settings.json"), settings)?;
             permissions(&profile, &user, &sid, "0x1200af")?;
             permissions(&app_data, &user, &sid, "0x1200af")?;
             permissions(&profile.join("config"), &user, &sid, "GRGX")?;
@@ -211,9 +216,10 @@ fn appcontainer_can_refresh_tokens_and_cannot_change_policy_on_install_or_upgrad
             })?;
         }
         prepare_profile(&profile, true, &user, &sid)?;
+        pin_profile_policies(&profile, &user, &sid, &mut Vec::new())?;
         check_parent_aces(&profile, package.sid)?;
         check_parent_aces(&app_data, package.sid)?;
-        if legacy {
+        if legacy.is_some() {
             assert_eq!(fs::read(creds)?, b"existing");
             assert_eq!(fs::read(stale)?, b"unfinished");
         }

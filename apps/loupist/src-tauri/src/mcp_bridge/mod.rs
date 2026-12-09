@@ -65,6 +65,7 @@ pub(crate) struct McpBridgeConfig {
 
 pub(crate) struct McpBridgeHandle {
     pub tool_events: tokio::sync::mpsc::Receiver<McpToolEvent>,
+    pub adapter: Arc<McpAdapter>,
     pub mcp_url: String,
     pub socket_path: PathBuf,
     pub token: String,
@@ -88,6 +89,7 @@ impl McpBridgeHandle {
             config.preloaded_capabilities,
             config.initial_mcp_tools,
         );
+        let turn_adapter = Arc::clone(&adapter);
         let expected_peer_pid = Arc::new(AtomicU32::new(PEER_PID_UNSET));
         let (shutdown, shutdown_rx) = watch::channel(false);
 
@@ -145,6 +147,7 @@ impl McpBridgeHandle {
 
         Ok(Self {
             tool_events,
+            adapter: turn_adapter,
             mcp_url,
             socket_path,
             token,
@@ -404,6 +407,13 @@ mod tests {
         .await
         .unwrap();
 
+        assert_eq!(
+            handle.mcp_url,
+            format!(
+                "unix://{}",
+                handle.socket_path.canonicalize().unwrap().display()
+            )
+        );
         // Fail-closed before set_peer_pid
         let mut early = tokio::net::UnixStream::connect(&handle.socket_path)
             .await
@@ -598,6 +608,22 @@ mod tests {
         peer.read_to_end(&mut response).await.unwrap();
         assert!(response.is_empty());
         assert!(executor.committed.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn tcp_host_matches_only_the_advertised_loopback_address_and_port() {
+        assert!(http_server::valid_host_header(
+            Some("127.0.0.1:4711"),
+            Some(4711)
+        ));
+        for other in [
+            "localhost:4711",
+            "[::1]:4711",
+            "127.0.0.1:4712",
+            "127.0.0.1",
+        ] {
+            assert!(!http_server::valid_host_header(Some(other), Some(4711)));
+        }
     }
 
     #[tokio::test]

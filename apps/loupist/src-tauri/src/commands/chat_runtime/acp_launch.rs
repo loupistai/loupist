@@ -243,7 +243,7 @@ fn build_acp_system_prompt(
     sections.push(SYSTEM_PROMPT_MD.trim().to_owned());
     sections.push(
         "## Antigravity MCP Runtime\n\
-         All built-in client tools are disabled in this session. Access workspace files strictly through the Loupist MCP workspace tools (`read`, `write`, `edit`, `ls`, `find`, `grep`) and invoke all Loupist research, data connection, memory, artifact, chart, and scheduling tools provided by the `loupist` MCP server (shown to the model with the `mcp_loupist_` prefix). Use `capability_load` followed by `mcp_call` (or newly listed connection tools) when a task requires an external OpenBB or custom MCP connection."
+         All built-in client tools are disabled in this session. Access workspace files strictly through the Loupist MCP workspace tools (`read`, `write`, `edit`, `ls`, `find`, `grep`) and invoke all Loupist research, data connection, memory, artifact, chart, and scheduling tools provided by the `loupist` MCP server through `call_mcp_tool` with `ServerName` set to `loupist`, the listed `ToolName`, and an `Arguments` object matching its schema. Use `capability_load` followed by `mcp_call` (or newly listed connection tools) when a task requires an external OpenBB or custom MCP connection."
             .to_owned(),
     );
 
