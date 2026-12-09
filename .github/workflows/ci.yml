@@ -90,19 +90,65 @@ jobs:
       - name: Check repository guidance, scope regressions and security pins
         run: sh apps/loupist/scripts/check.sh repository
 
+  # Formatting, tokens, types and Ruff fail here, before any macOS runner
+  # starts. Docs-only and scope-filtered pushes skip the job with the product
+  # jobs. A selected macOS job runs only after this job succeeds.
+  fast-fail:
+    name: Fast static checks
+    needs: changes
+    if: >-
+      needs.changes.outputs.web == 'true' ||
+      needs.changes.outputs.python == 'true' ||
+      needs.changes.outputs.rust == 'true' ||
+      needs.changes.outputs.native == 'true' ||
+      needs.changes.outputs.packaging == 'true'
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install pinned toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          node: "true"
+          rust: "true"
+          rust-components: rustfmt
+          python: "true"
+          save-cache: "false"
+
+      - name: Check Rust formatting
+        run: sh apps/loupist/scripts/check.sh rust --only format
+
+      - name: Install renderer dependencies
+        working-directory: apps/loupist
+        run: npm ci
+
+      - name: Check tokens, types, lint and Python format
+        run: >-
+          sh apps/loupist/scripts/check.sh fast --only
+          design-tokens,i18n-parity,hooks-lint,typecheck,typecheck-node,ruff-check,ruff-format
+
   verify-web:
     needs: changes
     if: needs.changes.outputs.web == 'true'
     timeout-minutes: 60
-    name: Web contracts (${{ matrix.shard }})
+    name: Web contracts (${{ matrix.label }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - shard: 1/2
+          - label: 1/2
+            shard: 1/2
             only: node-version,install-app,install-workspace-search,install-e2e,installed-dependencies,process-tools,repository-guidance,shell-syntax,tauri-e2e-config,module-syntax,node-contracts,e2e-security,i18n-literals,i18n-parity,ui-copy,design-tokens,boundaries,hooks-lint,market-calendar,unused-files,renderer-tests
-          - shard: 2/2
-            only: node-version,install-app,install-e2e,installed-dependencies,renderer-tests,chat-layout,release-policy,renderer-build
+          - label: 2/2
+            shard: 2/2
+            only: node-version,install-app,install-e2e,installed-dependencies,renderer-tests
+          - label: layout
+            shard: off
+            only: node-version,install-app,install-e2e,installed-dependencies,chat-layout,release-policy,renderer-build
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -124,7 +170,11 @@ jobs:
           ONLY: ${{ matrix.only }}
         run: |
           set -euo pipefail
-          sh scripts/check.sh web --install --shard "${{ matrix.shard }}" ${ONLY:+--only "$ONLY"}
+          shard=()
+          if [ "${{ matrix.shard }}" != "off" ]; then
+            shard=(--shard "${{ matrix.shard }}")
+          fi
+          sh scripts/check.sh web --install "${shard[@]}" ${ONLY:+--only "$ONLY"}
 
       - name: Retain web check evidence
         if: always()
@@ -234,6 +284,7 @@ jobs:
           rust: "true"
           rust-components: clippy,rustfmt
           rust-cache-key: ${{ matrix.cache }}
+          cache-workspace-crates: "true"
 
       # setup.sh stages the Python runtime and the embedding model as the
       # runner user. apt above is the root step.
@@ -349,9 +400,15 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # Test binaries embed env!("CARGO_MANIFEST_DIR"), and a debug deps tree
+  # exceeds the 10 GB artifact cap, so legs are not fed a relocated target/.
+  # They share one trusted-main Rust cache (workspace crates included) and run
+  # the slow as-of properties on three parallel shards.
   verify-rust-macos:
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    needs: [changes, fast-fail]
+    if: >-
+      needs.changes.outputs.rust == 'true' &&
+      needs.fast-fail.result == 'success'
     # Allow a cold 80-minute build, then the existing 60-minute test deadline and setup.
     timeout-minutes: ${{ case(matrix.partition != '', 150, 60) }}
     name: Rust ${{ matrix.leg }} (macOS)
@@ -363,8 +420,18 @@ jobs:
             steps: format,clippy,e2e-feature-clippy
             runtime: "false"
             cache: verify-lint
-          - leg: tests-heavy
-            partition: heavy
+          - leg: oracle-a
+            partition: oracle-a
+            steps: tests
+            runtime: "true"
+            cache: verify
+          - leg: oracle-b
+            partition: oracle-b
+            steps: tests
+            runtime: "true"
+            cache: verify
+          - leg: oracle-c
+            partition: oracle-c
             steps: tests-catalog,tests
             runtime: "true"
             cache: verify
@@ -388,7 +455,7 @@ jobs:
         uses: ./.github/actions/setup-toolchains
         with:
           node: ${{ matrix.runtime }}
-          cache-npm: ${{ matrix.partition == 'heavy' }}
+          cache-npm: ${{ matrix.leg == 'oracle-c' }}
           node-cache: |
             apps/loupist/package-lock.json
             apps/loupist/e2e/package-lock.json
@@ -396,7 +463,8 @@ jobs:
           rust: "true"
           rust-components: clippy,rustfmt
           rust-cache-key: ${{ matrix.cache }}
-          save-cache: ${{ matrix.leg == 'lint' || matrix.partition == 'heavy' }}
+          cache-workspace-crates: "true"
+          save-cache: ${{ matrix.leg == 'lint' || matrix.leg == 'oracle-c' }}
 
       # The pinned embedding model is a 265 MB download. setup.sh's --ensure
       # checks a restored copy against the pins and downloads only on a miss.
@@ -413,7 +481,7 @@ jobs:
         run: sh apps/loupist/scripts/setup.sh
 
       - name: Save the staged embedding model
-        if: matrix.partition == 'heavy' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.embed-cache.outputs.cache-hit != 'true'
+        if: matrix.leg == 'oracle-c' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.embed-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/loupist/src-tauri/resources/embed_assets
@@ -449,8 +517,10 @@ jobs:
           if-no-files-found: ignore
 
   native-e2e:
-    needs: changes
-    if: needs.changes.outputs.native == 'true'
+    needs: [changes, fast-fail]
+    if: >-
+      needs.changes.outputs.native == 'true' &&
+      needs.fast-fail.result == 'success'
     timeout-minutes: 90
     name: Native macOS interaction
     runs-on: macos-15
@@ -547,8 +617,10 @@ jobs:
           if-no-files-found: ignore
 
   package-smoke:
-    needs: changes
-    if: needs.changes.outputs.packaging == 'true'
+    needs: [changes, fast-fail]
+    if: >-
+      needs.changes.outputs.packaging == 'true' &&
+      needs.fast-fail.result == 'success'
     timeout-minutes: 60
     name: Package smoke (aarch64-apple-darwin)
     runs-on: macos-15
@@ -565,6 +637,7 @@ jobs:
           rust: "true"
           rust-targets: aarch64-apple-darwin
           rust-cache-key: package-smoke
+          cache-workspace-crates: "true"
           python: "true"
 
       - name: Install renderer dependencies
@@ -628,6 +701,7 @@ jobs:
     timeout-minutes: 5
     needs:
       - changes
+      - fast-fail
       - verify-web
       - verify-python
       - verify-rust
@@ -655,6 +729,7 @@ jobs:
           NATIVE_RESULT: ${{ needs.native-e2e.result }}
           PACKAGE_REQUIRED: ${{ needs.changes.outputs.packaging }}
           PACKAGE_RESULT: ${{ needs.package-smoke.result }}
+          FAST_RESULT: ${{ needs.fast-fail.result }}
         run: |
           set -euo pipefail
           test "${{ needs.changes.result }}" = success
@@ -671,6 +746,13 @@ jobs:
           require_scope "$NATIVE_LINUX_REQUIRED" "$NATIVE_LINUX_RESULT"
           require_scope "$NATIVE_REQUIRED" "$NATIVE_RESULT"
           require_scope "$PACKAGE_REQUIRED" "$PACKAGE_RESULT"
+          # Fast static checks run for every release scope. Docs-only and
+          # Linux-only dispatch skip the job, and that skip must stay a skip.
+          fast_required=false
+          if [ "$WEB_REQUIRED" = true ] || [ "$PYTHON_REQUIRED" = true ] || [ "$RUST_MACOS_REQUIRED" = true ] || [ "$NATIVE_REQUIRED" = true ] || [ "$PACKAGE_REQUIRED" = true ]; then
+            fast_required=true
+          fi
+          require_scope "$fast_required" "$FAST_RESULT"
 
       - name: Reject a cancelled workflow
         if: cancelled()

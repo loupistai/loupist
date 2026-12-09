@@ -78,6 +78,74 @@ class RustPartitionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             checks.verify_test_partition(full, full, heavy, complement | sandbox)
 
+    def test_oracle_shards_cover_the_heavy_partition_without_overlap(self):
+        lib = "Running unittests src/lib.rs (target/debug/deps/app-1)"
+
+        def entry(name):
+            return (lib, name)
+
+        heavy_names = [
+            "commands::knowledge::as_of_oracle::p1_every_reader_under_a_cutoff_equals_the_prefix_world",
+            "commands::knowledge::as_of_oracle::p1_every_reader_under_a_cutoff_equals_the_prefix_world_200_seeds",
+            "commands::knowledge::as_of_oracle::p6_an_as_of_report_counts_what_the_prefix_world_lacks",
+            "commands::knowledge::as_of_oracle::p2_no_later_or_removed_source_reaches_a_result_or_its_receipt",
+            "commands::knowledge::as_of_oracle::p3_every_ingestion_order_gives_one_world",
+            "commands::knowledge::as_of_oracle::l1_known_input_matches_the_visible_filter_and_preserves_source_targets",
+            "commands::knowledge::as_of_oracle::p8_a_correction_reads_in_every_agent_read_from_its_date",
+            "commands::knowledge::as_of_oracle::p4_paging_a_feed_yields_each_row_once",
+            "commands::knowledge::as_of_oracle::findings::one_case",
+            "commands::knowledge::as_of_oracle::inspector_findings::two",
+            "commands::knowledge::save_order_oracle::order",
+            "commands::knowledge::as_of_oracle::passage_reset::reset",
+        ]
+        heavy = {entry(name) for name in heavy_names}
+        shards = []
+        for partition in checks.HEAVY_SHARDS:
+            filters = checks.test_filters(partition)
+            selected = {
+                entry(name)
+                for name in heavy_names
+                if checks.cargo_filters_select(name, filters)
+            }
+            shards.append(selected)
+        sandbox = {entry(checks.PYTHON_SANDBOX_TESTS[0] + "worker")}
+        complement = {entry("commands::chat::one")}
+        default = heavy | complement
+        full = default | sandbox
+        checks.verify_test_partition(full, default, heavy, complement, *shards)
+        short = "p1_every_reader_under_a_cutoff_equals_the_prefix_world"
+        long = short + "_200_seeds"
+        homes = {
+            name: partition
+            for partition, shard in zip(checks.HEAVY_SHARDS, shards)
+            for _, name in shard
+            if name.endswith(short) or name.endswith(long)
+        }
+        self.assertEqual(
+            homes[f"commands::knowledge::as_of_oracle::{short}"], "oracle-a"
+        )
+        self.assertEqual(
+            homes[f"commands::knowledge::as_of_oracle::{long}"], "oracle-b"
+        )
+        with self.assertRaises(ValueError):
+            checks.verify_test_partition(
+                full, default, heavy, complement, shards[0], shards[0], shards[2]
+            )
+        self.assertIn(checks.RUFF_VERSION, (checks.APP / "openbb/uv.lock").read_text())
+        fast = {item["name"] for item in checks.fast_plan()}
+        self.assertTrue(
+            {
+                "format",
+                "design-tokens",
+                "i18n-parity",
+                "hooks-lint",
+                "typecheck",
+                "ruff-check",
+            }
+            <= fast
+        )
+        self.assertTrue(fast.isdisjoint({"renderer-tests", "tests", "chat-layout"}))
+
 
 def touch(path):
     return f"from pathlib import Path; Path({str(path)!r}).touch()"

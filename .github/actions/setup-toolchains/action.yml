@@ -17,8 +17,11 @@ inputs:
   rust-cache-key:
     default: ""
   save-cache:
-    description: Allow this job to save Rust and uv caches on main
+    description: Allow this job to save Rust and uv caches on a main push
     default: "true"
+  cache-workspace-crates:
+    description: Also cache this workspace's compiled crates. Saves still require trusted main.
+    default: "false"
   python:
     default: "false"
 runs:
@@ -49,7 +52,8 @@ runs:
           apps/loupist/src-tauri -> target
           ${{ hashFiles('apps/loupist/python-worker/Cargo.toml') != '' && 'apps/loupist/python-worker -> target' || '' }}
         shared-key: ${{ inputs.rust-cache-key }}
-        save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}
+        cache-workspace-crates: ${{ inputs.cache-workspace-crates }}
+        save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}
 
     - name: Install Python 3.12
       if: ${{ inputs.python == 'true' }}
@@ -63,6 +67,6 @@ runs:
       with:
         version: 0.11.2
         enable-cache: true
-        save-cache: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}
+        save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}
         cache-dependency-glob: |
           apps/loupist/openbb/uv.lock

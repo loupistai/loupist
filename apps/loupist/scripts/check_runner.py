@@ -184,17 +184,70 @@ MACOS_HEAVY_TESTS = (
     "commands::knowledge::as_of_oracle::",
     "commands::knowledge::save_order_oracle::",
 )
+# The 200-seed property tests dominate the macOS heavy leg. Split them by name
+# across three runners. `p1_every_reader…` is a prefix of the ignored 200-seed
+# test, so that pair is separated with --skip. Every other heavy test stays on
+# oracle-c, and the catalog check requires the three shards to be nonempty,
+# disjoint and exhaustive.
+HEAVY_SHARDS = ("oracle-a", "oracle-b", "oracle-c")
+ORACLE_A_FILTERS = (
+    "p1_every_reader_under_a_cutoff_equals_the_prefix_world",
+    "p6_an_as_of_report_counts_what_the_prefix_world_lacks",
+    "p2_no_later_or_removed_source_reaches_a_result_or_its_receipt",
+)
+ORACLE_A_SKIPS = ("p1_every_reader_under_a_cutoff_equals_the_prefix_world_200_seeds",)
+ORACLE_B_FILTERS = (
+    "p1_every_reader_under_a_cutoff_equals_the_prefix_world_200_seeds",
+    "p3_every_ingestion_order_gives_one_world",
+    "l1_known_input_matches_the_visible_filter_and_preserves_source_targets",
+    "p8_a_correction_reads_in_every_agent_read_from_its_date",
+)
 ALL_TARGET_TESTS = "test --locked --all-targets"
+# Matches apps/loupist/openbb/uv.lock. The fast gate uses uvx so it does not
+# sync the OpenBB environment.
+RUFF_VERSION = "0.15.22"
 
 
 def test_filters(partition=None):
-    filters = list(MACOS_HEAVY_TESTS) if partition == "heavy" else []
-    excluded = PYTHON_SANDBOX_TESTS
-    if partition == "complement":
-        excluded += MACOS_HEAVY_TESTS
+    if partition not in (None, "heavy", "complement", *HEAVY_SHARDS):
+        raise ValueError(f"unknown Rust test partition: {partition}")
+    filters = []
+    excluded = list(PYTHON_SANDBOX_TESTS)
+    if partition == "heavy":
+        filters.extend(MACOS_HEAVY_TESTS)
+    elif partition == "oracle-a":
+        filters.extend(ORACLE_A_FILTERS)
+        excluded.extend(ORACLE_A_SKIPS)
+    elif partition == "oracle-b":
+        filters.extend(ORACLE_B_FILTERS)
+    elif partition == "oracle-c":
+        filters.extend(MACOS_HEAVY_TESTS)
+        excluded.extend(ORACLE_A_FILTERS)
+        excluded.extend(ORACLE_B_FILTERS)
+    elif partition == "complement":
+        excluded.extend(MACOS_HEAVY_TESTS)
     for prefix in excluded:
         filters.extend(("--skip", prefix))
     return filters
+
+
+def cargo_filters_select(name, filters):
+    """Cargo's test harness: a filter is a substring; --skip wins."""
+    positive = []
+    skipped = []
+    skip = False
+    for part in filters:
+        if part == "--skip":
+            skip = True
+            continue
+        if skip:
+            skipped.append(part)
+            skip = False
+            continue
+        positive.append(part)
+    if any(part in name for part in skipped):
+        return False
+    return not positive or any(part in name for part in positive)
 
 
 def libtest_catalog(output):
@@ -220,6 +273,7 @@ def verify_macos_test_catalog():
         test_filters(),
         test_filters("heavy"),
         test_filters("complement"),
+        *(test_filters(shard) for shard in HEAVY_SHARDS),
     ):
         result = subprocess.run(
             [
@@ -237,12 +291,14 @@ def verify_macos_test_catalog():
         catalogs.append(libtest_catalog(result.stdout))
     verify_test_partition(*catalogs)
     print(
-        "Rust test catalog counts (all, default, heavy, complement):",
+        "Rust test catalog counts (all, default, heavy, complement, "
+        + ", ".join(HEAVY_SHARDS)
+        + "):",
         ", ".join(str(len(catalog)) for catalog in catalogs),
     )
 
 
-def verify_test_partition(all_tests, default, heavy, complement):
+def verify_test_partition(all_tests, default, heavy, complement, *shards):
     sandbox = {
         entry for entry in all_tests if entry[1].startswith(PYTHON_SANDBOX_TESTS)
     }
@@ -257,6 +313,15 @@ def verify_test_partition(all_tests, default, heavy, complement):
         raise ValueError(
             "macOS Rust test shards must be nonempty, disjoint and exhaustive"
         )
+    if not shards:
+        return
+    seen = set()
+    for shard in shards:
+        if not shard or shard & seen:
+            raise ValueError("macOS Rust oracle shards must be nonempty and disjoint")
+        seen |= shard
+    if seen != heavy:
+        raise ValueError("macOS Rust oracle shards must cover the heavy partition")
 
 
 def rust_plan(install=False, partition=None):
@@ -406,9 +471,38 @@ def affected_scopes(base):
     return scopes
 
 
+def fast_plan():
+    """Static checks for a pre-push run and the Ubuntu fast-fail gate.
+
+    Assumes the renderer install and toolchains are already present. It does
+    not install them and it does not run the Vitest, layout or Rust suites.
+    """
+    openbb = APP / "openbb"
+    scripts, e2e = APP / "scripts", APP / "e2e"
+    ruff = ["uvx", f"ruff=={RUFF_VERSION}"]
+    return [
+        step("format", cargo("fmt -- --check")),
+        node("design-tokens", "scripts/check-design-tokens.mjs --enforce"),
+        node("i18n-parity", "scripts/check-i18n-parity.mjs"),
+        step("hooks-lint", ["npm", "run", "lint:hooks"]),
+        step(
+            "typecheck",
+            ["./node_modules/.bin/tsc", "--noEmit", "-p", "tsconfig.app.json"],
+        ),
+        step(
+            "typecheck-node",
+            ["./node_modules/.bin/tsc", "--noEmit", "-p", "tsconfig.node.json"],
+        ),
+        step("ruff-check", [*ruff, "check", ".", scripts, e2e], openbb),
+        step("ruff-format", [*ruff, "format", "--check", ".", scripts, e2e], openbb),
+    ]
+
+
 def plan(scope, install=False):
     if scope == REPOSITORY:
         return repository_plan()
+    if scope == "fast":
+        return fast_plan()
     if scope in ("web", "harness"):
         return web_plan(scope == "harness", install)
     return rust_plan(install) if scope == "rust" else python_plan(install)
@@ -901,7 +995,7 @@ def main(argv=None):
     parser.add_argument(
         "scope",
         nargs="?",
-        choices=("all", "web", "rust", "python", "harness", REPOSITORY),
+        choices=("all", "web", "rust", "python", "harness", "fast", REPOSITORY),
         default="all",
     )
     parser.add_argument(
@@ -942,7 +1036,7 @@ def main(argv=None):
     )
     parser.add_argument(
         "--rust-test-partition",
-        choices=("heavy", "complement"),
+        choices=("heavy", "complement", *HEAVY_SHARDS),
         help="select a macOS CI partition of the all-target Rust tests",
     )
     parser.add_argument("--output", type=Path, default=APP / "output/checks")

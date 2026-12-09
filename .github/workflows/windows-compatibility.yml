@@ -2,7 +2,7 @@ name: Loupist Windows x64 QA
 
 on:
   push:
-    branches: [codex/windows-x64-qa, codex/joint-v0.2.0]
+    branches: [main, codex/windows-x64-qa, codex/joint-v0.2.0]
   pull_request:
     paths:
       - 'apps/loupist/src-tauri/**'
@@ -31,15 +31,21 @@ jobs:
       - uses: ./.github/actions/setup-toolchains
         with:
           rust: "true"
-          save-cache: "false"
+          rust-cache-key: windows-host
+          cache-workspace-crates: "true"
+          save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Run Windows host regressions
         working-directory: apps/loupist/src-tauri
         shell: pwsh
         run: |
-          cargo test --locked --lib --no-run
+          $log = Join-Path $env:RUNNER_TEMP "loupist-lib-test.jsonl"
+          cargo test --locked --lib --no-run --message-format=json-render-diagnostics > $log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $test = @(Get-ChildItem target/debug/deps/loupist_desktop-*.exe)
-          if ($test.Count -ne 1) { throw "Expected one Loupist library test executable." }
+          $selector = Join-Path $env:GITHUB_WORKSPACE "apps/loupist/scripts/select_cargo_test_executable.py"
+          $test = & python $selector $log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $test = (Resolve-Path -LiteralPath $test).Path
+          "LOUPIST_LIB_TEST=$test" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
           # Tauri embeds Common Controls v6 in the app binary. Its library test
           # executable imports the same dialog API and needs the same manifest.
           $metadata = cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
@@ -47,7 +53,7 @@ jobs:
           $manifest = Join-Path (Split-Path $tauriBuild.manifest_path) 'src/windows-app-manifest.xml'
           $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
           $mt = Get-ChildItem "$kits/*/x64/mt.exe" | Sort-Object FullName -Descending | Select-Object -First 1
-          & $mt.FullName -nologo -manifest $manifest "-outputresource:$($test[0].FullName);#1"
+          & $mt.FullName -nologo -manifest $manifest "-outputresource:${test};#1"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $filters = @(
             'agent_harness::native_policy::tests::'
@@ -93,14 +99,14 @@ jobs:
             'util::windows_reveal::tests::'
             'web::browser::history::tests::'
           )
-          $testNames = & $test[0].FullName --list | ForEach-Object {
+          $testNames = & $test --list | ForEach-Object {
             if ($_ -cmatch '^(.+): test$') { $Matches[1] }
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($filter in $filters) {
             if (-not ($testNames -clike "*$filter*")) { throw "No Windows tests match $filter." }
           }
-          & $test[0].FullName @filters
+          & $test @filters
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # Only the disposable runner's interactive clipboard is touched.
           Add-Type -AssemblyName System.Windows.Forms
@@ -110,7 +116,7 @@ jobs:
           $bitmap.SetPixel(1,0,[System.Drawing.Color]::Blue)
           try {
             [System.Windows.Forms.Clipboard]::SetImage($bitmap)
-            & $test[0].FullName --ignored --exact commands::clipboard::windows::tests::reads_the_disposable_runner_bitmap
+            & $test --ignored --exact commands::clipboard::windows::tests::reads_the_disposable_runner_bitmap
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             [System.Windows.Forms.Clipboard]::Clear()
@@ -123,9 +129,10 @@ jobs:
         env:
           PYTHONUTF8: '1'
         run: |
-          $test = @(Get-ChildItem apps/loupist/src-tauri/target/debug/deps/loupist_desktop-*.exe)
-          if ($test.Count -ne 1) { throw "Expected one Loupist library test executable." }
-          & ./apps/loupist/scripts/check-windows-provider-clients.ps1 -LibraryTest $test[0].FullName
+          if (-not $env:LOUPIST_LIB_TEST -or -not (Test-Path -LiteralPath $env:LOUPIST_LIB_TEST)) {
+            throw "Expected the library test executable selected by cargo."
+          }
+          & ./apps/loupist/scripts/check-windows-provider-clients.ps1 -LibraryTest $env:LOUPIST_LIB_TEST
           exit $LASTEXITCODE
 
   package-smoke:

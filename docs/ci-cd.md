@@ -68,7 +68,16 @@ Enable immutable GitHub Releases.
 Pull requests that change the Tauri host, agent, scripts, or compatibility
 workflow run the filtered Rust host regressions on `windows-latest`. The job
 checks every filter against the Windows test binary and exercises clipboard
-image handling with a disposable runner fixture.
+image handling with a disposable runner fixture. Pushes to `main` in the public
+repository run the same host regressions. The job reads the library test
+executable from `cargo test --lib --no-run --message-format=json-render-diagnostics`
+and does not require `deps` to contain only one `loupist_desktop-*.exe`, so a
+warm workspace cache may keep an older hashed binary. Those main pushes are
+the only runs that may save the Windows Cargo cache (`windows-host`). The
+toolchain action also refuses a save unless the event is `push` and
+`github.ref` is `refs/heads/main`, so a manual dispatch does not write it.
+Pull requests restore that cache and do not write it. The installer smoke
+keeps `save-cache: false`.
 
 Pushes to `codex/windows-x64-qa` in the public repository run the Windows
 compatibility workflow on a standard `windows-latest` runner. It builds a
@@ -230,12 +239,25 @@ remain in scope. Missing history or classification errors select all checks.
 A newer PR or main push cancels the older run. When a rerun cannot establish a
 prior green ancestor, it checks every release scope.
 
-`Source and product contracts` waits for the classifier and all jobs. A selected
-job must succeed and a deselected job must be skipped. A failed classifier,
-unexpected skip, failure or cancellation prevents a passing aggregate.
+`Source and product contracts` waits for the classifier, fast static checks and
+all product jobs. A selected job must succeed and a deselected job must be
+skipped. Fast static checks must succeed when any release scope is selected and
+must be skipped when none are, including a docs-only change. A failed
+classifier, unexpected skip, failure or cancellation prevents a passing
+aggregate.
 The manual `ci.yml` dispatch runs all five release scopes. The release workflow
 requests all five through `workflow_call` for the same commit. Linux Rust and
 WebKitGTK diagnostics each require an explicit manual dispatch input.
+
+`Fast static checks` runs on Ubuntu when any release scope is selected. It
+checks `cargo fmt` before `npm ci`, then design tokens, i18n parity, the hooks
+lint, both TypeScript programs and Ruff. The macOS Rust, native and package
+jobs start only after that job succeeds, so a formatting or token failure does
+not spend a macOS runner. Web and Python still run the checks they already
+owned, and the aggregate fails when this gate fails even if those Ubuntu jobs
+passed. `sh apps/loupist/scripts/check.sh fast` runs the same static steps
+locally when the toolchains and `node_modules` are already installed. It is
+not part of `check.sh all`.
 
 Rust, uv and Ubuntu package caches can be saved on `main`. The signed build shares
 the package-smoke dependency cache.
@@ -251,20 +273,24 @@ and test execution. Each tests job has a 90-minute total limit. Native and packa
 a 60-minute job limit. Their receipts and logs upload on
 success or failure and expire after seven days. The web gate includes agent and
 World evaluator regression tests; Rust also checks the `eval-harness` contracts.
-The web job runs as two parallel legs that split the Vitest files with
-`check.sh web --shard 1/2` and `--shard 2/2`. The first leg also runs the Node, source and harness checks; the second runs
-layout and renderer build checks after its renderer-test shard. A contract test
-compares both legs with the complete check plan, allowing duplication only for
-setup and the sharded renderer step. Raising
+The web job runs as three parallel legs. `check.sh web --shard 1/2` and
+`--shard 2/2` split the Vitest files. The first leg also runs the Node, source
+and harness checks. The second leg runs only its renderer-test shard. The
+layout leg runs chat layout, the shipped content-security-policy check and the
+renderer build, and does not pass `--shard`, so those steps no longer wait
+behind Vitest. A contract test compares the legs with the complete check plan.
+Duplication is limited to setup and the sharded renderer step. Raising
 Vitest workers does not help on the 4-vCPU runner: with the same 1593 tests, four
 workers took 482 s and two took 464 s.
 
 Rust runs `lint` (formatting and both Clippy builds), all-target tests and
-`eval` (headless eval contracts and Python sandbox tests) in parallel. On macOS,
-`tests-heavy` runs the knowledge as-of and save-order oracle suites.
-`tests-complement` runs the remaining targets, including the credential integration
-test. Each macOS shard has up to 80 minutes to compile locally and 60 minutes
-to run its tests, with a 150-minute job limit for setup and execution. Each
+`eval` (headless eval contracts and Python sandbox tests) in parallel. On macOS
+the former heavy partition is three shards. `oracle-a` and `oracle-b` each run
+a disjoint subset of the 200-seed as-of property tests. `oracle-c` runs the
+remaining as-of and save-order tests and the catalog check. `tests-complement`
+runs the remaining targets, including the credential integration test. Each
+macOS test shard has up to 80 minutes to compile locally and 60 minutes to run
+its tests, with a 150-minute job limit for setup and execution. Each
 retains its own receipt. CI compares actual
 libtest lists by target and exact name, including ignored registrations, to check
 nonempty, disjoint and exhaustive coverage after the sandbox exclusion. The eval leg first compiles the test binary with
@@ -313,14 +339,22 @@ they stage afresh with their signing identity after full exact-commit CI.
 The macOS Rust runtime legs restore the pinned embedding model from an exact cache
 key covering the OS, model pin, notice, stager and verifier. Staging checks every
 restored file and downloads the 265 MB model on a miss or mismatch. On main pushes
-the heavy shard saves the verified model. It also owns the shared Rust test and uv
-cache writes on macOS. The native and package jobs carry the model in their runtime
+`oracle-c` saves the verified model. It also owns the shared Rust test and uv
+cache writes on macOS. Lint keeps its own cache. Both savers set
+`cache-workspace-crates`, so later runs restore this workspace's compiled crates
+as well as third-party dependencies. `save-if` remains
+`github.event_name == push` and `github.ref == refs/heads/main` combined with
+the job's `save-cache` input, so a pull request or a manual dispatch never
+writes those caches. Package smoke sets the same workspace-crate
+flag on its own key. Test binaries embed `CARGO_MANIFEST_DIR`, and a debug `deps`
+tree is larger than GitHub's 10 GB artifact limit, so CI does not upload `target/`
+for another job to run elsewhere. Legs compile in parallel from the restored cache.
+The native and package jobs carry the model in their runtime
 cache. Signed release jobs and the optional Linux diagnostics stage from the pins.
 [GitHub cache access rules](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)
 and the [Rust cache key contract](https://github.com/Swatinem/rust-cache#example-usage)
-explain the trusted-main writes and cache selection. Tests and eval use the same
-dependency cache because `eval-harness` adds no dependencies; workspace crate
-outputs are not retained by the Rust cache. Lint uses its own cache.
+explain the trusted-main writes and cache selection. Tests and eval share the
+`verify` cache because `eval-harness` adds no dependencies.
 
 The macOS native job stages the same pinned sidecars used by the package smoke
 and first selects a supported CI display mode of at least 1920x1080. The helper
@@ -384,6 +418,23 @@ Silicon. Asset and qualification verifiers require this exact platform set.
 The only required status check on `main` is the GitHub Actions aggregate
 `Source and product contracts`, with no bypass. The read-only release setup audit
 checks both rulesets and legacy branch protection for additional required contexts.
+
+### Wall clock after the 2026-12 split
+
+These are structural estimates, not a measured Actions run. The v0.2.2 pull
+request spent about 25 minutes in the second web leg because renderer tests and
+chat layout ran one after the other, and about 35–45 minutes in each macOS Rust
+test or eval leg. The layout leg now runs beside the two Vitest shards, so the
+web gate is the slower of the renderer shard (about 11 minutes) and layout
+(about 14 minutes). The as-of property tests are split across `oracle-a`,
+`oracle-b` and `oracle-c`, so that leg is one compile plus about a third of the
+200-seed work instead of the whole heavy suite. A warm main cache restores
+workspace crates and drops the 744-crate rebuild to the crates the diff actually
+changed. `Fast static checks` adds a short Ubuntu prefix and keeps a formatting
+or token failure off the macOS runners. Package smoke stays a release build;
+its cache now keeps workspace crates, and a cold miss still dominates a full
+main run. `Source and product contracts` still certifies the same five release
+scopes. The certificate name remains `Certify full release coverage v2`.
 
 ### Timing baseline (2026-11-09)
 
