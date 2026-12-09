@@ -297,8 +297,8 @@ instructions that Pi has yet to consume.
 A reply's answer is the text of the assistant messages that end the model's run:
 it stopped and called no tool (`commands/chat_runtime/answer.rs`). Text in a
 message that calls a tool is working text, whatever stop reason the provider
-reported. Pi runs those calls anyway, and an OpenAI-compatible `finish_reason:
-"stop"` beside tool calls reaches the host as `stop` (`pi/response.rs`). That text
+reported. Pi runs calls accompanied by an OpenAI-compatible `finish_reason:
+"stop"` and marks calls truncated by a length limit as failed (`pi/response.rs`). That text
 stays a progress note. It never reaches `content`, a settled `delta`, the
 checkpoint, the export or Copy. A steer that Pi consumes after a settled answer
 opens a new answer segment. The `instruction` stream event and stored steer
@@ -315,8 +315,13 @@ history order.
 
 Pi's `agent_settled` remains the completion barrier. The host closes steering
 admission there and can commit the answer with no further steer RPC responses.
+If Pi settles at its response length limit after truncating a tool call and
+there is no answer text to keep, Chat asks once for smaller tool calls or a
+concise answer in the same turn. Stop and the original turn budget still apply.
 When a provider disconnect, timeout or output limit interrupts an answer, the
-failed reply keeps the streamed, admitted text on reopen. Text from tool rounds
+failed reply keeps the streamed, admitted text on reopen, including after an
+Antigravity ACP `max_tokens` stop. The failure card identifies any saved steps
+and answer text separately. Text from tool rounds
 and earlier retry attempts stays in progress. The failure receipt reports the
 interruption, and only a completed turn can commit its staged Memory or documents.
 Cold context and `chat_history` use the existing failure placeholder for the

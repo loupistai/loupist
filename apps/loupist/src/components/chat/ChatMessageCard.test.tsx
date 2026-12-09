@@ -304,6 +304,26 @@ it.each(["en", "ko"])("shows one localized failure notice in %s and preserves a 
   }
 });
 
+it.each([
+  ["en", "The model reached its response length limit.", "Your steps so far were kept."],
+  ["ko", "모델이 응답 길이 한도에 도달했습니다.", "지금까지의 단계는 남겨 두었습니다."],
+])("describes an output limit with saved steps and an empty answer in %s", async (language, limit, steps) => {
+  await i18n.changeLanguage(language);
+  try {
+    const failed = answer({ status: "error", failure_kind: "output_limit", content: "Response could not be completed.", placeholder: true,
+      progress: { startedAtMs: 0, finishedAtMs: 2000, items: [{ id: "read", kind: "tool", toolName: "read", category: "files", operation: "read", action: "Read a file", status: "succeeded", target: null, href: null, startedAtMs: 0, finishedAtMs: 1000 }] },
+    });
+    renderAnswer(failed);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(limit);
+    expect(alert).toHaveTextContent(steps);
+    expect(alert).not.toHaveTextContent(i18n.t("chat:chatMessageCard.failedKept"));
+    expect(screen.queryByText(failed.content)).toBeNull();
+  } finally {
+    await i18n.changeLanguage("en");
+  }
+});
+
 it("keeps stopped text without exposing the runtime's English stop marker", async () => {
   await i18n.changeLanguage("ko");
   try {

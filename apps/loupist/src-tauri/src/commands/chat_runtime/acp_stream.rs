@@ -15,6 +15,8 @@ use crate::commands::provider_runtimes::{
 use crate::mcp_bridge::McpToolEvent;
 use crate::pi::response::AssistantTurnCapture;
 
+pub(super) const TOKEN_LIMIT: &str = "The response reached its token limit.";
+
 pub(super) struct AcpStreamTurn<'a> {
     pub progress_started_at_ms: i64,
     pub provider_wait_started_at: Instant,
@@ -488,7 +490,7 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
                                 }
                             }));
                         }
-                        failure = Some("The response reached its token limit.".into());
+                        failure = Some(TOKEN_LIMIT.into());
                         break;
                     }
                     Ok(AcpMessage::Completed(AcpStopReason::EndTurn)) => {

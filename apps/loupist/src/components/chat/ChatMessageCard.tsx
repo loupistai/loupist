@@ -670,7 +670,7 @@ function ChatMessageCardComponent({
         <ChatErrorState kind={settled.runState.failure} retryInSeconds={settled.runState.retryInSeconds} provider={providerName ?? t("chatError.yourProvider")}
           fallback={failureMessages()[settled.runState.failure] ?? failureMessages().other} onRetry={onRetry}
           onProviderAction={onProviderAction ? (action) => onProviderAction(action, message.execution_model?.provider) : undefined} />
-        {settled.runState.kept ? <p className="message-run-state-kept">{t("chatMessageCard.failedKept")}</p> : null}
+        {settled.runState.keptLabel && <p className="message-run-state-kept">{settled.runState.keptLabel}</p>}
         {scheduledRetry && bridge ? <RunScheduledAgain bridge={bridge} loupistId={loupistId} request={scheduledRetry} /> : null}
       </> : <>
         <p>{settled.runState.label}</p>

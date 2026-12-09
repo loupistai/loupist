@@ -303,7 +303,9 @@ providers; a keyless server gets a placeholder. An edit keeps the saved key unle
 a new one is entered; changing the address drops it. Removing signs it out,
 deletes the entry and drops its models. Upstage Solar is a preset: Rust tests the
 key against Upstage's fixed Chat Completions address and saves its `solar` chat
-models as a custom endpoint. Custom providers serve Chat and briefings; World
+models as a custom endpoint. Saving a custom endpoint sets each model's Pi
+`maxTokens` to 32,768. Previously saved entries receive this default on their
+next save. Custom providers serve Chat and briefings; World
 processing needs isolated inference and does not accept them.
 When Test gets a missing-path response, the sheet suggests `/v1` only for a
 server-root address; an address that already has a path gets guidance to check

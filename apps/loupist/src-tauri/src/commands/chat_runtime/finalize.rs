@@ -248,11 +248,8 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
                     app_state.claim_run_completion(&task_run_id, RunKind::Chat),
                     Ok(true)
                 ));
-        if keep_text && terminal_completion_claimed && has_interrupted_draft {
-            if let Some(text) = progress
-                .live_commentary_text()
-                .filter(|text| !text.trim().is_empty())
-            {
+        if keep_text && terminal_completion_claimed {
+            if let Some(text) = interrupted_answer_text(has_interrupted_draft, &progress) {
                 let settled = if content.is_empty() {
                     text.to_owned()
                 } else {
@@ -282,6 +279,15 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
             let _ = reply.failed_with_stop_precedence(execution_model, progress_snapshot);
         }
     }
+}
+
+pub(super) fn interrupted_answer_text(
+    has_interrupted_draft: bool,
+    progress: &ChatProgressProjection,
+) -> Option<&str> {
+    progress
+        .live_commentary_text()
+        .filter(|text| has_interrupted_draft && !text.trim().is_empty())
 }
 
 /// Borrowed view of a streamed turn while its processes stop.

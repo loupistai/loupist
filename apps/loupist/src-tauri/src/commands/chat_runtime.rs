@@ -1195,7 +1195,8 @@ fn classify_turn_failure(error: &CommandError, fallback: ChatFailureKind) -> Cha
         crate::pi::provider_failure::OTHER | "Pi rejected the prompt" => {
             ChatFailureKind::ProviderError
         }
-        "Pi assistant response reached its length limit"
+        crate::pi::response::LENGTH_LIMIT
+        | acp_stream::TOKEN_LIMIT
         | "Pi assistant message exceeded its output limit" => ChatFailureKind::OutputLimit,
         reason if reason.starts_with("Pi stopped before the turn settled") => {
             ChatFailureKind::PiExited
