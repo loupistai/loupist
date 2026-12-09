@@ -152,7 +152,7 @@ describe("Loupist · Updates", () => {
     expect(external).toHaveBeenCalledWith("https://github.com/loupistai/loupist/releases/tag/v1.1.0");
   });
 
-  it("shows the bottom-right update card on detected updates, hides it on Settings -> Updates, and keeps the sidebar dot on Later", async () => {
+  it("shows the bottom-right update card on detected updates, hides it on Settings -> Updates, and keeps the sidebar badge on Later", async () => {
     const user = userEvent.setup();
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     vi.spyOn(bridge, "updateStatus").mockResolvedValue(available);
@@ -186,7 +186,68 @@ describe("Loupist · Updates", () => {
     await user.click(screen.getByRole("button", { name: "Later" }));
     expect(screen.queryByTestId("update-notification-card")).not.toBeInTheDocument();
     const settingsTab = await mainTab(/Settings/);
-    expect(settingsTab.querySelector(".shell-update-dot")).toBeTruthy();
+    expect(settingsTab.querySelector(".shell-update-badge")).toHaveTextContent("Update");
+    expect(settingsTab.querySelector(".shell-update-dot")).toBeNull();
+  });
+
+  it("runs a check from Check for Updates and ignores a second click while that check is in flight", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    vi.spyOn(bridge, "updateStatus").mockResolvedValue(current);
+    let resolveCheck!: (value: UpdateState) => void;
+    const check = vi.spyOn(bridge, "updateCheck").mockReturnValue(new Promise((resolve) => { resolveCheck = resolve; }));
+    await openApp(bridge);
+    await waitFor(() => expect(bridge.updateStatus).toHaveBeenCalled());
+
+    act(() => {
+      bridge.emitMenuAction("check-updates");
+      bridge.emitMenuAction("check-updates");
+    });
+
+    expect(await screen.findByRole("button", { name: /^Updates/ })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("button", { name: "Checking…" })).toBeDisabled();
+    expect(check).toHaveBeenCalledTimes(1);
+    await act(async () => resolveCheck(current));
+    expect(await screen.findByText("Loupist is up to date")).toBeVisible();
+  });
+
+  it("keeps Checking when Check for Updates meets an in-progress host check", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const status = vi.spyOn(bridge, "updateStatus").mockResolvedValue(current);
+    const check = vi.spyOn(bridge, "updateCheck").mockRejectedValue({
+      code: "update_busy",
+      message: "another update operation is already active",
+    });
+    await openApp(bridge);
+    await waitFor(() => expect(status).toHaveBeenCalled());
+    await act(async () => {});
+    status.mockResolvedValue({ ...current, phase: "checking" });
+
+    await act(async () => { bridge.emitMenuAction("check-updates"); });
+
+    expect(await screen.findByRole("button", { name: /^Updates/ })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("button", { name: "Checking…" })).toBeDisabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("Another update is in progress. Try again when it finishes.")).not.toBeInTheDocument();
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens Updates from the menu without checking when Microsoft Store manages updates", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    vi.spyOn(bridge, "updateStatus").mockResolvedValue({
+      ...current,
+      supported: false,
+      offer: null,
+      error: "microsoft_store_managed",
+    });
+    const check = vi.spyOn(bridge, "updateCheck");
+    await openApp(bridge);
+    await waitFor(() => expect(bridge.updateStatus).toHaveBeenCalled());
+    await act(async () => {});
+
+    act(() => bridge.emitMenuAction("check-updates"));
+
+    expect(await screen.findByRole("heading", { name: "Updates come from Microsoft Store" })).toBeVisible();
+    expect(check).not.toHaveBeenCalled();
   });
 
   it("keeps the floating update card hidden when no update is offered", async () => {

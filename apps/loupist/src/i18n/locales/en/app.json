@@ -178,6 +178,8 @@
     "search": "Search",
     "newChatShortcut": "New research {{shortcut}}",
     "updateAvailable": "Update available",
+    "updateBadge": "Update",
+    "settingsWithUpdate": "Settings, update available",
     "loupistSettings": "Loupist settings",
     "removeLoupist": "Remove Loupist…",
     "wordmark": "Loupist",

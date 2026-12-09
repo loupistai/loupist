@@ -120,6 +120,12 @@ export function useAppUpdate(bridge: LoupistBridge) {
 
   const checkForUpdates = useCallback(async () => {
     if (acting.current || updatesManagedByStore(latestStatus.current)) return;
+    const inProgress = latestStatus.current?.phase;
+    // A host check or download already owns the updater. Read its status instead of starting another check.
+    if (inProgress === "checking" || inProgress === "downloading") {
+      await refreshStatus();
+      return;
+    }
     acting.current = true;
     requestEpoch.current++;
     setActionPhase("checking");
@@ -134,6 +140,20 @@ export function useAppUpdate(bridge: LoupistBridge) {
     } catch (cause) {
       if (!mounted.current) return;
       requestEpoch.current++;
+      // The host rejected a second check because one is already running. Adopt update_status
+      // so the page stays on that phase instead of turning Check back on or showing an error.
+      if (commandErrorCode(cause) === "update_busy") {
+        setActionError(null);
+        try {
+          const next = await bridge.updateStatus();
+          if (!mounted.current) return;
+          setStatus(next);
+          setStatusError(null);
+        } catch {
+          // The host still owns the check. Keep the checking phase set above.
+        }
+        return;
+      }
       setStatus((current) => statusWithPhase(current, "idle"));
       setActionError(actionErrorKey(cause, "couldNotCheckForUpdates"));
       await refreshStatus(true);

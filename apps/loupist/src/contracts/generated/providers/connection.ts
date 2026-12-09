@@ -11,6 +11,7 @@ export type ConnectFailure =
   | "browser_failed"
   | "offline"
   | "denied"
+  | "unsupported_client"
   | "other";
 
 export type ModelNoticeAckRequest = { id: string };

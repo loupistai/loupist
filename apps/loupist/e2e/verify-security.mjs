@@ -20,6 +20,15 @@ assert.match(appLauncher, /LOUPIST_E2E_APP_DATA_DIR/);
 const devLauncher = read(resolve(e2eRoot, "run-dev-app.sh"));
 assert.match(devLauncher, /\/usr\/bin\/env -i/);
 
+// An upgraded policy must already have its protected, read-only AppContainer
+// DACL when it becomes visible under the final name.
+const windowsProvider = read(resolve(appRoot, "src-tauri/src/commands/provider_runtimes/windows.rs"));
+const policyReplacement = windowsProvider.slice(
+  windowsProvider.indexOf("fn replace_policy("), windowsProvider.indexOf("mod profile_tests;"),
+);
+assert.match(windowsProvider, /"D:P\(A;OICI;FA;;;SY\)\(A;OICI;FA;;;\{user\}\)\(A;OICI;\{rights\};;;\{package\}\)/);
+assert.match(policyReplacement, /profile_sddl\(user, package, "GR"\)[\s\S]*open_child_no_reparse\([\s\S]*Some\(&descriptor\)[\s\S]*rename_child_replace\(/);
+
 // Guard the remaining OS credential store. The ordinary debug integration
 // test in src-tauri/tests/debug_credentials.rs verifies behavior without the
 // library's cfg(test) override and rejects every attempted keyring entry.

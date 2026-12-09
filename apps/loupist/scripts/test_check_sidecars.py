@@ -180,7 +180,7 @@ class AntigravityPolicyTest(unittest.TestCase):
         Path(__file__).resolve().parents[1] / "src-tauri/src/commands/provider_runtimes"
     )
 
-    def test_checked_in_policy_and_agent_meet_v2_contract(self):
+    def test_checked_in_policy_requires_host_mcp_review(self):
         SIDECARS.validate_antigravity_policy(self.controls)
 
     def test_rejects_builtin_allow_or_mcp_servers_regression(self):

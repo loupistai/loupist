@@ -213,6 +213,31 @@ impl OwnedProcessGroup {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn register_verified_lease(
+        &self,
+        dir: &Path,
+        kind: ProcessKind,
+        expected: &ExecutableIdentity,
+        verify_live: impl FnOnce(i32) -> Result<(), ProcessLeaseError>,
+    ) -> Result<(), ProcessLeaseError> {
+        let mut groups = self.groups.lock();
+        if groups.closed {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "Loupist is closing").into());
+        }
+        if let Some(entry) = groups.entries.get_mut(&self.id) {
+            entry.lease = Some(ChildProcessLease::register_verified(
+                dir,
+                kind,
+                self.pid,
+                self.pid,
+                expected,
+                verify_live,
+            )?);
+        }
+        Ok(())
+    }
+
     pub(crate) fn kill(&self) -> Result<(), ProcessLeaseError> {
         let mut groups = self.groups.lock();
         if let Some(entry) = groups.entries.get_mut(&self.id) {

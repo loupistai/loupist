@@ -4,8 +4,8 @@ import { readChartTokens } from "./chartTokens";
 import { assembleVegaLite } from "flint-chart/vegalite";
 import type { ChartColumn, ChartDocument } from "../../types";
 import i18n from "@/i18n";
-import { numericValue } from "./dataset";
-import { columnUnit, isYear, unitText, type DateGrain } from "./chartFormat";
+import { numericValue, timestampValue } from "./dataset";
+import { columnUnit, isYear, spansCalendarYears, unitText, type DateGrain } from "./chartFormat";
 
 type AnalyticView = Exclude<ChartDocument["view"], { kind: "candlestick" }>;
 type VegaNode = Record<string, unknown>;
@@ -19,7 +19,7 @@ const LABEL_TYPES = /date|time|year|quarter|month|week|day|hour|decade|period|fi
 // Semantic types that say a value is a quantity, so even integers in 1800–2200 are counted, not read as years.
 const QUANTITY_TYPES = /amount|price|profit|quantity|count|percent|revenue|sales|income|value|volume/iu;
 const FOLDED_SERIES = "__flint_series_key";
-/** Plot width a time axis gives each label: "Mar 31" / "3월 31일", "Mar 2026" / "2026년 3월", "2026". */
+/** Plot width a time axis gives each label: "Mar 31" / "3월 31일", "Mar 2026" / "2026년 3월", "2026". A multi-year day label ("Jan 2020" / "2020년 1월") needs the month room. */
 const DATE_LABEL_ROOM: Record<DateGrain, number> = { day: 80, month: 110, year: 60 };
 const GROUP_PADDING = 0.25;
 
@@ -220,11 +220,20 @@ const finalizeAnalyticSpec = (
     utc = (x.scale as VegaNode | undefined)?.type === "utc";
   });
   const grain = dateGrain(timeFormat);
+  // A day axis whose dates cross a calendar year must name the year. Bare years
+  // ("2023") are categories, not timestamps, so they do not count as a span.
+  const multiYear = grain === "day" && spansCalendarYears(rows.flatMap((row) => {
+    const value = row[view.x];
+    if (isYear(value)) return [];
+    const time = timestampValue(value);
+    return time === undefined ? [] : [time];
+  }));
+  const dateOptions = { grain, utc, multiYear };
   const formatDateAxis = (channel: VegaNode) => {
     if (!channel.axis || typeof channel.axis !== "object") return;
     const axis = channel.axis as VegaNode;
     if (axis.labelExpr) return;
-    axis.labelExpr = `loupistDate(datum.value, ${JSON.stringify({ grain, utc })})`;
+    axis.labelExpr = `loupistDate(datum.value, ${JSON.stringify(dateOptions)})`;
     delete axis.format;
   };
   const describeAxis = (channel: VegaNode, title: string) => {
@@ -249,7 +258,7 @@ const finalizeAnalyticSpec = (
     if (!x || !y || typeof x.field !== "string" || typeof y.field !== "string") return;
     const xTitle = x.type === "quantitative" && !xIsLabel ? xValueTitle : fieldTitle(view.x);
     const xTip: VegaNode = x.type === "temporal" || groupedDate
-      ? { field: x.field, type: x.type, title: xTitle, format: { grain, utc }, formatType: "loupistDate" }
+      ? { field: x.field, type: x.type, title: xTitle, format: dateOptions, formatType: "loupistDate" }
       : x.type === "quantitative" && !xIsLabel ? { field: x.field, type: "quantitative", title: xTitle, format: xUnit.scale ? "" : xUnit.currency ?? "", formatType: "loupistExact" }
       : { field: x.field, type: x.type, title: xTitle };
     const color = channels.color as VegaNode | undefined;
@@ -324,7 +333,7 @@ const finalizeAnalyticSpec = (
             // A time axis gets as many ticks as its plot has room for labels: a narrow side panel
             // shows quarters where a wide column shows months. A label that still touches its
             // neighbour (a longer language, say) is dropped, every other one at a time.
-            axis.tickCount = { expr: `ceil(width / ${DATE_LABEL_ROOM[grain]})` };
+            axis.tickCount = { expr: `ceil(width / ${multiYear ? DATE_LABEL_ROOM.month : DATE_LABEL_ROOM[grain]})` };
             axis.labelOverlap = "parity";
             axis.labelSeparation = 8;
           }

@@ -49,7 +49,7 @@ export function MapInspector({ onShowConnections, node, map, bridge, location, o
   const [allConnections, setAllConnections] = useState(false);
   const detail = useMapDetail(bridge, location, node.kind === "entity" && !providedGraph ? node.id : undefined, "node", onRevisionChange);
   const graph = providedGraph ?? detail.graph;
-  const scroll = useInspectorScroll(node.id, !!graph);
+  const scroll = useInspectorScroll<HTMLDivElement>(node.id, !!graph);
   const { error, retry } = detail;
   const catalogLenses = catalog?.lenses ?? [];
   const lens = catalogLenses.find(l => l.recordId === node.recordId);
@@ -115,7 +115,7 @@ export function MapInspector({ onShowConnections, node, map, bridge, location, o
   };
   if (node.kind === "journal") return <aside className="map-inspector journal-inspector" aria-label={t("journal.entry")}><Button variant="ghost" size="icon-sm" className="map-inspector-close" aria-label={t("map.close")} onClick={onClose}><XIcon /></Button><ResearchReader bridge={bridge} location={{ loupistId: location.loupistId, surface: "note", selection: { kind: "journal", journalId: node.id } }} onOpen={onOpen} onAsk={onAsk} onOpenChat={onOpenChat} onChanged={onChanged} /></aside>;
   if (node.kind === "lens_principle" && node.recordId) return <PrincipleInspector key={`${location.loupistId}:${node.recordId}`} bridge={bridge} loupistId={location.loupistId} refreshKey={lens?.revisionId ?? node.label} node={node} map={map} onClose={onClose} onSelect={onSelect} onChanged={onChanged} onOpenChat={onOpenChat} readOnly={!!asOf} />;
-  return <aside className="map-inspector" {...scroll} aria-labelledby="map-inspector-title"><Button variant="ghost" size="icon-sm" className="map-inspector-close" aria-label={t("map.close")} onClick={onClose}><XIcon /></Button>
+  return <aside className="map-inspector" aria-labelledby="map-inspector-title"><div className="map-inspector-body" {...scroll}><Button variant="ghost" size="icon-sm" className="map-inspector-close" aria-label={t("map.close")} onClick={onClose}><XIcon /></Button>
     {trail.length ? <Button variant="ghost" size="sm" className="map-inspector-back" onClick={walkBack}><ArrowLeftIcon />{t("map.back")}</Button> : null}
     {/* The name leads; the kind sits above it in the side column and after it on the bottom sheet's one line. */}
     <div className="map-inspector-title">
@@ -166,10 +166,11 @@ export function MapInspector({ onShowConnections, node, map, bridge, location, o
     {/* The Relationships view already shows every connection with its direction; the flat list belongs to Facts. */}
     {showRelationships ? null : <><h3>{t("map.connections", { count: connections.length })}</h3>{(allConnections ? connections : connections.slice(0, 8)).map((edge, index, rows) => { const neighbor = map.nodes.find((n) => n.id === (edge.source === node.id ? edge.target : edge.source)); return neighbor ? <div key={edge.id}>{index === 0 || relationLabel(rows[index - 1]) !== relationLabel(edge) ? <small className="map-relation">{relationLabel(edge) || undefined}</small> : null}<Button variant="ghost" className="map-connection" onClick={() => onSelect(neighbor)}><i className={`map-swatch is-${nodeCategory(neighbor)}`} />{entityLabel(neighbor, i18n.language)}</Button></div> : null; })}
     {connections.length > 8 ? <Button variant="link" onClick={() => setAllConnections(!allConnections)}>{t(allConnections ? "map.less" : "map.more")}</Button> : null}</>}
+    </div>
     <footer>{onShowConnections ? <Button variant="outline" onClick={onShowConnections}>{t("map.showConnections")}</Button> : null}
     {node.kind === "entity" && location.recordId && location.revisionId ? <Button onClick={() => onAsk(pinForNode(location.loupistId, location.recordId!, location.revisionId!, entity ?? { id: node.id, name: node.label, aliases: [], description: "", kind: node.entityKind ?? "", sourceRole: "", properties: {} }))}>{t("map.askAbout")}</Button> : null}
     {node.kind === "entity" && !asOf ? <LearnRequest kind="world" subject={name} /> : null}
-    <p className="map-disclosure">{t("map.disclosure")}</p></footer>
+    </footer>
   </aside>;
 }
 

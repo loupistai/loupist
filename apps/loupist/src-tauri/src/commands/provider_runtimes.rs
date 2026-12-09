@@ -8,8 +8,14 @@ pub(crate) mod google;
 mod isolated_test;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(target_os = "macos", windows, test))]
+mod profile;
 #[cfg(windows)]
 mod windows;
+#[cfg(any(windows, test))]
+mod windows_agy;
+#[cfg(any(windows, test))]
+mod windows_profile_acl;
 
 #[derive(Clone, Copy, serde::Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]

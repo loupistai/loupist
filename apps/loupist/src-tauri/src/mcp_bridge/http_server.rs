@@ -1,5 +1,5 @@
 //! Lightweight Tokio HTTP/1.1 Streamable HTTP transport for the Loupist MCP bridge.
-//! Enforces strict localhost `Host` checks, constant-time 256-bit Bearer authentication,
+//! Enforces strict localhost `Host` checks, constant-time 244-bit Bearer authentication,
 //! bounded body size, and (on macOS/Linux) kernel peer UID + PID/PGID checks.
 
 #[cfg(unix)]
@@ -63,9 +63,8 @@ pub(crate) async fn serve_unix(
 }
 
 #[cfg(windows)]
-pub(crate) async fn serve_tcp(
-    listener: tokio::net::TcpListener,
-    bound_port: u16,
+pub(crate) async fn serve_windows(
+    listener: super::windows_unix_socket::Listener,
     adapter: Arc<McpAdapter>,
     token: String,
     session_id: String,
@@ -78,13 +77,9 @@ pub(crate) async fn serve_tcp(
             _ = wait_shutdown(&mut shutdown) => break,
             _ = handlers.join_next(), if !handlers.is_empty() => {},
             accepted = listener.accept(), if handlers.len() < MAX_CONNECTIONS => {
-                let Ok((stream, peer)) = accepted else {
+                let Ok(stream) = accepted else {
                     break;
                 };
-                if !peer.ip().is_loopback() {
-                    drop(stream);
-                    continue;
-                }
                 let adapter = Arc::clone(&adapter);
                 let token = token.clone();
                 let session_id = session_id.clone();
@@ -95,7 +90,7 @@ pub(crate) async fn serve_tcp(
                         &adapter,
                         &token,
                         &session_id,
-                        Some(bound_port),
+                        None,
                         conn_shutdown,
                     )
                     .await;
@@ -619,9 +614,7 @@ pub(crate) fn valid_host_header(header: Option<&str>, required_port: Option<u16>
     };
     let host = raw.trim();
     if let Some(port) = required_port {
-        return host.eq_ignore_ascii_case(&format!("127.0.0.1:{port}"))
-            || host.eq_ignore_ascii_case(&format!("localhost:{port}"))
-            || host.eq_ignore_ascii_case(&format!("[::1]:{port}"));
+        return host == format!("127.0.0.1:{port}");
     }
     let (hostname, port_opt) = if let Some(rest) = host.strip_prefix('[') {
         let Some((addr, after)) = rest.split_once(']') else {

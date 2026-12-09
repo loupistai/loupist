@@ -187,6 +187,7 @@ describe("AssetBriefDrawer", () => {
     const drawer = await screen.findByTestId("asset-brief-drawer");
     expect(within(drawer).getByRole("heading", { level: 2, name: "삼성전자" })).toBeVisible();
     expect(await within(drawer).findByText("₩58,400")).toBeVisible();
+    expect(drawer).not.toHaveTextContent("AI can be wrong. Not a licensed financial adviser.");
     expect(drawer.querySelector(".asset-drawer-meta")).toHaveTextContent("005930");
     expect(within(drawer).getByText(/Not refreshed/)).toBeVisible();
     expect(within(drawer).getByText("You're offline. Showing the stored price.")).toBeVisible();
@@ -199,6 +200,134 @@ describe("AssetBriefDrawer", () => {
     const receipt = await screen.findByRole("dialog");
     expect(within(receipt).getByText("Korea Investment & Securities")).toBeVisible();
     expect(within(receipt).getByText(/The latest read from .* failed\. This is the last price it read\./)).toBeVisible();
+  });
+
+  it("renders a recovered KOSDAQ quote in won instead of an unknown currency", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const asset = bridge.assets.installAsset({
+      name: "동진쎄미켐",
+      ticker: "005290",
+      exchange: "kosdaq",
+      exchangeName: "kosdaq",
+      securityType: "Common Stock",
+    });
+    bridge.assets.installPrice(loupist.id, asset.assetId, {
+      price: {
+        value: 35_700,
+        currency: "KRW",
+        currencySource: "listing",
+        date: "2026-12-09",
+        provider: "kis",
+        sourceUrl: null,
+        dataset: { dataset_id: "fixture", revision: 1, digest: "fixture" },
+      },
+      savedRead: mockSavedRead("ready", "kis", false),
+    });
+
+    render(
+      <OpenProvider open={vi.fn(async () => undefined)}>
+        <AssetBriefDrawer
+          bridge={bridge}
+          loupist={loupist}
+          target={{ loupistId: loupist.id, assetId: asset.assetId, name: "동진쎄미켐" }}
+          onClose={vi.fn()}
+        />
+      </OpenProvider>,
+    );
+
+    const drawer = await screen.findByTestId("asset-brief-drawer");
+    expect(await within(drawer).findByText("₩35,700")).toBeVisible();
+    expect(drawer).not.toHaveTextContent("통화 미상");
+    expect(drawer).not.toHaveTextContent("Currency unknown");
+    const meta = drawer.querySelector(".asset-drawer-meta");
+    expect(meta).toHaveTextContent(/005290 · KOSDAQ SE/);
+    expect(meta?.textContent ?? "").not.toMatch(/kosdaq/);
+  });
+
+  it.each([
+    ["en", "Currency unknown"],
+    ["ko", "통화 미상"],
+  ] as const)("shows a unitless KOSDAQ index level without an unknown currency in %s", async (locale, unknown) => {
+    await i18n.changeLanguage(locale);
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const asset = bridge.assets.installAsset({
+      name: "KOSDAQ Index",
+      ticker: "KOSDAQ",
+      exchange: "KQ",
+      securityType: "Index",
+    });
+    bridge.assets.installPrice(loupist.id, asset.assetId, {
+      price: {
+        value: 921.34,
+        currency: null,
+        currencySource: "none",
+        date: "2026-12-09",
+        provider: "kis",
+        sourceUrl: null,
+        dataset: { dataset_id: "fixture", revision: 1, digest: "fixture" },
+      },
+      savedRead: mockSavedRead("ready", "kis", false),
+    });
+    const user = userEvent.setup();
+    render(
+      <OpenProvider open={vi.fn(async () => undefined)}>
+        <AssetBriefDrawer
+          bridge={bridge}
+          loupist={loupist}
+          target={{ loupistId: loupist.id, assetId: asset.assetId, name: "KOSDAQ Index" }}
+          onClose={vi.fn()}
+        />
+      </OpenProvider>,
+    );
+    const drawer = await screen.findByTestId("asset-brief-drawer");
+    expect(await within(drawer).findByText("921.34")).toBeVisible();
+    expect(drawer).not.toHaveTextContent(unknown);
+    expect(drawer.querySelector("[data-price-currency=unknown]")).toBeNull();
+    await user.click(drawer.querySelector<HTMLElement>(".asset-drawer-quote .loupist-citation")!);
+    const receipt = await screen.findByRole("dialog");
+    expect(receipt).toHaveTextContent("921.34");
+    expect(receipt).not.toHaveTextContent(unknown);
+    expect(receipt.querySelector("[data-price-currency=unknown]")).toBeNull();
+  });
+
+  it.each([
+    ["en", "Currency unknown"],
+    ["ko", "통화 미상"],
+  ] as const)("still marks an equity quote with no currency as unknown in %s", async (locale, unknown) => {
+    await i18n.changeLanguage(locale);
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const asset = bridge.assets.installAsset({
+      name: "Hanul Precision",
+      ticker: "HNP",
+      exchange: "KS",
+      securityType: "Common Stock",
+    });
+    bridge.assets.installPrice(loupist.id, asset.assetId, {
+      price: {
+        value: 39920,
+        currency: null,
+        currencySource: "none",
+        date: "2026-12-09",
+        provider: "kis",
+        sourceUrl: null,
+        dataset: { dataset_id: "fixture", revision: 1, digest: "fixture" },
+      },
+      savedRead: mockSavedRead("ready", "kis", false),
+    });
+    render(
+      <OpenProvider open={vi.fn(async () => undefined)}>
+        <AssetBriefDrawer
+          bridge={bridge}
+          loupist={loupist}
+          target={{ loupistId: loupist.id, assetId: asset.assetId, name: "Hanul Precision" }}
+          onClose={vi.fn()}
+        />
+      </OpenProvider>,
+    );
+    const drawer = await screen.findByTestId("asset-brief-drawer");
+    const unknownLabel = await within(drawer).findByText(unknown);
+    expect(unknownLabel).toHaveAttribute("data-price-currency", "unknown");
+    expect(drawer).toHaveTextContent("39,920");
   });
 
   it("renders a US equity without stored price, and supports Ask, Follow toggle, and Not this company", async () => {

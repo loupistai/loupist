@@ -1,6 +1,6 @@
 import i18n from "@/i18n";
 import { priceChange } from "../market/pricePoints";
-import { assetRowHighlight, assetTasksFor, followingBadges, questionSubject, relatedResearchSessions, trackDailyFor } from "./assetListing";
+import { assetRowHighlight, assetTasksFor, followingBadges, listingLabel, questionSubject, relatedResearchSessions, trackDailyFor } from "./assetListing";
 import type { AssetPage } from "../../contracts/assets";
 import type { ChatThread, ScheduledTaskListItem } from "../../types";
 
@@ -77,6 +77,15 @@ it("matches asset tasks by subject id, trigger asset_ids, or name and sorts awai
   const unreadable = task({ id: "broken", prompt: "", last_error: "unreadable_task", subjects: [{ asset: "nvda" }] });
   expect(assetTasksFor("nvda", [bySubject, completed, declined, briefing, unreadable, byTriggerArg, byName], "NVIDIA CORP").map(item => item.id))
     .toEqual(["awaiting-name", "active-check", "paused"]);
+});
+
+it("labels a stored kosdaq board as KOSDAQ SE and keeps a Korean country listing", () => {
+  expect(listingLabel("en")({ ticker: "005290", exchange: "kosdaq" }, true)).toBe("005290 · KOSDAQ SE");
+  expect(listingLabel("en")({ ticker: "005290", exchange: "KQ", exchangeName: "kosdaq" }, true)).toBe("005290 · KOSDAQ SE");
+  expect(listingLabel("ko")({ exchange: "konex" })).toBe("KONEX");
+  expect(listingLabel("en")({ exchange: "KE", exchangeName: "코넥스" })).toBe("KONEX");
+  expect(listingLabel("ko")({ exchange: "KS", exchangeName: "South Korea" })).toBe("대한민국");
+  expect(listingLabel("en")({ ticker: "005290" }, true)).toBe("005290");
 });
 
 it("formats asset question subjects concisely without exchange codes", () => {

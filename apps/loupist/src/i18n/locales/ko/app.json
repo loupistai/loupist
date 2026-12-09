@@ -179,6 +179,8 @@
     "search": "검색",
     "newChatShortcut": "새 리서치 {{shortcut}}",
     "updateAvailable": "업데이트 가능",
+    "updateBadge": "업데이트",
+    "settingsWithUpdate": "설정, 업데이트 가능",
     "loupistSettings": "Loupist 설정",
     "removeLoupist": "Loupist 제거…",
     "wordmark": "Loupist",

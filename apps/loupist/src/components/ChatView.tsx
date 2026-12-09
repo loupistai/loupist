@@ -9,6 +9,7 @@ import type { WatchHostedRun } from "../chat/useHostedRun";
 import { useChatMap } from "./workspace/ChatMapContext";
 import type { LoupistUIMessage } from "../chat/ai-sdk";
 import { OFFLINE_WAIT, type QueueHold } from "../chat/draftSession";
+import { moveVisibleQueuedItem, researchSessionPendingQueue, withStartingResearchTurn } from "../chat/researchQueue";
 import type {
   ChatArtifactRef,
   ChatMessage,
@@ -384,6 +385,21 @@ export function ChatView({
   const workspaceAvailable = loupist.availability.status === "available";
   const storedHold = activeThread ? submission.queueHoldByThread[activeThread.id] : undefined;
   const holdReason = storedHold === OFFLINE_WAIT ? t("chatError.waitingOffline") : storedHold;
+  const sessionQueueThreadId = activeThread && !activeThread.home && !isEmptyChatThreadId(activeThread.id)
+    ? activeThread.id
+    : null;
+  const researchQueue = useMemo(() => {
+    if (!sessionQueueThreadId) return null;
+    return researchSessionPendingQueue(
+      submission.queuedByThread[sessionQueueThreadId] ?? [],
+      submission.claimingByThread[sessionQueueThreadId],
+      Boolean(holdReason) || !online,
+    );
+  }, [holdReason, online, sessionQueueThreadId, submission.claimingByThread, submission.queuedByThread]);
+  const transcript = useMemo(
+    () => withStartingResearchTurn(run.savingMessages, run.messageKeys, researchQueue?.starting),
+    [researchQueue?.starting, run.messageKeys, run.savingMessages],
+  );
   const queuedErrorVisible = Boolean(run.error && activeThread && submission.queuedByThread[activeThread.id]?.length
     && storedHold === t("chatView.retainedRequestError", { error: run.error }));
   const renderedHomeMessageIdsKey = useMemo(
@@ -514,8 +530,8 @@ export function ChatView({
 
   const conversation = <ChatExecutionProvider key={`${loupist.id}:${viewKey}`} value={executionScope}><WorkspaceFileProvider value={executionScope}><ArtifactReadLinksProvider messages={run.savingMessages}><ChatSetAsideProvider value={setAside}><PendingSaveContext.Provider value={pendingSaves}><ChatConversation
     active={active}
-    messages={run.savingMessages}
-    messageKeys={run.messageKeys}
+    messages={transcript.messages}
+    messageKeys={transcript.messageKeys}
     loupistName={loupist.name}
     loupistAvatar={loupist.avatar}
     workspacePath={loupist.workspace_path}
@@ -598,19 +614,13 @@ export function ChatView({
         {activeThread && !activeThread.home && !isEmptyChatThreadId(activeThread.id) && (
           <ChatPendingQueue
             models={modelCatalog?.models ?? []}
-            queued={submission.queuedByThread[activeThread.id] ?? []}
+            queued={researchQueue?.pending ?? []}
             holdReason={holdReason}
             onRemove={(id) => { submission.removeQueuedItem(activeThread.id, id); }}
             onEdit={(id, text) => { submission.editQueuedItem(activeThread.id, id, text); }}
-            onMove={(id, offset) => submission.updateQueued(activeThread.id, (items) => {
-              const index = items.findIndex((item) => item.id === id);
-              const nextIndex = index + offset;
-              if (index < 0 || nextIndex < 0 || nextIndex >= items.length) return items;
-              const next = [...items];
-              const [moved] = next.splice(index, 1);
-              next.splice(nextIndex, 0, moved!);
-              return next;
-            })}
+            onMove={(id, offset) => submission.updateQueued(activeThread.id, (items) => (
+              moveVisibleQueuedItem(items, id, offset, researchQueue?.starting?.id)
+            ))}
             onSendNow={submission.sendQueuedNow}
             onSteer={submission.steerQueued}
             canSendNow={!run.isRunning && workspaceAvailable && selectedModelAvailable}

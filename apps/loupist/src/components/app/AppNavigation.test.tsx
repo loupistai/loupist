@@ -58,6 +58,78 @@ function renderNav(overrides: Partial<Parameters<typeof AppNavigation>[0]> = {},
   return { ...view, onAllSessions };
 }
 
+it("shows the update pill beside expanded Settings and a dot inside the collapsed button", async () => {
+  const onTabChange = vi.fn();
+  const home = makeThread(`home-${loupist.id}`, "Bot", "2026-10-30T00:00:00Z", { home: true });
+  const tree = (expanded: boolean) => (
+    <SidebarProvider open={expanded}>
+      <AppNavigation
+        tab="chat"
+        selectedLoupist={loupist}
+        loupists={[loupist]}
+        runningLoupists={new Set()}
+        unreadCounts={{}}
+        onSelectLoupist={vi.fn()}
+        onCreateLoupist={vi.fn()}
+        onLoupistSettings={vi.fn()}
+        loading={false}
+        threadsByLoupist={{ [loupist.id]: [home] }}
+        activeThreadId={home.id}
+        runningThreadKeys={new Set()}
+        savingThreadKeys={new Set()}
+        settingsSection="model"
+        updateAvailable
+        onTabChange={onTabChange}
+        onSettingsSectionChange={vi.fn()}
+        onExitSettings={vi.fn()}
+        onCreateThread={vi.fn()}
+        onSelectThread={vi.fn()}
+        onRenameThread={vi.fn()}
+        onDeleteThread={vi.fn()}
+        onSearch={vi.fn()}
+      />
+    </SidebarProvider>
+  );
+  const { rerender } = render(tree(true));
+  const settings = document.getElementById("main-tab-settings")!;
+  expect(settings.querySelector(".shell-update-badge")).toHaveTextContent("Update");
+  expect(settings.querySelector(".shell-update-dot")).toBeNull();
+  expect(settings).toHaveAccessibleName("Settings, update available");
+  fireEvent.click(settings);
+  expect(onTabChange).toHaveBeenCalledWith("settings");
+
+  rerender(tree(false));
+  const collapsed = document.getElementById("main-tab-settings")!;
+  expect(collapsed.closest("[data-collapsible='icon']")).toBeTruthy();
+  expect(collapsed.querySelector(".shell-update-badge")).toBeNull();
+  expect(collapsed.textContent).not.toContain("Update");
+  const dot = collapsed.querySelector(".shell-update-dot");
+  expect(dot).toBeTruthy();
+  expect(collapsed).toHaveAccessibleName("Settings, update available");
+  fireEvent.click(dot!);
+  expect(onTabChange).toHaveBeenLastCalledWith("settings");
+
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  try {
+    const koreanRail = document.getElementById("main-tab-settings")!;
+    expect(koreanRail.querySelector(".shell-update-badge")).toBeNull();
+    expect(koreanRail.textContent).not.toContain("업데이트");
+    expect(koreanRail).toHaveAccessibleName("설정, 업데이트 가능");
+    rerender(tree(true));
+    const koreanExpanded = document.getElementById("main-tab-settings")!;
+    expect(koreanExpanded.querySelector(".shell-update-badge")).toHaveTextContent("업데이트");
+    expect(koreanExpanded.querySelector(".shell-update-dot")).toBeNull();
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
+});
+
+it("shows the update badge on the Updates row in Settings", () => {
+  renderNav({ tab: "settings", settingsSection: "model", updateAvailable: true });
+  const updates = screen.getByRole("button", { name: /^Updates/ });
+  expect(updates.querySelector(".shell-update-badge")).toHaveTextContent("Update");
+});
+
 it("places NeedsAttention below the five primary navigation buttons and above Research sessions", () => {
   const { container } = renderNav({ attentionCount: 3 });
   const nav = container.querySelector<HTMLElement>("[data-testid=loupist-navigation]")!;

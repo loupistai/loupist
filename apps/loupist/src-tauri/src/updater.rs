@@ -13,7 +13,12 @@ const UPDATE_SCHEDULE_SCHEMA: u32 = 1;
 #[cfg(any(test, all(any(target_os = "macos", windows), not(debug_assertions))))]
 const STABLE_UPDATE_ENDPOINT: &str =
     "https://github.com/loupistai/loupist/releases/latest/download/latest.json";
-const SUCCESS_INTERVAL_MS: i64 = 24 * 60 * 60 * 1_000;
+/// How long an already-open app waits after a successful check before the
+/// background loop may check again.
+const SUCCESS_INTERVAL_MS: i64 = 4 * 60 * 60 * 1_000;
+/// Launch may recheck a successful result once this long has passed. Shorter
+/// gaps stay quiet so a crash loop does not hammer the feed.
+const LAUNCH_RECHECK_MIN_MS: i64 = 15 * 60 * 1_000;
 const RETRY_DELAYS_MS: [i64; 4] = [
     15 * 60 * 1_000,
     60 * 60 * 1_000,
@@ -724,6 +729,7 @@ impl UpdateCoordinator {
     fn begin_check(&self, trigger: CheckTrigger<'_>, now_ms: i64) -> Result<bool, CommandError> {
         let mut state = self.lock()?;
         let automatic = !matches!(trigger, CheckTrigger::Manual);
+        let launch = matches!(trigger, CheckTrigger::Launch(_));
         if state.phase != UpdatePhase::Idle {
             if automatic {
                 return Ok(false);
@@ -747,8 +753,22 @@ impl UpdateCoordinator {
                 next_schedule.last_successful_check_at_ms = None;
             }
         }
-        let should_check =
-            !automatic || refresh_offer || now_ms >= next_schedule.next_auto_check_at_ms;
+        // A same-day release should show up on reopen. Failure backoff and a
+        // check that started inside the last 15 minutes still hold.
+        let launch_recheck = launch
+            && next_schedule.failure_count == 0
+            && next_schedule
+                .last_successful_check_at_ms
+                .is_some_and(|checked_at| {
+                    now_ms.saturating_sub(checked_at) >= LAUNCH_RECHECK_MIN_MS
+                })
+            && next_schedule.last_attempt_at_ms.is_none_or(|attempted_at| {
+                now_ms.saturating_sub(attempted_at) >= LAUNCH_RECHECK_MIN_MS
+            });
+        let should_check = !automatic
+            || refresh_offer
+            || launch_recheck
+            || now_ms >= next_schedule.next_auto_check_at_ms;
         if should_check {
             next_schedule.last_attempt_at_ms = Some(now_ms);
             // Keep a retry boundary if the app exits mid-check. Relaunches with
@@ -1846,28 +1866,112 @@ mod tests {
     }
 
     #[test]
-    fn launch_keeps_the_daily_interval_after_a_check_found_no_offer() {
+    fn background_checks_wait_four_hours_after_a_successful_check() {
+        assert_eq!(SUCCESS_INTERVAL_MS, 4 * 60 * 60 * 1_000);
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let coordinator = UpdateCoordinator::new(store).unwrap();
+        assert!(coordinator
+            .begin_check(CheckTrigger::Manual, CHECKED_AT - 1)
+            .unwrap());
+        coordinator.finish_check(None, CHECKED_AT).unwrap();
+
+        let due_at = CHECKED_AT + SUCCESS_INTERVAL_MS;
+        assert!(!coordinator
+            .begin_check(CheckTrigger::Automatic, due_at - 1)
+            .unwrap());
+        let waiting = coordinator.snapshot(true, "0.1.9".into()).unwrap();
+        assert_eq!(waiting.phase, UpdatePhase::Idle);
+        assert_eq!(waiting.next_auto_check_at_ms, Some(due_at));
+        assert!(coordinator
+            .begin_check(CheckTrigger::Automatic, due_at)
+            .unwrap());
+    }
+
+    #[test]
+    fn launch_rechecks_once_fifteen_minutes_have_passed_since_a_successful_check() {
+        assert_eq!(LAUNCH_RECHECK_MIN_MS, 15 * 60 * 1_000);
         let store = Arc::new(SqliteStore::open_in_memory().unwrap());
         let coordinator = UpdateCoordinator::new(store.clone()).unwrap();
         assert!(coordinator
             .begin_check(CheckTrigger::Manual, CHECKED_AT - 1)
             .unwrap());
         coordinator.finish_check(None, CHECKED_AT).unwrap();
-
-        let reloaded = UpdateCoordinator::new(store).unwrap();
-        let due_at = CHECKED_AT + SUCCESS_INTERVAL_MS;
         let current = package("0.1.9");
-        assert!(!reloaded
-            .begin_check(CheckTrigger::Launch(&current), due_at - 1)
+
+        let quiet = UpdateCoordinator::new(store.clone()).unwrap();
+        let too_soon = CHECKED_AT + LAUNCH_RECHECK_MIN_MS - 1;
+        assert!(!quiet
+            .begin_check(CheckTrigger::Launch(&current), too_soon)
             .unwrap());
-        let status = reloaded
-            .snapshot(true, current.version.to_string())
-            .unwrap();
-        assert_eq!(status.phase, UpdatePhase::Idle);
-        assert_eq!(status.last_checked_at_ms, Some(CHECKED_AT));
-        assert_eq!(status.next_auto_check_at_ms, Some(due_at));
-        assert!(reloaded
-            .begin_check(CheckTrigger::Automatic, due_at)
+        assert_eq!(
+            quiet
+                .snapshot(true, current.version.to_string())
+                .unwrap()
+                .phase,
+            UpdatePhase::Idle
+        );
+
+        let ready = UpdateCoordinator::new(store).unwrap();
+        assert!(ready
+            .begin_check(
+                CheckTrigger::Launch(&current),
+                CHECKED_AT + LAUNCH_RECHECK_MIN_MS
+            )
+            .unwrap());
+        assert_eq!(
+            ready
+                .snapshot(true, current.version.to_string())
+                .unwrap()
+                .phase,
+            UpdatePhase::Checking
+        );
+    }
+
+    #[test]
+    fn launch_keeps_failure_backoff_and_a_recent_attempt() {
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let coordinator = UpdateCoordinator::new(store.clone()).unwrap();
+        assert!(coordinator
+            .begin_check(CheckTrigger::Manual, CHECKED_AT - 1)
+            .unwrap());
+        coordinator.finish_check(None, CHECKED_AT).unwrap();
+        let failed_at = CHECKED_AT + LAUNCH_RECHECK_MIN_MS;
+        assert!(coordinator
+            .begin_check(CheckTrigger::Manual, failed_at)
+            .unwrap());
+        coordinator.fail_check(failed_at + 1).unwrap();
+        let current = package("0.1.9");
+        let retry_at = failed_at + 1 + retry_delay_ms(0, failed_at + 1);
+        assert!(!coordinator
+            .begin_check(CheckTrigger::Launch(&current), retry_at - 1)
+            .unwrap());
+        assert!(!coordinator
+            .begin_check(CheckTrigger::Automatic, retry_at - 1)
+            .unwrap());
+        assert!(coordinator
+            .begin_check(CheckTrigger::Launch(&current), retry_at)
+            .unwrap());
+
+        let crashed = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let started = UpdateCoordinator::new(crashed.clone()).unwrap();
+        assert!(started
+            .begin_check(CheckTrigger::Manual, CHECKED_AT - 1)
+            .unwrap());
+        started.finish_check(None, CHECKED_AT).unwrap();
+        let attempt_at = CHECKED_AT + LAUNCH_RECHECK_MIN_MS;
+        assert!(started
+            .begin_check(CheckTrigger::Launch(&current), attempt_at)
+            .unwrap());
+        drop(started);
+        let relaunched = UpdateCoordinator::new(crashed).unwrap();
+        assert!(!relaunched
+            .begin_check(CheckTrigger::Launch(&current), attempt_at + 1)
+            .unwrap());
+        assert!(relaunched
+            .begin_check(
+                CheckTrigger::Launch(&current),
+                attempt_at + LAUNCH_RECHECK_MIN_MS
+            )
             .unwrap());
     }
 

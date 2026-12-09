@@ -264,11 +264,24 @@ fn same_reference(stored: &AssetReferenceFields, requested: &AssetReferenceField
             .as_deref()
             .zip(requested.ticker.as_deref())
             .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
-        && match (&stored.exchange, &requested.exchange) {
-            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
-            (None, None) => true,
-            _ => false,
+        && same_exchange(stored.exchange.as_deref(), requested.exchange.as_deref())
+}
+
+/// `kosdaq` and `KQ` name one board. A case-insensitive spelling does too.
+/// Different boards, including `KS` against `KQ`, stay distinct.
+fn same_exchange(stored: Option<&str>, requested: Option<&str>) -> bool {
+    match (stored, requested) {
+        (Some(stored), Some(requested)) => {
+            stored.eq_ignore_ascii_case(requested)
+                || crate::finance_data::openfigi::korean_board_family(stored)
+                    .zip(crate::finance_data::openfigi::korean_board_family(
+                        requested,
+                    ))
+                    .is_some_and(|(left, right)| left == right)
         }
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 fn follow_match<'a>(
@@ -384,7 +397,10 @@ fn add_reference(stored: &mut Option<AssetReference>, requested: Option<AssetRef
                 && requested.fields.exchange_name.is_some()
                 && requested.fields.exchange_name != reference.fields.exchange_name
                 && same_reference(&reference.fields, &requested.fields)
-                && reference.fields.exchange == requested.fields.exchange =>
+                && same_exchange(
+                    reference.fields.exchange.as_deref(),
+                    requested.fields.exchange.as_deref(),
+                ) =>
         {
             reference.fields.exchange_name = requested.fields.exchange_name;
         }

@@ -53,7 +53,7 @@ impl Default for AppMenuContext {
     }
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum NativeRole {
     Separator,
@@ -75,7 +75,7 @@ enum NativeRole {
     BringAllToFront,
 }
 
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum AvailableWhen {
     #[default]
@@ -143,7 +143,80 @@ struct MenuState {
     zoom: u16,
 }
 
-struct InstalledMenu(Mutex<MenuState>);
+struct MenuStateTracker(Mutex<MenuState>);
+
+struct InstalledMenu {
+    state: MenuStateTracker,
+    #[cfg(not(target_os = "macos"))]
+    live: LiveMenu<tauri::Wry>,
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum MenuPatch {
+    SubmenuText {
+        group_index: usize,
+        text: String,
+    },
+    SubmenuEnabled {
+        group_index: usize,
+        enabled: bool,
+    },
+    ItemText {
+        group_index: usize,
+        item_index: usize,
+        text: String,
+    },
+    ItemEnabled {
+        group_index: usize,
+        item_index: usize,
+        enabled: bool,
+    },
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+trait InPlaceMenuTarget {
+    fn set_submenu_text(&self, group_index: usize, text: String) -> tauri::Result<()>;
+    fn set_submenu_enabled(&self, group_index: usize, enabled: bool) -> tauri::Result<()>;
+    fn set_item_text(
+        &self,
+        group_index: usize,
+        item_index: usize,
+        text: String,
+    ) -> tauri::Result<()>;
+    fn set_item_enabled(
+        &self,
+        group_index: usize,
+        item_index: usize,
+        enabled: bool,
+    ) -> tauri::Result<()>;
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+enum LiveItem<R: tauri::Runtime> {
+    Custom(MenuItem<R>),
+    Predefined(PredefinedMenuItem<R>),
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+struct LiveGroup<R: tauri::Runtime> {
+    submenu: Submenu<R>,
+    items: Vec<LiveItem<R>>,
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+struct LiveMenu<R: tauri::Runtime> {
+    app_name: String,
+    groups: Vec<LiveGroup<R>>,
+}
+
+struct ConstructedMenu<R: tauri::Runtime> {
+    menu: Menu<R>,
+    #[cfg(any(not(target_os = "macos"), test))]
+    live: LiveMenu<R>,
+    #[cfg(target_os = "macos")]
+    edit_title: Option<String>,
+}
 
 impl MenuState {
     fn reset_renderer_context(&mut self) {
@@ -234,11 +307,45 @@ fn app_display_name<R: tauri::Runtime>(app: &AppHandle<R>) -> String {
         .unwrap_or_else(|| "Loupist".to_owned())
 }
 
+fn submenu_enabled(group: &MenuGroup, state: MenuState, mac: bool) -> bool {
+    // AppKit routes Edit through the current first responder, which can be
+    // a native panel even while the main webview reports itself unavailable.
+    mac || group.id != "edit" || state.window.available
+}
+
+fn uses_native_item(role: NativeRole, mac: bool) -> bool {
+    match role {
+        NativeRole::About
+        | NativeRole::Services
+        | NativeRole::Hide
+        | NativeRole::HideOthers
+        | NativeRole::ShowAll
+        | NativeRole::Undo
+        | NativeRole::Redo
+        | NativeRole::Cut
+        | NativeRole::Copy
+        | NativeRole::Paste
+        | NativeRole::SelectAll
+        | NativeRole::BringAllToFront => true,
+        // On non-macOS, keep window/app actions whose enabled state or label can
+        // change as custom MenuItems so they mutate in place via set_enabled /
+        // set_text without detaching and re-attaching the Win32 menu bar.
+        NativeRole::Quit | NativeRole::Fullscreen | NativeRole::Minimize | NativeRole::Maximize => {
+            mac
+        }
+        NativeRole::Separator => false,
+    }
+}
+
 fn native_item<R: tauri::Runtime>(
     app: &AppHandle<R>,
     role: NativeRole,
     label: &str,
+    mac: bool,
 ) -> tauri::Result<Option<PredefinedMenuItem<R>>> {
+    if !uses_native_item(role, mac) {
+        return Ok(None);
+    }
     let label = Some(label);
     let item = match role {
         NativeRole::About => PredefinedMenuItem::about(
@@ -265,32 +372,31 @@ fn native_item<R: tauri::Runtime>(
         NativeRole::Paste => PredefinedMenuItem::paste(app, label),
         NativeRole::SelectAll => PredefinedMenuItem::select_all(app, label),
         NativeRole::BringAllToFront => PredefinedMenuItem::bring_all_to_front(app, label),
-        NativeRole::Quit if cfg!(target_os = "macos") => PredefinedMenuItem::quit(app, label),
-        NativeRole::Fullscreen if cfg!(target_os = "macos") => {
-            PredefinedMenuItem::fullscreen(app, label)
-        }
-        NativeRole::Minimize if !cfg!(target_os = "linux") => {
-            PredefinedMenuItem::minimize(app, label)
-        }
-        NativeRole::Maximize if cfg!(target_os = "macos") => {
-            PredefinedMenuItem::maximize(app, label)
-        }
-        _ => return Ok(None),
+        NativeRole::Quit => PredefinedMenuItem::quit(app, label),
+        NativeRole::Fullscreen => PredefinedMenuItem::fullscreen(app, label),
+        NativeRole::Minimize => PredefinedMenuItem::minimize(app, label),
+        NativeRole::Maximize => PredefinedMenuItem::maximize(app, label),
+        NativeRole::Separator => return Ok(None),
     };
     item.map(Some)
 }
 
-fn build_menu<R: tauri::Runtime>(app: &AppHandle<R>, state: MenuState) -> tauri::Result<()> {
-    let mac = cfg!(target_os = "macos");
+fn construct_menu<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    state: MenuState,
+    mac: bool,
+) -> tauri::Result<ConstructedMenu<R>> {
     // Muda treats unescaped ampersands as mnemonics in menu titles.
     let app_name = app_display_name(app).replace('&', "&&");
     let menu = Menu::new(app)?;
+    #[cfg(any(not(target_os = "macos"), test))]
+    let mut groups = Vec::with_capacity(MENU.len());
     #[cfg(target_os = "macos")]
     let mut edit_title = None;
     for group in MENU.iter() {
         let title = group.label(state.context.language, &app_name);
         #[cfg(target_os = "macos")]
-        let id = if group.id == "window" {
+        let id = if mac && group.id == "window" {
             // Tauri registers this submenu with AppKit after setting the main menu.
             tauri::menu::WINDOW_SUBMENU_ID
         } else {
@@ -298,14 +404,9 @@ fn build_menu<R: tauri::Runtime>(app: &AppHandle<R>, state: MenuState) -> tauri:
         };
         #[cfg(not(target_os = "macos"))]
         let id = &group.id;
-        let submenu = Submenu::with_id(
-            app,
-            id,
-            &title,
-            // AppKit routes Edit through the current first responder, which can be
-            // a native panel even while the main webview reports itself unavailable.
-            mac || group.id != "edit" || state.window.available,
-        )?;
+        let submenu = Submenu::with_id(app, id, &title, submenu_enabled(group, state, mac))?;
+        #[cfg(any(not(target_os = "macos"), test))]
+        let mut live_items = Vec::new();
         for row in group.items.iter().filter(|row| !row.mac_only || mac) {
             if matches!(row.role, Some(NativeRole::Separator)) {
                 submenu.append(&PredefinedMenuItem::separator(app)?)?;
@@ -313,9 +414,11 @@ fn build_menu<R: tauri::Runtime>(app: &AppHandle<R>, state: MenuState) -> tauri:
             }
             let label = row.label(state, &app_name, mac);
             if let Some(role) = row.role {
-                if let Some(native) = native_item(app, role, &label)? {
+                if let Some(native) = native_item(app, role, &label, mac)? {
                     if row.enabled(state) {
                         submenu.append(&native)?;
+                        #[cfg(any(not(target_os = "macos"), test))]
+                        live_items.push(LiveItem::Predefined(native));
                     } else if let Some(id) = row.id.as_deref() {
                         // Tauri cannot disable an individual predefined item. Keep its
                         // label while a focused window cannot take the action.
@@ -326,7 +429,10 @@ fn build_menu<R: tauri::Runtime>(app: &AppHandle<R>, state: MenuState) -> tauri:
                         } else {
                             row.accelerator.as_deref()
                         };
-                        submenu.append(&MenuItem::with_id(app, id, label, false, accelerator)?)?;
+                        let item = MenuItem::with_id(app, id, label, false, accelerator)?;
+                        submenu.append(&item)?;
+                        #[cfg(any(not(target_os = "macos"), test))]
+                        live_items.push(LiveItem::Custom(item));
                     }
                     continue;
                 }
@@ -340,21 +446,187 @@ fn build_menu<R: tauri::Runtime>(app: &AppHandle<R>, state: MenuState) -> tauri:
                 row.accelerator.as_deref(),
             )?;
             submenu.append(&item)?;
+            #[cfg(any(not(target_os = "macos"), test))]
+            live_items.push(LiveItem::Custom(item));
         }
         menu.append(&submenu)?;
+        #[cfg(any(not(target_os = "macos"), test))]
+        groups.push(LiveGroup {
+            submenu,
+            items: live_items,
+        });
         #[cfg(target_os = "macos")]
-        if group.id == "edit" {
+        if mac && group.id == "edit" {
             edit_title = Some(title);
         }
     }
-    app.set_menu(menu)?;
+    Ok(ConstructedMenu {
+        menu,
+        #[cfg(any(not(target_os = "macos"), test))]
+        live: LiveMenu { app_name, groups },
+        #[cfg(target_os = "macos")]
+        edit_title,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn build_menu<R: tauri::Runtime>(app: &AppHandle<R>, state: MenuState) -> tauri::Result<()> {
+    let constructed = construct_menu(app, state, true)?;
+    app.set_menu(constructed.menu)?;
     // Queued after the menu is installed on the main thread, or run straight
     // after it there, so AppKit has inserted its own Edit items.
-    #[cfg(target_os = "macos")]
-    if let Some(title) = edit_title {
+    if let Some(title) = constructed.edit_title {
         app.run_on_main_thread(move || macos::keep_own_edit_items(&title))?;
     }
     Ok(())
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn install_in_place_menu<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    state: MenuState,
+) -> tauri::Result<LiveMenu<R>> {
+    let constructed = construct_menu(app, state, false)?;
+    app.set_menu(constructed.menu)?;
+    Ok(constructed.live)
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn compute_in_place_patches(
+    previous: MenuState,
+    next: MenuState,
+    app_name: &str,
+) -> Vec<MenuPatch> {
+    let mut patches = Vec::new();
+    for (group_index, group) in MENU.iter().enumerate() {
+        let prev_title = group.label(previous.context.language, app_name);
+        let next_title = group.label(next.context.language, app_name);
+        if prev_title != next_title {
+            patches.push(MenuPatch::SubmenuText {
+                group_index,
+                text: next_title,
+            });
+        }
+        let prev_group_enabled = submenu_enabled(group, previous, false);
+        let next_group_enabled = submenu_enabled(group, next, false);
+        if prev_group_enabled != next_group_enabled {
+            patches.push(MenuPatch::SubmenuEnabled {
+                group_index,
+                enabled: next_group_enabled,
+            });
+        }
+        for (item_index, row) in group
+            .items
+            .iter()
+            .filter(|row| !row.mac_only && !matches!(row.role, Some(NativeRole::Separator)))
+            .enumerate()
+        {
+            let prev_label = row.label(previous, app_name, false);
+            let next_label = row.label(next, app_name, false);
+            if prev_label != next_label {
+                patches.push(MenuPatch::ItemText {
+                    group_index,
+                    item_index,
+                    text: next_label,
+                });
+            }
+            let prev_enabled = row.enabled(previous);
+            let next_enabled = row.enabled(next);
+            if prev_enabled != next_enabled {
+                patches.push(MenuPatch::ItemEnabled {
+                    group_index,
+                    item_index,
+                    enabled: next_enabled,
+                });
+            }
+        }
+    }
+    patches
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn apply_in_place_patches(
+    target: &impl InPlaceMenuTarget,
+    app_name: &str,
+    previous: MenuState,
+    next: MenuState,
+) -> tauri::Result<()> {
+    for patch in compute_in_place_patches(previous, next, app_name) {
+        match patch {
+            MenuPatch::SubmenuText { group_index, text } => {
+                target.set_submenu_text(group_index, text)?;
+            }
+            MenuPatch::SubmenuEnabled {
+                group_index,
+                enabled,
+            } => {
+                target.set_submenu_enabled(group_index, enabled)?;
+            }
+            MenuPatch::ItemText {
+                group_index,
+                item_index,
+                text,
+            } => {
+                target.set_item_text(group_index, item_index, text)?;
+            }
+            MenuPatch::ItemEnabled {
+                group_index,
+                item_index,
+                enabled,
+            } => {
+                target.set_item_enabled(group_index, item_index, enabled)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+impl<R: tauri::Runtime> InPlaceMenuTarget for LiveMenu<R> {
+    fn set_submenu_text(&self, group_index: usize, text: String) -> tauri::Result<()> {
+        self.groups[group_index].submenu.set_text(text)
+    }
+
+    fn set_submenu_enabled(&self, group_index: usize, enabled: bool) -> tauri::Result<()> {
+        self.groups[group_index].submenu.set_enabled(enabled)
+    }
+
+    fn set_item_text(
+        &self,
+        group_index: usize,
+        item_index: usize,
+        text: String,
+    ) -> tauri::Result<()> {
+        match &self.groups[group_index].items[item_index] {
+            LiveItem::Custom(item) => item.set_text(text),
+            LiveItem::Predefined(item) => item.set_text(text),
+        }
+    }
+
+    fn set_item_enabled(
+        &self,
+        group_index: usize,
+        item_index: usize,
+        enabled: bool,
+    ) -> tauri::Result<()> {
+        match &self.groups[group_index].items[item_index] {
+            LiveItem::Custom(item) => item.set_enabled(enabled),
+            LiveItem::Predefined(_) => {
+                debug_assert!(
+                    false,
+                    "non-macOS predefined menu items must have static availability"
+                );
+                Ok(())
+            }
+        }
+    }
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+impl<R: tauri::Runtime> LiveMenu<R> {
+    fn apply(&self, previous: MenuState, next: MenuState) -> tauri::Result<()> {
+        apply_in_place_patches(self, &self.app_name, previous, next)
+    }
 }
 
 fn window_state(window: &WebviewWindow) -> MainWindow {
@@ -385,11 +657,19 @@ fn main_window_state(app: &AppHandle) -> MainWindow {
         .unwrap_or_default()
 }
 
-impl InstalledMenu {
+impl MenuStateTracker {
+    fn new(state: MenuState) -> Self {
+        Self(Mutex::new(state))
+    }
+
+    fn current(&self) -> MenuState {
+        *self.0.lock().expect("native menu state")
+    }
+
     fn update(
         &self,
         update: impl FnOnce(&mut MenuState),
-        render: impl FnOnce(MenuState) -> tauri::Result<()>,
+        render: impl FnOnce(MenuState, MenuState) -> tauri::Result<()>,
     ) -> tauri::Result<()> {
         let (previous, next) = {
             let mut current = self.0.lock().expect("native menu state");
@@ -398,7 +678,7 @@ impl InstalledMenu {
             (previous, *current)
         };
         if previous != next {
-            if let Err(error) = render(next) {
+            if let Err(error) = render(previous, next) {
                 let mut current = self.0.lock().expect("native menu state");
                 if *current == next {
                     *current = previous;
@@ -407,6 +687,26 @@ impl InstalledMenu {
             }
         }
         Ok(())
+    }
+}
+
+impl InstalledMenu {
+    fn apply(
+        &self,
+        #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] app: &AppHandle,
+        update: impl FnOnce(&mut MenuState),
+    ) -> tauri::Result<()> {
+        self.state.update(update, |previous, next| {
+            #[cfg(target_os = "macos")]
+            {
+                let _ = previous;
+                build_menu(app, next)
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                self.live.apply(previous, next)
+            }
+        })
     }
 }
 
@@ -425,8 +725,21 @@ pub(crate) fn install(app: &AppHandle) -> tauri::Result<()> {
         window: main.as_ref().map(window_state).unwrap_or_default(),
         zoom,
     };
-    build_menu(app, state)?;
-    app.manage(InstalledMenu(Mutex::new(state)));
+    #[cfg(target_os = "macos")]
+    {
+        build_menu(app, state)?;
+        app.manage(InstalledMenu {
+            state: MenuStateTracker::new(state),
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let live = install_in_place_menu(app, state)?;
+        app.manage(InstalledMenu {
+            state: MenuStateTracker::new(state),
+            live,
+        });
+    }
     #[cfg(target_os = "macos")]
     macos::observe_window_changes(app);
     app.on_menu_event(|app, event| {
@@ -454,13 +767,10 @@ pub(crate) fn app_menu_update(
             return;
         };
         let window = main_window_state(&app_handle);
-        if let Err(error) = menu.update(
-            |state| {
-                state.context = request;
-                state.window = window;
-            },
-            |state| build_menu(&app_handle, state),
-        ) {
+        if let Err(error) = menu.apply(&app_handle, |state| {
+            state.context = request;
+            state.window = window;
+        }) {
             eprintln!("Loupist menu could not be updated: {error}");
         }
     })
@@ -507,13 +817,10 @@ fn update_window(app: &AppHandle, destroyed: bool, update: impl FnOnce(&mut Menu
     } else {
         main_window_state(app)
     };
-    if let Err(error) = menu.update(
-        |next| {
-            next.window = window;
-            update(next);
-        },
-        |next| build_menu(app, next),
-    ) {
+    if let Err(error) = menu.apply(app, |next| {
+        next.window = window;
+        update(next);
+    }) {
         eprintln!("Loupist menu could not update window actions: {error}");
     }
 }
@@ -528,7 +835,7 @@ fn action(id: &str, state: MenuState) -> Option<&'static str> {
 
 fn dispatch(app: &AppHandle, id: &str) -> Result<(), Box<dyn std::error::Error>> {
     let menu = app.state::<InstalledMenu>();
-    let mut current = *menu.0.lock().expect("native menu state");
+    let mut current = menu.state.current();
     current.window = main_window_state(app);
     let Some(id) = action(id, current) else {
         return Ok(());
@@ -559,7 +866,7 @@ fn dispatch(app: &AppHandle, id: &str) -> Result<(), Box<dyn std::error::Error>>
             };
             if let Some(zoom) = target {
                 window.set_zoom(f64::from(zoom) / 100.0)?;
-                menu.update(|state| state.zoom = zoom, |state| build_menu(app, state))?;
+                menu.apply(app, |state| state.zoom = zoom)?;
                 write_zoom(&app.state::<AppState>().artifacts.app_data_dir, zoom)?;
             }
         }
@@ -570,7 +877,7 @@ fn dispatch(app: &AppHandle, id: &str) -> Result<(), Box<dyn std::error::Error>>
 
 pub(crate) fn zoom_factor(app: &AppHandle) -> f64 {
     app.try_state::<InstalledMenu>()
-        .map(|menu| f64::from(menu.0.lock().expect("native menu state").zoom) / 100.0)
+        .map(|menu| f64::from(menu.state.current().zoom) / 100.0)
         .unwrap_or(1.0)
 }
 

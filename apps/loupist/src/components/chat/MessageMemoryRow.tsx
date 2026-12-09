@@ -40,6 +40,8 @@ type Props = {
   active?: boolean;
   /** Compact editorial footer disclosure: keeps warnings visible at rest and folds detail behind a summary trigger. */
   compact?: boolean;
+  /** The schedule run already shows what was learned. Keep warnings; do not repeat the memory summary. */
+  hideSummary?: boolean;
   /** Keep the newly added World relation pill visible above the compact receipt trigger (used in Bot). */
   showRelationPreview?: boolean;
   loupistId: string;
@@ -53,6 +55,7 @@ export function MessageMemoryRow({
   bridge,
   active = true,
   compact = false,
+  hideSummary = false,
   showRelationPreview = false,
   loupistId,
   chatId,
@@ -71,7 +74,7 @@ export function MessageMemoryRow({
   const changes = update?.status === "applied" && !skipped ? update.changes : [];
   const savedDetailIds = changes.filter(change => change.kind === "principle" || change.kind === "Journal")
     .map(change => change.recordId).join("\n");
-  const [drawerOpen, setDrawerOpen] = useState(Boolean(savedDetailIds));
+  const [drawerOpen, setDrawerOpen] = useState(Boolean(savedDetailIds) && !hideSummary);
   const additions = chatMap?.map && chatMap.loupistId === loupistId && chatMap.chatId === chatId
     ? addedMapItems(chatMap.map, chatMap.events.filter(event => event.originChatId === chatId && event.originMessageId === message.id)) : undefined;
   const nodeById = (id: string) => chatMap?.map?.nodes.find(node => node.id === id);
@@ -92,11 +95,11 @@ export function MessageMemoryRow({
   const [openPanel, setOpenPanel] = useState<OpenPanel>(savedDetailIds ? "saved" : null);
   const learnedId = useId();
   useEffect(() => {
-    if (savedDetailIds) {
+    if (savedDetailIds && !hideSummary) {
       setOpenPanel("saved");
       setDrawerOpen(true);
     }
-  }, [savedDetailIds]);
+  }, [savedDetailIds, hideSummary]);
   const chipsId = useId();
   const usedId = useId();
   const learnedExpanded = openPanel === "learned";
@@ -191,6 +194,7 @@ export function MessageMemoryRow({
       || receipt.skippedKinds.length
       || numbersLabel,
     );
+    if (hideSummary && !hasVisibleReceipt && !shownRelationPreview) return declined;
 
     if (!drawerOpen) {
       return (
@@ -206,7 +210,7 @@ export function MessageMemoryRow({
           <nav className="chat-receipt" data-save-skipped={skipped || Boolean(discarded?.length || mixed) || undefined} aria-label={t("chatReceipt.label")}>
             <MemorySaveWarning showOutcomes={false} reason={update?.skipReason} items={discarded} message={message} saveRequest={saveRequest} />
             <div className="chat-receipt-line">
-              {hasExpandableDetail && summaryLabel ? (
+              {!hideSummary && hasExpandableDetail && summaryLabel ? (
                 <span className="chat-receipt-item" data-receipt="memory-summary">
                   <span className="chat-receipt-separator" aria-hidden="true">·</span>
                   <button
@@ -222,7 +226,7 @@ export function MessageMemoryRow({
                     <ChevronRightIcon aria-hidden="true" />
                   </button>
                 </span>
-              ) : !hasVisibleMove && !skipped && !message.itemOutcomes?.length && savesMemory(message, saveOff) ? (
+              ) : !hideSummary && !hasVisibleMove && !skipped && !message.itemOutcomes?.length && savesMemory(message, saveOff) ? (
                 <span className="chat-receipt-item" data-receipt="nothing-new">
                   <span className="chat-receipt-separator" aria-hidden="true">·</span>
                   <span className="chat-receipt-text">{t("chatReceipt.nothingNew")}</span>

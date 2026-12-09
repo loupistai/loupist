@@ -168,7 +168,7 @@ it("prints the briefing as the reader shows it, for Save as PDF, without its con
   expect(paper).toHaveTextContent("Inventory days below 50");
   expect(paper).toHaveTextContent("The specific briefing answer.");
   expect(paper).toHaveTextContent("Companies: NVDA");
-  expect(paper).toHaveTextContent("AI can be wrong. Not a licensed financial adviser.");
+  expect(paper).not.toHaveTextContent("AI can be wrong. Not a licensed financial adviser.");
   expect(paper).not.toHaveTextContent("Continue in Chat");
   expect(paper).not.toHaveTextContent("Print or save as PDF");
   expect(paper.querySelector("button")).toBeNull();

@@ -2,6 +2,9 @@
 ;; credential broker. The workspace, shell, and other executable restrictions
 ;; from the base profile still apply.
 (allow network-outbound (remote tcp))
+;; macOS 14 Seatbelt's localhost:* filter can deny the first bind/listen after
+;; five seconds idle. The verified agy client binds its service to 127.0.0.1:0.
+(allow network-bind network-inbound (local tcp "*:*"))
 (allow network-outbound (remote udp "*:53") (literal "/private/var/run/mDNSResponder"))
 (allow file-read* (subpath "/System/Library/Keychains") (subpath "/private/etc/ssl") (literal "/private/etc/resolv.conf") (literal "/private/var/run/resolv.conf"))
 (allow mach-lookup (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent")

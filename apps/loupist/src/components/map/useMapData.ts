@@ -95,8 +95,8 @@ export function useMapDetail(bridge: LoupistBridge, location: KnowledgeLocation,
 }
 
 /** Restore the inspector's scroll if loading a newly published revision shortened its contents. */
-export function useInspectorScroll(id: string, ready: boolean) {
-  const ref = useRef<HTMLElement>(null);
+export function useInspectorScroll<T extends HTMLElement = HTMLElement>(id: string, ready: boolean) {
+  const ref = useRef<T>(null);
   const scroll = useRef(0);
   useLayoutEffect(() => {
     scroll.current = 0;

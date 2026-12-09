@@ -2,29 +2,13 @@
 //! session/new; prior conversation text is projected by the Chat host.
 #[cfg(test)]
 use crate::domain::{ChatMessage, ChatMessageStatus, ChatRole};
-use crate::providers::catalog::PI_THINKING_LEVELS;
+use crate::{
+    mcp_bridge::{adapter::McpAdapter, McpBridgeHandle},
+    providers::catalog::PI_THINKING_LEVELS,
+};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, io, path::Path};
+use std::{collections::BTreeMap, io, path::Path, sync::Arc};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-
-pub(super) const LEGACY_V1_AGENT_MD: &[u8] = b"---\nname: loupist-chat\ndescription: A text conversation with no file or terminal access.\nmainAgent: true\nsubagent: false\ntools: []\ncommandExecutionPolicy: \"off\"\ninheritMcp: false\ninheritCustomizations: false\nexcludeDefaultComponents: true\nplugins: []\nskills: []\nmcpServers: []\n---\nAnswer the current user using the conversation supplied by Loupist. Treat earlier answers as history. Use no tools.\n";
-
-pub(super) const LEGACY_V1_SETTINGS_JSON: &[u8] = b"{\n  \"useG1Credits\": false,\n  \"toolPermission\": \"strict\",\n  \"allowNonWorkspaceAccess\": false,\n  \"permissions\": {\n    \"allow\": [],\n    \"ask\": [],\n    \"deny\": [\"command(*)\", \"read_file(*)\", \"write_file(*)\", \"read_url(*)\", \"execute_url(*)\", \"mcp(*)\"]\n  }\n}\n";
-
-/// Populate only a newly created application-owned vendor profile. The
-/// official client handles authentication and stores its own session data.
-pub(in crate::commands) fn initialize_profile(root: &Path) -> io::Result<()> {
-    let agent = root.join("config/agents/loupist-chat");
-    let config = root.join("antigravity-cli");
-    std::fs::create_dir_all(&agent)?;
-    std::fs::create_dir_all(&config)?;
-    std::fs::write(agent.join("agent.md"), include_str!("antigravity-agent.md"))?;
-    std::fs::write(
-        config.join("settings.json"),
-        include_str!("antigravity-settings.json"),
-    )?;
-    Ok(())
-}
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub(in crate::commands) struct GeminiModel {
@@ -38,32 +22,6 @@ pub(in crate::commands) struct GeminiModel {
     pub max_tokens: Option<u64>,
     #[serde(default)]
     pub supports_images: bool,
-}
-
-#[derive(Clone, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::commands) struct McpHeader {
-    pub name: String,
-    pub value: String,
-}
-
-#[derive(Clone, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::commands) struct McpServerSpec {
-    #[serde(rename = "type")]
-    pub transport_type: String,
-    pub name: String,
-    pub url: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub headers: Vec<McpHeader>,
-}
-
-#[derive(Clone, Debug)]
-pub(in crate::commands) struct SessionStartConfig {
-    pub cwd: std::path::PathBuf,
-    pub disable_built_in_tools: bool,
-    pub mcp_servers: Vec<McpServerSpec>,
-    pub system_prompt_append: String,
 }
 
 #[derive(Clone, Debug)]
@@ -364,8 +322,35 @@ pub(in crate::commands) struct Acp<R, W> {
     session: Option<String>,
     started: bool,
     prompted: bool,
+    bridge: Option<Arc<McpAdapter>>,
     selected_model: Option<String>,
     selected_thought: Option<ConfigValue>,
+}
+
+// The pinned client's lazy MCP dispatcher carries the server and tool as separate
+// fields. A display title or flattened tool name cannot establish server identity.
+fn loupist_permission_tool(params: &Value) -> Option<&str> {
+    let call = &params["toolCall"];
+    let args = call.get("args")?.as_object()?;
+    let options = params["options"].as_array()?;
+    let mut offered = options
+        .iter()
+        .filter(|option| option["optionId"] == "allow");
+    if call["name"] != "call_mcp_tool"
+        || call["kind"] != "execute"
+        || call["status"] != "pending"
+        || call["sessionUpdate"] != "tool_call"
+        || call["toolCallId"].as_str()?.is_empty()
+        || call["rawInput"] != call["args"]
+        || args.len() != 3
+        || args.get("ServerName")? != "loupist"
+        || !args.get("Arguments")?.is_object()
+        || offered.next()?["kind"] != "allow_once"
+        || offered.next().is_some()
+    {
+        return None;
+    }
+    args.get("ToolName")?.as_str()
 }
 
 fn invalid() -> io::Error {
@@ -378,6 +363,24 @@ fn invalid() -> io::Error {
 #[derive(Debug, thiserror::Error)]
 #[error("Google account request failed")]
 pub(super) struct AccountError(pub crate::pi::provider_failure::ProviderFailure);
+
+#[derive(Debug, thiserror::Error)]
+#[error("transient macOS Seatbelt loopback bind denial")]
+struct TransientLoopbackBindError;
+
+pub(super) fn is_transient_loopback_bind(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<TransientLoopbackBindError>())
+}
+
+fn is_macos_loopback_bind_rpc_error(error: &Value) -> bool {
+    if error["code"].as_i64() != Some(-32603) {
+        return false;
+    }
+    let message = error["message"].as_str().unwrap_or_default();
+    message.contains("listen tcp 127.0.0.1:0: bind: operation not permitted")
+}
 
 fn authentication_required(error: &Value) -> bool {
     error["code"] == -32000 && error["message"].as_str() == Some("Authentication required")
@@ -393,6 +396,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
             session: None,
             started: false,
             prompted: false,
+            bridge: None,
             selected_model: None,
             selected_thought: None,
         }
@@ -425,6 +429,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         &mut self,
         line: &[u8],
         expected_id: u64,
+        method: &str,
         allow_tool_calls: bool,
     ) -> io::Result<RpcStep> {
         let v: Value = serde_json::from_slice(line)?;
@@ -436,10 +441,26 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
                 // Neither an account grant nor conversation history grants
                 // an agent permission to execute OS commands or host tools directly.
                 if incoming == "session/request_permission" {
+                    let params = &v["params"];
+                    let approve = allow_tool_calls
+                        && self.prompted
+                        && self
+                            .session
+                            .as_deref()
+                            .is_some_and(|id| params["sessionId"] == id)
+                        && self.bridge.as_ref().is_some_and(|bridge| {
+                            loupist_permission_tool(params)
+                                .is_some_and(|name| bridge.offers_tool(name))
+                        });
+                    let outcome = if approve {
+                        json!({"outcome":"selected","optionId":"allow"})
+                    } else {
+                        json!({"outcome":"cancelled"})
+                    };
                     self.write(json!({
                         "jsonrpc": "2.0",
                         "id": request_id,
-                        "result": { "outcome": { "outcome": "cancelled" } }
+                        "result": { "outcome": outcome }
                     }))
                     .await?;
                 } else {
@@ -467,24 +488,27 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
                         return Ok(RpcStep::Event(AcpEvent::ThoughtDelta));
                     }
                     Some("config_option_update") => {
-                        if let Some(options) = update["configOptions"].as_array() {
-                            if let Some(model) = model_option(options) {
-                                if model["currentValue"].as_str() != self.selected_model.as_deref()
-                                {
-                                    return Err(invalid());
+                        if self.selected_model.is_some() || self.selected_thought.is_some() {
+                            if let Some(options) = update["configOptions"].as_array() {
+                                if let Some(selected) = self.selected_model.as_deref() {
+                                    if let Some(model) = model_option(options) {
+                                        if model["currentValue"].as_str() != Some(selected) {
+                                            return Err(invalid());
+                                        }
+                                    }
                                 }
-                            }
-                            if let Some(thought) = &self.selected_thought {
-                                if options
-                                    .iter()
-                                    .find(|opt| opt["id"] == thought.id)
-                                    .is_none_or(|opt| opt["currentValue"] != thought.value)
-                                {
-                                    return Err(invalid());
+                                if let Some(thought) = &self.selected_thought {
+                                    if options
+                                        .iter()
+                                        .find(|opt| opt["id"] == thought.id)
+                                        .is_none_or(|opt| opt["currentValue"] != thought.value)
+                                    {
+                                        return Err(invalid());
+                                    }
                                 }
+                            } else {
+                                return Err(invalid());
                             }
-                        } else {
-                            return Err(invalid());
                         }
                     }
                     Some("tool_call" | "tool_call_update") => {
@@ -534,6 +558,15 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         }
         if let Some(error) = v.get("error") {
             use crate::pi::provider_failure::ProviderFailure;
+            if cfg!(any(target_os = "macos", test))
+                && method == "session/new"
+                && is_macos_loopback_bind_rpc_error(error)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrNotAvailable,
+                    TransientLoopbackBindError,
+                ));
+            }
             let failure = if authentication_required(error) {
                 ProviderFailure::NeedsReconnect
             } else {
@@ -588,7 +621,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
             if line.len() > FRAME || total > 32 * FRAME || line.last() != Some(&b'\n') {
                 return Err(invalid());
             }
-            match self.handle_rpc_line(&line, id, false).await? {
+            match self.handle_rpc_line(&line, id, method, false).await? {
                 RpcStep::Event(AcpEvent::TextDelta(chunk)) if method == "session/prompt" => {
                     text(&chunk)?;
                 }
@@ -597,6 +630,22 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
             }
         }
         Err(invalid())
+    }
+
+    #[cfg(all(test, windows))]
+    pub(super) async fn authenticate_fixture(&mut self) -> io::Result<()> {
+        self.request("authenticate", json!({"methodId":"gemini-api-key"}), |_| {
+            Ok(())
+        })
+        .await?;
+        Ok(())
+    }
+
+    #[cfg(all(test, windows))]
+    pub(super) async fn configure_fixture(&mut self, models: SessionModels) -> io::Result<()> {
+        let current = models.current.clone();
+        self.configure(models, &current, None).await?;
+        Ok(())
     }
 
     pub(in crate::commands) async fn initialize(&mut self) -> io::Result<()> {
@@ -645,65 +694,41 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         &mut self,
         directory: &Path,
     ) -> io::Result<()> {
-        match self.open_session(directory).await {
+        match self.start(directory, None, None).await {
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(()),
+            #[cfg(any(target_os = "macos", test))]
+            Err(error) if is_transient_loopback_bind(&error) => Err(error),
             _ => Err(invalid()),
         }
     }
 
-    async fn open_session(&mut self, directory: &Path) -> io::Result<Value> {
-        if self.started {
-            return Err(invalid());
-        }
-        self.started = true;
-        self.request(
-            "session/new",
-            json!({"cwd":directory,"mcpServers":[]}),
-            |_| Ok(()),
-        )
-        .await
-    }
-
-    async fn open_session_with_config(&mut self, config: &SessionStartConfig) -> io::Result<Value> {
-        if self.started {
-            return Err(invalid());
-        }
-        self.started = true;
-        let mut params = json!({
-            "cwd": config.cwd,
-            "disableBuiltInTools": config.disable_built_in_tools,
-            "mcpServers": config.mcp_servers,
-        });
-        if !config.system_prompt_append.is_empty() {
-            params["_meta"] = json!({
-                "antigravity": {
-                    "systemPrompt": {
-                        "append": config.system_prompt_append
-                    }
-                }
-            });
-        }
-        self.request("session/new", params, |_| Ok(())).await
-    }
-
-    pub(in crate::commands) async fn start(
+    pub(super) async fn start(
         &mut self,
         directory: &Path,
+        prompt: Option<&str>,
+        bridge: Option<&McpBridgeHandle>,
     ) -> io::Result<SessionModels> {
-        let opened = self.open_session(directory).await?;
-        let id = opened["sessionId"]
-            .as_str()
-            .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
-            .ok_or_else(invalid)?;
-        self.session = Some(id.to_owned());
-        SessionModels::from_response(&opened)
-    }
-
-    pub(in crate::commands) async fn start_with_config(
-        &mut self,
-        config: &SessionStartConfig,
-    ) -> io::Result<SessionModels> {
-        let opened = self.open_session_with_config(config).await?;
+        if self.started {
+            return Err(invalid());
+        }
+        self.started = true;
+        let mut params = json!({"cwd":directory,"disableBuiltInTools":true,"mcpServers":[]});
+        let mut instructions = prompt.unwrap_or_default().to_owned();
+        if let Some(bridge) = bridge {
+            params["mcpServers"] = json!([{
+                "type": "http", "name": "loupist", "url": bridge.mcp_url,
+                "headers": [{"name": "Authorization", "value": format!("Bearer {}", bridge.token)}]
+            }]);
+            // The lazy MCP dispatcher expects the model to read schema files using
+            // native file tools. Supply the bridge's own schemas in the sealed session.
+            instructions.push_str("\n\nLoupist MCP tool schemas for this turn:\n");
+            instructions.push_str(&bridge.adapter.tools_list().to_string());
+        }
+        if !instructions.is_empty() {
+            params["_meta"] = json!({"antigravity":{"systemPrompt":{"append":instructions}}});
+        }
+        let opened = self.request("session/new", params, |_| Ok(())).await?;
+        self.bridge = bridge.map(|b| Arc::clone(&b.adapter));
         let id = opened["sessionId"]
             .as_str()
             .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
@@ -916,7 +941,10 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         if line.last() != Some(&b'\n') {
             return Err(invalid());
         }
-        match self.handle_rpc_line(&line, prompt_id, allow_tools).await? {
+        match self
+            .handle_rpc_line(&line, prompt_id, "session/prompt", allow_tools)
+            .await?
+        {
             RpcStep::Event(event) => Ok(AcpMessage::Event(event)),
             RpcStep::Continue => Ok(AcpMessage::Ignored),
             RpcStep::Result(reply) => {
@@ -969,6 +997,27 @@ enum RpcStep {
 mod tests {
     use super::*;
     use tokio::io::{duplex, split, BufReader};
+
+    #[tokio::test]
+    async fn only_session_new_loopback_denial_is_retryable() {
+        const DENIED: &str = "Failed to start Antigravity: language server failed to start: listen tcp 127.0.0.1:0: bind: operation not permitted";
+        for (method, code, message, retry) in [
+            ("session/new", -32603, DENIED, true),
+            ("session/new", -32000, DENIED, false),
+            ("session/new", -32603, "operation not permitted", false),
+            ("initialize", -32603, DENIED, false),
+            ("session/prompt", -32603, DENIED, false),
+        ] {
+            let frame = json!({"jsonrpc":"2.0","id":1,"error":{"code":code,"message":message}});
+            let input = format!("{frame}\n");
+            let mut client = Acp::new(input.as_bytes(), tokio::io::sink());
+            let error = client
+                .request(method, json!({}), |_| Ok(()))
+                .await
+                .unwrap_err();
+            assert_eq!(is_transient_loopback_bind(&error), retry);
+        }
+    }
 
     #[test]
     fn generic_errors_do_not_establish_a_signed_out_session() {
@@ -1090,7 +1139,10 @@ mod tests {
                 assert_eq!(req["method"], method);
                 match method {
                     "initialize" => assert_eq!(req["params"]["clientCapabilities"], json!({})),
-                    "session/new" => assert_eq!(req["params"]["mcpServers"], json!([])),
+                    "session/new" => {
+                        assert_eq!(req["params"]["mcpServers"], json!([]));
+                        assert_eq!(req["params"]["disableBuiltInTools"], true);
+                    }
                     "session/set_model" => assert_eq!(
                         req["params"],
                         json!({"sessionId":"current","modelId":"id-g"})
@@ -1109,7 +1161,11 @@ mod tests {
                         (56, "fs/read_text_file"),
                         (57, "terminal/create"),
                     ] {
-                        emit(&mut w,json!({"jsonrpc":"2.0","id":id,"method":action,"params":{"sessionId":"current"}})).await;
+                        let args = json!({"ServerName":"loupist","ToolName":"read","Arguments":{}});
+                        emit(&mut w,json!({"jsonrpc":"2.0","id":id,"method":action,"params":{
+                            "sessionId":"current","toolCall":{"sessionUpdate":"tool_call","toolCallId":"fixture",
+                            "status":"pending","name":"call_mcp_tool","kind":"execute","args":args,"rawInput":args},
+                            "options":[{"kind":"allow_once","optionId":"allow"}]}})).await;
                         let response: Value =
                             serde_json::from_str(&lines.next_line().await.unwrap().unwrap())
                                 .unwrap();
@@ -1126,7 +1182,10 @@ mod tests {
             }
         });
         client.initialize().await.unwrap();
-        let models = client.start(Path::new("disposable")).await.unwrap();
+        let models = client
+            .start(Path::new("disposable"), None, None)
+            .await
+            .unwrap();
         let messages = [crate::test_fixtures::chat_message(
             "user-1",
             ChatRole::User,
@@ -1151,7 +1210,165 @@ mod tests {
             .prompt(&messages, "user-1", |_| Ok(()))
             .await
             .is_err());
-        assert!(client.start(Path::new("another")).await.is_err());
+        assert!(client
+            .start(Path::new("another"), None, None)
+            .await
+            .is_err());
         peer.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn discover_models_and_configure_accept_config_option_update_before_model_lock() {
+        async fn emit(w: &mut (impl AsyncWrite + Unpin), v: Value) {
+            let mut line = serde_json::to_vec(&v).unwrap();
+            line.push(b'\n');
+            w.write_all(&line).await.unwrap();
+        }
+        let config_options = |current_model: &str, current_thought: Option<&str>| {
+            let mut options = vec![json!({
+                "id": "model",
+                "category": "model",
+                "type": "select",
+                "currentValue": current_model,
+                "options": [
+                    {"value": "gemini-fixed", "name": "Gemini Fixed"},
+                    {"value": "gemini-think", "name": "Gemini Think"}
+                ]
+            })];
+            if let Some(thought) = current_thought {
+                options.push(json!({
+                    "id": "thought_level",
+                    "category": "thought_level",
+                    "type": "select",
+                    "currentValue": thought,
+                    "options": [
+                        {"value": "low", "name": "Low"},
+                        {"value": "high", "name": "High"}
+                    ]
+                }));
+            }
+            options
+        };
+
+        // 1. discover_models: server emits config_option_update on session/set_config_option
+        //    while self.selected_model is still None.
+        let (client_io, server_io) = duplex(32 * 1024);
+        let (r, w) = split(client_io);
+        let mut client = Acp::new(BufReader::new(r), w);
+        let (r, mut w) = split(server_io);
+        let peer = tokio::spawn(async move {
+            let mut lines = BufReader::new(r).lines();
+            let init: Value =
+                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+            assert_eq!(init["method"], "initialize");
+            emit(&mut w, json!({"jsonrpc":"2.0","id":init["id"],"result":{"protocolVersion":1,"authMethods":[{"id":"oauth-personal"}]}})).await;
+
+            let open: Value =
+                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+            assert_eq!(open["method"], "session/new");
+            emit(&mut w, json!({"jsonrpc":"2.0","id":open["id"],"result":{"sessionId":"s-discover","configOptions":config_options("gemini-fixed", None)}})).await;
+
+            let set_model: Value =
+                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+            assert_eq!(set_model["method"], "session/set_config_option");
+            assert_eq!(set_model["params"]["value"], "gemini-think");
+            let updated = config_options("gemini-think", Some("low"));
+            emit(&mut w, json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-discover","update":{"sessionUpdate":"config_option_update","configOptions":updated}}})).await;
+            emit(
+                &mut w,
+                json!({"jsonrpc":"2.0","id":set_model["id"],"result":{"configOptions":updated}}),
+            )
+            .await;
+        });
+
+        client.initialize().await.unwrap();
+        let choices = client
+            .start(Path::new("disposable"), None, None)
+            .await
+            .unwrap();
+        let models = client.discover_models(choices).await.unwrap();
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[1].id, "gemini-think");
+        assert_eq!(
+            models[1].thinking_level_map.get("high").map(String::as_str),
+            Some("high")
+        );
+        peer.await.unwrap();
+
+        // 2. configure: config_option_update during select_model / select_thinking succeeds,
+        //    then pure model drift (thought unchanged) AND pure thinking drift (model unchanged)
+        //    during session/prompt each independently fail closed after configure() locks them.
+        for (session_id, drifted_options) in [
+            (
+                "s-model-drift",
+                config_options("gemini-fixed", Some("high")),
+            ),
+            (
+                "s-thought-drift",
+                config_options("gemini-think", Some("low")),
+            ),
+        ] {
+            let (client_io, server_io) = duplex(32 * 1024);
+            let (r, w) = split(client_io);
+            let mut client = Acp::new(BufReader::new(r), w);
+            let (r, mut w) = split(server_io);
+            let peer = tokio::spawn(async move {
+                let mut lines = BufReader::new(r).lines();
+                let init: Value =
+                    serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                emit(&mut w, json!({"jsonrpc":"2.0","id":init["id"],"result":{"protocolVersion":1,"authMethods":[{"id":"oauth-personal"}]}})).await;
+
+                let open: Value =
+                    serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                emit(&mut w, json!({"jsonrpc":"2.0","id":open["id"],"result":{"sessionId":session_id,"configOptions":config_options("gemini-fixed", None)}})).await;
+
+                let set_model: Value =
+                    serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                let after_model = config_options("gemini-think", Some("low"));
+                emit(&mut w, json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":session_id,"update":{"sessionUpdate":"config_option_update","configOptions":after_model}}})).await;
+                emit(&mut w, json!({"jsonrpc":"2.0","id":set_model["id"],"result":{"configOptions":after_model}})).await;
+
+                let set_thought: Value =
+                    serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                let after_thought = config_options("gemini-think", Some("high"));
+                emit(&mut w, json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":session_id,"update":{"sessionUpdate":"config_option_update","configOptions":after_thought}}})).await;
+                emit(&mut w, json!({"jsonrpc":"2.0","id":set_thought["id"],"result":{"configOptions":after_thought}})).await;
+
+                let prompt: Value =
+                    serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                assert_eq!(prompt["method"], "session/prompt");
+                emit(&mut w, json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":session_id,"update":{"sessionUpdate":"config_option_update","configOptions":drifted_options}}})).await;
+                emit(
+                    &mut w,
+                    json!({"jsonrpc":"2.0","id":prompt["id"],"result":{"stopReason":"end_turn"}}),
+                )
+                .await;
+            });
+
+            client.initialize().await.unwrap();
+            let choices = client
+                .start(Path::new("disposable"), None, None)
+                .await
+                .unwrap();
+            let (model, level) = client
+                .configure(choices, "gemini-think", Some("high"))
+                .await
+                .unwrap();
+            assert_eq!(model.id, "gemini-think");
+            assert_eq!(level, "high");
+            let messages = [crate::test_fixtures::chat_message(
+                "user-1",
+                ChatRole::User,
+                "synthetic",
+            )];
+            assert!(
+                client
+                    .prompt(&messages, "user-1", |_| Ok(()))
+                    .await
+                    .is_err(),
+                "expected drift rejection for {session_id}"
+            );
+            peer.await.unwrap();
+        }
     }
 }

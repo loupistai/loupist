@@ -100,7 +100,7 @@ xcrun stapler validate /Applications/Loupist.app
 
 ## macOS updates
 
-Loupist checks the stable signed update feed daily after a successful check, with shorter retries after failures. Settings → Updates also provides **Check for updates**. Download, installation, and restart always require user confirmation. Prereleases are never offered on the stable channel.
+Loupist checks the stable signed update feed every 4 hours while it is open. On launch it checks again when at least 15 minutes have passed since the last successful check, so a same-day release is found on reopen. A failed check keeps its retry schedule instead of that launch shortcut. Settings → Updates also provides **Check for updates**, and the app menu item **Check for Updates…** runs that check immediately. Download, installation, and restart always require user confirmation. Prereleases are never offered on the stable channel.
 
 If the last successful check found a release newer than the installed version,
 Loupist checks the feed again on launch. The update indicators return when the

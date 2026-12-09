@@ -573,7 +573,7 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
           {runFailed ? <Button data-briefing-run-again disabled={rerun === "starting" || taskRunning} onClick={() => void runAgain(selected)}>{rerun === "starting" || taskRunning ? <Spinner /> : null}{taskRunning ? t("schedule.runningNow") : t("schedule.runNow")}</Button>
             : <Button onClick={() => setReaderRevision(value => value + 1)}>{t("retry")}</Button>}
           {rerun === "failed" ? <p className="inline-error" role="alert">{runRefusal ?? t("schedule.runNowFailed")}</p> : null}
-          </div> : message ? <ChatMapProvider bridge={bridge} loupistId={loupist.id} chatId={selected.threadId ?? ""} messages={[message]} onOpen={() => onOpenMap ? onOpenMap() : continueInChat(selected)}><RunLinks run={selected} open={open}><ChatExecutionProvider value={executionScope}><ChatMessageCard showIdentity={false} message={message} loupistId={loupist.id} chatId={selected.threadId ?? undefined} loupistName={loupist.name} workspacePath={loupist.workspace_path} onReadAttachment={async (messageId, attachmentId) => (await bridge.chatAttachmentRead(loupist.id, selected.threadId!, messageId, attachmentId)).data_url} /></ChatExecutionProvider></RunLinks></ChatMapProvider> : <>
+          </div> : message ? <ChatMapProvider bridge={bridge} loupistId={loupist.id} chatId={selected.threadId ?? ""} messages={[message]} onOpen={() => onOpenMap ? onOpenMap() : continueInChat(selected)}><RunLinks run={selected} open={open}><ChatExecutionProvider value={executionScope}><ChatMessageCard showIdentity={false} scheduleRun={selected.kind === "learning"} message={message} loupistId={loupist.id} chatId={selected.threadId ?? undefined} loupistName={loupist.name} workspacePath={loupist.workspace_path} onReadAttachment={async (messageId, attachmentId) => (await bridge.chatAttachmentRead(loupist.id, selected.threadId!, messageId, attachmentId)).data_url} /></ChatExecutionProvider></RunLinks></ChatMapProvider> : <>
           <p>{selected.status === "running" ? t(`preparingBody.${runKind(selected.kind)}`) : selected.summary}</p>
           <MemorySaveWarning reason={selected.memorySaveSkip} items={selected.discardedMemoryItems} />
         </>}
@@ -593,7 +593,6 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
           }}><PrinterIcon aria-hidden="true" />{t("print")}</Button> : null}
           {printFailed ? <span className="briefings-print-error" role="alert">{t("printFailed")}</span> : null}
         </div>
-        <p className="briefings-disclosure">{t("disclosure")}</p>
       </article> : focusTask ? (() => {
         const title = scheduledTaskTitle(focusTask);
         const statusText = taskStatus(focusTask);
@@ -856,12 +855,15 @@ function LearningProgram({ task, when, names, onOpenAsset, anotherRunning }: {
   </div>;
 }
 
+const LEARNED_CHIP_LIMIT = 8;
+
 function LearningRunNote({ bridge, loupistId, run }: { bridge: LoupistBridge; loupistId: string; run: ReadableRun }) {
   const { t } = useTranslation("briefings");
   const [retry, setRetry] = useState(0);
   const [undo, setUndo] = useState(run.undo ?? null);
   const [undoing, setUndoing] = useState(false);
   const [undoError, setUndoError] = useState(false);
+  const [showAllLearned, setShowAllLearned] = useState(false);
   const [digest, setDigest] = useState<LearnedDigest[] | "loading" | "error">(run.messageId ? "loading" : []);
   useEffect(() => { setUndo(run.undo ?? null); }, [run.undo]);
   useEffect(() => {
@@ -887,21 +889,30 @@ function LearningRunNote({ bridge, loupistId, run }: { bridge: LoupistBridge; lo
   };
   const pages = Array.isArray(digest) ? digest.find(item => item.messageId === run.messageId)?.pages ?? [] : [];
   const things = learnedThingCount(pages);
+  const titled = pages.filter((page) => page.title.trim());
+  const shown = showAllLearned ? titled : titled.slice(0, LEARNED_CHIP_LIMIT);
+  const extra = titled.length - shown.length;
+  const learnedLabel = things > 0 ? t("schedule.learning.learned", { count: things, formattedCount: formatNumber(things) }) : "";
+  const showBar = Boolean(usage || undo || run.messageId);
   return <div className="schedule-learning-run">
-    {usage ? <p className="briefings-meta" data-learning-usage>{usage}</p> : null}
+    {showBar ? <div className="schedule-run-bar">
+      {usage ? <p className="briefings-meta" data-learning-usage>{usage}</p> : null}
+      {undo ? <p role="status" data-learning-undo>{runUndoText(undo.kept)}</p> : run.messageId ? <div className="briefings-actions">
+        <Button variant="outline" size="sm" disabled={undoing} onClick={() => void undoRun()}>{undoing ? <Spinner /> : null}{t("schedule.learning.undo")}</Button>
+        {undoError ? <span role="alert">{t("loadError")} <Button variant="ghost" size="sm" onClick={() => void undoRun()}>{t("retry")}</Button></span> : null}
+      </div> : null}
+    </div> : null}
     {digest === "loading" ? <p role="status">{t("loading")}</p> : null}
     {digest === "error" ? <p role="alert">{t("loadError")} <Button variant="ghost" size="sm" onClick={() => setRetry(value => value + 1)}>{t("retry")}</Button></p> : null}
-    {undo ? <p role="status" data-learning-undo>{runUndoText(undo.kept)}</p> : run.messageId ? <div className="briefings-actions">
-      <Button variant="outline" size="sm" disabled={undoing} onClick={() => void undoRun()}>{undoing ? <Spinner /> : null}{t("schedule.learning.undo")}</Button>
-      {undoError ? <span role="alert">{t("loadError")} <Button variant="ghost" size="sm" onClick={() => void undoRun()}>{t("retry")}</Button></span> : null}
-    </div> : null}
-    {things > 0 ? <>
-      <p>{t("schedule.learning.learned", { count: things, formattedCount: formatNumber(things) })}</p>
-      <ul className="schedule-learned">{pages.map((page, index) => {
+    {things > 0 ? <section className="schedule-learned-card" aria-label={learnedLabel}>
+      <p className="schedule-learned-count">{learnedLabel}</p>
+      {shown.length ? <ul className="schedule-learned">{shown.map((page, index) => {
         const outcome = learnedOutcomeText(page.outcomes);
-        return <li key={`${page.recordId}:${index}`}><span>{page.title}</span>{outcome ? <span className="briefings-meta"> · {outcome}</span> : null}</li>;
-      })}</ul>
-    </> : null}
+        return <li key={`${page.recordId}:${index}`} className="schedule-subject-chip"><span>{page.title}</span>{outcome ? <span className="briefings-meta">· {outcome}</span> : null}</li>;
+      })}
+      {extra > 0 ? <li><button type="button" className="schedule-subject-chip schedule-learned-more" onClick={() => setShowAllLearned(true)}>{t("schedule.learning.moreSubjects", { formattedCount: formatNumber(extra) })}</button></li> : null}
+      </ul> : null}
+    </section> : null}
   </div>;
 }
 

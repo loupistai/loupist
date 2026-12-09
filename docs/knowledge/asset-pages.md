@@ -78,18 +78,43 @@ quote currency as `quotedCurrency` for its repeats. `listing` means none of thos
 stated a currency, and the asset's listing names an exchange whose venues quote one currency in
 major units: an OpenFIGI code of the US, Korean or Japanese venues
 (`finance_data/openfigi::listing_currency` reads the bundled directory's
-country), or NYSE, NASDAQ, Nasdaq or New York Stock Exchange. Venues that quote
-several currencies or minor units stay unknown. `none` leaves the currency
-empty. Among the key-less providers, a yfinance quote states `currency` and
-`exchange`, and yfinance, Cboe and TMX price histories state neither. Asset
-search returns an exchange and no currency.
+country), or NYSE, NASDAQ, Nasdaq or New York Stock Exchange. The same function
+also accepts a closed, case-insensitive set of Korean domestic equity boards:
+`KS`, `KP`, `KQ`, `kospi`, `kosdaq`, `konex`, `KOSDAQ SE`, `Korea KOSPI SE`,
+`KSC`, `KOE`, `South Korea`, `대한민국`, `코스피`, `코스닥` and `코넥스`. A bare
+ticker does not imply a currency. Venues that quote several currencies or minor
+units stay unknown. KIS domestic equity prices (`domestic_stock.inquire_price`,
+`inquire_daily_itemchartprice` and `inquire_daily_price`) state `KRW` on the
+normalized result. Overseas quotes keep the provider's `curr`. Index levels stay
+unstamped. `none` leaves the currency empty. Among the key-less providers, a
+yfinance quote states `currency` and `exchange`, and yfinance, Cboe and TMX
+price histories state neither. Asset search returns an exchange and no currency.
 
-The Agent Brief and Bot's tile write "Currency unknown" after a price whose
-currency is `none`. The price's receipt adds a Currency row for `listing`.
+The Agent Brief, the Following list, and Bot's tile write "Currency unknown"
+after a price whose currency is `none`. An index level whose security type is
+`Index` and whose currency is empty shows the figure alone on the Agent Brief,
+its receipt, and the Following list. The price's receipt adds a Currency row
+for `listing`.
 `price_read_save` echoes the price with its source and a `currencyNote`. A saved
 read without a recorded source reads a stated currency as `result`. One without
 a currency gains one on its next repeat, when the symbol names an ISO quote
-currency or the listing has one.
+currency or the listing has one. The asset page, `model_read`, the Python saved-price read, and the Following
+list apply that completion through one in-memory helper when they read an
+already saved price, and do not rewrite the row. The helper leaves an index
+level unitless: security type `Index` or `Equity Index`, or a KIS index price
+operation (`inquire_index_price`, `inquire_daily_indexchartprice`,
+`inquire_index_daily_price`, `inquire_time_indexchartprice`), does not gain a
+listing currency. A listing currency already saved on that index is cleared in
+memory, and the stored row is left unchanged. A currency the result already
+states is kept. A follow that
+records raw `kospi`, `kosdaq` or `konex` stores `KP`, `KQ` or `KONEX`, and does
+not replace an OpenFIGI figi. Matching a follow treats one ticker on equivalent
+boards as the same listing: `kosdaq`, `KQ`, `KOSDAQ SE` and `코스닥`; `kospi`,
+`KP`, `Korea KOSPI SE` and `코스피`; `konex`, `KONEX`, `KE` and `코넥스`. `KS`
+is not `KQ`. The screen shows the venue name when the stored exchange or
+`exchangeName` is a raw board id, including a canonical code whose name is still
+`kosdaq`. KONEX uses the directory code `KE`, so the country is Korea and the
+label stays `KONEX`.
 
 ## Host reads and refresh
 

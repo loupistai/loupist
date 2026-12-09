@@ -154,7 +154,7 @@ impl McpAdapter {
         let result = match method {
             "initialize" => Ok(handle_initialize(&params)),
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(self.handle_tools_list()),
+            "tools/list" => Ok(self.tools_list()),
             "tools/call" => self.handle_tools_call(&params, delivery).await,
             other => Err((-32601, format!("Method '{other}' is not supported."))),
         };
@@ -169,7 +169,7 @@ impl McpAdapter {
         }
     }
 
-    fn handle_tools_list(&self) -> Value {
+    pub(crate) fn tools_list(&self) -> Value {
         let state = self
             .state
             .read()
@@ -395,6 +395,12 @@ impl McpAdapter {
         })
         .to_string();
         let _ = self.notifications.send(note);
+    }
+
+    pub(crate) fn offers_tool(&self, name: &str) -> bool {
+        self.state
+            .read()
+            .is_ok_and(|state| state.tools.contains_key(name))
     }
 
     #[cfg(all(test, unix))]

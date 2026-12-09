@@ -494,3 +494,105 @@ fn model_read_executes_zero_writes_on_query_only_connection() {
     assert_eq!(result["lines"], serde_json::json!([]));
     assert!(get_page(&tx, LOUPIST, &fresh.asset_id).unwrap().is_none());
 }
+
+#[test]
+fn model_read_projects_a_legacy_kosdaq_price_and_leaves_an_index_unitless() {
+    use crate::commands::assets::wire::{
+        AssetReference, AssetReferenceFields, AssetReferenceOrigin, CurrencySource,
+    };
+
+    let (root, store) = store();
+    let listing = |name: &str, ticker: &str, security_type: &str| AssetRow {
+        asset_id: asset_id(ticker, security_type),
+        name: name.into(),
+        reference: Some(AssetReference {
+            aliases: Vec::new(),
+            fields: AssetReferenceFields {
+                ticker: Some(ticker.into()),
+                exchange: Some("kosdaq".into()),
+                security_type: Some(security_type.into()),
+                ..Default::default()
+            },
+            origin: AssetReferenceOrigin::User,
+        }),
+        created_at_ms: ms("2026-09-30"),
+        followed_at_ms: Some(ms("2026-09-30")),
+    };
+    let equity = listing("동진쎄미켐", "005290", "Common Stock");
+    let index = listing("KOSDAQ", "KOSDAQ", "Index");
+    let stage =
+        |asset: &AssetRow, arguments: serde_json::Value, value: f64| saved_read::StagedPriceRead {
+            ack_ref: None,
+            expected: None,
+            expected_follow: None,
+            needs_follow: false,
+            history_dataset: None,
+            asset_id: asset.asset_id.clone(),
+            exchange: Some("kosdaq".into()),
+            read: serde_json::from_value(json!({
+                "state": "ready",
+                "current": {
+                    "tool": "kis_read",
+                    "arguments": arguments,
+                    "fields": {"value": "/value", "date": "/date", "currency": null}
+                }
+            }))
+            .unwrap(),
+            price: serde_json::from_value(json!({
+                "value": value,
+                "date": "2026-12-09",
+                "currency": null,
+                "currencySource": "none",
+                "provider": "kis",
+                "dataset": {"dataset_id": "fixture", "revision": 1, "digest": "fixture"}
+            }))
+            .unwrap(),
+            history: Vec::new(),
+        };
+    store
+        .transact(|w| {
+            for (asset, arguments, value) in [
+                (&equity, json!({"symbol": "005290"}), 35_700.0),
+                (
+                    &index,
+                    json!({"operation_id": "domestic_stock.inquire_index_price"}),
+                    850.0,
+                ),
+            ] {
+                ensure_asset_page(w.tx, LOUPIST, asset, asset.created_at_ms)?;
+                saved_read::save(w.tx, LOUPIST, &stage(asset, arguments, value))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let db_path = root.path().join("knowledge.sqlite");
+    drop(store);
+
+    let mut readonly =
+        rusqlite::Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    readonly.execute_batch("PRAGMA query_only = ON;").unwrap();
+    let tx = readonly.transaction().unwrap();
+    let equity_read = model_read(&tx, LOUPIST, equity.clone(), None).unwrap();
+    assert_eq!(equity_read["currentPrice"]["currency"], json!("KRW"));
+    assert_eq!(
+        equity_read["currentPrice"]["currencySource"],
+        json!("listing")
+    );
+    assert_eq!(equity_read["currentPrice"]["value"], json!(35_700.0));
+    let index_read = model_read(&tx, LOUPIST, index, None).unwrap();
+    assert!(index_read["currentPrice"]["currency"].is_null());
+    assert_eq!(index_read["currentPrice"]["currencySource"], json!("none"));
+    assert_eq!(index_read["currentPrice"]["value"], json!(850.0));
+    drop(tx);
+    drop(readonly);
+
+    let store = KnowledgeStore::open(&db_path).unwrap();
+    let stored = store
+        .read(|w| saved_read::load(w.tx, LOUPIST, &equity.asset_id))
+        .unwrap()
+        .unwrap();
+    let saved = stored.price.unwrap();
+    assert_eq!(saved.currency, None);
+    assert_eq!(saved.currency_source, CurrencySource::None);
+}

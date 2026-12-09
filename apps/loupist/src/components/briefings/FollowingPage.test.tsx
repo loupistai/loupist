@@ -66,6 +66,52 @@ it("lists each followed asset by its name and reference fields, or Name only, so
   expect(screen.getByTestId("following-page")).not.toHaveTextContent(/\$|%|Alerts|Watching|Kind/iu);
 });
 
+it("shows a stored kosdaq listing as KOSDAQ SE and a won price", async () => {
+  await fixture((bridge, owner) => {
+    const asset = bridge.assets.installAsset({ name: "Soulbrain", ticker: "005290", exchange: "kosdaq" });
+    bridge.assets.installPrice(owner.id, asset.assetId, { price: {
+      value: 35700, currency: "KRW", currencySource: "listing", date: "2026-12-09", provider: "kis",
+      sourceUrl: null, dataset: { dataset_id: "price", revision: 1, digest: "q" },
+    } });
+  });
+  const item = row("Soulbrain");
+  expect(item.querySelector(".following-identity")).toHaveTextContent("005290 · KOSDAQ SE");
+  expect(item.querySelector(".following-identity")).not.toHaveTextContent(/kosdaq/u);
+  expect(await within(item).findByText(/₩35,700/u)).toBeVisible();
+  expect(item).not.toHaveTextContent("Currency unknown");
+  expect(item).not.toHaveTextContent("통화 미상");
+});
+
+it.each([
+  ["en", "Currency unknown", "Currency not stated"],
+  ["ko", "통화 미상", "통화가 표시되지 않았습니다"],
+] as const)("shows a unitless index level without an unknown currency and still marks an equity in %s", async (locale, unknown, unstated) => {
+  await i18n.changeLanguage(locale);
+  const bare = {
+    currency: null, currencySource: "none" as const, date: "2026-12-09", provider: "kis",
+    sourceUrl: null, dataset: { dataset_id: "price", revision: 1, digest: "q" },
+  };
+  await fixture((bridge, owner) => {
+    const index = bridge.assets.installAsset({
+      name: "KOSDAQ Index", ticker: "KOSDAQ", exchange: "KQ", securityType: "Index",
+    });
+    const equity = bridge.assets.installAsset({
+      name: "Hanul Precision", ticker: "HNP", exchange: "KS", securityType: "Common Stock",
+    });
+    bridge.assets.installPrice(owner.id, index.assetId, { price: { ...bare, value: 921.34 } });
+    bridge.assets.installPrice(owner.id, equity.assetId, { price: { ...bare, value: 39920 } });
+  });
+  const indexQuote = row("KOSDAQ Index").querySelector(".following-quote-value");
+  expect(indexQuote).toHaveTextContent("921.34");
+  expect(indexQuote).not.toHaveTextContent(unknown);
+  expect(indexQuote).not.toHaveAttribute("title");
+  expect(row("KOSDAQ Index")).not.toHaveTextContent(unknown);
+  const equityQuote = row("Hanul Precision").querySelector(".following-quote-value");
+  expect(equityQuote).toHaveTextContent(unknown);
+  expect(equityQuote).toHaveTextContent("39,920");
+  expect(equityQuote).toHaveAttribute("title", unstated);
+});
+
 it("opens the Agent Brief drawer with price click, keeps Ask Bot focused in the drawer and row overflow menu in EN/KO, and opens keyboard menu actions", async () => {
   const ask = vi.fn();
   const { openAsset, loupist, user } = await fixture((bridge, owner) => {

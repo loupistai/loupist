@@ -143,6 +143,27 @@ it("groups separate y columns too", async () => {
   expect(yDomain[1]).toBeLessThan(450_000);
 });
 
+it.each([
+  ["en", "Jan 1", /20(?:18|2[0-6])/],
+  ["ko", "1월 1일", /20(?:18|2[0-6])/],
+])("names the year on %s ticks when a time series crosses calendar years", async (language, compact, year) => {
+  await i18n.changeLanguage(language);
+  const rows = [
+    { date: "2018-01-01", revenue: 10 },
+    { date: "2020-06-15", revenue: 20 },
+    { date: "2026-01-01", revenue: 30 },
+  ];
+  const columns = [
+    { id: "date", label: "Date", kind: "date" as const },
+    { id: "revenue", label: "Revenue", kind: "number" as const },
+  ];
+  const { ticks } = await chart({ kind: "line", x: "date", semantic_types: { date: "Date" } }, rows, columns, 720);
+  const labels = texts(ticks[0]!);
+  expect(labels.length).toBeGreaterThan(0);
+  expect(labels.some((label) => label === compact)).toBe(false);
+  expect(labels.every((label) => year.test(label))).toBe(true);
+});
+
 it("keeps date and value labels in the grouped-bar tooltip", async () => {
   const { ticks, tooltip } = await chart({ x: "date", color: "case", semantic_types: { date: "Date" } }, [
     { date: "2024-01-31", case: "Base", revenue: 40 },
@@ -257,9 +278,9 @@ it.each([
 
 it.each([
   // The side panel (460 px) and the answer column, in both languages.
-  ["ko", 420, ["1월 1일", "4월 1일", "7월 1일", "10월 1일"]],
-  ["en", 420, ["Jan 1", "Apr 1", "Jul 1", "Oct 1"]],
-  ["ko", 900, ["12월 1일", "1월 1일", "2월 1일", "3월 1일", "4월 1일", "5월 1일", "6월 1일", "7월 1일", "8월 1일", "9월 1일", "10월 1일", "11월 1일"]],
+  ["ko", 420, ["2026년 1월", "2026년 4월", "2026년 7월", "2026년 10월"]],
+  ["en", 420, ["Jan 2026", "Apr 2026", "Jul 2026", "Oct 2026"]],
+  ["ko", 900, ["2025년 12월", "2026년 2월", "2026년 4월", "2026년 6월", "2026년 8월", "2026년 10월"]],
 ])("gives a year of daily prices as many date labels as the width holds, none touching (%s, %s px)", async (language, width, labels) => {
   await i18n.changeLanguage(language);
   const rows: Array<Record<string, unknown>> = [];

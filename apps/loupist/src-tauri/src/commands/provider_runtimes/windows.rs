@@ -1,6 +1,8 @@
 //! Launch only the pinned official client, under an AppContainer token, with
 //! three explicit handles. Rust owns the job before any vendor code runs.
-use super::{acp, control, google::Process, OfficialClient};
+use super::{
+    control, google::Process, profile, windows_profile_acl::protected_parent_sddl, OfficialClient,
+};
 use crate::process_lease::ChildProcessJob;
 use std::{
     ffi::{c_void, OsStr},
@@ -115,51 +117,65 @@ fn profile_sddl(user: &str, package: &str, rights: &str) -> String {
 }
 
 fn permissions(path: &Path, user: &str, package: &str, rights: &str) -> io::Result<()> {
-    let sddl = wide(profile_sddl(user, package, rights));
-    let mut sd = null_mut();
-    ok(unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl.as_ptr(),
-            SDDL_REVISION_1,
-            &mut sd,
-            null_mut(),
-        )
-    })?;
-    let result = (|| {
-        let (mut present, mut defaulted, mut acl) = (0, 0, null_mut());
-        ok(unsafe { GetSecurityDescriptorDacl(sd, &mut present, &mut acl, &mut defaulted) })?;
-        if present == 0 || acl.is_null() {
-            return Err(control::invalid());
-        }
-        let mut label = null_mut();
-        ok(unsafe { GetSecurityDescriptorSacl(sd, &mut present, &mut label, &mut defaulted) })?;
-        if present == 0 || label.is_null() {
-            return Err(control::invalid());
-        }
-        // AppContainer writes require both the package DACL and a Low
-        // mandatory label. The policy files retain their read-only DACL.
-        let code = unsafe {
-            SetNamedSecurityInfoW(
-                wide(path).as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION
-                    | PROTECTED_DACL_SECURITY_INFORMATION
-                    | LABEL_SECURITY_INFORMATION,
-                null_mut(),
-                null_mut(),
-                acl,
-                label,
-            )
-        };
-        if code != 0 {
-            return Err(io::Error::from_raw_os_error(code as i32));
-        }
-        Ok(())
-    })();
-    unsafe {
-        LocalFree(sd);
+    permissions_sddl(path, &profile_sddl(user, package, rights))
+}
+
+fn permissions_sddl(path: &Path, sddl: &str) -> io::Result<()> {
+    let mut descriptor = crate::fs::windows::security_descriptor(sddl)?;
+    let sd = descriptor.as_mut_ptr().cast();
+    let (mut present, mut defaulted, mut acl) = (0, 0, null_mut());
+    ok(unsafe { GetSecurityDescriptorDacl(sd, &mut present, &mut acl, &mut defaulted) })?;
+    if present == 0 || acl.is_null() {
+        return Err(control::invalid());
     }
-    result
+    let mut label = null_mut();
+    ok(unsafe { GetSecurityDescriptorSacl(sd, &mut present, &mut label, &mut defaulted) })?;
+    if present == 0 || label.is_null() {
+        return Err(control::invalid());
+    }
+    // AppContainer writes require both the package DACL and a Low
+    // mandatory label. The policy files retain their read-only DACL.
+    let code = unsafe {
+        SetNamedSecurityInfoW(
+            wide(path).as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION
+                | PROTECTED_DACL_SECURITY_INFORMATION
+                | LABEL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            acl,
+            label,
+        )
+    };
+    if code != 0 {
+        return Err(io::Error::from_raw_os_error(code as i32));
+    }
+    Ok(())
+}
+
+fn apply_profile_permissions(profile: &Path, user: &str, package: &str) -> io::Result<()> {
+    use crate::fs::windows::{
+        number_of_links, open_directory_no_reparse, open_parent_directories_no_reparse,
+        open_regular_no_reparse,
+    };
+    let app_data = profile.join("antigravity-cli");
+    let settings = app_data.join("settings.json");
+    let config = profile.join("config");
+    // Pin every named ACL target before changing an existing profile by path.
+    let _parents = open_parent_directories_no_reparse(&settings)?;
+    let _config = open_directory_no_reparse(&config)?;
+    let settings_file = open_regular_no_reparse(&settings)?;
+    if number_of_links(&settings_file)? != 1 {
+        return Err(control::invalid());
+    }
+    // Protect both policies first. SetNamedSecurityInfoW then updates inherited
+    // ACEs on existing token files while the protected policy DACLs stop inheritance.
+    permissions(&config, user, package, "GRGX")?;
+    permissions(&settings, user, package, "GR")?;
+    let parent_sddl = protected_parent_sddl(user, package);
+    permissions_sddl(&app_data, &parent_sddl)?;
+    permissions_sddl(profile, &parent_sddl)
 }
 
 fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
@@ -284,34 +300,72 @@ pub(super) async fn spawn(
     installed: PathBuf,
     account: Option<PathBuf>,
     login: bool,
-    _mcp_socket: Option<PathBuf>,
+    mcp_socket: Option<PathBuf>,
 ) -> io::Result<Process> {
-    tokio::task::spawn_blocking(move || prepare(&installed, account.as_deref(), login))
-        .await
-        .map_err(io::Error::other)?
+    tokio::task::spawn_blocking(move || {
+        prepare(&installed, account.as_deref(), login, mcp_socket.as_deref())
+    })
+    .await
+    .map_err(io::Error::other)?
 }
 
-fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<Process> {
+fn verification_error(error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::InvalidData {
+        control::unsupported_client_error()
+    } else {
+        error
+    }
+}
+
+fn stage_agy(installed: &Path, executable: &Path) -> io::Result<()> {
+    let _source_parents = crate::fs::windows::open_parent_directories_no_reparse(installed)
+        .map_err(verification_error)?;
+    let source = control::open_installed_client(OfficialClient::Agy, installed)
+        .map_err(verification_error)?;
+    let mut output = File::create_new(executable)?;
+    control::copy_bounded(source, &mut output).map_err(verification_error)?;
+    output.sync_all()
+}
+
+fn pin_verified_agy(executable: &Path) -> io::Result<File> {
+    // FILE_SHARE_READ excludes writes, renames and deletion. Launch retains this handle
+    // and the parent directory guards until the job has exited.
+    let mut pinned =
+        crate::fs::windows::open_regular_no_reparse(executable).map_err(verification_error)?;
+    super::windows_agy::verify(executable, &mut pinned).map_err(verification_error)?;
+    Ok(pinned)
+}
+
+pub(super) fn copy_verified_agy(installed: &Path, target: impl io::Write) -> io::Result<()> {
+    use io::Seek;
     let files = tempfile::tempdir()?;
+    let base = files.path().join("runtime");
+    let _guards = create_runtime(&base)?;
+    let executable = base.join("client.exe");
+    stage_agy(installed, &executable)?;
+    let mut pinned = pin_verified_agy(&executable)?;
+    pinned.rewind()?;
+    control::copy_bounded(pinned, target)
+}
+
+fn create_runtime(base: &Path) -> io::Result<Vec<File>> {
     // Start the private staging tree with a protected DACL at creation. Keep
     // every ancestor pinned until the process stops so path-based Windows
     // process creation observes the same verified files.
     use crate::fs::windows::{
-        open_child_no_reparse, open_directory_no_reparse, open_parent_directories_no_reparse,
-        open_regular_no_reparse, private_directory_security,
+        open_child_no_reparse, open_parent_directories_no_reparse, private_directory_security,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
     };
-    let base = files.path().join("runtime");
-    let mut guards = open_parent_directories_no_reparse(&base)?;
+    let mut guards = open_parent_directories_no_reparse(base)?;
     let descriptor = private_directory_security()?;
     // SAFETY: the descriptor owns all referenced fields. FILE_CREATE never
     // opens an existing object; FILE_DIRECTORY_FILE rejects other object types.
     let root = unsafe {
         open_child_no_reparse(
             guards.last().ok_or_else(control::invalid)?,
-            OsStr::new("runtime"),
+            base.file_name().ok_or_else(control::invalid)?,
             FILE_TRAVERSE,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             2,
@@ -320,6 +374,42 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
         )
     }?;
     guards.push(root);
+    Ok(guards)
+}
+
+fn prepare_profile(profile: &Path, persistent: bool, user: &str, sid: &str) -> io::Result<()> {
+    if profile.try_exists()? {
+        return apply_profile_permissions(profile, user, sid);
+    }
+    let parent = profile.parent().ok_or_else(control::invalid)?;
+    if persistent {
+        crate::fs::artifact_trust::ensure_private_directory(
+            parent.parent().ok_or_else(control::invalid)?,
+        )
+        .map_err(io::Error::other)?;
+        crate::fs::artifact_trust::ensure_private_directory(parent).map_err(io::Error::other)?;
+    }
+    let staged = tempfile::tempdir_in(parent)?;
+    profile::initialize_profile(staged.path())?;
+    apply_profile_permissions(staged.path(), user, sid)?;
+    for dir in ["log", "cache"] {
+        let path = staged.path().join("antigravity-cli").join(dir);
+        std::fs::create_dir(&path)?;
+        permissions(&path, user, sid, "0x1301bf")?;
+    }
+    std::fs::rename(staged.path(), profile)
+}
+
+fn prepare(
+    installed: &Path,
+    account: Option<&Path>,
+    login: bool,
+    mcp_socket: Option<&Path>,
+) -> io::Result<Process> {
+    use crate::fs::windows::{open_directory_no_reparse, open_parent_directories_no_reparse};
+    let files = tempfile::tempdir()?;
+    let base = files.path().join("runtime");
+    let mut guards = create_runtime(&base)?;
     let executable = base.join("client.exe");
     let workspace = base.join("work");
     let home = base.join("home");
@@ -334,18 +424,7 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
         ),
         None => format!("Loupist.Check.{}", uuid::Uuid::new_v4().simple()),
     };
-    let mut output = File::create_new(&executable)?;
-    control::copy_verified(OfficialClient::Agy, installed, &mut output).map_err(|e| {
-        if e.kind() == io::ErrorKind::InvalidData {
-            io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!("Windows client digest verification: {e}"),
-            )
-        } else {
-            io::Error::new(e.kind(), format!("Windows client digest verification: {e}"))
-        }
-    })?;
-    drop(output);
+    stage_agy(installed, &executable)?;
     let package = Package::open(&name, account.is_none())?;
     let user = crate::broker::current_user_sid_string()?;
     let sid = package.sid_text()?;
@@ -358,80 +437,13 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
         std::fs::create_dir(home.join(name))?;
     }
     permissions(&executable, &user, &sid, "GRGX")?;
-    if !profile.try_exists()? {
-        let parent = profile.parent().ok_or_else(control::invalid)?;
-        if account.is_some() {
-            crate::fs::artifact_trust::ensure_private_directory(
-                parent.parent().ok_or_else(control::invalid)?,
-            )
-            .map_err(io::Error::other)?;
-            crate::fs::artifact_trust::ensure_private_directory(parent)
-                .map_err(io::Error::other)?;
-        }
-        let staged = tempfile::tempdir_in(parent)?;
-        acp::initialize_profile(staged.path())?;
-        // Read, traverse and create new files or directories, without permission
-        // to remove existing children or replace the profile policy by rename.
-        permissions(staged.path(), &user, &sid, "0x1200af")?;
-        permissions(
-            &staged.path().join("antigravity-cli"),
-            &user,
-            &sid,
-            "0x1200af",
-        )?;
-        permissions(&staged.path().join("config"), &user, &sid, "GRGX")?;
-        permissions(
-            &staged.path().join("antigravity-cli/settings.json"),
-            &user,
-            &sid,
-            "GR",
-        )?;
-        for dir in ["log", "cache"] {
-            let path = staged.path().join("antigravity-cli").join(dir);
-            std::fs::create_dir(&path)?;
-            permissions(&path, &user, &sid, "0x1301bf")?;
-        }
-        std::fs::rename(staged.path(), &profile)?;
-    }
+    guards.push(pin_verified_agy(&executable)?);
+    prepare_profile(&profile, account.is_some(), &user, &sid)?;
     guards.extend(open_parent_directories_no_reparse(&profile)?);
     guards.push(open_directory_no_reparse(&profile)?);
-    guards.push(open_regular_no_reparse(&executable)?);
-    for (name, expected, legacy_v1) in [
-        (
-            "config/agents/loupist-chat/agent.md",
-            include_bytes!("antigravity-agent.md").as_slice(),
-            super::acp::LEGACY_V1_AGENT_MD,
-        ),
-        (
-            "antigravity-cli/settings.json",
-            include_bytes!("antigravity-settings.json").as_slice(),
-            super::acp::LEGACY_V1_SETTINGS_JSON,
-        ),
-    ] {
-        use std::io::Read;
-        let path = profile.join(name);
-        guards.extend(open_parent_directories_no_reparse(&path)?);
-        let file = open_regular_no_reparse(&path)?;
-        let max_len = expected.len().max(legacy_v1.len()) as u64 + 1;
-        let mut actual = Vec::new();
-        (&file).take(max_len).read_to_end(&mut actual)?;
-        if actual == legacy_v1 {
-            drop(file);
-            replace_policy(&path, expected, &user, &sid)?;
-            let verified = open_regular_no_reparse(&path)?;
-            let mut reread = Vec::new();
-            (&verified)
-                .take(expected.len() as u64 + 1)
-                .read_to_end(&mut reread)?;
-            if reread != expected {
-                return Err(control::invalid());
-            }
-            guards.push(verified);
-        } else if actual == expected {
-            guards.push(file);
-        } else {
-            return Err(control::invalid());
-        }
+    pin_profile_policies(&profile, &user, &sid, &mut guards)?;
+    if let Some(socket) = mcp_socket {
+        crate::mcp_bridge::windows_unix_socket::grant(socket, &user, &sid)?;
     }
     let mut native = launch(
         package,
@@ -441,6 +453,8 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
         &profile,
         account.is_some(),
         login,
+        #[cfg(test)]
+        None,
     )?;
     native.guards = guards;
     Ok(Process {
@@ -448,6 +462,38 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
         files,
         workspace,
     })
+}
+
+fn pin_profile_policies(
+    profile: &Path,
+    user: &str,
+    sid: &str,
+    guards: &mut Vec<File>,
+) -> io::Result<()> {
+    use crate::fs::windows::{open_parent_directories_no_reparse, open_regular_no_reparse};
+    use std::io::Read;
+    for policy in profile::PROFILE_POLICIES {
+        let expected = policy.current;
+        let path = profile.join(policy.path);
+        guards.extend(open_parent_directories_no_reparse(&path)?);
+        let file = open_regular_no_reparse(&path)?;
+        if policy.needs_upgrade(&file)? {
+            drop(file);
+            replace_policy(&path, expected, user, sid)?;
+            let verified = open_regular_no_reparse(&path)?;
+            let mut reread = Vec::new();
+            (&verified)
+                .take(expected.len() as u64 + 1)
+                .read_to_end(&mut reread)?;
+            if reread != expected {
+                return Err(control::invalid());
+            }
+            guards.push(verified);
+        } else {
+            guards.push(file);
+        }
+    }
+    Ok(())
 }
 
 fn replace_policy(path: &Path, bytes: &[u8], user: &str, package: &str) -> io::Result<()> {
@@ -490,22 +536,38 @@ fn replace_policy(path: &Path, bytes: &[u8], user: &str, package: &str) -> io::R
 }
 
 #[cfg(test)]
+mod mcp_turn_test;
+#[cfg(test)]
+mod profile_tests;
+
+#[cfg(test)]
 #[test]
-fn policy_replacement_preserves_open_v1_snapshot() {
+fn antigravity_migrates_both_sealed_profiles_and_rejects_unknown_policy() {
     use std::io::Read;
     let temporary = tempfile::tempdir().unwrap();
-    let path = temporary.path().join("settings.json");
-    let v1 = acp::LEGACY_V1_SETTINGS_JSON;
-    let v2 = include_bytes!("antigravity-settings.json");
-    std::fs::write(&path, v1).unwrap();
-    let mut old = crate::fs::windows::open_atomic_snapshot_no_reparse(&path).unwrap();
+    let root = temporary.path();
+    profile::initialize_profile(root).unwrap();
+    let path = root.join("antigravity-cli/settings.json");
     let user = crate::broker::current_user_sid_string().unwrap();
-    // A synthetic AppContainer SID is sufficient for constructing the file ACL.
-    replace_policy(&path, v2, &user, "S-1-15-2-1-2-3-4-5-6-7").unwrap();
-    let mut retained = Vec::new();
-    old.read_to_end(&mut retained).unwrap();
-    assert_eq!(retained, v1);
-    assert_eq!(std::fs::read(path).unwrap(), v2);
+    let sid = "S-1-15-2-1-2-3-4-5-6-7";
+    for legacy in [
+        profile::LEGACY_V1_SETTINGS_JSON,
+        profile::LEGACY_V2_SETTINGS_JSON,
+    ] {
+        std::fs::write(&path, legacy).unwrap();
+        let mut old = crate::fs::windows::open_atomic_snapshot_no_reparse(&path).unwrap();
+        pin_profile_policies(root, &user, sid, &mut Vec::new()).unwrap();
+        let mut retained = Vec::new();
+        old.read_to_end(&mut retained).unwrap();
+        assert_eq!(retained, legacy);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            include_bytes!("antigravity-settings.json").as_slice()
+        );
+    }
+    std::fs::write(&path, b"{}").unwrap();
+    assert!(pin_profile_policies(root, &user, sid, &mut Vec::new()).is_err());
+    assert_eq!(std::fs::read(path).unwrap(), b"{}");
 }
 
 /// Real-parent handle inheritance would expose pipes to concurrent app
@@ -570,6 +632,7 @@ impl Drop for HandleParent {
     }
 }
 
+#[cfg_attr(test, allow(clippy::too_many_arguments))]
 fn launch(
     package: Package,
     executable: &Path,
@@ -578,6 +641,7 @@ fn launch(
     profile: &Path,
     online: bool,
     login: bool,
+    #[cfg(test)] fixture_port: Option<u16>,
 ) -> io::Result<Child> {
     let (input, writer) = pipe()?;
     let (reader, output) = pipe()?;
@@ -637,6 +701,18 @@ fn launch(
         ("USERPROFILE", home.to_owned()),
         ("WINDIR", PathBuf::from(os)),
     ];
+    #[cfg(test)]
+    let vars = vars
+        .into_iter()
+        .chain(fixture_port.into_iter().flat_map(|port| {
+            [
+                ("GEMINI_API_KEY", PathBuf::from("synthetic-fixture")),
+                (
+                    "GOOGLE_GEMINI_BASE_URL",
+                    PathBuf::from(format!("http://127.0.0.1:{port}")),
+                ),
+            ]
+        }));
     let mut environment = Vec::new();
     for (key, value) in vars {
         environment.extend(key.encode_utf16());

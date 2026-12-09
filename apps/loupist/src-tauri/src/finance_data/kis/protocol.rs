@@ -518,6 +518,17 @@ fn normalize_kis_pages(
         "response": response
     });
     declare_kis_field_units(&mut data, prepared.operation);
+    // Domestic equity prices are won and the provider omits a currency. The stamp
+    // sits beside `response` so the allowlist and overseas `curr` stay untouched.
+    // Index levels are points, so those operations stay unstamped.
+    if matches!(
+        prepared.operation.id.as_str(),
+        "domestic_stock.inquire_price"
+            | "domestic_stock.inquire_daily_itemchartprice"
+            | "domestic_stock.inquire_daily_price"
+    ) {
+        data["currency"] = json!("KRW");
+    }
     Ok(KisNormalized {
         data,
         returned,

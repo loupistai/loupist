@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.3 - 2026-12-09
+
+- Google Antigravity sign-in verifies the installed client before it runs using Google’s Apple Developer ID on macOS and its Google LLC Authenticode signature on Windows. Official Windows client updates can pass verification without a new Loupist release.
+- Korean equity quotes from Korea Investment & Securities show prices in won, including previously saved quotes. Following recognizes equivalent KOSDAQ, KOSPI, and KONEX labels and keeps index levels free of currency symbols.
+- Loupist checks for updates on launch if the last successful check was at least 15 minutes ago, and every four hours while open. Check for Updates checks immediately. Available updates appear beside Settings even when the sidebar is collapsed.
+- On Windows and Linux, menu labels and actions update in place, keeping the window steady as their state changes.
+- Expanded charts use a wider 16:9 view. Date labels include the year when the chart spans multiple years.
+- Schedule groups the results of a learning run into chips and shows its status and actions together. Other briefings retain their saved-source receipts.
+- In World, the inspector keeps the kind label visible and scrolls long history entries above the action buttons. The recurring AI notice appears below the Chat composer.
+
 ## 0.2.2 - 2026-12-09
 
 - Google Antigravity now runs the same Loupist tools as other accounts: Chat, Bot, Research, and Schedule, including images. Tools stay in a sandboxed bridge that lasts for that turn only. Each Gemini model keeps its own reasoning level, and background World extraction uses gemini-4-hydrogen when it is available.

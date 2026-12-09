@@ -39,9 +39,37 @@ pub(crate) fn exchange_name(code: &str) -> Option<&'static str> {
 /// the US composite, the Korean venues and the Japanese venues. Venues that
 /// quote several currencies or minor units (London, Johannesburg, Tel Aviv,
 /// Hong Kong, SIX, Euronext and the rest) have none. `exchange` is an OpenFIGI
-/// exchange code or one of the US exchange names a listing is written with.
+/// exchange code, one of the US exchange names a listing is written with, or a
+/// closed Korean domestic board alias (`kosdaq`, `KOSDAQ SE`, `대한민국`, and
+/// the rest of `KOREAN_BOARDS`). A bare ticker is not an alias.
 pub(crate) fn listing_currency(exchange: &str) -> Option<&'static str> {
     const COUNTRIES: [(&str, &str); 3] = [("US", "USD"), ("KR", "KRW"), ("JP", "JPY")];
+    /// Korean domestic equity boards only. Matching is case-insensitive and
+    /// exact after trim, so a 6-digit ticker or a non-KR market stays unknown.
+    const KOREAN_BOARDS: &[&str] = &[
+        "KS",
+        "KP",
+        "KQ",
+        "kospi",
+        "kosdaq",
+        "konex",
+        "KOSDAQ SE",
+        "Korea KOSPI SE",
+        "KSC",
+        "KOE",
+        "South Korea",
+        "대한민국",
+        "코스피",
+        "코스닥",
+        "코넥스",
+    ];
+    let trimmed = exchange.trim();
+    if KOREAN_BOARDS
+        .iter()
+        .any(|alias| trimmed.eq_ignore_ascii_case(alias))
+    {
+        return Some("KRW");
+    }
     if matches!(
         exchange,
         "NYSE" | "NASDAQ" | "Nasdaq" | "New York Stock Exchange"
@@ -60,6 +88,48 @@ pub(crate) fn listing_currency(exchange: &str) -> Option<&'static str> {
         .iter()
         .find(|(code, _)| *code == country)
         .map(|(_, currency)| *currency)
+}
+
+/// One Korean domestic board, so a legacy id and its canonical code are the
+/// same listing. `KS`, country names, and a bare ticker are not a board.
+pub(crate) fn korean_board_family(value: &str) -> Option<&'static str> {
+    const FAMILIES: &[(&str, &str)] = &[
+        ("kosdaq", "KQ"),
+        ("KQ", "KQ"),
+        ("KOSDAQ SE", "KQ"),
+        ("코스닥", "KQ"),
+        ("kospi", "KP"),
+        ("KP", "KP"),
+        ("Korea KOSPI SE", "KP"),
+        ("코스피", "KP"),
+        ("konex", "KE"),
+        ("KONEX", "KE"),
+        ("KE", "KE"),
+        ("코넥스", "KE"),
+    ];
+    let value = value.trim();
+    FAMILIES
+        .iter()
+        .find(|(alias, _)| value.eq_ignore_ascii_case(alias))
+        .map(|(_, family)| *family)
+}
+
+/// A raw Korean board id a new follow may store as a code and venue name.
+/// Canonical codes (`KS`, `KP`, `KQ`) and venue names (`KOSDAQ SE`) stay as written.
+pub(crate) fn canonical_korean_board(value: &str) -> Option<(&'static str, &'static str)> {
+    const BOARDS: &[(&str, &str, &str)] = &[
+        ("kospi", "KP", "Korea KOSPI SE"),
+        ("코스피", "KP", "Korea KOSPI SE"),
+        ("kosdaq", "KQ", "KOSDAQ SE"),
+        ("코스닥", "KQ", "KOSDAQ SE"),
+        ("konex", "KONEX", "KONEX"),
+        ("코넥스", "KONEX", "KONEX"),
+    ];
+    let value = value.trim();
+    BOARDS
+        .iter()
+        .find(|(alias, _, _)| value.eq_ignore_ascii_case(alias))
+        .map(|(_, code, name)| (*code, *name))
 }
 
 pub(crate) const SOURCE_ID: &str = "openfigi.lookup";
@@ -543,5 +613,92 @@ mod tests {
         // RejectKey's empty body is not a search result; the key was sent.
         assert_eq!(error.code, "asset_lookup_unavailable");
         finance_credentials::delete(&environment, SOURCE_ID).unwrap();
+    }
+
+    #[test]
+    fn korean_board_aliases_are_krw_and_other_markets_stay_unknown() {
+        for exchange in [
+            "KS",
+            "ks",
+            "KP",
+            "KQ",
+            "kospi",
+            "KOSPI",
+            "kosdaq",
+            "KOSDAQ",
+            "konex",
+            "KONEX",
+            "KOSDAQ SE",
+            "kosdaq se",
+            "Korea KOSPI SE",
+            "KSC",
+            "KOE",
+            "South Korea",
+            "south korea",
+            "대한민국",
+            "코스피",
+            "코스닥",
+            "코넥스",
+        ] {
+            assert_eq!(listing_currency(exchange), Some("KRW"), "{exchange}");
+        }
+        for exchange in [
+            "005290", "HK", "LN", "EU", "UK", "CH", "nyse", "Japan", "Tokyo", "London", "SW", "NA",
+            "SJ", "IT", "CN", "", "Korea",
+        ] {
+            assert_eq!(listing_currency(exchange), None, "{exchange}");
+        }
+        assert_eq!(listing_currency("NYSE"), Some("USD"));
+        assert_eq!(listing_currency("JP"), Some("JPY"));
+        assert_eq!(listing_currency("JT"), Some("JPY"));
+        assert_eq!(canonical_korean_board("kosdaq"), Some(("KQ", "KOSDAQ SE")));
+        assert_eq!(
+            canonical_korean_board("KOSPI"),
+            Some(("KP", "Korea KOSPI SE"))
+        );
+        assert_eq!(canonical_korean_board("코넥스"), Some(("KONEX", "KONEX")));
+        for (alias, family) in [
+            ("kosdaq", "KQ"),
+            ("KQ", "KQ"),
+            ("KOSDAQ SE", "KQ"),
+            ("코스닥", "KQ"),
+            ("kospi", "KP"),
+            ("KP", "KP"),
+            ("Korea KOSPI SE", "KP"),
+            ("코스피", "KP"),
+            ("konex", "KE"),
+            ("KONEX", "KE"),
+            ("KE", "KE"),
+            ("코넥스", "KE"),
+        ] {
+            assert_eq!(korean_board_family(alias), Some(family), "{alias}");
+        }
+        for outside in [
+            "KS",
+            "KSC",
+            "KOE",
+            "South Korea",
+            "대한민국",
+            "KN",
+            "005290",
+            "nyse",
+            "",
+        ] {
+            assert_eq!(korean_board_family(outside), None, "{outside}");
+        }
+        for unchanged in [
+            "KS",
+            "KP",
+            "KQ",
+            "KSC",
+            "KOE",
+            "South Korea",
+            "대한민국",
+            "KOSDAQ SE",
+            "Korea KOSPI SE",
+            "005290",
+        ] {
+            assert_eq!(canonical_korean_board(unchanged), None, "{unchanged}");
+        }
     }
 }

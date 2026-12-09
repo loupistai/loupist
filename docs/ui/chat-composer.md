@@ -62,7 +62,7 @@ editor while preserving newer text. If the host later confirms delivery, it
 clears that recovery notice and retracts an untouched restoration. The composer
 announces queued, delivered, and restored guidance once. Queued messages sit in a compact list above the
 composer: a count, one short row each, and Edit, reorder, Remove, and Send now in that
-row's menu. When Send now cannot go, the menu says why under it (the running reply, offline,
+row's menu. A Research Session message that is starting now, with no hold, failure, or offline pause, is drawn in the conversation while `chat_send` is in flight, not in that list. Reorder steps among those visible rows and leaves that starting message in its stored slot (`moveVisibleQueuedItem`). Adding the offset to the full stored index swaps the row with the hidden message, so the list on screen does not change. If the start is held, fails, or is offline, the message returns to the list with retry, edit, and remove. A second message sent while the first is still starting, and any message queued during a running reply, stay in the list. When Send now cannot go, the menu says why under it (the running reply, offline,
 or what to reconnect). A stopped or failed reply holds the queue with a line that says so ("Response
 stopped." / "Response failed."), adds "Queued messages were kept." only while a message
 is queued, and offers Send next now. A request refused because Memory changed before admission stays in this queue with one localized explanation. Sending it again uses the retained text and attachments. If another task is saving to this Loupist’s Memory, the queue shows a waiting line. When the host’s activity list clears its last Memory writer for that Loupist, the oldest queued instruction retries automatically. Send next now still retries immediately. Removing or sending a row from its menu moves focus to the row in its
@@ -249,8 +249,8 @@ sendable, and the default applies again once it can run
 ([Shared providers](../runtime/providers.md#shared-providers-and-world-processing)).
 With no connected account the control reads “No AI account” and opens account setup.
 When a Loupist’s default changes, its notice names the previous and current models.
-Changing the model, dismissing the notice or sending acknowledges it on the host. A
-persistent information/not-advice disclosure appears below the composer.
+Changing the model, dismissing the notice or sending acknowledges it on the host.
+The not-advice line appears only below the composer, and again as the Settings read-again notice. It is not repeated on World, Schedule, Following, Lens, or Library.
 
 File selection uses typed `pickFile { title, filters }` intent mapped to Rust
 `pick_file` and `rfd`; cancellation returns no path. The current language

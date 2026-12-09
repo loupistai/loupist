@@ -3,7 +3,7 @@ import { formatNumber } from "@/i18n/format";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { EllipsisIcon, SearchIcon, XIcon } from "lucide-react";
 import type { ChatThread, KnowledgeLocation, LoupistBridge, LoupistSummary, ScheduledTaskListItem } from "../../types";
-import { assetTicker, type AssetLookupCandidate, type AssetPage, type AssetPageTarget, type AssetPricePoint, type AssetRow, type AssetStoredPrice } from "../../contracts/assets";
+import { assetTicker, isIndexSecurity, type AssetLookupCandidate, type AssetPage, type AssetPageTarget, type AssetPricePoint, type AssetRow, type AssetStoredPrice } from "../../contracts/assets";
 import type { WorldProcessing } from "../../knowledge/mapProcessing";
 import { useOnline } from "../../app/useOnline";
 import { commandErrorCode } from "../../lib/errors";
@@ -886,6 +886,7 @@ function FollowingFacts({ bridge, loupistId, listRevision, hydrating, price, quo
   const highlight = page !== "failed" ? assetRowHighlight(page, { assetNames: [row.name, row.asset.name], language }) : null;
   const change = resolvedPrice && series ? priceChange(resolvedPrice, series, exchange) : null;
   const quoteCurrency = resolvedPrice?.currencySource === "none" ? undefined : resolvedPrice?.currency ?? undefined;
+  const unstatedCurrency = !quoteCurrency && !isIndexSecurity(row.asset.reference?.securityType);
   const unseen = Boolean(read?.latestMove && read.latestMove.seenAtMs == null);
   const stale = page !== "failed" && (page?.savedRead?.state === "failed" || page?.savedRead?.state === "needs_connection");
   const statuses: ReactNode[] = [];
@@ -907,9 +908,9 @@ function FollowingFacts({ bridge, loupistId, listRevision, hydrating, price, quo
     <span className="following-badges">{statuses.slice(0, 2)}{statuses.length > 2 ? <span className="following-badge">+{statuses.length - 2}<span className="sr-only"> {statuses.slice(2).map((statusNode, index) => <Fragment key={index}>{index > 0 ? " " : null}{statusNode}</Fragment>)}</span></span> : null}</span>
     <span className="following-quote">
       {resolvedPrice ? <>
-        <span className="following-quote-value" title={quoteCurrency ? undefined : t("following.currencyUnstated")}>
+        <span className="following-quote-value" title={unstatedCurrency ? t("following.currencyUnstated") : undefined}>
           <PriceText value={resolvedPrice.value} currency={quoteCurrency} digits="auto" />
-          {!quoteCurrency && <> ({t("following.currencyUnknown")})</>}
+          {unstatedCurrency ? <> ({t("following.currencyUnknown")})</> : null}
         </span>
         <small className="following-quote-meta">
           {change && !stale ? <ChangePill percent={change.percent} change={change.percent === null ? change.delta : undefined} currency={quoteCurrency} size="sm" /> : null}

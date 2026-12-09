@@ -23,6 +23,9 @@ use windows_sys::Win32::{
 
 use crate::{domain::RootFilesystemIdentity, fs::WindowsEntryPolicy};
 
+pub(crate) mod authenticode;
+#[cfg(not(debug_assertions))]
+pub(crate) use authenticode::authenticode_signer_certificate;
 mod private;
 mod relative;
 pub(crate) use private::{private_directory_security, security_descriptor};
@@ -66,68 +69,6 @@ struct ByHandleFileInformation {
     file_index_low: u32,
 }
 
-#[repr(C)]
-#[cfg(not(debug_assertions))]
-struct Guid {
-    data1: u32,
-    data2: u16,
-    data3: u16,
-    data4: [u8; 8],
-}
-
-#[repr(C)]
-#[cfg(not(debug_assertions))]
-struct WinTrustFileInfo {
-    struct_size: u32,
-    file_path: *const u16,
-    file_handle: *mut c_void,
-    known_subject: *const Guid,
-}
-
-#[repr(C)]
-#[cfg(not(debug_assertions))]
-struct WinTrustData {
-    struct_size: u32,
-    policy_callback_data: *mut c_void,
-    sip_client_data: *mut c_void,
-    ui_choice: u32,
-    revocation_checks: u32,
-    union_choice: u32,
-    file_info: *mut WinTrustFileInfo,
-    state_action: u32,
-    state_data: *mut c_void,
-    url_reference: *const u16,
-    provider_flags: u32,
-    ui_context: u32,
-    signature_settings: *mut c_void,
-}
-
-#[repr(C)]
-#[cfg(not(debug_assertions))]
-struct CertContext {
-    encoding_type: u32,
-    encoded: *const u8,
-    encoded_len: u32,
-    cert_info: *mut c_void,
-    cert_store: *mut c_void,
-}
-
-#[repr(C)]
-#[cfg(not(debug_assertions))]
-struct CryptProviderCert {
-    struct_size: u32,
-    cert: *mut CertContext,
-}
-
-#[repr(C)]
-#[cfg(not(debug_assertions))]
-struct CryptProviderSigner {
-    struct_size: u32,
-    verify_as_of: FileTime,
-    cert_chain_count: u32,
-    cert_chain: *mut CryptProviderCert,
-}
-
 #[link(name = "kernel32")]
 extern "system" {
     fn GetFileInformationByHandle(
@@ -136,15 +77,7 @@ extern "system" {
     ) -> i32;
     fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
     fn LoadLibraryExW(lib_file_name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
-    #[cfg(not(debug_assertions))]
-    fn GetModuleHandleW(module_name: *const u16) -> *mut c_void;
     fn GetProcAddress(module: *mut c_void, procedure_name: *const u8) -> *mut c_void;
-}
-
-#[link(name = "wintrust")]
-#[cfg(not(debug_assertions))]
-extern "system" {
-    fn WinVerifyTrust(window: *mut c_void, action: *const Guid, data: *mut c_void) -> i32;
 }
 
 struct CldApi {
@@ -434,7 +367,6 @@ pub(crate) fn open_directory_no_reparse(path: &Path) -> io::Result<File> {
     )
 }
 
-#[cfg(any(test, not(debug_assertions), feature = "windows-distribution"))]
 pub(crate) fn open_directory_no_reparse_with_access(path: &Path, access: u32) -> io::Result<File> {
     open_directory(path, access, WindowsEntryPolicy::StrictNoReparse)
 }
@@ -746,120 +678,6 @@ pub(crate) fn move_file_no_replace(source: &Path, destination: &Path) -> io::Res
         Err(io::Error::last_os_error())
     } else {
         Ok(())
-    }
-}
-
-/// Uses the native Authenticode policy provider. Callers intentionally enable
-/// this only in release builds so unpackaged development sidecars remain usable.
-#[cfg(not(debug_assertions))]
-pub(crate) fn authenticode_signer_certificate(path: &Path, opened: &File) -> Option<Vec<u8>> {
-    const ACTION_GENERIC_VERIFY_V2: Guid = Guid {
-        data1: 0x00aa_c56b,
-        data2: 0xcd44,
-        data3: 0x11d0,
-        data4: [0x8c, 0xc2, 0x00, 0xc0, 0x4f, 0xc2, 0x95, 0xee],
-    };
-    const WTD_UI_NONE: u32 = 2;
-    const WTD_REVOKE_NONE: u32 = 0;
-    const WTD_CHOICE_FILE: u32 = 1;
-    const WTD_STATEACTION_VERIFY: u32 = 1;
-    const WTD_STATEACTION_CLOSE: u32 = 2;
-    const WTD_SAFER_FLAG: u32 = 0x0000_0100;
-    const WTD_CACHE_ONLY_URL_RETRIEVAL: u32 = 0x0000_1000;
-
-    let path = wide_path(path);
-    let mut file_info = WinTrustFileInfo {
-        struct_size: std::mem::size_of::<WinTrustFileInfo>() as u32,
-        file_path: path.as_ptr(),
-        file_handle: opened.as_raw_handle().cast(),
-        known_subject: std::ptr::null(),
-    };
-    let mut trust_data = WinTrustData {
-        struct_size: std::mem::size_of::<WinTrustData>() as u32,
-        policy_callback_data: std::ptr::null_mut(),
-        sip_client_data: std::ptr::null_mut(),
-        ui_choice: WTD_UI_NONE,
-        revocation_checks: WTD_REVOKE_NONE,
-        union_choice: WTD_CHOICE_FILE,
-        file_info: &mut file_info,
-        state_action: WTD_STATEACTION_VERIFY,
-        state_data: std::ptr::null_mut(),
-        url_reference: std::ptr::null(),
-        provider_flags: WTD_SAFER_FLAG | WTD_CACHE_ONLY_URL_RETRIEVAL,
-        ui_context: 0,
-        signature_settings: std::ptr::null_mut(),
-    };
-    // SAFETY: both structures follow the WinTrust ABI and retain their backing
-    // path buffer until the policy provider state is explicitly closed.
-    let status = unsafe {
-        WinVerifyTrust(
-            std::ptr::null_mut(),
-            &ACTION_GENERIC_VERIFY_V2,
-            (&mut trust_data as *mut WinTrustData).cast(),
-        )
-    };
-    let signer_certificate = if status == 0 {
-        // SAFETY: the provider owns these structures until CLOSE below. We only
-        // copy the bounded leaf certificate DER while that state is live.
-        unsafe { signer_certificate_from_state(trust_data.state_data) }
-    } else {
-        None
-    };
-    trust_data.state_action = WTD_STATEACTION_CLOSE;
-    // SAFETY: closes only state returned in `trust_data` by the preceding call.
-    unsafe {
-        WinVerifyTrust(
-            std::ptr::null_mut(),
-            &ACTION_GENERIC_VERIFY_V2,
-            (&mut trust_data as *mut WinTrustData).cast(),
-        );
-    }
-    signer_certificate
-}
-
-#[cfg(not(debug_assertions))]
-unsafe fn signer_certificate_from_state(state_data: *mut c_void) -> Option<Vec<u8>> {
-    type ProviderFromState = unsafe extern "system" fn(*mut c_void) -> *mut c_void;
-    type SignerFromChain =
-        unsafe extern "system" fn(*mut c_void, u32, i32, u32) -> *mut CryptProviderSigner;
-
-    let module_name = "wintrust.dll\0".encode_utf16().collect::<Vec<_>>();
-    // SAFETY: WinVerifyTrust is statically imported, so its module is loaded;
-    // the names below are fixed NUL-terminated ASCII exports from that module.
-    let module = unsafe { GetModuleHandleW(module_name.as_ptr()) };
-    if module.is_null() {
-        return None;
-    }
-    let provider_proc =
-        unsafe { GetProcAddress(module, c"WTHelperProvDataFromStateData".as_ptr().cast()) };
-    let signer_proc =
-        unsafe { GetProcAddress(module, c"WTHelperGetProvSignerFromChain".as_ptr().cast()) };
-    if provider_proc.is_null() || signer_proc.is_null() {
-        return None;
-    }
-    // SAFETY: the resolved symbols have the signatures documented by wintrust.h.
-    let provider_from_state: ProviderFromState = unsafe { std::mem::transmute(provider_proc) };
-    let signer_from_chain: SignerFromChain = unsafe { std::mem::transmute(signer_proc) };
-    let provider = unsafe { provider_from_state(state_data) };
-    if provider.is_null() {
-        return None;
-    }
-    let signer = unsafe { signer_from_chain(provider, 0, 0, 0) };
-    if signer.is_null()
-        || unsafe { (*signer).cert_chain_count == 0 }
-        || unsafe { (*signer).cert_chain.is_null() }
-        || unsafe { (*(*signer).cert_chain).cert.is_null() }
-    {
-        return None;
-    }
-    let certificate = unsafe { &*(*(*signer).cert_chain).cert };
-    let length = certificate.encoded_len as usize;
-    if certificate.encoded.is_null() || length == 0 || length > 1024 * 1024 {
-        None
-    } else {
-        // SAFETY: the provider owns this DER buffer until WTD_STATEACTION_CLOSE;
-        // the caller invokes us before that close and we copy it immediately.
-        Some(unsafe { std::slice::from_raw_parts(certificate.encoded, length) }.to_vec())
     }
 }
 
