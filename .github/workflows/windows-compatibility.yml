@@ -2,7 +2,7 @@ name: Loupist Windows x64 QA
 
 on:
   push:
-    branches: [codex/windows-x64-qa, codex/joint-v0.2.0]
+    branches: [main, codex/windows-x64-qa, codex/joint-v0.2.0]
   pull_request:
     paths:
       - 'apps/loupist/src-tauri/**'
@@ -31,7 +31,9 @@ jobs:
       - uses: ./.github/actions/setup-toolchains
         with:
           rust: "true"
-          save-cache: "false"
+          rust-cache-key: windows-host
+          cache-workspace-crates: "true"
+          save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Run Windows host regressions
         working-directory: apps/loupist/src-tauri
         shell: pwsh

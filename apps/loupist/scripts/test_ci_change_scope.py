@@ -353,8 +353,17 @@ class ChangeScopeTests(unittest.TestCase):
         )
         self.assertEqual(
             set(re.findall(r"^  ([\w-]+):$", ci.split("\njobs:\n")[1], re.M)),
-            {"changes", "verify"} | {job for job, _ in jobs.values()},
+            {"changes", "verify", "fast-fail"} | {job for job, _ in jobs.values()},
         )
+        fast = self.job_block(ci, "fast-fail")
+        self.assertIn("    needs: changes\n", fast)
+        self.assertIn("    runs-on: ubuntu-latest\n", fast)
+        self.assertIn("persist-credentials: false", fast)
+        self.assertIn('save-cache: "false"', fast)
+        self.assertIn("check.sh rust --only format", fast)
+        self.assertIn("check.sh fast --only", fast)
+        for scope in ALL:
+            self.assertIn(f"needs.changes.outputs.{scope} == 'true'", fast)
         gate, marker = verify.split("      - name: Certify full release coverage v2\n")
         script = textwrap.dedent(
             gate.split("        run: |\n", 1)[1].split("      - name:", 1)[0]
@@ -362,9 +371,19 @@ class ChangeScopeTests(unittest.TestCase):
         env_prefix = {}
         for scope, (job, os_name) in jobs.items():
             block = self.job_block(ci, job)
-            self.assertIn("    needs: changes\n", block)
             self.assertIn(f"    runs-on: {os_name}", block)
-            self.assertIn(f"    if: needs.changes.outputs.{scope} == 'true'\n", block)
+            if os_name == "macos":
+                self.assertIn("    needs: [changes, fast-fail]\n", block)
+                self.assertIn(
+                    f"needs.changes.outputs.{scope} == 'true' &&\n"
+                    "      needs.fast-fail.result == 'success'",
+                    block,
+                )
+            else:
+                self.assertIn("    needs: changes\n", block)
+                self.assertIn(
+                    f"    if: needs.changes.outputs.{scope} == 'true'\n", block
+                )
             prefix = re.search(
                 rf"(\w+)_REQUIRED: \$\{{\{{ needs.changes.outputs\.{scope} \}}\}}", gate
             ).group(1)
@@ -532,29 +551,34 @@ class ChangeScopeTests(unittest.TestCase):
     def test_web_legs_cover_every_step_and_balance_build_work(self) -> None:
         workflow = (SCRIPTS.parents[2] / ".github/workflows/ci.yml").read_text()
         block = self.job_block(workflow, "verify-web")
-        legs = re.findall(r"- shard: (\S+)\n\s+only: (\S*)\n", block)
-        self.assertEqual(sorted(shard for shard, _ in legs), ["1/2", "2/2"])
+        legs = re.findall(r"- label: (\S+)\n\s+shard: (\S+)\n\s+only: (\S*)\n", block)
+        self.assertEqual(
+            [(label, shard) for label, shard, _ in legs],
+            [("1/2", "1/2"), ("2/2", "2/2"), ("layout", "off")],
+        )
         runner = runpy.run_path(str(SCRIPTS / "check_runner.py"))
         planned = {item["name"] for item in runner["web_plan"](False, True)}
-        selected = [set(only.split(",")) for _, only in legs]
-        self.assertEqual(set.union(*selected), planned)
-        shared = {
-            "node-version",
-            "install-app",
-            "install-e2e",
-            "installed-dependencies",
-            "renderer-tests",
-        }
-        self.assertEqual(set.intersection(*selected), shared)
-        # The browser steps share the second leg's Chrome.
-        for name in ("chat-layout", "release-policy", "renderer-build"):
-            self.assertNotIn(name, selected[0])
+        selected = {label: set(only.split(",")) for label, _, only in legs}
+        self.assertEqual(set.union(*selected.values()), planned)
+        renderer = selected["1/2"] & selected["2/2"]
         self.assertTrue(
-            {"chat-layout", "release-policy", "renderer-build"} <= selected[1]
+            {
+                "node-version",
+                "install-app",
+                "install-e2e",
+                "installed-dependencies",
+                "renderer-tests",
+            }
+            <= renderer
         )
-        for _, only in legs:
-            self.assertIn("renderer-tests", only.split(","))
-            self.assertLessEqual(set(only.split(",")), planned)
+        browser = {"chat-layout", "release-policy", "renderer-build"}
+        self.assertTrue(browser <= selected["layout"])
+        self.assertNotIn("renderer-tests", selected["layout"])
+        for label in ("1/2", "2/2"):
+            self.assertTrue(browser.isdisjoint(selected[label]))
+        for only in selected.values():
+            self.assertLessEqual(only, planned)
+        self.assertIn('"${{ matrix.shard }}" != "off"', block)
 
     def test_rust_jobs_cover_the_plan_with_separate_builds_and_macos_partitions(
         self,
@@ -572,16 +596,20 @@ class ChangeScopeTests(unittest.TestCase):
                 names += build.group(1).split(",")
                 if job == "verify-rust-macos":
                     self.assertEqual(build.group(2), "4800")
-                    self.assertEqual(names.count("tests"), 2)
-                    names.remove("tests")
+                    self.assertEqual(names.count("tests"), 4)
+                    for _ in range(3):
+                        names.remove("tests")
                     names.remove("tests-catalog")
-                    self.assertEqual(len(legs), 4)
+                    self.assertEqual(len(legs), 6)
                     self.assertIn("--rust-test-partition", block)
                     self.assertIn("fail-fast: false", block)
                     self.assertEqual(
-                        re.findall(r"\n            partition: (\w+)\n", block),
-                        ["heavy", "complement"],
+                        re.findall(r"\n            partition: ([\w-]+)\n", block),
+                        ["oracle-a", "oracle-b", "oracle-c", "complement"],
                     )
+                    self.assertIn('cache-workspace-crates: "true"', block)
+                    self.assertNotIn("download-artifact", block)
+                    self.assertNotIn("partition: heavy", block)
                 else:
                     self.assertEqual(build.group(2), "3600")
                     self.assertEqual(len(legs), 3)
@@ -594,6 +622,32 @@ class ChangeScopeTests(unittest.TestCase):
                     '            sh apps/loupist/scripts/check.sh rust --only "${{ matrix.steps }}" --timeout 2700',
                     block,
                 )
+
+    def test_windows_host_cache_saves_only_on_trusted_main(self) -> None:
+        root = SCRIPTS.parents[2]
+        workflow = (root / ".github/workflows/windows-compatibility.yml").read_text()
+        host = self.job_block(workflow, "host-tests")
+        self.assertIn("rust-cache-key: windows-host", host)
+        self.assertIn('cache-workspace-crates: "true"', host)
+        self.assertIn(
+            "save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}",
+            host,
+        )
+        self.assertIn(
+            "branches: [main, codex/windows-x64-qa, codex/joint-v0.2.0]", workflow
+        )
+        package = self.job_block(workflow, "package-smoke")
+        self.assertIn('save-cache: "false"', package)
+        self.assertNotIn("rust-cache-key:", package)
+        action = (root / ".github/actions/setup-toolchains/action.yml").read_text()
+        self.assertIn(
+            "save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}",
+            action,
+        )
+        self.assertIn(
+            "cache-workspace-crates: ${{ inputs.cache-workspace-crates }}", action
+        )
+        self.assertNotIn("extract-to", (root / ".github/workflows/ci.yml").read_text())
 
     def test_unsigned_runtime_cache_cannot_feed_signed_staging(self) -> None:
         # Security invariant: only main pushes save. Signed builds stage afresh.
