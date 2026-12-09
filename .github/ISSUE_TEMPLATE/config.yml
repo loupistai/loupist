@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Ask a question or share ideas
+    url: https://github.com/loupistai/loupist/discussions
+    about: Use GitHub Discussions for general questions, usage tips, and open feedback.
   - name: Report a security vulnerability privately
     url: https://github.com/loupistai/loupist/security/advisories/new
     about: Keep vulnerabilities and sensitive information out of public issues.
