@@ -69,10 +69,15 @@ Pull requests that change the Tauri host, agent, scripts, or compatibility
 workflow run the filtered Rust host regressions on `windows-latest`. The job
 checks every filter against the Windows test binary and exercises clipboard
 image handling with a disposable runner fixture. Pushes to `main` in the public
-repository run the same host regressions. They are the only runs that may save
-the Windows Cargo cache (`windows-host`), and the toolchain action also
-refuses a save unless `github.ref` is `refs/heads/main`. Pull requests restore
-that cache and do not write it. The installer smoke keeps `save-cache: false`.
+repository run the same host regressions. The job reads the library test
+executable from `cargo test --lib --no-run --message-format=json-render-diagnostics`
+and does not require `deps` to contain only one `loupist_desktop-*.exe`, so a
+warm workspace cache may keep an older hashed binary. Those main pushes are
+the only runs that may save the Windows Cargo cache (`windows-host`). The
+toolchain action also refuses a save unless the event is `push` and
+`github.ref` is `refs/heads/main`, so a manual dispatch does not write it.
+Pull requests restore that cache and do not write it. The installer smoke
+keeps `save-cache: false`.
 
 Pushes to `codex/windows-x64-qa` in the public repository run the Windows
 compatibility workflow on a standard `windows-latest` runner. It builds a
@@ -234,9 +239,12 @@ remain in scope. Missing history or classification errors select all checks.
 A newer PR or main push cancels the older run. When a rerun cannot establish a
 prior green ancestor, it checks every release scope.
 
-`Source and product contracts` waits for the classifier and all jobs. A selected
-job must succeed and a deselected job must be skipped. A failed classifier,
-unexpected skip, failure or cancellation prevents a passing aggregate.
+`Source and product contracts` waits for the classifier, fast static checks and
+all product jobs. A selected job must succeed and a deselected job must be
+skipped. Fast static checks must succeed when any release scope is selected and
+must be skipped when none are, including a docs-only change. A failed
+classifier, unexpected skip, failure or cancellation prevents a passing
+aggregate.
 The manual `ci.yml` dispatch runs all five release scopes. The release workflow
 requests all five through `workflow_call` for the same commit. Linux Rust and
 WebKitGTK diagnostics each require an explicit manual dispatch input.
@@ -246,7 +254,8 @@ checks `cargo fmt` before `npm ci`, then design tokens, i18n parity, the hooks
 lint, both TypeScript programs and Ruff. The macOS Rust, native and package
 jobs start only after that job succeeds, so a formatting or token failure does
 not spend a macOS runner. Web and Python still run the checks they already
-owned. `sh apps/loupist/scripts/check.sh fast` runs the same static steps
+owned, and the aggregate fails when this gate fails even if those Ubuntu jobs
+passed. `sh apps/loupist/scripts/check.sh fast` runs the same static steps
 locally when the toolchains and `node_modules` are already installed. It is
 not part of `check.sh all`.
 
@@ -334,8 +343,9 @@ restored file and downloads the 265 MB model on a miss or mismatch. On main push
 cache writes on macOS. Lint keeps its own cache. Both savers set
 `cache-workspace-crates`, so later runs restore this workspace's compiled crates
 as well as third-party dependencies. `save-if` remains
-`github.ref == refs/heads/main` combined with the job's `save-cache` input, so a
-pull request never writes those caches. Package smoke sets the same workspace-crate
+`github.event_name == push` and `github.ref == refs/heads/main` combined with
+the job's `save-cache` input, so a pull request or a manual dispatch never
+writes those caches. Package smoke sets the same workspace-crate
 flag on its own key. Test binaries embed `CARGO_MANIFEST_DIR`, and a debug `deps`
 tree is larger than GitHub's 10 GB artifact limit, so CI does not upload `target/`
 for another job to run elsewhere. Legs compile in parallel from the restored cache.

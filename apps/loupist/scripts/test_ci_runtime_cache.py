@@ -80,6 +80,21 @@ class RuntimeCacheTests(unittest.TestCase):
         CACHE.record(self.root, "source")
         CACHE.verify(self.root, "source")
 
+    def test_toolchain_cache_saves_only_on_a_main_push(self):
+        action = (
+            Path(__file__).resolve().parents[3]
+            / ".github/actions/setup-toolchains/action.yml"
+        ).read_text()
+        expression = (
+            "github.event_name == 'push' && github.ref == 'refs/heads/main' "
+            "&& inputs.save-cache == 'true'"
+        )
+        self.assertEqual(action.count(expression), 2)
+        self.assertNotIn(
+            "save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}",
+            action,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

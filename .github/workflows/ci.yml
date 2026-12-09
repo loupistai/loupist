@@ -701,6 +701,7 @@ jobs:
     timeout-minutes: 5
     needs:
       - changes
+      - fast-fail
       - verify-web
       - verify-python
       - verify-rust
@@ -728,6 +729,7 @@ jobs:
           NATIVE_RESULT: ${{ needs.native-e2e.result }}
           PACKAGE_REQUIRED: ${{ needs.changes.outputs.packaging }}
           PACKAGE_RESULT: ${{ needs.package-smoke.result }}
+          FAST_RESULT: ${{ needs.fast-fail.result }}
         run: |
           set -euo pipefail
           test "${{ needs.changes.result }}" = success
@@ -744,6 +746,13 @@ jobs:
           require_scope "$NATIVE_LINUX_REQUIRED" "$NATIVE_LINUX_RESULT"
           require_scope "$NATIVE_REQUIRED" "$NATIVE_RESULT"
           require_scope "$PACKAGE_REQUIRED" "$PACKAGE_RESULT"
+          # Fast static checks run for every release scope. Docs-only and
+          # Linux-only dispatch skip the job, and that skip must stay a skip.
+          fast_required=false
+          if [ "$WEB_REQUIRED" = true ] || [ "$PYTHON_REQUIRED" = true ] || [ "$RUST_MACOS_REQUIRED" = true ] || [ "$NATIVE_REQUIRED" = true ] || [ "$PACKAGE_REQUIRED" = true ]; then
+            fast_required=true
+          fi
+          require_scope "$fast_required" "$FAST_RESULT"
 
       - name: Reject a cancelled workflow
         if: cancelled()

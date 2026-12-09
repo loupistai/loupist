@@ -349,7 +349,7 @@ class ChangeScopeTests(unittest.TestCase):
         }
         self.assertEqual(
             set(re.findall(r"^      - ([\w-]+)$", verify, re.M)),
-            {"changes"} | {job for job, _ in jobs.values()},
+            {"changes", "fast-fail"} | {job for job, _ in jobs.values()},
         )
         self.assertEqual(
             set(re.findall(r"^  ([\w-]+):$", ci.split("\njobs:\n")[1], re.M)),
@@ -428,6 +428,7 @@ class ChangeScopeTests(unittest.TestCase):
                 env[f"{prefix}_RESULT"] = (results or {}).get(
                     scope, "success" if required else "skipped"
                 )
+            env["FAST_RESULT"] = "success" if selected & ALL else "skipped"
             return subprocess.run(
                 [
                     "bash",
@@ -463,6 +464,69 @@ class ChangeScopeTests(unittest.TestCase):
                 self.assertNotEqual(run_gate(set(), missing=scope), 0)
         for result in ("skipped", "failure", "cancelled"):
             self.assertNotEqual(run_gate(set(), classified=result), 0)
+
+    def test_aggregate_requires_fast_fail_when_any_release_scope_runs(self):
+        ci = (SCRIPTS.parents[2] / ".github/workflows/ci.yml").read_text()
+        verify = self.job_block(ci, "verify")
+        self.assertIn("\n      - fast-fail\n", verify)
+        self.assertIn("FAST_RESULT: ${{ needs.fast-fail.result }}", verify)
+        gate = verify.split("      - name: Certify full release coverage v2\n")[0]
+        script = textwrap.dedent(
+            gate.split("        run: |\n", 1)[1].split("      - name:", 1)[0]
+        )
+        self.assertNotIn("github.event_name", script)
+        scopes = {
+            "web": "WEB",
+            "python": "PYTHON",
+            "rust": "RUST_MACOS",
+            "native": "NATIVE",
+            "packaging": "PACKAGE",
+            "linux_rust": "RUST_LINUX",
+            "linux_native": "NATIVE_LINUX",
+        }
+        product = {"web", "python", "rust", "native", "packaging"}
+
+        def run(chosen, fast):
+            env = {"FAST_RESULT": fast}
+            for scope, prefix in scopes.items():
+                required = scope in chosen
+                env[f"{prefix}_REQUIRED"] = str(required).lower()
+                env[f"{prefix}_RESULT"] = "success" if required else "skipped"
+            return subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    script.replace("${{ needs.changes.result }}", "success"),
+                ],
+                env={**os.environ, **env},
+                capture_output=True,
+                text=True,
+            )
+
+        cases = {
+            "web-only": {"web"},
+            "python-only": {"python"},
+            "web+python": {"web", "python"},
+            "rust-only": {"rust"},
+            "all-scopes": set(product),
+            "docs-only": set(),
+            "linux-only": {"linux_rust", "linux_native"},
+        }
+        expectations = {
+            "success": lambda name: name not in {"docs-only", "linux-only"},
+            "failure": lambda _name: False,
+            "skipped": lambda name: name in {"docs-only", "linux-only"},
+        }
+        for event in ("pull_request", "push"):
+            for name, chosen in cases.items():
+                for fast, allowed in expectations.items():
+                    with self.subTest(event=event, scope=name, fast=fast):
+                        result = run(chosen, fast)
+                        self.assertEqual(
+                            result.returncode == 0,
+                            allowed(name),
+                            result.stderr,
+                        )
 
     def test_linux_inputs_schedule_only_requested_dispatch_jobs(self):
         ci = (SCRIPTS.parents[2] / ".github/workflows/ci.yml").read_text()
@@ -639,11 +703,36 @@ class ChangeScopeTests(unittest.TestCase):
         package = self.job_block(workflow, "package-smoke")
         self.assertIn('save-cache: "false"', package)
         self.assertNotIn("rust-cache-key:", package)
+        host_run = host.split("      - name: Run Windows host regressions\n", 1)[1]
+        self.assertIn("select_cargo_test_executable.py", host_run)
+        self.assertIn("--message-format=json-render-diagnostics", host_run)
+        self.assertIn("LOUPIST_LIB_TEST", host_run)
+        self.assertNotIn("loupist_desktop-*.exe", host_run)
+        self.assertNotIn("Get-ChildItem target/debug/deps", host)
         action = (root / ".github/actions/setup-toolchains/action.yml").read_text()
-        self.assertIn(
-            "save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}",
-            action,
+        save_if = (
+            "save-if: ${{ github.event_name == 'push' && "
+            "github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}"
         )
+        save_uv = save_if.replace("save-if:", "save-cache:", 1)
+        self.assertIn(save_if, action)
+        self.assertIn(save_uv, action)
+        expression = save_if.split("${{ ", 1)[1].split(" }}", 1)[0]
+        trusted = {
+            "github.event_name": "push",
+            "github.ref": "refs/heads/main",
+            "inputs.save-cache": "true",
+        }
+        self.assertTrue(condition_matches(expression, trusted))
+        for key, other in (
+            ("github.event_name", "workflow_dispatch"),
+            ("github.event_name", "pull_request"),
+            ("github.ref", "refs/tags/v0.2.2"),
+            ("inputs.save-cache", "false"),
+        ):
+            self.assertFalse(
+                condition_matches(expression, {**trusted, key: other}), (key, other)
+            )
         self.assertIn(
             "cache-workspace-crates: ${{ inputs.cache-workspace-crates }}", action
         )
