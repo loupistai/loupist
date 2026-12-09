@@ -10,7 +10,7 @@ import type { SignInController } from "./signIn";
 import "@/styles/connect.css";
 
 /** Copy for a typed connect failure; `warning` rows are recoverable by the user (spec providers §2.1). */
-type FailureKey = "wizard.declined" | "wizard.chatgptRejected" | "wizard.connectError" | "wizard.notEligible" | "wizard.portBusy" | "wizard.timedOut" | "wizard.offline";
+type FailureKey = "wizard.declined" | "wizard.chatgptRejected" | "wizard.connectError" | "wizard.notEligible" | "wizard.portBusy" | "wizard.timedOut" | "wizard.offline" | "wizard.clientUnsupported";
 export function signInFailureCopy(provider: string, reason: ProviderConnectFailure | null): { key: FailureKey; warning: boolean } {
   switch (reason) {
     case "chatgpt_connection_rejected": return { key: "wizard.chatgptRejected", warning: true };
@@ -20,6 +20,7 @@ export function signInFailureCopy(provider: string, reason: ProviderConnectFailu
     case "port_in_use": return { key: "wizard.portBusy", warning: true };
     case "timed_out": return { key: "wizard.timedOut", warning: true };
     case "offline": return { key: "wizard.offline", warning: false };
+    case "unsupported_client": return { key: "wizard.clientUnsupported", warning: false };
     default: return { key: "wizard.connectError", warning: false };
   }
 }

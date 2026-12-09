@@ -250,6 +250,7 @@ pub enum ConnectFailure {
     BrowserFailed,
     Offline,
     Denied,
+    UnsupportedClient,
     Other,
 }
 
@@ -268,12 +269,13 @@ impl ConnectFailure {
             Self::BrowserFailed => "browser_failed",
             Self::Offline => "offline",
             Self::Denied => "denied",
+            Self::UnsupportedClient => "unsupported_client",
             Self::Other => "other",
         }
     }
 }
 
-fn connect_failed(reason: ConnectFailure) -> CommandError {
+pub(crate) fn connect_failed(reason: ConnectFailure) -> CommandError {
     CommandError::new("provider_connect_failed", reason.code())
 }
 

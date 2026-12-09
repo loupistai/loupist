@@ -1,8 +1,8 @@
-//! Offline protocol check for the pinned Google client. The disposable profile
+//! Offline protocol check for the verified Google client. The disposable profile
 //! has no access to the user's account or Chat workspace.
-use super::{acp, control::copy_verified, OfficialClient};
+use super::{acp, control::stage_verified_macos_agy};
 use crate::process_lease::{OwnedProcessGroup, ProcessKind, ProcessLeaseError};
-use std::{io, os::unix::fs::PermissionsExt, path::Path, process::Stdio, time::Duration};
+use std::{io, path::Path, process::Stdio, time::Duration};
 use tokio::process::Command;
 
 async fn spawn(
@@ -16,19 +16,18 @@ async fn spawn(
     let online = account_root.is_some();
     let account_root = account_root.map(Path::to_owned);
     let (temp, executable, run, profile) = tokio::task::spawn_blocking(move || -> io::Result<_> {
-        let temp = tempfile::tempdir()?;
+        let temp = crate::fs::artifact_trust::private_temporary_directory("loupist-agy-")
+            .map_err(io::Error::other)?;
         let parent = temp.path().canonicalize()?;
         let executable = parent.join("client");
         let run = parent.join("run");
-        let output = std::fs::File::create_new(&executable)?;
-        copy_verified(OfficialClient::Agy, &installed, output).map_err(|error| {
+        stage_verified_macos_agy(&installed, &executable).map_err(|error| {
             if error.kind() == io::ErrorKind::InvalidData {
                 io::Error::from(io::ErrorKind::Unsupported)
             } else {
                 error
             }
         })?;
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o500))?;
         std::fs::create_dir_all(run.join("work"))?;
         let profile = if let Some(root) = &account_root {
             personal_profile(root)?

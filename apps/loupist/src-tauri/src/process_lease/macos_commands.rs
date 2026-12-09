@@ -60,6 +60,60 @@ pub(crate) fn output(command: &mut Command) -> io::Result<Output> {
     })
 }
 
+/// Captures bounded stdout/stderr of a one-shot macOS utility with a hard timeout.
+pub(crate) fn output_with_timeout(
+    command: &mut Command,
+    timeout: Duration,
+    max_bytes: u64,
+) -> io::Result<Output> {
+    let (mut child, group) = OwnedProcessGroup::spawn_std(
+        command
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )?;
+    let stdout_pipe = child.stdout.take().expect("piped stdout");
+    let stderr_pipe = child.stderr.take().expect("piped stderr");
+    let read_capped = |pipe: std::process::ChildStdout| {
+        let mut bytes = Vec::new();
+        pipe.take(max_bytes).read_to_end(&mut bytes).map(|_| bytes)
+    };
+    let read_capped_err = |pipe: std::process::ChildStderr| {
+        let mut bytes = Vec::new();
+        pipe.take(max_bytes).read_to_end(&mut bytes).map(|_| bytes)
+    };
+    let (status, stdout, stderr) = std::thread::scope(|scope| {
+        let out_handle = scope.spawn(move || read_capped(stdout_pipe));
+        let err_handle = scope.spawn(move || read_capped_err(stderr_pipe));
+        let deadline = std::time::Instant::now() + timeout;
+        let mut timed_out = false;
+        while !process_group_has_exited(child.id() as i32).map_err(io::Error::other)? {
+            if std::time::Instant::now() >= deadline {
+                group.kill().map_err(io::Error::other)?;
+                timed_out = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if !timed_out {
+            group.disarm();
+        }
+        let status = child.wait()?;
+        let stdout = out_handle.join().expect("stdout reader")?;
+        let stderr = err_handle.join().expect("stderr reader")?;
+        if timed_out {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok::<_, io::Error>((status, stdout, stderr))
+    })?;
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 pub(crate) fn spawn(command: &mut Command) -> io::Result<()> {
     let (child, group) = OwnedProcessGroup::spawn_std(command.process_group(0))?;
     std::thread::Builder::new().spawn(move || {

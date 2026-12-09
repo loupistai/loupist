@@ -422,3 +422,38 @@ it("routes the masked Google approval, browser reopen and cancellation to one Co
   expect(cancel).toHaveBeenCalledExactlyOnceWith(attemptId);
   expect(onConnected).not.toHaveBeenCalled();
 });
+
+it.each([
+  {
+    locale: "en" as const,
+    row: googleLabel,
+    expected: "Could not verify the installed Antigravity CLI signature or version. Reinstall the official Antigravity CLI from Google and try again.",
+    generic: "Could not connect your account.",
+  },
+  {
+    locale: "ko" as const,
+    row: "Google Antigravity로 계속하기",
+    expected: "설치된 Antigravity CLI의 서명 또는 버전을 확인할 수 없습니다. Google의 공식 Antigravity CLI를 다시 설치한 뒤 시도하십시오.",
+    generic: "계정을 연결하지 못했습니다.",
+  },
+])("shows the actionable client-verification error in $locale when Google client verification fails", async ({ locale, row, expected, generic }) => {
+  await i18n.changeLanguage(locale);
+  try {
+    const { bridge, user, sheet, onConnected } = await open({ kind: "picker" });
+    vi.spyOn(bridge, "providerRuntimeFiles").mockResolvedValue(["agy"]);
+    vi.spyOn(bridge, "providerConnect").mockRejectedValue({
+      code: "provider_connect_failed",
+      message: "unsupported_client",
+    });
+    await user.click(googleRow(sheet, row));
+    await user.click(await within(sheet).findByRole("button", { name: row }));
+    const alert = await within(sheet).findByRole("alert");
+    expect(alert).toHaveTextContent(expected);
+    expect(alert).not.toHaveTextContent(generic);
+    expect(alert).toHaveAttribute("data-reason", "unsupported_client");
+    expect(within(alert).getByRole("button", { name: i18n.t("wizard.retry", { ns: "onboarding" }) })).toBeEnabled();
+    expect(onConnected).not.toHaveBeenCalled();
+  } finally {
+    await act(() => i18n.changeLanguage("en"));
+  }
+});

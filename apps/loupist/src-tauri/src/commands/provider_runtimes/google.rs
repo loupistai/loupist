@@ -739,16 +739,14 @@ pub(crate) async fn connect(
     }
     .await;
     if let Err(error) = result {
-        if error.kind() == io::ErrorKind::Interrupted {
-            return Err(CommandError::new(
-                "cancelled",
-                "Google connection was cancelled.",
-            ));
+        if error.kind() == io::ErrorKind::Unsupported {
+            let _ = channel.send(
+                crate::providers::connection::ProviderConnectionEvent::Failed {
+                    reason: crate::providers::connection::ConnectFailure::UnsupportedClient,
+                },
+            );
         }
-        return Err(CommandError::new(
-            "provider_unavailable",
-            "The official Google Antigravity client could not finish connecting.",
-        ));
+        return Err(map_connect_error(&error));
     }
     let _ = crate::providers::status::record(
         state,
@@ -859,6 +857,21 @@ pub(crate) fn forget(
     state.model_catalog_view()
 }
 
+fn map_connect_error(error: &io::Error) -> CommandError {
+    match error.kind() {
+        io::ErrorKind::Interrupted => {
+            CommandError::new("cancelled", "Google connection was cancelled.")
+        }
+        io::ErrorKind::Unsupported => crate::providers::connection::connect_failed(
+            crate::providers::connection::ConnectFailure::UnsupportedClient,
+        ),
+        _ => CommandError::new(
+            "provider_unavailable",
+            "The official Google Antigravity client could not finish connecting.",
+        ),
+    }
+}
+
 fn invalidate_models(state: &AppState) -> io::Result<()> {
     match std::fs::remove_file(runtime_dir(state).join("connected-models.json")) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -870,6 +883,19 @@ fn invalidate_models(state: &AppState) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn map_connect_error_preserves_unsupported_client_and_cancellation() {
+        let unsupported = map_connect_error(&io::Error::from(io::ErrorKind::Unsupported));
+        assert_eq!(unsupported.code, "provider_connect_failed");
+        assert_eq!(unsupported.message, "unsupported_client");
+
+        let cancelled = map_connect_error(&io::Error::from(io::ErrorKind::Interrupted));
+        assert_eq!(cancelled.code, "cancelled");
+
+        let generic = map_connect_error(&io::Error::from(io::ErrorKind::BrokenPipe));
+        assert_eq!(generic.code, "provider_unavailable");
+    }
 
     #[test]
     fn v021_connected_models_still_open_the_catalog_without_a_thinking_picker() {

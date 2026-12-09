@@ -467,24 +467,27 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
                         return Ok(RpcStep::Event(AcpEvent::ThoughtDelta));
                     }
                     Some("config_option_update") => {
-                        if let Some(options) = update["configOptions"].as_array() {
-                            if let Some(model) = model_option(options) {
-                                if model["currentValue"].as_str() != self.selected_model.as_deref()
-                                {
-                                    return Err(invalid());
+                        if self.selected_model.is_some() || self.selected_thought.is_some() {
+                            if let Some(options) = update["configOptions"].as_array() {
+                                if let Some(selected) = self.selected_model.as_deref() {
+                                    if let Some(model) = model_option(options) {
+                                        if model["currentValue"].as_str() != Some(selected) {
+                                            return Err(invalid());
+                                        }
+                                    }
                                 }
-                            }
-                            if let Some(thought) = &self.selected_thought {
-                                if options
-                                    .iter()
-                                    .find(|opt| opt["id"] == thought.id)
-                                    .is_none_or(|opt| opt["currentValue"] != thought.value)
-                                {
-                                    return Err(invalid());
+                                if let Some(thought) = &self.selected_thought {
+                                    if options
+                                        .iter()
+                                        .find(|opt| opt["id"] == thought.id)
+                                        .is_none_or(|opt| opt["currentValue"] != thought.value)
+                                    {
+                                        return Err(invalid());
+                                    }
                                 }
+                            } else {
+                                return Err(invalid());
                             }
-                        } else {
-                            return Err(invalid());
                         }
                     }
                     Some("tool_call" | "tool_call_update") => {
@@ -1152,6 +1155,141 @@ mod tests {
             .await
             .is_err());
         assert!(client.start(Path::new("another")).await.is_err());
+        peer.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn discover_models_and_configure_accept_config_option_update_before_model_lock() {
+        async fn emit(w: &mut (impl AsyncWrite + Unpin), v: Value) {
+            let mut line = serde_json::to_vec(&v).unwrap();
+            line.push(b'\n');
+            w.write_all(&line).await.unwrap();
+        }
+        let config_options = |current_model: &str, current_thought: Option<&str>| {
+            let mut options = vec![json!({
+                "id": "model",
+                "category": "model",
+                "type": "select",
+                "currentValue": current_model,
+                "options": [
+                    {"value": "gemini-fixed", "name": "Gemini Fixed"},
+                    {"value": "gemini-think", "name": "Gemini Think"}
+                ]
+            })];
+            if let Some(thought) = current_thought {
+                options.push(json!({
+                    "id": "thought_level",
+                    "category": "thought_level",
+                    "type": "select",
+                    "currentValue": thought,
+                    "options": [
+                        {"value": "low", "name": "Low"},
+                        {"value": "high", "name": "High"}
+                    ]
+                }));
+            }
+            options
+        };
+
+        // 1. discover_models: server emits config_option_update on session/set_config_option
+        //    while self.selected_model is still None.
+        let (client_io, server_io) = duplex(32 * 1024);
+        let (r, w) = split(client_io);
+        let mut client = Acp::new(BufReader::new(r), w);
+        let (r, mut w) = split(server_io);
+        let peer = tokio::spawn(async move {
+            let mut lines = BufReader::new(r).lines();
+            let init: Value =
+                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+            assert_eq!(init["method"], "initialize");
+            emit(&mut w, json!({"jsonrpc":"2.0","id":init["id"],"result":{"protocolVersion":1,"authMethods":[{"id":"oauth-personal"}]}})).await;
+
+            let open: Value =
+                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+            assert_eq!(open["method"], "session/new");
+            emit(&mut w, json!({"jsonrpc":"2.0","id":open["id"],"result":{"sessionId":"s-discover","configOptions":config_options("gemini-fixed", None)}})).await;
+
+            let set_model: Value =
+                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+            assert_eq!(set_model["method"], "session/set_config_option");
+            assert_eq!(set_model["params"]["value"], "gemini-think");
+            let updated = config_options("gemini-think", Some("low"));
+            emit(&mut w, json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-discover","update":{"sessionUpdate":"config_option_update","configOptions":updated}}})).await;
+            emit(
+                &mut w,
+                json!({"jsonrpc":"2.0","id":set_model["id"],"result":{"configOptions":updated}}),
+            )
+            .await;
+        });
+
+        client.initialize().await.unwrap();
+        let choices = client.start(Path::new("disposable")).await.unwrap();
+        let models = client.discover_models(choices).await.unwrap();
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[1].id, "gemini-think");
+        assert_eq!(
+            models[1].thinking_level_map.get("high").map(String::as_str),
+            Some("high")
+        );
+        peer.await.unwrap();
+
+        // 2. configure: config_option_update during select_model / select_thinking succeeds,
+        //    then drift during session/prompt STILL fails closed after selected_model is locked.
+        let (client_io, server_io) = duplex(32 * 1024);
+        let (r, w) = split(client_io);
+        let mut client = Acp::new(BufReader::new(r), w);
+        let (r, mut w) = split(server_io);
+        let peer = tokio::spawn(async move {
+            let mut lines = BufReader::new(r).lines();
+            let init: Value =
+                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+            emit(&mut w, json!({"jsonrpc":"2.0","id":init["id"],"result":{"protocolVersion":1,"authMethods":[{"id":"oauth-personal"}]}})).await;
+
+            let open: Value =
+                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+            emit(&mut w, json!({"jsonrpc":"2.0","id":open["id"],"result":{"sessionId":"s-turn","configOptions":config_options("gemini-fixed", None)}})).await;
+
+            let set_model: Value =
+                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+            let after_model = config_options("gemini-think", Some("low"));
+            emit(&mut w, json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-turn","update":{"sessionUpdate":"config_option_update","configOptions":after_model}}})).await;
+            emit(&mut w, json!({"jsonrpc":"2.0","id":set_model["id"],"result":{"configOptions":after_model}})).await;
+
+            let set_thought: Value =
+                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+            let after_thought = config_options("gemini-think", Some("high"));
+            emit(&mut w, json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-turn","update":{"sessionUpdate":"config_option_update","configOptions":after_thought}}})).await;
+            emit(&mut w, json!({"jsonrpc":"2.0","id":set_thought["id"],"result":{"configOptions":after_thought}})).await;
+
+            let prompt: Value =
+                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+            assert_eq!(prompt["method"], "session/prompt");
+            let drifted = config_options("gemini-fixed", None);
+            emit(&mut w, json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-turn","update":{"sessionUpdate":"config_option_update","configOptions":drifted}}})).await;
+            emit(
+                &mut w,
+                json!({"jsonrpc":"2.0","id":prompt["id"],"result":{"stopReason":"end_turn"}}),
+            )
+            .await;
+        });
+
+        client.initialize().await.unwrap();
+        let choices = client.start(Path::new("disposable")).await.unwrap();
+        let (model, level) = client
+            .configure(choices, "gemini-think", Some("high"))
+            .await
+            .unwrap();
+        assert_eq!(model.id, "gemini-think");
+        assert_eq!(level, "high");
+        let messages = [crate::test_fixtures::chat_message(
+            "user-1",
+            ChatRole::User,
+            "synthetic",
+        )];
+        assert!(client
+            .prompt(&messages, "user-1", |_| Ok(()))
+            .await
+            .is_err());
         peer.await.unwrap();
     }
 }

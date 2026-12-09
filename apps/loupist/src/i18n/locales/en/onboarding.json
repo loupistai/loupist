@@ -42,6 +42,7 @@
     "checkingClient": "Verifying the installed file…",
     "clientMissing": "The client is no longer installed in its standard location.",
     "clientVersionUnsupported": "This client version has not been verified for use with Loupist.",
+    "clientUnsupported": "Could not verify the installed Antigravity CLI signature or version. Reinstall the official Antigravity CLI from Google and try again.",
     "googlePersonalInstructions": "Sign in with your personal Google account through the official Antigravity CLI. Loupist uses this connection for Chat, research, World building, tools, and schedules, with fallback AI credits disabled.",
     "googleAntigravity": "Continue with Google Antigravity",
     "googleAntigravityNote": "Connect your personal Google subscription for Chat, research, schedules, and World building (requires the official Antigravity client).",
