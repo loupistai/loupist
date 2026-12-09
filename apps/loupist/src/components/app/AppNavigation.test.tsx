@@ -58,16 +58,11 @@ function renderNav(overrides: Partial<Parameters<typeof AppNavigation>[0]> = {},
   return { ...view, onAllSessions };
 }
 
-it("shows a compact update badge beside Settings, including the collapsed rail and Korean", async () => {
-  const { rerender } = renderNav({ updateAvailable: true });
-  const settings = document.getElementById("main-tab-settings")!;
-  const badge = settings.querySelector(".shell-update-badge");
-  expect(badge).toHaveTextContent("Update");
-  expect(settings).toHaveAccessibleName("Settings, update available");
-  expect(settings.querySelector(".shell-update-dot")).toBeNull();
-
-  rerender(
-    <SidebarProvider open={false}>
+it("shows the update pill beside expanded Settings and a dot inside the collapsed button", async () => {
+  const onTabChange = vi.fn();
+  const home = makeThread(`home-${loupist.id}`, "Bot", "2026-10-30T00:00:00Z", { home: true });
+  const tree = (expanded: boolean) => (
+    <SidebarProvider open={expanded}>
       <AppNavigation
         tab="chat"
         selectedLoupist={loupist}
@@ -78,13 +73,13 @@ it("shows a compact update badge beside Settings, including the collapsed rail a
         onCreateLoupist={vi.fn()}
         onLoupistSettings={vi.fn()}
         loading={false}
-        threadsByLoupist={{ [loupist.id]: [makeThread(`home-${loupist.id}`, "Bot", "2026-10-30T00:00:00Z", { home: true })] }}
-        activeThreadId={`home-${loupist.id}`}
+        threadsByLoupist={{ [loupist.id]: [home] }}
+        activeThreadId={home.id}
         runningThreadKeys={new Set()}
         savingThreadKeys={new Set()}
         settingsSection="model"
         updateAvailable
-        onTabChange={vi.fn()}
+        onTabChange={onTabChange}
         onSettingsSectionChange={vi.fn()}
         onExitSettings={vi.fn()}
         onCreateThread={vi.fn()}
@@ -93,16 +88,37 @@ it("shows a compact update badge beside Settings, including the collapsed rail a
         onDeleteThread={vi.fn()}
         onSearch={vi.fn()}
       />
-    </SidebarProvider>,
+    </SidebarProvider>
   );
+  const { rerender } = render(tree(true));
+  const settings = document.getElementById("main-tab-settings")!;
+  expect(settings.querySelector(".shell-update-badge")).toHaveTextContent("Update");
+  expect(settings.querySelector(".shell-update-dot")).toBeNull();
+  expect(settings).toHaveAccessibleName("Settings, update available");
+  fireEvent.click(settings);
+  expect(onTabChange).toHaveBeenCalledWith("settings");
+
+  rerender(tree(false));
   const collapsed = document.getElementById("main-tab-settings")!;
   expect(collapsed.closest("[data-collapsible='icon']")).toBeTruthy();
-  expect(collapsed.querySelector(".shell-update-badge")).toHaveTextContent("Update");
+  expect(collapsed.querySelector(".shell-update-badge")).toBeNull();
+  expect(collapsed.textContent).not.toContain("Update");
+  const dot = collapsed.querySelector(".shell-update-dot");
+  expect(dot).toBeTruthy();
+  expect(collapsed).toHaveAccessibleName("Settings, update available");
+  fireEvent.click(dot!);
+  expect(onTabChange).toHaveBeenLastCalledWith("settings");
 
   await act(async () => { await i18n.changeLanguage("ko"); });
   try {
-    expect(document.getElementById("main-tab-settings")!.querySelector(".shell-update-badge")).toHaveTextContent("업데이트");
-    expect(document.getElementById("main-tab-settings")).toHaveAccessibleName("설정, 업데이트 가능");
+    const koreanRail = document.getElementById("main-tab-settings")!;
+    expect(koreanRail.querySelector(".shell-update-badge")).toBeNull();
+    expect(koreanRail.textContent).not.toContain("업데이트");
+    expect(koreanRail).toHaveAccessibleName("설정, 업데이트 가능");
+    rerender(tree(true));
+    const koreanExpanded = document.getElementById("main-tab-settings")!;
+    expect(koreanExpanded.querySelector(".shell-update-badge")).toHaveTextContent("업데이트");
+    expect(koreanExpanded.querySelector(".shell-update-dot")).toBeNull();
   } finally {
     await act(async () => { await i18n.changeLanguage("en"); });
   }

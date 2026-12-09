@@ -224,6 +224,8 @@ export function AppNavigation({
   const attentionEntry = onOpenAttention && <NeedsAttention count={attentionCount} incomplete={attentionIncomplete} compact={iconOnly && tab !== "settings"}
     onOpen={() => { closeMobile(); onOpenAttention(); }} />;
   const updateBadge = updateAvailable ? <span className="shell-update-badge" data-testid="shell-update-badge" aria-label={i18n.t("app:shell.updateAvailable")}>{i18n.t("app:shell.updateBadge")}</span> : null;
+  // The icon rail cannot fit the word. A dot stays inside the Settings hit target; the label and tooltip still name the update.
+  const railUpdateMark = updateAvailable && iconOnly ? <span className="shell-update-dot" data-testid="shell-update-dot" aria-hidden="true" /> : updateBadge;
   const settingsLabel = updateAvailable ? i18n.t("app:shell.settingsWithUpdate") : i18n.t("app:shell.settings");
 
   if (tab === "settings") {
@@ -367,7 +369,7 @@ export function AppNavigation({
           <SidebarMenu><SidebarMenuItem>
             <Tooltip open={iconOnly && settingsTooltipOpen} onOpenChange={(next) => setSettingsTooltipOpen(iconOnly ? next : false)}>
               <TooltipTrigger asChild>
-                <SidebarMenuButton id="main-tab-settings" aria-label={settingsLabel} onClick={() => { setSettingsTooltipOpen(false); navigate("settings"); }}><SettingsIcon /><span>{i18n.t("app:shell.settings")}</span>{updateBadge}</SidebarMenuButton>
+                <SidebarMenuButton id="main-tab-settings" aria-label={settingsLabel} onClick={() => { setSettingsTooltipOpen(false); navigate("settings"); }}><SettingsIcon /><span>{i18n.t("app:shell.settings")}</span>{railUpdateMark}</SidebarMenuButton>
               </TooltipTrigger>
               <TooltipContent side="right" sideOffset={8}>
                 {settingsLabel}

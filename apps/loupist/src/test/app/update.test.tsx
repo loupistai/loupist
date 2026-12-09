@@ -210,6 +210,27 @@ describe("Loupist · Updates", () => {
     expect(await screen.findByText("Loupist is up to date")).toBeVisible();
   });
 
+  it("keeps Checking when Check for Updates meets an in-progress host check", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const status = vi.spyOn(bridge, "updateStatus").mockResolvedValue(current);
+    const check = vi.spyOn(bridge, "updateCheck").mockRejectedValue({
+      code: "update_busy",
+      message: "another update operation is already active",
+    });
+    await openApp(bridge);
+    await waitFor(() => expect(status).toHaveBeenCalled());
+    await act(async () => {});
+    status.mockResolvedValue({ ...current, phase: "checking" });
+
+    await act(async () => { bridge.emitMenuAction("check-updates"); });
+
+    expect(await screen.findByRole("button", { name: /^Updates/ })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("button", { name: "Checking…" })).toBeDisabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("Another update is in progress. Try again when it finishes.")).not.toBeInTheDocument();
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
   it("opens Updates from the menu without checking when Microsoft Store manages updates", async () => {
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     vi.spyOn(bridge, "updateStatus").mockResolvedValue({

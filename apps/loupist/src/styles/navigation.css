@@ -137,7 +137,7 @@ html[data-desktop-platform="macos"] .settings-navigation .navigation-toolbar { d
 [data-collapsible="icon"] [data-slot="sidebar-header"] { padding-top: var(--gg-space-2); }
 [data-collapsible="icon"] .loupist-header-selector { display: flex; justify-content: center; width: 100%; }
 [data-collapsible="icon"] .loupist-header-identity { justify-content: center; width: 44px; height: 44px; padding: 0; }
-[data-collapsible="icon"] :is(.navigation-command span, .navigation-command kbd, .loupist-list-heading [data-slot="sidebar-group-label"], .loupist-place-key, #main-tab-settings > span:not(.shell-update-badge)) { display: none; }
+[data-collapsible="icon"] :is(.navigation-command span, .navigation-command kbd, .loupist-list-heading [data-slot="sidebar-group-label"], .loupist-place-key, #main-tab-settings > span:not(.shell-update-dot)) { display: none; }
 [data-collapsible="icon"] .navigation-search { flex: none; justify-content: center; width: 40px; padding: 0; }
 [data-collapsible="icon"] .loupist-list-heading { justify-content: center; margin-inline: 0; padding: 0; }
 [data-collapsible="icon"] :is(.loupist-chat-button, #main-tab-settings) { position: relative; justify-content: center; width: 40px !important; height: 34px !important; min-height: 34px; padding: 0 !important; }
@@ -149,8 +149,9 @@ html[data-desktop-platform="macos"] .settings-navigation .navigation-toolbar { d
 [data-collapsible="icon"] .loupist-chat-button > .thread-running { width: var(--gg-space-2); height: var(--gg-space-2); stroke-width: 3; }
 /* The rail keeps the unread count as a dot inside the button's rounded corner, so the icon stays centred and whole. */
 [data-collapsible="icon"] .loupist-chat-button .shell-unread { position: absolute; top: 4px; right: 4px; width: 6px; min-width: 6px; height: 6px; padding: 0; margin: 0; overflow: hidden; color: transparent; }
-[data-collapsible="icon"] #main-tab-settings:has(> .shell-update-badge) { flex-direction: column; width: auto !important; max-width: calc(100% - var(--gg-space-1)); height: auto !important; gap: var(--gg-space-1); padding: var(--gg-space-1) !important; overflow: visible; }
-[data-collapsible="icon"] #main-tab-settings > .shell-update-badge { display: inline-flex; position: static; margin: 0; max-width: 100%; overflow: visible; text-overflow: clip; }
+/* The collapsed Settings button stays one hit target. The word pill belongs on the expanded row; here the update is a dot inside the button. */
+.shell-update-dot { display: none; }
+[data-collapsible="icon"] #main-tab-settings > .shell-update-dot { display: block; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; margin: 0; padding: 0; border-radius: var(--gg-radius-full); background: var(--gg-color-accent); pointer-events: none; }
 
 
 /*

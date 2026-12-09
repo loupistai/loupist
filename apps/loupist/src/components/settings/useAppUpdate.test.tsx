@@ -33,6 +33,31 @@ describe("update request lifecycle", () => {
     expect(result.current.status?.offer?.offer_id).toBe("current-offer");
   });
 
+  it("keeps the host phase when a manual check finds the updater busy", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const status = vi.spyOn(bridge, "updateStatus").mockResolvedValue(idle);
+    vi.spyOn(bridge, "updateCheck").mockRejectedValue({ code: "update_busy", message: "another update operation is already active" });
+    const { result } = renderHook(() => useAppUpdate(bridge));
+    await waitFor(() => expect(result.current.status?.phase).toBe("idle"));
+    status.mockResolvedValue({ ...idle, phase: "checking" });
+    await act(() => result.current.checkForUpdates());
+    expect(result.current.phase).toBe("checking");
+    expect(result.current.status?.phase).toBe("checking");
+    expect(result.current.error).toBeNull();
+  });
+
+  it("does not start another check while the host is already checking or downloading", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    vi.spyOn(bridge, "updateStatus").mockResolvedValue({ ...idle, phase: "downloading", downloaded_bytes: 1, total_bytes: 4 });
+    const check = vi.spyOn(bridge, "updateCheck");
+    const { result } = renderHook(() => useAppUpdate(bridge));
+    await waitFor(() => expect(result.current.phase).toBe("downloading"));
+    await act(() => result.current.checkForUpdates());
+    expect(check).not.toHaveBeenCalled();
+    expect(result.current.phase).toBe("downloading");
+    expect(result.current.error).toBeNull();
+  });
+
   it("does not call the host when Microsoft Store manages updates", async () => {
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     const storeManaged = { ...idle, supported: false, error: "microsoft_store_managed" };
