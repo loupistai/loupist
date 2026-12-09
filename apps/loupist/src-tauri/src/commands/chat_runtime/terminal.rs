@@ -169,7 +169,13 @@ pub(in crate::commands) const FAILED_CHAT_CONTENT: &str = "Response could not be
 pub(super) fn keeps_interrupted_text(kind: ChatFailureKind) -> bool {
     matches!(
         kind,
-        ChatFailureKind::OutputLimit | ChatFailureKind::Offline | ChatFailureKind::ProviderTimeout
+        ChatFailureKind::RateLimited
+            | ChatFailureKind::PlanLimit
+            | ChatFailureKind::OutOfCredit
+            | ChatFailureKind::PiExited
+            | ChatFailureKind::OutputLimit
+            | ChatFailureKind::Offline
+            | ChatFailureKind::ProviderTimeout
     )
 }
 
@@ -204,6 +210,44 @@ pub(super) fn persist_and_emit_terminal_chat(
     progress: Option<ChatProgress>,
     terminal_status: ChatTerminalStatus,
     steering_offsets: &BTreeMap<String, u32>,
+) -> Result<RunStarted, CommandError> {
+    persist_terminal_with_drafts(
+        store,
+        on_event,
+        run_id,
+        thread_id,
+        message_id,
+        content,
+        memory_trace,
+        memory_revision,
+        execution_model,
+        agent_harness,
+        progress,
+        terminal_status,
+        steering_offsets,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn persist_terminal_with_drafts(
+    store: &SqliteStore,
+    on_event: &ChatEventSink,
+    run_id: &str,
+    thread_id: &str,
+    message_id: &str,
+    content: String,
+    memory_trace: DurableMemoryTrace,
+    memory_revision: Option<String>,
+    execution_model: ExecutionModelLock,
+    agent_harness: AgentHarnessSnapshot,
+    progress: Option<ChatProgress>,
+    terminal_status: ChatTerminalStatus,
+    steering_offsets: &BTreeMap<String, u32>,
+    drafts: Option<(
+        &[crate::chat::artifacts::ArtifactCommit],
+        &crate::knowledge::memory_reset::ResetWitness,
+    )>,
 ) -> Result<RunStarted, CommandError> {
     let store_failed = matches!(terminal_status, ChatTerminalStatus::StoreFailed);
     // An earlier reply of this conversation may write its save receipt meanwhile.
@@ -265,6 +309,32 @@ pub(super) fn persist_and_emit_terminal_chat(
         });
         chat.updated_at_ms = created_at_ms;
         let title = chat.title_unfinished_reply();
+        if let Some((commits, witness)) = drafts
+            .filter(|_| expected.memory_policy.use_memory && expected.memory_policy.update_memory)
+        {
+            let mut with_drafts = chat.clone();
+            let message = with_drafts.messages.last_mut().expect("just appended");
+            message.artifact_refs = commits
+                .iter()
+                .map(|c| c.revision.artifact_ref(c.artifact.title.clone()))
+                .collect();
+            if let Some(deep) = &mut message.deep {
+                deep.primary_report_ref = message.artifact_refs.first().cloned();
+            }
+            let result =
+                store.save_chat_with_artifacts_and(&expected, &with_drafts, commits, |tx| {
+                    if witness.current(tx, &expected.loupist_id)? {
+                        Ok(())
+                    } else {
+                        Err(crate::store::StoreError::Conflict(
+                            "draft permission changed",
+                        ))
+                    }
+                });
+            if result.is_ok() {
+                return Ok((created_at_ms, title));
+            }
+        }
         store.replace_chat(&expected, &chat).map_err(map_store)?;
         Ok((created_at_ms, title))
     })?;
@@ -576,29 +646,6 @@ impl TerminalReply<'_> {
             self.thread_id,
             self.message_id,
             content,
-            self.memory_revision.clone(),
-            execution_model,
-            self.harness.clone(),
-            progress,
-        )
-    }
-
-    /// Records the stopped reply with whatever text and exact reads it has.
-    pub fn aborted(
-        &self,
-        content: String,
-        memory_trace: DurableMemoryTrace,
-        execution_model: ExecutionModelLock,
-        progress: Option<ChatProgress>,
-    ) -> Result<RunStarted, CommandError> {
-        persist_and_emit_aborted_chat(
-            self.state.store.as_ref(),
-            self.on_event,
-            self.run_id,
-            self.thread_id,
-            self.message_id,
-            content,
-            memory_trace,
             self.memory_revision.clone(),
             execution_model,
             self.harness.clone(),

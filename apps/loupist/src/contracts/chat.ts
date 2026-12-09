@@ -157,6 +157,9 @@ export type ChatArtifactPayload =
       kind: "markdown";
       schema: "loupist-markdown/1";
       markdown: string;
+      number_checks?: NumberCheck[];
+      checks_overflow?: boolean;
+      draft?: boolean;
     }
   | {
       kind: "chart";
@@ -211,6 +214,7 @@ export type ChatArtifactVersion = Wire.ChatArtifactVersion;
 export type ChatArtifactRestoreRequest = Wire.ChatArtifactRestoreRequest;
 
 export type ChatArtifactView = {
+  missing_evidence_ids?: string[];
   artifact: ChatArtifact;
   revision: ChatArtifactRevision;
   chart_dataset: ChartDataset | null;
@@ -318,7 +322,7 @@ export type ChatSaveChangedEvent = Omit<Wire.ChatSaveChangedEvent, "message"> & 
 export type ChatMessage = HostPostRecords & Pick<Wire.ChatMessageDto,
   "id" | "role" | "content" | "created_at" | "research_session_id" | "research_sessions" | "handoff_note" | "handoff_action" | "scheduled" |
   "itemOutcomes" | "pendingSave" | "pendingSaveReason" | "saveGeneration" |
-  "tool_refusals" | "failure_kind" | "retry_after_seconds" | "steer" | "steering" | "offline_reads" |
+  "tool_refusals" | "failure_kind" | "retry_after_seconds" | "steer" | "continued_from" | "steering" | "offline_reads" |
   "replaced_model" | "unsaved_theses" | "as_of" | "number_checks" | "as_of_report" | "placeholder" | "deep" | "historical_selections" | "retry_context"
 > & Partial<Pick<Wire.ChatMessageDto, "feedback" | "host_composed">> & {
   status?: Wire.ChatMessageDto["status"] | "streaming";

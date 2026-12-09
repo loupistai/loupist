@@ -5,7 +5,7 @@ use thiserror::Error;
 use crate::chat::chart::{ChartDataset, ChartDocument, CHART_SCHEMA};
 use crate::chat::grid::{GridDocument, GRID_SCHEMA};
 
-const MARKDOWN_SCHEMA: &str = "loupist-markdown/1";
+pub(crate) const MARKDOWN_SCHEMA: &str = "loupist-markdown/1";
 const MAX_TITLE_BYTES: usize = 200;
 const MAX_MARKDOWN_BYTES: usize = 256 * 1024;
 pub const MAX_CHAT_TURN_ARTIFACTS: usize = 16;
@@ -148,6 +148,15 @@ pub enum ChatArtifactPayload {
     Markdown {
         schema: String,
         markdown: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(test, ts(optional = nullable))]
+        number_checks: Vec<crate::domain::NumberCheck>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(test, ts(optional = nullable))]
+        checks_overflow: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(test, ts(optional = nullable))]
+        draft: bool,
     },
     Chart {
         schema: String,
@@ -171,7 +180,14 @@ impl ChatArtifactPayload {
 
     pub fn validate(&self) -> Result<(), ChatArtifactError> {
         match self {
-            Self::Markdown { schema, markdown } => {
+            Self::Markdown {
+                schema,
+                markdown,
+                number_checks,
+                ..
+            } => {
+                crate::domain::answer_checks::validate_number_checks(number_checks)
+                    .map_err(|_| ChatArtifactError::Invalid("report figure checks"))?;
                 if schema != MARKDOWN_SCHEMA || !valid_text(markdown, MAX_MARKDOWN_BYTES) {
                     return Err(ChatArtifactError::Invalid("Markdown payload"));
                 }
@@ -224,6 +240,11 @@ impl ChatArtifactRevision {
         };
         value.validate()?;
         Ok(value)
+    }
+
+    pub(crate) fn refresh_digest(&mut self) -> Result<(), ChatArtifactError> {
+        self.digest = payload_digest(&self.payload)?;
+        Ok(())
     }
 
     pub fn artifact_ref(&self, title: String) -> ChatArtifactRef {
@@ -356,6 +377,9 @@ mod tests {
     #[test]
     fn artifact_commit_binds_the_chart_to_its_separate_dataset() {
         let markdown = ChatArtifactPayload::Markdown {
+            number_checks: Vec::new(),
+            checks_overflow: false,
+            draft: false,
             schema: MARKDOWN_SCHEMA.into(),
             markdown: "x".repeat(MAX_MARKDOWN_BYTES + 1),
         };

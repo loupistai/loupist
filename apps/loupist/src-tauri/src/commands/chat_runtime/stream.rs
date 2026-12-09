@@ -472,6 +472,7 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
                             && stop_drain.is_none()
                             && !*cancel.borrow()
                         {
+                            on_event.set_failure_kind(ChatFailureKind::OutputLimit);
                             failure = Some(MODEL_ROUND_LIMIT_REACHED.into());
                             let _ = pi.abort().await;
                             break;

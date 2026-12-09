@@ -780,12 +780,15 @@ pub enum DeepResearchOutcome {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChatDeepResearch {
     pub limit_ms: u64,
     pub outcome: DeepResearchOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub primary_report_ref: Option<ChatArtifactRef>,
 }
 
 /// A deep research turn while it runs: its limit, and whether the reply was
@@ -801,6 +804,7 @@ impl DeepResearchTurn {
     pub fn settle(self, status: ChatMessageStatus) -> ChatDeepResearch {
         ChatDeepResearch {
             limit_ms: self.limit_ms,
+            primary_report_ref: None,
             outcome: match status {
                 ChatMessageStatus::Complete if self.reached_limit => DeepResearchOutcome::Limit,
                 ChatMessageStatus::Complete => DeepResearchOutcome::Finished,
@@ -1969,7 +1973,14 @@ impl ChatMessage {
                     "only assistant chat messages may be terminal failures",
                 ));
             }
-            if self.memory_update.is_some() || !self.artifact_refs.is_empty() {
+            if self.memory_update.is_some()
+                || (!self.artifact_refs.is_empty()
+                    && (self.deep.is_none()
+                        || self
+                            .artifact_refs
+                            .iter()
+                            .any(|r| r.kind != crate::chat::artifacts::ChatArtifactKind::Markdown)))
+            {
                 return Err(DomainError::Invalid(
                     "terminally failed chat messages cannot publish durable outputs",
                 ));

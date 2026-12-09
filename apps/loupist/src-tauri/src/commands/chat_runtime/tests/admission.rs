@@ -55,9 +55,9 @@ async fn crash_recovery_tests_deep_admission_preserves_limit_plan_and_cutoff() {
         .unwrap();
     let reply = chat.messages.last().unwrap();
     assert_eq!(reply.status, ChatMessageStatus::Aborted);
-    assert_eq!(reply.deep.unwrap().limit_ms, 900_000);
+    assert_eq!(reply.deep.as_ref().unwrap().limit_ms, 900_000);
     assert_eq!(
-        reply.deep.unwrap().outcome,
+        reply.deep.as_ref().unwrap().outcome,
         crate::domain::DeepResearchOutcome::Stopped
     );
     assert_eq!(reply.progress.as_ref().unwrap().active_plan(), Some(path));

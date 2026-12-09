@@ -77,6 +77,7 @@ pub(super) struct CaptureSetupParams<'a> {
 /// in this order: the sink and the Stop/steer channels before the tool
 /// capture, and the run lease (turn resources) after it.
 pub(super) struct LaunchedChatTurn {
+    pub connector_seal: String,
     pub progress_started_at_ms: i64,
     pub provider_wait_started_at: Instant,
     pub provider_idle_timeout: Duration,
@@ -314,6 +315,7 @@ pub(super) async fn launch_chat_turn(
             let _ = &from_bot_inbox;
             memo_on_early_exit.launched();
             return Ok(ControlFlow::Continue(LaunchedChatTurn {
+                connector_seal: connector_authority.sha256,
                 progress_started_at_ms,
                 provider_wait_started_at,
                 provider_idle_timeout,
@@ -696,6 +698,7 @@ pub(super) async fn launch_chat_turn(
     });
     memo_on_early_exit.launched();
     Ok(ControlFlow::Continue(LaunchedChatTurn {
+        connector_seal: task_connector_authority_sha256.clone(),
         progress_started_at_ms,
         provider_wait_started_at,
         provider_idle_timeout,

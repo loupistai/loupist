@@ -3,6 +3,7 @@
 
 import type { ChartDocument } from "../chat/chart";
 import type { GridDocument } from "../chat/grid";
+import type { NumberCheck } from "../domain/answer_checks";
 
 export type ChatArtifact = {
   id: string,
@@ -17,7 +18,14 @@ export type ChatArtifact = {
 export type ChatArtifactKind = "markdown" | "chart" | "grid";
 
 export type ChatArtifactPayload =
-  | { "kind": "markdown", schema: string, markdown: string }
+  | {
+    "kind": "markdown",
+    schema: string,
+    markdown: string,
+    number_checks?: Array<NumberCheck>,
+    checks_overflow?: boolean,
+    draft?: boolean,
+  }
   | { "kind": "chart", schema: string, chart: ChartDocument }
   | { "kind": "grid", schema: string, grid: GridDocument };
 

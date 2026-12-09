@@ -36,6 +36,15 @@ async fn reopen_interrupted_reply(
     expected_text: &str,
     failure_kind: Option<ChatFailureKind>,
 ) {
+    check_interruption(events, expected_text, failure_kind, false).await;
+}
+
+async fn check_interruption(
+    events: Vec<Value>,
+    expected_text: &str,
+    failure_kind: Option<ChatFailureKind>,
+    private: bool,
+) {
     let root = tempfile::tempdir().unwrap();
     let app_dir = root.path().join("app");
     let workspace = root.path().join("workspace");
@@ -56,8 +65,8 @@ async fn reopen_interrupted_reply(
     let chat = chat("chat-interrupted", &profile.id, 1);
     state.store.create_chat(&chat).unwrap();
     let mut request = send_request("interrupted-reply", &profile.id, &chat.id, PROMPT);
-    request.use_memory = true;
-    request.update_memory = true;
+    request.use_memory = !private;
+    request.update_memory = !private;
     let emitted = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&emitted);
     let sink = ChatEventSink::new(move |event| {
@@ -106,6 +115,9 @@ async fn reopen_interrupted_reply(
             "draft-document".into(),
             1,
             ChatArtifactPayload::Markdown {
+                number_checks: Vec::new(),
+                checks_overflow: false,
+                draft: false,
                 schema: "loupist-markdown/1".into(),
                 markdown: "Draft comparison.".into(),
             },
@@ -115,6 +127,15 @@ async fn reopen_interrupted_reply(
         .unwrap(),
         datasets: vec![],
     });
+    let deep = failure_kind == Some(ChatFailureKind::ProviderTimeout);
+    let retain_report = deep && !private;
+    if deep {
+        turn.on_event
+            .set_deep_research(crate::domain::DeepResearchTurn {
+                limit_ms: 900_000,
+                reached_limit: false,
+            });
+    }
     let streamed = stream::stream_chat_turn(&mut turn).await;
     finalize::finalize_chat_turn(turn, streamed).await;
     state.close_after_turns_for_restart_test().await;
@@ -142,14 +163,29 @@ async fn reopen_interrupted_reply(
     );
     assert_eq!(view.placeholder, expected_text == FAILED_CHAT_CONTENT);
     assert_eq!(answer.memory_update.is_some(), completed);
-    assert_eq!(!answer.artifact_refs.is_empty(), completed);
+    assert_eq!(!answer.artifact_refs.is_empty(), completed || retain_report);
+    if retain_report {
+        assert_eq!(
+            answer.deep.as_ref().unwrap().primary_report_ref.as_ref(),
+            answer.artifact_refs.first()
+        );
+        let snapshot = state
+            .store
+            .read_chat_artifact("draft-document", Some(1))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            snapshot.revision.payload,
+            ChatArtifactPayload::Markdown { draft: true, .. }
+        ));
+    }
     assert_eq!(
         state
             .store
             .get_chat_artifact("draft-document")
             .unwrap()
             .is_some(),
-        completed
+        completed || retain_report
     );
     let principles = with_loupist_knowledge(&state, &profile.id, |tx, _| {
         crate::knowledge::principles::principle_list(tx, &profile.id, false)
@@ -195,7 +231,7 @@ async fn reopen_interrupted_reply(
             _ => panic!("expected one terminal event with the turn's outcome"),
         }
     }
-    if !completed {
+    if !completed && !retain_report {
         let retry_after_disconnect = failure_kind == Some(ChatFailureKind::Offline);
         if retry_after_disconnect {
             fs::remove_file(root.path().join("prompt-events.json")).unwrap();
@@ -443,6 +479,22 @@ async fn interrupted_reply_attempt_stays_out_of_a_successful_retry() {
         ],
         final_text,
         None,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn private_deep_research_timeout_preserves_prose_and_discards_the_report() {
+    check_interruption(
+        vec![
+            assistant_start(),
+            text_delta(PARTIAL),
+            provider_interruption(PARTIAL, "WebSocket idle timeout after 300000ms"),
+            json!({"type":"agent_settled"}),
+        ],
+        PARTIAL,
+        Some(ChatFailureKind::ProviderTimeout),
+        true,
     )
     .await;
 }

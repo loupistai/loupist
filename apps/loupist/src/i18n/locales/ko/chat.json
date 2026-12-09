@@ -780,6 +780,14 @@
     "indicators": "지표: {{value1}}."
   },
   "artifactContent": {
+    "localDraft": "로컬 초안",
+    "sourceUnavailable": "확인할 수 없는 인용 출처가 있습니다.",
+    "reportUnavailable": "보고서 버전을 열 수 없습니다.",
+    "checkLimit": "처음 500개 수치를 확인했습니다. 이후 수치는 검증하지 않았습니다.",
+    "exportMd": "마크다운 저장",
+    "printReport": "인쇄 / PDF",
+    "exportFailed": "보고서를 내보내지 못했습니다.",
+    "backToPassage": "보고서 인용 위치로 돌아가기",
     "couldNotCopyThisDocumentTryAgain": "문서를 복사하지 못했습니다. 다시 시도하십시오.",
     "workView": "작업 보기",
     "preview": "미리보기",

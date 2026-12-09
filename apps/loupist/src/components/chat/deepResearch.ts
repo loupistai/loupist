@@ -1,6 +1,6 @@
 import i18n from "@/i18n";
 import { formatNumber } from "@/i18n/format";
-import type { ChatDeepResearch, ChatSendRequest, DeepResearchMinutes, TurnBudget } from "../../contracts/chat";
+import type { ChatArtifactRef, ChatDeepResearch, ChatSendRequest, DeepResearchMinutes, TurnBudget } from "../../contracts/chat";
 import type { ComposerChip } from "../../chat/composerChips";
 import { removeTextSpans, type ComposerInlineReference, type TextSpan } from "../../chat/composerInlineReferences";
 import { explicitSkillMentionSpans, type ProtectedTextRange } from "../../chat/composerMentions";
@@ -269,17 +269,26 @@ export function researchQuestion(text: string): string {
  * The user message that started the research that ended at `replyIndex`: a run of
  * Continues leads back over the unfinished deep research replies before it.
  */
-export function deepResearchQuestion(messages: ReadonlyArray<{ role: string; content: string; deep?: unknown }>, replyIndex: number): string | undefined {
-  let question: string | undefined;
-  for (let index = replyIndex - 1; index >= 0; index -= 1) {
-    const message = messages[index]!;
-    if (message.role === "user") { question = message.content; continue; }
-    if (message.role !== "assistant") continue;
-    const earlier = parseDeepReply(message.deep);
-    if (!earlier || earlier.outcome === "finished") break;
+type AncestryMessage = { id?: string; role: string; content: string; steer?: boolean; continued_from?: string };
+
+function researchOrigin(messages: readonly AncestryMessage[], replyIndex: number) {
+  let index = replyIndex;
+  while (--index >= 0) {
+    const request = messages[index]!;
+    if (request.role === "assistant") return undefined;
+    if (request.role !== "user" || request.steer) continue;
+    if (!request.continued_from) return request;
+    const parent = messages.findIndex(m => m.id === request.continued_from && m.role === "assistant");
+    if (parent < 0 || parent >= index) return undefined;
+    index = parent;
   }
-  return question === undefined ? undefined : researchQuestion(question) || undefined;
 }
+
+export function deepResearchOrigin(source_thread_id: string, messages: readonly AncestryMessage[], replyIndex: number, report_artifact_ref: ChatArtifactRef | undefined) {
+  const request = researchOrigin(messages, replyIndex);
+  return request?.id ? { source_thread_id, origin_user_message_id: request.id, report_artifact_ref } : undefined;
+}
+
 
 /**
  * The request Keep learning about this sends Bot, as Learn about this does: the

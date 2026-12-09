@@ -643,6 +643,7 @@ export const chatSend = async (
     thread.messages = [...messages, {
       id: makeId("user"),
       role: "user",
+      ...("continued_from" in request && typeof request.continued_from === "string" ? {continued_from: request.continued_from} : {}),
       content: request.prompt,
       created_at,
       status: "complete",
@@ -747,7 +748,7 @@ const selectsDeepResearch = (prompt: string) => hasExplicitSkillMention(prompt, 
 export const deepResearchContinueRequest = (
   state: MockBridgeState,
   request: ChatDeepResearchContinueRequest,
-): ChatSendRequest => {
+): ChatSendRequest & { continued_from: string } => {
   const thread = state.threads[request.loupist_id]?.find((item) => item.id === request.thread_id);
   if (!thread) throw commandError("not_found", "Chat thread not found.");
   const reply = [...thread.messages].reverse().find((message) => message.role === "assistant");
@@ -757,6 +758,7 @@ export const deepResearchContinueRequest = (
   if (minutes !== 15 && minutes !== 30 && minutes !== 60) throw commandError("invalid_request", "The reply's limit is not an offered limit.");
   return {
     ...request,
+    continued_from: reply.id,
     prompt: `${DEEP_RESEARCH_MENTION} Continue this deep research from its plan file: keep the finished steps, go on from the first unfinished one, and read again what the report will cite.`,
     attachments: [],
     deepResearch: { minutes },
@@ -869,7 +871,7 @@ const streamChat = async (
   const deepLimitMs = !thread?.home && deepSkillEnabled && selectsDeepResearch(request.prompt)
     ? (request.deepResearch?.minutes ?? 30) * 60_000
     : undefined;
-  const deep = (outcome: ChatDeepResearch["outcome"]) => deepLimitMs ? { deep: { limitMs: deepLimitMs, outcome } } : {};
+  const deep = (outcome: ChatDeepResearch["outcome"], primaryReportRef?: ChatArtifactRef) => deepLimitMs ? { deep: { limitMs: deepLimitMs, outcome, ...(primaryReportRef ? { primaryReportRef } : {}) } } : {};
   try {
     observer({ type: "started", run_id });
     if (deepLimitMs) {
@@ -1037,9 +1039,7 @@ const streamChat = async (
     );
     if (artifact) {
       // As the host does: a chart is delivered as its call succeeds, its reference only at commit.
-      if (artifact.kind !== "markdown") {
-        observer({ type: "artifact_staged", run_id, view: clone(await chatArtifactRead(state, request.loupist_id, request.thread_id, artifact.artifact_id, artifact.revision)) });
-      }
+      observer({ type: "artifact_staged", run_id, view: clone(await chatArtifactRead(state, request.loupist_id, request.thread_id, artifact.artifact_id, artifact.revision)) });
       observer({ type: "artifact", run_id, artifact: clone(artifact) });
     }
 
@@ -1080,7 +1080,7 @@ const streamChat = async (
         artifact_refs: artifact ? [artifact] : undefined,
         ...(read ? { evidence_refs: [clone(read)] } : {}),
         progress: clone(progress),
-        ...deep("finished"),
+        ...deep("finished", artifact?.kind === "markdown" ? artifact : undefined),
       };
       thread.messages.push(assistant);
       thread.updated_at = created_at;

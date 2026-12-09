@@ -81,6 +81,7 @@ pub struct TurnTaint {
     unanswered_question: AtomicBool,
     pending_questions: AtomicUsize,
     origin: Mutex<Option<CustomOrigin>>,
+    connection_ids: Mutex<BTreeSet<String>>,
     /// Sites this turn may read after third-party text.
     web: Mutex<SeenWeb>,
     /// The user's own Lens and note text delivered this turn, normalized.
@@ -244,6 +245,10 @@ pub enum WebFetchGrant {
 impl TurnTaint {
     pub fn mark(&self, connection_id: &str, name: &str, dont_save: bool) {
         self.mark_approval_tainted();
+        self.connection_ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(connection_id.to_owned());
         *self.origin.lock().unwrap_or_else(|e| e.into_inner()) = Some(CustomOrigin {
             kind: "custom_connection".into(),
             connection_id: connection_id.into(),
@@ -510,6 +515,13 @@ impl TurnTaint {
     pub fn memory_blocked(&self) -> bool {
         self.memory_blocked.load(Ordering::Acquire)
     }
+    pub(crate) fn connection_ids(&self) -> BTreeSet<String> {
+        self.connection_ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     pub fn origin(&self) -> Option<CustomOrigin> {
         self.origin
             .lock()

@@ -1136,6 +1136,7 @@ fn link_target(content: &str, at: usize, evidence_id: &str) -> Option<std::ops::
 pub(in crate::commands) struct CheckedAnswer {
     pub content: String,
     pub checks: Vec<NumberCheck>,
+    pub overflow: bool,
 }
 
 impl ToolCapture {
@@ -1165,6 +1166,7 @@ impl ToolCapture {
             return CheckedAnswer {
                 content: content.to_owned(),
                 checks: Vec::new(),
+                overflow: false,
             };
         }
         let governing = answer_units::governing_units(content);
@@ -1175,15 +1177,17 @@ impl ToolCapture {
             .collect();
         let mut checks = Vec::new();
         let mut repairs = Vec::new();
+        let mut overflow = false;
         for (at, link) in &links {
-            if checks.len() >= MAX_NUMBER_CHECKS {
-                break;
-            }
             let Some(printed) =
                 answer_units::printed_number(content, *at, &link.text, governing.get(at).copied())
             else {
                 continue;
             };
+            if checks.len() == MAX_NUMBER_CHECKS {
+                overflow = true;
+                break;
+            }
             let row = answer_units::answer_row(content, *at, &links, &governing);
             if let Some(result) = by_id.get(&link.evidence_id) {
                 let evidence = evidence.iter().find(|item| item.id == link.evidence_id);
@@ -1235,7 +1239,11 @@ impl ToolCapture {
             adjust_boundaries(boundaries, &target, replacement.len());
             content.replace_range(target, &replacement);
         }
-        CheckedAnswer { content, checks }
+        CheckedAnswer {
+            content,
+            checks,
+            overflow,
+        }
     }
 
     fn check_retained(
@@ -1436,6 +1444,50 @@ mod tests {
             let span = check.span.unwrap();
             assert_eq!(&text[span.start..span.end], original);
         }
+    }
+
+    #[tokio::test]
+    async fn reports_repair_citations_and_mark_checks_beyond_the_bound() {
+        use crate::chat::artifacts::{ChatArtifactPayload, ChatArtifactRevision, MARKDOWN_SCHEMA};
+        let capture = ToolCapture::default();
+        let evidence = retained_tesla_passage(&capture).await;
+        let wrong = miscopied(&evidence.id, 1);
+        let mut markdown = format!(
+            "2022 Total revenues were [81,462백만 달러](citation_url=#evidence-{wrong}).\n\n"
+        );
+        markdown.push_str(&"[12%](#evidence-missing)\n\n".repeat(MAX_NUMBER_CHECKS));
+        let mut revision = ChatArtifactRevision::new(
+            "report".into(),
+            1,
+            ChatArtifactPayload::Markdown {
+                schema: MARKDOWN_SCHEMA.into(),
+                markdown,
+                number_checks: vec![],
+                checks_overflow: false,
+                draft: false,
+            },
+            "answer".into(),
+            1,
+        )
+        .unwrap();
+        capture
+            .check_report(&mut revision, std::slice::from_ref(&evidence))
+            .await
+            .unwrap();
+        revision.validate().unwrap();
+        let ChatArtifactPayload::Markdown {
+            number_checks,
+            checks_overflow,
+            markdown,
+            ..
+        } = revision.payload
+        else {
+            unreachable!()
+        };
+        assert!(checks_overflow);
+        assert_eq!(number_checks.len(), 500);
+        assert_eq!(number_checks[0].repaired_from.as_ref(), Some(&wrong));
+        assert!(markdown.contains(&evidence.id));
     }
 
     #[test]

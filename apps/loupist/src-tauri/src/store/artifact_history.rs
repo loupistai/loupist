@@ -55,6 +55,21 @@ fn snapshot_evidence(
 }
 
 impl ChatArtifactSnapshot {
+    pub(crate) fn missing_evidence_ids(&self) -> Vec<String> {
+        let ChatArtifactPayload::Markdown { markdown, .. } = &self.revision.payload else {
+            return vec![];
+        };
+        crate::commands::markdown_evidence_ids(markdown)
+            .into_iter()
+            .filter(|id| {
+                !self
+                    .evidence_refs
+                    .iter()
+                    .any(|reference| reference.id == *id)
+            })
+            .collect()
+    }
+
     pub(crate) fn hydrate_markdown_evidence(&mut self, chat: &ChatSession) {
         if self.evidence_refs.is_empty()
             && matches!(self.revision.payload, ChatArtifactPayload::Markdown { .. })

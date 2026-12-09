@@ -469,7 +469,10 @@ function ChatMessageCardComponent({
   const markdownDocuments = (settledMessage?.artifact_refs ?? []).filter((artifact) => artifact.kind === "markdown");
   // Match the finished deep research report by exact (artifact_id, revision, digest), preserving all other documents/revisions.
   const deep = settledMessage ? parseDeepReply(settledMessage.deep) : undefined;
-  const report = deep?.outcome === "finished" ? markdownDocuments.at(-1) : undefined;
+  const primary = settledMessage?.deep?.primaryReportRef;
+  // Older replies with one document have an unambiguous report.
+  const report = deep && (primary ? markdownDocuments.find(item => item.artifact_id === primary.artifact_id && item.revision === primary.revision && item.digest === primary.digest)
+    : deep.outcome === "finished" && markdownDocuments.length === 1 ? markdownDocuments[0] : undefined);
   const sameArtifactRef = (left: ChatArtifactRef, right: ChatArtifactRef) =>
     left.artifact_id === right.artifact_id && left.revision === right.revision && left.digest === right.digest;
   const documents = report ? markdownDocuments.filter((artifact) => !sameArtifactRef(artifact, report)) : markdownDocuments;
@@ -567,7 +570,7 @@ function ChatMessageCardComponent({
           {documents.map((artifact) => (
             <button className="message-output-card" type="button" key={`${artifact.artifact_id}:${artifact.revision}:${artifact.digest}`} aria-label={t("chatMessageCard.openDocument", { title: artifact.title })} disabled={!go} onClick={() => go?.({ kind: "artifact", artifact, threadId: chatId, pinned: true })}>
               <FileTextIcon aria-hidden="true" />
-              <span><strong>{artifact.title}</strong><small>{t("chatMessageCard.document")}</small></span>
+              <span><strong>{artifact.title}</strong><small>{t(deep && (message.status === "aborted" || message.status === "error") ? "artifactContent.localDraft" : "chatMessageCard.document")}</small></span>
             </button>
           ))}
         </div>

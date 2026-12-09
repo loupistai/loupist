@@ -38,6 +38,7 @@ export type ChatArtifactRestoreRequest = {
 export type ChatArtifactSelection = { artifact_id: string, revision: number };
 
 export type ChatArtifactViewDto = {
+  missing_evidence_ids?: Array<string>,
   artifact: ChatArtifact,
   revision: ChatArtifactRevision,
   chart_dataset: ChartDataset | null,
@@ -190,6 +191,7 @@ export type ChatMessageDto = {
   replaced_model?: string,
   /** A deep research reply's limit and outcome; absent on an ordinary reply. */
   deep?: ChatDeepResearch,
+  continued_from?: string,
   alert?: HomeAlert,
   vocabulary?: HomeVocabulary,
   link?: HomeLink,

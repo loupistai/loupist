@@ -38,7 +38,7 @@ import { isLearningHandoffQuestion, learningHandoffPrompt, learningHandoffSubjec
 import { dedupeConversationScheduleReceipts } from "../../chat/scheduleReceipts";
 import { Button } from "../ui/button";
 import { useLearnRequests } from "../briefings/LearnRequest";
-import { deepResearchQuestion, keepLearningRequest } from "./deepResearch";
+import { deepResearchOrigin, researchQuestion, keepLearningRequest } from "./deepResearch";
 import { isRunningPhase, isSavingPhase, replyPhaseOf } from "../../chat/replyPhase";
 import { botQueuedTurnKey } from "../../chat/submission";
 import { buildDisplayTimeline, type DisplayEntry, type PendingSteer } from "../../chat/visibleSteers";
@@ -418,8 +418,15 @@ export const ChatConversation = memo(function ChatConversation({
   // Deep research offers nothing while a reply runs; Continue is for the session's last reply only, as the host requires.
   const learnRequests = useLearnRequests();
   const deepIdle = !run?.running;
-  const keepLearning = (index: number) => learnRequests && learnRequests.block !== "loading" && deepIdle ? (reportTitle: string | undefined) =>
-    learnRequests.ask(keepLearningRequest({ subjects: [], openQuestions: [], question: deepResearchQuestion(messages, index), reportTitle })) : undefined;
+  const keepLearning = (index: number) => {
+    if (!chatId || !learnRequests || learnRequests.block === "loading" || !deepIdle) return undefined;
+    const origin = deepResearchOrigin(chatId, messages, index, messages[index]?.deep?.primaryReportRef);
+    const request = origin && messages.find(m => m.id === origin.origin_user_message_id);
+    if (!request) return undefined;
+    return (reportTitle: string | undefined) => learnRequests.ask(keepLearningRequest({
+      subjects: [], openQuestions: [], question: researchQuestion(request.content), reportTitle: origin.report_artifact_ref?.title ?? reportTitle,
+    }));
+  };
   const keepLearningBlocked = learnRequests?.block === "noAccount" ? i18n.t("briefings:schedule.learning.entry.noAccount")
     : learnRequests?.block === "memoryOff" ? i18n.t("briefings:schedule.learning.entry.memoryOff") : undefined;
   // Editing a request sets aside every reply after it; one still saving to Memory waits for its receipt.

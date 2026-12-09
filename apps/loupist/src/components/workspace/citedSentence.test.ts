@@ -69,6 +69,12 @@ describe("showCitedSentence", () => {
     expect(chip).not.toHaveAttribute("data-cited-return");
   });
 
+  it("finds a citation in the report reader", () => {
+    document.body.innerHTML = '<aside id="workspace-panel"><article class="artifact-markdown"><button class="loupist-citation" data-evidence-id="report">1</button></article></aside>';
+    expect(showCitedSentence("report")).toBe(true);
+    expect(document.activeElement).toHaveAttribute("data-evidence-id", "report");
+  });
+
   it("reports that nothing in the conversation cites the source", () => {
     document.body.innerHTML = `<aside id="workspace-panel"><button class="loupist-citation" data-evidence-id="ev-only-panel">1</button></aside>`;
     expect(showCitedSentence("ev-only-panel")).toBe(false);

@@ -530,6 +530,7 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
                             && assistant_capture.finish_settled().is_err()
                             && !*cancel.borrow()
                         {
+                            on_event.set_failure_kind(ChatFailureKind::OutputLimit);
                             failure = Some(super::stream::MODEL_ROUND_LIMIT_REACHED.into());
                             let _ = client.cancel_session().await;
                             break;
@@ -600,6 +601,7 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
                             && assistant_capture.finish_settled().is_err()
                             && !*cancel.borrow()
                         {
+                            on_event.set_failure_kind(ChatFailureKind::OutputLimit);
                             failure = Some(super::stream::MODEL_ROUND_LIMIT_REACHED.into());
                             let _ = client.cancel_session().await;
                             break;

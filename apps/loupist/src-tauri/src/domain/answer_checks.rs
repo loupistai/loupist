@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::{ChatEvidenceMatch, DomainError};
 
 /// Checked number links per message; later links render as numbered citations.
-pub const MAX_NUMBER_CHECKS: usize = 200;
+pub const MAX_NUMBER_CHECKS: usize = 500;
 const MAX_CHECK_TEXT_BYTES: usize = 256;
 pub const MAX_NUMBER_CHECK_CONTEXT_CHARS: usize = 240;
 const MAX_FORMULA_LINES: usize = 8;

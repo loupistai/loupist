@@ -74,7 +74,7 @@ Every list reads through the same three states: a loading line after 300 ms, an 
 
 1. A citation in the answer opens the panel on Sources at that source's reader, or at its live page for a web source ([Evidence and the browser](evidence-browser.md)). Focus stays on the citation, and the app's live region names what opened. The citation and the source's row in the index both carry `aria-current`.
 2. "All sources" in the reader's status row returns to the index, scrolled to the current row with focus on it. A selected fill and semibold title identify that row. A row opens through the same `ChatDestination` as the answer's own Sources list, so both are one act with one result.
-3. "Show in answer" in the reader's status row scrolls the conversation to the citation, moves focus to it and marks the sentence that cites it for 2.4 seconds. In the narrow sheet it closes the panel first. The button is absent when no citation of that source is on screen in the conversation.
+3. "Show in answer" in the reader's status row scrolls the conversation to the citation, moves focus to it and marks the sentence that cites it for 2.4 seconds. In the narrow sheet it closes the panel first. When the source was opened from a Markdown report, “Back to report passage” reopens the same revision and restores the clicked occurrence, focus and reader scroll position.
 4. Opening a chart or document from the answer and from the Charts & files list both end on that tab with the item open under "All work".
 
 The sentence mark is drawn with the CSS Custom Highlight API over the sentence `Intl.Segmenter` finds around the citation, so the answer's markup is not changed. Where the API is missing, the citation itself is marked.

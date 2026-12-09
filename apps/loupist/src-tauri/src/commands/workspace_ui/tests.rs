@@ -205,6 +205,9 @@ fn store_current_artifact(state: &AppState, owner: &str, thread: &str, revision:
         artifact.id.clone(),
         revision,
         ChatArtifactPayload::Markdown {
+            number_checks: Vec::new(),
+            checks_overflow: false,
+            draft: false,
             schema: "loupist-markdown/1".into(),
             markdown: format!("# Report {revision}"),
         },

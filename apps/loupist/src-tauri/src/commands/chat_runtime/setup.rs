@@ -1565,7 +1565,7 @@ fn commit_staged_chat_turn(
         chat.updated_at_ms = timestamp;
     }
     let checkpoint = |tx: &rusqlite::Transaction<'_>| {
-        if let Some(deep) = deep {
+        if let Some(deep) = &deep {
             crate::store::SqliteStore::checkpoint_deep_turn(
                 tx,
                 &request.thread_id,

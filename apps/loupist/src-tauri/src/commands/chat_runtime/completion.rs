@@ -591,7 +591,16 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
             .map(|(receipt, adjusted)| (receipt.message_id, adjusted))
             .collect::<BTreeMap<_, _>>();
         let as_of_report = capture.as_of_report(&on_event.tool_trace.snapshot());
-        let artifact_commits = snapshot!(capture.artifacts);
+        let mut artifact_commits = snapshot!(capture.artifacts);
+        for commit in &mut artifact_commits {
+            if let Err(error) = capture
+                .check_report(&mut commit.revision, &evidence_refs)
+                .await
+            {
+                *failure = Some(error.to_string());
+                return ControlFlow::Continue(());
+            }
+        }
         let artifact_refs = artifact_commits
             .iter()
             .map(|commit| commit.revision.artifact_ref(commit.artifact.title.clone()))
@@ -672,7 +681,17 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         progress_snapshot.save_activity = (!direct_completion).then(|| activity.clone());
         let progress_snapshot = Some(progress_snapshot);
         let mut completed_message = ChatMessage {
-            deep: on_event.deep_research(ChatMessageStatus::Complete),
+            deep: on_event
+                .deep_research(ChatMessageStatus::Complete)
+                .map(|mut deep| {
+                    deep.primary_report_ref = artifact_refs
+                        .iter()
+                        .find(|artifact| {
+                            artifact.kind == crate::chat::artifacts::ChatArtifactKind::Markdown
+                        })
+                        .cloned();
+                    deep
+                }),
             tool_refusals: on_event.tool_refusals(),
             performance: None,
             feedback: None,

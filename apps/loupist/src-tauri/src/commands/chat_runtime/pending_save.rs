@@ -217,7 +217,6 @@ impl StagedCommitV1 {
         Option<Vec<tokio::sync::OwnedMutexGuard<crate::custom_connections::service::Service>>>,
         CommandError,
     > {
-        use crate::custom_connections::{service, ConnectionError};
         let origins = self
             .taint
             .origin
@@ -225,34 +224,7 @@ impl StagedCommitV1 {
             .chain(self.sources.iter().filter_map(|s| s.custom_origin.as_ref()))
             .map(|origin| origin.connection_id.as_str())
             .collect::<std::collections::BTreeSet<_>>();
-        let mut guards = Vec::new();
-        if !origins.is_empty() {
-            let service = match service::for_state(state) {
-                Ok(service) => service,
-                Err(ConnectionError::Unavailable) => return Ok(None),
-                Err(_) => return Err(CommandError::internal("Connection policy unavailable")),
-            };
-            for id in origins {
-                let guard = match service.for_connection(id) {
-                    Ok(guard) => guard,
-                    Err(ConnectionError::InUse | ConnectionError::KeychainBusy) => {
-                        return Err(CommandError::new(
-                            "store_busy",
-                            "Connection settings are busy",
-                        ))
-                    }
-                    Err(ConnectionError::Configuration) => return Ok(None),
-                    Err(_) => return Err(CommandError::internal("Connection policy unavailable")),
-                };
-                if !guard.get(id, Some(owner)).is_ok_and(|c| {
-                    c.enabled && !c.pending && !c.needs_review && !c.dont_save_to_memory
-                }) {
-                    return Ok(None);
-                }
-                guards.push(guard);
-            }
-        }
-        Ok(Some(guards))
+        connection_guards(state, owner, origins)
     }
 
     fn validate(&self) -> Result<(), CommandError> {
@@ -988,4 +960,44 @@ fn pending_manifest_excludes_omitted_source_and_read_bytes() {
         .all(|read| matches!(&read.payload,AckedPayload::Source{bytes,..} if bytes.is_empty())));
     plan.taint.dont_save = true;
     assert!(plan.payload().is_err());
+}
+
+pub(super) fn connection_guards(
+    state: &AppState,
+    owner: &str,
+    origins: std::collections::BTreeSet<&str>,
+) -> Result<
+    Option<Vec<tokio::sync::OwnedMutexGuard<crate::custom_connections::service::Service>>>,
+    CommandError,
+> {
+    use crate::custom_connections::{service, ConnectionError};
+    let mut guards = Vec::new();
+    if !origins.is_empty() {
+        let service = match service::for_state(state) {
+            Ok(service) => service,
+            Err(ConnectionError::Unavailable) => return Ok(None),
+            Err(_) => return Err(CommandError::internal("Connection policy unavailable")),
+        };
+        for id in origins {
+            let guard = match service.for_connection(id) {
+                Ok(guard) => guard,
+                Err(ConnectionError::InUse | ConnectionError::KeychainBusy) => {
+                    return Err(CommandError::new(
+                        "store_busy",
+                        "Connection settings are busy",
+                    ))
+                }
+                Err(ConnectionError::Configuration) => return Ok(None),
+                Err(_) => return Err(CommandError::internal("Connection policy unavailable")),
+            };
+            if !guard
+                .get(id, Some(owner))
+                .is_ok_and(|c| c.enabled && !c.pending && !c.needs_review && !c.dont_save_to_memory)
+            {
+                return Ok(None);
+            }
+            guards.push(guard);
+        }
+    }
+    Ok(Some(guards))
 }

@@ -198,6 +198,9 @@ pub struct ChatMessageDto {
     pub deep: Option<crate::domain::ChatDeepResearch>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
+    pub continued_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub alert: Option<crate::domain::HomeAlert>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -865,6 +868,9 @@ impl From<crate::domain::ChatEvidenceRef> for ChatEvidenceViewDto {
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ChatArtifactViewDto {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub missing_evidence_ids: Vec<String>,
     pub artifact: ChatArtifact,
     pub revision: ChatArtifactRevision,
     pub chart_dataset: Option<ChartDataset>,
@@ -879,6 +885,7 @@ pub struct ChatArtifactViewDto {
 impl From<crate::chat::artifacts::ChatArtifactSnapshot> for ChatArtifactViewDto {
     fn from(snapshot: crate::chat::artifacts::ChatArtifactSnapshot) -> Self {
         Self {
+            missing_evidence_ids: snapshot.missing_evidence_ids(),
             artifact: snapshot.artifact,
             revision: snapshot.revision,
             chart_dataset: snapshot.chart_dataset,
@@ -1243,7 +1250,8 @@ pub(crate) fn chat_dto(chat: &ChatSession) -> Result<ChatThreadDto, CommandError
                 retry_after_seconds: message.retry_after_seconds,
                 delivery,
                 replaced_model: message.replaced_model.clone(),
-                deep: message.deep,
+                deep: message.deep.clone(),
+                continued_from: message.continued_from.clone(),
                 alert: message.alert.clone(),
 
                 vocabulary: message.vocabulary.clone(),

@@ -820,6 +820,14 @@
     "indicators": "Indicators: {{value1}}."
   },
   "artifactContent": {
+    "localDraft": "Local draft",
+    "sourceUnavailable": "A cited source is unavailable.",
+    "reportUnavailable": "The report revision is unavailable.",
+    "checkLimit": "The first 500 figures were checked. Later figures are unchecked.",
+    "exportMd": "Save Markdown",
+    "printReport": "Print / PDF",
+    "exportFailed": "Could not export this report.",
+    "backToPassage": "Back to report passage",
     "couldNotCopyThisDocumentTryAgain": "Could not copy this document. Try again.",
     "workView": "Work view",
     "preview": "Preview",

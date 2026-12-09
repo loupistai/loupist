@@ -35,6 +35,9 @@ async fn pending_save_crash_child() {
         ARTIFACT_ID.into(),
         1,
         ChatArtifactPayload::Markdown {
+            number_checks: Vec::new(),
+            checks_overflow: false,
+            draft: false,
             schema: "loupist-markdown/1".into(),
             markdown: "Capacity estimate from the notice.".into(),
         },

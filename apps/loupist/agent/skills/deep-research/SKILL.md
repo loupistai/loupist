@@ -47,7 +47,7 @@ established, as in any research.
 
 ## Deliver
 
-Publish the report with `artifact_publish`: the conclusion first, then the
+Publish the main report before any Markdown appendices. Publish the report with `artifact_publish`: the conclusion first, then the
 evidence for and against it, what remains open, and inline figure and claim
 citations linking each material finding in the report to this reply's
 evidence. Keep the accompanying chat summary concise—lead with the conclusion

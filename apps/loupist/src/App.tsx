@@ -431,7 +431,6 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   const exportThread = (thread: ChatThread, format: "md" | "pdf" = "md") => {
     const loupistName = loupists.find((item) => item.id === thread.loupist_id)?.name ?? "";
     void resolveThreadExportContext(bridge, thread.loupist_id, thread, threads)
-      .catch(() => undefined)
       .then((context) => {
         if (format === "pdf") {
           return printChat(thread, loupistName, context).catch((cause) => reportChatFileFailure(cause, i18n.t("app:app.couldNotPrint")));
@@ -441,7 +440,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
           kind: "md" as const,
           bytes: utf8Bytes(chatMarkdown(thread, loupistName, Date.now(), { context })),
         })).then((saved) => { if (saved == null) return; }, (cause) => reportChatFileFailure(cause, i18n.t("app:app.couldNotExport")));
-      });
+      }).catch(cause => reportChatFileFailure(cause, i18n.t("app:app.couldNotExport")));
   };
   const activeExportThread = threads.find((thread) => thread.id === activeThreadId && thread.messages.length > 0);
   useAppShortcuts({
