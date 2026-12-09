@@ -20,6 +20,34 @@ export function researchSessionPendingQueue<T extends { id: string }>(
   };
 }
 
+/**
+ * Moves one visible row by `offset` among the rows on screen.
+ * A hidden starting item stays in its stored slot, so the move skips it
+ * instead of trading places with it. An unknown id, a zero offset, or a
+ * destination past either visible end leaves the list unchanged.
+ */
+export function moveVisibleQueuedItem<T extends { id: string }>(
+  items: readonly T[],
+  id: string,
+  offset: number,
+  hiddenId?: string | null,
+): T[] {
+  if (offset === 0) return items.slice();
+  const slots: number[] = [];
+  for (let index = 0; index < items.length; index += 1) {
+    if (items[index]!.id !== hiddenId) slots.push(index);
+  }
+  const from = slots.findIndex((index) => items[index]!.id === id);
+  const to = from + offset;
+  if (from < 0 || to < 0 || to >= slots.length) return items.slice();
+  const visible = slots.map((index) => items[index]!);
+  const [moved] = visible.splice(from, 1);
+  visible.splice(to, 0, moved!);
+  const next = items.slice();
+  for (let slot = 0; slot < slots.length; slot += 1) next[slots[slot]!] = visible[slot]!;
+  return next;
+}
+
 /** Draws the starting turn until the live transcript carries the same client id. */
 export function withStartingResearchTurn(
   messages: ChatMessage[],

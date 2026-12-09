@@ -9,7 +9,7 @@ import type { WatchHostedRun } from "../chat/useHostedRun";
 import { useChatMap } from "./workspace/ChatMapContext";
 import type { LoupistUIMessage } from "../chat/ai-sdk";
 import { OFFLINE_WAIT, type QueueHold } from "../chat/draftSession";
-import { researchSessionPendingQueue, withStartingResearchTurn } from "../chat/researchQueue";
+import { moveVisibleQueuedItem, researchSessionPendingQueue, withStartingResearchTurn } from "../chat/researchQueue";
 import type {
   ChatArtifactRef,
   ChatMessage,
@@ -618,15 +618,9 @@ export function ChatView({
             holdReason={holdReason}
             onRemove={(id) => { submission.removeQueuedItem(activeThread.id, id); }}
             onEdit={(id, text) => { submission.editQueuedItem(activeThread.id, id, text); }}
-            onMove={(id, offset) => submission.updateQueued(activeThread.id, (items) => {
-              const index = items.findIndex((item) => item.id === id);
-              const nextIndex = index + offset;
-              if (index < 0 || nextIndex < 0 || nextIndex >= items.length) return items;
-              const next = [...items];
-              const [moved] = next.splice(index, 1);
-              next.splice(nextIndex, 0, moved!);
-              return next;
-            })}
+            onMove={(id, offset) => submission.updateQueued(activeThread.id, (items) => (
+              moveVisibleQueuedItem(items, id, offset, researchQueue?.starting?.id)
+            ))}
             onSendNow={submission.sendQueuedNow}
             onSteer={submission.steerQueued}
             canSendNow={!run.isRunning && workspaceAvailable && selectedModelAvailable}
