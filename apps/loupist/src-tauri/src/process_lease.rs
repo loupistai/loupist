@@ -101,6 +101,9 @@ pub enum ProcessLeaseError {
     LimitExceeded,
     #[error("leased process identity does not match the live process")]
     IdentityMismatch,
+    #[cfg(all(unix, any(target_os = "macos", test)))]
+    #[error("live process failed post-exec signature verification")]
+    VerificationFailed,
     #[cfg(unix)]
     #[error("a process group exists without a verifiable leased leader")]
     UnknownProcessGroup,
@@ -139,10 +142,28 @@ struct StartIdentity {
 #[cfg(unix)]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-struct ExecutableIdentity {
-    device: u64,
-    inode: u64,
-    path_sha256: String,
+pub(crate) struct ExecutableIdentity {
+    pub(crate) device: u64,
+    pub(crate) inode: u64,
+    pub(crate) path_sha256: String,
+}
+
+#[cfg(all(unix, any(target_os = "macos", test)))]
+impl ExecutableIdentity {
+    /// Captures the immutable `(device, inode, canonical path digest)` from an
+    /// already-opened regular file descriptor so lease registration never has to
+    /// re-stat a mutable pathname on disk.
+    pub(crate) fn from_open_file(canonical_path: &Path, file: &fs::File) -> io::Result<Self> {
+        let metadata = file.metadata()?;
+        if !metadata.is_file() {
+            return Err(io::Error::from(io::ErrorKind::InvalidData));
+        }
+        Ok(Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            path_sha256: hash_path(canonical_path),
+        })
+    }
 }
 
 #[cfg(unix)]
@@ -444,6 +465,57 @@ impl ChildProcessLease {
             process_group_id,
             start: observed.identity.start,
             executable: observed.identity.executable,
+        };
+        let file_name = lease_file_name(&nonce);
+        write_record_atomically(directory, &file_name, &record)?;
+        Ok(Self {
+            directory: directory.to_path_buf(),
+            file_name,
+        })
+    }
+
+    /// Registers a durable lease bound directly to a pre-verified open-file
+    /// [`ExecutableIdentity`] and a caller-supplied live-PID cryptographic
+    /// verifier (e.g. macOS `Security.framework` `SecCodeCheckValidity` +
+    /// `CDHash` check). Never re-reads `fs::metadata` on a mutable pathname.
+    #[cfg(all(unix, any(target_os = "macos", test)))]
+    pub(crate) fn register_verified(
+        directory: &Path,
+        kind: ProcessKind,
+        leader_pid: i32,
+        process_group_id: i32,
+        expected: &ExecutableIdentity,
+        verify_live: impl FnOnce(i32) -> Result<(), ProcessLeaseError>,
+    ) -> Result<Self, ProcessLeaseError> {
+        if leader_pid <= 1 || process_group_id != leader_pid {
+            return Err(ProcessLeaseError::InvalidRecord);
+        }
+        prepare_lease_directory(directory)?;
+        let observed = query_process(leader_pid)?
+            .filter(|process| !process.zombie)
+            .ok_or(ProcessLeaseError::IdentityMismatch)?;
+        if observed.identity.process_group_id != process_group_id
+            || observed.identity.executable != *expected
+        {
+            return Err(ProcessLeaseError::IdentityMismatch);
+        }
+        verify_live(leader_pid)?;
+        let confirmed = query_process(leader_pid)?
+            .filter(|process| !process.zombie)
+            .ok_or(ProcessLeaseError::IdentityMismatch)?;
+        if confirmed.identity != observed.identity {
+            return Err(ProcessLeaseError::IdentityMismatch);
+        }
+
+        let nonce = Uuid::new_v4().simple().to_string();
+        let record = ProcessLeaseRecord {
+            schema: LEASE_SCHEMA,
+            nonce: nonce.clone(),
+            kind,
+            leader_pid,
+            process_group_id,
+            start: confirmed.identity.start,
+            executable: confirmed.identity.executable,
         };
         let file_name = lease_file_name(&nonce);
         write_record_atomically(directory, &file_name, &record)?;

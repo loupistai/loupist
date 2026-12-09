@@ -337,10 +337,7 @@ fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<
     let mut output = File::create_new(&executable)?;
     control::copy_verified(OfficialClient::Agy, installed, &mut output).map_err(|e| {
         if e.kind() == io::ErrorKind::InvalidData {
-            io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!("Windows client digest verification: {e}"),
-            )
+            control::unsupported_client_error()
         } else {
             io::Error::new(e.kind(), format!("Windows client digest verification: {e}"))
         }

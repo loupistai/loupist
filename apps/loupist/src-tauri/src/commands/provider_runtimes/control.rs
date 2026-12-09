@@ -18,11 +18,37 @@ const AGY_BUNDLE_IDENTIFIER: &str = "cli";
 #[cfg(any(target_os = "macos", test))]
 const CS_RUNTIME_FLAG: u32 = 0x10000;
 #[cfg(target_os = "macos")]
+const CS_VALID_FLAG: u32 = 0x1;
+#[cfg(target_os = "macos")]
+const MACOS_AGY_REQUIREMENT_EXPR: &str = r#"anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "EQHXZ8M8AV" and identifier "cli""#;
+#[cfg(target_os = "macos")]
 const MACOS_AGY_REQUIREMENT: &str = r#"=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "EQHXZ8M8AV" and identifier "cli""#;
 #[cfg(target_os = "macos")]
 const CODESIGN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
 #[cfg(target_os = "macos")]
 const CODESIGN_DISPLAY_LIMIT: u64 = 128 * 1024;
+
+#[derive(Debug)]
+struct UnsupportedClientError;
+
+impl std::fmt::Display for UnsupportedClientError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("official client verification failed")
+    }
+}
+
+impl std::error::Error for UnsupportedClientError {}
+
+#[cfg(any(target_os = "macos", windows, test))]
+pub(super) fn unsupported_client_error() -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, UnsupportedClientError)
+}
+
+pub(super) fn is_unsupported_client_error(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<UnsupportedClientError>())
+}
 
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -205,14 +231,31 @@ fn copy_bounded(mut source: std::fs::File, mut target: impl io::Write) -> io::Re
     Ok(())
 }
 
+/// Verified, pinned staged macOS `agy` binary. Holding `pinned` open prevents
+/// `(device, inode)` reuse while the child runs, and `identity` + `cdhash` bind
+/// post-exec live PID verification and durable lease registration to the exact
+/// verified executable without re-stating mutable pathnames.
+#[cfg(target_os = "macos")]
+#[derive(Debug)]
+pub(super) struct VerifiedStagedBinary {
+    pub(super) path: std::path::PathBuf,
+    pub(super) identity: crate::process_lease::ExecutableIdentity,
+    pub(super) cdhash: Vec<u8>,
+    pub(super) pinned: std::fs::File,
+}
+
 /// TOCTOU-safe staging and verification for macOS `agy`: copies the regular
 /// source file into the private `staged` path first, removes write permission
-/// (`0o500`), then verifies the staged file's Mach-O executable header, Apple
-/// Developer ID signature (`EQHXZ8M8AV`, identifier `cli`), and Hardened
-/// Runtime flag before returning. On any verification error, deletes `staged`.
+/// (`0o500`), opens and pins the staged descriptor, then verifies the staged
+/// file's Mach-O executable header, Apple Developer ID signature (`EQHXZ8M8AV`,
+/// identifier `cli`), Hardened Runtime flag, and `CDHash` before returning.
+/// Re-checks `(dev, ino)` after `codesign` and deletes `staged` on any error.
 #[cfg(target_os = "macos")]
-pub(super) fn stage_verified_macos_agy(installed: &Path, staged: &Path) -> io::Result<()> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+pub(super) fn stage_verified_macos_agy(
+    installed: &Path,
+    staged: &Path,
+) -> io::Result<VerifiedStagedBinary> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     let source = open_installed_client(OfficialClient::Agy, installed)?;
     let mut output = std::fs::OpenOptions::new()
         .write(true)
@@ -229,30 +272,44 @@ pub(super) fn stage_verified_macos_agy(installed: &Path, staged: &Path) -> io::R
         let _ = std::fs::remove_file(staged);
         return Err(error);
     }
-    let verify_result = (|| -> io::Result<()> {
+    let verify_result = (|| -> io::Result<VerifiedStagedBinary> {
         std::fs::set_permissions(staged, std::fs::Permissions::from_mode(0o500))?;
-        if staged.canonicalize()? != staged {
+        let canonical = staged.canonicalize()?;
+        if canonical != staged {
             return Err(invalid());
         }
-        verify_macos_agy_binary(staged)
+        let mut pinned = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(&canonical)?;
+        let identity =
+            crate::process_lease::ExecutableIdentity::from_open_file(&canonical, &pinned)?;
+        let cdhash = verify_macos_agy_binary(&canonical, &mut pinned)?;
+        let post_meta = std::fs::symlink_metadata(&canonical)?;
+        if !post_meta.is_file()
+            || post_meta.dev() != identity.device
+            || post_meta.ino() != identity.inode
+        {
+            return Err(invalid());
+        }
+        Ok(VerifiedStagedBinary {
+            path: canonical,
+            identity,
+            cdhash,
+            pinned,
+        })
     })();
-    if let Err(error) = verify_result {
+    if verify_result.is_err() {
         let _ = std::fs::remove_file(staged);
-        return Err(error);
     }
-    Ok(())
+    verify_result
 }
 
 #[cfg(target_os = "macos")]
-fn verify_macos_agy_binary(staged: &Path) -> io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
+fn verify_macos_agy_binary(staged: &Path, pinned: &mut std::fs::File) -> io::Result<Vec<u8>> {
     use std::process::{Command, Stdio};
 
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(staged)?;
-    verify_native_macho_executable(&mut file, native_macho_cpu_type()?)?;
+    verify_native_macho_executable(pinned, native_macho_cpu_type()?)?;
 
     let status = crate::process_lease::macos_commands::status_with_timeout(
         Command::new("/usr/bin/codesign")
@@ -283,6 +340,233 @@ fn verify_macos_agy_binary(staged: &Path) -> io::Result<()> {
         &String::from_utf8_lossy(&output.stderr),
         native_macho_arch()?,
     )
+}
+
+/// Cryptographically verifies a live running macOS child PID via Apple's
+/// `Security.framework` (`SecCodeCopyGuestWithAttributes`, `SecCodeCheckValidity`,
+/// and `SecCodeCopySigningInformation`), binding execution to the XNU kernel's
+/// live `cs_blob` (`CS_VALID | CS_RUNTIME`, Google LLC `EQHXZ8M8AV`, identifier
+/// `cli`, and exact 20-byte `CDHash` match against the pre-verified binary).
+#[cfg(target_os = "macos")]
+pub(super) fn verify_live_macos_agy_pid(pid: i32, expected_cdhash: &[u8]) -> io::Result<()> {
+    use std::{
+        ffi::{c_char, c_void, CStr, CString},
+        ptr,
+    };
+
+    if pid <= 1 || expected_cdhash.len() != 20 {
+        return Err(invalid());
+    }
+
+    type CFRef = *const c_void;
+    const K_CF_NUMBER_SINT32_TYPE: isize = 3;
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    const K_SEC_CS_DEFAULT_FLAGS: u32 = 0;
+    const K_SEC_CS_STRICT_VALIDATE: u32 = 0x10;
+    const K_SEC_CS_SIGNING_INFORMATION: u32 = 0x2;
+    const K_SEC_CS_DYNAMIC_INFORMATION: u32 = 0x8;
+    const ERR_SEC_SUCCESS: i32 = 0;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFTypeDictionaryKeyCallBacks: c_void;
+        static kCFTypeDictionaryValueCallBacks: c_void;
+        fn CFNumberCreate(allocator: CFRef, the_type: isize, value_ptr: *const c_void) -> CFRef;
+        fn CFNumberGetValue(number: CFRef, the_type: isize, value_ptr: *mut c_void) -> u8;
+        fn CFDictionaryCreate(
+            allocator: CFRef,
+            keys: *const CFRef,
+            values: *const CFRef,
+            num_values: isize,
+            key_callbacks: *const c_void,
+            value_callbacks: *const c_void,
+        ) -> CFRef;
+        fn CFDictionaryGetValue(dict: CFRef, key: CFRef) -> CFRef;
+        fn CFStringCreateWithCString(
+            allocator: CFRef,
+            c_str: *const c_char,
+            encoding: u32,
+        ) -> CFRef;
+        fn CFStringGetCString(
+            the_string: CFRef,
+            buffer: *mut c_char,
+            buffer_size: isize,
+            encoding: u32,
+        ) -> u8;
+        fn CFDataGetLength(the_data: CFRef) -> isize;
+        fn CFDataGetBytePtr(the_data: CFRef) -> *const u8;
+        fn CFRelease(cf: CFRef);
+    }
+
+    #[link(name = "Security", kind = "framework")]
+    extern "C" {
+        static kSecGuestAttributePid: CFRef;
+        static kSecCodeInfoTeamIdentifier: CFRef;
+        static kSecCodeInfoIdentifier: CFRef;
+        static kSecCodeInfoFlags: CFRef;
+        static kSecCodeInfoStatus: CFRef;
+        static kSecCodeInfoUnique: CFRef;
+        fn SecCodeCopyGuestWithAttributes(
+            host: CFRef,
+            attributes: CFRef,
+            flags: u32,
+            guest: *mut CFRef,
+        ) -> i32;
+        fn SecRequirementCreateWithString(text: CFRef, flags: u32, requirement: *mut CFRef) -> i32;
+        fn SecCodeCheckValidity(code: CFRef, flags: u32, requirement: CFRef) -> i32;
+        fn SecCodeCopySigningInformation(code: CFRef, flags: u32, information: *mut CFRef) -> i32;
+    }
+
+    struct OwnedCf(CFRef);
+    impl OwnedCf {
+        fn new(ptr: CFRef) -> io::Result<Self> {
+            if ptr.is_null() {
+                Err(invalid())
+            } else {
+                Ok(Self(ptr))
+            }
+        }
+    }
+    impl Drop for OwnedCf {
+        fn drop(&mut self) {
+            // SAFETY: OwnedCf exclusively owns one non-null Create/Copy CFRef.
+            unsafe { CFRelease(self.0) };
+        }
+    }
+
+    let read_cf_string = |value: CFRef| -> io::Result<String> {
+        if value.is_null() {
+            return Err(invalid());
+        }
+        let mut buf = [0_i8; 256];
+        // SAFETY: `value` is a non-null CFStringRef borrowed from `info`, and `buf`
+        // has writable capacity `buf.len()`.
+        let ok = unsafe {
+            CFStringGetCString(
+                value,
+                buf.as_mut_ptr(),
+                buf.len() as isize,
+                K_CF_STRING_ENCODING_UTF8,
+            )
+        };
+        if ok == 0 {
+            return Err(invalid());
+        }
+        // SAFETY: CFStringGetCString writes a NUL-terminated UTF-8 C string on success.
+        unsafe { CStr::from_ptr(buf.as_ptr()) }
+            .to_str()
+            .map(str::to_owned)
+            .map_err(|_| invalid())
+    };
+
+    let read_cf_u32 = |value: CFRef| -> io::Result<u32> {
+        if value.is_null() {
+            return Err(invalid());
+        }
+        let mut out: i32 = 0;
+        // SAFETY: `value` is a non-null CFNumberRef and `out` is a writable i32.
+        let ok = unsafe {
+            CFNumberGetValue(
+                value,
+                K_CF_NUMBER_SINT32_TYPE,
+                (&mut out as *mut i32).cast::<c_void>(),
+            )
+        };
+        if ok == 0 {
+            return Err(invalid());
+        }
+        Ok(out as u32)
+    };
+
+    // SAFETY: All pointers passed to CoreFoundation/Security are valid for the
+    // duration of each call, and every returned Create/Copy handle is wrapped in
+    // OwnedCf for deterministic CFRelease on drop.
+    unsafe {
+        let pid_num = OwnedCf::new(CFNumberCreate(
+            ptr::null(),
+            K_CF_NUMBER_SINT32_TYPE,
+            (&pid as *const i32).cast::<c_void>(),
+        ))?;
+        let keys = [kSecGuestAttributePid];
+        let vals = [pid_num.0];
+        let attrs = OwnedCf::new(CFDictionaryCreate(
+            ptr::null(),
+            keys.as_ptr(),
+            vals.as_ptr(),
+            1,
+            &kCFTypeDictionaryKeyCallBacks,
+            &kCFTypeDictionaryValueCallBacks,
+        ))?;
+
+        let mut guest_raw: CFRef = ptr::null();
+        if SecCodeCopyGuestWithAttributes(
+            ptr::null(),
+            attrs.0,
+            K_SEC_CS_DEFAULT_FLAGS,
+            &mut guest_raw,
+        ) != ERR_SEC_SUCCESS
+        {
+            return Err(invalid());
+        }
+        let guest = OwnedCf::new(guest_raw)?;
+
+        let req_c = CString::new(MACOS_AGY_REQUIREMENT_EXPR).map_err(|_| invalid())?;
+        let req_cf = OwnedCf::new(CFStringCreateWithCString(
+            ptr::null(),
+            req_c.as_ptr(),
+            K_CF_STRING_ENCODING_UTF8,
+        ))?;
+        let mut req_raw: CFRef = ptr::null();
+        if SecRequirementCreateWithString(req_cf.0, K_SEC_CS_DEFAULT_FLAGS, &mut req_raw)
+            != ERR_SEC_SUCCESS
+        {
+            return Err(invalid());
+        }
+        let req = OwnedCf::new(req_raw)?;
+
+        if SecCodeCheckValidity(guest.0, K_SEC_CS_STRICT_VALIDATE, req.0) != ERR_SEC_SUCCESS {
+            return Err(invalid());
+        }
+
+        let mut info_raw: CFRef = ptr::null();
+        if SecCodeCopySigningInformation(
+            guest.0,
+            K_SEC_CS_SIGNING_INFORMATION | K_SEC_CS_DYNAMIC_INFORMATION,
+            &mut info_raw,
+        ) != ERR_SEC_SUCCESS
+        {
+            return Err(invalid());
+        }
+        let info = OwnedCf::new(info_raw)?;
+
+        let team = read_cf_string(CFDictionaryGetValue(info.0, kSecCodeInfoTeamIdentifier))?;
+        let ident = read_cf_string(CFDictionaryGetValue(info.0, kSecCodeInfoIdentifier))?;
+        let flags = read_cf_u32(CFDictionaryGetValue(info.0, kSecCodeInfoFlags))?;
+        let dynamic_status = read_cf_u32(CFDictionaryGetValue(info.0, kSecCodeInfoStatus))?;
+
+        let unique_ref = CFDictionaryGetValue(info.0, kSecCodeInfoUnique);
+        if unique_ref.is_null() {
+            return Err(invalid());
+        }
+        let len = CFDataGetLength(unique_ref);
+        let ptr = CFDataGetBytePtr(unique_ref);
+        if len != expected_cdhash.len() as isize || ptr.is_null() {
+            return Err(invalid());
+        }
+        let live_cdhash = std::slice::from_raw_parts(ptr, len as usize);
+
+        let required_dynamic = CS_VALID_FLAG | CS_RUNTIME_FLAG;
+        if team != GOOGLE_TEAM_ID
+            || ident != AGY_BUNDLE_IDENTIFIER
+            || (flags & CS_RUNTIME_FLAG) == 0
+            || (dynamic_status & required_dynamic) != required_dynamic
+            || live_cdhash != expected_cdhash
+        {
+            return Err(invalid());
+        }
+    }
+
+    Ok(())
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -388,11 +672,13 @@ fn verify_native_macho_executable<R: io::Read + io::Seek>(
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn parse_macos_agy_display(details: &str, expected_arch: &str) -> io::Result<()> {
+fn parse_macos_agy_display(details: &str, expected_arch: &str) -> io::Result<Vec<u8>> {
     let mut team_matches = 0usize;
     let mut id_matches = 0usize;
     let mut format_matches = 0usize;
     let mut cd_matches = 0usize;
+    let mut cdhash_matches = 0usize;
+    let mut cdhash = Vec::new();
     let mut runtime_enabled = false;
 
     for line in details.lines() {
@@ -414,6 +700,12 @@ fn parse_macos_agy_display(details: &str, expected_arch: &str) -> io::Result<()>
                 return Err(invalid());
             }
             format_matches += 1;
+        } else if let Some(raw_hash) = line.strip_prefix("CDHash=") {
+            if raw_hash.len() != 40 || !raw_hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(invalid());
+            }
+            cdhash = hex::decode(raw_hash).map_err(|_| invalid())?;
+            cdhash_matches += 1;
         } else if line.starts_with("CodeDirectory ") {
             cd_matches += 1;
             let flags = line
@@ -431,9 +723,11 @@ fn parse_macos_agy_display(details: &str, expected_arch: &str) -> io::Result<()>
         && id_matches == 1
         && format_matches == 1
         && cd_matches == 1
+        && cdhash_matches == 1
+        && cdhash.len() == 20
         && runtime_enabled
     {
-        Ok(())
+        Ok(cdhash)
     } else {
         Err(invalid())
     }
@@ -446,16 +740,13 @@ pub(super) fn copy_verified(
 ) -> io::Result<()> {
     #[cfg(target_os = "macos")]
     if matches!(client, OfficialClient::Agy) {
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::io::Seek;
         let temp = crate::fs::artifact_trust::private_temporary_directory("loupist-agy-verify-")
             .map_err(io::Error::other)?;
         let staged = temp.path().join("client");
-        stage_verified_macos_agy(installed, &staged)?;
-        let verified = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-            .open(&staged)?;
-        return copy_bounded(verified, target);
+        let mut verified = stage_verified_macos_agy(installed, &staged)?;
+        verified.pinned.seek(io::SeekFrom::Start(0))?;
+        return copy_bounded(verified.pinned, target);
     }
 
     use sha2::{Sha256, Sha512};
@@ -529,8 +820,14 @@ Executable=/tmp/client\n\
 Identifier=cli\n\
 Format=Mach-O thin (arm64)\n\
 CodeDirectory v=20500 size=513519 flags=0x10000(runtime) hashes=16042+2 location=embedded\n\
+CDHash=d9684bcf954aed0269e3085303f41fbcd5e43642\n\
 TeamIdentifier=EQHXZ8M8AV\n";
-        parse_macos_agy_display(valid, "arm64").unwrap();
+        let cdhash = parse_macos_agy_display(valid, "arm64").unwrap();
+        assert_eq!(cdhash.len(), 20);
+        assert_eq!(
+            hex::encode(&cdhash),
+            "d9684bcf954aed0269e3085303f41fbcd5e43642"
+        );
 
         let valid_combined_flags = valid
             .replace("flags=0x10000(runtime)", "flags=0x10200(kill,runtime)")
@@ -545,6 +842,12 @@ TeamIdentifier=EQHXZ8M8AV\n";
             valid.replace("Identifier=cli", "Identifier=other"),
             valid.replace("Format=Mach-O thin (arm64)", "Format=Mach-O thin (x86_64)"),
             valid.replace("Format=Mach-O thin (arm64)", "Format=bundle"),
+            valid.replace("CDHash=d9684bcf954aed0269e3085303f41fbcd5e43642\n", ""),
+            valid.replace(
+                "CDHash=d9684bcf954aed0269e3085303f41fbcd5e43642",
+                "CDHash=short",
+            ),
+            format!("{valid}CDHash=d9684bcf954aed0269e3085303f41fbcd5e43642\n"),
             format!("{valid}TeamIdentifier=EQHXZ8M8AV\n"),
             format!("{valid}Identifier=cli\n"),
             valid.replace("TeamIdentifier=EQHXZ8M8AV\n", ""),
@@ -686,7 +989,8 @@ TeamIdentifier=EQHXZ8M8AV\n";
             .unwrap();
         let root = dir.path().canonicalize().unwrap();
         let staged = root.join("client");
-        stage_verified_macos_agy(&installed, &staged).unwrap();
+        let verified = stage_verified_macos_agy(&installed, &staged).unwrap();
+        assert_eq!(verified.cdhash.len(), 20);
         assert_eq!(
             std::fs::metadata(&staged).unwrap().permissions().mode() & 0o777,
             0o500
@@ -714,5 +1018,117 @@ TeamIdentifier=EQHXZ8M8AV\n";
         let error = stage_verified_macos_agy(&tampered, &tampered_staged).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(!tampered_staged.exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn live_pid_verification_and_verified_lease_reject_swapped_or_unverified_binary() {
+        use crate::process_lease::{
+            ExecutableIdentity, OwnedProcessGroup, ProcessKind, ProcessLeaseError,
+        };
+        use std::os::unix::process::CommandExt;
+
+        let dir = crate::fs::artifact_trust::private_temporary_directory("loupist-live-pid-test-")
+            .unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let leases = root.join("leases");
+        crate::process_lease::prepare_lease_directory(&leases).unwrap();
+
+        // Build two distinct ad-hoc binaries with identifier="cli" + Hardened Runtime
+        // to simulate a same-UID pathname swap between staging and execve.
+        let src = root.join("sleeper.c");
+        std::fs::write(
+            &src,
+            b"#include <unistd.h>\nint main(void){sleep(10);return 0;}\n",
+        )
+        .unwrap();
+        let original = root.join("client");
+        assert!(std::process::Command::new("/usr/bin/cc")
+            .arg(&src)
+            .arg("-o")
+            .arg(&original)
+            .status()
+            .unwrap()
+            .success());
+        assert!(std::process::Command::new("/usr/bin/codesign")
+            .args([
+                "--force",
+                "--sign",
+                "-",
+                "--identifier",
+                "cli",
+                "--options",
+                "runtime",
+            ])
+            .arg(&original)
+            .status()
+            .unwrap()
+            .success());
+
+        // Capture the pre-swap open-file identity (keeps original inode pinned).
+        let pinned_original = std::fs::File::open(&original).unwrap();
+        let expected_original =
+            ExecutableIdentity::from_open_file(&original, &pinned_original).unwrap();
+
+        // Simulate same-UID attacker replacing `client` with a freshly created binary.
+        let replacement = root.join("replacement");
+        std::fs::copy(&original, &replacement).unwrap();
+        std::fs::rename(&replacement, &original).unwrap();
+
+        let mut cmd = std::process::Command::new(&original);
+        cmd.process_group(0);
+        let (mut child, group) = OwnedProcessGroup::spawn_std(&mut cmd).unwrap();
+        let pid = child.id() as i32;
+
+        // 1. Live Security.framework verification must reject the ad-hoc `cli` process.
+        assert_eq!(
+            verify_live_macos_agy_pid(pid, &[0xaa; 20])
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+
+        // 2. Verified lease registration against the pre-swap open-file identity
+        //    must reject the swapped binary with IdentityMismatch without calling
+        //    fs::metadata on the now-swapped path (and must write zero lease files).
+        let err = group
+            .register_verified_lease(
+                &leases,
+                ProcessKind::OfficialClient,
+                &expected_original,
+                |_| Ok(()),
+            )
+            .unwrap_err();
+        assert!(
+            matches!(err, ProcessLeaseError::IdentityMismatch),
+            "{err:?}"
+        );
+
+        // 3. Even if the (dev, ino) matches the running ad-hoc binary, failing
+        //    live Security.framework verification must abort with VerificationFailed
+        //    and write zero lease files.
+        let running_file = std::fs::File::open(&original).unwrap();
+        let running_identity =
+            ExecutableIdentity::from_open_file(&original, &running_file).unwrap();
+        let err = group
+            .register_verified_lease(
+                &leases,
+                ProcessKind::OfficialClient,
+                &running_identity,
+                |live_pid| {
+                    verify_live_macos_agy_pid(live_pid, &[0xaa; 20])
+                        .map_err(|_| ProcessLeaseError::VerificationFailed)
+                },
+            )
+            .unwrap_err();
+        assert!(
+            matches!(err, ProcessLeaseError::VerificationFailed),
+            "{err:?}"
+        );
+
+        assert_eq!(std::fs::read_dir(&leases).unwrap().count(), 0);
+        group.kill().unwrap();
+        let _ = child.wait();
+        group.disarm();
     }
 }

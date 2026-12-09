@@ -379,6 +379,36 @@ fn invalid() -> io::Error {
 #[error("Google account request failed")]
 pub(super) struct AccountError(pub crate::pi::provider_failure::ProviderFailure);
 
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug)]
+struct TransientLoopbackBindError;
+
+#[cfg(any(target_os = "macos", test))]
+impl std::fmt::Display for TransientLoopbackBindError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("transient macOS Seatbelt loopback bind denial")
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl std::error::Error for TransientLoopbackBindError {}
+
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn is_transient_loopback_bind(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<TransientLoopbackBindError>())
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn is_macos_loopback_bind_rpc_error(error: &Value) -> bool {
+    if error["code"].as_i64() != Some(-32603) {
+        return false;
+    }
+    let message = error["message"].as_str().unwrap_or_default();
+    message.contains("listen tcp 127.0.0.1:") && message.contains("operation not permitted")
+}
+
 fn authentication_required(error: &Value) -> bool {
     error["code"] == -32000 && error["message"].as_str() == Some("Authentication required")
 }
@@ -553,6 +583,13 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
                     other => other,
                 }
             };
+            #[cfg(any(target_os = "macos", test))]
+            if is_macos_loopback_bind_rpc_error(error) {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrNotAvailable,
+                    TransientLoopbackBindError,
+                ));
+            }
             return Err(if authentication_required(error) {
                 io::Error::new(io::ErrorKind::PermissionDenied, AccountError(failure))
             } else {
@@ -650,6 +687,8 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
     ) -> io::Result<()> {
         match self.open_session(directory).await {
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(()),
+            #[cfg(any(target_os = "macos", test))]
+            Err(error) if is_transient_loopback_bind(&error) => Err(error),
             _ => Err(invalid()),
         }
     }
@@ -1234,62 +1273,76 @@ mod tests {
         peer.await.unwrap();
 
         // 2. configure: config_option_update during select_model / select_thinking succeeds,
-        //    then drift during session/prompt STILL fails closed after selected_model is locked.
-        let (client_io, server_io) = duplex(32 * 1024);
-        let (r, w) = split(client_io);
-        let mut client = Acp::new(BufReader::new(r), w);
-        let (r, mut w) = split(server_io);
-        let peer = tokio::spawn(async move {
-            let mut lines = BufReader::new(r).lines();
-            let init: Value =
-                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
-            emit(&mut w, json!({"jsonrpc":"2.0","id":init["id"],"result":{"protocolVersion":1,"authMethods":[{"id":"oauth-personal"}]}})).await;
+        //    then pure model drift (thought unchanged) AND pure thinking drift (model unchanged)
+        //    during session/prompt each independently fail closed after configure() locks them.
+        for (session_id, drifted_options) in [
+            (
+                "s-model-drift",
+                config_options("gemini-fixed", Some("high")),
+            ),
+            (
+                "s-thought-drift",
+                config_options("gemini-think", Some("low")),
+            ),
+        ] {
+            let (client_io, server_io) = duplex(32 * 1024);
+            let (r, w) = split(client_io);
+            let mut client = Acp::new(BufReader::new(r), w);
+            let (r, mut w) = split(server_io);
+            let peer = tokio::spawn(async move {
+                let mut lines = BufReader::new(r).lines();
+                let init: Value =
+                    serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                emit(&mut w, json!({"jsonrpc":"2.0","id":init["id"],"result":{"protocolVersion":1,"authMethods":[{"id":"oauth-personal"}]}})).await;
 
-            let open: Value =
-                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
-            emit(&mut w, json!({"jsonrpc":"2.0","id":open["id"],"result":{"sessionId":"s-turn","configOptions":config_options("gemini-fixed", None)}})).await;
+                let open: Value =
+                    serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                emit(&mut w, json!({"jsonrpc":"2.0","id":open["id"],"result":{"sessionId":session_id,"configOptions":config_options("gemini-fixed", None)}})).await;
 
-            let set_model: Value =
-                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
-            let after_model = config_options("gemini-think", Some("low"));
-            emit(&mut w, json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-turn","update":{"sessionUpdate":"config_option_update","configOptions":after_model}}})).await;
-            emit(&mut w, json!({"jsonrpc":"2.0","id":set_model["id"],"result":{"configOptions":after_model}})).await;
+                let set_model: Value =
+                    serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                let after_model = config_options("gemini-think", Some("low"));
+                emit(&mut w, json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":session_id,"update":{"sessionUpdate":"config_option_update","configOptions":after_model}}})).await;
+                emit(&mut w, json!({"jsonrpc":"2.0","id":set_model["id"],"result":{"configOptions":after_model}})).await;
 
-            let set_thought: Value =
-                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
-            let after_thought = config_options("gemini-think", Some("high"));
-            emit(&mut w, json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-turn","update":{"sessionUpdate":"config_option_update","configOptions":after_thought}}})).await;
-            emit(&mut w, json!({"jsonrpc":"2.0","id":set_thought["id"],"result":{"configOptions":after_thought}})).await;
+                let set_thought: Value =
+                    serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                let after_thought = config_options("gemini-think", Some("high"));
+                emit(&mut w, json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":session_id,"update":{"sessionUpdate":"config_option_update","configOptions":after_thought}}})).await;
+                emit(&mut w, json!({"jsonrpc":"2.0","id":set_thought["id"],"result":{"configOptions":after_thought}})).await;
 
-            let prompt: Value =
-                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
-            assert_eq!(prompt["method"], "session/prompt");
-            let drifted = config_options("gemini-fixed", None);
-            emit(&mut w, json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-turn","update":{"sessionUpdate":"config_option_update","configOptions":drifted}}})).await;
-            emit(
-                &mut w,
-                json!({"jsonrpc":"2.0","id":prompt["id"],"result":{"stopReason":"end_turn"}}),
-            )
-            .await;
-        });
+                let prompt: Value =
+                    serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                assert_eq!(prompt["method"], "session/prompt");
+                emit(&mut w, json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":session_id,"update":{"sessionUpdate":"config_option_update","configOptions":drifted_options}}})).await;
+                emit(
+                    &mut w,
+                    json!({"jsonrpc":"2.0","id":prompt["id"],"result":{"stopReason":"end_turn"}}),
+                )
+                .await;
+            });
 
-        client.initialize().await.unwrap();
-        let choices = client.start(Path::new("disposable")).await.unwrap();
-        let (model, level) = client
-            .configure(choices, "gemini-think", Some("high"))
-            .await
-            .unwrap();
-        assert_eq!(model.id, "gemini-think");
-        assert_eq!(level, "high");
-        let messages = [crate::test_fixtures::chat_message(
-            "user-1",
-            ChatRole::User,
-            "synthetic",
-        )];
-        assert!(client
-            .prompt(&messages, "user-1", |_| Ok(()))
-            .await
-            .is_err());
-        peer.await.unwrap();
+            client.initialize().await.unwrap();
+            let choices = client.start(Path::new("disposable")).await.unwrap();
+            let (model, level) = client
+                .configure(choices, "gemini-think", Some("high"))
+                .await
+                .unwrap();
+            assert_eq!(model.id, "gemini-think");
+            assert_eq!(level, "high");
+            let messages = [crate::test_fixtures::chat_message(
+                "user-1",
+                ChatRole::User,
+                "synthetic",
+            )];
+            assert!(
+                client
+                    .prompt(&messages, "user-1", |_| Ok(()))
+                    .await
+                    .is_err(),
+                "expected drift rejection for {session_id}"
+            );
+            peer.await.unwrap();
+        }
     }
 }

@@ -1,33 +1,55 @@
 //! Offline protocol check for the verified Google client. The disposable profile
 //! has no access to the user's account or Chat workspace.
-use super::{acp, control::stage_verified_macos_agy};
+use super::{
+    acp,
+    control::{
+        stage_verified_macos_agy, unsupported_client_error, verify_live_macos_agy_pid,
+        VerifiedStagedBinary,
+    },
+};
 use crate::process_lease::{OwnedProcessGroup, ProcessKind, ProcessLeaseError};
 use std::{io, path::Path, process::Stdio, time::Duration};
 use tokio::process::Command;
 
-async fn spawn(
-    installed: &Path,
+struct StagedAgy {
+    dir: tempfile::TempDir,
+    binary: VerifiedStagedBinary,
+}
+
+async fn stage_binary(installed: &Path) -> io::Result<StagedAgy> {
+    let installed = installed.to_owned();
+    tokio::task::spawn_blocking(move || -> io::Result<StagedAgy> {
+        let dir = crate::fs::artifact_trust::private_temporary_directory("loupist-agy-")
+            .map_err(io::Error::other)?;
+        let parent = dir.path().canonicalize()?;
+        let executable = parent.join("client");
+        let binary = stage_verified_macos_agy(&installed, &executable).map_err(|error| {
+            if error.kind() == io::ErrorKind::InvalidData {
+                unsupported_client_error()
+            } else {
+                error
+            }
+        })?;
+        Ok(StagedAgy { dir, binary })
+    })
+    .await
+    .map_err(io::Error::other)?
+}
+
+async fn spawn_staged(
+    verified: &VerifiedStagedBinary,
+    run_temp: tempfile::TempDir,
+    pinned: Option<std::fs::File>,
     leases: &Path,
     account_root: Option<&Path>,
     login: bool,
     mcp_socket: Option<&Path>,
 ) -> io::Result<super::google::Process> {
-    let installed = installed.to_owned();
     let online = account_root.is_some();
     let account_root = account_root.map(Path::to_owned);
-    let (temp, executable, run, profile) = tokio::task::spawn_blocking(move || -> io::Result<_> {
-        let temp = crate::fs::artifact_trust::private_temporary_directory("loupist-agy-")
-            .map_err(io::Error::other)?;
-        let parent = temp.path().canonicalize()?;
-        let executable = parent.join("client");
-        let run = parent.join("run");
-        stage_verified_macos_agy(&installed, &executable).map_err(|error| {
-            if error.kind() == io::ErrorKind::InvalidData {
-                io::Error::from(io::ErrorKind::Unsupported)
-            } else {
-                error
-            }
-        })?;
+    let run_parent = run_temp.path().canonicalize()?;
+    let (run, profile) = tokio::task::spawn_blocking(move || -> io::Result<_> {
+        let run = run_parent.join("run");
         std::fs::create_dir_all(run.join("work"))?;
         let profile = if let Some(root) = &account_root {
             personal_profile(root)?
@@ -36,7 +58,7 @@ async fn spawn(
             acp::initialize_profile(&profile)?;
             profile
         };
-        Ok((temp, executable, run, profile))
+        Ok((run, profile))
     })
     .await
     .map_err(io::Error::other)??;
@@ -61,11 +83,11 @@ async fn spawn(
     }
     command
         .arg("-D")
-        .arg(format!("CLIENT={}", executable.display()))
+        .arg(format!("CLIENT={}", verified.path.display()))
         .arg("-D")
         .arg(format!("RUNDIR={}", run.display()))
         .args(["-p", policy.as_str()])
-        .arg(&executable)
+        .arg(&verified.path)
         .args([
             "acp",
             "--disable-telemetry",
@@ -93,24 +115,64 @@ async fn spawn(
         .kill_on_drop(true);
     let (child, group) = OwnedProcessGroup::spawn(&mut command)?;
 
-    // sandbox-exec replaces itself. Verify the final process, in the group
-    // owned since spawn, before giving it either of the two control requests.
+    // sandbox-exec replaces itself. Wait until the live child matches the
+    // pre-verified open-file `(dev, ino, path_sha256)`, then cryptographically
+    // verify the running PID's Apple Developer ID signature and exact kernel
+    // CDHash via Security.framework before registering the lease or sending any
+    // bytes on stdin.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     loop {
-        match group.register_lease(leases, ProcessKind::OfficialClient, &executable) {
+        match group.register_verified_lease(
+            leases,
+            ProcessKind::OfficialClient,
+            &verified.identity,
+            |live_pid| {
+                verify_live_macos_agy_pid(live_pid, &verified.cdhash)
+                    .map_err(|_| ProcessLeaseError::VerificationFailed)
+            },
+        ) {
             Ok(()) => break,
             Err(ProcessLeaseError::IdentityMismatch) if tokio::time::Instant::now() < deadline => {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            Err(error) => return Err(io::Error::other(error)),
+            Err(ProcessLeaseError::VerificationFailed | ProcessLeaseError::IdentityMismatch) => {
+                let _ = group.kill();
+                return Err(unsupported_client_error());
+            }
+            Err(error) => {
+                let _ = group.kill();
+                return Err(io::Error::other(error));
+            }
         }
     }
     Ok(super::google::Process {
         child,
         group,
-        files: temp,
+        files: run_temp,
+        _pinned_executable: pinned,
         workspace: run.join("work"),
     })
+}
+
+async fn spawn(
+    installed: &Path,
+    leases: &Path,
+    account_root: Option<&Path>,
+    login: bool,
+    mcp_socket: Option<&Path>,
+) -> io::Result<super::google::Process> {
+    let staged = stage_binary(installed).await?;
+    let pinned = staged.binary.pinned.try_clone()?;
+    spawn_staged(
+        &staged.binary,
+        staged.dir,
+        Some(pinned),
+        leases,
+        account_root,
+        login,
+        mcp_socket,
+    )
+    .await
 }
 
 // Only the official client writes its account data. The host creates its policy
@@ -208,8 +270,22 @@ pub(super) async fn spawn_chat(
 }
 
 pub(super) async fn check(installed: &Path, leases: &Path) -> io::Result<()> {
-    let process = spawn(installed, leases, None, false, None).await?;
-    super::google::check_offline(process).await
+    // Stage and verify once, keeping the verified FD pinned across a single
+    // retry if macOS Seatbelt hits its transient first-vnode `network-bind
+    // local:*:0` denial on `(local ip "localhost:*")`.
+    let staged = stage_binary(installed).await?;
+    for attempt in 0..3 {
+        let run_temp = crate::fs::artifact_trust::private_temporary_directory("loupist-agy-run-")
+            .map_err(io::Error::other)?;
+        let process =
+            spawn_staged(&staged.binary, run_temp, None, leases, None, false, None).await?;
+        match super::google::check_offline(process).await {
+            Ok(()) => return Ok(()),
+            Err(error) if attempt < 2 && acp::is_transient_loopback_bind(&error) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("bounded macOS offline check always returns")
 }
 
 #[cfg(test)]

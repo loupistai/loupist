@@ -43,6 +43,8 @@ pub(super) struct Process {
     #[cfg(windows)]
     pub native: super::windows::Child,
     pub files: tempfile::TempDir,
+    #[cfg(target_os = "macos")]
+    pub _pinned_executable: Option<std::fs::File>,
     pub workspace: PathBuf,
 }
 
@@ -195,7 +197,13 @@ pub(super) async fn check_offline(mut process: Process) -> io::Result<()> {
         )
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "ACP session/new deadline"))?
-        .map_err(|e| io::Error::new(e.kind(), format!("ACP signed-out response: {e}")))
+        .map_err(|e| {
+            #[cfg(target_os = "macos")]
+            if super::acp::is_transient_loopback_bind(&e) {
+                return e;
+            }
+            io::Error::new(e.kind(), format!("ACP signed-out response: {e}"))
+        })
     }
     .await;
     process.close(result.is_err()).await?;
@@ -500,6 +508,8 @@ async fn spawn_with_mcp(
                 child,
                 group,
                 files,
+                #[cfg(target_os = "macos")]
+                _pinned_executable: None,
                 workspace,
             });
         }
@@ -739,7 +749,7 @@ pub(crate) async fn connect(
     }
     .await;
     if let Err(error) = result {
-        if error.kind() == io::ErrorKind::Unsupported {
+        if super::control::is_unsupported_client_error(&error) {
             let _ = channel.send(
                 crate::providers::connection::ProviderConnectionEvent::Failed {
                     reason: crate::providers::connection::ConnectFailure::UnsupportedClient,
@@ -858,18 +868,18 @@ pub(crate) fn forget(
 }
 
 fn map_connect_error(error: &io::Error) -> CommandError {
-    match error.kind() {
-        io::ErrorKind::Interrupted => {
-            CommandError::new("cancelled", "Google connection was cancelled.")
-        }
-        io::ErrorKind::Unsupported => crate::providers::connection::connect_failed(
-            crate::providers::connection::ConnectFailure::UnsupportedClient,
-        ),
-        _ => CommandError::new(
-            "provider_unavailable",
-            "The official Google Antigravity client could not finish connecting.",
-        ),
+    if error.kind() == io::ErrorKind::Interrupted {
+        return CommandError::new("cancelled", "Google connection was cancelled.");
     }
+    if super::control::is_unsupported_client_error(error) {
+        return crate::providers::connection::connect_failed(
+            crate::providers::connection::ConnectFailure::UnsupportedClient,
+        );
+    }
+    CommandError::new(
+        "provider_unavailable",
+        "The official Google Antigravity client could not finish connecting.",
+    )
 }
 
 fn invalidate_models(state: &AppState) -> io::Result<()> {
@@ -886,9 +896,14 @@ mod tests {
 
     #[test]
     fn map_connect_error_preserves_unsupported_client_and_cancellation() {
-        let unsupported = map_connect_error(&io::Error::from(io::ErrorKind::Unsupported));
-        assert_eq!(unsupported.code, "provider_connect_failed");
-        assert_eq!(unsupported.message, "unsupported_client");
+        let unsupported_client =
+            map_connect_error(&super::super::control::unsupported_client_error());
+        assert_eq!(unsupported_client.code, "provider_connect_failed");
+        assert_eq!(unsupported_client.message, "unsupported_client");
+
+        // An unsupported platform (e.g. Linux) must not ask the user to reinstall the CLI.
+        let unsupported_platform = map_connect_error(&io::Error::from(io::ErrorKind::Unsupported));
+        assert_eq!(unsupported_platform.code, "provider_unavailable");
 
         let cancelled = map_connect_error(&io::Error::from(io::ErrorKind::Interrupted));
         assert_eq!(cancelled.code, "cancelled");
