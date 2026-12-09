@@ -2531,6 +2531,8 @@ async fn google_antigravity_runs_mcp_tools_commits_and_drops_staged_saves_on_abo
         .pi_execution(&gemini, "low", &Default::default())
         .is_err());
 
+    // The replacement ACP child must pass the actual MCP socket's peer-PID check.
+    fs::write(fixtures.join("bind-failures"), "1").unwrap();
     let owner = profile("loupist-google-mcp", &workspace, 1);
     seed_profile(state.store.as_ref(), &owner);
     let thread = chat("chat-google-mcp", &owner.id, 1);

@@ -19,6 +19,12 @@ use std::{
 };
 use tokio::process::Command;
 
+const GOOGLE_ACCOUNT_POLICY: &str = concat!(
+    include_str!("macos-offline.sb"),
+    "\n",
+    include_str!("macos-google-account.sb")
+);
+
 const POSIX_SPAWN_SETEXEC: i16 = 0x0040;
 const POSIX_SPAWN_START_SUSPENDED: i16 = 0x0080;
 
@@ -96,13 +102,9 @@ async fn spawn_staged(
     .await
     .map_err(io::Error::other)??;
     let policy = if online {
-        format!(
-            "{}\n{}",
-            include_str!("macos-offline.sb"),
-            include_str!("macos-google-account.sb")
-        )
+        GOOGLE_ACCOUNT_POLICY
     } else {
-        include_str!("macos-offline.sb").to_owned()
+        include_str!("macos-offline.sb")
     };
     let policy_cstr = CString::new(policy).map_err(|_| super::control::invalid())?;
     let mut param_cstrs = vec![
@@ -403,6 +405,54 @@ pub(super) async fn check(installed: &Path, leases: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn google_account_policy_allows_cold_loopback_and_separate_mcp_socket() {
+        use std::os::unix::net::UnixListener;
+
+        let run = tempfile::tempdir().unwrap();
+        let broker = tempfile::tempdir_in("/tmp").unwrap();
+        let socket = broker.path().canonicalize().unwrap().join("mcp.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        // Enter Seatbelt only in the probe child. Load its libraries before sandboxing.
+        let probe = r#"
+import ctypes as c, os, socket, sys, time
+lib = c.CDLL("/usr/lib/libsandbox.1.dylib")
+enter = lib.sandbox_init_with_parameters
+enter.argtypes = [c.c_char_p, c.c_uint64, c.POINTER(c.c_char_p), c.POINTER(c.c_char_p)]
+policy, run, sock = map(os.fsencode, sys.argv[1:])
+params = (c.c_char_p * 9)(b"RUNDIR", run, b"PROFILE", run, b"CLIENT",
+                           os.fsencode(sys.executable), b"MCP_SOCK", sock, None)
+error = c.c_char_p()
+assert enter(policy, 0, params, c.byref(error)) == 0, error.value
+time.sleep(5.2)
+with socket.socket() as server, socket.socket() as client:
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    client.settimeout(2)
+    client.connect(server.getsockname())
+    server.settimeout(2)
+    with server.accept()[0] as accepted:
+        client.sendall(b"x")
+        accepted.settimeout(2)
+        assert accepted.recv(1) == b"x"
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+    client.connect(sock)
+"#;
+        let output = std::process::Command::new("/usr/bin/python3")
+            .args(["-I", "-c", probe, GOOGLE_ACCOUNT_POLICY])
+            .arg(run.path().canonicalize().unwrap())
+            .arg(socket)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        listener.set_nonblocking(true).unwrap();
+        listener.accept().unwrap();
+    }
 
     #[test]
     fn personal_profile_migrates_v1_policy_to_v2_and_rejects_tampered_bytes() {

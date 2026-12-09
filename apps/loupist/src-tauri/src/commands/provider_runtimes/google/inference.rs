@@ -1,6 +1,6 @@
 //! One structured World request on the official client, in its own empty workspace.
-use super::super::acp::{AcpEvent, AcpMessage, AcpPromptBlock, AcpStopReason, SessionStartConfig};
-use super::{close_owned, spawn_with_mcp, thinking_level_in, Acp, AppArtifacts, BufReader, Wire};
+use super::super::acp::{AcpEvent, AcpMessage, AcpPromptBlock, AcpStopReason, SessionModels};
+use super::{close_owned, session_stop, start_session, thinking_level_in, AppArtifacts, Wire};
 use crate::{
     pi::provider_failure::ProviderFailure,
     providers::inference::{
@@ -10,8 +10,8 @@ use crate::{
     providers::support::ProviderSupportCoordinator,
 };
 use serde_json::{json, Value};
-use std::{io, path::Path, time::Duration};
-use tokio::{sync::oneshot, time::Instant};
+use std::{io, time::Duration};
+use tokio::sync::oneshot;
 
 struct Failure(Kind, Option<ProviderFailure>);
 
@@ -21,7 +21,11 @@ impl From<io::Error> for Failure {
             .get_ref()
             .and_then(|err| err.downcast_ref::<super::super::acp::AccountError>())
             .map(|err| err.0);
-        let kind = if provider == Some(ProviderFailure::Timeout) {
+        let kind = if error.kind() == io::ErrorKind::Interrupted {
+            Kind::Cancelled
+        } else if error.kind() == io::ErrorKind::TimedOut
+            || provider == Some(ProviderFailure::Timeout)
+        {
             Kind::TimedOut
         } else {
             Kind::ProviderFailure
@@ -83,9 +87,9 @@ pub(crate) async fn run(
     artifacts: &AppArtifacts,
     support: &ProviderSupportCoordinator,
     request: &ProviderInferenceRequest,
-    mut cancelled: oneshot::Receiver<()>,
+    cancelled: oneshot::Receiver<()>,
 ) -> (ProviderInferenceReply, Option<ProviderFailure>) {
-    let deadline = Instant::now() + Duration::from_millis(request.timeout_ms);
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(request.timeout_ms);
     let mut dispatched = false;
     let mut usage = None;
     let result = async {
@@ -97,18 +101,20 @@ pub(crate) async fn run(
             &request.thinking_level,
         )
         .map_err(|_| Failure(Kind::IdentityMismatch, None))?;
-        let mut process = spawn_with_mcp(artifacts, false, None).await?;
-        let (reader, writer) = match process.pipes() {
-            Ok(pipes) => pipes,
-            Err(err) => {
-                let cleanup = close_owned(process, true, support).await;
-                return after_close(Err(err.into()), cleanup);
-            }
-        };
-        let mut wire = Acp::new(BufReader::new(reader), writer);
+        let mut instructions = request
+            .messages
+            .iter()
+            .filter(|m| m.role == "system")
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        instructions.push_str(&format!("\nReturn only one JSON object matching this schema. Omit Markdown fences and commentary.\n{}", request.schema));
+        let stop = session_stop(cancelled, deadline);
+        tokio::pin!(stop);
+        let (process, mut wire, choices) = start_session(artifacts, support, Some(&instructions), None, &mut stop).await?;
         let exchange = exchange(
             &mut wire,
-            &process.workspace,
+            choices,
             request,
             level,
             &validator,
@@ -117,8 +123,7 @@ pub(crate) async fn run(
         );
         let result = tokio::select! {
             biased;
-            _ = &mut cancelled => Err(Failure(Kind::Cancelled, None)),
-            _ = tokio::time::sleep_until(deadline) => Err(Failure(Kind::TimedOut, None)),
+            kind = &mut stop => Err(io::Error::from(kind).into()),
             result = exchange => result,
         };
         if result.is_err() && dispatched {
@@ -156,30 +161,13 @@ pub(crate) async fn run(
 
 async fn exchange(
     wire: &mut Wire,
-    workspace: &Path,
+    choices: SessionModels,
     request: &ProviderInferenceRequest,
     level: Option<&str>,
     validator: &jsonschema::Validator,
     dispatched: &mut bool,
     usage: &mut Option<Value>,
 ) -> Result<Value, Failure> {
-    wire.initialize().await?;
-    let mut instructions = request
-        .messages
-        .iter()
-        .filter(|m| m.role == "system")
-        .map(|m| m.content.as_str())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    instructions.push_str(&format!("\nReturn only one JSON object matching this schema. Omit Markdown fences and commentary.\n{}", request.schema));
-    let choices = wire
-        .start_with_config(&SessionStartConfig {
-            cwd: workspace.to_owned(),
-            disable_built_in_tools: true,
-            mcp_servers: vec![],
-            system_prompt_append: instructions,
-        })
-        .await?;
     wire.configure(choices, &request.model, level).await?;
     let messages: Vec<_> = request
         .messages

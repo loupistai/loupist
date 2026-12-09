@@ -2,15 +2,18 @@
 //! turn-scoped Loupist MCP bridge; the runtime owns the account and its private profile.
 pub(crate) mod inference;
 
-use super::acp::{Acp, GeminiModel};
+use super::acp::{Acp, GeminiModel, SessionModels, SessionStartConfig};
 use crate::app::{AppArtifacts, AppState, CommandError};
-use crate::providers::support::ProviderSupportLease;
+use crate::mcp_bridge::McpBridgeHandle;
+use crate::providers::support::{ProviderSupportCoordinator, ProviderSupportLease};
+use futures_util::FutureExt;
 use std::{
+    future::Future,
     io,
     path::{Path, PathBuf},
     time::Duration,
 };
-use tokio::io::BufReader;
+use tokio::{io::BufReader, time::Instant};
 #[cfg(unix)]
 type Reader = tokio::process::ChildStdout;
 #[cfg(unix)]
@@ -30,7 +33,7 @@ pub(in crate::commands) struct Client {
     pub thinking_level: String,
     process: Process,
     _account: tokio::sync::OwnedRwLockReadGuard<()>,
-    support: crate::providers::support::ProviderSupportCoordinator,
+    support: ProviderSupportCoordinator,
 }
 
 pub(super) struct Process {
@@ -393,57 +396,36 @@ async fn open_inner(
         return Err(CommandError::conflict("The response was stopped"));
     }
     let level = validate_thinking_level(state, model_id, thinking_level)?;
-    let mcp_socket = mcp
+    let stop = session_stop(
+        async {
+            let _ = cancel.wait_for(|value| *value).await;
+        },
+        Instant::now() + Duration::from_secs(30),
+    );
+    tokio::pin!(stop);
+    let (prompt, bridge) = mcp
         .as_ref()
-        .and_then(|(_, bridge)| bridge.socket_path_opt());
-    // Windows process creation can finish in a blocking task after Stop. Keep
-    // the account and run leases until that child has been observed and closed.
-    let mut process = spawn_with_mcp(&state.artifacts, false, mcp_socket)
-        .await
-        .map_err(|_| unavailable())?;
-    if let (Some((_, bridge)), Some(pid)) = (&mcp, process.pid()) {
-        bridge.set_peer_pid(pid);
-    }
-    let session_config =
-        mcp.as_ref().map(
-            |(system_prompt_append, bridge)| super::acp::SessionStartConfig {
-                cwd: process.workspace.clone(),
-                disable_built_in_tools: true,
-                mcp_servers: vec![super::acp::McpServerSpec {
-                    transport_type: "http".to_owned(),
-                    name: "loupist".to_owned(),
-                    url: bridge.mcp_url.clone(),
-                    headers: vec![super::acp::McpHeader {
-                        name: "Authorization".to_owned(),
-                        value: format!("Bearer {}", bridge.token),
-                    }],
-                }],
-                system_prompt_append: system_prompt_append.clone(),
-            },
-        );
-    let handshake = async {
-        let (reader, writer) = process.pipes()?;
-        let mut wire = Acp::new(BufReader::new(reader), writer);
-        wire.initialize().await?;
-        let choices = match &session_config {
-            Some(cfg) => wire.start_with_config(cfg).await?,
-            None => wire.start(&process.workspace).await?,
-        };
-        let (model, thinking_level) = wire.configure(choices, model_id, level).await?;
-        Ok::<_, io::Error>((wire, model, thinking_level))
-    };
+        .map(|(prompt, bridge)| (prompt.as_str(), *bridge))
+        .unzip();
+    let (process, mut wire, choices) = start_session(
+        &state.artifacts,
+        &state.provider_support,
+        prompt,
+        bridge,
+        &mut stop,
+    )
+    .await
+    .map_err(|error| match error.kind() {
+        io::ErrorKind::Interrupted => CommandError::conflict("The response was stopped"),
+        _ => unavailable(),
+    })?;
     let result = tokio::select! {
         biased;
-        _ = cancel.changed() => Err(CommandError::conflict("The response was stopped")),
-        result = tokio::time::timeout(Duration::from_secs(30), handshake) => match result {
-            Ok(Ok(configured)) => Ok(configured),
-            Ok(Err(error)) if error.kind() == io::ErrorKind::InvalidInput =>
-                Err(CommandError::invalid(error.to_string())),
-            _ => Err(unavailable()),
-        },
+        kind = &mut stop => Err(io::Error::from(kind)),
+        result = wire.configure(choices, model_id, level) => result,
     };
     match result {
-        Ok((wire, model, thinking_level)) => Ok(Client {
+        Ok((model, thinking_level)) => Ok(Client {
             wire,
             model,
             thinking_level,
@@ -452,10 +434,104 @@ async fn open_inner(
             support: state.provider_support.clone(),
         }),
         Err(error) => {
+            drop(wire);
             close_owned(process, true, &state.provider_support)
                 .await
                 .map_err(|_| unavailable())?;
-            Err(error)
+            Err(open_error(error))
+        }
+    }
+}
+
+fn open_error(error: io::Error) -> CommandError {
+    match error.kind() {
+        io::ErrorKind::Interrupted => CommandError::conflict("The response was stopped"),
+        io::ErrorKind::InvalidInput => CommandError::invalid(error.to_string()),
+        _ => unavailable(),
+    }
+}
+
+async fn session_stop(cancel: impl Future, deadline: Instant) -> io::ErrorKind {
+    match tokio::time::timeout_at(deadline, cancel).await {
+        Ok(_) => io::ErrorKind::Interrupted,
+        Err(_) => io::ErrorKind::TimedOut,
+    }
+}
+
+// Never cancel a spawn in progress: Windows can still produce a child after Stop.
+// Reap a failed child under the account lease before granting its replacement the bridge.
+async fn start_session(
+    artifacts: &AppArtifacts,
+    support: &ProviderSupportCoordinator,
+    prompt: Option<&str>,
+    bridge: Option<&McpBridgeHandle>,
+    stop: impl Future<Output = io::ErrorKind>,
+) -> io::Result<(Process, Wire, SessionModels)> {
+    tokio::pin!(stop);
+    let mut retried = false;
+    loop {
+        if let Some(kind) = stop.as_mut().now_or_never() {
+            return Err(kind.into());
+        }
+        let socket = bridge.and_then(McpBridgeHandle::socket_path_opt);
+        let mut process = spawn_with_mcp(artifacts, false, socket).await?;
+        if let (Some(bridge), Some(pid)) = (bridge, process.pid()) {
+            bridge.set_peer_pid(pid);
+        }
+        let handshake = async {
+            let (reader, writer) = process.pipes()?;
+            let mut wire = Acp::new(BufReader::new(reader), writer);
+            wire.initialize().await?;
+            let choices = if let Some(prompt) = prompt {
+                let mcp_servers = bridge
+                    .map(|bridge| super::acp::McpServerSpec {
+                        transport_type: "http".into(),
+                        name: "loupist".into(),
+                        url: bridge.mcp_url.clone(),
+                        headers: vec![super::acp::McpHeader {
+                            name: "Authorization".into(),
+                            value: format!("Bearer {}", bridge.token),
+                        }],
+                    })
+                    .into_iter()
+                    .collect();
+                wire.start_with_config(&SessionStartConfig {
+                    cwd: process.workspace.clone(),
+                    disable_built_in_tools: true,
+                    mcp_servers,
+                    system_prompt_append: prompt.to_owned(),
+                })
+                .await?
+            } else {
+                wire.start(&process.workspace).await?
+            };
+            Ok((wire, choices))
+        };
+        let result = tokio::select! {
+            biased;
+            kind = &mut stop => Err(io::Error::from(kind)),
+            result = handshake => result,
+        };
+        match result {
+            Ok((wire, choices)) => return Ok((process, wire, choices)),
+            Err(error) => {
+                if let Some(bridge) = bridge {
+                    bridge.clear_peer_pid();
+                }
+                if let Err(cleanup) = close_owned(process, true, support).await {
+                    // Keep the ACP failure for account/quota classification. An
+                    // unconfirmed close blocks account reuse and always ends this attempt.
+                    eprintln!(
+                        "Loupist could not close the Google session ({})",
+                        cleanup.kind()
+                    );
+                    return Err(error);
+                }
+                if retried || !super::acp::is_transient_loopback_bind(&error) {
+                    return Err(error);
+                }
+                retried = true;
+            }
         }
     }
 }
@@ -463,7 +539,7 @@ async fn open_inner(
 async fn close_owned(
     process: Process,
     stop: bool,
-    support: &crate::providers::support::ProviderSupportCoordinator,
+    support: &ProviderSupportCoordinator,
 ) -> io::Result<()> {
     let result = process.close(stop).await;
     if result
@@ -724,14 +800,24 @@ pub(crate) async fn connect(
             terminal_login(p, &lease, channel).await
         })
         .await?;
-        let offered = connection_stage(state, &lease, false, Duration::from_secs(30), async |p| {
-            let (reader, writer) = p.pipes()?;
-            let mut wire = Acp::new(BufReader::new(reader), writer);
-            wire.initialize().await?;
-            let choices = wire.start(&p.workspace).await?;
-            wire.discover_models(choices).await
-        })
+        let stop = session_stop(lease.cancelled(), Instant::now() + Duration::from_secs(30));
+        tokio::pin!(stop);
+        let (process, mut wire, choices) = start_session(
+            &state.artifacts,
+            &state.provider_support,
+            None,
+            None,
+            &mut stop,
+        )
         .await?;
+        let offered = tokio::select! {
+            biased;
+            kind = &mut stop => Err(io::Error::from(kind)),
+            result = wire.discover_models(choices) => result,
+        };
+        drop(wire);
+        close_owned(process, offered.is_err(), &state.provider_support).await?;
+        let offered = offered?;
         if lease.is_cancelled() {
             return Err(io::ErrorKind::Interrupted.into());
         }
@@ -781,29 +867,19 @@ pub(crate) async fn refresh_models(state: &AppState) -> Result<(), CommandError>
         return Err(unavailable());
     }
     let offered = async {
-        let mut process = spawn(state, false).await?;
-        let discovered = async {
-            let (reader, writer) = process.pipes()?;
-            let mut wire = Acp::new(BufReader::new(reader), writer);
-            tokio::time::timeout(Duration::from_secs(15), wire.initialize())
-                .await
-                .map_err(|_| {
-                    io::Error::new(io::ErrorKind::TimedOut, "ACP initialize deadline")
-                })??;
-            let choices =
-                tokio::time::timeout(Duration::from_secs(15), wire.start(&process.workspace))
-                    .await
-                    .map_err(|_| {
-                        io::Error::new(io::ErrorKind::TimedOut, "ACP session/new deadline")
-                    })??;
+        let stop = session_stop(
+            std::future::pending::<()>(),
+            Instant::now() + Duration::from_secs(30),
+        );
+        let (process, mut wire, choices) =
+            start_session(&state.artifacts, &state.provider_support, None, None, stop).await?;
+        let discovered =
             tokio::time::timeout(Duration::from_secs(30), wire.discover_models(choices))
                 .await
-                .map_err(|_| {
-                    io::Error::new(io::ErrorKind::TimedOut, "ACP model discovery deadline")
-                })?
-        }
-        .await;
-        let _ = close_owned(process, discovered.is_err(), &state.provider_support).await;
+                .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))
+                .and_then(|result| result);
+        drop(wire);
+        close_owned(process, discovered.is_err(), &state.provider_support).await?;
         discovered
     }
     .await
@@ -910,6 +986,34 @@ mod tests {
 
         let generic = map_connect_error(&io::Error::from(io::ErrorKind::BrokenPipe));
         assert_eq!(generic.code, "provider_unavailable");
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+    #[tokio::test]
+    async fn discovery_reaps_and_retries_one_cold_bind_then_stops() {
+        use crate::commands::tests::chat_behavior::{install_google_fixture, link_google_fixture};
+
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::for_persistent_test(temp.path().join("app"));
+        let fixture = install_google_fixture(&state);
+        let failures = fixture.join("bind-failures");
+        std::fs::write(&failures, "1").unwrap();
+        link_google_fixture(&state).await.unwrap();
+        assert!(is_connected(&state));
+        assert_eq!(std::fs::read_to_string(&failures).unwrap(), "0");
+
+        std::fs::write(&failures, "3").unwrap();
+        let error = link_google_fixture(&state).await.err().unwrap();
+        assert_eq!(error.code, "provider_unavailable");
+        assert_eq!(std::fs::read_to_string(&failures).unwrap(), "1");
+        assert!(!is_connected(&state));
+        let pid: i32 = std::fs::read_to_string(fixture.join("failed-pid"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        // SAFETY: signal zero only queries whether the fixture child still exists.
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+        assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
     }
 
     #[test]

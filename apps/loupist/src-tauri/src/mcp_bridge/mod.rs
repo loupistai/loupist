@@ -159,6 +159,11 @@ impl McpBridgeHandle {
         self.expected_peer_pid.store(pid, Ordering::Release);
     }
 
+    pub(crate) fn clear_peer_pid(&self) {
+        self.expected_peer_pid
+            .store(PEER_PID_UNSET, Ordering::Release);
+    }
+
     pub(crate) fn socket_path_opt(&self) -> Option<&Path> {
         if self.socket_path.as_os_str().is_empty() {
             None

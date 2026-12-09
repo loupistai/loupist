@@ -2,6 +2,7 @@
 """Offline ACP peer. Preserve only synthetic prompt blocks to check durable replay."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 import pathlib
 import socket
 import sys
@@ -105,6 +106,24 @@ for line in sys.stdin:
             "authMethods": [{"id": "oauth-personal"}, {"id":"terminal-login","type":"terminal","args":["--login"]}],
         }
     elif method == "session/new":
+        failures = root / "bind-failures"
+        if failures.exists():
+            previous = root / "failed-pid"
+            if previous.exists():
+                try:
+                    os.kill(int(previous.read_text()), 0)
+                except ProcessLookupError:
+                    pass
+                else:
+                    raise AssertionError("failed child still alive at session retry")
+            remaining = int(failures.read_text())
+            if remaining:
+                previous.write_text(str(os.getpid()))
+                failures.write_text(str(remaining - 1))
+                print(json.dumps({"jsonrpc": "2.0", "id": frame["id"], "error": {
+                    "code": -32603, "message": "Failed to start Antigravity: language server failed "
+                    "to start: listen tcp 127.0.0.1:0: bind: operation not permitted"}}), flush=True)
+                continue
         if (root / "session-refused").exists():
             sys.exit(1)
         assert (root / "linked-fixture").is_file()

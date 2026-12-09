@@ -379,34 +379,22 @@ fn invalid() -> io::Error {
 #[error("Google account request failed")]
 pub(super) struct AccountError(pub crate::pi::provider_failure::ProviderFailure);
 
-#[cfg(any(target_os = "macos", test))]
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error("transient macOS Seatbelt loopback bind denial")]
 struct TransientLoopbackBindError;
 
-#[cfg(any(target_os = "macos", test))]
-impl std::fmt::Display for TransientLoopbackBindError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("transient macOS Seatbelt loopback bind denial")
-    }
-}
-
-#[cfg(any(target_os = "macos", test))]
-impl std::error::Error for TransientLoopbackBindError {}
-
-#[cfg(any(target_os = "macos", test))]
 pub(super) fn is_transient_loopback_bind(error: &io::Error) -> bool {
     error
         .get_ref()
         .is_some_and(|inner| inner.is::<TransientLoopbackBindError>())
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn is_macos_loopback_bind_rpc_error(error: &Value) -> bool {
     if error["code"].as_i64() != Some(-32603) {
         return false;
     }
     let message = error["message"].as_str().unwrap_or_default();
-    message.contains("listen tcp 127.0.0.1:") && message.contains("operation not permitted")
+    message.contains("listen tcp 127.0.0.1:0: bind: operation not permitted")
 }
 
 fn authentication_required(error: &Value) -> bool {
@@ -455,6 +443,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         &mut self,
         line: &[u8],
         expected_id: u64,
+        method: &str,
         allow_tool_calls: bool,
     ) -> io::Result<RpcStep> {
         let v: Value = serde_json::from_slice(line)?;
@@ -567,6 +556,15 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         }
         if let Some(error) = v.get("error") {
             use crate::pi::provider_failure::ProviderFailure;
+            if cfg!(any(target_os = "macos", test))
+                && method == "session/new"
+                && is_macos_loopback_bind_rpc_error(error)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrNotAvailable,
+                    TransientLoopbackBindError,
+                ));
+            }
             let failure = if authentication_required(error) {
                 ProviderFailure::NeedsReconnect
             } else {
@@ -583,13 +581,6 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
                     other => other,
                 }
             };
-            #[cfg(any(target_os = "macos", test))]
-            if is_macos_loopback_bind_rpc_error(error) {
-                return Err(io::Error::new(
-                    io::ErrorKind::AddrNotAvailable,
-                    TransientLoopbackBindError,
-                ));
-            }
             return Err(if authentication_required(error) {
                 io::Error::new(io::ErrorKind::PermissionDenied, AccountError(failure))
             } else {
@@ -628,7 +619,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
             if line.len() > FRAME || total > 32 * FRAME || line.last() != Some(&b'\n') {
                 return Err(invalid());
             }
-            match self.handle_rpc_line(&line, id, false).await? {
+            match self.handle_rpc_line(&line, id, method, false).await? {
                 RpcStep::Event(AcpEvent::TextDelta(chunk)) if method == "session/prompt" => {
                     text(&chunk)?;
                 }
@@ -958,7 +949,10 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         if line.last() != Some(&b'\n') {
             return Err(invalid());
         }
-        match self.handle_rpc_line(&line, prompt_id, allow_tools).await? {
+        match self
+            .handle_rpc_line(&line, prompt_id, "session/prompt", allow_tools)
+            .await?
+        {
             RpcStep::Event(event) => Ok(AcpMessage::Event(event)),
             RpcStep::Continue => Ok(AcpMessage::Ignored),
             RpcStep::Result(reply) => {
@@ -1011,6 +1005,27 @@ enum RpcStep {
 mod tests {
     use super::*;
     use tokio::io::{duplex, split, BufReader};
+
+    #[tokio::test]
+    async fn only_session_new_loopback_denial_is_retryable() {
+        const DENIED: &str = "Failed to start Antigravity: language server failed to start: listen tcp 127.0.0.1:0: bind: operation not permitted";
+        for (method, code, message, retry) in [
+            ("session/new", -32603, DENIED, true),
+            ("session/new", -32000, DENIED, false),
+            ("session/new", -32603, "operation not permitted", false),
+            ("initialize", -32603, DENIED, false),
+            ("session/prompt", -32603, DENIED, false),
+        ] {
+            let frame = json!({"jsonrpc":"2.0","id":1,"error":{"code":code,"message":message}});
+            let input = format!("{frame}\n");
+            let mut client = Acp::new(input.as_bytes(), tokio::io::sink());
+            let error = client
+                .request(method, json!({}), |_| Ok(()))
+                .await
+                .unwrap_err();
+            assert_eq!(is_transient_loopback_bind(&error), retry);
+        }
+    }
 
     #[test]
     fn generic_errors_do_not_establish_a_signed_out_session() {
