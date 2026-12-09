@@ -16,7 +16,7 @@ import type {
   ModelVisibilityUpdateRequest,
 } from "../../types";
 import { ConnectSheet, type ConnectSheetBridge, type ConnectSheetTarget } from "./ConnectSheet";
-import { ProviderCard, providerCardTitle, stillUsed } from "./ProviderCard";
+import { ProviderCard, providerCardTitle, reconnectTarget, stillUsed } from "./ProviderCard";
 import { useUsageSummary } from "./UsageSettings";
 import { WorldDefaultCard } from "./WorldDefaultCard";
 
@@ -38,9 +38,9 @@ type Props = ModelProviderActions & {
   catalog: ModelCatalog | null;
   loadError: string | null;
   bridge: ConnectSheetBridge & Pick<LoupistBridge, "providerOpenUsage" | "usageSummary"> & Partial<Pick<LoupistBridge, "providerQuotaRead" | "worldDefaultsGet" | "worldDefaultsSet" | "loupistList" | "knowledgeGraphSettingsGet" | "knowledgeGraphSettingsSet">>;
-  /** Scroll the provider card into view after Needs you asks to reconnect it. */
-  focusProvider?: string | null;
-  onFocusProviderConsumed?: () => void;
+  /** Open this account’s reconnect flow after a Needs you action. */
+  reconnectProvider?: string | null;
+  onReconnectProviderConsumed?: () => void;
   /** The effective Chat default; null or empty means no model is available. */
   chatModelProfileId?: string | null;
   discoverModels?: boolean;
@@ -93,8 +93,8 @@ export function ModelSettingsPanel({
   chatModelProfileId,
   connectTarget,
   onConnectTargetConsumed,
-  focusProvider,
-  onFocusProviderConsumed,
+  reconnectProvider,
+  onReconnectProviderConsumed,
   onLoadModels,
   onUpdateModelVisibility,
   onSetProviderModelsVisibility,
@@ -132,19 +132,16 @@ export function ModelSettingsPanel({
     onConnectTargetConsumed?.();
   }, [connectTarget, onConnectTargetConsumed]);
 
-  useEffect(() => {
-    if (!focusProvider) return;
-    const card = document.querySelector<HTMLElement>(`[data-provider-card="${CSS.escape(focusProvider)}"]`);
-    if (!card) return;
-    card.scrollIntoView({ block: "nearest" });
-    card.querySelector<HTMLButtonElement>("[data-provider-reconnect]")?.focus();
-    onFocusProviderConsumed?.();
-  }, [catalog, focusProvider, onFocusProviderConsumed]);
-
   const options = useMemo(
     () => [...(catalog?.providers ?? []), ...(catalog?.custom_providers ?? []).map(customOption)],
     [catalog],
   );
+  useEffect(() => {
+    const provider = options.find(option => option.id === reconnectProvider);
+    if (!provider) return;
+    setSheet(reconnectTarget(provider));
+    onReconnectProviderConsumed?.();
+  }, [options, reconnectProvider, onReconnectProviderConsumed]);
   const cards = useMemo(() => options.filter(shownAsCard), [options]);
   const weeklyUsage = useUsageSummary(bridge, 7, discoverModels && cards.length > 0);
   const connectedProviders = useMemo(() => cards.filter((option) => option.credential_source !== "missing"), [cards]);
@@ -234,16 +231,23 @@ export function ModelSettingsPanel({
     }
   };
 
-  const moveChosenWorldModels = async (providerId: string) => {
-    if (!bridge.loupistList || !bridge.knowledgeGraphSettingsGet || !bridge.knowledgeGraphSettingsSet) return;
-    const loupists = await bridge.loupistList();
-    for (const loupist of loupists) {
-      const current = await bridge.knowledgeGraphSettingsGet({ loupistId: loupist.id });
-      const helper = current.settings.helperModelProfileId;
-      const owner = catalog?.models.find(model => model.id === helper)?.provider;
-      if (current.settings.worldModelChoice === "chosen" && owner === providerId) {
-        await bridge.knowledgeGraphSettingsSet({ loupistId: loupist.id, settings: { ...current.settings, worldModelChoice: "recommended" } });
-      }
+  const moveChosenWorldModels = async (providerId: string, moved: string[]) => {
+    if (!bridge.loupistList || !bridge.knowledgeGraphSettingsGet || !bridge.knowledgeGraphSettingsSet) {
+      throw new Error(i18n.t("settings:modelSettingsPanel.migrationUnavailable"));
+    }
+    const pending = [];
+    for (const loupist of await bridge.loupistList()) {
+      const view = await bridge.knowledgeGraphSettingsGet({ loupistId: loupist.id });
+      if (view.settings.worldModelChoice !== "chosen") continue;
+      const pin = view.settings.helperModelProfileId;
+      const owner = view.helperProvider ?? catalog?.models.find(model => model.id === pin)?.provider
+        ?? (pin?.includes("/") ? pin.split("/")[0] : null);
+      if (!owner) throw new Error(i18n.t("settings:modelSettingsPanel.migrationUnknown", { name: loupist.name }));
+      if (owner === providerId) pending.push({ loupist, settings: view.settings });
+    }
+    for (const { loupist, settings } of pending) {
+      await bridge.knowledgeGraphSettingsSet({ loupistId: loupist.id, settings: { ...settings, worldModelChoice: "recommended" } });
+      moved.push(loupist.name || loupist.id);
     }
   };
 
@@ -255,19 +259,21 @@ export function ModelSettingsPanel({
     const label = providerCardTitle(option);
     // A custom endpoint and a leftover Disconnected card are removed; a working built-in account is disconnected.
     const removal = Boolean(option.custom) || dismissing;
+    const moved: string[] = [];
     setBusy("disconnect");
     setBusyProviderId(option.id);
     setError(null);
     setStatus(dismissing ? null : i18n.t(removal ? "settings:modelSettingsPanel.removingLabel" : "settings:modelSettingsPanel.disconnectingLabel", { label }));
     try {
-      if (migrateWorld) await moveChosenWorldModels(option.id);
+      if (migrateWorld) await moveChosenWorldModels(option.id, moved);
       await (option.custom ? onRemoveCustomProvider(option.id) : onDisconnect(option.id));
       if (operation !== operationRef.current) return;
       setPendingDisconnect(null);
       setStatus(dismissing ? null : i18n.t(removal ? "settings:modelSettingsPanel.labelWasRemoved" : "settings:modelSettingsPanel.labelWasDisconnected", { label }));
     } catch (cause) {
       if (operation !== operationRef.current) return;
-      setError(errorMessage(cause, i18n.t(removal ? "settings:modelSettingsPanel.couldNotRemoveLabel" : "settings:modelSettingsPanel.couldNotDisconnectLabel", { label })));
+      const failure = errorMessage(cause, i18n.t(removal ? "settings:modelSettingsPanel.couldNotRemoveLabel" : "settings:modelSettingsPanel.couldNotDisconnectLabel", { label }));
+      setError(moved.length ? i18n.t("settings:modelSettingsPanel.migrationPartial", { names: moved.join(", "), failure }) : failure);
       setStatus(null);
     } finally {
       operationActiveRef.current = false;

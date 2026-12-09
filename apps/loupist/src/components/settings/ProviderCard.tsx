@@ -21,6 +21,9 @@ export const LAST_LIMIT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export const providerCardTitle = (option: ModelProviderOption) =>
   option.custom ? option.custom.name : providerShortName(option.id, option.status.credential_kind) ?? option.label;
 
+export const isMetered = (option: ModelProviderOption) =>
+  option.status.credential_kind !== "plan" && option.status.credential_kind !== "local";
+
 const hostOf = (address: string) => {
   try { return new URL(address).host; } catch { return address; }
 };

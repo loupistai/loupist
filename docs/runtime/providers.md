@@ -38,6 +38,7 @@ sign-in code in the provider extension.
 
 Settings › AI accounts owns shared sign-ins, keys and the model catalog. It is the first Settings destination, followed by Usage, Loupists, Data connections, Chat defaults and Skills, then General (menu-bar residence, the AI notice and a privacy summary), Appearance, Keyboard and Updates. An unset Chat model follows the host’s recommended model. The catalog and scoped Settings snapshots identify the concrete choice before a turn starts. Response speed (Standard or Fast) sits under Advanced, where Fast selects the provider’s priority service tier.
 The same page holds the app-wide World processing default and its opt-in fallback order ([World building model](../knowledge/world-search.md#world-building-model)). Show all and Hide all change every model of one account in one call. A card that schedules, the Chat default or World models still use says so, and offers Switch World when that account needs reconnect, hit a plan limit, ran out of credit, or is disconnected.
+Needs you shows one row per account when reconnect, a plan limit or exhausted credit stalls scheduled or queued World work. Its action opens that account’s reconnect flow.
 Its Add a provider sheet and onboarding share one list of ways to connect
 (`components/settings/ProviderWays.tsx`, featured rows from the provider
 manifest); the sheet adds Pi's other key providers

@@ -409,44 +409,25 @@ fn collect_stalled_accounts(
     }
     let rows = crate::providers::status::rows(&state.store);
     let world_models = crate::providers::world_defaults::WorldModels::load(state).ok();
-    let global_config = crate::scoped_config::resolve(&state.artifacts.app_data_dir, None).ok();
 
     let mut unhealthy: BTreeMap<String, (AccountAttentionIssue, i64)> = BTreeMap::new();
     for (id, row) in &rows {
         let issue = if row.state == ProviderState::NeedsReconnect {
             Some((AccountAttentionIssue::NeedsReconnect, row.updated_at_ms))
-        } else if row.state == ProviderState::Disconnected {
-            Some((AccountAttentionIssue::Disconnected, row.updated_at_ms))
-        } else {
-            row.notice.map(|notice| {
+        } else if row.state == ProviderState::Connected {
+            row.notice.and_then(|notice| {
                 let kind = match notice.kind {
                     NoticeKind::PlanLimit => AccountAttentionIssue::PlanLimit,
-                    NoticeKind::PlanNotEligible => AccountAttentionIssue::PlanNotEligible,
                     NoticeKind::OutOfCredit => AccountAttentionIssue::OutOfCredit,
+                    NoticeKind::PlanNotEligible => return None,
                 };
-                (kind, notice.at_ms)
+                Some((kind, notice.at_ms))
             })
+        } else {
+            None
         };
         if let Some(entry) = issue {
             unhealthy.insert(id.clone(), entry);
-        }
-    }
-    if let Some(models) = world_models.as_ref() {
-        for p in &models.view().providers {
-            if p.credential_source == crate::providers::catalog::CredentialSource::Missing
-                && !unhealthy.contains_key(p.id)
-            {
-                let at = rows.get(p.id).map_or(0, |r| r.updated_at_ms);
-                unhealthy.insert(p.id.to_owned(), (AccountAttentionIssue::Disconnected, at));
-            }
-        }
-        for c in &models.view().custom_providers {
-            if c.credential_source == crate::providers::catalog::CredentialSource::Missing
-                && !unhealthy.contains_key(&c.id)
-            {
-                let at = rows.get(&c.id).map_or(0, |r| r.updated_at_ms);
-                unhealthy.insert(c.id.clone(), (AccountAttentionIssue::Disconnected, at));
-            }
         }
     }
     if unhealthy.is_empty() {
@@ -536,33 +517,6 @@ fn collect_stalled_accounts(
         if let Some(provider) = stalled_provider {
             if unhealthy.contains_key(&provider) {
                 *stalled_counts.entry(provider).or_default() += 1;
-            }
-        }
-    }
-
-    // 3. Broken global Chat default with no fallback.
-    if let Some(config) = global_config.as_ref() {
-        let configured = config
-            .chat
-            .model_profile_id
-            .as_deref()
-            .filter(|id| !crate::providers::auto::uses_default(id));
-        if let Some((provider, _)) = configured.and_then(|id| id.split_once('/')) {
-            if unhealthy.contains_key(provider) {
-                *stalled_counts.entry(provider.to_owned()).or_default() += 1;
-            }
-        } else if let Some(choice) = chat_auto.as_ref() {
-            if unhealthy.contains_key(&choice.model.provider) {
-                *stalled_counts
-                    .entry(choice.model.provider.clone())
-                    .or_default() += 1;
-            }
-        } else {
-            // Auto resolved to None: only flag connected-but-broken accounts (NeedsReconnect / Limit / PlanNotEligible).
-            for (provider, (issue, _)) in &unhealthy {
-                if *issue != AccountAttentionIssue::Disconnected {
-                    *stalled_counts.entry(provider.clone()).or_default() += 1;
-                }
             }
         }
     }

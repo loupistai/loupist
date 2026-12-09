@@ -130,14 +130,16 @@ it replaced. With no eligible fallback, World waits.
 Settings › AI accounts shows that default: Auto or the named World model, a
 Subscription or Metered key badge, and the opt-in fallback order. Subscription
 accounts can stand in for each other. A metered key is used only after it is
-added there, and the warning before Add says that adding it is the opt-in.
-While that account needs reconnect, is disconnected, or carries a plan-limit
-or out-of-credit notice, the card offers Reconnect and **Use {account} for now**,
-which puts that account first in the same list. A Loupist on Recommended says
-it follows this app default and uses the same switch. A Chosen Loupist says it
-overrides this Loupist, and the switch pins that account's first World model.
-Disconnecting an account can move Loupists that pinned one of its models back
-to Recommended; that box starts clear. Chat-only accounts stay out of both
+explicitly permitted there, including a key supplied by the environment. The
+fallback order applies to future requests across all Loupists following the
+app default. A retired pin keeps its account identity while the fallback list
+is edited. Changing the pinned model resets its thinking level and run options.
+In a Loupist’s World settings, choosing a recovery account pins its model for
+that Loupist. Switching settings panels preserves pending research guidance.
+Disconnecting an account can move its chosen World models back to Recommended.
+All Loupists are read before the first change. If a later write fails, the
+dialog lists the Loupists already moved and retry resumes with the remaining
+pins. Chat-only accounts stay out of both
 World model menus.
 
 Chosen never changes by itself. When its model is gone or its account is

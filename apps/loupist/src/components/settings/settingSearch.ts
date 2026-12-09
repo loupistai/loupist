@@ -1,8 +1,10 @@
 import i18n, { resources } from "@/i18n";
 import { primaryLanguage } from "@/i18n/localized";
-import type { SettingsSection } from "../../app/navigation";
+import type { LoupistSettingsSection } from "../agents/LoupistSettings";
+import { SHORTCUTS, isMacPlatform, shortcutKeys } from "../../app/shortcuts";
+import { APP_DESTINATIONS, type SettingsSection } from "../../app/navigation";
 
-export type SettingResult = { section: SettingsSection; label: string; description: string };
+export type SettingResult = { section: SettingsSection; subsection?: LoupistSettingsSection; label: string; description: string };
 export const normalizeSetting = (text: string) => text.normalize("NFKC").toLocaleLowerCase().trim();
 
 function labelText(node: Element): string {
@@ -84,7 +86,7 @@ export function matchesSetting(label: string, description: string, query: string
 
 /** Stable names for sections that are not mounted while another page is open. */
 export function declarativeSettings(section: SettingsSection): SettingResult[] {
-  const row = (label: string, description = ""): SettingResult => ({ section, label, description });
+  const row = (label: string, description = "", subsection?: LoupistSettingsSection): SettingResult => ({ section, label, description, subsection });
   switch (section) {
     case "appearance":
       return [
@@ -108,12 +110,26 @@ export function declarativeSettings(section: SettingsSection): SettingResult[] {
       ];
     case "loupists":
       return [
-        row(i18n.t("app:navigation.worldProcessing")),
-        row(i18n.t("knowledge:memoryPage.about.learning")),
-        row(i18n.t("settings:loupistSettings.chatPreferences")),
-        row(i18n.t("settings:loupistSettings.skillsConnections")),
-        row(i18n.t("settings:loupistSettings.localWorkspace")),
+        row(i18n.t("app:navigation.worldProcessing"), "", "world"),
+        row(i18n.t("knowledge:memoryPage.about.learning"), "", "learning"),
+        row(i18n.t("settings:loupistSettings.chatPreferences"), "", "chat"),
+        row(i18n.t("settings:loupistSettings.skillsConnections"), "", "capabilities"),
+        row(i18n.t("settings:loupistSettings.localWorkspace"), "", "workspace"),
       ];
+    case "keyboard":
+      return SHORTCUTS.filter(shortcut => shortcutKeys(shortcut, isMacPlatform())).map(shortcut =>
+        row(shortcut.id === "tabs" ? APP_DESTINATIONS.map(destination => destination.label).join(" · ") : i18n.t(`settings:keyboard.actions.${shortcut.id}`)));
+    case "updates":
+      return [row(i18n.t("settings:updateSettingsCard.checkForUpdates"))];
+    case "general":
+      return [row(i18n.t("settings:general.keepRunning")), row(i18n.t("settings:general.loginItem")),
+        row(i18n.t("settings:general.privacyTitle"), i18n.t("settings:general.privacySummary")), row(i18n.t("settings:general.privacyDetail")),
+        row(i18n.t("onboarding:notice.settingsTitle"), i18n.t("onboarding:notice.settingsDescription")), row(i18n.t("onboarding:notice.readAgain"))];
+    case "connections":
+      return [row(i18n.t("connections:marketplaceView.searchConnections")), row(i18n.t("connections:marketplaceView.availableConnections")),
+        row(i18n.t("connections:marketplaceView.connectionReadiness")), row(i18n.t("connections:marketplaceView.filterConnectionsByAccess")),
+        row(i18n.t("connections:marketplaceView.allConnections")), row(i18n.t("connections:marketplaceView.readyToUse")), row(i18n.t("connections:marketplaceView.marketFilter")),
+        ...(["all", "global", "korea", "us", "crypto"] as const).map(id => row(i18n.t(`connections:marketplaceView.market.${id}`)))];
     case "skills":
       return [row(i18n.t("settings:bundledSkills.skill-creator.name"), i18n.t("settings:bundledSkills.skill-creator.description"))];
     default:

@@ -4106,6 +4106,9 @@ pub struct RecommendedWorldModel {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct GraphProcessingView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub helper_provider: Option<String>,
     pub settings: GraphPublicSettings,
     pub readiness: GraphReadiness,
     /// Empty while no connected account offers a listed model.

@@ -65,8 +65,8 @@ type Props = {
   connectTarget?: ConnectSheetTarget | null;
   onConnectTargetConsumed?: () => void;
   /** Scrolls to one account card and focuses its Reconnect control. */
-  focusProvider?: string | null;
-  onFocusProviderConsumed?: () => void;
+  reconnectProvider?: string | null;
+  onReconnectProviderConsumed?: () => void;
   update: ReturnType<typeof useAppUpdate>;
 };
 
@@ -103,8 +103,8 @@ function SettingsPage({
   providerActions,
   connectTarget,
   onConnectTargetConsumed,
-  focusProvider,
-  onFocusProviderConsumed,
+  reconnectProvider,
+  onReconnectProviderConsumed,
   update,
 }: Props & { indexing: boolean; searchControls: boolean }) {
   useTranslation("settings");
@@ -136,7 +136,7 @@ function SettingsPage({
           <ModelSettingsPanel searchControls={searchControls} discoverModels={!indexing} catalog={catalog} loadError={loadError} bridge={bridge} chatModelProfileId={appearanceConfiguration.snapshot?.modelSelection?.model?.id}
             onOpenUsageSettings={onOpenUsage}
             connectTarget={connectTarget} onConnectTargetConsumed={onConnectTargetConsumed}
-            focusProvider={focusProvider} onFocusProviderConsumed={onFocusProviderConsumed} {...providerActions} />
+            reconnectProvider={reconnectProvider} onReconnectProviderConsumed={onReconnectProviderConsumed} {...providerActions} />
         ) : null}
         {section === "usage" ? <UsageSettings bridge={bridge} catalog={catalog} active={!indexing} onOpenProgram={onOpenUsageProgram} /> : null}
 

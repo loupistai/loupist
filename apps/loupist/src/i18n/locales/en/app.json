@@ -334,7 +334,7 @@
     "accountOutOfCredit": "{{name}} is out of credits",
     "accountDisconnected": "Connect {{name}} to continue",
     "accountReconnect": "Reconnect",
-    "accountReview": "Review account"
+    "accountReconnectNamed": "Reconnect {{name}}"
   },
   "notifications": {
     "finished": "{{loupist}} finished",

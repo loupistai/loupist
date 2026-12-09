@@ -1,3 +1,5 @@
+import { defaultRunOptions, defaultThinkingLevel } from "../../lib/modelSelection";
+import { isMetered } from "../settings/ProviderCard";
 import i18n, { useTranslation } from "../../i18n";
 import { AnchorEntities } from "./AnchorEntities";
 import { Disclosure } from "@/components/ui/disclosure";
@@ -189,25 +191,36 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
     }
   }, [bridge, loupistId]);
 
+  const loadedRef = useRef(loaded);
+  loadedRef.current = loaded;
   useEffect(() => {
-    const ticket = ++serial.current;
     if (!active) return;
-    setLoaded(null);
-    setError(null);
-    setNote(null);
-    setAction(null);
-    setRecoveryPollFailed(false);
+    const previous = loadedRef.current;
+    const returning = previous?.loupistId === loupistId;
+    if (returning && action) return;
+    const ticket = returning ? serial.current : ++serial.current;
+    let live = true;
+    if (!returning) {
+      setError(null);
+      setNote(null);
+      setAction(null);
+      setRecoveryPollFailed(false);
+    }
     void Promise.all([bridge.knowledgeGraphSettingsGet({ loupistId }), bridge.modelCatalogGet()]).then(([view, catalog]) => {
-      if (loupistRef.current !== loupistId || serial.current !== ticket) return;
-      setLoaded({ loupistId, view, draft: view.settings, catalog });
-      setRelationText((view.settings.relationHints ?? []).join(", "));
-      setAnchorQuery("");
+      if (!live || serial.current !== ticket) return;
+      setLoaded(current => {
+        const dirty = current?.loupistId === loupistId && JSON.stringify(current.draft) !== JSON.stringify(current.view.settings);
+        return { loupistId, view, catalog, draft: dirty ? current.draft : view.settings };
+      });
+      const savedRelations = (view.settings.relationHints ?? []).join(", ");
+      setRelationText(text => returning && text !== (previous.view.settings.relationHints ?? []).join(", ") ? text : savedRelations);
+      if (!returning) setAnchorQuery("");
     }).catch((cause: unknown) => {
-      if (loupistRef.current !== loupistId || serial.current !== ticket) return;
+      if (!live || serial.current !== ticket) return;
       setError(errorMessage(cause, t("worldProcessingSettings.couldNotOpenWorldProcessingSettings")));
     });
-    return () => { serial.current += 1; };
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `t` only words the failure; a language change must not reload.
+    return () => { live = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- recheck on activation or explicit retry; edits, saves and translations do not trigger a reload.
   }, [active, bridge, loupistId, reload]);
 
   const current = loaded?.loupistId === loupistId ? loaded : null;
@@ -249,7 +262,7 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
   const models = catalog.models.filter(model => model.credential_source !== "missing" && worldIds.has(model.provider));
   const chatOnly = catalog.providers.some(provider => !provider.supports_isolated_inference && provider.credential_source !== "missing" && provider.status.state === "connected");
   const stalledWorld = view.readiness.note === "account_waiting" || view.readiness.note === "not_connected" || view.readiness.status === "provider_disconnected";
-  const failover = catalog.providers.filter(provider => provider.supports_isolated_inference && provider.credential_source !== "missing" && provider.status.state === "connected" && !provider.status.notice);
+  const failover = catalog.providers.filter(provider => models.some(model => model.provider === provider.id) && provider.supports_isolated_inference && provider.credential_source !== "missing" && provider.status.state === "connected" && !provider.status.notice);
   const readinessLabel = view.readiness.status === "model_required" && !models.length ? t("worldProcessingSettings.waitingForAProvider") : worldReadinessLabels()[view.readiness.status];
   const readinessMessage = (view.readiness.note ? readinessNotes()[view.readiness.note] : null) || (!models.length ? t("worldProcessingSettings.noConnectedModelsConnectAProviderToStartProcessing") : null);
   const following = draft.worldModelChoice === "recommended";
@@ -360,7 +373,7 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
         {t("worldProcessingSettings.automaticallyProcessSavedSources")}</label>
       <div className="world-processing-model">
         <span>{t("worldProcessingSettings.processingModel")}</span>
-        <ModelSelectionMenu models={models} providers={catalog.providers} disabled={busy} side="bottom" ariaLabel={t("worldProcessingSettings.worldProcessingModel")} selection={menuSelection}
+        <ModelSelectionMenu models={models} providers={catalog.providers} disabled={busy || (!catalog.models.length && !chatOnly)} side="bottom" ariaLabel={t("worldProcessingSettings.worldProcessingModel")} selection={menuSelection}
           recommended={{ label: recommendedLabel, selected: following, onSelect: () => edit({ worldModelChoice: "recommended" }) }}
           onSelectionChange={(selection) => edit({ worldModelChoice: "chosen", helperModelProfileId: selection.model_profile_id, thinkingLevel: selection.thinking_level, runOptions: selection.run_options })} />
         <p className="knowledge-hint">{following ? t("worldProcessingSettings.followsAppDefault", { model: recommendedModel?.name ?? recommendedLabel }) : t("worldProcessingSettings.overrideForLoupist")}</p>
@@ -368,19 +381,13 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
         {chatOnly ? <p className="knowledge-hint">{t("worldProcessingSettings.chatOnlyNote")}</p> : null}
         {stalledWorld && failover.length ? <div className="provider-card-row" data-tone="warning" role="status">
           {failover.map(provider => <Button type="button" size="sm" key={provider.id} variant="outline" disabled={busy} onClick={() => {
-            if (following && bridge.worldDefaultsGet && bridge.worldDefaultsSet) {
-              void bridge.worldDefaultsGet().then(current => bridge.worldDefaultsSet!({
-                modelProfileId: current.modelProfileId ?? "",
-                thinkingLevel: current.thinkingLevel ?? "",
-                runOptions: current.runOptions,
-                fallbackProviders: [provider.id, ...current.fallbackProviders.filter(id => id !== provider.id)],
-              })).then(() => setReload(value => value + 1), (cause: unknown) => setError(errorMessage(cause, t("worldProcessingSettings.couldNotSaveWorldProcessingSettings"))));
-              return;
-            }
             const model = models.find(item => item.provider === provider.id);
-            if (model) save(undefined, { worldModelChoice: "chosen", helperModelProfileId: model.id, thinkingLevel: "", runOptions: {} });
-          }}>{t("worldProcessingSettings.useProviderForNow", { name: provider.label })}</Button>)}
-          {failover.some(provider => provider.status.credential_kind === "api_key") ? <p>{t("worldProcessingSettings.meteredOptIn")}</p> : null}
+            if (model) save(undefined, {
+              worldModelChoice: "chosen", helperModelProfileId: model.id,
+              thinkingLevel: defaultThinkingLevel(model.thinking_levels), runOptions: defaultRunOptions(model),
+            });
+          }}>{t("worldProcessingSettings.useForLoupist", { name: provider.label })} · {i18n.t(isMetered(provider) ? "settings:worldDefaults.metered" : "settings:worldDefaults.subscription")}</Button>)}
+          {failover.some(isMetered) ? <p>{t("worldProcessingSettings.meteredOptIn")}</p> : null}
         </div> : null}
         {chosenUnavailable && models.length > 0 ? <p>{t("worldProcessingSettings.theSavedModelIsUnavailableReconnectItsProviderOrChoose")}</p> : null}
         {chosenUnavailable ? <Button type="button" variant="outline" disabled={busy} onClick={() => save(undefined, { worldModelChoice: "recommended" })}>{t("worldProcessingSettings.useTheRecommendedModel")}</Button> : null}
@@ -404,7 +411,7 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
           </div>
           <div className="world-processing-model">
             <span>{t("worldProcessingSettings.fastModelForRoutineChecks")}</span>
-            <ModelSelectionMenu models={models} providers={catalog.providers} disabled={busy} side="bottom" ariaLabel={t("worldProcessingSettings.fastModel")}
+            <ModelSelectionMenu models={models} providers={catalog.providers} disabled={busy || (!catalog.models.length && !chatOnly)} side="bottom" ariaLabel={t("worldProcessingSettings.fastModel")}
               selection={{ model_profile_id: models.find((model) => model.id === draft.fastModel)?.id ?? "", thinking_level: "", run_options: {} }}
               modelName={models.find((model) => model.id === draft.fastModel)?.name ?? (draft.fastModel || undefined)}
               recommended={{ label: t("worldProcessingSettings.fastModelSame"), selected: !draft.fastModel, onSelect: () => edit({ fastModel: null }) }}

@@ -80,3 +80,31 @@ it("redirects a stale Skills selection to General when availability is missing",
   expect(within(nav).queryByRole("button", { name: "Skills" })).toBeNull();
   expect(document.querySelector(".skills-settings")).toBeNull();
 });
+
+it("opens the current Loupist’s World subsection from search and preserves its draft across panels", async () => {
+  const user = userEvent.setup();
+  await openApp(new MockLoupistBridge({ delay_ms: 0 }));
+  await user.click(await mainTab(/Settings/));
+  const search = await screen.findByRole("searchbox", { name: "Search settings" });
+  const nav = screen.getByRole("navigation", { name: "Settings sections" });
+  fireEvent.change(search, { target: { value: "Search connections" } });
+  expect(await within(nav).findByRole("button", { name: "Search connections" })).toBeVisible();
+  const label = i18n.t("app:navigation.worldProcessing");
+  fireEvent.change(search, { target: { value: label } });
+  await user.click(await within(nav).findByRole("button", { name: label }));
+  await screen.findByTestId("loupist-settings-page");
+  const world = document.querySelector<HTMLElement>('[data-loupist-section="world"]')!;
+  await waitFor(() => expect(world).toHaveFocus());
+  await user.click(await within(world).findByText("Research guidance & limits"));
+  const input = within(world).getByRole("textbox", { name: "Key companies and topics" });
+  const name = "서울중구로".repeat(40);
+  fireEvent.change(input, { target: { value: name } });
+  await user.click(document.querySelector<HTMLButtonElement>('[data-loupist-nav="workspace"]')!);
+  expect(document.querySelector('[data-loupist-section="workspace"]')).toHaveFocus();
+  expect(document.querySelector('[data-loupist-section="profile"]')).not.toBeVisible();
+  expect(world).not.toBeVisible();
+  await user.click(within(nav).getByRole("button", { name: label }));
+  await waitFor(() => expect(world).toHaveFocus());
+  expect(input).toHaveValue(name);
+  expect(within(world).getByRole("button", { name: `Use “${name}” as typed` })).toHaveAttribute("title", `Use “${name}” as typed`);
+});

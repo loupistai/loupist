@@ -62,7 +62,7 @@ import { LoupistAvailabilityBoundary } from "../app/LoupistAvailabilityBoundary"
 import { revealFocused } from "../../lib/revealFocused";
 
 /** A section of Loupist settings that a link elsewhere in the app can open. */
-export type LoupistSettingsSection = "chat" | "world" | "capabilities" | "connections";
+export type LoupistSettingsSection = "chat" | "world" | "capabilities" | "connections" | "learning" | "workspace";
 
 type Props = {
   bridge: LoupistBridge;
@@ -74,8 +74,7 @@ type Props = {
   onChanged: () => void;
   onBack: () => void;
   onProfileDirtyChange?: (dirty: boolean) => void;
-  initialSection?: LoupistSettingsSection;
-  initialRemove?: boolean;
+  location?: { section?: LoupistSettingsSection; remove: boolean };
   onOpenMarketplace: (entryId?: string) => void;
   onManageProviders: () => void;
   onConnectAccount?: () => void;
@@ -100,8 +99,7 @@ export function LoupistSettings({
   onChanged,
   onBack,
   onProfileDirtyChange,
-  initialSection,
-  initialRemove = false,
+  location,
   onOpenMarketplace,
   onManageProviders, onConnectAccount, onChatDefaultSaved,
   onDraftSkill,
@@ -132,27 +130,38 @@ export function LoupistSettings({
   const { userSkills } = useExtensionAvailability();
   const [managingSkills, setManageSkills] = useState(false);
   const manageSkills = userSkills && managingSkills;
-  const [panel, setPanel] = useState<PanelId | null>(() => panelFor(initialSection));
+  const [panel, setPanel] = useState<PanelId | null>(() => panelFor(location?.section));
   const selectedAgentId = selectedAgent?.id ?? null;
   const selectedAgentIdRef = useRef(selectedAgentId);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const [focusSection, setFocusSection] = useState<string | null>(null);
   const openSection = useCallback((section: string) => {
     if (section === "profile") setPanel(null);
     else {
       const next = panelFor(section);
       if (next) setPanel(next);
     }
-    const target = bodyRef.current?.querySelector<HTMLElement>(`[data-loupist-section="${section}"]`);
-    target?.scrollIntoView?.({ block: "start" });
+    setFocusSection(section);
   }, []);
+  useLayoutEffect(() => {
+    if (!focusSection) return;
+    const target = bodyRef.current?.querySelector<HTMLElement>(`[data-loupist-section="${focusSection}"]`);
+    if (target) {
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView?.({ block: "nearest" });
+    }
+    setFocusSection(null);
+  }, [panel, focusSection]);
 
   useEffect(() => { titleRef.current?.focus(); }, [selectedAgentId]);
   useEffect(() => {
-    if (!initialSection) return;
-    const frame = requestAnimationFrame(() => openSection(initialSection));
+    const section = location?.section;
+    if (!section) return;
+    const frame = requestAnimationFrame(() => openSection(section));
     return () => cancelAnimationFrame(frame);
-  }, [initialSection, openSection, selectedAgentId]);
+  }, [location, openSection, selectedAgentId]);
 
   selectedAgentIdRef.current = selectedAgentId;
 
@@ -209,7 +218,7 @@ export function LoupistSettings({
     };
   }, [bridge, reloadToken, selectedAgent?.availability.status, selectedAgentId]);
 
-  useEffect(() => { setDeleteOpen(initialRemove); }, [initialRemove, selectedAgentId]);
+  useEffect(() => { setDeleteOpen(Boolean(location?.remove)); }, [location, selectedAgentId]);
 
   useEffect(() => {
     const reload = () => setReloadToken((current) => current + 1);
@@ -396,7 +405,7 @@ export function LoupistSettings({
       <div className="loupist-settings-body" ref={bodyRef}>
         {selectedAgent ? (
           <div className="agent-editor" role="group" aria-label={i18n.t("settings:loupistSettings.settingsForName", { name: selectedAgent.name })}>
-            <LoupistProfileEditor key={selectedAgent.id} bridge={bridge} loupist={selectedAgent} disabled={mutationBusy || !available} onUpdated={onAgentUpdated} onDirtyChange={onProfileDirtyChange} />
+            <div hidden={panel !== null}><LoupistProfileEditor key={selectedAgent.id} bridge={bridge} loupist={selectedAgent} disabled={mutationBusy || !available} onUpdated={onAgentUpdated} onDirtyChange={onProfileDirtyChange} /></div>
             {available ? <>
               <section className="loupist-settings-panel" hidden={panel !== "chat"} data-loupist-section="chat">
                 <AgentSettings onConnectAccount={onConnectAccount} onChatDefaultSaved={onChatDefaultSaved} bridge={bridge} loupists={[selectedAgent]} catalog={catalog} scope={{ kind: "project", loupistId: selectedAgent.id }} />

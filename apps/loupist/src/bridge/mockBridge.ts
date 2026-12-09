@@ -1861,6 +1861,8 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     const config = await this.configRead({ scope: { kind: "global" } });
     const world = config.effective.world;
     return {
+      primaryProvider: (await this.modelCatalogGet()).models.find(model => model.id === world.model_profile_id)?.provider
+        ?? world.model_profile_id?.split("/")[0],
       modelProfileId: world.model_profile_id,
       thinkingLevel: world.thinking_level,
       runOptions: { ...world.run_options },
@@ -1874,8 +1876,12 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     const unset: string[][] = [];
     const modelId = request.modelProfileId?.trim() || null;
     const thinking = request.thinkingLevel?.trim() || null;
-    if (!modelId) unset.push(["world", "model_profile_id"]);
-    if (!thinking) unset.push(["world", "thinking_level"]);
+    const updatesModel = request.modelProfileId !== undefined || request.thinkingLevel !== undefined || request.runOptions !== undefined;
+    if (updatesModel) {
+      if (!modelId) unset.push(["world", "model_profile_id"]);
+      if (!thinking) unset.push(["world", "thinking_level"]);
+      unset.push(["world", "run_options"]);
+    }
     await this.configUpdate({
       scope: current.scope,
       expectedRevision: current.revision,
@@ -1883,8 +1889,8 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
         world: {
           ...(modelId ? { model_profile_id: modelId } : {}),
           ...(thinking ? { thinking_level: thinking } : {}),
-          run_options: request.runOptions ?? {},
-          fallback_providers: request.fallbackProviders ?? [],
+          ...(updatesModel ? { run_options: request.runOptions ?? {} } : {}),
+          ...(request.fallbackProviders ? { fallback_providers: request.fallbackProviders } : {}),
         },
       },
       unset,

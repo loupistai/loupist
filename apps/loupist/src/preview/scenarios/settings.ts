@@ -68,7 +68,12 @@ export const settingsPageScenarios: PreviewScenario[] = [
     bridge.knowledgeMap = async (request) => read(request.loupistId === cycle.id ? { ...request, loupistId: "loupist-quality" } : request);
   } },
   base("settings-keyboard", "Keyboard shortcuts", () => select(".keyboard-table"), (root) => settings(root, "keyboard")),
-  base("settings-world", "World processing", () => select(".world-settings-card"), async () => { await openLoupistSettings(); await click('[data-loupist-nav="world"]'); select(".world-settings-card")?.scrollIntoView({ block: "start" }); }),
+  { ...base("settings-world", "World processing", () => select(".world-settings-card"), async () => { await openLoupistSettings(); await click('[data-loupist-nav="world"]'); select(".world-settings-card")?.scrollIntoView({ block: "start" }); }),
+    setup: async bridge => {
+      await prepareFixture(bridge);
+      await bridge.assetFollowName({ loupistId: "loupist-quality", name: "서울중구로".repeat(40) });
+    },
+  },
   { ...base("settings-world-storage", "World storage and earlier versions", () => select('[data-testid="world-restore-row-1"]'), async () => {
     await openLoupistSettings();
     await click('[data-loupist-nav="learning"]');

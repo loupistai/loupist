@@ -9,7 +9,7 @@ Each page starts with one 56px header (`AppHeader`) that identifies the current 
 The application sidebar's Settings action and the Settings sidebar's Back action share one footer style:
 a 34px row with the same icon and label alignment, text color, corner radius and hover state. The footer does not shrink when the navigation scrolls. Both footers stay at the foot of the window: on a short window the Settings section list scrolls inside the sidebar above Back, and scrolls as far as it takes to keep the open section's row in view there (Updates at 700 x 560).
 
-Settings search finds the controls and help text shown by each settings page. A label matches in English or Korean. Choosing a result keeps the search in place until the user clears it or leaves Settings. A result names its section and opens it at the matching control, expanding its disclosure when needed. The index reads the labels presented by the available settings and excludes input values.
+Settings search finds the controls and help text shown by each settings page. A label matches in English or Korean. Choosing a result keeps the search in place until the user clears it or leaves Settings. A result names its section and opens it at the matching control, expanding its disclosure when needed. A Loupist subsection result opens the current Loupist and focuses that panel. The index reads the labels presented by the available settings and excludes input values.
 
 ## Chat selection
 

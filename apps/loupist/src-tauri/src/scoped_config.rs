@@ -1607,11 +1607,13 @@ pub fn read_world_config(global_root: &Path) -> Result<ResolvedWorldConfig, Comm
 
 pub fn write_world_config(
     global_root: &Path,
-    config: &ResolvedWorldConfig,
+    edit: impl Fn(&mut ResolvedWorldConfig),
 ) -> Result<ResolvedWorldConfig, CommandError> {
     loop {
         let snapshot = read_scope(global_root, None, ConfigScope::Global)?;
-        let mut unset = Vec::new();
+        let mut config = snapshot.effective.world;
+        edit(&mut config);
+        let mut unset = vec![vec!["world".into(), "run_options".into()]];
         if config.model_profile_id.is_none() {
             unset.push(vec!["world".into(), "model_profile_id".into()]);
         }

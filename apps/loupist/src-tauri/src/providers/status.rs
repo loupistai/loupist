@@ -1289,13 +1289,9 @@ mod tests {
         assert_eq!(anthropic.status.used_by.schedules, 1);
         assert_eq!(anthropic.world_fallback_for, None);
 
-        crate::scoped_config::write_world_config(
-            &state.artifacts.app_data_dir,
-            &crate::scoped_config::ResolvedWorldConfig {
-                fallback_providers: vec!["anthropic".into()],
-                ..Default::default()
-            },
-        )
+        crate::scoped_config::write_world_config(&state.artifacts.app_data_dir, |config| {
+            config.fallback_providers = vec!["anthropic".into()]
+        })
         .unwrap();
         record(
             &state,

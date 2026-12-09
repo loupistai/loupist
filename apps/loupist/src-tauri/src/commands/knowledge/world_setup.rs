@@ -149,6 +149,9 @@ pub(crate) fn release_unknown_world_models(state: &AppState, known: &dyn Fn(&str
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct GlobalWorldDefaultsView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub primary_provider: Option<String>,
     pub model_profile_id: Option<String>,
     pub thinking_level: Option<String>,
     pub run_options: std::collections::BTreeMap<String, String>,
@@ -186,6 +189,7 @@ pub(crate) fn world_defaults_view(
     let config = crate::scoped_config::read_world_config(&state.artifacts.app_data_dir)?;
     let resolution = WorldModels::load(state)?.resolve_recommended(None);
     Ok(GlobalWorldDefaultsView {
+        primary_provider: resolution.primary_provider,
         model_profile_id: config.model_profile_id,
         thinking_level: config.thinking_level,
         run_options: config.run_options,
@@ -206,6 +210,9 @@ pub(crate) fn set_world_defaults(
     state: &AppState,
     request: GlobalWorldDefaultsSetRequest,
 ) -> Result<GlobalWorldDefaultsView, CommandError> {
+    let updates_model = request.model_profile_id.is_some()
+        || request.thinking_level.is_some()
+        || request.run_options.is_some();
     let model_profile_id = request
         .model_profile_id
         .map(|value| value.trim().to_owned())
@@ -215,6 +222,7 @@ pub(crate) fn set_world_defaults(
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
     let mut run_options = request.run_options.unwrap_or_default();
+    let updates_fallbacks = request.fallback_providers.is_some();
     let requested_fallbacks = request.fallback_providers.unwrap_or_default();
 
     if let Some(profile_id) = model_profile_id.as_deref() {
@@ -264,15 +272,16 @@ pub(crate) fn set_world_defaults(
         }
     }
 
-    crate::scoped_config::write_world_config(
-        &state.artifacts.app_data_dir,
-        &crate::scoped_config::ResolvedWorldConfig {
-            model_profile_id,
-            thinking_level,
-            run_options,
-            fallback_providers,
-        },
-    )?;
+    crate::scoped_config::write_world_config(&state.artifacts.app_data_dir, |config| {
+        if updates_model {
+            config.model_profile_id.clone_from(&model_profile_id);
+            config.thinking_level.clone_from(&thinking_level);
+            config.run_options.clone_from(&run_options);
+        }
+        if updates_fallbacks {
+            config.fallback_providers.clone_from(&fallback_providers);
+        }
+    })?;
     follow_recommended_world_models_quietly(state);
     state.graph.wake();
     crate::commands::attention::invalidate(state);
@@ -963,6 +972,39 @@ pub(super) mod tests {
             .unwrap(),
             "account_waiting"
         );
+    }
+
+    #[tokio::test]
+    async fn editing_fallbacks_preserves_a_retired_pin_and_switching_models_resets_effort() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(root.path().join("app"));
+        connect_fixture(&state);
+        crate::scoped_config::write_world_config(&state.artifacts.app_data_dir, |config| {
+            config.model_profile_id = Some("openai/retired".into());
+            config.thinking_level = Some("high".into());
+            config
+                .run_options
+                .insert("old-control".into(), "fast".into());
+        })
+        .unwrap();
+
+        let patch =
+            |json| set_world_defaults(&state, serde_json::from_value(json).unwrap()).unwrap();
+        let edited = patch(serde_json::json!({"fallbackProviders": ["anthropic"]}));
+        assert_eq!(edited.primary_provider.as_deref(), Some("openai"));
+        assert_eq!(edited.model_profile_id.as_deref(), Some("openai/retired"));
+        assert_eq!(edited.run_options["old-control"], "fast");
+        assert_eq!(edited.thinking_level.as_deref(), Some("high"));
+        assert_eq!(
+            edited.resolved.unwrap().model_profile_id,
+            "anthropic/claude-haiku-4-5"
+        );
+
+        let changed = patch(serde_json::json!({"modelProfileId": "openai/gpt-6-luna"}));
+        assert_eq!(changed.fallback_providers, vec!["anthropic"]);
+        assert_eq!(changed.thinking_level, None);
+        assert!(changed.run_options.is_empty());
+        state.graph.shutdown().await.unwrap();
     }
 
     #[tokio::test]

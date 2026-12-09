@@ -170,7 +170,10 @@ it("reads Recommended with no eligible account, in both languages", async () => 
   render(<WorldProcessingSettings {...props} />);
   const control = await screen.findByRole("button", { name: /World building model/ });
   expect(control).toHaveTextContent(/^Recommended$/);
-  expect(control).toBeEnabled();
+  await userEvent.click(control);
+  expect(await screen.findByRole("menuitemradio", { name: "Recommended" })).toBeVisible();
+  expect(screen.queryByRole("menuitemradio", { name: "Local model" })).toBeNull();
+  await userEvent.keyboard("{Escape}");
   await inKorean(() => { expect(modelControl()).toHaveTextContent(/^권장$/); });
 });
 

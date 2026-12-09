@@ -367,7 +367,9 @@ article[data-source-id][tabindex="-1"]:focus { outline: none; }
   gap: var(--gg-space-2);
 }
 
-.anchor-entities { display: grid; gap: var(--gg-space-2); min-width: 0; }
+.anchor-choice { min-width: 0; max-width: 100%; }
+.anchor-choice > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.anchor-entities { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gg-space-2); min-width: 0; }
 .anchor-row { display: grid; gap: var(--gg-space-2); min-width: 0; padding-block: var(--gg-space-1); border-top: 1px solid var(--gg-color-border-subtle); }
 .anchor-row-main { display: grid; gap: var(--gg-space-2); min-width: 0; }
 .anchor-row-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gg-space-2); min-width: 0; }

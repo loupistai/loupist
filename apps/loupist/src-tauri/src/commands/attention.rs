@@ -1508,6 +1508,12 @@ mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         let state = AppState::for_folder_test(temp.path().join("app"));
+        // Projection observes a fixed backlog while the account changes.
+        state.graph.shutdown().await.unwrap();
+        crate::scoped_config::write_world_config(&state.artifacts.app_data_dir, |world| {
+            world.model_profile_id = Some("openai/gpt-6-luna".into());
+        })
+        .unwrap();
         let auth_path = state.pi_agent_data_dir().unwrap().join("auth.json");
         crate::fs::artifact_trust::ensure_private_regular_file(&auth_path).unwrap();
         std::fs::write(
@@ -1556,6 +1562,25 @@ mod tests {
                 ],
             })
             .unwrap();
+        record(&state, "openai", Trigger::Connected(CredentialKind::Plan)).unwrap();
+        record(
+            &state,
+            "anthropic",
+            Trigger::Connected(CredentialKind::ApiKey),
+        )
+        .unwrap();
+
+        for (provider, failure) in [
+            ("openai", crate::domain::ChatFailureKind::NeedsReconnect),
+            ("anthropic", crate::domain::ChatFailureKind::OutOfCredit),
+        ] {
+            record(&state, provider, Trigger::Failure(failure)).unwrap();
+            assert!(current(&state)
+                .unwrap()
+                .items
+                .iter()
+                .all(|i| i.kind != AttentionKind::AccountAttention));
+        }
         record(&state, "openai", Trigger::Connected(CredentialKind::Plan)).unwrap();
         record(
             &state,
@@ -1645,6 +1670,21 @@ mod tests {
             )
             .unwrap();
 
+        for ignored in [
+            Trigger::Failure(crate::domain::ChatFailureKind::PlanNotEligible),
+            Trigger::Disconnected(crate::providers::status::UsedBy {
+                schedules: 1,
+                ..Default::default()
+            }),
+        ] {
+            record(&state, "openai", ignored).unwrap();
+            assert!(current(&state)
+                .unwrap()
+                .items
+                .iter()
+                .all(|i| i.kind != AttentionKind::AccountAttention));
+            record(&state, "openai", Trigger::Connected(CredentialKind::Plan)).unwrap();
+        }
         // Fail openai (IncludedPlan) -> does not auto-failover to metered anthropic,
         // and both World queues + schedule produce ONE deduplicated global AccountAttention item.
         record(
@@ -1723,6 +1763,5 @@ mod tests {
             .items
             .iter()
             .all(|i| i.kind != AttentionKind::AccountAttention));
-        state.graph.shutdown().await.unwrap();
     }
 }

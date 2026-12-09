@@ -413,6 +413,7 @@ export type KeepAwakeStatus = Wire.KeepAwakeStatus;
 export type WorldKeepAwakeRequest = Wire.WorldKeepAwakeRequest;
 
 export type GraphProcessingView = {
+  helperProvider?: string;
   settings: GraphProcessingSettings;
   readiness: {
     status: "ready" | "disabled" | "paused" | "model_required" | "provider_disconnected" | "runtime_unavailable" | "model_unavailable" | "reconciliation_required" | "recovering";

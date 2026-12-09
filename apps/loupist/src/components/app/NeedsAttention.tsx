@@ -121,8 +121,7 @@ function dismissLabel(item: AttentionItem, visit?: number) {
 
 function accountAction(item: AttentionItem) {
   if (item.kind !== "accountAttention") return null;
-  const reconnect = item.accountIssue === "needs_reconnect" || item.accountIssue === "disconnected";
-  return t(reconnect ? "attention.accountReconnect" : "attention.accountReview");
+  return t("attention.accountReconnectNamed", { name: item.title });
 }
 
 function WorklistRow({ item, owner, disabled, onReview, onDismiss }: {

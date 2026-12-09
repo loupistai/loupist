@@ -24,9 +24,7 @@ use crate::{
     },
     providers::inference::supports_isolated_inference,
     providers::manifest::development_alias,
-    providers::status::{
-        BillingClass, CredentialKind, NoticeKind, ProviderState, ProviderStatusRow,
-    },
+    providers::status::{BillingClass, CredentialKind, ProviderState, ProviderStatusRow},
     scoped_config::ResolvedWorldConfig,
     store::SqliteStore,
 };
@@ -94,12 +92,6 @@ pub struct NewLoupistWorldSettings {
     pub model: Option<WorldModelSelection>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum UnhealthyKind {
-    Hard,
-    Limit,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RecommendedResolution {
     pub model: Option<WorldModel>,
@@ -135,21 +127,10 @@ impl Offered {
             .any(|hidden| hidden == &model.id)
     }
 
-    fn health(&self, provider: &str) -> Option<UnhealthyKind> {
-        let row = self.statuses.get(provider)?;
-        if row.state == ProviderState::NeedsReconnect
-            || row
-                .notice
-                .is_some_and(|notice| notice.kind == NoticeKind::PlanNotEligible)
-        {
-            return Some(UnhealthyKind::Hard);
-        }
-        if row.notice.is_some_and(|notice| {
-            matches!(notice.kind, NoticeKind::PlanLimit | NoticeKind::OutOfCredit)
-        }) {
-            return Some(UnhealthyKind::Limit);
-        }
-        None
+    fn unhealthy(&self, provider: &str) -> bool {
+        self.statuses
+            .get(provider)
+            .is_some_and(|row| row.state == ProviderState::NeedsReconnect || row.notice.is_some())
     }
 
     fn billing_class(&self, provider: &str) -> BillingClass {
@@ -196,27 +177,11 @@ impl Offered {
             .or_else(|| crate::providers::manifest::spec(provider).map(|spec| spec.label.clone()))
     }
 
-    fn billing_safe_allowed(
-        primary_billing: BillingClass,
-        unhealthy: UnhealthyKind,
-        candidate_billing: BillingClass,
-    ) -> bool {
-        match (primary_billing, unhealthy) {
-            // Decision 1: never silently spend metered API credits when an included
-            // subscription hits PlanLimit or NeedsReconnect.
-            (BillingClass::IncludedPlan, _) => candidate_billing == BillingClass::IncludedPlan,
-            (BillingClass::Metered, UnhealthyKind::Hard) => true,
-            (BillingClass::Metered, UnhealthyKind::Limit) => {
-                candidate_billing == BillingClass::IncludedPlan
-            }
-        }
-    }
-
     fn first_offered_for_provider(&self, provider: &str) -> Option<WorldModel> {
         if let Some(listed) = DEFAULTS.iter().find(|listed| {
             listed.provider == provider || development_alias(&listed.provider) == Some(provider)
         }) {
-            return self.first_offered(listed);
+            return self.first_offered_from(listed, Some(provider));
         }
         None
     }
@@ -272,17 +237,15 @@ impl Offered {
     fn pick_fallback(
         &self,
         primary_provider: &str,
-        primary_billing: BillingClass,
-        unhealthy: UnhealthyKind,
         chat_provider: Option<&str>,
     ) -> Option<WorldModel> {
         // 1. Explicit opt-in fallback chain (user consented to failover order).
         for provider in &self.world_config.fallback_providers {
-            if provider == primary_provider || self.health(provider).is_some() {
+            if provider == primary_provider || self.unhealthy(provider) {
                 continue;
             }
             if let Some(model) = self.first_offered_for_provider(provider) {
-                if model.provider != primary_provider && self.health(&model.provider).is_none() {
+                if model.provider != primary_provider && !self.unhealthy(&model.provider) {
                     return Some(model);
                 }
             }
@@ -295,12 +258,10 @@ impl Offered {
         });
         preferred.chain(DEFAULTS.iter()).find_map(|listed| {
             let model = self.first_offered(listed)?;
-            if model.provider == primary_provider || self.health(&model.provider).is_some() {
+            if model.provider == primary_provider || self.unhealthy(&model.provider) {
                 return None;
             }
-            let candidate_billing = self.billing_class(&model.provider);
-            Self::billing_safe_allowed(primary_billing, unhealthy, candidate_billing)
-                .then_some(model)
+            (self.billing_class(&model.provider) == BillingClass::IncludedPlan).then_some(model)
         })
     }
 
@@ -310,17 +271,8 @@ impl Offered {
         primary: Option<WorldModel>,
         chat_provider: Option<&str>,
     ) -> RecommendedResolution {
-        let missing_plan = self.missing_plan(provider);
-        if let Some(unhealthy) = self.health(provider) {
-            // A missing grant describes the primary we lost. Only live
-            // credentials can qualify candidates for an included fallback.
-            let billing = if missing_plan {
-                BillingClass::IncludedPlan
-            } else {
-                self.billing_class(provider)
-            };
-            if let Some(fallback) = self.pick_fallback(provider, billing, unhealthy, chat_provider)
-            {
+        if self.unhealthy(provider) {
+            if let Some(fallback) = self.pick_fallback(provider, chat_provider) {
                 return RecommendedResolution {
                     model: Some(fallback),
                     fallback_from_provider: Some(provider.into()),
@@ -360,11 +312,11 @@ impl Offered {
             }
             if !pinned_provider.is_empty() {
                 for provider in &self.world_config.fallback_providers {
-                    if provider == &pinned_provider || self.health(provider).is_some() {
+                    if provider == &pinned_provider || self.unhealthy(provider) {
                         continue;
                     }
                     if let Some(fallback) = self.first_offered_for_provider(provider) {
-                        if self.health(&fallback.provider).is_none() {
+                        if !self.unhealthy(&fallback.provider) {
                             let label = self.provider_label(&pinned_provider);
                             return RecommendedResolution {
                                 model: Some(fallback),
@@ -412,6 +364,14 @@ impl Offered {
     }
 
     fn first_offered(&self, listed: &ProviderDefault) -> Option<WorldModel> {
+        self.first_offered_from(listed, None)
+    }
+
+    fn first_offered_from(
+        &self,
+        listed: &ProviderDefault,
+        exact_provider: Option<&str>,
+    ) -> Option<WorldModel> {
         listed.models.iter().find_map(|candidate| {
             let offered = |provider: &str| {
                 self.view.models.iter().find(|model| {
@@ -425,19 +385,22 @@ impl Offered {
             // Debug builds keep the legacy Codex client for harnesses; it serves
             // the same reviewed OpenAI models, used only when no `openai`
             // sign-in or key matches.
-            offered(&listed.provider)
-                .or_else(|| development_alias(&listed.provider).and_then(offered))
-                .map(|model| WorldModel {
-                    profile_id: model.id.clone(),
-                    provider: model.provider.clone(),
-                    model: model.model.clone(),
-                    thinking_level: candidate.thinking_level.clone(),
-                    run_options: model
-                        .run_controls
-                        .iter()
-                        .map(|control| (control.id.clone(), control.default_choice.clone()))
-                        .collect(),
-                })
+            let model = match exact_provider {
+                Some(provider) => offered(provider),
+                None => offered(&listed.provider)
+                    .or_else(|| development_alias(&listed.provider).and_then(offered)),
+            };
+            model.map(|model| WorldModel {
+                profile_id: model.id.clone(),
+                provider: model.provider.clone(),
+                model: model.model.clone(),
+                thinking_level: candidate.thinking_level.clone(),
+                run_options: model
+                    .run_controls
+                    .iter()
+                    .map(|control| (control.id.clone(), control.default_choice.clone()))
+                    .collect(),
+            })
         })
     }
 }
@@ -970,6 +933,54 @@ mod tests {
         let resolution = offered.resolve_recommended(Some("xai"));
         assert_eq!(resolution.model.unwrap().provider, "xai");
         assert!(resolution.fallback_from_provider.is_none());
+    }
+
+    #[test]
+    fn fallback_between_two_keys_requires_explicit_consent() {
+        use crate::providers::status::{transition, ProviderStatusRow, Trigger};
+        let mut view = catalog(vec![
+            model("openai", "gpt-6-luna"),
+            model("anthropic", "claude-haiku-5-5"),
+        ]);
+        for provider in &mut view.providers {
+            provider.status.credential_kind = CredentialKind::ApiKey;
+        }
+        let reconnect = transition(
+            Some(ProviderStatusRow::fresh(
+                "openai",
+                CredentialKind::ApiKey,
+                1,
+            )),
+            "openai",
+            Trigger::Failure(crate::domain::ChatFailureKind::NeedsReconnect),
+            2,
+        )
+        .unwrap();
+        let mut offered = Offered {
+            view,
+            statuses: BTreeMap::from([("openai".into(), reconnect)]),
+            world_config: Default::default(),
+        };
+        assert_eq!(
+            offered
+                .resolve_recommended(Some("openai"))
+                .model
+                .unwrap()
+                .provider,
+            "openai"
+        );
+        offered
+            .world_config
+            .fallback_providers
+            .push("anthropic".into());
+        assert_eq!(
+            offered
+                .resolve_recommended(Some("openai"))
+                .model
+                .unwrap()
+                .provider,
+            "anthropic"
+        );
     }
 
     #[test]

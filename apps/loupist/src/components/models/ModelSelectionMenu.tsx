@@ -159,7 +159,7 @@ export function ModelSelectionMenu({
     <DropdownMenu modal open={open} onOpenChange={(next) => { setOpen(next); if (!next) { setQuery(""); setAdvanced(false); } }}>
       <DropdownMenuTrigger asChild aria-haspopup="dialog">
         {renderTrigger ? renderTrigger(triggerLabel) : (
-          <Button id={triggerId} type="button" variant="outline" aria-label={ariaLabel ? `${triggerLabel} · ${ariaLabel}` : undefined} aria-description={triggerLabel} disabled={disabled || (!models.length && !onManageModels)} className="world-model-menu">
+          <Button id={triggerId} type="button" variant="outline" aria-label={ariaLabel ? `${triggerLabel} · ${ariaLabel}` : undefined} aria-description={triggerLabel} disabled={disabled || (!models.length && !onManageModels && !recommended)} className="world-model-menu">
             <span>{triggerLabel}</span>
             <ChevronDownIcon aria-hidden="true" />
           </Button>

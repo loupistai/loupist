@@ -35,6 +35,7 @@ export function AnchorEntities({ bridge, loupistId, anchors, onChange, query, se
   const latest = useRef({ anchors, onChange });
   latest.current = { anchors, onChange };
   const text = query.trim();
+  const customLabel = t("worldProcessingSettings.useCustomName", { name: text });
   useEffect(() => {
     let live = true;
     setState(current => (current === "searching" ? "idle" : current));
@@ -105,14 +106,14 @@ export function AnchorEntities({ bridge, loupistId, anchors, onChange, query, se
     </label>
     {text && <div>
       <Button type="button" variant="outline" size="sm" disabled={state === "searching" || text.length > 128} onClick={() => void search()}>{t("worldProcessingSettings.searchListings")}</Button>
-      <Button type="button" variant="ghost" size="sm" onClick={() => add({ name: text, aliases: [], identifiers: [] })}>{t("worldProcessingSettings.useCustomName", { name: text })}</Button>
+      <Button type="button" variant="ghost" size="sm" className="anchor-choice" aria-label={customLabel} title={customLabel} onClick={() => add({ name: text, aliases: [], identifiers: [] })}>{t("worldProcessingSettings.useTypedName")} <span>{text}</span></Button>
     </div>}
     {state === "searching" && <p role="status">{t("worldProcessingSettings.searchingNames")}</p>}
     {state === "failed" && <p role="alert">{t("worldProcessingSettings.lookupFailed")}</p>}
     {state === "limit" && <p role="alert">{t("worldProcessingSettings.anchorLimit", { limit: 200 })}</p>}
     {results?.length === 0 && <p role="status">{t("worldProcessingSettings.noListings")}</p>}
     {text && matches.length > 0 && <ul>{matches.map(({ anchor, detail }, index) => <li key={index}>
-      <Button type="button" variant="ghost" size="sm" onClick={() => add(anchor)}>{anchor.name}{detail && ` · ${detail}`}</Button>
+      <Button type="button" variant="ghost" size="sm" className="anchor-choice" title={[anchor.name, detail].filter(Boolean).join(" · ")} onClick={() => add(anchor)}><span>{anchor.name}{detail && ` · ${detail}`}</span></Button>
     </li>)}</ul>}
     {anchors.map((anchor, index) => {
       const rowKey = rowKeys[index]!;

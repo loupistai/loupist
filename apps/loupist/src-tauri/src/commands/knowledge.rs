@@ -1041,6 +1041,7 @@ fn graph_settings_view(
             .selection_catalog()
             .is_ok_and(|snapshot| !snapshot.any_account_connected());
     Ok(crate::knowledge::GraphProcessingView {
+        helper_provider: settings.helper_provider.clone(),
         settings: settings.public_settings(),
         readiness: crate::knowledge::GraphReadiness {
             status: status.into(),

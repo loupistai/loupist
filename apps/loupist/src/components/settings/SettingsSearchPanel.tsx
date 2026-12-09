@@ -24,6 +24,7 @@ export function SettingsSearchPanel({ section, active, searching, target, onInde
       const controls = settingControls(root, section);
       if (searching) {
         const entries = Array.from(controls.values(), item => item.result);
+        if (section === "loupists") entries.push(...declarativeSettings(section));
         const next = JSON.stringify(entries);
         if (signature !== next) { signature = next; onIndexed?.(section, entries); }
       }

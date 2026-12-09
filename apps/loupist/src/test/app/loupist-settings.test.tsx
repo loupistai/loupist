@@ -203,6 +203,7 @@ it("keeps a failed reconnect visible with the selected folder and retries withou
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Reconnect workspace folder" })).toBeNull());
   expect(reconnect).toHaveBeenCalledTimes(2);
   // Reconnecting keeps the Loupist's profile name instead of adopting the folder name.
+  await user.click(screen.getByRole("button", { name: "Profile" }));
   expect(within(screen.getByRole("region", { name: "Loupist settings" })).getByRole("textbox", { name: "Name" })).toHaveValue("Quality Compounder");
   expect(create).not.toHaveBeenCalled();
 });
@@ -249,7 +250,8 @@ it("opens the current Loupist's Skills & connections from the Connections page a
     await waitFor(() => expect(page.querySelector<HTMLElement>('[data-loupist-section="capabilities"]')!.hidden).toBe(false));
     // It lands on the connections list, past the Skills above it.
     await waitFor(() => expect(scrolled).toContain(page.querySelector('[data-loupist-section="connections"]')));
-    expect(within(page).getByRole("textbox", { name: "Name" })).toHaveValue("Quality Compounder");
+    expect(within(page).getByRole("heading", { level: 1 })).toHaveTextContent("Quality Compounder");
+    expect(within(page).queryByRole("textbox", { name: "Name" })).toBeNull();
     expect(document.querySelector('.settings-navigation [aria-current="page"]')).toHaveTextContent("Loupists");
   } finally {
     scrollIntoView.mockRestore();

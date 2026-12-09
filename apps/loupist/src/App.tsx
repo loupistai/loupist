@@ -179,7 +179,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     noteTrail, setNoteTrail, setNoteReaderOpen, noteLocation,
     settingsQuery, setSettingsQuery, settingTarget, setSettingTarget, indexedSettings, setIndexedSettings, settingsSection, indexSettings, setSettingsSection,
     marketplaceEntryId, setMarketplaceEntryId, permissionNoticeRequest, modelConnectTarget, consumeModelConnectTarget,
-    modelFocusProvider, consumeModelFocusProvider,
+    modelReconnectProvider, consumeModelReconnectProvider,
     openSettings, openModelSettings, loupistSettingsReturnFocus, memoryPage, setMemoryPage,
     inboxFocus, setInboxFocus, scheduledFocus, setScheduledFocus, showChat, mapVisit, memory, lens,
     navigate, pageFromChat, assetPage, closeAssetPage, nameAssetPage, openAssetPage, openPackReview, landSharedLoupist,
@@ -678,10 +678,10 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                     <LoupistSettings
                       onConnectAccount={() => openModelSettings({ kind: "picker" })}
                       onChatDefaultSaved={model.yieldToChatDefault}
-                      key={`${selectedLoupist.id}:${surface.loupistSettings.section ?? "profile"}`}
+                      key={selectedLoupist.id}
                       catalog={model.catalog}
                       onChanged={refreshKnowledge}
-                      initialSection={surface.loupistSettings.section}
+                      location={surface.loupistSettings}
                       onBack={() => guardProfileLeave(() => {
                         dispatchSurface({ type: "closeLoupistSettings" });
                         requestAnimationFrame(() => {
@@ -691,7 +691,6 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                       onProfileDirtyChange={onProfileDirtyChange}
                       onManageProviders={() => openSettings("model")}
                       onDraftSkill={draftSkill}
-                      initialRemove={surface.loupistSettings.remove}
                       bridge={bridge}
                       selectedAgent={selectedLoupist}
                       mutationBusy={loupist.mutationBusy}
@@ -737,7 +736,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                       loupists={loupists}
                       connectionsEntryId={marketplaceEntryId}
                       permissionNoticeRequest={permissionNoticeRequest}
-                      onOpenLoupistSettings={id => { void openLoupistSettingsFor(id); }}
+                      onOpenLoupistSettings={id => { void openLoupistSettingsFor(id, false, settingTarget?.section === "loupists" ? settingTarget.subsection : undefined); }}
                       onCreateLoupist={() => { loupist.setMutationError(null); dialogs.openCreateLoupist(); }}
                       onImportLoupist={() => { loupist.setMutationError(null); dialogs.openImportLoupist(); }}
                       onRemoveLoupist={id => { void openLoupistSettingsFor(id, true); }}
@@ -766,8 +765,8 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                       providerActions={model.providerActions}
                       connectTarget={modelConnectTarget}
                       onConnectTargetConsumed={consumeModelConnectTarget}
-                      focusProvider={modelFocusProvider}
-                      onFocusProviderConsumed={consumeModelFocusProvider}
+                      reconnectProvider={modelReconnectProvider}
+                      onReconnectProviderConsumed={consumeModelReconnectProvider}
                       update={appUpdate}
                     />
                   </div>

@@ -11,6 +11,7 @@ export type GlobalWorldDefaultsSetRequest = {
 };
 
 export type GlobalWorldDefaultsView = {
+  primaryProvider?: string,
   modelProfileId: string | null,
   thinkingLevel: string | null,
   runOptions: { [key in string]: string },

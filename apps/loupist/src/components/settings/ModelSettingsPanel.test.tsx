@@ -199,11 +199,11 @@ it("keeps the World default on a subscription and adds a metered key only after 
     providers: [
       { ...catalog.providers[0], status: status({ state: "needs_reconnect" }) },
       anthropic,
-      catalog.providers[1],
+      { ...catalog.providers[1], credential_source: "environment", status: status({ credential_kind: "environment" }) },
     ],
   };
   const view = {
-    modelProfileId: "openai/model", thinkingLevel: "low", runOptions: { effort: "low" }, fallbackProviders: [] as string[],
+    primaryProvider: "openai", modelProfileId: "openai/retired", thinkingLevel: "low", runOptions: { effort: "low" }, fallbackProviders: [] as string[],
     resolved: { modelProfileId: "openai/model", thinkingLevel: "low", runOptions: { effort: "low" } },
   };
   props.bridge.worldDefaultsGet = vi.fn(async () => structuredClone(view));
@@ -214,17 +214,20 @@ it("keeps the World default on a subscription and adds a metered key only after 
   });
   render(<ModelSettingsPanel {...props} />);
   const card = await screen.findByRole("region", { name: "World processing default" });
-  expect(card).toHaveTextContent("Current: OpenAI model");
+  expect(card).toHaveTextContent("Current: openai/retired");
   expect(within(card).getByText("Subscription")).toBeVisible();
   expect(card).toHaveTextContent("World processing is waiting on ChatGPT.");
-  await user.click(within(card).getByRole("button", { name: "Use Anthropic for now" }));
+  expect(card).toHaveTextContent("This allows future World requests across all Loupists");
+  await user.click(within(card).getByRole("button", { name: "Prefer Anthropic as app-wide fallback · Subscription" }));
   expect(props.bridge.worldDefaultsSet).toHaveBeenCalledWith({
-    modelProfileId: "openai/model", thinkingLevel: "low", runOptions: { effort: "low" }, fallbackProviders: ["anthropic"],
+    fallbackProviders: ["anthropic"],
   });
   await user.selectOptions(within(card).getByRole("combobox", { name: "Add a fallback account" }), "xai");
-  expect(card).toHaveTextContent("This key can spend credit. Adding it is the opt-in.");
+  expect(card).toHaveTextContent("Adding this account allows metered charges for future World requests across all Loupists.");
   await user.click(within(card).getByRole("button", { name: "Add" }));
   expect(props.bridge.worldDefaultsSet).toHaveBeenLastCalledWith(expect.objectContaining({ fallbackProviders: ["anthropic", "xai"] }));
+  await user.selectOptions(within(card).getByRole("combobox", { name: "World model" }), "openai/model");
+  expect(props.bridge.worldDefaultsSet).toHaveBeenLastCalledWith({ modelProfileId: "openai/model" });
 });
 
 it("moves only this provider's chosen World models to Auto when disconnect asks, and skips that when the box stays clear", async () => {
@@ -296,15 +299,50 @@ it("does not disconnect when moving chosen World models fails", async () => {
   expect(props.onDisconnect).not.toHaveBeenCalled();
 });
 
-it("focuses the reconnect control Needs you asked for", () => {
+it.each(["needs_reconnect", "plan_limit"] as const)("starts the requested provider’s reconnect flow for %s", async issue => {
   const props = panelProps();
   props.catalog = structuredClone(catalog);
-  props.catalog.providers[0].status.state = "needs_reconnect";
+  const option = props.catalog.providers[1];
+  if (issue === "needs_reconnect") option.status.state = issue;
+  else option.status.notice = { kind: issue, at_ms: 1 };
   const consumed = vi.fn();
-  Element.prototype.scrollIntoView = vi.fn();
-  render(<ModelSettingsPanel {...props} focusProvider="openai" onFocusProviderConsumed={consumed} />);
-  expect(document.querySelector("[data-provider-card='openai'] [data-provider-reconnect]")).toHaveFocus();
+  render(<ModelSettingsPanel {...props} reconnectProvider={option.id} onReconnectProviderConsumed={consumed} />);
+  expect(await screen.findByRole("dialog", { name: /xAI/ })).toBeVisible();
   expect(consumed).toHaveBeenCalledOnce();
+});
+
+it("reports completed migrations and resumes after a later write fails on a retired pin", async () => {
+  const props = panelProps();
+  props.catalog = structuredClone(catalog);
+  props.catalog.providers[0].status.used_by.world_models = 2;
+  const moved = new Set<string>();
+  const order: string[] = [];
+  const owners = ["Alpha", "Beta"];
+  props.bridge.loupistList = vi.fn(async () => owners.map(name => ({ id: name, name }))) as never;
+  props.bridge.knowledgeGraphSettingsGet = vi.fn(async ({ loupistId }) => {
+    order.push("read " + loupistId);
+    return { helperProvider: "openai", settings: { helperModelProfileId: "retired", worldModelChoice: moved.has(loupistId) ? "recommended" : "chosen" } };
+  }) as never;
+  let fail = true;
+  props.bridge.knowledgeGraphSettingsSet = vi.fn(async ({ loupistId }) => {
+    order.push("write " + loupistId);
+    if (loupistId === "Beta" && fail) throw new Error("write failed");
+    moved.add(loupistId);
+  }) as never;
+  const user = userEvent.setup();
+  render(<ModelSettingsPanel {...props} />);
+  await user.click(screen.getByRole("button", { name: "More actions for ChatGPT" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Disconnect ChatGPT" }));
+  const dialog = await screen.findByRole("dialog", { name: "Disconnect ChatGPT?" });
+  await user.click(within(dialog).getByRole("checkbox", { name: /Move affected Loupists to Auto/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("Already moved to Auto: Alpha");
+  expect(order).toEqual(["read Alpha", "read Beta", "write Alpha", "write Beta"]);
+  expect(props.onDisconnect).not.toHaveBeenCalled();
+  fail = false;
+  await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => expect(props.onDisconnect).toHaveBeenCalledWith("openai"));
+  expect(order.slice(4)).toEqual(["read Alpha", "read Beta", "write Beta"]);
 });
 
 it("words a busy model load in the reader's language and offers to try again", async () => {

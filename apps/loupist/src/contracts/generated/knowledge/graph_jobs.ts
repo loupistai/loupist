@@ -36,6 +36,7 @@ export type GraphJobView = {
 };
 
 export type GraphProcessingView = {
+  helperProvider?: string,
   settings: GraphPublicSettings,
   readiness: GraphReadiness,
   /** Empty while no connected account offers a listed model. */
