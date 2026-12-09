@@ -149,11 +149,11 @@ fn assert_menu_labels() {
 #[test]
 fn changing_language_rebuilds_once_and_keeps_renderer_event_ids() {
     let original = state(MenuLanguage::En);
-    let menu = InstalledMenu(Mutex::new(original));
+    let menu = MenuStateTracker::new(original);
     let mut changed = Vec::new();
     menu.update(
         |next| next.context.language = MenuLanguage::Ko,
-        |next| {
+        |_, next| {
             changed.push(next);
             Ok(())
         },
@@ -161,7 +161,7 @@ fn changing_language_rebuilds_once_and_keeps_renderer_event_ids() {
     .unwrap();
     menu.update(
         |next| next.context.language = MenuLanguage::Ko,
-        |_| {
+        |_, _| {
             panic!("unchanged menu was rebuilt");
         },
     )
@@ -289,4 +289,286 @@ fn non_mac_window_size_labels_follow_the_window_state() {
     korean.window.maximized = true;
     assert_eq!(row.label(english, "Loupist", false), "Restore");
     assert_eq!(row.label(korean, "Loupist", false), "복원");
+}
+
+#[test]
+fn non_mac_predefined_items_have_static_availability() {
+    for role in [
+        NativeRole::Quit,
+        NativeRole::Fullscreen,
+        NativeRole::Minimize,
+        NativeRole::Maximize,
+    ] {
+        assert!(uses_native_item(role, true));
+        assert!(!uses_native_item(role, false));
+    }
+
+    for row in MENU
+        .iter()
+        .flat_map(|group| &group.items)
+        .filter(|row| !row.mac_only && !matches!(row.role, Some(NativeRole::Separator)))
+    {
+        if let Some(role) = row.role.filter(|&role| uses_native_item(role, false)) {
+            assert_eq!(
+                row.when,
+                AvailableWhen::Always,
+                "non-macOS predefined role {role:?} must not require set_enabled"
+            );
+        } else {
+            assert!(
+                row.id.is_some(),
+                "non-macOS custom menu rows must have an explicit id"
+            );
+        }
+    }
+}
+
+#[test]
+fn custom_minimize_action_follows_window_and_modal_gates() {
+    assert!(!uses_native_item(NativeRole::Minimize, false));
+    let mut current = state(MenuLanguage::En);
+    assert_eq!(action("minimize", current), Some("minimize"));
+    current.context.modal = true;
+    assert_eq!(action("minimize", current), None);
+    current.context.modal = false;
+    current.window.available = false;
+    assert_eq!(action("minimize", current), None);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FakeMenuItem {
+    id: &'static str,
+    predefined: bool,
+    text: String,
+    enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FakeMenuGroup {
+    id: &'static str,
+    text: String,
+    enabled: bool,
+    items: Vec<FakeMenuItem>,
+}
+
+struct FakeInPlaceMenu {
+    app_name: String,
+    set_menu_calls: usize,
+    groups: Mutex<Vec<FakeMenuGroup>>,
+    patch_calls: Mutex<usize>,
+}
+
+impl FakeInPlaceMenu {
+    fn install(initial: MenuState, app_name: &str) -> Self {
+        Self {
+            app_name: app_name.to_owned(),
+            set_menu_calls: 1,
+            groups: Mutex::new(Self::expected_groups(initial, app_name)),
+            patch_calls: Mutex::new(0),
+        }
+    }
+
+    fn expected_groups(state: MenuState, app_name: &str) -> Vec<FakeMenuGroup> {
+        MENU.iter()
+            .map(|group| FakeMenuGroup {
+                id: group.id.as_str(),
+                text: group.label(state.context.language, app_name),
+                enabled: submenu_enabled(group, state, false),
+                items: group
+                    .items
+                    .iter()
+                    .filter(|row| !row.mac_only && !matches!(row.role, Some(NativeRole::Separator)))
+                    .map(|row| FakeMenuItem {
+                        id: row.id.as_deref().expect("non-separator menu row id"),
+                        predefined: row.role.is_some_and(|role| uses_native_item(role, false)),
+                        text: row.label(state, app_name, false),
+                        enabled: row.enabled(state),
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
+    fn item(&self, id: &str) -> FakeMenuItem {
+        self.groups
+            .lock()
+            .unwrap()
+            .iter()
+            .flat_map(|group| &group.items)
+            .find(|item| item.id == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("missing menu item {id}"))
+    }
+
+    fn group(&self, id: &str) -> FakeMenuGroup {
+        self.groups
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|group| group.id == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("missing menu group {id}"))
+    }
+
+    fn assert_matches(&self, expected: MenuState) {
+        assert_eq!(
+            *self.groups.lock().unwrap(),
+            Self::expected_groups(expected, &self.app_name)
+        );
+    }
+
+    fn take_patch_calls(&self) -> usize {
+        let mut count = self.patch_calls.lock().unwrap();
+        let value = *count;
+        *count = 0;
+        value
+    }
+}
+
+impl InPlaceMenuTarget for FakeInPlaceMenu {
+    fn set_submenu_text(&self, group_index: usize, text: String) -> tauri::Result<()> {
+        *self.patch_calls.lock().unwrap() += 1;
+        self.groups.lock().unwrap()[group_index].text = text;
+        Ok(())
+    }
+
+    fn set_submenu_enabled(&self, group_index: usize, enabled: bool) -> tauri::Result<()> {
+        *self.patch_calls.lock().unwrap() += 1;
+        self.groups.lock().unwrap()[group_index].enabled = enabled;
+        Ok(())
+    }
+
+    fn set_item_text(
+        &self,
+        group_index: usize,
+        item_index: usize,
+        text: String,
+    ) -> tauri::Result<()> {
+        *self.patch_calls.lock().unwrap() += 1;
+        self.groups.lock().unwrap()[group_index].items[item_index].text = text;
+        Ok(())
+    }
+
+    fn set_item_enabled(
+        &self,
+        group_index: usize,
+        item_index: usize,
+        enabled: bool,
+    ) -> tauri::Result<()> {
+        *self.patch_calls.lock().unwrap() += 1;
+        let mut groups = self.groups.lock().unwrap();
+        let item = &mut groups[group_index].items[item_index];
+        assert!(
+            !item.predefined,
+            "predefined item {} cannot be mutated via set_enabled",
+            item.id
+        );
+        item.enabled = enabled;
+        Ok(())
+    }
+}
+
+#[test]
+fn non_mac_updates_mutate_in_place_without_reinstalling_menu() {
+    let initial = state(MenuLanguage::En);
+    let tracker = MenuStateTracker::new(initial);
+    let live = FakeInPlaceMenu::install(initial, "Loupist");
+    let apply = |mutate: fn(&mut MenuState)| {
+        tracker
+            .update(mutate, |previous, next| {
+                apply_in_place_patches(&live, &live.app_name, previous, next)
+            })
+            .unwrap();
+    };
+
+    // Entering Settings toggles only `toggle-sidebar` in place.
+    apply(|next| next.context.sidebar = false);
+    assert_eq!(live.set_menu_calls, 1);
+    assert_eq!(live.take_patch_calls(), 1);
+    assert!(!live.item("toggle-sidebar").enabled);
+    live.assert_matches(tracker.current());
+
+    // Leaving Settings restores `toggle-sidebar` in place.
+    apply(|next| next.context.sidebar = true);
+    assert_eq!(live.set_menu_calls, 1);
+    assert_eq!(live.take_patch_calls(), 1);
+    assert!(live.item("toggle-sidebar").enabled);
+    live.assert_matches(tracker.current());
+
+    // Switching to an empty chat toggles only `print-chat` in place.
+    apply(|next| next.context.print = false);
+    assert_eq!(live.set_menu_calls, 1);
+    assert_eq!(live.take_patch_calls(), 1);
+    assert!(!live.item("print-chat").enabled);
+    live.assert_matches(tracker.current());
+
+    // Opening a modal disables window/shell actions (including custom Minimize) in place.
+    apply(|next| next.context.modal = true);
+    assert_eq!(live.set_menu_calls, 1);
+    assert!(live.take_patch_calls() > 0);
+    assert!(!live.item("minimize").enabled);
+    assert!(!live.item("maximize").enabled);
+    assert!(!live.item("close-window").enabled);
+    assert!(!live.item("new-chat").enabled);
+    assert!(live.item("quit").enabled);
+    live.assert_matches(tracker.current());
+
+    // Closing the modal re-enables actions without touching set_menu.
+    apply(|next| next.context.modal = false);
+    assert_eq!(live.set_menu_calls, 1);
+    assert!(live.take_patch_calls() > 0);
+    assert!(live.item("minimize").enabled);
+    assert!(live.item("new-chat").enabled);
+    live.assert_matches(tracker.current());
+
+    // Switching locale EN -> KO updates submenu titles and all labels in place.
+    apply(|next| next.context.language = MenuLanguage::Ko);
+    assert_eq!(live.set_menu_calls, 1);
+    assert!(live.take_patch_calls() > 0);
+    assert_eq!(live.group("file").text, "파일");
+    assert_eq!(live.group("edit").text, "편집");
+    assert_eq!(live.item("about").text, "Loupist에 관하여");
+    assert_eq!(live.item("copy").text, "복사하기");
+    assert_eq!(live.item("minimize").text, "최소화");
+    assert_eq!(live.item("maximize").text, "최대화");
+    live.assert_matches(tracker.current());
+
+    // Maximizing updates only the maximize/restore label in place.
+    apply(|next| next.window.maximized = true);
+    assert_eq!(live.set_menu_calls, 1);
+    assert_eq!(live.take_patch_calls(), 1);
+    assert_eq!(live.item("maximize").text, "복원");
+    live.assert_matches(tracker.current());
+
+    // Minimizing/hiding disables the Edit submenu and window items in place.
+    apply(|next| next.window.available = false);
+    assert_eq!(live.set_menu_calls, 1);
+    assert!(live.take_patch_calls() > 0);
+    assert!(!live.group("edit").enabled);
+    assert!(!live.item("minimize").enabled);
+    live.assert_matches(tracker.current());
+
+    // Restoring availability and zooming updates zoom items in place.
+    apply(|next| {
+        next.window.available = true;
+        next.zoom = 125;
+    });
+    assert_eq!(live.set_menu_calls, 1);
+    assert!(live.take_patch_calls() > 0);
+    assert!(live.group("edit").enabled);
+    assert!(live.item("actual-size").enabled);
+    live.assert_matches(tracker.current());
+
+    // No-op updates emit zero patches and zero set_menu calls.
+    apply(|_| {});
+    assert_eq!(live.set_menu_calls, 1);
+    assert_eq!(live.take_patch_calls(), 0);
+}
+
+#[test]
+fn in_place_menu_tauri_wiring_compiles() {
+    let _install: fn(&AppHandle, MenuState) -> tauri::Result<LiveMenu<tauri::Wry>> =
+        install_in_place_menu::<tauri::Wry>;
+    let _apply: fn(&LiveMenu<tauri::Wry>, MenuState, MenuState) -> tauri::Result<()> =
+        LiveMenu::<tauri::Wry>::apply;
 }
