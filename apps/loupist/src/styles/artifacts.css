@@ -1025,6 +1025,19 @@ button.work-row:hover:not(:disabled, [aria-current="true"]) { background: var(--
   min-height: 0;
   margin: 0 auto;
 }
+/* A chart or a wide table needs the workspace, not the prose column. Prose stays on the reading width. */
+.artifact-panel[data-expanded] .workspace-reading-column:has(.artifact-chart-shell, .artifact-data, table) {
+  max-width: min(1200px, 100%);
+  box-sizing: border-box;
+  padding-inline: var(--gg-space-4);
+}
+.artifact-panel[data-expanded] .artifact-chart-shell:not([data-compact]) {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  min-height: 220px;
+  max-height: min(68vh, 640px);
+}
 
 /* Versions (side-panel.md §3.2): "Version n ▾" in the status row; an earlier version shows a read-only bar with Restore. */
 .work-version-trigger { flex: none; height: var(--gg-size-control-sm); padding-inline: var(--gg-space-2); color: var(--gg-color-text-primary); font-size: var(--gg-text-meta); }

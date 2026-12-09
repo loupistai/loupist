@@ -60,10 +60,16 @@ describe("periods and units", () => {
     expect(dateLabel(2023, { grain: "year", utc: true })).toBe("2023");
     expect(dateLabel(Date.UTC(2023, 0, 1), { grain: "year", utc: true })).toBe("2023");
     expect(dateLabel(Date.UTC(2024, 0, 31), { grain: "day", utc: true })).toBe("Jan 31");
+    expect(dateLabel(Date.UTC(2024, 0, 1), { grain: "day", utc: true })).toBe("Jan 1");
     expect(dateLabel(Date.UTC(2024, 2, 1), { grain: "month", utc: true })).toBe("Mar 2024");
+    expect(dateLabel(Date.UTC(2020, 0, 1), { grain: "day", utc: true, multiYear: true })).toBe("Jan 2020");
+    expect(dateLabel(Date.UTC(2020, 5, 15), { grain: "day", utc: true, multiYear: true })).toBe("Jun 15, 2020");
     await i18n.changeLanguage("ko");
     expect(dateLabel(Date.UTC(2024, 0, 31), { grain: "day", utc: true })).toBe("1월 31일");
+    expect(dateLabel(Date.UTC(2024, 0, 1), { grain: "day", utc: true })).toBe("1월 1일");
     expect(dateLabel(Date.UTC(2024, 2, 1), { grain: "month", utc: true })).toBe("2024년 3월");
+    expect(dateLabel(Date.UTC(2020, 0, 1), { grain: "day", utc: true, multiYear: true })).toBe("2020년 1월");
+    expect(dateLabel(Date.UTC(2020, 5, 15), { grain: "day", utc: true, multiYear: true })).toBe("2020년 6월 15일");
     expect(dateLabel(2023, { grain: "year", utc: true })).toBe("2023");
   });
 

@@ -187,6 +187,7 @@ describe("AssetBriefDrawer", () => {
     const drawer = await screen.findByTestId("asset-brief-drawer");
     expect(within(drawer).getByRole("heading", { level: 2, name: "삼성전자" })).toBeVisible();
     expect(await within(drawer).findByText("₩58,400")).toBeVisible();
+    expect(drawer).not.toHaveTextContent("AI can be wrong. Not a licensed financial adviser.");
     expect(drawer.querySelector(".asset-drawer-meta")).toHaveTextContent("005930");
     expect(within(drawer).getByText(/Not refreshed/)).toBeVisible();
     expect(within(drawer).getByText("You're offline. Showing the stored price.")).toBeVisible();

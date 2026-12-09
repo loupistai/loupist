@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18n from "@/i18n";
 import type { ChartDataset, ChartDocument } from "../../types";
 
 const { instance, init, dispose, registerOverlay, registerIndicator } = vi.hoisted(() => {
@@ -192,4 +193,25 @@ it("restyles a theme change without replacing local drawings or the zoomed chart
   view.unmount();
   document.documentElement.style.removeProperty("--gg-color-border-subtle");
   delete document.documentElement.dataset.theme;
+});
+
+it("names the year on daily ticks when the bars cross calendar years", async () => {
+  const formatDay = (template: string, timestamp: number) => {
+    const call = init.mock.calls.at(-1) as unknown as [HTMLElement, { formatter: { formatDate: (value: { timestamp: number; template: string }) => string } }];
+    return call[1].formatter.formatDate({ timestamp, template });
+  };
+  const sameYear = render(<FinancialChart chart={chart} dataset={dataset} theme="light" />);
+  expect(formatDay("MM-DD", Date.parse("2026-08-01T00:00:00Z"))).toBe("Aug 1");
+  sameYear.unmount();
+  const spanned = render(<FinancialChart chart={chart} dataset={{ ...dataset, rows: [["2018-01-01", 100, 105, 98, 103], ["2020-03-15", 103, 108, 101, 106], ["2026-08-01", 100, 105, 98, 103]] }} theme="light" />);
+  try {
+    expect(formatDay("MM-DD", Date.parse("2020-01-01T00:00:00Z"))).toBe("Jan 2020");
+    expect(formatDay("MM-DD", Date.parse("2020-03-15T00:00:00Z"))).toBe("Mar 15, 2020");
+    await act(async () => { await i18n.changeLanguage("ko"); });
+    expect(formatDay("MM-DD", Date.parse("2020-01-01T00:00:00Z"))).toBe("2020년 1월");
+    expect(formatDay("MM-DD", Date.parse("2020-03-15T00:00:00Z"))).toBe("2020년 3월 15일");
+  } finally {
+    spanned.unmount();
+    await i18n.changeLanguage("en");
+  }
 });

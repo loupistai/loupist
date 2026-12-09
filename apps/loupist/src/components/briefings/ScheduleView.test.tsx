@@ -584,6 +584,15 @@ it("lists a learning program after scheduled research and reads its run", async 
   expect(screen.getByText(/Added/)).toBeVisible();
   expect(screen.queryByText("section_key")).toBeNull();
   expect(screen.queryByText("page-1")).toBeNull();
+  const learned = screen.getByText("Harbor supply").closest("ul")!;
+  expect(learned).toHaveClass("schedule-learned");
+  expect(getComputedStyle(learned).display).toBe("flex");
+  expect(getComputedStyle(learned).flexWrap).toBe("wrap");
+  expect(learned.querySelector("svg")).toBeNull();
+  const bar = screen.getByText("12 requests · stopped at its request limit").closest(".schedule-run-bar");
+  expect(screen.getByRole("button", { name: "Undo this run" }).closest(".schedule-run-bar")).toBe(bar);
+  expect(screen.queryByText(/Memory ·/)).toBeNull();
+  expect(screen.queryByText("AI can be wrong. Not a licensed financial adviser.")).toBeNull();
 });
 
 it("undoes a learning run and keeps the stored count when that run is loaded again", async () => {

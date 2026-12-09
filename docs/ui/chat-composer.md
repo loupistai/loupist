@@ -249,8 +249,8 @@ sendable, and the default applies again once it can run
 ([Shared providers](../runtime/providers.md#shared-providers-and-world-processing)).
 With no connected account the control reads “No AI account” and opens account setup.
 When a Loupist’s default changes, its notice names the previous and current models.
-Changing the model, dismissing the notice or sending acknowledges it on the host. A
-persistent information/not-advice disclosure appears below the composer.
+Changing the model, dismissing the notice or sending acknowledges it on the host.
+The not-advice line appears only below the composer, and again as the Settings read-again notice. It is not repeated on World, Schedule, Following, Lens, or Library.
 
 File selection uses typed `pickFile { title, filters }` intent mapped to Rust
 `pick_file` and `rfd`; cancellation returns no path. The current language

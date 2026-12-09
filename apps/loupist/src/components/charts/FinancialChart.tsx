@@ -6,6 +6,7 @@ import { dispose, init, registerLocale, type KLineData, type Chart, type Overlay
 import { MoreHorizontalIcon } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { ChartDataset, ChartDocument } from "../../types";
+import { spansCalendarYears } from "./chartFormat";
 import { datasetRows, numericValue, timestampValue } from "./dataset";
 import { drawingOverlays, fittedRange, formatChartPrice, indicatorConfig, periodFor, ticksClearOfLastPrice, ticksThatFit } from "./financialAdapter";
 import { customSeriesConfig } from "./customSeries";
@@ -227,19 +228,27 @@ const FinancialChart = memo(function FinancialChart({ chart, dataset, onAskRange
     });
     // The library tags the latest close on the price axis; labels under that tag are dropped.
     const lastClose = bars.at(-1)?.close;
+    // Day ticks are "MM-DD". When the bars cross a calendar year, name the year
+    // ("Jan 2020" on the 1st, "Mar 15, 2020" otherwise) instead of repeating "Jan 1".
+    const multiYear = spansCalendarYears(bars.map((bar) => bar.timestamp));
     const instance = init(container, {
       locale: chartLocale(),
       formatter: {
         formatBigNumber: (value) => Number.isFinite(Number(value)) ? formatNumber(Number(value), { notation: "compact", maximumFractionDigits: 2 }) : String(value),
-        formatDate: ({ timestamp, template }) => formatDateTime(timestamp, {
-          timeZone: "UTC",
-          year: template.includes("YYYY") ? "numeric" : undefined,
-          month: template.includes("MM") ? "short" : undefined,
-          day: template.includes("DD") ? "numeric" : undefined,
-          hour: template.includes("HH") ? "numeric" : undefined,
-          minute: template.includes("mm") ? "2-digit" : undefined,
-          second: template.includes("ss") ? "2-digit" : undefined,
-        }),
+        formatDate: ({ timestamp, template }) => {
+          const daily = template.includes("MM") && template.includes("DD") && !template.includes("YYYY") && !template.includes("HH");
+          const yearOnDay = multiYear && daily;
+          const firstOfMonth = yearOnDay && new Date(timestamp).getUTCDate() === 1;
+          return formatDateTime(timestamp, {
+            timeZone: "UTC",
+            year: template.includes("YYYY") || yearOnDay ? "numeric" : undefined,
+            month: template.includes("MM") ? "short" : undefined,
+            day: template.includes("DD") && !firstOfMonth ? "numeric" : undefined,
+            hour: template.includes("HH") ? "numeric" : undefined,
+            minute: template.includes("mm") ? "2-digit" : undefined,
+            second: template.includes("ss") ? "2-digit" : undefined,
+          });
+        },
       },
       layout: {
         // A year of daily bars has to fit a docked panel; the library's 10px default shows only the last month.

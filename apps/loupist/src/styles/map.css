@@ -58,7 +58,7 @@
 .map-swatch.is-principle { position:relative; background:var(--gg-color-map-principle); border-radius:3px; }.map-swatch.is-principle::after { content:""; position:absolute; width:6px; height:6px; border-radius:50%; background:var(--gg-color-bg-raised); top:-2px; right:-2px; }
 .map-swatch.is-watching { background:transparent; border:1.5px dashed var(--gg-color-map-followed-ring); }
 .map-swatch.is-disputed { background:none; border:2px dashed var(--gg-color-map-edge-disputed); border-radius:var(--gg-radius-full); }
-.map-inspector { position:relative; z-index:var(--gg-z-panel); flex:none; width:var(--gg-size-inspector,360px); min-height:0; overflow:auto; padding:var(--gg-space-5); border-left:1px solid var(--gg-color-border-subtle); background:var(--gg-color-bg-raised); animation:map-inspector-in 180ms var(--gg-ease-out); }
+.map-inspector { position:relative; z-index:var(--gg-z-panel); flex:none; width:var(--gg-size-inspector,360px); min-width:0; min-height:0; overflow:auto; padding:var(--gg-space-5); border-left:1px solid var(--gg-color-border-subtle); background:var(--gg-color-bg-raised); animation:map-inspector-in 180ms var(--gg-ease-out); }
 .map-inspector-panel {
   position:relative;
   z-index:var(--gg-z-panel);
@@ -77,7 +77,7 @@
 .map-inspector:has(> .map-inspector-close) { padding-inline-end:calc(var(--gg-size-control-sm) + var(--gg-space-5)); }
 /* Sticky, not absolute: in WKWebView an absolute close scrolls with the sheet and the map clips it, so the control leaves the corner.
    Sit in the inspector's reserved right gutter so scrolled card text never passes underneath it. */
-.map-inspector-close { position:sticky; top:var(--gg-space-2); z-index:var(--gg-z-sticky); float:right; margin-inline-end:calc(-1 * (var(--gg-size-control-sm) + var(--gg-space-2))); margin-bottom:calc(-1 * var(--gg-size-control-sm)); background:var(--gg-color-bg-raised); border-radius:var(--gg-radius-sm); }
+.map-inspector-close { position:sticky; top:var(--gg-space-2); z-index:var(--gg-z-sticky); float:right; margin-inline-end:calc(-1 * (var(--gg-size-control-sm) + var(--gg-space-2))); margin-bottom:0; background:var(--gg-color-bg-raised); border-radius:var(--gg-radius-sm); }
 .map-kind-chip { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:var(--gg-text-caption); color:var(--gg-color-text-secondary); }
 .map-kind-chip > span { background:var(--gg-color-bg-selected); border-radius:var(--gg-radius-full); padding:2px 6px; }
 .map-inspector h2 { font-size:var(--gg-text-title); line-height:var(--gg-leading-title); margin:12px 0; overflow-wrap:anywhere; }
@@ -136,6 +136,8 @@
 .map-claim-history ul { margin:0 0 var(--gg-space-2); padding-inline-start:var(--gg-space-4); color:var(--gg-color-text-secondary); }
 /* Rows scrolled or tabbed into view stop above the sticky Ask bar (its padding, button and disclosure line), not under it. */
 .map-inspector { scroll-padding-bottom:calc(var(--gg-size-control-md) + var(--gg-space-7) + var(--gg-space-8)); }
+.map-entity-history { min-width:0; max-width:100%; }
+.map-inspector .map-entity-history :is(li, p, small, button) { min-width:0; max-width:100%; overflow-wrap:anywhere; white-space:normal; }
 .map-empty { position:absolute; inset:var(--map-covered-top, 0px) var(--map-covered-right, 0px) var(--map-overlay-bottom, var(--map-covered-bottom, 0px)) var(--map-covered-left, 0px); display:flex; flex-direction:column; align-items:center; justify-content:center; padding:48px 20px; text-align:center; }.map-empty h2 { max-width:420px; }.map-empty p { max-width:44ch; }.map-empty h2 { font-size:var(--gg-text-heading); line-height:var(--gg-leading-heading); }.map-empty p { color:var(--gg-color-text-secondary); margin:12px 0 20px; line-height:var(--gg-leading-body); }.map-empty > div { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; }
 .map-error { position:relative; z-index:var(--gg-z-panel); background:var(--gg-color-warning-soft); padding:8px 12px; }.map-error ~ .map-status-stack { top:64px; }
 .map-skeleton { position:absolute; inset:0; background:radial-gradient(ellipse at center,var(--gg-color-map-label),transparent 65%); opacity:.06; animation:map-shimmer 1.8s ease-in-out infinite alternate; }
@@ -161,8 +163,6 @@
 .map-lens-overlay { position:absolute; z-index:var(--gg-z-sticky); top:var(--map-covered-top, 0px); right:var(--map-covered-right, 0px); bottom:var(--map-overlay-bottom, var(--map-covered-bottom, 0px)); left:var(--map-covered-left, 0px); display:flex; align-items:center; justify-content:center; padding:var(--gg-space-4); pointer-events:none; }
 .map-lens-overlay-card { pointer-events:auto; display:flex; flex-direction:column; align-items:center; gap:var(--gg-space-3); width:100%; max-width:360px; padding:var(--gg-space-4); text-align:center; background:var(--gg-color-bg-raised); border-radius:var(--gg-radius-md); box-shadow:var(--gg-shadow-sm); }
 .map-lens-overlay-card p { margin:0; }
-.map-disclosure { color:var(--gg-color-text-secondary); font-size:var(--gg-text-meta); }
-.map-disclosure { margin-top:16px; }
 
 .map-workspace { height:100%; min-height:0; display:flex; flex-direction:column; container:knowledge-workspace / inline-size; }
 .map-overlay-pill { display:grid; gap:var(--gg-space-2); max-width:min(440px, 100%); min-width:0; padding:var(--gg-space-3) var(--gg-space-3) var(--gg-space-3) var(--gg-space-4); border:1px solid var(--gg-color-border-subtle); border-radius:var(--gg-radius-lg); background:var(--gg-color-bg-raised); box-shadow:var(--gg-shadow-sm); font-size:var(--gg-text-meta); }
@@ -436,12 +436,12 @@
   .map-inspector .map-kind-chip { display:inline-flex; vertical-align:middle; margin-right:var(--gg-space-2); }
   .map-inspector h2, .map-workspace .map-inspector h2 { display:inline; margin:0; font-size:var(--gg-text-subtitle); vertical-align:middle; }
   .map-inspector-views { display:flex; width:fit-content; margin-top:var(--gg-space-2); }
-  .map-inspector footer { position:static; padding:var(--gg-space-3) 0 0; }
+  .map-inspector footer { position:static; margin-inline:calc(var(--gg-space-4) * -1); padding:var(--gg-space-3) var(--gg-space-4) 0; }
   .map-inspector { scroll-padding-bottom:0; }
 }
 /* An entity's name leads and its kind follows: above the name in the side column, after it on the
    bottom sheet's first line, beside the close control and clear of it. */
-.map-inspector-title { display:flex; flex-direction:column-reverse; }
+.map-inspector-title { display:flex; flex-direction:column-reverse; min-width:0; padding-top:var(--gg-space-1); }
 @container map (max-width:900px) {
   .map-inspector-title { flex-direction:row; flex-wrap:wrap; align-items:center; gap:var(--gg-space-1) var(--gg-space-2); min-height:var(--gg-size-control-sm); padding-right:0; }
   .map-inspector-title > .map-kind-chip { margin-right:0; padding-right:0; }
@@ -475,7 +475,6 @@
 /* M6/X2: inspector section labels match the asset page's caption labels; Korean drops uppercase and tracking. */
 .map-inspector h3, .map-workspace .map-inspector h3 { color:var(--gg-color-text-tertiary); font-size:var(--gg-text-caption); line-height:var(--gg-leading-caption); font-weight:var(--gg-weight-medium); letter-spacing:.06em; text-transform:uppercase; }
 .map-inspector h3:lang(ko), .map-workspace .map-inspector h3:lang(ko) { color:var(--gg-color-text-secondary); font-size:var(--gg-text-meta); letter-spacing:0; text-transform:none; }
-.map-disclosure { color:var(--gg-color-text-tertiary); font-size:var(--gg-text-caption); line-height:var(--gg-leading-caption); }
 
 /* M4b: Fit is a raised 28px button at the stage's bottom-right, beside the key strip. */
 .map-fit { position:absolute; z-index:var(--gg-z-sticky); right:calc(var(--map-covered-right, 0px) + var(--gg-space-2)); bottom:calc(var(--map-covered-bottom, 0px) + var(--gg-space-2)); background:var(--gg-color-bg-raised); box-shadow:var(--gg-shadow-xs); }

@@ -20,7 +20,7 @@
 .briefings-reader > header { padding-bottom: var(--gg-space-4); margin-bottom: var(--gg-space-5); border-bottom: 1px solid var(--gg-color-border-subtle); }
 .briefings-reader h2, .briefings-empty h2 { font-size: var(--gg-text-heading); line-height: var(--gg-leading-heading); font-weight: var(--gg-weight-semibold); }
 .briefings-reader .message { margin: 0; }
-.briefings-disclosure { margin-top: var(--gg-space-6); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
+.briefings-reader > header:has(+ .schedule-learning-run) { margin-bottom: var(--gg-space-3); padding-bottom: var(--gg-space-3); border-bottom: 0; }
 .briefings-reader .ui-disclosure { margin: var(--gg-space-5) 0; }
 .briefings-reader .message-action-bar > .ui-disclosure.message-sources { margin: 0; align-self: center; }
 .briefings-reader .message-action-bar > .ui-disclosure.message-sources > summary { padding: 0 2px; min-height: var(--gg-size-control-sm); }
@@ -108,7 +108,17 @@
 .schedule-learning-fields div { display: grid; gap: 2px; }
 .schedule-learning-fields dt { color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); font-weight: var(--gg-weight-medium); }
 .schedule-learning-fields dd { margin: 0; color: var(--gg-color-text-primary); font-weight: var(--gg-weight-regular); }
-.schedule-learned { margin: 0; padding: 0; list-style: none; }
+.schedule-learning-run { display: grid; gap: var(--gg-space-3); margin: 0 0 var(--gg-space-4); min-width: 0; }
+.schedule-run-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gg-space-2) var(--gg-space-3); min-width: 0; padding-bottom: var(--gg-space-3); border-bottom: 1px solid var(--gg-color-border-subtle); }
+.schedule-run-bar .briefings-meta { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.schedule-run-bar .briefings-actions,
+.schedule-run-bar [data-learning-undo] { margin-left: auto; }
+.schedule-learned-count { margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
+.schedule-learned { display: flex; flex-wrap: wrap; gap: var(--gg-space-1); margin: var(--gg-space-2) 0 0; padding: 0; list-style: none; min-width: 0; }
+.schedule-learned > li { min-width: 0; max-width: 100%; }
+.schedule-learned .schedule-subject-chip { display: inline-flex; align-items: baseline; gap: var(--gg-space-1); min-width: 0; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
+.schedule-learned .briefings-meta { color: var(--gg-color-text-secondary); }
+button.schedule-learned-more { cursor: pointer; }
 .schedule-view:lang(ko) .schedule-section-label { letter-spacing: 0; text-transform: none; }
 .schedule-running, .schedule-tasks, .schedule-history { list-style: none; margin: 0; padding: 0; }
 .schedule-running li { display: flex; align-items: center; gap: var(--gg-space-2); min-height: var(--gg-size-control-md); padding: 0 var(--gg-space-4); }

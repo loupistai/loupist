@@ -24,7 +24,7 @@ bar, and the Add menu stays above the browser address field. The tab strip is li
 narrow overlay offers Close only. Expand in the Learned tab opens World
 on the name selected in the chat’s view of World; on any other tab it covers the main area beside
 the sidebar with that tab in one reading column and "Back to chat" (Esc returns first,
-the next Esc closes the panel; the chat underneath is inert). Closing the panel
+the next Esc closes the panel; the chat underneath is inert). Charts and wide tables in that view use a wide column, up to 1200px, in a horizontal frame. Prose stays on the reading column. "Back to chat" is unchanged. Closing the panel
 returns focus to the page header's Activity button when the control that
 opened it is no longer in that chat. When Chat is no longer the page, closing or unmounting the narrow sheet does not move focus back to that control. Chat is on screen only while `#main-panel-chat` is present, not hidden, and not inside a hidden, inert, or aria-hidden ancestor, so Settings and a covering asset page do not restore that focus. Opening a sidebar ask closes the sheet or the expanded column before that ask is focused, so the chat is not left inert. Leaving the
 reading column returns focus to the panel menu.

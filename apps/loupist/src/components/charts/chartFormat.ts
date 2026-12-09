@@ -59,15 +59,36 @@ const YEAR_RANGE = [1800, 2200] as const;
 /** An integer that reads as a calendar year. */
 export const isYear = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= YEAR_RANGE[0] && value <= YEAR_RANGE[1];
 
-/** A date in the app's format: "2023"; "Jan 2024" / "2024년 1월"; "Jan 31" / "1월 31일". A bare year is printed as given. */
+/** True when the timestamps fall in more than one UTC calendar year. */
+export function spansCalendarYears(times: readonly number[]): boolean {
+  let year: number | undefined;
+  for (const time of times) {
+    if (!Number.isFinite(time)) continue;
+    const next = new Date(time).getUTCFullYear();
+    if (year === undefined) year = next;
+    else if (next !== year) return true;
+  }
+  return false;
+}
+
+/**
+ * A date in the app's format: "2023"; "Jan 2024" / "2024년 1월"; "Jan 31" / "1월 31일".
+ * A bare year is printed as given. When `multiYear` is set, a day that is the
+ * first of a month reads as that month and year ("Jan 2020" / "2020년 1월"),
+ * and any other day keeps the year ("Jun 15, 2020" / "2020년 6월 15일").
+ */
 export function dateLabel(value: unknown, options: unknown): string {
   if (isYear(value)) return String(value);
   const time = value instanceof Date ? value.getTime() : typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) : Number.NaN;
   if (!Number.isFinite(time)) return value == null ? "" : String(value);
-  const { grain = "day", utc = true } = (options ?? {}) as { grain?: DateGrain; utc?: boolean };
+  const { grain = "day", utc = true, multiYear = false } = (options ?? {}) as { grain?: DateGrain; utc?: boolean; multiYear?: boolean };
   const timeZone = utc ? "UTC" : undefined;
-  if (grain === "year") return String(utc ? new Date(time).getUTCFullYear() : new Date(time).getFullYear());
-  if (grain === "month") return formatDate(time, { timeZone, year: "numeric", month: "short", day: undefined });
+  const date = new Date(time);
+  const year = utc ? date.getUTCFullYear() : date.getFullYear();
+  const day = utc ? date.getUTCDate() : date.getDate();
+  if (grain === "year") return String(year);
+  if (grain === "month" || (multiYear && day === 1)) return formatDate(time, { timeZone, year: "numeric", month: "short", day: undefined });
+  if (multiYear) return formatDate(time, { timeZone, year: "numeric", month: "short", day: "numeric" });
   return formatDate(time, { timeZone, year: undefined, month: "short", day: "numeric" });
 }
 

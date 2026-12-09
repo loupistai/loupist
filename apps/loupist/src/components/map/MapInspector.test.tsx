@@ -40,6 +40,7 @@ it("lists an entity's History in its inspector and opens a row's claim", async (
   render(<MapInspector node={node} map={map} catalog={catalog} location={location} bridge={bridge} onClose={vi.fn()} onSelect={vi.fn()} onOpen={onOpen} onAsk={vi.fn()} />);
   expect(await screen.findByRole("region", { name: "History" })).toBeVisible();
   expect(read).toHaveBeenCalledWith(expect.objectContaining({ axis: "published", about: [{ node: node.id }] }));
+  expect(screen.queryByText("AI can be wrong. Not a licensed financial adviser.")).toBeNull();
 });
 
 it("shows current claims before ended ones, then the rest", async () => {

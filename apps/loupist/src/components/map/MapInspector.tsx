@@ -169,7 +169,7 @@ export function MapInspector({ onShowConnections, node, map, bridge, location, o
     <footer>{onShowConnections ? <Button variant="outline" onClick={onShowConnections}>{t("map.showConnections")}</Button> : null}
     {node.kind === "entity" && location.recordId && location.revisionId ? <Button onClick={() => onAsk(pinForNode(location.loupistId, location.recordId!, location.revisionId!, entity ?? { id: node.id, name: node.label, aliases: [], description: "", kind: node.entityKind ?? "", sourceRole: "", properties: {} }))}>{t("map.askAbout")}</Button> : null}
     {node.kind === "entity" && !asOf ? <LearnRequest kind="world" subject={name} /> : null}
-    <p className="map-disclosure">{t("map.disclosure")}</p></footer>
+    </footer>
   </aside>;
 }
 

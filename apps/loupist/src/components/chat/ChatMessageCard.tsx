@@ -203,6 +203,8 @@ type Props = {
   active?: boolean;
   /** The scheduled run header already identifies the author and time. */
   showIdentity?: boolean;
+  /** A scheduled run already names what it learned. Sources stay a count, and the memory summary is not repeated under the report. */
+  scheduleRun?: boolean;
   message: ChatMessage;
   /** Conversation-level deduplicated schedule receipts (falls back to `message.schedule_receipts` standalone). */
   scheduleReceipts?: readonly NonNullable<ChatMessage["schedule_receipts"]>[number][];
@@ -318,6 +320,7 @@ function ChatMessageCardComponent({
   bridge,
   active = true,
   showIdentity = true,
+  scheduleRun = false,
   message,
   scheduleReceipts,
   learningHandoffSource,
@@ -618,6 +621,7 @@ function ChatMessageCardComponent({
       bridge={bridge}
       active={active}
       compact
+      hideSummary={scheduleRun}
       showRelationPreview={bot}
       loupistId={loupistId}
       chatId={chatId}
@@ -731,6 +735,9 @@ function ChatMessageCardComponent({
   const sourcesSummaryLabel = sourcesCount > 0
     ? t("sidePanel.sources.summary", { count: sourcesCount, formattedCount: formatNumber(sourcesCount) })
     : "";
+  const sourcesOrigin = !scheduleRun && settled?.sources[0]
+    ? <> · {answerSourceOrigin(settled.sources[0])}{sourcesCount > 1 ? ` +${formatNumber(sourcesCount - 1)}` : ""}</>
+    : null;
   const useDockedSources = panelOpen && !overlay && sourcesOpen.available;
 
   return <>
@@ -781,7 +788,7 @@ function ChatMessageCardComponent({
                 </button>
               </div>
             ) : (
-              <Disclosure className="message-sources" aria-label={t("chatMessageCard.researchSources")} title={<><span>{sourcesSummaryLabel}</span><span className="message-sources-site"> · {answerSourceOrigin(settled.sources[0]!)}{sourcesCount > 1 ? ` +${formatNumber(sourcesCount - 1)}` : ""}</span></>}>
+              <Disclosure className="message-sources" aria-label={t("chatMessageCard.researchSources")} title={<><span>{sourcesSummaryLabel}</span>{sourcesOrigin ? <span className="message-sources-site">{sourcesOrigin}</span> : null}</>}>
                 <ol>{settled.sources.map((source, index) => <SourceRow key={source.evidence.id} loupistId={loupistId} source={source} number={index + 1} />)}</ol>
               </Disclosure>
             )
