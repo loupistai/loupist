@@ -135,7 +135,7 @@ function ApprovalRequest({ approval, bridge, owner, onOpenSettings }: {
   const committed = resolved && committedRequest(resolved.item.approval ?? approval, resolved.disposition);
   const terminal = committed && committed.state !== "waiting" ? committed : approval;
   const tool = humanizeToolName(terminal.toolName);
-  if (terminal.state === "waiting") return <p className="approval-line" data-request-id={approval.requestId}>{cardCopy(approval, tool).body}</p>;
+  if (terminal.state === "waiting") return <p tabIndex={-1} className="approval-line" data-request-id={approval.requestId}>{cardCopy(approval, tool).body}</p>;
   return <ApprovalLine approval={terminal} tool={tool} onOpenSettings={onOpenSettings} identity={key ?? approval.requestId} at={resolved?.atMs} />;
 }
 

@@ -28,7 +28,7 @@ plain text.
 The next reply's envelope carries `previous_reply_unlinked_figures` with each such
 number and the link it wrote, so the model can read the source again and cite it.
 A link that is not a number keeps rendering as "Source unavailable in this reply".
-A link to a read made in an earlier reply is not citable and is `unlinked` too. The answer stores at most 200 checks as
+A link to a read made in an earlier reply is not citable and is `unlinked` too. Markdown reports use the same check and repair pass. Report snapshots flag missing citation targets and indicate when figures exceed the check limit. The answer stores at most 500 checks as
 `number_checks` ([turn authority](../runtime/chat-turns.md#turn-authority-and-finalization));
 later links stay numbered citations. Host-composed and failed replies have none.
 Model text cannot set a status, and the renderer never rechecks. Each check names
@@ -492,6 +492,8 @@ bare fraction, no ×/÷100 conversion is tried, and a line unit that would need 
 guess is refused. Only originals count: a filing, data read or fetched page, or a
 `calculate` result over one, whose computed value also confirms a number. Search
 snippets, Memory reads and the model's own text never do.
+
+Chat answers and Markdown reports retain `checks_overflow` when later figures exceed the 500-check limit. Readers see the coverage note with the answer or report.
 
 ### When a number is missing
 

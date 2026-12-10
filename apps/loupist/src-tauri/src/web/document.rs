@@ -23,6 +23,10 @@ const MAX_PDF_PAGES: usize = 100;
 
 #[derive(Debug, Error)]
 pub enum DocumentError {
+    #[error(
+        "PDF page range is invalid; use up to 100 consecutive pages, starting at page 1 or later"
+    )]
+    InvalidPageRange,
     #[error("document content type is not supported")]
     Unsupported,
     #[error("document bytes do not match the declared type")]
@@ -70,11 +74,42 @@ impl DocumentKind {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PdfRange {
+    pub start: u32,
+    pub end: u32,
+}
+
+impl PdfRange {
+    pub fn new(start: u32, end: Option<u32>) -> Result<Self, DocumentError> {
+        let end = end.unwrap_or_else(|| start.saturating_add(MAX_PDF_PAGES as u32 - 1));
+        if start == 0 || end < start || end - start >= MAX_PDF_PAGES as u32 {
+            return Err(DocumentError::InvalidPageRange);
+        }
+        Ok(Self { start, end })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct PdfTocEntry {
+    pub title: String,
+    pub page: Option<usize>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct PdfNavigation {
+    pub page_start: usize,
+    pub page_end: usize,
+    pub toc: Vec<PdfTocEntry>,
+    pub toc_truncated: bool,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExtractedDocument {
     pub markdown: String,
     pub kind: DocumentKind,
     pub page_count: Option<u32>,
+    pub pdf_navigation: Option<PdfNavigation>,
     pub truncated: bool,
 }
 
@@ -83,6 +118,15 @@ pub fn extract(
     media_type: &str,
     max_bytes: usize,
 ) -> Result<ExtractedDocument, DocumentError> {
+    extract_range(bytes, media_type, max_bytes, None)
+}
+
+pub(crate) fn extract_range(
+    bytes: &[u8],
+    media_type: &str,
+    max_bytes: usize,
+    range: Option<PdfRange>,
+) -> Result<ExtractedDocument, DocumentError> {
     let media_type = media_type
         .split(';')
         .next()
@@ -90,8 +134,11 @@ pub fn extract(
         .trim()
         .to_ascii_lowercase();
     let kind = detect_kind(bytes, &media_type)?;
+    if range.is_some() && kind != DocumentKind::Pdf {
+        return Err(DocumentError::InvalidPageRange);
+    }
     let extracted = match kind {
-        DocumentKind::Pdf => extract_pdf(bytes)?,
+        DocumentKind::Pdf => extract_pdf(bytes, range)?,
         DocumentKind::Docx
         | DocumentKind::Xlsx
         | DocumentKind::Pptx
@@ -109,6 +156,7 @@ pub fn extract(
         markdown,
         kind: extracted.kind,
         page_count: extracted.page_count,
+        pdf_navigation: extracted.pdf_navigation,
         truncated: extracted.truncated || truncated,
     })
 }
@@ -413,7 +461,115 @@ fn ole_kind_from_cfb(bytes: &[u8]) -> Result<Option<DocumentKind>, DocumentError
     }
 }
 
-fn extract_pdf(bytes: &[u8]) -> Result<ExtractedDocument, DocumentError> {
+// Bound traversal before loading outline nodes. PDFs may contain cyclic
+// sibling/child links, including in an otherwise readable document.
+fn pdf_toc(doc: &PdfDocument) -> (Vec<PdfTocEntry>, bool) {
+    use pdf_oxide::object::Object;
+    let reference = |obj: &Object, key: &str| obj.as_dict()?.get(key)?.as_reference();
+    let first = doc
+        .catalog()
+        .ok()
+        .and_then(|c| reference(&c, "Outlines"))
+        .and_then(|r| doc.load_object(r).ok())
+        .and_then(|o| reference(&o, "First"));
+    let Some(first) = first else {
+        return (vec![], false);
+    };
+    let page_numbers = bookmark_pages(doc);
+    let mut pending = vec![first];
+    let mut seen = std::collections::HashSet::new();
+    let mut titles = Vec::new();
+    let mut incomplete = false;
+    while let Some(r) = pending.pop() {
+        if seen.len() >= 64 {
+            return (titles, true);
+        }
+        if !seen.insert(r) {
+            incomplete = true;
+            continue;
+        }
+        let Ok(obj) = doc.load_object(r) else {
+            incomplete = true;
+            continue;
+        };
+        if let Some(title) = obj
+            .as_dict()
+            .and_then(|d| d.get("Title"))
+            .and_then(Object::as_string)
+        {
+            let text =
+                pdf_oxide::optional_content::decode_pdf_text_string(&title[..title.len().min(512)]);
+            let action =
+                obj.as_dict()
+                    .and_then(|d| d.get("A"))
+                    .and_then(|a| match a.as_reference() {
+                        Some(r) => doc.load_object(r).ok(),
+                        None => Some(a.clone()),
+                    });
+            let dest = obj.as_dict().and_then(|d| d.get("Dest")).or_else(|| {
+                let action = action.as_ref()?.as_dict()?;
+                (action.get("S")?.as_name()? == "GoTo")
+                    .then(|| action.get("D"))
+                    .flatten()
+            });
+            let page = dest
+                .and_then(Object::as_array)
+                .and_then(|a| a.first())
+                .and_then(Object::as_reference)
+                .and_then(|r| page_numbers.get(&r).copied());
+            incomplete |= title.len() > 512 || text.len() > 192;
+            titles.push(PdfTocEntry {
+                title: bounded_text(&text, 192),
+                page,
+            });
+        }
+        pending.extend(reference(&obj, "Next"));
+        pending.extend(reference(&obj, "First"));
+    }
+    (titles, incomplete)
+}
+
+/// Map local bookmark destinations to physical page numbers in document order.
+fn bookmark_pages(
+    doc: &PdfDocument,
+) -> std::collections::HashMap<pdf_oxide::object::ObjectRef, usize> {
+    use pdf_oxide::object::Object;
+    use std::collections::{HashMap, HashSet};
+    const MAX_NODES: usize = 4096;
+    let root = doc
+        .catalog()
+        .ok()
+        .and_then(|c| c.as_dict()?.get("Pages")?.as_reference());
+    let mut pending: Vec<_> = root.into_iter().collect();
+    let mut seen = HashSet::new();
+    let mut pages = HashMap::new();
+    while let Some(r) = pending.pop() {
+        if seen.len() >= MAX_NODES || !seen.insert(r) {
+            break;
+        }
+        let Ok(node) = doc.load_object(r) else {
+            break;
+        };
+        let Some(dict) = node.as_dict() else {
+            break;
+        };
+        if dict.get("Type").and_then(Object::as_name) == Some("Page") {
+            pages.insert(r, pages.len() + 1);
+        } else if let Some(kids) = dict.get("Kids").and_then(Object::as_array) {
+            if kids.len() + pending.len() > MAX_NODES
+                || kids.iter().any(|k| k.as_reference().is_none())
+            {
+                break;
+            }
+            pending.extend(kids.iter().rev().filter_map(Object::as_reference));
+        } else {
+            break;
+        }
+    }
+    pages
+}
+
+fn extract_pdf(bytes: &[u8], range: Option<PdfRange>) -> Result<ExtractedDocument, DocumentError> {
     let document = PdfDocument::from_bytes(bytes.to_vec()).map_err(|_| DocumentError::Parse)?;
     // Public filings often use legacy RC4 with an empty user password. The
     // parser may retain the document after encryption initialization fails;
@@ -429,9 +585,21 @@ fn extract_pdf(bytes: &[u8]) -> Result<ExtractedDocument, DocumentError> {
         }
     }
     let page_count = document.page_count().map_err(|_| DocumentError::Parse)?;
-    let extracted_pages = page_count.min(MAX_PDF_PAGES);
-    let mut pages = Vec::with_capacity(extracted_pages);
-    for index in 0..extracted_pages {
+    if page_count == 0 {
+        return Err(DocumentError::NoTextLayer);
+    }
+    let range = range.unwrap_or(PdfRange {
+        start: 1,
+        end: MAX_PDF_PAGES as u32,
+    });
+    let start = range.start as usize;
+    let end = page_count.min(range.end as usize);
+    if start > end {
+        return Err(DocumentError::InvalidPageRange);
+    }
+    let (toc, toc_truncated) = pdf_toc(&document);
+    let mut pages = Vec::with_capacity(end - start + 1);
+    for index in start - 1..end {
         pages.push(tables::pdf_page(&document, index).map_err(|_| DocumentError::Parse)?);
     }
     let markdown = pages.join("\n\n");
@@ -442,7 +610,13 @@ fn extract_pdf(bytes: &[u8]) -> Result<ExtractedDocument, DocumentError> {
         markdown,
         kind: DocumentKind::Pdf,
         page_count: Some(u32::try_from(page_count).map_err(|_| DocumentError::ArchiveLimit)?),
-        truncated: page_count > MAX_PDF_PAGES,
+        pdf_navigation: Some(PdfNavigation {
+            page_start: start,
+            page_end: end,
+            toc,
+            toc_truncated,
+        }),
+        truncated: start > 1 || end < page_count,
     })
 }
 
@@ -521,6 +695,7 @@ fn extract_office(bytes: &[u8], kind: DocumentKind) -> Result<ExtractedDocument,
         markdown,
         kind,
         page_count: None,
+        pdf_navigation: None,
         truncated: false,
     })
 }
@@ -535,6 +710,7 @@ fn extract_html_document(bytes: &[u8]) -> Result<ExtractedDocument, DocumentErro
         markdown,
         kind: DocumentKind::Html,
         page_count: None,
+        pdf_navigation: None,
         truncated: false,
     })
 }
@@ -548,6 +724,7 @@ fn extract_plain(bytes: &[u8]) -> Result<ExtractedDocument, DocumentError> {
         markdown: text.to_owned(),
         kind: DocumentKind::PlainText,
         page_count: None,
+        pdf_navigation: None,
         truncated: false,
     })
 }
@@ -634,6 +811,53 @@ mod tests {
             stream.write_all(b"fixture").unwrap();
         }
         compound.into_inner().into_inner()
+    }
+
+    #[test]
+    fn ranged_pdf_reads_late_pages_and_exposes_total_and_bookmarks() {
+        use pdf_oxide::writer::{OutlineBuilder, OutlineItem, PdfWriter};
+        let mut writer = PdfWriter::new();
+        for page in 1..=140 {
+            writer.add_letter_page().add_text(
+                &format!("Page marker {page}."),
+                72.0,
+                720.0,
+                "Helvetica",
+                12.0,
+            );
+        }
+        let mut outline = OutlineBuilder::new();
+        outline.add_item(OutlineItem::new("Financial notes", 100));
+        writer.set_outline(outline);
+        let bytes = writer.finish().unwrap();
+        let read = |range| {
+            extract_range(
+                &bytes,
+                "application/pdf",
+                MAX_EXTRACTED_MARKDOWN_BYTES,
+                range,
+            )
+        };
+        let first = read(None).unwrap();
+        assert!(first.truncated);
+        assert!(!first.markdown.contains("Page marker 101."));
+        let late = read(Some(PdfRange::new(101, Some(140)).unwrap())).unwrap();
+        assert_eq!(late.page_count, Some(140));
+        let navigation = late.pdf_navigation.unwrap();
+        assert_eq!((navigation.page_start, navigation.page_end), (101, 140));
+        assert_eq!(
+            navigation.toc,
+            [PdfTocEntry {
+                title: "Financial notes".into(),
+                page: Some(101)
+            }]
+        );
+        assert!(late.markdown.contains("Page marker 101."));
+        assert!(late.markdown.contains("Page marker 140."));
+        assert!(!late.markdown.contains("Page marker 100."));
+        assert!(read(Some(PdfRange::new(141, None).unwrap())).is_err());
+        assert!(PdfRange::new(1, Some(101)).is_err());
+        assert!(PdfRange::new(0, None).is_err());
     }
 
     #[test]

@@ -228,18 +228,19 @@ impl Replay<'_> {
     fn message<'a>(
         self,
         message: &'a ChatMessage,
+        content: &str,
         checks: &[NumberCheck],
         evidence: impl Iterator<Item = &'a ChatEvidenceRef>,
     ) -> Option<Vec<NumberCheck>> {
         self.project(
             &message.id,
-            &message.content,
+            content,
             checks,
             evidence,
             &message.memory_refs,
             |results, checks| {
-                let units = answer_units::governing_units(&message.content);
-                let links = located_links(&message.content);
+                let units = answer_units::governing_units(content);
+                let links = located_links(content);
                 let mut not_figures = Vec::new();
                 for (position, check) in checks.iter_mut().enumerate() {
                     if !unresolved(check) {
@@ -253,14 +254,13 @@ impl Replay<'_> {
                         continue;
                     };
                     match answer_units::printed_number(
-                        &message.content,
+                        content,
                         *at,
                         &link.text,
                         units.get(at).copied(),
                     ) {
                         Some(printed) => {
-                            let row =
-                                answer_units::answer_row(&message.content, *at, &links, &units);
+                            let row = answer_units::answer_row(content, *at, &links, &units);
                             results.check(check, link, printed, row.as_ref(), &message.id);
                         }
                         // The current reader takes the link for a citation
@@ -451,17 +451,50 @@ pub(in crate::commands) fn project_chat(
     };
     for (stored, rendered) in chat.messages.iter().zip(&mut dto.messages) {
         let evidence = available_evidence(&rendered.evidence_refs, Some(stored));
-        if let Some(checks) = replay.message(stored, &rendered.number_checks, evidence) {
+        if let Some(checks) =
+            replay.message(stored, &stored.content, &rendered.number_checks, evidence)
+        {
             rendered.number_checks = checks;
         }
     }
 }
 
-pub(in crate::commands) fn project_grid(
+pub(in crate::commands) fn project_artifact(
     state: &AppState,
     chat: &ChatSession,
     dto: &mut ChatArtifactViewDto,
 ) {
+    if let ChatArtifactPayload::Markdown {
+        markdown,
+        number_checks,
+        ..
+    } = &mut dto.revision.payload
+    {
+        if !number_checks.iter().any(unresolved) {
+            return;
+        }
+        if let Some(source) = chat
+            .messages
+            .iter()
+            .chain(chat.versions.iter().flat_map(|v| &v.messages))
+            .find(|m| m.id == dto.revision.source_message_id)
+        {
+            let replay = Replay {
+                state,
+                workspace: &chat.loupist_id,
+                chat_id: &chat.id,
+            };
+            if let Some(projected) = replay.message(
+                source,
+                markdown,
+                number_checks,
+                available_evidence(&dto.evidence_refs, Some(source)),
+            ) {
+                *number_checks = projected;
+            }
+        }
+        return;
+    }
     let ChatArtifactPayload::Grid { grid, .. } = &mut dto.revision.payload else {
         return;
     };
@@ -1155,7 +1188,12 @@ mod tests {
                 figure,
             )];
             let result = replay
-                .message(&reply, &reply.number_checks, reply.evidence_refs.iter())
+                .message(
+                    &reply,
+                    &reply.content,
+                    &reply.number_checks,
+                    reply.evidence_refs.iter(),
+                )
                 .unwrap();
             assert!(!unresolved(&result[0]), "{figure}: {result:?}");
         }
@@ -1232,7 +1270,12 @@ mod tests {
         reply.number_checks = vec![unresolved_check(0, id, figure)];
 
         let checks = replay
-            .message(&reply, &reply.number_checks, reply.evidence_refs.iter())
+            .message(
+                &reply,
+                &reply.content,
+                &reply.number_checks,
+                reply.evidence_refs.iter(),
+            )
             .unwrap();
         assert_eq!(checks[0].status, NumberCheckStatus::Matched);
         let scale = checks[0].scale_conversion.as_ref().unwrap();
@@ -1346,7 +1389,12 @@ mod tests {
             chat_id: "chat-a",
         };
         let current = replay
-            .message(&reply, &reply.number_checks, reply.evidence_refs.iter())
+            .message(
+                &reply,
+                &reply.content,
+                &reply.number_checks,
+                reply.evidence_refs.iter(),
+            )
             .unwrap();
         assert_eq!(current[0].status, NumberCheckStatus::Matched);
         assert!(current[0].scale_conversion.is_some());
@@ -1357,7 +1405,12 @@ mod tests {
         }
         assert_eq!(
             replay
-                .message(&reply, &reply.number_checks, reply.evidence_refs.iter())
+                .message(
+                    &reply,
+                    &reply.content,
+                    &reply.number_checks,
+                    reply.evidence_refs.iter()
+                )
                 .unwrap(),
             [check]
         );
@@ -1387,7 +1440,7 @@ mod tests {
             "evidence_refs":[saved_evidence(id, "web_fetch", "original", "Common shares: KRW 372 (0.2%)")]
         })).unwrap();
         let mut view = ChatArtifactViewDto::from(stored.clone());
-        project_grid(&state, &chat, &mut view);
+        project_artifact(&state, &chat, &mut view);
         let payload = serde_json::to_value(&view.revision.payload).unwrap();
         assert_eq!(payload["grid"]["cells"][0][0]["check"]["status"], "matched");
         let retained = serde_json::to_value(&stored.revision.payload).unwrap();

@@ -34,8 +34,7 @@ Settings lists providers and their models (also Auto's order for providers with
 no connection date), holds the labels, the Settings group, the key page, the API
 key and its host variable (`api_key`), the sign-in (`sign_in`: label, flow, the
 one authorization page Rust opens, the paste rule, billing note, usage page,
-live plan models), isolated-inference support, native search (`automatic`, or
-`model_only` for xAI), the product names and the featured key-row position.
+live plan models), isolated-inference support, native search routing (including `automatic` for xAI), the product names and the featured key-row position.
 `development_only` entries (the Codex client) exist only in debug builds.
 Presets (Upstage Solar) carry their fixed address, API format, key page and row.
 Rust (`providers/manifest.rs`) validates the file at first use and derives the

@@ -347,6 +347,10 @@ impl ResolvedExecution {
         }
     }
 
+    pub fn supports_steering(&self) -> bool {
+        matches!(self, Self::Pi(_))
+    }
+
     pub fn run_options(&self) -> std::collections::BTreeMap<String, String> {
         match self {
             Self::Pi(config) => config.run_options.clone(),

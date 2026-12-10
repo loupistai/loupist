@@ -7,6 +7,48 @@ import type { ChartDataset, ChatArtifactRef, ChatEvidenceRef, NumberCheck } from
 import { liveGridArtifact } from "../gridScenarios";
 import { approvalFor, approvalRun, approvalSteps, asSession, base, centerOn, click, contextTitleLandmark, hasLayout, longThread, openNavigation, prepareAttention, pressMenu, runningHeader, select, submitPrompt, until, visible, type PreviewScenario } from "./kit";
 
+async function questionFixture(bridge: PreviewBridge, deep: boolean) {
+  await prepareFixture(bridge, "answer");
+  if (deep) asSession(bridge);
+  bridge.chatSend = async (request, observer) => {
+    const run_id = request.run_id;
+    const at = Date.now();
+    const ko = deep && previewKo();
+    const startedAtMs = at - 120_000;
+    const budget = { startedAtMs, limitMs: 1_800_000 };
+    const plan = deep ? { activePlanPath: "outputs/hanul/plan.md" } : {};
+    const question: import("../../types").ChatQuestion = {
+      requestId: "preview-question", itemId: "preview-ask", question: ko ? "어느 기간을 비교할까요?" : "Which period should the comparison use?",
+      options: [
+        { label: ko ? "최근 4개 분기" : "Last 4 quarters", description: ko ? "최근 12개월을 비교합니다." : "Trailing twelve months, closest to today" },
+        { label: ko ? "최근 3개 회계연도" : "Last 3 fiscal years", description: ko ? "일시적 변동의 영향을 줄입니다." : "Smooths out one-off quarters" },
+      ],
+      recommended: 0, state: "waiting", requestedAtMs: at,
+    };
+    const waitForAnswer = () => {
+      bridge.setLiveAttention(request, question);
+      if (deep) observer({ type: "turn_budget", run_id, budget: { ...budget, pausedAtMs: at, elapsedMs: at - startedAtMs } });
+      observer({ type: "progress", run_id, sequence: deep ? 2 : 1, progress: {
+        startedAtMs, ...plan,
+        items: [{ id: "preview-ask", kind: "tool", toolName: "ask_user", category: "capability", operation: "generic", action: "Asked you a question", running: "Asking you a question", status: "running", startedAtMs: at, target: null, href: null, finishedAtMs: null }],
+        questions: [question], finishedAtMs: null,
+      } });
+    };
+    observer({ type: "started", run_id });
+    if (deep) {
+      observer({ type: "turn_budget", run_id, budget });
+      observer({ type: "progress", run_id, sequence: 1, progress: {
+        startedAtMs, ...plan, finishedAtMs: null, items: [
+          { id: "read", kind: "tool", toolName: "web_fetch", category: "web", operation: "read", action: "Read a web source", running: "Reading a web source", target: ko ? "한울정밀 분기보고서" : "Hanul Precision quarterly filing", status: "running", startedAtMs, finishedAtMs: null, href: null },
+        ],
+      } });
+      window.addEventListener("preview:research-question", waitForAnswer, { once: true });
+    } else waitForAnswer();
+    observer({ type: "phase", run_id, phase: "tool" });
+    return { run_id };
+  };
+}
+
 /** A reply that stays in flight on a running step; `phase: "tool"` sends no answer text. */
 function liveRun(bridge: PreviewBridge, phase: ChatRunPhase) {
   bridge.chatSend = async (request, observer) => {
@@ -445,31 +487,12 @@ export const chatRunScenarios: PreviewScenario[] = [
   {
     ...base("chat-question-card", "The agent asks one question mid-reply and waits for the user", () => select(".turn-block .question-card"),
       async root => { await submitPrompt(root, "Compare Hanul Precision with its peers."); await centerOn(".question-card")(); }),
-    setup: async (bridge) => {
-      await prepareFixture(bridge, "answer");
-      bridge.chatSend = async (request, observer) => {
-        const run_id = request.run_id;
-        const at = Date.now();
-        const question: import("../../types").ChatQuestion = {
-          requestId: "preview-question", itemId: "preview-ask", question: "Which period should the comparison use?",
-          options: [
-            { label: "Last 4 quarters", description: "Trailing twelve months, closest to today" },
-            { label: "Last 3 fiscal years", description: "Smooths out one-off quarters" },
-          ],
-          recommended: 0, state: "waiting", requestedAtMs: at - 6_000,
-        };
-        bridge.setLiveAttention(request, question);
-        observer({ type: "started", run_id });
-        observer({ type: "progress", run_id, sequence: 1, progress: {
-          startedAtMs: at - 8_000,
-          items: [{ id: "preview-ask", kind: "tool", toolName: "ask_user", category: "capability", operation: "generic", action: "Asked you a question", running: "Asking you a question", status: "running", startedAtMs: at - 6_000, target: null, href: null, finishedAtMs: null }],
-          questions: [question],
-          finishedAtMs: null,
-        } });
-        observer({ type: "phase", run_id, phase: "tool" });
-        return { run_id };
-      };
-    },
+    setup: bridge => questionFixture(bridge, false),
+  },
+  {
+    ...base("research-live-header", "Running research waits at its plan question", () => select("[data-deep-research-header] [data-deep-research-step]"),
+      async root => { await submitPrompt(root, "$deep-research Compare Hanul Precision margins."); }),
+    setup: bridge => questionFixture(bridge, true),
   },
   {
     ...base("chat-approval-decided", "Inspect a settled approval", () => select(".approval-line"), async root => {

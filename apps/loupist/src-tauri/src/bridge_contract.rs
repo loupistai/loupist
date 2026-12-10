@@ -66,6 +66,7 @@ fn saving_serializes_the_finished_answer_with_its_number_marks() {
         final_text: Some("Services were [96,169](#evidence-ev_sales).".into()),
         steering_offsets: Some(BTreeMap::from([("instruction".into(), 14)])),
         number_checks: Some(vec![serde_json::from_value(number_check.clone()).unwrap()]),
+        checks_overflow: true,
         save_activity: Some(ChatSaveActivity {
             started_at_ms: 1000,
             finished_at_ms: None,
@@ -83,6 +84,7 @@ fn saving_serializes_the_finished_answer_with_its_number_marks() {
             "final_text": "Services were [96,169](#evidence-ev_sales).",
             "steering_offsets": {"instruction": 14},
             "number_checks": [number_check],
+            "checks_overflow": true,
             "save_activity": {
                 "startedAtMs": 1000, "finishedAtMs": null,
                 "waitedMs": 1200, "blockingChatId": "chat-older"

@@ -38,6 +38,7 @@ export type ChatArtifactRestoreRequest = {
 export type ChatArtifactSelection = { artifact_id: string, revision: number };
 
 export type ChatArtifactViewDto = {
+  missing_evidence_ids?: Array<string>,
   artifact: ChatArtifact,
   revision: ChatArtifactRevision,
   chart_dataset: ChartDataset | null,
@@ -190,6 +191,7 @@ export type ChatMessageDto = {
   replaced_model?: string,
   /** A deep research reply's limit and outcome; absent on an ordinary reply. */
   deep?: ChatDeepResearch,
+  continued_from?: string,
   alert?: HomeAlert,
   vocabulary?: HomeVocabulary,
   link?: HomeLink,
@@ -206,6 +208,7 @@ export type ChatMessageDto = {
   as_of?: string,
   /** Number links Rust checked against their evidence (W16.3). */
   number_checks?: Array<NumberCheck>,
+  checks_overflow?: boolean,
   /** What an as-of answer could not use (W16.5). */
   as_of_report?: AsOfReport,
   id: string,
@@ -292,7 +295,7 @@ export type ChatSendRequest = {
 };
 
 export type ChatStreamEvent =
-  | { "type": "started", run_id: string }
+  | { "type": "started", run_id: string, supports_steering?: boolean }
   | { "type": "stream_reset", run_id: string }
   | { "type": "memory", run_id: string, memories: Array<MemoryRefDto> }
   | {
@@ -321,6 +324,7 @@ export type ChatStreamEvent =
     /** Updated UTF-8 answer offsets keyed by delivered instruction message ID. */
     steering_offsets?: { [key in string]: number },
     number_checks?: Array<NumberCheck>,
+    checks_overflow?: boolean,
     save_activity?: ChatSaveActivity,
   }
   | { "type": "memory_update", run_id: string, result: MemoryUpdateResult }
@@ -351,6 +355,7 @@ export type ChatStreamEvent =
     replaced_model?: string,
     as_of?: string,
     number_checks?: Array<NumberCheck>,
+    checks_overflow?: boolean,
     as_of_report?: AsOfReport,
   }
   | { "type": "aborted", run_id: string }
@@ -574,5 +579,11 @@ export type SaveItemStatus =
 
 export type SourceTextSelection = { startUtf16: number, endUtf16: number, text: string };
 
-/** When a deep research reply's clock started and how long it may run. */
-export type TurnBudget = { startedAtMs: number, limitMs: number };
+/** When a deep research reply's clock started, paused time, and how long it may run. */
+export type TurnBudget = {
+  startedAtMs: number,
+  limitMs: number,
+  pausedMs?: number,
+  elapsedMs?: number,
+  pausedAtMs?: number | null,
+};

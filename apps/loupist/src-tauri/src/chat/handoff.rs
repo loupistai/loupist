@@ -497,6 +497,7 @@ fn source_prompt(
     loupist_id: &str,
     chat_id: &str,
     message_id: &str,
+    title: &str,
 ) -> StoreResult<Option<String>> {
     if chat_id != super::home::home_thread_id(loupist_id) {
         return Ok(None);
@@ -515,7 +516,43 @@ fn source_prompt(
                 && !message.steer
                 && !message.content.trim().is_empty()
         })
-        .map(|message| message.content.clone()))
+        .map(|message| parent_excerpt(&message.content, title)))
+}
+
+// Keep nearby wording when the delegated subject occurs late in a long request.
+// The handoff row retains the authoritative parent chat and message references.
+const MAX_PARENT_CHARS: usize = 1_200;
+
+pub(crate) fn parent_excerpt(parent: &str, title: &str) -> String {
+    if parent.chars().nth(MAX_PARENT_CHARS).is_none() {
+        return parent.to_owned();
+    }
+    let Some(subject) = parent.find(title) else {
+        // A generated title need not occur verbatim. Keep the opening context and
+        // closing constraints on either side of the omitted text.
+        let head = MAX_PARENT_CHARS * 2 / 3;
+        let tail = MAX_PARENT_CHARS - head - 1;
+        let mut excerpt: String = parent.chars().take(head).collect();
+        excerpt.push('…');
+        let suffix = parent.char_indices().rev().nth(tail - 1).unwrap().0;
+        excerpt.push_str(&parent[suffix..]);
+        return excerpt;
+    };
+    let start = parent[..subject]
+        .char_indices()
+        .rev()
+        .nth(MAX_PARENT_CHARS / 4)
+        .map_or(0, |(index, _)| index);
+    let mut chars = parent[start..].chars();
+    let mut excerpt = String::new();
+    if start > 0 {
+        excerpt.push('…');
+    }
+    excerpt.extend(chars.by_ref().take(MAX_PARENT_CHARS - 2));
+    if chars.next().is_some() {
+        excerpt.push('…');
+    }
+    excerpt
 }
 
 fn by_request_key(
@@ -560,6 +597,7 @@ pub(crate) const LINK_CAPTION: &str = "The user chose “Look into it” on this
 /// research hand-off so the child owns only its assigned question and brief,
 /// while keeping the parent Bot user message cleanly labeled as background context.
 pub(crate) fn model_prompt(source_user_message: &str, note: &HandoffNote) -> String {
+    let source_user_message = parent_excerpt(source_user_message, &note.title);
     let question = note
         .question
         .as_deref()
@@ -1135,7 +1173,8 @@ fn claim(
             chat_id,
             message_id,
         } => (
-            source_prompt(&transaction, loupist_id, chat_id, message_id).map_err(map_store)?,
+            source_prompt(&transaction, loupist_id, chat_id, message_id, &note.title)
+                .map_err(map_store)?,
             None,
         ),
         HandoffOrigin::CardAction {
@@ -1825,7 +1864,7 @@ pub(crate) fn learned_digest(
     )
 }
 
-/// A card's digest: a failed read is logged and the card renders without one.
+/// Scheduled delivery cards omit a digest when their Memory read fails.
 pub(crate) fn card_learned(
     state: &AppState,
     loupist_id: &str,
@@ -1837,16 +1876,22 @@ pub(crate) fn card_learned(
     })
 }
 
-fn answer(state: &AppState, handoff: &Handoff) -> Option<ChatMessage> {
-    let message_id = handoff.message_id.as_ref()?;
-    state
+fn answer(state: &AppState, handoff: &Handoff) -> Result<Option<ChatMessage>, CommandError> {
+    let Some(id) = &handoff.message_id else {
+        return Ok(None);
+    };
+    let chat = state
         .store
         .get_chat(&handoff.chat_id)
-        .ok()
-        .flatten()?
+        .map_err(map_store)?
+        .filter(|chat| chat.loupist_id == handoff.loupist_id)
+        .ok_or_else(|| CommandError::internal("Research session is unavailable"))?;
+    let answer = chat
         .messages
         .into_iter()
-        .find(|message| &message.id == message_id)
+        .find(|message| &message.id == id)
+        .ok_or_else(|| CommandError::internal("Research answer is unavailable"))?;
+    Ok(Some(answer))
 }
 
 pub(crate) fn message(
@@ -1863,6 +1908,9 @@ pub(crate) fn message(
         &handoff.title
     };
     let answer = answer(state, handoff);
+    let answer_unavailable =
+        answer.is_err() || (handoff.status == HandoffStatus::Done && handoff.message_id.is_none());
+    let answer = answer.unwrap_or_default();
     let content = match handoff.status {
         HandoffStatus::Done => {
             let summary = answer
@@ -1901,7 +1949,13 @@ pub(crate) fn message(
         .message_id
         .as_ref()
         .filter(|_| handoff.status == HandoffStatus::Done && handoff.memory_save_skip.is_none())
-        .and_then(|id| card_learned(state, &handoff.loupist_id, id));
+        .map(|id| learned_digest(state, &handoff.loupist_id, std::slice::from_ref(id)))
+        .transpose();
+    let digest_unavailable = learned.is_err()
+        || (handoff.status == HandoffStatus::Done
+            && handoff.memory_save_skip.is_none()
+            && handoff.message_id.is_none());
+    let learned = learned.unwrap_or_default().flatten();
     if let Some(answer) = answer {
         message.tool_refusals = answer
             .tool_refusals
@@ -1921,6 +1975,8 @@ pub(crate) fn message(
         discarded_memory_items: handoff.discarded_memory_items.clone(),
         stop_reason: handoff.stop_reason,
         learned,
+        digest_unavailable,
+        answer_unavailable,
     });
     Ok(message)
 }
@@ -2363,10 +2419,84 @@ mod tests {
             ));
             state.store.replace_chat(&before, &after).unwrap();
             handoff.message_id = Some(message_id);
-            assert_eq!(message(&state, &handoff, None).unwrap().content, preview);
+            let post = message(&state, &handoff, None).unwrap();
+            assert_eq!(post.content, preview);
+            let card = post.handoff.unwrap();
+            assert!(!card.answer_unavailable && !card.digest_unavailable);
+            assert!(card.learned.is_none());
             before = state.store.get_chat(&handoff.chat_id).unwrap().unwrap();
             assert_eq!(before.messages.last().unwrap().content, answer);
         }
+        state
+            .store
+            .lock_loupist(loupist)
+            .unwrap()
+            .execute_batch("DROP TABLE knowledge_lens_log")
+            .unwrap();
+        let card = message(&state, &handoff, None).unwrap().handoff.unwrap();
+        assert!(card.digest_unavailable && !card.answer_unavailable);
+        handoff.message_id = Some("missing-answer".into());
+        assert!(
+            message(&state, &handoff, None)
+                .unwrap()
+                .handoff
+                .unwrap()
+                .answer_unavailable
+        );
+    }
+
+    #[test]
+    fn handoff_retries_unavailable_reads_on_the_original_bot_post() {
+        let owner = "handoff-digest-retry";
+        let (_root, state) = state_with_loupist(owner);
+        let row = commit_standalone(&state, owner, &staged_fixture("retry")).unwrap();
+        let (admission, _) = claim_fixture(&state, &row, "handoff-retry");
+        finish_done_fixture(&state, owner, &row.id, Some("result".into())).unwrap();
+        drop(admission);
+
+        let deliver = || super::super::home::deliver_finished_runs(&state, owner).unwrap();
+        let post = || {
+            let chat = super::super::home::ensure_home_thread(&state, owner).unwrap();
+            let mut posts = chat
+                .messages
+                .into_iter()
+                .filter(|message| message.handoff.is_some());
+            let post = posts.next().unwrap();
+            assert!(posts.next().is_none());
+            post
+        };
+        let rename = |sql| {
+            state
+                .store
+                .lock_loupist(owner)
+                .unwrap()
+                .execute_batch(sql)
+                .unwrap()
+        };
+        rename("ALTER TABLE knowledge_lens_log RENAME TO offline_lens_log");
+        assert_eq!(deliver(), 1);
+        let first = post();
+        let card = first.handoff.unwrap();
+        assert!(card.answer_unavailable && card.digest_unavailable);
+        assert_eq!(deliver(), 0);
+
+        rename("ALTER TABLE offline_lens_log RENAME TO knowledge_lens_log");
+        append_session(
+            &state,
+            &row,
+            vec![crate::test_fixtures::chat_message(
+                "result",
+                ChatRole::Assistant,
+                "Margins rose.",
+            )],
+        );
+        assert_eq!(deliver(), 1);
+        let recovered = post();
+        assert_eq!(recovered.id, first.id);
+        assert_eq!(recovered.content, "Margins rose.");
+        let card = recovered.handoff.unwrap();
+        assert!(!card.answer_unavailable && !card.digest_unavailable);
+        assert_eq!(deliver(), 0);
     }
 
     #[test]
@@ -2848,6 +2978,28 @@ mod tests {
             assert!(prompt.ends_with(parent));
         }
         assert_ne!(nvda_prompt, btc_prompt);
+    }
+
+    #[test]
+    fn long_parent_excerpt_preserves_the_delegated_subject_within_the_bound() {
+        let title = "한울정밀 영업이익률";
+        let parent = format!(
+            "{}{title}{}",
+            "다른 회사 ".repeat(900),
+            " 후속 질문".repeat(600)
+        );
+        let excerpt = parent_excerpt(&parent, title);
+        assert!(excerpt.chars().count() <= MAX_PARENT_CHARS);
+        assert!(excerpt.contains(title));
+        assert!(excerpt.starts_with('…') && excerpt.ends_with('…'));
+        assert_eq!(parent_excerpt(&excerpt, title), excerpt);
+        let note = HandoffNote {
+            title: title.into(),
+            question: Some("Compare margins".into()),
+            brief: None,
+            untrusted_id: None,
+        };
+        assert!(model_prompt(&parent, &note).ends_with(&excerpt));
     }
 
     #[test]

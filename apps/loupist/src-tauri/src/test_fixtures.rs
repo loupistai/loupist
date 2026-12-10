@@ -123,6 +123,7 @@ pub(crate) fn chat_message(id: &str, role: ChatRole, content: &str) -> ChatMessa
         replaced_model: None,
         as_of: None,
         number_checks: Vec::new(),
+        checks_overflow: false,
         as_of_report: None,
         alert: None,
 

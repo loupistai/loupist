@@ -79,12 +79,12 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { ChatErrorState, type ProviderErrorAction } from "./ChatErrorState";
 import { AsOfNote } from "./AsOfNote";
 import { AsOfTag } from "./ComposerAsOf";
-import { ResearchSessionLink, type ResearchSessionLinkProps } from "./ThreadLink";
+import { ResearchSessionBatch, ResearchSessionLink, type ResearchSessionLinkProps } from "./ThreadLink";
 import { ThreadCards } from "./ThreadCards";
 import type { LoupistAvatarId } from "../../contracts/loupist";
 import { BotHandoffOpening, HandoffNote } from "./HandoffNote";
 import { DeepResearchAfter, DeepResearchPlanLink } from "./DeepResearchControls";
-import { parseDeepReply, resolveDeepPlanPath } from "./deepResearch";
+import { deepReport, parseDeepReply, resolveDeepPlanPath } from "./deepResearch";
 
 const t = i18n.getFixedT(null, "chat");
 const tUsage = i18n.getFixedT(null, "settings", "usage");
@@ -226,6 +226,8 @@ type Props = {
   onNextStep?: (question: string) => void;
   /** Puts text into this Chat's composer; never sends (Ask again on a setup card or a failed card). */
   onFillComposer?: (text: string) => void;
+  /** Unsent composer text. Compare results appends to it. */
+  composerText?: () => string;
   /** The user's message this answer replies to, which a setup card offers to ask again. */
   previousQuestion?: string;
   onReadWorldJob?: (jobId: string) => Promise<GraphJobView>;
@@ -337,6 +339,7 @@ function ChatMessageCardComponent({
   steerState = message.steer ? "delivered" : undefined,
   onNextStep,
   onFillComposer,
+  composerText,
   previousQuestion,
   onReadWorldJob,
   onWorldChanged,
@@ -472,10 +475,8 @@ function ChatMessageCardComponent({
   const markdownDocuments = (settledMessage?.artifact_refs ?? []).filter((artifact) => artifact.kind === "markdown");
   // Match the finished deep research report by exact (artifact_id, revision, digest), preserving all other documents/revisions.
   const deep = settledMessage ? parseDeepReply(settledMessage.deep) : undefined;
-  const report = deep?.outcome === "finished" ? markdownDocuments.at(-1) : undefined;
-  const sameArtifactRef = (left: ChatArtifactRef, right: ChatArtifactRef) =>
-    left.artifact_id === right.artifact_id && left.revision === right.revision && left.digest === right.digest;
-  const documents = report ? markdownDocuments.filter((artifact) => !sameArtifactRef(artifact, report)) : markdownDocuments;
+  const report = deep ? deepReport(settledMessage) : undefined;
+  const documents = markdownDocuments.filter(artifact => artifact !== report);
   const planPath = resolveDeepPlanPath(message.progress);
   const deepAfterRow = deep ? <DeepResearchAfter deep={deep} report={report} chatId={chatId} planPath={planPath} continueBlocked={deepContinueBlocked}
     keepLearningBlocked={deepKeepLearningBlocked}
@@ -570,7 +571,7 @@ function ChatMessageCardComponent({
           {documents.map((artifact) => (
             <button className="message-output-card" type="button" key={`${artifact.artifact_id}:${artifact.revision}:${artifact.digest}`} aria-label={t("chatMessageCard.openDocument", { title: artifact.title })} disabled={!go} onClick={() => go?.({ kind: "artifact", artifact, threadId: chatId, pinned: true })}>
               <FileTextIcon aria-hidden="true" />
-              <span><strong>{artifact.title}</strong><small>{t("chatMessageCard.document")}</small></span>
+              <span><strong>{artifact.title}</strong><small>{t(deep && (message.status === "aborted" || message.status === "error") ? "artifactContent.localDraft" : "chatMessageCard.document")}</small></span>
             </button>
           ))}
         </div>
@@ -588,9 +589,10 @@ function ChatMessageCardComponent({
       {bridge ? connectionSetups.map(block => <TurnBlock key={block.key} kind="card">
         <ConnectionSetupCard bridge={bridge} loupistId={loupistId} entryId={block.entryId} onAskAgain={askAgain} />
       </TurnBlock>) : null}
-      {settledMessage ? researchSessions?.map(session => <TurnBlock key={session.chatId} kind="card">
-        <ResearchSessionLink {...session} />
-      </TurnBlock>) : null}
+      {settledMessage && researchSessions?.length ? <TurnBlock kind="card">
+        {researchSessions.length === 1 ? <ResearchSessionLink {...researchSessions[0]} />
+          : <ResearchSessionBatch sessions={researchSessions} onCompare={onFillComposer} composerText={composerText} />}
+      </TurnBlock> : null}
       {deliverableShelf}
 
       {/* Sent images are thumbnails above the text (SentImages); other files stay as rows. */}
@@ -683,6 +685,7 @@ function ChatMessageCardComponent({
       </>}
     </div>
   ) : null;
+  const checkLimit = message.checks_overflow && <p>{t("artifactContent.checkLimit")}</p>;
   const asOfNote = message.role === "assistant" && complete && message.as_of_report ? <AsOfNote report={message.as_of_report} loupistName={loupistName} /> : null;
   const nextSteps = message.role === "assistant" && complete && onNextStep ? <NextSteps loupistId={loupistId} chatId={chatId} messageId={message.id} onAsk={onNextStep} /> : null;
 
@@ -723,6 +726,7 @@ function ChatMessageCardComponent({
               {memoryRow}
             </> : null}
           </TurnFooter>
+          {checkLimit}
           {asOfNote}
           {nextSteps}
         </div>
@@ -799,6 +803,7 @@ function ChatMessageCardComponent({
           {runState}
         </> : null}
       </TurnFooter> : null}
+      {checkLimit}
       {asOfNote}
       {nextSteps}
       {message.role === "user" && !message.steer && (onEditUser || onEarlierVersion || onLaterVersion) ? <div className="message-actions message-action-bar" data-print="omit">

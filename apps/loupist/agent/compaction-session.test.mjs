@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -364,4 +365,34 @@ test("in-process compaction restores input beside its surviving prompt, after ol
   assert.equal(projected.messages[3].customType, "loupist-compaction-continuation");
   assert.deepEqual(projected.messages.slice(4), [prompt, steer]);
   assert.deepEqual(hooks.get("context")(projected), projected);
+});
+
+test("projects old source results only in this reply and preserves six full tool rounds", () => {
+  const hooks = new Map();
+  registerSessionContinuity({ on: (event, handle) => hooks.set(event, handle) });
+  const prompt = { role: "user", content: "Compare the filings." };
+  hooks.get("message_end")({ message: prompt });
+  const result = (i, toolName) => {
+    const result_ref = `result:${String(i).padStart(32, "0")}`;
+    const payload = { result_ref,
+      citation_url: `#evidence-ev_${createHash("sha256").update(result_ref).digest("hex").slice(0, 32)}`, title: "Issuer IR",
+      content: `<<untrusted id=x source="Issuer IR">>\n${"source text ".repeat(1000)}\n<<end untrusted id=x>>` };
+    return { role: "toolResult", toolName, details: payload, content: [{ type: "text", text: JSON.stringify(payload) }] };
+  };
+  const messages = [result(90, "web_fetch"), prompt];
+  for (let i = 0; i < 9; i++) messages.push({ role: "assistant" }, result(i, "web_fetch"), result(i + 30, "dart_financials"));
+  const projected = hooks.get("context")({ messages }).messages;
+  assert.equal(projected[0], messages[0]);
+  assert.deepEqual(projected.slice(-18), messages.slice(-18));
+  for (const i of [3, 4, 6, 7, 9, 10]) {
+    const full = JSON.parse(messages[i].content[0].text);
+    const stub = JSON.parse(projected[i].content[0].text);
+    assert.equal(stub.result_ref, full.result_ref);
+    assert.equal(stub.citation_url, full.citation_url);
+    assert.equal(stub.content, undefined);
+    assert.equal(projected[i].details, undefined);
+    assert.equal(messages[i].details.content, full.content);
+    assert.match(stub.excerpt, /^<<untrusted id=x .*<<end untrusted id=x>>$/su);
+  }
+  assert.ok(contextText({ messages: projected }).length < 0.75 * contextText({ messages }).length);
 });

@@ -145,6 +145,19 @@ pub(super) async fn preopen_acp_turn(
             !defer_bot_replies || !crate::commands::attachments::defer_bot_history_reply(message)
         });
     let turn_envelope = agent_harness::attach_unlinked_figures(&turn_envelope, previous_reply);
+    let turn_envelope = if let Some(limit) =
+        crate::runs::budget::for_chat(&params.profile.id, &params.chat.id)
+            .and_then(|budget| budget.time_limit())
+    {
+        agent_harness::attach_deep_research_budget(
+            &turn_envelope,
+            limit.limit_minutes(),
+            limit.grace_minutes(),
+            params.continue_plan_path,
+        )
+    } else {
+        turn_envelope
+    };
     let turn_envelope = if let Some(path) = params.continue_plan_path {
         let mut fields: Value = serde_json::from_str(&turn_envelope).map_err(map_internal)?;
         fields[agent_harness::DEEP_RESEARCH_CONTINUE_BLOCK] =
@@ -154,7 +167,7 @@ pub(super) async fn preopen_acp_turn(
         turn_envelope
     };
 
-    let system_prompt_append = build_acp_system_prompt(
+    let (system_prompt_append, skill_references) = build_acp_system_prompt(
         params.explicit_skill_names,
         params.enabled_skill_ids,
         params.learning_skill_active,
@@ -179,6 +192,7 @@ pub(super) async fn preopen_acp_turn(
         enabled_capabilities: params.enabled_component_ids.iter().cloned().collect(),
         preloaded_capabilities: params.preloaded_capabilities,
         initial_mcp_tools: Vec::new(),
+        skill_references,
     })
     .await
     .map_err(|error| CommandError::unavailable(&format!("Loupist MCP bridge: {error}")))?;
@@ -233,12 +247,13 @@ pub(super) async fn preopen_acp_turn(
     })
 }
 
-fn build_acp_system_prompt(
+pub(super) fn build_acp_system_prompt(
     requested_skills: &[String],
     enabled_skill_ids: &[String],
     learning_skill_active: bool,
     runtime_components: &[crate::agent_harness::AgentRuntimeComponent],
-) -> String {
+) -> (String, crate::mcp_bridge::SkillReferences) {
+    let mut references = crate::mcp_bridge::SkillReferences::new();
     let mut sections = Vec::with_capacity(6);
     sections.push(SYSTEM_PROMPT_MD.trim().to_owned());
     sections.push(
@@ -284,12 +299,23 @@ fn build_acp_system_prompt(
         to_load.push("learning");
     }
     for skill_id in to_load {
-        if let Some(bytes) = agent_harness::bundled_skill_content(skill_id) {
-            if loaded_bytes.saturating_add(bytes.len()) <= MAX_EXPLICIT_SKILL_BYTES {
-                if let Ok(text) = std::str::from_utf8(bytes) {
-                    skill_bodies.push(format!("### Skill `{skill_id}`\n{text}"));
-                    loaded_bytes += bytes.len();
-                }
+        let Some(body) = agent_harness::bundled_skill_content(skill_id)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        else {
+            continue;
+        };
+        let files = agent_harness::bundled_skill_support_files(skill_id);
+        let size = body.len() + files.iter().map(|(_, bytes)| bytes.len()).sum::<usize>();
+        if loaded_bytes + size > MAX_EXPLICIT_SKILL_BYTES {
+            continue;
+        }
+        loaded_bytes += size;
+        skill_bodies.push(format!("### Skill `{skill_id}`\n{body}"));
+        // These are the sealed manifest's embedded bytes. An MCP reference lookup
+        // never follows a path or symlink supplied by the workspace.
+        for &(path, bytes) in files {
+            if let Some((_, name)) = path.split_once("/references/") {
+                references.insert(format!("references/{name}"), bytes);
             }
         }
     }
@@ -297,7 +323,7 @@ fn build_acp_system_prompt(
         sections.push(skill_bodies.join("\n\n"));
     }
 
-    sections.join("\n\n")
+    (sections.join("\n\n"), references)
 }
 
 pub(super) fn build_acp_prompt_blocks(
@@ -313,4 +339,25 @@ pub(super) fn build_acp_prompt_blocks(
         });
     }
     blocks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selected_skill_bodies_and_references_share_the_byte_limit() {
+        let skills: Vec<_> = agent_harness::skill_catalog(&[])
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        let (prompt, references) = build_acp_system_prompt(&skills, &skills, false, &[]);
+        let mut admitted_bytes = references.values().map(|bytes| bytes.len()).sum::<usize>();
+        for id in skills {
+            if prompt.contains(&format!("### Skill `{id}`\n")) {
+                admitted_bytes += agent_harness::bundled_skill_content(&id).unwrap().len();
+            }
+        }
+        assert!(admitted_bytes > 0 && admitted_bytes <= MAX_EXPLICIT_SKILL_BYTES);
+    }
 }

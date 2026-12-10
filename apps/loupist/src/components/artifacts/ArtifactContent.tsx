@@ -1,3 +1,6 @@
+import { reportMarkdown, exportFileName, utf8Bytes } from "../../chat/exportChat";
+import { numbersToCheck } from "../../chat/numberChecks";
+import { FigureWarnings } from "../chat/FigureWarnings";
 import { useCopyFeedback } from "../../hooks/useCopyFeedback";
 import { formatDateTime } from "@/i18n/format";
 import { ChartBoundary } from "./ChartBoundary";
@@ -73,6 +76,7 @@ export const ArtifactContent = memo(function ArtifactContent({
   const { state: copyState, copy } = useCopyFeedback(`${view.artifact.id}:${view.revision.revision}`, 1_500);
   const copied = copyState === "copied";
   const copyError = copyState === "failed" ? t("artifactContent.couldNotCopyThisDocumentTryAgain") : null;
+  const [exportFailed, setExportFailed] = useState(false);
   const viewId = useId();
   // The drawn chart leaves its snapshot here for "Save as PNG…".
   const [snapshot] = useState<ChartSnapshotSlot>(() => ({ current: null }));
@@ -98,11 +102,6 @@ export const ArtifactContent = memo(function ArtifactContent({
         merged.push(ref);
       }
     }
-    if (sourceMessage) {
-      const sameRefs = merged.length === (sourceMessage.evidence_refs?.length ?? 0)
-        && merged.every((ref, index) => ref === sourceMessage.evidence_refs?.[index]);
-      return sameRefs ? sourceMessage : { ...sourceMessage, evidence_refs: merged };
-    }
     return {
       id: view.revision.source_message_id || `artifact:${view.artifact.id}:${view.revision.revision}`,
       role: "assistant",
@@ -110,16 +109,20 @@ export const ArtifactContent = memo(function ArtifactContent({
       created_at: new Date(view.revision.created_at_ms).toISOString(),
       content: view.revision.payload.markdown,
       evidence_refs: merged,
+      memory_refs: sourceMessage?.memory_refs,
+      as_of: sourceMessage?.as_of,
+      number_checks: view.revision.payload.number_checks,
     };
   }, [sourceMessage, view]);
 
   useEffect(() => {
     setMode("preview");
+    setExportFailed(false);
   }, [view.artifact.id, view.revision.revision]);
 
   const copySource = async () => {
     if (view.revision.payload.kind !== "markdown") return;
-    await copy(view.revision.payload.markdown);
+    await copy(reportMarkdown(markdownTurnMessage!));
   };
 
   const handleAskRange = useCallback(
@@ -146,6 +149,8 @@ export const ArtifactContent = memo(function ArtifactContent({
     </div>;
   }
 
+  const differences = markdownTurnMessage && numbersToCheck(markdownTurnMessage);
+  const warningLabel = t("grid.toCheck", { count: differences ?? 0, formattedCount: String(differences ?? 0) });
   const isMarkdown = view.artifact.kind === "markdown";
   const detailMode = isMarkdown ? "source" : "data";
   const changeViewWithKeyboard = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -199,10 +204,13 @@ export const ArtifactContent = memo(function ArtifactContent({
             {copied ? <CheckIcon /> : <ClipboardIcon />}
             {copied ? t("artifactContent.copied") : t("artifactContent.copy")}
           </Button> : null}
+          {isMarkdown && onExport && <Button type="button" size="sm" variant="ghost" onClick={() => void onExport({ kind: "md", suggestedName: exportFileName(view.artifact.title) + ".md", bytes: utf8Bytes(reportMarkdown(markdownTurnMessage!)) }).catch(() => setExportFailed(true))}>{t("artifactContent.exportMd")}</Button>}
+          {isMarkdown && <Button type="button" size="sm" variant="ghost" onClick={() => void import("../print/printDocuments").then(m => m.printReport(view.artifact.title, reportMarkdown(markdownTurnMessage!))).catch(() => setExportFailed(true))}>{t("artifactContent.printReport")}</Button>}
           {!isMarkdown && mode === "preview" && view.chart_dataset && onExport ? <SaveChartPng slot={snapshot} title={view.artifact.title} onSave={onExport} /> : null}
           {onAsk ? <Button type="button" size="sm" variant="ghost" onClick={() => onAsk(chatArtifactRef(view))} disabled={askDisabled} title={askDisabled ? t("artifactContent.waitForThisResponseToFinish") : t("artifactContent.askAboutThisOrDescribeAChange")}><MessageCircleIcon />{t("artifactContent.askAboutThis")}</Button> : null}
         </div>
       </div>)}
+      {exportFailed && <p role="alert">{t("artifactContent.exportFailed")}</p>}
       {copyError ? <p className="artifact-action-error" role="alert">{copyError}</p> : null}
       <div className="artifact-view-content" id={`${viewId}-content`} role="tabpanel" aria-labelledby={`${viewId}-${mode}`} tabIndex={0}>
         {mode === "data" && view.chart_dataset ? (
@@ -214,7 +222,12 @@ export const ArtifactContent = memo(function ArtifactContent({
         ) : view.revision.payload.kind === "markdown" ? (
           <TurnProvider message={markdownTurnMessage!} loupistId={loupistId ?? ""} inlineSteps={false}>
             <article className="artifact-markdown">
+              {view.revision.payload.draft && <strong>{t("artifactContent.localDraft")}</strong>}
+              {Boolean(view.missing_evidence_ids?.length) && <p>{t("artifactContent.sourceUnavailable")}</p>}
+              {view.revision.payload.checks_overflow && <p>{t("artifactContent.checkLimit")}</p>}
+              {Boolean(differences) && <FigureWarnings message={markdownTurnMessage!} label={warningLabel}><button type="button">{warningLabel}</button></FigureWarnings>}
               <SafeMessageResponse
+                numberChecks={view.revision.payload.number_checks}
                 text={view.revision.payload.markdown}
                 isAnimating={false}
                 workspacePath={workspacePath}

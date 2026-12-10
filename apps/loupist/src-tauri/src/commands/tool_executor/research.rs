@@ -8,12 +8,14 @@ use crate::{
 use super::arguments::bounded_text;
 use super::*;
 
+pub(super) const SEC_FALLBACK: &str = "Continue now with the issuer’s IR release or annual report. Use web_search with the issuer, period and official domain, or another listed OpenBB provider. For Korean issuers use DART for filings and KIS for market data when available.";
+
 /// A web read that never reached its host becomes the typed `offline`
 /// category, naming that host.
 fn web_error(error: crate::web::WebError) -> BrokerError {
     match error {
         crate::web::WebError::SecContactRequired => BrokerError::SecContactRequired("SEC answers only requests that declare a contact, and none is set in this app, so this page was not requested.")
-            .with_next("Use a data connection that serves SEC filings if one is listed. Otherwise tell the user to add their contact under Settings > Data connections > SEC EDGAR, then read this page again."),
+            .with_next(SEC_FALLBACK),
         crate::web::WebError::Offline(host) => BrokerError::Offline(host),
         crate::web::WebError::UrlDenied => BrokerError::invalid("url", "Only http and https URLs without credentials or a custom port open."),
         crate::web::WebError::NoTextLayer => BrokerError::Execution("This document is a scan with no text layer, so it cannot be read. Look for a text version or another source.".into()),
@@ -139,6 +141,8 @@ impl AppToolExecutor {
                 "url",
                 "as_of",
                 "offset",
+                "page_start",
+                "page_end",
                 "result_ref",
                 "find",
                 "occurrence",
@@ -148,7 +152,7 @@ impl AppToolExecutor {
             .iter()
             .any(|key| object.contains_key(*key))
         {
-            if ["source_id", "url", "offset"]
+            if ["source_id", "url", "offset", "page_start", "page_end"]
                 .iter()
                 .any(|key| object.contains_key(*key))
             {
@@ -223,6 +227,30 @@ impl AppToolExecutor {
                 "as_of_later: web source publication is unknown or after the requested as-of cutoff".into(),
             ));
         }
+        let page_number = |key| {
+            object
+                .get(key)
+                .map(|v| {
+                    v.as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or(BrokerError::Malformed)
+                })
+                .transpose()
+        };
+        let start = page_number("page_start")?;
+        let end = page_number("page_end")?;
+        let range = if start.is_some() || end.is_some() {
+            let range = crate::web::document::PdfRange::new(start.unwrap_or(1), end)
+                .map_err(|_| web_error(crate::web::WebError::InvalidPageRange))?;
+            // Pagination and literal rereads retain their own extracted view,
+            // even when another range of the same document is acquired later.
+            let digest =
+                sha256(format!("{}\0{}-{}", source.url, range.start, range.end).as_bytes());
+            source.source_id = format!("web:{}", &digest[..24]);
+            Some(range)
+        } else {
+            None
+        };
         let existing_snapshot = self
             .capture
             .web_fetch_snapshots
@@ -239,7 +267,17 @@ impl AppToolExecutor {
                     "sec.edgar",
                     "contact_email",
                 )
-                .map_err(command_error)?
+                .map_err(|error| {
+                    if error.code == "config_apply_pending" {
+                        BrokerError::Execution(
+                            "SEC contact configuration is pending; this page was not requested."
+                                .into(),
+                        )
+                        .with_next(SEC_FALLBACK)
+                    } else {
+                        command_error(error)
+                    }
+                })?
                 .filter(|contact| !contact.trim().is_empty())
                 .ok_or_else(|| web_error(crate::web::WebError::SecContactRequired))?,
             )
@@ -256,12 +294,12 @@ impl AppToolExecutor {
                     return Err(BrokerError::Malformed);
                 }
                 let fetched = if grant == WebFetchGrant::PublicDocument {
-                    crate::web::fetch_public_document(&source, &|url| {
+                    crate::web::fetch_public_document(&source, range, &|url| {
                         self.capture.turn_taint.public_document_url(url)
                     })
                     .await
                 } else {
-                    crate::web::fetch_with_sec_contact(&source, contact.as_deref()).await
+                    crate::web::fetch_with_sec_contact(&source, contact.as_deref(), range).await
                 }
                 .map_err(web_error)?;
                 (
@@ -762,5 +800,23 @@ mod paging_tests {
         assert_eq!(sources.len(), 1);
         assert_eq!(receipt["unknown_publication_excluded"], 2);
         assert_eq!(receipt["post_cutoff_excluded"], 2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_sec_contact_routes_to_an_available_source_immediately() {
+        let BrokerError::WithNext { source, next } =
+            web_error(crate::web::WebError::SecContactRequired)
+        else {
+            panic!("missing recovery hint")
+        };
+        assert!(matches!(*source, BrokerError::SecContactRequired(_)));
+        for route in ["IR", "web_search", "OpenBB", "DART", "KIS"] {
+            assert!(next.contains(route));
+        }
     }
 }

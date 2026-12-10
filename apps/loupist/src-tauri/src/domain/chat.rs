@@ -721,6 +721,8 @@ pub struct ChatMessage {
     /// finished (finance-show-the-math.md §7.2).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub number_checks: Vec<crate::domain::NumberCheck>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checks_overflow: bool,
     /// What an as-of answer could not use, written when it finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub as_of_report: Option<crate::domain::AsOfReport>,
@@ -780,12 +782,15 @@ pub enum DeepResearchOutcome {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChatDeepResearch {
     pub limit_ms: u64,
     pub outcome: DeepResearchOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub primary_report_ref: Option<ChatArtifactRef>,
 }
 
 /// A deep research turn while it runs: its limit, and whether the reply was
@@ -801,6 +806,7 @@ impl DeepResearchTurn {
     pub fn settle(self, status: ChatMessageStatus) -> ChatDeepResearch {
         ChatDeepResearch {
             limit_ms: self.limit_ms,
+            primary_report_ref: None,
             outcome: match status {
                 ChatMessageStatus::Complete if self.reached_limit => DeepResearchOutcome::Limit,
                 ChatMessageStatus::Complete => DeepResearchOutcome::Finished,
@@ -971,6 +977,12 @@ impl From<&crate::knowledge::ConnectionView> for HomeLink {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HomeHandoff {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    pub digest_unavailable: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    pub answer_unavailable: bool,
     pub handoff_id: String,
     pub chat_id: String,
     pub title: String,
@@ -1360,6 +1372,7 @@ impl ChatMessage {
             offers: Vec::new(),
             ask: None,
             number_checks: Vec::new(),
+            checks_overflow: false,
             as_of_report: None,
             deep: None,
         })
@@ -1690,7 +1703,9 @@ impl ChatMessage {
             .as_deref()
             .is_some_and(|date| !crate::domain::valid_as_of(date))
             || (self.role != ChatRole::Assistant
-                && (!self.number_checks.is_empty() || self.as_of_report.is_some()))
+                && (!self.number_checks.is_empty()
+                    || self.checks_overflow
+                    || self.as_of_report.is_some()))
         {
             return Err(DomainError::Invalid("invalid as-of date or answer checks"));
         }
@@ -1969,7 +1984,14 @@ impl ChatMessage {
                     "only assistant chat messages may be terminal failures",
                 ));
             }
-            if self.memory_update.is_some() || !self.artifact_refs.is_empty() {
+            if self.memory_update.is_some()
+                || (!self.artifact_refs.is_empty()
+                    && (self.deep.is_none()
+                        || self
+                            .artifact_refs
+                            .iter()
+                            .any(|r| r.kind != crate::chat::artifacts::ChatArtifactKind::Markdown)))
+            {
                 return Err(DomainError::Invalid(
                     "terminally failed chat messages cannot publish durable outputs",
                 ));

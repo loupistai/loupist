@@ -595,7 +595,7 @@ fn read_artifact(
     snapshot.hydrate_markdown_evidence(&chat);
     let mut dto = ChatArtifactViewDto::from(snapshot);
     crate::commands::knowledge::project_artifact_memory(state, &chat, &mut dto);
-    super::tool_executor::number_checks::replay::project_grid(state, &chat, &mut dto);
+    super::tool_executor::number_checks::replay::project_artifact(state, &chat, &mut dto);
     Ok(dto)
 }
 
@@ -662,7 +662,7 @@ fn restore_artifact(
         .map_err(map_store)?;
     let mut dto = ChatArtifactViewDto::from(snapshot);
     crate::commands::knowledge::project_artifact_memory(state, &chat, &mut dto);
-    super::tool_executor::number_checks::replay::project_grid(state, &chat, &mut dto);
+    super::tool_executor::number_checks::replay::project_artifact(state, &chat, &mut dto);
     Ok(dto)
 }
 
@@ -707,7 +707,7 @@ mod tests {
             revision: ChatArtifactRevision::new(
                 artifact_id.into(), 1,
                 ChatArtifactPayload::Markdown {
-                    schema: "loupist-markdown/1".into(),
+                    number_checks: Vec::new(), checks_overflow: false, draft: false, schema: "loupist-markdown/1".into(),
                     markdown: format!("[7](citation_url=#evidence-{second}) [8][source] [9](#evidence-{other_id}) [10](#evidence-{missing})\n\n[source]: citation_url:#evidence-{first}\n\n`[11](citation_url=#evidence-{code})`"),
                 },
                 "report-answer".into(), 2,
@@ -738,6 +738,13 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(stored().evidence_refs, expected);
+        assert_eq!(
+            stored()
+                .missing_evidence_ids()
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>(),
+            std::collections::BTreeSet::from([missing.clone(), other_id.clone()])
+        );
 
         // Earlier builds saved the revision without the evidence list.
         state.store.lock_loupist(loupist_id).unwrap().execute(
@@ -783,5 +790,12 @@ mod tests {
             expected
         );
         assert_eq!(stored().evidence_refs, expected);
+        assert_eq!(
+            stored()
+                .missing_evidence_ids()
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>(),
+            std::collections::BTreeSet::from([missing.clone(), other_id.clone()])
+        );
     }
 }

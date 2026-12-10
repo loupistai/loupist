@@ -1,5 +1,6 @@
 /** How long the sentence stays marked after "Show in answer". */
 export const CITED_MARK_MS = 2400;
+export const CITATION_SELECTOR = ":is(.loupist-citation,.number-chip)[data-evidence-id]";
 const HIGHLIGHT = "cited-sentence";
 
 type HighlightRegistry = { set: (name: string, value: unknown) => void; delete: (name: string) => void };
@@ -8,8 +9,8 @@ const HighlightClass = () => (globalThis as unknown as { Highlight?: new (...ran
 
 /** The citation of this source that is in the conversation on screen, if any. */
 export function citationInAnswer(evidenceId: string, root: ParentNode = document): HTMLElement | null {
-  for (const chip of root.querySelectorAll<HTMLElement>(".loupist-citation[data-evidence-id]")) {
-    if (chip.dataset.evidenceId === evidenceId && !chip.closest("#workspace-panel")) return chip;
+  for (const chip of root.querySelectorAll<HTMLElement>(CITATION_SELECTOR)) {
+    if (chip.dataset.evidenceId === evidenceId && (!chip.closest("#workspace-panel") || chip.closest(".artifact-markdown"))) return chip;
   }
   return null;
 }
@@ -56,8 +57,8 @@ let clearMark: (() => void) | undefined;
  * is a CSS highlight over a range, or an attribute on the citation where the
  * highlight API is missing. Returns false when no citation is on screen.
  */
-export function showCitedSentence(evidenceId: string, locale?: string): boolean {
-  const chip = citationInAnswer(evidenceId);
+export function showCitedSentence(evidenceId: string, locale?: string, target?: HTMLElement): boolean {
+  const chip = target ?? citationInAnswer(evidenceId);
   if (!chip) return false;
   clearMark?.();
   chip.scrollIntoView?.({ block: "center" });

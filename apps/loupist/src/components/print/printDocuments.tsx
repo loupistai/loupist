@@ -14,10 +14,14 @@ const nothingOpens: Open = async () => undefined;
  * notice last), drawn by the answer renderer (shell-briefings §2.6, §7).
  */
 export async function printChat(thread: ChatThread, loupistName: string, context?: PublicExportContext) {
+  return printReport(thread.title, chatMarkdown(thread, loupistName, Date.now(), { notice: false, context }));
+}
+
+export async function printReport(title: string, markdown: string) {
   const { MessageResponse } = await import("@/components/ai-elements/message-response");
-  await printView(thread.title, <article className="print-document" lang={i18n.language}>
+  await printView(title, <article className="print-document" lang={i18n.language}>
     <div className="message assistant"><div className="message-content">
-      <OpenProvider open={nothingOpens}><MessageResponse>{chatMarkdown(thread, loupistName, Date.now(), { notice: false, context })}</MessageResponse></OpenProvider>
+      <OpenProvider open={nothingOpens}><MessageResponse>{markdown}</MessageResponse></OpenProvider>
     </div></div>
     {/* The renderer gathers footnotes at the end, so the notice follows them here. */}
     <p className="print-notice">{i18n.t("chat:chatExport.notice")}</p>

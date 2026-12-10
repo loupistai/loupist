@@ -822,6 +822,41 @@ async fn files_outside_the_loupist_folder_are_refused_with_a_way_forward() {
 }
 
 #[tokio::test]
+async fn research_pdf_result_refs_reopen_their_original_ranges_after_another_read() {
+    let mut writer = pdf_oxide::writer::PdfWriter::new();
+    for title in ["Opening assumptions", "Final accounts"] {
+        writer
+            .add_letter_page()
+            .add_text(title, 72.0, 720.0, "Helvetica", 12.0);
+    }
+    let url = "https://issuer.example/report.pdf";
+    let pdf = writer.finish().unwrap();
+    let _script = script::install(vec![(url, vec![script::ok("application/pdf", pdf); 2])]);
+    let temporary = tempfile::tempdir().unwrap();
+    let state = seeded_state(&temporary);
+    let (broker, socket) =
+        start_turn(&state, &temporary, "ranges", bound_capture(&temporary)).await;
+    let fetch = |args| broker_request(&socket, broker.token(), "web.fetch", args);
+    let early = fetch(json!({"url":url,"page_start":1,"page_end":1})).await;
+    let late = fetch(json!({"url":url,"page_start":2,"page_end":2})).await;
+    assert_eq!(late["result"]["page_count"], 2, "{late}");
+    assert_ne!(early["result"]["source_id"], late["result"]["source_id"]);
+    for (original, title) in [(early, "Opening assumptions"), (late, "Final accounts")] {
+        let reread =
+            fetch(json!({"result_ref":original["result"]["result_ref"],"find":title})).await;
+        assert_eq!(reread["ok"], true, "{reread}");
+        let passage = delimited_body(reread["result"]["content"].as_str().unwrap()).unwrap();
+        assert!(passage.contains(title));
+        assert_eq!(
+            reread["result"]["page_start"],
+            original["result"]["page_start"]
+        );
+    }
+    assert_eq!(script::requests().len(), 2);
+    broker.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_saved_web_source_comes_back_delimited_and_pauses_commands_in_a_later_turn() {
     let link = "https://retained.example/official";
     let page = INJECTED_PAGE.replace(

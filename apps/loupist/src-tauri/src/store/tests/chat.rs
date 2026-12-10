@@ -438,6 +438,9 @@ fn markdown_revision(
         id.into(),
         revision,
         ChatArtifactPayload::Markdown {
+            number_checks: Vec::new(),
+            checks_overflow: false,
+            draft: false,
             schema: "loupist-markdown/1".into(),
             markdown: markdown.into(),
         },

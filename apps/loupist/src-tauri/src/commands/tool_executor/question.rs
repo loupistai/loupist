@@ -102,10 +102,13 @@ impl AppToolExecutor {
         let receiver = crate::chat::waiting::question(self.waiting_source(), question.clone());
         let admission = park_tool_for_user();
         sink(call_id.clone(), question.clone());
-        let answer = tokio::select! {
-            answer = receiver => answer.ok(),
-            _ = tokio::time::sleep(APPROVAL_WAIT) => None,
-            _ = self.capture.search_cancel.cancelled() => None,
+        let answer = {
+            let _budget_pause = self.pause_turn_budget();
+            tokio::select! {
+                answer = receiver => answer.ok(),
+                _ = tokio::time::sleep(APPROVAL_WAIT) => None,
+                _ = self.capture.search_cancel.cancelled() => None,
+            }
         };
         question.state = if answer.is_some() {
             QuestionState::Answered

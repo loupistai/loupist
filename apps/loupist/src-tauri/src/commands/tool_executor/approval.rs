@@ -90,10 +90,13 @@ impl AppToolExecutor {
             call_id,
             sink: sink.clone(),
         };
-        review.submitted = tokio::select! {
-            decision = receiver => decision.ok(),
-            _ = tokio::time::sleep(approvals::APPROVAL_WAIT) => None,
-            _ = self.capture.search_cancel.cancelled() => None,
+        review.submitted = {
+            let _budget_pause = self.pause_turn_budget();
+            tokio::select! {
+                decision = receiver => decision.ok(),
+                _ = tokio::time::sleep(approvals::APPROVAL_WAIT) => None,
+                _ = self.capture.search_cancel.cancelled() => None,
+            }
         };
         if resume_tool_after_user(admission).await.is_err() || review.submitted.is_none() {
             return AskOutcome::NoAnswer;

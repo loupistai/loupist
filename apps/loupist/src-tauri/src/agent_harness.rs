@@ -209,7 +209,7 @@ const SELECTABLE_SKILLS: &[BundledSkill] = &[
         default_enabled: true,
         relative_path: "skills/deep-research/SKILL.md",
         content: include_bytes!("../../agent/skills/deep-research/SKILL.md"),
-        support_files: &[],
+        support_files: &[KOREA_STATEMENTS],
     },
     BundledSkill {
         id: VALUATION_SKILL_ID,
@@ -248,10 +248,7 @@ const SELECTABLE_SKILLS: &[BundledSkill] = &[
                 "skills/filings/references/filing-changes.md",
                 include_bytes!("../../agent/skills/filings/references/filing-changes.md"),
             ),
-            (
-                "skills/filings/references/korea-statements.md",
-                include_bytes!("../../agent/skills/filings/references/korea-statements.md"),
-            ),
+            KOREA_STATEMENTS,
         ],
     },
     BundledSkill {
@@ -378,6 +375,11 @@ struct BundledSkill {
     content: &'static [u8],
     support_files: &'static [(&'static str, &'static [u8])],
 }
+
+const KOREA_STATEMENTS: (&str, &[u8]) = (
+    "skills/filings/references/korea-statements.md",
+    include_bytes!("../../agent/skills/filings/references/korea-statements.md"),
+);
 
 fn skill_files(skill: &BundledSkill) -> impl Iterator<Item = (&'static str, &'static [u8])> + '_ {
     std::iter::once((skill.relative_path, skill.content)).chain(skill.support_files.iter().copied())
@@ -947,6 +949,10 @@ pub(crate) fn bundled_skill_file_names(id: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+pub(crate) fn bundled_skill_support_files(id: &str) -> &'static [(&'static str, &'static [u8])] {
+    bundled_skill(id).map_or(&[], |skill| skill.support_files)
 }
 
 pub(crate) fn bundled_skill_content(id: &str) -> Option<&'static [u8]> {
@@ -1715,8 +1721,34 @@ pub(crate) fn render_turn_context(envelope: &str) -> String {
     )
 }
 
+pub(crate) const DEEP_RESEARCH_BLOCK: &str = "deep_research";
 pub(crate) const DEEP_RESEARCH_CONTINUE_BLOCK: &str = "deep_research_continue";
 pub(crate) const PENDING_ATTENTION_BLOCK: &str = "pending_attention";
+
+/// Attaches the run's frozen deep research budget and active plan path as a
+/// read-only host block in the model's turn envelope.
+pub(crate) fn attach_deep_research_budget(
+    envelope: &str,
+    limit_minutes: u32,
+    grace_minutes: u32,
+    active_plan_path: Option<&str>,
+) -> String {
+    let Ok(mut fields) = serde_json::from_str::<Value>(envelope) else {
+        return envelope.to_owned();
+    };
+    let Some(object) = fields.as_object_mut() else {
+        return envelope.to_owned();
+    };
+    let mut block = json!({
+        "limit_minutes": limit_minutes,
+        "grace_minutes": grace_minutes,
+    });
+    if let Some(path) = active_plan_path.filter(|path| !path.is_empty()) {
+        block["active_plan_path"] = Value::String(path.to_owned());
+    }
+    object.insert(DEEP_RESEARCH_BLOCK.to_owned(), block);
+    fields.to_string()
+}
 
 /// Hash of the turn envelope without live time. Warm sessions resend this
 /// digest instead of the full Memory body until compaction or a real change.
@@ -1727,6 +1759,7 @@ pub fn envelope_context_digest(envelope: &str) -> String {
         // New with every scheduled run, as the clock is; an abbreviated
         // envelope carries it whole.
         object.remove("previous_run");
+        object.remove(DEEP_RESEARCH_BLOCK);
         object.remove(DEEP_RESEARCH_CONTINUE_BLOCK);
         // Read from each message; carried whole as well.
         object.remove(message_script::CURRENT_MESSAGE_SCRIPT);
@@ -1759,6 +1792,7 @@ pub fn maybe_abbreviate_envelope(
             "Loupist tone",
             "interface",
             "previous_run",
+            DEEP_RESEARCH_BLOCK,
             DEEP_RESEARCH_CONTINUE_BLOCK,
             PENDING_ATTENTION_BLOCK,
             message_script::CURRENT_MESSAGE_SCRIPT,
@@ -2871,5 +2905,32 @@ mod tests {
         let hint = updated["memory_protocol"]["relevantHint"].as_str().unwrap();
         assert!(hint.contains("affects the requested finding"), "{hint}");
         assert!(!hint.contains("say when a pointer does not apply"));
+    }
+
+    #[test]
+    fn attach_deep_research_budget_populates_block_and_survives_abbreviation() {
+        let envelope = json!({
+            "live_time": {"current_date_utc": "2026-12-09"},
+            "memory_protocol": { "active": true, "charter": "Prefer primary filings." }
+        })
+        .to_string();
+        let base_digest = envelope_context_digest(&envelope);
+        let with_budget =
+            attach_deep_research_budget(&envelope, 30, 5, Some("outputs/nvda/plan.md"));
+        let parsed: Value = serde_json::from_str(&with_budget).unwrap();
+        assert_eq!(
+            parsed[DEEP_RESEARCH_BLOCK],
+            json!({
+                "limit_minutes": 30,
+                "grace_minutes": 5,
+                "active_plan_path": "outputs/nvda/plan.md"
+            })
+        );
+        assert_eq!(envelope_context_digest(&with_budget), base_digest);
+        let (short, digest) = maybe_abbreviate_envelope(&with_budget, Some(&base_digest), true);
+        assert_eq!(digest, base_digest);
+        let short: Value = serde_json::from_str(&short).unwrap();
+        assert_eq!(short["context"]["unchanged"], true);
+        assert_eq!(short[DEEP_RESEARCH_BLOCK], parsed[DEEP_RESEARCH_BLOCK]);
     }
 }

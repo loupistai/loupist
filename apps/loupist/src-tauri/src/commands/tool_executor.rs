@@ -280,6 +280,7 @@ pub(super) struct ToolCapture {
 
 #[derive(Default)]
 struct PendingToolCapture {
+    registry_near_limit: bool,
     web_links: crate::custom_connections::taint::DeliveredLinks,
     price_reads: Vec<(
         crate::commands::assets::wire::AssetRow,
@@ -750,17 +751,17 @@ impl ToolCapture {
                 "run result registry capacity was exceeded".into(),
             ));
         }
-        pending
-            .entry(delivery_id.to_owned())
-            .or_default()
-            .run_results
-            .insert(
-                result_ref.clone(),
-                CapturedRunResult {
-                    result,
-                    bytes: result_bytes,
-                },
-            );
+        let delivery = pending.entry(delivery_id.to_owned()).or_default();
+        delivery.registry_near_limit |= committed.results.len() + pending_count + 1 >= 400
+            || committed.bytes + pending_bytes + result_bytes
+                >= MAX_RUN_RESULT_REGISTRY_BYTES * 3 / 4;
+        delivery.run_results.insert(
+            result_ref.clone(),
+            CapturedRunResult {
+                result,
+                bytes: result_bytes,
+            },
+        );
         drop(pending);
         drop(committed);
         Ok(result_ref)
@@ -1261,8 +1262,27 @@ impl ToolExecutor for AppToolExecutor {
         params: Value,
         delivery_id: &str,
     ) -> Result<Value, BrokerError> {
-        self.execute_staged(policy, method, params, delivery_id)
+        let mut value = self
+            .execute_staged(policy, method, params, delivery_id)
+            .await?;
+        if self
+            .capture
+            .pending_deliveries
+            .lock()
             .await
+            .get(delivery_id)
+            .is_some_and(|delivery| delivery.registry_near_limit)
+        {
+            let payload = if method == ToolMethod::McpCall {
+                value.get_mut("result")
+            } else {
+                Some(&mut value)
+            };
+            if let Some(object) = payload.and_then(Value::as_object_mut) {
+                object.insert("result_registry_near_limit".into(), json!(true));
+            }
+        }
+        Ok(value)
     }
 
     async fn execute_attributed(
@@ -1795,6 +1815,14 @@ impl AppToolExecutor {
 }
 
 impl AppToolExecutor {
+    pub(super) fn pause_turn_budget(&self) -> Option<crate::runs::budget::BudgetPauseGuard> {
+        self.capture
+            .bound_chat_id
+            .as_deref()
+            .and_then(|chat_id| crate::runs::budget::for_chat(&self.loupist_id, chat_id))
+            .and_then(|budget| budget.pause_guard())
+    }
+
     /// The reuse and dataset key of a persistent finance read. A KIS read also
     /// names the credential revision, account and environment that serve it,
     /// as a digest and never a secret, so `max_age` cannot hand one account's

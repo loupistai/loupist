@@ -43,6 +43,8 @@ notification.
 A research hand-off (`src-tauri/src/chat/handoff.rs`) starts from a Bot reply
 that names each research session and tells the user its result will arrive here.
 Below that reply, one row per session opens it by ID in the order Bot requested it.
+For multiple sessions the group shows how many have ended. Groups of four or more start collapsed. Once two have
+finished successfully, Compare results adds an editable request about those sessions to Bot's composer. Text already in the composer stays, including its inline references, and the request follows after a blank line. An empty composer receives only the request.
 The row can use the title stored with the reply while the session loads. It shows
 whether the session is waiting to start, researching, complete, failed or stopped.
 Opening a row looks up a missing session and leaves the current chat selected
@@ -62,6 +64,7 @@ skipping headings, tables and lists. When the host shortens a preview or generat
 adds a Unicode ellipsis within the limit. Bot keeps the host's truncation boundary.
 Text without spaces ends at a grapheme boundary. A file name is shortened the same way and keeps a `$` that looks like a Skill mention. A short bold-only label can serve as the preview if no
 paragraph follows it. When the preview is empty the host stores "Session ended: {title}." in the history. Bot hides that fallback and its older "Researched: {title}." wording.
+When a referenced answer or its Memory summary cannot be read, the card identifies the missing material. A later delivery pass can fill it in on the same post.
 The `done` status records that the child turn ended with an answer. A child may answer
 only part of the request. "Learned n things" counts changed sections, not pages, in the
 answer receipt's own words ("새로 배운 것 n개" in Korean). A post the host stopped
@@ -74,8 +77,8 @@ same function. The current selection and draft stay in place until the user open
 `delivery` record may carry the same optional `learned` digest.
 The opening DTO projects Bot's public question in `content` with role
 `bot_handoff`. If the question is unavailable, it uses the title. The separate
-`handoff_note` keeps the title, question, working brief and the exact quote
-in `userMessageInBot` for disclosure. The host sends the full brief and
+`handoff_note` keeps the title, question, working brief and a parent excerpt in `userMessageInBot` for disclosure.
+New hand-offs take up to 1,200 Unicode characters around the session title when it appears, or from its opening and closing lines. The hand-off row retains the original Bot chat and message IDs. The host sends the full brief and
 question to the research model in the hand-off envelope, with any stored
 untrusted-text boundary intact. Copy, Markdown, print and PDF use the public
 opening attributed to Bot and preserve the quoted user message.

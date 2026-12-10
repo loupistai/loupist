@@ -138,6 +138,8 @@ type Props = {
   skillsLoaded?: boolean;
   /** Configuration error that blocks submitting a message even if a model profile is selected. */
   blockedSendReason?: string;
+  /** Whether the active runtime supports mid-turn steering (`false` defaults Enter to Queue). */
+  supportsSteering?: boolean;
 };
 
 /**
@@ -227,6 +229,7 @@ export function ChatComposer({
   deepResearchDefaultMinutes,
   skillsLoaded = true,
   blockedSendReason,
+  supportsSteering = true,
 }: Props) {
   useTranslation("chat");
   const { userSkills } = useExtensionAvailability();
@@ -461,8 +464,8 @@ export function ChatComposer({
   const submission = composeSubmission(prompt, ownedChips, inline.references);
   const showSend = isRunning && !sendDisabledReason && (Boolean(submission) || attachmentCount > 0);
   const showRunHelp = !isBot && isRunning && !isSaving;
-  const showGuide = showRunHelp && (Boolean(submission) || pendingSteering);
-  const canSteer = showRunHelp && !isStopping && !sendDisabledReason && !hasAttachedContext;
+  const showGuide = showRunHelp && supportsSteering && (Boolean(submission) || pendingSteering);
+  const canSteer = showRunHelp && supportsSteering && !isStopping && !sendDisabledReason && !hasAttachedContext;
   const guideWaiting = waitingForSteerRun && canSteer;
   const botSplitActions = isBot && isRunning && showSend;
 
@@ -638,7 +641,9 @@ export function ChatComposer({
           <ComposerInlineReferenceControls items={inlineItems} onRemove={(key) => { inline.remove(key); keepComposerFocus(); }} />
           {showRunHelp ? (
             <p id={runHelpId} className={guideWaiting ? "composer-run-status" : "sr-only"}>
-              {guideWaiting ? t("chatComposer.waitingForReplyToStart") : hasAttachedContext
+              {guideWaiting ? t("chatComposer.waitingForReplyToStart") : !supportsSteering
+                ? t("chatComposer.queueOnlyUnsupportedSteer")
+                : hasAttachedContext
                 ? t("chatComposer.queueOnlyWithContext")
                 : t("chatComposer.runHelp", { send: shortcutFor("send"), guide: shortcutFor("guide"), newline: shortcutFor("newLine") })}
             </p>

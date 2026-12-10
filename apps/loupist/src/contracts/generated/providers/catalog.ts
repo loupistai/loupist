@@ -19,6 +19,7 @@ export type ConfiguredModelView = {
   thinking_level_map: { [key in string]: string | null },
   run_controls: Array<ModelRunControl>,
   credential_source: CredentialSource,
+  supports_steering?: boolean,
 };
 
 export type CredentialSource = "saved" | "environment" | "missing";

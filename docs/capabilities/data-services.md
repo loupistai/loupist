@@ -257,8 +257,8 @@ unattended allowlist; dividend notice searches use the current Seoul date.
 [Financial analysis](../analysis/datasets.md#data-and-provenance) owns their result fields.
 Web search routing is the Web Research `search_policy` setting
 (`apps/loupist/src-tauri/src/web/search_provider.rs`). Automatic uses the Chat
-provider's own search for OpenAI (ChatGPT sign-in or API key), Anthropic and the
-debug-only Codex client, then keyless Exa; model-only also allows xAI and never
+provider's own search for OpenAI (ChatGPT sign-in or API key), Anthropic, xAI and the
+debug-only Codex client, then keyless Exa; model-only never
 falls back; Exa-only skips the model. Each provider's `native_search` in the
 [provider manifest](../runtime/providers.md#provider-manifest) says which. Web results, DART filing text and OpenBB
 results outside a reviewed numeric-only list raise the turn's
@@ -293,6 +293,18 @@ entries, including repeated headline cards, suppress `javascript_required`.
 A shell with site navigation or a self-link in its article metadata can still
 require JavaScript. Standalone JSON-LD with an article body is read as text.
 Empty HTML reports no extractable text.
+
+Clean Naver Blog post permalinks use the mobile article representation on the
+first request. The transport checks the mobile address and redirects under the
+original grant. A JavaScript shell includes its advertised feed URL in the
+delivered text, so the next fetch can use the usual exact-link admission.
+A missing SEC contact routes the investigation immediately to issuer IR, a
+listed OpenBB provider, local filings or web search.
+
+For PDFs, `web_fetch` accepts inclusive 1-based `page_start` and `page_end`
+with a 100-page window. The result includes the total page count, selected
+range, bounded embedded bookmark titles with resolvable local page numbers, and truncation flags. Each range has
+its own source ID for pagination and cached literal passage reads.
 
 Advertised RSS and Atom feeds resolve against the HTML document base and are
 returned in `alternates`. Reading a feed returns bounded title and link entries

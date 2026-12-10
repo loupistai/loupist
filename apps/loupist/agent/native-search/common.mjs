@@ -1,7 +1,7 @@
 import { hasTrustedModelEndpoint } from "../model-run-controls.mjs";
 
 export const DEFAULT_SEARCH_INSTRUCTIONS =
-  "Find public sources for the given query. Prefer primary documents and recent reporting. Do not invent URLs.";
+  "Find public sources for the given query. Search in the issuer’s local language and English where appropriate. Prefer primary documents and recent reporting. Do not invent URLs.";
 export const SEARCH_HARD_TIMEOUT_MS = 60_000;
 const MAX_PROVIDER_BODY_BYTES = 1024 * 1024;
 

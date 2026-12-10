@@ -91,6 +91,13 @@ type Props = {
   loupistSettingsOpen?: boolean;
 };
 
+const filterCopy = {
+  default: { label: "app:shell.sessionFilterDefault", empty: "app:shell.sessionsEmpty" },
+  deep: { label: "chat:deep.name", empty: "app:shell.sessionsEmptyDeep" },
+  scheduled: { label: "app:shell.sessionFilterScheduled", empty: "app:shell.sessionsEmptyScheduled" },
+  all: { label: "app:shell.sessionFilterAll", empty: "app:shell.sessionsEmptyAll" },
+} as const;
+
 export function AppNavigation({
   attentionCount = null, attentionIncomplete, finishedThreadKeys = new Set(), onOpenAttention, onAllSessions, tab, selectedLoupist, loupists, runningLoupists, unreadCounts,
   onSelectLoupist, onCreateLoupist, onLoupistSettings, loading, threadsByLoupist, activeThreadId,
@@ -122,16 +129,8 @@ export function AppNavigation({
   const selectedThreads = selectedLoupist ? threadsByLoupist[selectedLoupist.id] : undefined;
   const eligibleSessions = useMemo(() => eligibleResearchSessions(selectedThreads, sessionFilter), [selectedThreads, sessionFilter]);
   const recent = selectedLoupist ? recentLoupistChats(getLoupistChatList(selectedThreads, activeThreadId, sessionFilter), activeThreadId, selectedLoupist.id, sessionFilter) : [];
-  const activeFilterLabel = sessionFilter === "scheduled"
-    ? i18n.t("app:shell.sessionFilterScheduled")
-    : sessionFilter === "all"
-      ? i18n.t("app:shell.sessionFilterAll")
-      : i18n.t("app:shell.sessionFilterDefault");
-  const emptySessionsText = sessionFilter === "scheduled"
-    ? i18n.t("app:shell.sessionsEmptyScheduled")
-    : sessionFilter === "all"
-      ? i18n.t("app:shell.sessionsEmptyAll")
-      : i18n.t("app:shell.sessionsEmpty");
+  const activeFilterLabel = i18n.t(filterCopy[sessionFilter].label);
+  const emptySessionsText = i18n.t(filterCopy[sessionFilter].empty);
   const iconOnly = !isMobile && state === "collapsed";
   const [searchTooltipOpen, setSearchTooltipOpen] = useState(false);
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
@@ -337,9 +336,9 @@ export function AppNavigation({
                         setSessionFilterByLoupist((prev) => ({ ...prev, [selectedLoupist.id]: value as ResearchSessionFilter }));
                       }}
                     >
-                      <DropdownMenuRadioItem value="default">{i18n.t("app:shell.sessionFilterDefault")}</DropdownMenuRadioItem>
-                      <DropdownMenuRadioItem value="scheduled">{i18n.t("app:shell.sessionFilterScheduled")}</DropdownMenuRadioItem>
-                      <DropdownMenuRadioItem value="all">{i18n.t("app:shell.sessionFilterAll")}</DropdownMenuRadioItem>
+                      {Object.entries(filterCopy).map(([value, copy]) => (
+                        <DropdownMenuRadioItem key={value} value={value}>{i18n.t(copy.label)}</DropdownMenuRadioItem>
+                      ))}
                     </DropdownMenuRadioGroup>
                   </DropdownMenuContent>
                 </DropdownMenu>

@@ -275,10 +275,12 @@ started a follow-up. While any reply runs the row offers nothing.
 
 | Outcome | Status line | Actions |
 | --- | --- | --- |
-| `finished` | Deep research finished. | The report card (the reply's last Markdown document, moved out of the outputs row), Keep learning about this, Open the plan |
+| `finished` | Deep research finished. | The report card (the host’s primary report revision, moved out of the outputs row), Keep learning about this, Open the plan |
 | `limit` | Deep research reached its {n}-minute limit. | Continue (up to {n} more minutes), Open the plan |
 | `stopped` | Deep research was stopped. | Continue (up to {n} more minutes), Open the plan |
 | `failed` | Deep research didn't finish. | Continue (up to {n} more minutes), Open the plan |
+
+A limited turn with a report also offers its report card and Keep learning. A retained interrupted report is labeled Local draft.
 
 Continue shows on the session's last reply only and calls `chat_deep_research_continue`, which composes the message,
 selects the Skill and keeps the reply's limit and as-of date; the composer sends only its model, level, run options

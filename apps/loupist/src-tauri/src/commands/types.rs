@@ -198,6 +198,9 @@ pub struct ChatMessageDto {
     pub deep: Option<crate::domain::ChatDeepResearch>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
+    pub continued_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub alert: Option<crate::domain::HomeAlert>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -236,6 +239,9 @@ pub struct ChatMessageDto {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(optional = nullable))]
     pub number_checks: Vec<crate::domain::NumberCheck>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub checks_overflow: bool,
     /// What an as-of answer could not use (W16.5).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -645,13 +651,21 @@ impl From<ChatSendRequest> for InteractiveChatSendRequest {
     }
 }
 
-/// When a deep research reply's clock started and how long it may run.
+/// When a deep research reply's clock started, paused time, and how long it may run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TurnBudget {
     pub started_at_ms: i64,
     pub limit_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub paused_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub elapsed_ms: Option<u64>,
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub paused_at_ms: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -857,6 +871,9 @@ impl From<crate::domain::ChatEvidenceRef> for ChatEvidenceViewDto {
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ChatArtifactViewDto {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub missing_evidence_ids: Vec<String>,
     pub artifact: ChatArtifact,
     pub revision: ChatArtifactRevision,
     pub chart_dataset: Option<ChartDataset>,
@@ -871,6 +888,7 @@ pub struct ChatArtifactViewDto {
 impl From<crate::chat::artifacts::ChatArtifactSnapshot> for ChatArtifactViewDto {
     fn from(snapshot: crate::chat::artifacts::ChatArtifactSnapshot) -> Self {
         Self {
+            missing_evidence_ids: snapshot.missing_evidence_ids(),
             artifact: snapshot.artifact,
             revision: snapshot.revision,
             chart_dataset: snapshot.chart_dataset,
@@ -887,6 +905,9 @@ impl From<crate::chat::artifacts::ChatArtifactSnapshot> for ChatArtifactViewDto 
 pub enum ChatStreamEvent {
     Started {
         run_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        supports_steering: Option<bool>,
     },
     StreamReset {
         run_id: String,
@@ -953,6 +974,9 @@ pub enum ChatStreamEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         number_checks: Option<Vec<crate::domain::NumberCheck>>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(test, ts(optional = nullable))]
+        checks_overflow: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         save_activity: Option<crate::chat::progress::ChatSaveActivity>,
@@ -1025,6 +1049,9 @@ pub enum ChatStreamEvent {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         #[cfg_attr(test, ts(optional = nullable))]
         number_checks: Vec<crate::domain::NumberCheck>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(test, ts(optional = nullable))]
+        checks_overflow: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         as_of_report: Option<Box<crate::domain::AsOfReport>>,
@@ -1232,7 +1259,8 @@ pub(crate) fn chat_dto(chat: &ChatSession) -> Result<ChatThreadDto, CommandError
                 retry_after_seconds: message.retry_after_seconds,
                 delivery,
                 replaced_model: message.replaced_model.clone(),
-                deep: message.deep,
+                deep: message.deep.clone(),
+                continued_from: message.continued_from.clone(),
                 alert: message.alert.clone(),
 
                 vocabulary: message.vocabulary.clone(),
@@ -1261,6 +1289,7 @@ pub(crate) fn chat_dto(chat: &ChatSession) -> Result<ChatThreadDto, CommandError
                 scheduled: message.scheduled.clone(),
                 as_of: message.as_of.clone(),
                 number_checks: message.number_checks.clone(),
+                checks_overflow: message.checks_overflow,
                 as_of_report: message.as_of_report.clone(),
                 id: message.id.clone(),
                 role,

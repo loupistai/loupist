@@ -391,7 +391,17 @@ export class ChatSessionRegistry {
       }
       if (!stored?.deep) return;
       const deep = stored.deep;
-      // Only add the outcome: the reply's save or a later turn may have changed while the read was pending.
+      // Refresh just this exchange, preserving later turns and independent save receipts.
+      const index = thread.messages.indexOf(stored);
+      const savedRequest = thread.messages.slice(0, index).reverse().find(m => m.role === "user" && !m.steer);
+      const shownRequest = chat.messages.slice(0, targetIndex).reverse().find(m => m.role === "user" && !m.metadata?.host_role && !m.metadata?.steer);
+      if (savedRequest && shownRequest && fromLoupistUIMessage(shownRequest).content.trim() === savedRequest.content.trim()
+          && ((shownRequest.metadata?.native_message_id ?? shownRequest.id) !== savedRequest.id || shownRequest.metadata?.continued_from !== savedRequest.continued_from)
+          && (!shownRequest.metadata?.native_message_id || shownRequest.metadata.native_message_id === savedRequest.id)) {
+        this.#updateMessage(chat, shownRequest.metadata?.native_message_id ?? shownRequest.id, shown => ({
+          ...shown, metadata: { ...shown.metadata, native_message_id: savedRequest.id, continued_from: savedRequest.continued_from },
+        }));
+      }
       const updated = this.#updateMessage(chat, targetId, (shown) => {
         const status = shown.metadata?.status;
         if ((status !== "complete" && status !== "error" && status !== "aborted") || shown.metadata?.deep) return shown;
@@ -402,6 +412,7 @@ export class ChatSessionRegistry {
             native_message_id: shown.metadata?.native_message_id ?? stored.id,
             deep,
           },
+          parts: [...shown.parts.filter(part => part.type !== "data-artifact"), ...toLoupistUIMessage(stored).parts.filter(part => part.type === "data-artifact")],
         };
       });
       if (updated) {

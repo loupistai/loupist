@@ -11,9 +11,13 @@ enum ModelArtifactPayload {
 impl From<ModelArtifactPayload> for ChatArtifactPayload {
     fn from(payload: ModelArtifactPayload) -> Self {
         match payload {
-            ModelArtifactPayload::Markdown { schema, markdown } => {
-                Self::Markdown { schema, markdown }
-            }
+            ModelArtifactPayload::Markdown { schema, markdown } => Self::Markdown {
+                schema,
+                markdown,
+                number_checks: Vec::new(),
+                checks_overflow: false,
+                draft: false,
+            },
         }
     }
 }
@@ -533,7 +537,7 @@ impl AppToolExecutor {
         self.stage_artifact(
             commit,
             delivery_id,
-            "The artifact will be saved only if this Chat turn completes.",
+            "The document is staged for this Chat reply.",
         )
         .await
     }
@@ -986,7 +990,34 @@ impl AppToolExecutor {
 }
 
 impl ToolCapture {
-    /// Shows each delivered chart or table to the renderer before the reply
+    pub(in crate::commands) async fn check_report(
+        &self,
+        revision: &mut ChatArtifactRevision,
+        evidence: &[crate::domain::ChatEvidenceRef],
+    ) -> Result<(), crate::chat::artifacts::ChatArtifactError> {
+        if let ChatArtifactPayload::Markdown {
+            markdown,
+            number_checks,
+            checks_overflow,
+            ..
+        } = &mut revision.payload
+        {
+            let normalized = super::number_checks::normalize_evidence_link_aliases_at_boundaries(
+                markdown,
+                &mut [],
+            );
+            let checked = self
+                .number_checks_at_boundaries(&normalized, evidence, &mut [])
+                .await;
+            *markdown = checked.content;
+            *number_checks = checked.checks;
+            *checks_overflow = checked.overflow;
+            revision.refresh_digest()?;
+        }
+        Ok(())
+    }
+
+    /// Shows each delivered artifact to the renderer before the reply
     /// commits, as the stored snapshot will read (a grid's cited evidence
     /// from this turn). Nothing is written: the reply still saves or drops it.
     pub(super) async fn show_staged_artifacts(&self, commits: &[ArtifactCommit]) {
@@ -994,28 +1025,36 @@ impl ToolCapture {
             return;
         };
         for commit in commits {
-            let evidence_refs = match &commit.revision.payload {
-                ChatArtifactPayload::Grid { grid, .. } => {
-                    let cited = grid.evidence_ids();
-                    let reads = self.staged_reads.lock().await;
-                    self.evidence_refs
-                        .lock()
-                        .await
-                        .iter()
-                        .filter(|evidence| cited.contains(&evidence.id))
-                        .cloned()
-                        .map(|mut snapshot| {
-                            self.file_labels.project_evidence(&mut snapshot);
-                            project_memory_evidence(snapshot, &reads)
-                        })
-                        .collect()
+            let mut revision = commit.revision.clone();
+            let evidence = self.evidence_refs.lock().await.clone();
+            if self.check_report(&mut revision, &evidence).await.is_err() {
+                continue;
+            }
+            let cited = match &revision.payload {
+                ChatArtifactPayload::Grid { grid, .. } => grid.evidence_ids(),
+                ChatArtifactPayload::Markdown { markdown, .. } => {
+                    crate::commands::markdown_evidence_ids(markdown)
                 }
-                ChatArtifactPayload::Chart { .. } => Vec::new(),
-                ChatArtifactPayload::Markdown { .. } => continue,
+                ChatArtifactPayload::Chart { .. } => BTreeSet::new(),
             };
+            let reads = self.staged_reads.lock().await;
+            let evidence_refs = evidence
+                .iter()
+                .filter(|e| cited.contains(&e.id))
+                .cloned()
+                .map(|mut e| {
+                    self.file_labels.project_evidence(&mut e);
+                    project_memory_evidence(e, &reads)
+                })
+                .collect();
+            let missing_evidence_ids = cited
+                .into_iter()
+                .filter(|id| !evidence.iter().any(|e| e.id == *id))
+                .collect();
             sink(crate::commands::types::ChatArtifactViewDto {
+                missing_evidence_ids,
                 artifact: commit.artifact.clone(),
-                revision: commit.revision.clone(),
+                revision,
                 chart_dataset: commit.datasets.first().cloned(),
                 evidence_refs,
             });

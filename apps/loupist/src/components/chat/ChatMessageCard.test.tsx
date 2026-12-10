@@ -36,6 +36,11 @@ function renderAnswer(message: ChatMessage, extra: Partial<ComponentProps<typeof
 const opened = <K extends ChatDestination["kind"]>(open: Mock<Open>, kind: K) =>
   open.mock.calls.map(([to]) => to).filter((to): to is Extract<ChatDestination, { kind: K }> => to.kind === kind);
 
+it("shows the checked range when the host reports additional figures", () => {
+  renderAnswer(answer({ checks_overflow: true }));
+  expect(screen.getByText(i18n.t("chat:artifactContent.checkLimit"))).toBeVisible();
+});
+
 it("leaves Cmd+C and the copy event alone for selected answer text", async () => {
   const reader = user();
   const text = "매출은 전년 동기 대비 증가했습니다.";

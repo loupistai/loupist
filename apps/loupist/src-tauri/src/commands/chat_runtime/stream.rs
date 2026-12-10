@@ -7,8 +7,8 @@ use super::*;
 
 // Interactive and delegated work can outlast a scheduled request budget,
 // but repeated model calls must still terminate when every call looks healthy.
-const MAX_CHAT_MODEL_ROUNDS: u32 = 256;
-const MODEL_ROUND_LIMIT_REACHED: &str = "This reply reached its model round limit.";
+pub(super) const MAX_CHAT_MODEL_ROUNDS: u32 = 256;
+pub(super) const MODEL_ROUND_LIMIT_REACHED: &str = "This reply reached its model round limit.";
 const LENGTH_TOOL_CONTINUATION: &str = "A tool call was cut short by the response length limit. Continue the original request using smaller steps and shorter tool calls. If using run_python, split the script. If you can already answer, give a concise summary of the results so far.";
 
 /// Stream → finalize: what the event loop observed about the reply.
@@ -81,6 +81,7 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
                 cancel,
                 client: client.as_mut(),
                 tool_events: &mut mcp_bridge.tool_events,
+                host_notes: &mcp_bridge.host_notes,
                 prompt_blocks,
                 chat_controls,
                 activity_recorder,
@@ -153,6 +154,7 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
     let mut controls = PiControls::default();
     let mut controls_open = true;
     let mut instructions = Vec::new();
+    let mut soft_budget_note = false;
     let mut budget_note = false;
     let mut stop_drain = None;
     let mut first_text_ms: Option<u64> = None;
@@ -160,15 +162,16 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
     let mut generation_ms: Option<u64> = None;
     let mut token_usage = AssistantTokenUsage::default();
     let budget = crate::runs::budget::for_chat(profile_id, thread_id);
+    let mut budget_changes = budget.as_ref().map(|budget| budget.subscribe_changes());
     let budget_timer = tokio::time::sleep_until(budget.as_ref().map_or_else(
         || Instant::now() + std::time::Duration::from_secs(24 * 60 * 60),
         |budget| budget.deadline(),
     ));
     tokio::pin!(budget_timer);
-    if let Some(limit) = budget.as_ref().and_then(|budget| budget.time_limit()) {
+    if let Some(turn_budget) = budget.as_ref().and_then(|budget| budget.turn_budget()) {
         let _ = on_event.send(ChatStreamEvent::TurnBudget {
             run_id: task_run_id.clone(),
-            budget: limit.turn_budget(),
+            budget: turn_budget,
         });
     }
     let mut progress = carried_progress.take().unwrap_or_else(|| {
@@ -191,10 +194,17 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
     tokio::pin!(commentary_flush);
     loop {
         if let Some(budget) = budget.as_ref().filter(|_| stop_drain.is_none()) {
-            let step = budget.step(Instant::now(), *cancel.borrow(), || {
+            let now = Instant::now();
+            let step = budget.step(now, *cancel.borrow(), || {
                 assistant_capture.finish_settled().is_err()
             });
-            budget_note |= step.note && !step.cancel;
+            if step.soft_note && !step.note && !step.cancel {
+                soft_budget_note = true;
+            }
+            if step.note && !step.cancel {
+                budget_note = true;
+                soft_budget_note = false;
+            }
             if step.cancel {
                 let _ = app_state
                     .cancel_run(task_run_id, crate::runs::coordinator::RunKind::Chat)
@@ -210,7 +220,23 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
         }
         if budget_note && controls.can_send() && stop_drain.is_none() && !*cancel.borrow() {
             budget_note = false;
+            soft_budget_note = false;
             if let Some(id) = pi.steer(&crate::runs::budget::time_limit_note()).await {
+                controls.sent(id, Input::BudgetNote);
+            }
+        } else if soft_budget_note
+            && controls.can_send()
+            && stop_drain.is_none()
+            && !*cancel.borrow()
+        {
+            soft_budget_note = false;
+            let remaining = budget
+                .as_ref()
+                .map_or(1, |budget| budget.soft_remaining_minutes(Instant::now()));
+            if let Some(id) = pi
+                .steer(&crate::runs::budget::soft_time_limit_note(remaining))
+                .await
+            {
                 controls.sent(id, Input::BudgetNote);
             }
         }
@@ -258,6 +284,25 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
                         _ = &mut commentary_flush, if commentary.is_pending() => ChatLoopInput::CommentaryFlush,
                         _ = &mut provider_wait_timer => ChatLoopInput::WatchdogElapsed,
                         _ = &mut budget_timer, if budget.is_some() && !*cancel.borrow() => continue,
+                        changed = async {
+                            match &mut budget_changes {
+                                Some(changes) => changes.changed().await,
+                                None => std::future::pending().await,
+                            }
+                        }, if budget_changes.is_some() => {
+                            if changed.is_err() {
+                                budget_changes = None;
+                            } else if let Some(budget) = budget.as_ref() {
+                                if let Some(turn_budget) = budget.turn_budget() {
+                                    let _ = on_event.send(ChatStreamEvent::TurnBudget {
+                                        run_id: task_run_id.clone(),
+                                        budget: turn_budget,
+                                    });
+                                }
+                                budget_timer.as_mut().reset(budget.deadline());
+                            }
+                            continue;
+                        }
                         changed = cancel.changed() => ChatLoopInput::CancelChanged(changed),
                         control = chat_controls.recv(), if controls_open && controls.can_send() => ChatLoopInput::Control(control),
                         card = card_rx.recv(), if cards_open => ChatLoopInput::Card(card),
@@ -431,6 +476,7 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
                             && stop_drain.is_none()
                             && !*cancel.borrow()
                         {
+                            on_event.set_failure_kind(ChatFailureKind::OutputLimit);
                             failure = Some(MODEL_ROUND_LIMIT_REACHED.into());
                             let _ = pi.abort().await;
                             break;

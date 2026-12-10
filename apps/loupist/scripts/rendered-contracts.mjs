@@ -102,6 +102,11 @@ async function inspectSaveRow({ js, probe, scroll, snapshot }, selector) {
   } else {
     await probe({ kind: "container", root: selector });
   }
+  await inspectPaintedBars(js, selector);
+  await inspectLeftEdge({ js, snapshot }, selector);
+}
+
+async function inspectPaintedBars(js, selector) {
   const bars = await js(selector => {
     const row = document.querySelector(selector);
     const painted = color => color !== "transparent" && color !== "rgba(0, 0, 0, 0)";
@@ -121,6 +126,9 @@ async function inspectSaveRow({ js, probe, scroll, snapshot }, selector) {
     return bars;
   }, selector);
   assert.deepEqual(bars, [], `Painted left bar in ${selector}`);
+}
+
+async function inspectLeftEdge({ js, snapshot }, selector) {
   // A gradient or inset shadow can paint a rule without a DOM node or a border.
   const clip = await js(selector => {
     const rect = document.querySelector(selector).getBoundingClientRect();
@@ -193,6 +201,19 @@ async function assertAttentionSurface(js, selector) {
   assert.deepEqual(sideShadows, [], selector);
 }
 
+async function inspectResearchChrome({ js, probe }, root) {
+  await inspectPaintedBars(js, root);
+  await assertPlainSides(js, root);
+  await probe({ kind: "container", root });
+  await probe({ kind: "hit", root: "button[data-attention-entry]" });
+  const notices = await js(() => {
+    const notice = document.querySelector(".composer-shell .composer-disclosure")?.innerText.trim();
+    if (!notice) return 0;
+    return document.body.innerText.split(notice).length - 1;
+  });
+  assert.equal(notices, 1, "One visible disclosure under the composer");
+}
+
 export const renderedScenarios = new Map([
   ["panel-dock-chart", async ({ cell, click, js, wait }) => {
     await wait(".workspace-work-tab .artifact-chart-shell canvas");
@@ -211,6 +232,66 @@ export const renderedScenarios = new Map([
     }, selector);
     assert.ok(width > 720 && width <= 1200, `Expanded chart width: ${width}`);
     assert.ok(Math.abs(height - width * 9 / 16) <= 1, `Expanded chart frame: ${width} × ${height}`);
+  }],
+  ["research-live-header", async ui => {
+    const root = "[data-deep-research-header]";
+    await inspectResearchChrome(ui, root);
+    const controls = ".deep-research-header-title, [role=timer], button";
+    await ui.probe({ kind: "container", root, controls, count: 4, inViewport: true });
+    await ui.probe({ kind: "copy", root: root + " [data-deep-research-step]" });
+    await ui.js(() => window.dispatchEvent(new Event("preview:research-question")));
+    await ui.wait(root + "[data-paused] button[data-deep-research-waiting]");
+    await ui.probe({ kind: "container", root, controls, count: 5, inViewport: true });
+    await ui.click(root + " [data-deep-research-waiting]");
+    assert.ok(await ui.js(() => document.activeElement?.classList.contains("question-card")));
+  }],
+  ["bot-handoff-batch", async ui => {
+    const root = ".handoff-batch";
+    await inspectResearchChrome(ui, root);
+    assert.ok(await ui.js(() => !document.querySelector(".handoff-batch").open));
+    await ui.scroll(root + " > summary");
+    await ui.click(root + " > summary");
+    await ui.wait(root + "[open] ul");
+    await inspectPaintedBars(ui.js, root);
+    await ui.probe({ kind: "container", root: root + " ul", controls: "button", count: 12 });
+    await assertAttentionSurface(ui.js, root + " .message-schedule-open");
+    const statuses = await ui.js(() => [...document.querySelectorAll(".handoff-batch [data-status]")].map(el => el.dataset.status));
+    assert.deepEqual(statuses, Array.from({ length: 12 }, (_, i) => ["done", "created", "running", "failed", "stopped"][i % 5]));
+    await ui.probe({ kind: "copy", root: ".handoff-batch-heading", includes: ui.cell.locale === "ko" ? "전체 12개 중 7개 종료" : "7 of 12 ended" });
+    const compare = root + " .bot-quiet-action";
+    await ui.scroll(compare);
+    await ui.click(compare);
+    // The page callback only sees its own arguments, so pass the selector in.
+    const readComposer = () => ui.js(selector => document.querySelector(selector).value, composer);
+    const empty = await readComposer();
+    const sessions = "handoff-0, handoff-5, handoff-10";
+    assert.ok(empty.includes(sessions), empty);
+    assert.ok(!empty.includes("handoff-11"));
+    const notes = "Unsent research notes. Keep my original question and figures. “Q3 margin”";
+    assert.ok(!empty.includes(notes));
+    await ui.type(composer, notes);
+    assert.equal(await readComposer(), notes);
+    await ui.click(compare);
+    const kept = await readComposer();
+    assert.ok(kept.startsWith(`${notes}\n\n`), kept);
+    assert.ok(kept.includes(sessions), kept);
+    assert.ok(!kept.includes("handoff-11"));
+  }],
+  ["research-limit-report", async ui => {
+    const root = '[data-deep-research-after][data-outcome="limit"]';
+    await inspectResearchChrome(ui, root);
+    const opener = root + " [data-deep-research-report] button";
+    await ui.scroll(opener);
+    await ui.click(opener);
+    await ui.wait("#workspace-panel .artifact-markdown");
+    const back = "[data-back-to-summary]";
+    if (ui.cell.size === "700x560") {
+      await ui.click(back);
+      await ui.wait("#workspace-panel", false);
+      assert.ok(await ui.js(selector => document.activeElement === document.querySelector(selector), opener));
+    } else {
+      assert.equal(await ui.js(selector => document.querySelectorAll(selector).length, back), 0);
+    }
   }],
   ["chat-durable-save", async ui => {
     const { cell, click, js, probe, scroll, key, wait } = ui;
@@ -981,7 +1062,9 @@ export const renderedScenarios = new Map([
     await click(cta);
     await wait('[role="dialog"]');
   }],
-  ["research-finished-table", async ({ probe, scroll, titleWithSidebar, cell, js }) => {
+  ["research-finished-table", async ui => {
+    const { probe, scroll, titleWithSidebar, cell, js } = ui;
+    await inspectResearchChrome(ui, report);
     const phrase = cell.locale === "ko" ? "한울정밀 마진 비교" : "Hanul margin comparison";
     await titleWithSidebar(title, phrase);
     await probe({ kind: "copy", root: ".app-header-title", title: true, includes: phrase });

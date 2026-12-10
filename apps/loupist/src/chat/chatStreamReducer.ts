@@ -67,14 +67,25 @@ export function createChatStreamState(responseId: string): ChatStreamState {
 
 const idle = (state: ChatStreamState): ChatStreamReduction => ({ state, chunks: [], effects: [] });
 
-const begin = (state: ChatStreamState, createdAt: string | undefined, now: () => string, runId?: string): { state: ChatStreamState; chunks: Chunk[] } => {
+const begin = (
+  state: ChatStreamState,
+  createdAt: string | undefined,
+  now: () => string,
+  runId?: string,
+  supportsSteering?: boolean,
+): { state: ChatStreamState; chunks: Chunk[] } => {
   if (state.started) return { state, chunks: [] };
   return {
     state: { ...state, started: true },
     chunks: [{
       type: "start",
       messageId: state.responseId,
-      messageMetadata: { created_at: createdAt ?? now(), status: "streaming", liveRunId: runId },
+      messageMetadata: {
+        created_at: createdAt ?? now(),
+        status: "streaming",
+        liveRunId: runId,
+        ...(supportsSteering !== undefined ? { supports_steering: supportsSteering } : {}),
+      },
     }],
   };
 };
@@ -201,7 +212,7 @@ export function reduceChatStreamEvent(
   if (event.run_id !== options.runId) return idle(state);
   const effects: ChatStreamEffect[] = [{ type: "admit" }];
   if (event.type === "started") {
-    const opened = begin(state, undefined, now, event.run_id);
+    const opened = begin(state, undefined, now, event.run_id, event.supports_steering);
     return {
       state: opened.state,
       chunks: [...opened.chunks, { type: "data-run", data: { run_id: event.run_id } }],
@@ -270,7 +281,10 @@ export function reduceChatStreamEvent(
     return { state: next, chunks, effects };
   }
   if (event.type === "turn_budget") {
-    chunks.push({ type: "message-metadata", messageMetadata: { turn_budget: event.budget } });
+    const budget = event.budget.elapsedMs == null
+      ? event.budget
+      : { ...event.budget, receivedAt: performance.now() };
+    chunks.push({ type: "message-metadata", messageMetadata: { turn_budget: budget } });
     return { state: next, chunks, effects };
   }
   if (event.type === "phase") {
@@ -286,7 +300,7 @@ export function reduceChatStreamEvent(
         memorySaving: { run_id, waiting_for_other_chat, blocking_chat_id: blocking_chat_id ?? null },
         ...(final_text !== undefined ? { final_text } : {}),
         ...(steering_offsets ? { steering_offsets } : {}),
-        ...(number_checks !== undefined ? { number_checks } : {}),
+        ...(number_checks !== undefined ? { number_checks, checks_overflow: event.checks_overflow } : {}),
         ...(save_activity ? { saveActivity: { ...save_activity, blockingChatId: save_activity.blockingChatId ?? null } } : {}),
       },
     });
@@ -361,6 +375,7 @@ export function reduceChatStreamEvent(
         unsaved_theses: event.unsaved_theses,
         as_of: event.as_of,
         number_checks: event.number_checks,
+        checks_overflow: event.checks_overflow,
         as_of_report: event.as_of_report,
         performance: event.performance,
       },

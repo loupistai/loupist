@@ -143,6 +143,7 @@ command_error_codes! {
     PresetSlot => "preset_slot",
     PrivateStorage => "private_storage",
     ProviderConnectFailed => "provider_connect_failed",
+    ProviderPlanLimit => "provider_plan_limit",
     ProviderPlanRequired => "provider_plan_required",
     ProviderUnavailable => "provider_unavailable",
     PublishDenied => "publish_denied",

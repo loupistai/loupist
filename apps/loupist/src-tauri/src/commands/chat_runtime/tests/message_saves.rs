@@ -1014,7 +1014,7 @@ fn a_receipt_written_meanwhile_is_kept_under_the_next_user_message() {
         .replace_chat(&expected, &receipted)
         .unwrap();
     let mut chat = next(&expected);
-    saves::append_after_receipts(&fixture.state, &expected, &mut chat, None).unwrap();
+    saves::append_after_receipts(&fixture.state, &expected, &mut chat, |_| Ok(()), None).unwrap();
     let stored = fixture.stored();
     assert_eq!(stored, chat);
     assert_eq!(
@@ -1026,7 +1026,7 @@ fn a_receipt_written_meanwhile_is_kept_under_the_next_user_message() {
     // Any other change keeps the conflict.
     let mut chat = next(&expected);
     assert_eq!(
-        saves::append_after_receipts(&fixture.state, &expected, &mut chat, None)
+        saves::append_after_receipts(&fixture.state, &expected, &mut chat, |_| Ok(()), None)
             .unwrap_err()
             .code,
         "conflict"

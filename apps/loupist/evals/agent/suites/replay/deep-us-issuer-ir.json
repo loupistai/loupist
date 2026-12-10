@@ -1,0 +1,43 @@
+{
+  "schema": "loupist-connection-replay/1",
+  "requests": [
+    {
+      "provider": "web",
+      "request": {
+        "url": "https://fictional.example/ir/fern-valley/filing-index",
+        "method": "GET",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "content_type": "text/markdown",
+        "text": "Replay filing index: [Filed annual report](https://www.sec.gov/Archives/edgar/data/9999999999/fixture.htm)."
+      }
+    },
+    {
+      "provider": "web",
+      "request": {
+        "url": "https://fictional.example/ir/fern-valley/fy2025",
+        "method": "GET",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "content_type": "text/plain",
+        "text": "Fictional Fern Valley controls FY2025 annual results, 18 March 2026. Operating margin was 14.8%, up from 12.1% in FY2024. Both measures are consolidated US GAAP."
+      }
+    }
+  ],
+  "otherwise": [
+    {
+      "provider": "web-search",
+      "url_prefix": "",
+      "response": {
+        "status": 200,
+        "body": {
+          "results": []
+        }
+      }
+    }
+  ]
+}

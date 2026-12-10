@@ -1,9 +1,47 @@
+import { DEEP_RESEARCH_SKILL_ID, selectsDeepResearch } from "../chat/deepResearch";
 import { emptyChatThread, isEmptyChatThreadId } from "../../app/emptyChat";
-import type { ChatThread } from "../../types";
+import type { ChatMessage, ChatThread } from "../../types";
 
 export const RECENT_CHAT_COUNT = 5;
 
-export type ResearchSessionFilter = "default" | "scheduled" | "all";
+export type ResearchSessionFilter = "default" | "deep" | "scheduled" | "all";
+
+/** Stored reply statuses. `streaming` is live and still belongs to the open request. */
+const SETTLED_REPLY_STATUS: ReadonlySet<string> = new Set(["complete", "aborted", "error"]);
+
+function selectedDeepResearch(message: ChatMessage) {
+  return message.historical_selections?.some(selection =>
+    selection.kind === "bundled_skill" && selection.id === DEEP_RESEARCH_SKILL_ID) === true;
+}
+
+/** The assistant reply for this user request. Live guidance in between is not a new request. */
+function replyForRequest(messages: readonly ChatMessage[], index: number) {
+  for (let cursor = index + 1; cursor < messages.length; cursor += 1) {
+    const next = messages[cursor]!;
+    if (next.role === "user" && !next.steer) return undefined;
+    if (next.role === "assistant") return next;
+  }
+  return undefined;
+}
+
+/**
+ * A session used Deep research when a reply carries the turn (`deep` or a live
+ * `turn_budget`), the request stored the enabled Skill, or the request names
+ * the Skill and its reply has not settled. A settled reply without that turn
+ * is an ordinary exchange, including when the Skill was disabled and the
+ * typed mention stayed in the text.
+ */
+export function isDeepResearchSession(thread: ChatThread) {
+  if (thread.home) return false;
+  return thread.messages.some((message, index) => {
+    if (message.deep || message.turn_budget) return true;
+    if (message.role !== "user" || message.steer) return false;
+    if (selectedDeepResearch(message)) return true;
+    if (!selectsDeepResearch(message.content)) return false;
+    const reply = replyForRequest(thread.messages, index);
+    return !reply || !SETTLED_REPLY_STATUS.has(reply.status ?? "");
+  });
+}
 
 /** Whether a thread was started by a scheduled task (strictly by opening origin). */
 export function isScheduledSession(thread: ChatThread) {
@@ -15,6 +53,7 @@ export function eligibleResearchSessions(threads: ChatThread[] = [], filter: Res
   return threads
     .filter((thread) => {
       if (thread.home || isEmptyChatThreadId(thread.id)) return false;
+      if (filter === "deep") return isDeepResearchSession(thread);
       if (filter === "scheduled") return isScheduledSession(thread);
       if (filter === "all") return thread.messages.length > 0 || !thread.hide_from_recent;
       return !thread.hide_from_recent;
@@ -37,6 +76,7 @@ export function getLoupistChatList(
   const nonHome = saved
     .filter((thread) => {
       if (thread.home) return false;
+      if (filter === "deep") return isDeepResearchSession(thread) || thread.id === activeThreadId;
       if (filter === "scheduled") return isScheduledSession(thread) || thread.id === activeThreadId;
       if (filter === "all") return thread.messages.length > 0 || !thread.hide_from_recent || thread.id === activeThreadId;
       return !thread.hide_from_recent || thread.id === activeThreadId;

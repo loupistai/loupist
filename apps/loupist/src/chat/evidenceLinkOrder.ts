@@ -22,10 +22,13 @@ export type EvidenceLinkOccurrence = { start: number; end: number; id: string };
  * `link_index` n is the link at the n-th start here. Links in code are not
  * links; a reference link counts where it is written.
  */
-export function evidenceLinks(markdown: string): EvidenceLinkOccurrence[] {
+export function evidenceLinks(markdown: string, internalDefinitions?: Array<{start: number; end: number}>): EvidenceLinkOccurrence[] {
   const tree = fromMarkdown(markdown) as Node;
   const definitions = new Map<string, string>();
   const define = (node: Node) => {
+    if (node.type === "definition" && node.url && EVIDENCE_TARGET.test(node.url) && node.position?.start.offset != null && node.position.end?.offset != null) {
+      internalDefinitions?.push({ start: node.position.start.offset, end: node.position.end.offset });
+    }
     // The first definition of a label is the one CommonMark uses.
     if (node.type === "definition" && node.identifier && node.url !== undefined && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
     node.children?.forEach(define);

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 /** Keep derived Pi summaries separate from this turn's host-owned input. */
@@ -9,6 +10,39 @@ function textOf(message) {
   return Array.isArray(message.content)
     ? message.content.filter((part) => part?.type === "text").map((part) => part.text).join("\n")
     : "";
+}
+
+// Project only the host-issued, model-visible result. UI details can contain
+// larger datasets than the model was permitted to see.
+function pruneResult(message) {
+  if (message.role !== "toolResult" || message.isError || !Array.isArray(message.content)) return message;
+  let changed = false;
+  const content = message.content.map((part) => {
+    if (part?.type !== "text" || typeof part.text !== "string" ||
+        (message.toolName !== "web_fetch" && part.text.length < 4096)) return part;
+    let payload;
+    try { payload = JSON.parse(part.text); } catch { return part; }
+    if (typeof payload?.result_ref !== "string" || !/^result:[0-9a-f]{32}$/u.test(payload.result_ref) ||
+        payload.citation_url !== `#evidence-ev_${createHash("sha256").update(payload.result_ref).digest("hex").slice(0, 32)}`) return part;
+    const { result_ref, citation_url, title, url, retrieved_at, source_id, dataset_ref, next_offset,
+      as_of, published_at, untrusted_content, quality_warnings, extraction_truncated, page_start, page_end, page_count, selection } = payload;
+    const stub = { result_ref, citation_url, title, url, retrieved_at, source_id, dataset_ref,
+      next_offset, as_of, published_at, untrusted_content, quality_warnings, extraction_truncated, page_start, page_end, page_count, selection };
+    // Keep the exact host-authored opening and closing taint markers.
+    if (typeof payload.content === "string") {
+      const lines = payload.content.split("\n");
+      if (lines[0].startsWith("<<untrusted id=") && lines.at(-1).startsWith("<<end untrusted id=")) {
+        stub.excerpt = [lines[0], lines.slice(1, -1).join("\n").slice(0, 320), lines.at(-1)].join("\n");
+      }
+    }
+    const text = JSON.stringify(stub);
+    if (text.length >= part.text.length) return part;
+    changed = true;
+    return { ...part, text };
+  });
+  if (!changed) return message;
+  const { details: _details, structuredContent: _structuredContent, ...envelope } = message;
+  return { ...envelope, content };
 }
 
 export function registerSessionContinuity(pi, continuationPrompt) {
@@ -46,7 +80,23 @@ export function registerSessionContinuity(pi, continuationPrompt) {
           ? message.summary : `${SUMMARY_NOTICE}\n\n${message.summary}`;
         return { ...message, summary };
       });
-    if (lastSummary < 0) return;
+    // A result_ref is scoped to the host reply. Avoid pruning historical
+    // results whose handles can no longer be resolved.
+    const start = messages.findIndex((message) => message.role === "user" && isDeepStrictEqual(message, originalPrompt));
+    const first = start < 0 && compactedThisProcess ? lastSummary : start;
+    let rounds = 0;
+    let pruned = false;
+    if (first >= 0) {
+      for (let i = messages.length - 1; i > first; i--) {
+        const message = messages[i];
+        if (message.role === "assistant") rounds++;
+        else if (rounds >= 6 && message.role === "toolResult") {
+          messages[i] = pruneResult(message);
+          pruned ||= messages[i] !== message;
+        }
+      }
+    }
+    if (lastSummary < 0) return pruned ? { messages } : undefined;
     if (compactedThisProcess && continuationPrompt && !messages.slice(lastSummary + 1).some((message) => message.role === "user" && textOf(message).includes(continuationPrompt))) {
       // This projection is not written to JSONL. Keep the restored input
       // beside this reply's prompt if retained, otherwise after its summary.

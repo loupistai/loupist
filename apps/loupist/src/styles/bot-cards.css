@@ -500,3 +500,14 @@ button.schedule-subject-chip { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   .bot-card { animation: none; }
 }
+
+.handoff-batch { min-width: 0; }
+.handoff-batch .ui-disclosure-body { display: grid; gap: var(--gg-space-2); }
+.handoff-batch-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--gg-space-2); }
+.handoff-batch-heading span { color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
+.handoff-batch ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--gg-space-1); padding: 0; margin: 0; list-style: none; }
+.handoff-batch li { min-width: 0; }
+.handoff-batch .message-schedules { margin: 0; }
+.handoff-batch .message-schedule-open { padding: var(--gg-space-1) var(--gg-space-2); }
+.handoff-batch .message-schedule-heading strong { white-space: normal; overflow-wrap: anywhere; font-size: var(--gg-text-control); }
+.handoff-batch .bot-quiet-action { justify-self: start; }

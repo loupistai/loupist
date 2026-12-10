@@ -4284,10 +4284,7 @@ done
         let body = crate::broker::error_body(&error);
         assert_eq!(body["code"], "sec_contact_required");
         assert_eq!(body["message"], "SEC answers only requests that declare a contact, and none is set in this app, so the sec provider was not used.");
-        assert_eq!(
-            body["next"],
-            "Call this tool again with another provider listed for it. Tell the user that adding their contact under Settings > Data connections > SEC EDGAR enables SEC data."
-        );
+        assert_eq!(body["next"], super::research::SEC_FALLBACK);
         assert!(PROVIDER_SETUP_NEXT.contains("coverage or reliability"));
         assert!(!PROVIDER_SETUP_NEXT.contains("name it when citing"));
         let mut activity = crate::chat::progress::ChatProgressProjection::new(1);

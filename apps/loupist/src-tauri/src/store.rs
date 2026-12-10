@@ -587,6 +587,16 @@ impl SqliteStore {
             .iter()
             .find(|message| message.id == source_message_id.unwrap_or_default())
             .ok_or(StoreError::Conflict("artifact source message"))?;
+        if message.status != crate::domain::ChatMessageStatus::Complete
+            && commits.iter().any(|c| {
+                !matches!(
+                    c.revision.payload,
+                    crate::chat::artifacts::ChatArtifactPayload::Markdown { draft: true, .. }
+                )
+            })
+        {
+            return Err(StoreError::Conflict("interrupted artifact must be a draft"));
+        }
         if message.artifact_refs != expected_refs {
             return Err(StoreError::Conflict("artifact message reference"));
         }

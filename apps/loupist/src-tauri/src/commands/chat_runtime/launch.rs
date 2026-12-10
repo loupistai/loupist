@@ -77,6 +77,7 @@ pub(super) struct CaptureSetupParams<'a> {
 /// in this order: the sink and the Stop/steer channels before the tool
 /// capture, and the run lease (turn resources) after it.
 pub(super) struct LaunchedChatTurn {
+    pub connector_seal: String,
     pub progress_started_at_ms: i64,
     pub provider_wait_started_at: Instant,
     pub provider_idle_timeout: Duration,
@@ -314,6 +315,7 @@ pub(super) async fn launch_chat_turn(
             let _ = &from_bot_inbox;
             memo_on_early_exit.launched();
             return Ok(ControlFlow::Continue(LaunchedChatTurn {
+                connector_seal: connector_authority.sha256,
                 progress_started_at_ms,
                 provider_wait_started_at,
                 provider_idle_timeout,
@@ -471,6 +473,18 @@ pub(super) async fn launch_chat_turn(
             !defer_bot_replies || !crate::commands::attachments::defer_bot_history_reply(message)
         });
     let turn_envelope = agent_harness::attach_unlinked_figures(&turn_envelope, previous_reply);
+    let turn_envelope = if let Some(limit) =
+        crate::runs::budget::for_chat(&profile.id, &chat.id).and_then(|budget| budget.time_limit())
+    {
+        agent_harness::attach_deep_research_budget(
+            &turn_envelope,
+            limit.limit_minutes(),
+            limit.grace_minutes(),
+            continue_plan_path.as_deref(),
+        )
+    } else {
+        turn_envelope
+    };
     let turn_envelope = if let Some(path) = &continue_plan_path {
         let mut fields: Value = serde_json::from_str(&turn_envelope).map_err(map_internal)?;
         fields[agent_harness::DEEP_RESEARCH_CONTINUE_BLOCK] =
@@ -684,6 +698,7 @@ pub(super) async fn launch_chat_turn(
     });
     memo_on_early_exit.launched();
     Ok(ControlFlow::Continue(LaunchedChatTurn {
+        connector_seal: task_connector_authority_sha256.clone(),
         progress_started_at_ms,
         provider_wait_started_at,
         provider_idle_timeout,

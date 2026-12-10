@@ -505,3 +505,43 @@ async fn an_answered_question_allows_deleting_only_the_selected_schedule() {
         .unwrap()
         .is_some());
 }
+
+#[tokio::test]
+async fn waiting_on_ask_user_pauses_and_resumes_deep_research_time_budget() {
+    let temporary = tempfile::tempdir().unwrap();
+    let (executor, mut cards) = asking_executor(&temporary, None);
+    let limit = crate::runs::budget::TimeLimit::freeze(
+        Some(15),
+        30,
+        tokio::time::Instant::now(),
+        1_732_000_000_000,
+    );
+    let lease = crate::runs::budget::BudgetLease::bind_time("loupist-a", "chat-a", limit);
+    let budget = crate::runs::budget::for_chat("loupist-a", "chat-a").unwrap();
+    let mut rev = budget.subscribe_changes();
+
+    let pending = spawn_ask(&executor, fork());
+    let (_, waiting) = cards.recv().await.unwrap();
+    assert_eq!(waiting.state, QuestionState::Waiting);
+    tokio::time::timeout(std::time::Duration::from_secs(1), rev.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    let during = budget.turn_budget().unwrap();
+    assert!(during.paused_at_ms.is_some());
+    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+
+    questions::answer("loupist-a", &waiting.request_id, QuestionAnswer::Choice(0)).unwrap();
+    let (_, answered) = cards.recv().await.unwrap();
+    assert_eq!(answered.state, QuestionState::Answered);
+    assert!(pending.await.unwrap().is_ok());
+
+    tokio::time::timeout(std::time::Duration::from_secs(1), rev.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    let after = budget.turn_budget().unwrap();
+    assert_eq!(after.paused_at_ms, None);
+    assert!(after.paused_ms.is_some());
+    drop(lease);
+}

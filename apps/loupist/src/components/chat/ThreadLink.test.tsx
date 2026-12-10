@@ -5,7 +5,7 @@ import i18n from "../../i18n";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { commandError } from "../../bridge/mock/commandError";
 import type { ChatMessage, LoupistBridge, ResearchHandoffChoices } from "../../types";
-import { ThreadLink } from "./ThreadLink";
+import { ResearchSessionBatch, ThreadLink } from "./ThreadLink";
 
 afterEach(async () => { await i18n.changeLanguage("en"); });
 
@@ -212,4 +212,32 @@ it("reads in Korean, its failures too", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("조사를 시작하지 못했습니다. 입력창의 모델을 확인한 뒤 다시 시도하십시오.");
   await user.click(screen.getByRole("button", { name: "살펴보기" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("이 연결은 더 이상 열 수 없습니다. 메시지로 직접 물어보십시오.");
+});
+
+const compared = [
+  { chatId: "child-0", handoffId: "handoff-0", title: "HBM", status: "done" as const },
+  { chatId: "child-5", handoffId: "handoff-5", title: "DRAM", status: "done" as const },
+  { chatId: "child-11", handoffId: "handoff-11", title: "NAND", status: "running" as const },
+];
+
+it("keeps an unsent draft, including its inline reference, when Compare results adds its request", async () => {
+  const notes = "Unsent research notes. Keep my original question and figures. “Q3 margin”";
+  const onCompare = vi.fn();
+  render(<ResearchSessionBatch sessions={compared} composerText={() => notes} onCompare={onCompare} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Compare results" }));
+  const next = onCompare.mock.calls[0]?.[0] as string;
+  expect(next.startsWith(`${notes}\n\n`)).toBe(true);
+  expect(next).toContain("handoff-0, handoff-5");
+  expect(next).not.toContain("handoff-11");
+  expect(next).toContain("“Q3 margin”");
+});
+
+it("fills an empty composer with only the comparison request", async () => {
+  const onCompare = vi.fn();
+  render(<ResearchSessionBatch sessions={compared} composerText={() => "  \n"} onCompare={onCompare} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Compare results" }));
+  const next = onCompare.mock.calls[0]?.[0] as string;
+  expect(next.startsWith("Compare the findings")).toBe(true);
+  expect(next).toContain("handoff-0, handoff-5");
+  expect(next).not.toContain("Unsent");
 });

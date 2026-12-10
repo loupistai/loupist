@@ -11,8 +11,9 @@ import type { KnowledgePin } from "../../types";
 import { TooltipProvider } from "../ui/tooltip";
 import { ChatComposer } from "./ChatComposer";
 
-function RunningComposer({ surface, onFollowUp = vi.fn(), onSend = vi.fn(), onAbort = vi.fn(), isRunning = true, onSearchContext, chips, onChipsChange, layerOpen, userSkills = true, modelCount = 1, pendingSteering, waitingForSteerRun, steerAnnouncement, skills = [{ id: "research", name: "Research", description: "Research a topic", source: "personal" }] }: {
+function RunningComposer({ surface, supportsSteering, onFollowUp = vi.fn(), onSend = vi.fn(), onAbort = vi.fn(), isRunning = true, onSearchContext, chips, onChipsChange, layerOpen, userSkills = true, modelCount = 1, pendingSteering, waitingForSteerRun, steerAnnouncement, skills = [{ id: "research", name: "Research", description: "Research a topic", source: "personal" }] }: {
   surface?: ComponentProps<typeof ChatComposer>["surface"];
+  supportsSteering?: boolean;
   layerOpen?: boolean;
   userSkills?: boolean;
   modelCount?: number;
@@ -31,7 +32,7 @@ function RunningComposer({ surface, onFollowUp = vi.fn(), onSend = vi.fn(), onAb
   const [prompt, setPrompt] = useState("");
   const [privateChat, setPrivateChat] = useState(false);
   return <ExtensionAvailabilityProvider value={{ userSkills, customConnections: false }}><TooltipProvider><ChatComposer
-    surface={surface} pendingSteering={pendingSteering} waitingForSteerRun={waitingForSteerRun} steerAnnouncement={steerAnnouncement}
+    surface={surface} supportsSteering={supportsSteering} pendingSteering={pendingSteering} waitingForSteerRun={waitingForSteerRun} steerAnnouncement={steerAnnouncement}
     prompt={prompt} onPromptChange={setPrompt}
     privateChat={privateChat} isRunning={isRunning} error={null} streamAnnouncement=""
     models={Array.from({ length: modelCount }, (_, index) => ({ id: index ? `model-${index}` : "model", provider: "test", model: "model", name: index ? `Model ${index}` : "Model", input: ["text", "image"] as ("text" | "image")[], reasoning: true, context_window: 10000, max_tokens: 1000, thinking_levels: ["medium"], thinking_level_map: {}, run_controls: [], credential_source: "saved" as const }))} providers={[]} modelSelection={{ model_profile_id: "model", thinking_level: "medium", run_options: {} }} modelIsDefault onChooseDefault={() => {}}
@@ -1184,5 +1185,23 @@ describe("Deep research mention truthfulness, removal and undo/redo", () => {
       [],
       "⟦Quarterly report⟧ Compare margins",
     );
+  });
+
+  it("queues on Enter and hides Guide now when supportsSteering is false", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const onFollowUp = vi.fn();
+    render(<RunningComposer supportsSteering={false} onSend={onSend} onFollowUp={onFollowUp} />);
+    const input = screen.getByRole("textbox", { name: "Message Loupist" });
+    expect(screen.getByText("This model queues messages for the next turn while replying")).toBeInTheDocument();
+
+    await user.click(input);
+    await user.type(input, "Check Q4 margins");
+    expect(screen.queryByRole("button", { name: "Guide now" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Queue next" })).toBeVisible();
+
+    await user.keyboard("{Enter}");
+    expect(onFollowUp).toHaveBeenCalledExactlyOnceWith("Check Q4 margins", [], "Check Q4 margins");
+    expect(onSend).not.toHaveBeenCalled();
   });
 });

@@ -53,12 +53,13 @@ import { useChatWorkingNote, WorkspaceWorkingNote } from "./ChatWorkingNoteConte
 import { RELEASE_CHAT_COVER } from "../../app/releaseChatCover";
 import { defaultWorkspaceLayout, type DockKind } from "../../app/workspaceUiState";
 import { WorkspaceSources } from "./WorkspaceSources";
-import { citationInAnswer, showCitedSentence } from "./citedSentence";
+import { CITATION_SELECTOR, citationInAnswer, showCitedSentence } from "./citedSentence";
 import { WorkspaceWorkList, type BuildingWork } from "./WorkspaceWorkList";
 import { WorkVersionBar, WorkVersionMenu } from "./WorkspaceWorkVersions";
 import { evidenceProvenance } from "../../chat/evidence";
 import { errorMessage } from "../../lib/errors";
 import { focusForKeyboard } from "../../lib/inputModality";
+import { deepReport } from "../chat/deepResearch";
 import { ArtifactContent, ArtifactStatus, chatArtifactRef } from "../artifacts/ArtifactContent";
 import { WorkspaceFileProvider } from "./WorkspaceFileContext";
 import { BrowserWorkspaceView } from "./BrowserWorkspaceView";
@@ -348,6 +349,33 @@ function ScopedChatWorkspacePanel({
   const sourceReturned = useCallback(() => setReturnToSource(false), []);
   // "Show in answer" is offered only while a citation of the shown source is in the conversation on screen.
   const shownSourceId = evidenceEntryShown?.kind === "evidence" ? evidenceEntryShown.evidence.id : undefined;
+  const passage = useRef<{ id: string; index: number; scroll: Array<[number, number]>; ref: ReturnType<typeof chatArtifactRef>; thread: string } | null>(null);
+  const [restoringPassage, setRestoringPassage] = useState(false);
+  const backToPassage = Boolean(shownSourceId && passage.current?.id === shownSourceId);
+  useEffect(() => {
+    const saved = passage.current;
+    if (!restoringPassage || !saved || view?.revision.digest !== saved.ref.digest || !workSelected) return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    const restore = () => {
+      const chip = panel.querySelectorAll<HTMLElement>(`.artifact-markdown ${CITATION_SELECTOR}`)[saved.index];
+      if (chip?.dataset.evidenceId === saved.id) {
+        showCitedSentence(saved.id, i18n.language, chip);
+        let node: HTMLElement | null = chip;
+        for (const [top, left] of saved.scroll) {
+          if (!node) break;
+          node.scrollTop = top;
+          node.scrollLeft = left;
+          node = node.parentElement;
+        }
+        setRestoringPassage(false);
+      }
+    };
+    const observer = new MutationObserver(restore);
+    observer.observe(panel, { childList: true, subtree: true });
+    const frame = requestAnimationFrame(restore);
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+  }, [restoringPassage, view, workSelected]);
   const [citedInAnswer, setCitedInAnswer] = useState(false);
   useEffect(() => { setCitedInAnswer(Boolean(open && shownSourceId && citationInAnswer(shownSourceId))); }, [open, shownSourceId, workMessages]);
   const skipExpandFocusRef = useRef(false);
@@ -370,6 +398,13 @@ function ScopedChatWorkspacePanel({
   }, []);
   const showInAnswer = () => {
     if (!shownSourceId) return;
+    const saved = passage.current;
+    if (saved?.id === shownSourceId) {
+      onUpdateTab(WORK_TAB_ID, () => workWorkspaceTab(saved.ref, saved.thread, true));
+      setRestoringPassage(true);
+      onSelectTab(WORK_TAB_ID);
+      return;
+    }
     if (!overlay && !expanded) { showCitedSentence(shownSourceId, i18n.language); return; }
     // The sheet or expanded column covers the conversation and holds it inert: leave it first, then mark.
     if (overlay) onClose();
@@ -622,6 +657,20 @@ function ScopedChatWorkspacePanel({
     [view, workMessages],
   );
 
+  const reportSummary = coversStage && openWork?.artifact.kind === "markdown" && openWork.threadId === threadId
+    ? workMessages?.find(message => {
+      const ref = deepReport(message);
+      return ref?.artifact_id === openWork.artifact.artifact_id && ref.revision === openWork.artifact.revision && ref.digest === openWork.artifact.digest;
+    }) : undefined;
+  const backToSummary = () => {
+    onClose();
+    if (reportSummary) requestAnimationFrame(() => {
+      const button = document.querySelector<HTMLButtonElement>(`[data-message-id="${CSS.escape(reportSummary.id)}"] [data-deep-research-report] button`);
+      button?.scrollIntoView({ block: "center" });
+      button?.focus({ preventScroll: true });
+    });
+  };
+
   if (!open) return null;
 
   const evidencePanel = evidenceSelected ? (
@@ -636,7 +685,7 @@ function ScopedChatWorkspacePanel({
         <Button type="button" variant="ghost" size="icon-sm" aria-label={t("workspaceEvidence.back")} title={t("workspaceEvidence.back")} disabled={activeEvidenceTab.index <= 0} onClick={() => moveEvidence(-1)}><ChevronLeftIcon /></Button>
         <Button type="button" variant="ghost" size="icon-sm" aria-label={t("workspaceEvidence.forward")} title={t("workspaceEvidence.forward")} disabled={activeEvidenceTab.index >= activeEvidenceTab.entries.length - 1} onClick={() => moveEvidence(1)}><ChevronRightIcon /></Button>
         <span className="workspace-status-text">{evidenceStatus(evidenceEntryShown, loupistName)}</span>
-        {citedInAnswer ? <Button type="button" variant="ghost" size="sm" className="workspace-status-action" data-show-in-answer onClick={showInAnswer}>{t("sidePanel.sources.showInAnswer")}</Button> : null}
+        {backToPassage || citedInAnswer ? <Button type="button" variant="ghost" size="sm" className="workspace-status-action" data-show-in-answer onClick={showInAnswer}>{t(backToPassage ? "artifactContent.backToPassage" : "sidePanel.sources.showInAnswer")}</Button> : null}
         {evidenceEntryShown.kind === "evidence" ? <LivePageButton evidence={evidenceEntryShown.evidence} /> : null}
       </div> : null}
       <div className="workspace-tab-body">
@@ -833,6 +882,14 @@ function ScopedChatWorkspacePanel({
         onClick={onClose}
       />}
       <aside
+        onClickCapture={event => {
+          const chip = event.target instanceof Element && event.target.closest<HTMLElement>(`.artifact-markdown ${CITATION_SELECTOR}`);
+          if (!chip || !view || !openWork || !chip.dataset.evidenceId) return;
+          const chips = event.currentTarget.querySelectorAll(`.artifact-markdown ${CITATION_SELECTOR}`);
+          const scroll: Array<[number, number]> = [];
+          for (let node: HTMLElement | null = chip; node && node !== event.currentTarget.parentElement; node = node.parentElement) scroll.push([node.scrollTop, node.scrollLeft]);
+          passage.current = { id: chip.dataset.evidenceId, index: Array.from(chips).indexOf(chip), scroll, ref: chatArtifactRef(view), thread: openWork.threadId };
+        }}
         ref={panelRef}
         id="workspace-panel"
         tabIndex={-1}
@@ -895,10 +952,15 @@ function ScopedChatWorkspacePanel({
               <DropdownMenuItem onSelect={() => onPlacementToggle(placement === "side" ? "bottom" : "side", dockKind)}>{placement === "side" ? <PanelBottomIcon aria-hidden="true" /> : <PanelRightIcon aria-hidden="true" />}{t(placement === "side" ? "chatWorkspacePanel.dockBottom" : "chatWorkspacePanel.dockSide")}</DropdownMenuItem>
               {onPinPlacement ? <><DropdownMenuSeparator /><DropdownMenuCheckboxItem checked={placementPinned} onCheckedChange={(checked) => onPinPlacement(checked === true)}>{t(placement === "side" ? "chatWorkspacePanel.alwaysDockSide" : "chatWorkspacePanel.alwaysDockBottom")}</DropdownMenuCheckboxItem></> : null}
             </DropdownMenuContent>
-          </DropdownMenu>}{coversStage
+          </DropdownMenu>}{reportSummary ? null : coversStage
             ? <Button ref={activeLayoutButtonRef} type="button" variant="ghost" size="sm" data-workspace-close data-back-to-chat onClick={onClose}><ArrowLeftIcon aria-hidden="true" />{t("chatWorkspacePanel.backToChat")}</Button>
             : <Button ref={activeLayoutButtonRef} type="button" variant="ghost" size="icon-sm" data-workspace-close aria-label={t("chatWorkspacePanel.closePanel")} title={t("chatWorkspacePanel.closePanel")} onClick={onClose}><XIcon aria-hidden="true" /></Button>}</>}
         />
+        {reportSummary && <div className="workspace-expanded-bar">
+          <Button ref={activeLayoutButtonRef} type="button" variant="ghost" size="sm" data-workspace-close data-back-to-summary onClick={backToSummary}>
+            <ArrowLeftIcon aria-hidden="true" />{t("chatWorkspacePanel.backToSummary")}
+          </Button>
+        </div>}
         {expanded ? <div className="workspace-expanded-bar">
           <Button ref={backToChatRef} type="button" variant="ghost" onClick={() => setExpanded(false)}><ArrowLeftIcon aria-hidden="true" />{t("chatWorkspacePanel.backToChat")}</Button>
         </div> : null}

@@ -25,7 +25,7 @@ Closing brackets and adjacent Korean particles stay with the citation, including
 when the answer inserts a space before the closing bracket.
 
 Post-answer surfaces use a two-tier layout below the answer body: Tier 1 (`.message-deliverable-shelf`)
-holds actionable handoff/schedule receipts, the finished Deep Research report card (matched by
+holds actionable handoff/schedule receipts, the primary Deep Research report card (matched by
 exact `(artifact_id, revision, digest)` while preserving every other artifact document or revision),
 confirmed delivered files (across native file tools and Python `writtenPaths`), and secondary outputs.
 Tier 2 (`.message-footer-bar`) combines the sources trigger (opening the docked Side Panel `Sources`

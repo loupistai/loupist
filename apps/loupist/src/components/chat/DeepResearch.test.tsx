@@ -8,7 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../ui/dr
 import { ChatMessageCard } from "./ChatMessageCard";
 import { DeepResearchAfter, DeepResearchChip, DeepResearchHeader, DeepResearchMenuItem } from "./DeepResearchControls";
 import {
-  deepAfter, deepPlanPath, deepResearchAvailability, deepResearchChip, deepResearchMentionSpans, deepResearchMinutes, deepResearchQuestion, deepResearchRequest, keepLearningRequest, parseDeepReply, researchQuestion, selectsDeepResearch, withoutDeepResearchMentions,
+  deepAfter, deepPlanPath, deepResearchAvailability, deepResearchChip, deepResearchMentionSpans, deepResearchMinutes, deepResearchOrigin, deepResearchRequest, keepLearningRequest, parseDeepReply, researchQuestion, selectsDeepResearch, withoutDeepResearchMentions,
   type DeepOutcome, type DeepReply, type DeepResearchMinutes,
 } from "./deepResearch";
 import { composeSubmission } from "../../chat/composerChips";
@@ -103,6 +103,43 @@ describe("the session header while the turn runs", () => {
     expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
     expect(screen.getByText("Waiting for your answer")).toBeVisible();
   });
+
+  it("freezes the clock while paused, opens the live plan, and jumps to the waiting card", async () => {
+    const pausedAtMs = Date.now() - 3 * MINUTE;
+    const startedAtMs = Date.now() - (15 * MINUTE + 4_000);
+    const onJumpToWaiting = vi.fn();
+    const { open, rerender } = renderWithOpen(
+      <DeepResearchHeader
+        budget={{ startedAtMs, limitMs: 30 * MINUTE, pausedMs: MINUTE, pausedAtMs }}
+        waiting
+        planPath={PLAN}
+        onJumpToWaiting={onJumpToWaiting}
+        onStop={vi.fn()}
+      />,
+    );
+    const header = screen.getByRole("region", { name: "Deep research" });
+    expect(header).toHaveAttribute("data-paused", "true");
+    // Effective elapsed: (now - 3m) - (now - 15m04s) - 1m = 11:04
+    expect(within(header).getByRole("timer")).toHaveTextContent("Paused · 11:04 of 30 min");
+    act(() => { vi.advanceTimersByTime(60_000); });
+    // Clock stays frozen while paused.
+    expect(within(header).getByRole("timer")).toHaveTextContent("Paused · 11:04 of 30 min");
+
+    await user().click(within(header).getByRole("button", { name: "Waiting for your answer" }));
+    expect(onJumpToWaiting).toHaveBeenCalledOnce();
+    await user().click(within(header).getByRole("button", { name: "Open the plan" }));
+    expect(destinations(open)).toEqual([{ kind: "file", path: PLAN }]);
+
+    // After resuming, cumulative 4m paused (1m prior + 3m just ended) stays excluded.
+    rerender(
+      <DeepResearchHeader
+        budget={{ startedAtMs, limitMs: 30 * MINUTE, pausedMs: 4 * MINUTE }}
+        onStop={vi.fn()}
+      />,
+    );
+    expect(header).not.toHaveAttribute("data-paused");
+    expect(within(header).getByRole("timer")).toHaveTextContent("12:04 of 30 min");
+  });
 });
 
 describe("after the turn: every outcome", () => {
@@ -128,8 +165,8 @@ describe("after the turn: every outcome", () => {
     const keepLearning = within(row).queryByRole("button", { name: "Keep learning about this" });
     const reportCard = within(row).queryByText("Mercado Andino: store economics");
     if (continues) {
-      expect(keepLearning).toBeNull();
-      expect(reportCard).toBeNull();
+      expect(keepLearning).toBeVisible();
+      expect(reportCard).toBeVisible();
       await user().click(continueButton!);
       expect(onContinue).toHaveBeenCalledWith(30);
     } else {
@@ -180,12 +217,12 @@ describe("the reply card", () => {
 
   it("leads a finished reply's row with its report and hands Keep learning the report's title", async () => {
     const onDeepKeepLearning = vi.fn();
-    renderCard(answer({ deep: { limitMs: 30 * MINUTE, outcome: "finished" } }), { onDeepKeepLearning, onDeepContinue: vi.fn() });
+    renderCard(answer({ artifact_refs: [report, {...report, artifact_id: "appendix", title: "Appendix"}], deep: { limitMs: 30 * MINUTE, outcome: "limit", primaryReportRef: report } }), { onDeepKeepLearning, onDeepContinue: vi.fn() });
     const row = screen.getByRole("region", { name: "Deep research" });
     expect(within(row).getByText("Mercado Andino: store economics")).toBeVisible();
     // The report is the row's card, not a second card in the outputs row.
     expect(screen.queryByRole("button", { name: "Open document Mercado Andino: store economics" })).toBeNull();
-    expect(within(row).queryByRole("button", { name: /Continue/u })).toBeNull();
+    expect(within(row).getByRole("button", { name: /Continue/u })).toBeVisible();
     await user().click(within(row).getByRole("button", { name: "Keep learning about this" }));
     expect(onDeepKeepLearning).toHaveBeenCalledWith("Mercado Andino: store economics");
   });
@@ -254,9 +291,10 @@ describe("decisions", () => {
       msg("user", "$deep-research Continue this deep research from its plan file: keep the finished steps, go on from the first unfinished one, and read again what the report will cite."),
       msg("assistant", "Done.", { limitMs: 15 * MINUTE, outcome: "finished" }),
     ];
-    expect(deepResearchQuestion(thread, 7)).toBe("¿Qué margen tiene Mercado Andino frente a sus pares?");
+    const continued = thread.map((m, i) => ({ ...m, id: String(i), continued_from: i === 4 || i === 6 ? String(i - 1) : undefined }));
+    expect(deepResearchOrigin("thread", continued, 7, report)).toEqual({source_thread_id: "thread", origin_user_message_id: "2", report_artifact_ref: report});
     // A finished research before it is another research: its question is not this one's.
-    expect(deepResearchQuestion([msg("user", "A"), msg("assistant", "x", { limitMs: MINUTE, outcome: "finished" }), msg("user", "B"), msg("assistant", "y")], 3)).toBe("B");
+    expect(deepResearchOrigin("thread", [msg("user", "A"), msg("assistant", "x", { limitMs: MINUTE, outcome: "stopped" }), { ...msg("user", "B"), id: "b" }, msg("assistant", "y")], 3, report)?.origin_user_message_id).toBe("b");
     const long = "가".repeat(700);
     const cut = researchQuestion(long);
     expect([...cut]).toHaveLength(600);

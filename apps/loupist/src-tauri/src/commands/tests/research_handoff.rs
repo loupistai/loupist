@@ -1069,7 +1069,7 @@ mod turns {
     }
 
     #[tokio::test]
-    async fn late_text_restricts_the_first_tool_and_the_original_message_survives_cold_rebuild() {
+    async fn late_text_restricts_the_first_tool_and_the_parent_excerpt_survives_cold_rebuild() {
         let fixture = fixture();
         fixture
             .state
@@ -1136,7 +1136,17 @@ mod turns {
         );
         assert!(delegated_body.contains("Who else can supply HBM4 in 2027?"));
         assert!(delegated_body.contains("Original Bot user message (background context only"));
-        assert!(delegated_body.ends_with(&request));
+        let excerpt = delegated_body.rsplit_once(":\n").unwrap().1;
+        assert!(
+            excerpt.starts_with("Alder announced")
+                && excerpt.ends_with("Use confirmed dates only.")
+        );
+        assert!(excerpt.contains('…') && excerpt.chars().count() <= 1_200);
+        let home = ensure_home_thread(&fixture.state, &fixture.loupist_id).unwrap();
+        assert!(home
+            .messages
+            .iter()
+            .any(|message| message.role == ChatRole::User && message.content == request));
         assert_eq!(delegated["thinking"], "high");
         let delegated_envelope = envelope(delegated);
         assert_eq!(
@@ -1202,7 +1212,7 @@ mod turns {
         let (_, history) = prompt.split_once("<conversation_history_jsonl>\n").unwrap();
         let first: serde_json::Value =
             serde_json::from_str(history.lines().next().unwrap()).unwrap();
-        assert_eq!(first["content"], request);
+        assert_eq!(first["content"], excerpt);
         assert_eq!(first["handoff_note"], note);
     }
 

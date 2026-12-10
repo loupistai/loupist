@@ -21,6 +21,7 @@ import { answerText } from "./turnView";
 const t = i18n.getFixedT(null, "chat");
 
 export type PublicExportContext = {
+  reports?: Map<string, ChatMessage>;
   assetNames?: ReadonlyMap<string, string>;
   verifiedLearning?: ReadonlyMap<string, { request: string; subjects: readonly TaskSubject[] }>;
   learningProjection?: LearningHandoffProjectionOptions;
@@ -31,7 +32,7 @@ export type PublicExportContext = {
  * Markdown export and Print so public output matches what is rendered on screen.
  */
 export async function resolveThreadExportContext(
-  bridge: Pick<LoupistBridge, "assetsList"> | undefined,
+  bridge: Pick<LoupistBridge, "assetsList"> & Partial<Pick<LoupistBridge, "chatArtifactRead">> | undefined,
   loupistId: string,
   thread: ChatThread,
   allThreads: readonly ChatThread[] = [],
@@ -81,7 +82,19 @@ export async function resolveThreadExportContext(
       }
     }
   }
+  const reports = new Map<string, ChatMessage>();
+  for (const message of thread.messages) {
+    if (!message.deep || !bridge?.chatArtifactRead) continue;
+    const documents = message.artifact_refs?.filter(r => r.kind === "markdown");
+    const ref = message.deep.primaryReportRef ?? (documents?.length === 1 ? documents[0] : undefined);
+    if (!ref) continue;
+    const view = await bridge.chatArtifactRead(loupistId, thread.id, ref.artifact_id, ref.revision);
+    if (view.revision.digest !== ref.digest || view.revision.payload.kind !== "markdown") throw new Error(t("artifactContent.reportUnavailable"));
+    reports.set(message.id, { id: message.id, role: "assistant", created_at: message.created_at, content: view.revision.payload.markdown,
+      evidence_refs: view.evidence_refs, number_checks: view.revision.payload.number_checks });
+  }
   return {
+    reports,
     ...(assetNames ? { assetNames } : {}),
     ...(verifiedLearning?.size ? { verifiedLearning } : {}),
   };
@@ -201,6 +214,8 @@ export function chatMarkdown(
     lines.push(`## ${who}${Number.isFinite(time) ? ` · ${formatDateTime(time)}` : ""}`, "");
     if (turn?.task_kind === "briefing") continue;
     lines.push(footnotedContent(message, footnotes, context), "");
+    const report = context?.reports?.get(message.id);
+    if (report) lines.push(footnotedContent(report, footnotes), "");
     if (message.role === "bot_handoff" && message.handoff_note?.userMessageInBot) {
       lines.push(t("handoff.youSaid"), "", ...message.handoff_note.userMessageInBot.split(/\r?\n/u).map(line => `> ${line}`), "");
     }
@@ -218,15 +233,19 @@ export function chatMarkdown(
  */
 function footnotedContent(message: ChatMessage, footnotes: string[], context?: PublicExportContext) {
   const text = publicMessageText(message, context);
-  const links = evidenceLinks(text);
-  if (!links.length) return text.trim();
+  const definitions: {start: number; end: number}[] = [];
+  const links = evidenceLinks(text, definitions);
+  if (!links.length && !definitions.length) return text.trim();
 
   const citationFootnotes = new Map<string, number>();
   const evidenceById = new Map((message.evidence_refs ?? []).map((item) => [item.id, item]));
   const parts: string[] = [];
   let cursor = 0;
 
-  links.forEach((link, linkIndex) => {
+  const occurrences = [...links.map((link, linkIndex) => ({ ...link, linkIndex })), ...definitions.map(d => ({ ...d, id: "", linkIndex: -1 }))].sort((a, b) => a.start - b.start);
+  occurrences.forEach((link) => {
+    const linkIndex = link.linkIndex;
+    if (linkIndex < 0) { parts.push(text.slice(cursor, link.start)); cursor = link.end; return; }
     if (link.start < cursor || link.end > text.length) return;
     const raw = text.slice(link.start, link.end);
     const labelMatch = /^\[([^\]\n]+)\]/u.exec(raw);
@@ -241,17 +260,15 @@ function footnotedContent(message: ChatMessage, footnotes: string[], context?: P
       cursor = link.end;
       return;
     }
-    if (evidence && /^\d+$/u.test(label)) {
-      parts.push(text.slice(cursor, link.start));
-      let number = citationFootnotes.get(evidence.id);
-      if (number === undefined) {
-        number = footnotes.length + 1;
-        citationFootnotes.set(evidence.id, number);
-        footnotes.push(`[^${number}]: ${evidence.title}${evidence.url ? ` — ${evidence.url}` : ""}`);
-      }
-      parts.push(`[^${number}]`);
-      cursor = link.end;
+    parts.push(text.slice(cursor, link.start));
+    let number = citationFootnotes.get(link.id);
+    if (number === undefined) {
+      number = footnotes.length + 1;
+      citationFootnotes.set(link.id, number);
+      footnotes.push(`[^${number}]: ${evidence?.title ?? t("artifactContent.sourceUnavailable")}${evidence?.url ? ` — ${evidence.url}` : ""}`);
     }
+    parts.push(`${/^\d+$/u.test(label) ? "" : label}[^${number}]`);
+    cursor = link.end;
   });
   parts.push(text.slice(cursor));
   return parts.join("").trim();
@@ -262,6 +279,12 @@ function footnotedContent(message: ChatMessage, footnotes: string[], context?: P
  * citations as numbered footnotes carrying each Source's title and URL, and the
  * AI notice last, as in the Chat export.
  */
+export function reportMarkdown(message: ChatMessage) {
+  const footnotes: string[] = [];
+  const text = footnotedContent(message, footnotes);
+  return footnotes.length ? [text, "", "---", "", ...footnotes].join("\n") : text;
+}
+
 export function answerMarkdown(message: ChatMessage, context?: PublicExportContext) {
   const footnotes: string[] = [];
   const lines = [footnotedContent(message, footnotes, context), ""];

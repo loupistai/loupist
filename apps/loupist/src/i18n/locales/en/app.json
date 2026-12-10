@@ -160,6 +160,7 @@
     "sessions": "Research sessions",
     "allSessions": "All sessions ({{formattedCount}})",
     "sessionsEmpty": "Start a new research session to dig into one question. Scheduled runs stay in Schedule unless you continue them.",
+    "sessionsEmptyDeep": "No deep research sessions yet.",
     "sessionsEmptyScheduled": "No scheduled sessions yet.",
     "sessionsEmptyAll": "No research sessions yet.",
     "sessionFilterAria": "Filter research sessions: {{filter}}",

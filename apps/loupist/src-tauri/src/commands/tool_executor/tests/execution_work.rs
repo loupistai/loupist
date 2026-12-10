@@ -23,8 +23,12 @@ async fn harness_contract_run_results_keep_evidence_refs_up_to_the_limit() {
     }
     assert_eq!(capture.evidence_refs.lock().await.len(), 70);
 
-    for _ in 70..limit {
+    for count in 71..=limit {
         stage("pending").await.unwrap();
+        assert_eq!(
+            capture.pending_deliveries.lock().await["pending"].registry_near_limit,
+            count >= 400
+        );
     }
     let assert_full = || async {
         let error = stage("overflow").await.unwrap_err();
@@ -68,6 +72,20 @@ async fn harness_contract_pending_and_delivered_byte_budget() {
         "Registry accounts for metadata"
     );
     assert_eq!(capture.run_results.lock().await.bytes, 0);
+    assert!(!capture.pending_deliveries.lock().await["first"].registry_near_limit);
+    capture
+        .stage_run_result_with_delivery(
+            "warning",
+            provider_result(),
+            &json!({}),
+            json!({"data":"x".repeat(8 * 1024 * 1024)}),
+            vec![],
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(capture.pending_deliveries.lock().await["warning"].registry_near_limit);
+    capture.discard_delivery("warning").await;
     let error = capture
         .stage_run_result_with_delivery(
             "second",

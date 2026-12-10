@@ -94,12 +94,12 @@ recover its cited evidence from the publishing reply if that reply is retained.
 The lazily created `chat_artifact_revisions` table keeps bounded
 snapshots in the same database, without changing its schema version; deletion of
 an artifact cascades to its history. Publication, restore and pruning are atomic.
-A delivered `chart_publish` or `grid_publish` call also streams its staged content
+A delivered `artifact_publish`, `chart_publish` or `grid_publish` call also streams its staged content
 (`artifact_staged`) so the card fills at once. A revision in the same reply replaces
 the staged card under the same artifact id and revision. That event writes nothing;
 only the reply's commit stores one final revision per artifact and sends its
 `artifact` reference. A failed or undelivered revision leaves the earlier draft,
-and cancelling the reply drops all drafts.
+and an interrupted deep research turn may keep its delivered Markdown as a local draft. Both Memory switches must permit saving, the turn must be outside an as-of cutoff, and reset, connector and Don’t save policies must still allow retention. These drafts belong to the chat and never publish Memory changes.
 [Artifact history](../analysis/charts.md#visualizations) describes retention and revision reads. [Item surfaces](../analysis/surfaces.md#where-each-item-appears) owns that UI mapping.
 
 An acknowledged data read keeps its ordinary evidence receipt. The saved price
@@ -435,14 +435,26 @@ plus five minutes the host cancels the reply as an unattended
 budget cancel does (`budget.outcome = cancelled`): the reply is stopped, files stay
 and staged Memory is dropped. The time form never refuses a read.
 
-The stream sends `turn_budget` with `budget {startedAtMs, limitMs}` when such a
-reply starts.
-The stored reply keeps `deep {limitMs, outcome}`, and every message read returns it;
+The plan starts with `loupist-research-plan/1` YAML frontmatter recording markets,
+subjects, open questions, cutoff and status, followed by a Markdown checklist.
+At 75% of active time, the host asks Pi or ACP to begin synthesis. In Pi, the
+model sees the latest six tool rounds in full. Earlier web fetches and large
+structured results from this reply keep their exact source handles and citations
+in the projected context. The host keeps the original evidence. At 400 of 512
+results or 24 of 32 MiB (including staged reads), Pi warns the model once.
+
+The host sends a `turn_budget` snapshot at start and on pause and resume.
+Each snapshot includes the frozen limit and monotonic active time (`elapsedMs`).
+The renderer advances the sample on its monotonic clock until the next snapshot.
+A non-null `pausedAtMs` freezes the display. Resume explicitly clears it.
+At the time limit ACP cancels the active prompt and sends the wrap-up instruction
+in a new prompt on the same session once the previous generation settles.
+The stored reply keeps `deep {limitMs, outcome, primaryReportRef?}`. The first delivered Markdown document is the report and subsequent documents are supplements. Keep learning follows the request’s typed Continue links to its original user message. The report can be opened even when the time limit was reached. The host retains the outcome, and every message read returns it;
 a reply without it, including every reply stored before it, is ordinary. The
 reply's stored status settles `outcome` in one place (`DeepResearchTurn::settle`):
 `finished` before the note, `limit` after it, `stopped` for Stop, the hard stop or a
-quit, and `failed` for an error, including one before the reply streams. A reply
-settled at startup recovery has no `deep`.
+quit, and `failed` for an error, including one before the reply streams. Startup recovery matches the admitted request to its frozen limit and last
+validated plan checkpoint. The stopped reply carries these and the request’s as-of date.
 
 `chat_deep_research_continue` takes the composer's current choices and submits the
 host-composed Continue message for the session's last reply when that is a deep

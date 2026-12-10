@@ -116,6 +116,7 @@ pub(crate) struct ChatEventSink {
     pub(crate) eval_native_read: Option<Arc<EvalNativeReadCallback>>,
     pub(in crate::commands) price_setup_connect_failed: Option<Arc<std::sync::atomic::AtomicBool>>,
     send: Arc<ChatEventCallback>,
+    checkpoint_plan: Option<Arc<PlanCheckpoint>>,
     baseline: Option<Arc<ChatBaselineCallback>>,
     evidence: Arc<std::sync::Mutex<Vec<crate::commands::types::ChatEvidenceViewDto>>>,
     tool_refusals: Arc<std::sync::Mutex<Vec<crate::domain::ChatToolRefusal>>>,
@@ -141,6 +142,8 @@ pub(crate) struct ChatEventSink {
     deep_research: Arc<std::sync::Mutex<Option<crate::domain::DeepResearchTurn>>>,
 }
 
+type PlanCheckpoint = dyn Fn(&str) -> Result<(), ()> + Send + Sync;
+
 type ProviderOutcomeCallback =
     dyn Fn(&crate::providers::catalog::ExecutionModelLock, Option<ChatFailureKind>) + Send + Sync;
 
@@ -158,6 +161,7 @@ impl ChatEventSink {
             price_setup_connect_failed: None,
             send: Arc::new(send),
             baseline: None,
+            checkpoint_plan: None,
             evidence: Arc::default(),
             schedules: Arc::default(),
             tool_refusals: Arc::default(),
@@ -193,6 +197,13 @@ impl ChatEventSink {
     }
 
     pub(crate) fn send(&self, event: ChatStreamEvent) -> Result<(), ()> {
+        if let (Some(checkpoint), ChatStreamEvent::ProgressPatch { patch, .. }) =
+            (&self.checkpoint_plan, &event)
+        {
+            if let Some(plan) = &patch.active_plan_path {
+                checkpoint(plan)?;
+            }
+        }
         if let ChatStreamEvent::Schedule { receipt, .. } = &event {
             let mut receipts = self
                 .schedules

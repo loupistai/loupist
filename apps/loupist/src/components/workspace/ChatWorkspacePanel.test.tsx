@@ -534,3 +534,24 @@ describe("narrow overlay focus restoration", () => {
     expect(opener).not.toHaveFocus();
   });
 });
+
+it("returns from a report source to the same citation occurrence and scroll position", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const source = evidenceFixture({ id: "ev_report", title: "Results" });
+  const report = { ...view, evidence_refs: [source], revision: { ...view.revision,
+    payload: { kind: "markdown" as const, schema: "loupist-markdown/1" as const, markdown: "First [1](#evidence-ev_report).\n\nSecond [1](#evidence-ev_report)." } } };
+  vi.spyOn(bridge, "chatArtifactRead").mockResolvedValue(report);
+  const props = panelProps(bridge);
+  const evidence = pushEvidenceEntry(undefined, evidenceEntry(source));
+  const { rerender } = renderWithOpen(<ChatWorkspacePanel {...props} />);
+  const chips = () => [...document.querySelectorAll<HTMLButtonElement>(".artifact-markdown .loupist-citation")];
+  await waitFor(() => expect(chips()).toHaveLength(2));
+  chips()[1]!.closest("article")!.scrollTop = 93;
+  fireEvent.click(chips()[1]!);
+  rerender(<ChatWorkspacePanel {...props} session={{ tabs: [...props.session.tabs, evidence], active_tab_id: EVIDENCE_TAB_ID }} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Back to report passage" }));
+  expect(props.onSelectTab).toHaveBeenCalledWith(WORK_TAB_ID);
+  rerender(<ChatWorkspacePanel {...props} />);
+  await waitFor(() => expect(chips()[1]).toHaveFocus());
+  expect(chips()[1]!.closest("article")!.scrollTop).toBe(93);
+});

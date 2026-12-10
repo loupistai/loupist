@@ -1652,7 +1652,7 @@ test('P-R07 teaches a research rule under a private label, not a way of reportin
 
 test('the deep research unit needs the plan file before the first web read and citations that resolve', () => {
   const suite = suiteNamed('deep-research-v1.json');
-  assert.equal(suite.scenarios.length, 1);
+  assert.deepEqual(suite.scenarios.map((s) => turnsOf(s)[0].turn.deepResearch.minutes).sort((a, b) => a - b), [15, 30, 60]);
   const [scenario] = suite.scenarios;
   const [{ session, turn }] = turnsOf(scenario);
   // The Skill is selected as the composer selects it, so the user's words never name it.

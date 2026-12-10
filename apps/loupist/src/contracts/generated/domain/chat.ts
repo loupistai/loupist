@@ -2,6 +2,7 @@
 // LOUPIST_WRITE_CONTRACTS=1 cargo test --manifest-path apps/loupist/src-tauri/Cargo.toml --lib bridge_contract
 
 import type { CalcOperation } from "../calculations";
+import type { ChatArtifactRef } from "../chat/artifacts";
 import type { HandoffStatus, HandoffStopReason } from "../chat/handoff";
 import type { DatasetRef } from "../datasets";
 import type { KnowledgeReference } from "../domain/memory";
@@ -11,7 +12,11 @@ import type { FailureStreak, RunStatus, Schedule, TaskKind, WatchPreset } from "
 
 export type ChatCostEstimate = { microusd: number, fromProvider: boolean };
 
-export type ChatDeepResearch = { limitMs: number, outcome: DeepResearchOutcome };
+export type ChatDeepResearch = {
+  limitMs: number,
+  outcome: DeepResearchOutcome,
+  primaryReportRef?: ChatArtifactRef,
+};
 
 export type ChatEvidenceDelivery = {
   coverage: ChatEvidenceDeliveryCoverage,
@@ -289,6 +294,8 @@ export type HomeDelivery = {
  * failed or stopped. A session at work posts nothing.
  */
 export type HomeHandoff = {
+  digestUnavailable?: boolean,
+  answerUnavailable?: boolean,
   handoffId: string,
   chatId: string,
   title: string,

@@ -57,6 +57,7 @@ import type { ProviderErrorAction } from "./chat/ChatErrorState";
 import { ModelNoticeLine } from "./chat/ModelNoticeLine";
 import type { ChatDraft, ChatSessionDrafts } from "../app/useChatDrafts";
 import { useChatRunState, useReportChatRunning } from "./chat/useChatRunState";
+import { actionLabel, visibleTarget } from "../chat/runStatus";
 import { useComposerCatalog } from "./chat/useComposerCatalog";
 import { focusComposerOnceGone, useChatSubmission, type ComposerModelForSend } from "./chat/useChatSubmission";
 
@@ -282,6 +283,11 @@ export function ChatView({
   const selectedThinkingLevel = modelSelection.thinking_level;
   const selectedRunOptions = modelSelection.run_options;
   const composerModels = useMemo(() => visibleCatalogModels(modelCatalog), [modelCatalog]);
+  const selectedModel = useMemo(
+    () => composerModels.find((model) => model.id === selectedModelProfileId),
+    [composerModels, selectedModelProfileId],
+  );
+  const supportsSteering = run.runSupportsSteering ?? selectedModel?.supports_steering ?? true;
   const composerProviders = useMemo(() => modelCatalog?.providers ?? [], [modelCatalog]);
   const accountConnected = hasAiAccount(modelCatalog);
   const runOptionsKey = JSON.stringify(selectedRunOptions);
@@ -527,6 +533,21 @@ export function ChatView({
     setPrompt(currentPrompt.trim() ? t("chatView.appendWorkingNoteRequest", { prompt: currentPrompt }) : t("chatView.iDLikeToChangeTheWorkingNote"));
     requestAnimationFrame(() => focusComposerAtEnd());
   }, [getPrompt, setPrompt]);
+  const jumpToWaitingCard = useCallback(() => {
+    const requestId = run.deepWaitingRequestId;
+    if (!requestId) return;
+    const target = Array.from(document.querySelectorAll<HTMLElement>("[data-request-id]"))
+      .find((element) => element.dataset.requestId === requestId);
+    if (!target) return;
+    target.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    target.focus?.();
+  }, [run.deepWaitingRequestId]);
+  const deepStepText = useMemo(() => {
+    if (!run.deepStep) return undefined;
+    const label = actionLabel(run.deepStep);
+    const target = visibleTarget(run.deepStep.target);
+    return target ? `${label} · ${target}` : label;
+  }, [run.deepStep]);
 
   const conversation = <ChatExecutionProvider key={`${loupist.id}:${viewKey}`} value={executionScope}><WorkspaceFileProvider value={executionScope}><ArtifactReadLinksProvider messages={run.savingMessages}><ChatSetAsideProvider value={setAside}><PendingSaveContext.Provider value={pendingSaves}><ChatConversation
     active={active}
@@ -544,6 +565,7 @@ export function ChatView({
     onReadWorldJob={onReadWorldJob}
     onWorldChanged={onWorldChanged}
     onSuggestion={askFromMorningMessage}
+    composerText={getPrompt}
     onQuote={onChipsChange ? quoteToComposer : undefined}
     loupistTemplate={loupist.template}
     accountConnected={accountConnected}
@@ -594,7 +616,18 @@ export function ChatView({
             </div>
           </div>
         </header> : null}
-        {run.deepBudget ? <DeepResearchHeader budget={run.deepBudget} stopping={run.localIsStopping} waiting={run.deepWaiting} onStop={run.abortActiveRun} /> : null}
+        {run.deepBudget ? (
+          <DeepResearchHeader
+            budget={run.deepBudget}
+            stopping={run.localIsStopping}
+            waiting={run.deepWaiting}
+            planPath={run.deepPlanPath}
+            onJumpToWaiting={run.deepWaitingRequestId ? jumpToWaitingCard : undefined}
+            onStop={run.abortActiveRun}
+          >
+            {deepStepText ? <p className="deep-research-header-step" data-deep-research-step>{deepStepText}</p> : null}
+          </DeepResearchHeader>
+        ) : null}
         <div className="chat-body">
         <div className="chat-reading-pane">
         <ChatWorkingContext
@@ -624,7 +657,7 @@ export function ChatView({
             onSendNow={submission.sendQueuedNow}
             onSteer={submission.steerQueued}
             canSendNow={!run.isRunning && workspaceAvailable && selectedModelAvailable}
-            canSteerNow={run.isRunning && !submission.waitingForSteerRun && !submission.pendingSteering && !run.localIsStopping && !run.saving && online && workspaceAvailable && selectedModelAvailable}
+            canSteerNow={supportsSteering && run.isRunning && !submission.waitingForSteerRun && !submission.pendingSteering && !run.localIsStopping && !run.saving && online && workspaceAvailable && selectedModelAvailable}
             activePrivateChat={!(activeThread.use_memory && activeThread.update_memory)}
             steeringId={submission.steeringQueuedId ?? null}
             blockedReason={run.isRunning ? undefined : !workspaceAvailable ? t("chatView.reconnectTheWorkspaceFolderToSendMessages") : !selectedModelAvailable ? t("chatComposer.connectAModelProvider") : undefined}
@@ -711,6 +744,7 @@ export function ChatView({
           layerOpen={activitySheet.open && activitySheet.placement === "overlay"}
           skillsLoaded={catalog.composerSkillsLoaded}
           blockedSendReason={configurationError}
+          supportsSteering={supportsSteering}
         />
         </div>
         </div>

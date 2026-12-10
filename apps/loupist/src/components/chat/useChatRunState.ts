@@ -10,6 +10,7 @@ import type { LoupistUIMessage } from "../../chat/ai-sdk";
 import { usePendingSaves, withPendingSaves, type PendingSaves } from "../../chat/pendingSaves";
 import type { RecoveredChatRun } from "../../chat/loupistRunRegistry";
 import { isActionItem } from "../../chat/runStatus";
+import { resolveDeepPlanPath } from "./deepResearch";
 import { noteRateLimitAttempt, rateLimitAttempt } from "../../chat/rateLimitAttempts";
 import type { ChatMessage, ChatThread, LoupistBridge } from "../../types";
 
@@ -126,20 +127,25 @@ export function useChatRunState({
     // Still joining a hand-off's run: stop it by its id. Once joined, Stop works as for any reply.
     else void bridge.chatAbort(hostedRunId).catch(() => undefined);
   }, [abort, bridge, hostedRunId, localIsRunning, onAbortRecoveredRun, recovering]);
-  const deepBudget = isRunning && lastMessage?.role === "assistant" && lastMessage.status === "streaming" ? lastMessage.turn_budget : undefined;
-  const deepStep = deepBudget ? lastMessage?.progress?.items.filter(isActionItem).at(-1) : undefined;
-  const deepWaiting = Boolean(
-    deepBudget && (
-      lastMessage?.progress?.questions?.some((question) => question.state === "waiting") ||
-      lastMessage?.progress?.approvals?.some((approval) => approval.state === "waiting")
-    ),
-  );
+  const streamingAssistant = isRunning && lastMessage?.role === "assistant" && lastMessage.status === "streaming" ? lastMessage : undefined;
+  const deepBudget = streamingAssistant?.turn_budget;
+  const actions = deepBudget ? streamingAssistant.progress?.items.filter(isActionItem).reverse() : undefined;
+  const deepStep = actions?.find((action) => action.status === "running") ?? actions?.[0];
+  const deepPlanPath = deepBudget ? resolveDeepPlanPath(streamingAssistant.progress) : undefined;
+  const deepWaitingRequestId = deepBudget
+    ? (
+        streamingAssistant.progress?.questions?.find((question) => question.state === "waiting")?.requestId
+        ?? streamingAssistant.progress?.approvals?.find((approval) => approval.state === "waiting")?.requestId
+      )
+    : undefined;
+  const deepWaiting = Boolean(deepWaitingRequestId);
+  const runSupportsSteering = streamingAssistant?.supports_steering;
   // Record replaced busy responses after paint. A streaming snapshot keeps the last completion; this render only reads.
   useEffect(() => { noteRateLimitAttempt(chat, messages); }, [chat, messages]);
   return {
     messages, messageKeys, savingMessages, isRunning, localIsStopping, streamAnnouncement, error,
     submit, steer, retryLast, replaceThread, saving, replySaving, skipSave, skippingSaves,
-    activeRecoveredRun, deepBudget, deepStep, deepWaiting, abortActiveRun,
+    activeRecoveredRun, deepBudget, deepStep, deepPlanPath, deepWaiting, deepWaitingRequestId, runSupportsSteering, abortActiveRun,
     retryAttempt: rateLimitAttempt(chat, messages),
   };
 }

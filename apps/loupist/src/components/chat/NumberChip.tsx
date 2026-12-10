@@ -294,7 +294,7 @@ function VerifiedNumberChip({ check, checks = [check], evidence, evidenceRefs, a
 
   return <Popover.Root open={open} onOpenChange={(next) => { if (!next) { setOpen(false); setPinned(false); } }}>
     <Popover.Anchor asChild>
-      <button ref={chip} type="button" className="number-chip" data-testid="number-chip" data-status={check.status} data-kind={check.kind}
+      <button ref={chip} type="button" className="number-chip" data-testid="number-chip" data-evidence-id={evidence.id} data-status={check.status} data-kind={check.kind}
         aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? popoverId : undefined} aria-label={label} aria-describedby={status}
         onPointerEnter={() => { if (!narrowWindow()) schedule(true, OPEN_DELAY_MS); }}
         onPointerLeave={() => { if (!pinned) schedule(false, CLOSE_DELAY_MS); }}
