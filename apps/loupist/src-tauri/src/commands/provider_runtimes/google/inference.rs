@@ -13,18 +13,18 @@ use serde_json::{json, Value};
 use std::{io, time::Duration};
 use tokio::sync::oneshot;
 
-struct Failure(Kind, Option<ProviderFailure>);
+struct Failure(Kind, Option<(ProviderFailure, Option<u32>)>);
 
 impl From<io::Error> for Failure {
     fn from(error: io::Error) -> Self {
         let provider = error
             .get_ref()
             .and_then(|err| err.downcast_ref::<super::super::acp::AccountError>())
-            .map(|err| err.0);
+            .map(|err| (err.0, err.1));
         let kind = if error.kind() == io::ErrorKind::Interrupted {
             Kind::Cancelled
         } else if error.kind() == io::ErrorKind::TimedOut
-            || provider == Some(ProviderFailure::Timeout)
+            || matches!(provider, Some((ProviderFailure::Timeout, _)))
         {
             Kind::TimedOut
         } else {
@@ -88,7 +88,10 @@ pub(crate) async fn run(
     support: &ProviderSupportCoordinator,
     request: &ProviderInferenceRequest,
     cancelled: oneshot::Receiver<()>,
-) -> (ProviderInferenceReply, Option<ProviderFailure>) {
+) -> (
+    ProviderInferenceReply,
+    Option<(ProviderFailure, Option<u32>)>,
+) {
     let deadline = tokio::time::Instant::now() + Duration::from_millis(request.timeout_ms);
     let mut dispatched = false;
     let mut usage = None;
@@ -236,13 +239,20 @@ mod tests {
         let plan = after_close(
             Err(Failure(
                 Kind::ProviderFailure,
-                Some(ProviderFailure::PlanLimit),
+                Some((ProviderFailure::PlanLimit, None)),
             )),
             close_failed(),
         )
         .unwrap_err();
         assert_eq!(plan.0, Kind::ProviderFailure);
-        assert_eq!(plan.1, Some(ProviderFailure::PlanLimit));
+        assert_eq!(plan.1, Some((ProviderFailure::PlanLimit, None)));
+
+        let throttle = io::Error::other(crate::commands::provider_runtimes::acp::AccountError(
+            ProviderFailure::RateLimited,
+            Some(25),
+        ));
+        let throttled = after_close(Err(throttle.into()), close_failed()).unwrap_err();
+        assert_eq!(throttled.1, Some((ProviderFailure::RateLimited, Some(25))));
 
         let timed = after_close(Err(Failure(Kind::TimedOut, None)), close_failed()).unwrap_err();
         assert_eq!(timed.0, Kind::TimedOut);
@@ -251,12 +261,12 @@ mod tests {
         let reconnect = after_close(
             Err(Failure(
                 Kind::ProviderFailure,
-                Some(ProviderFailure::NeedsReconnect),
+                Some((ProviderFailure::NeedsReconnect, None)),
             )),
             Err(io::Error::new(io::ErrorKind::TimedOut, "unconfirmed")),
         )
         .unwrap_err();
-        assert_eq!(reconnect.1, Some(ProviderFailure::NeedsReconnect));
+        assert_eq!(reconnect.1, Some((ProviderFailure::NeedsReconnect, None)));
 
         let cancelled =
             after_close(Err(Failure(Kind::Cancelled, None)), close_failed()).unwrap_err();

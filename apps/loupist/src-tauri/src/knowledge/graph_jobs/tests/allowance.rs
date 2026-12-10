@@ -743,6 +743,7 @@ fn a_limited_main_provider_admits_one_recovery_job_and_releases_the_same_day_hol
     assert!(record_in(
         &case.store.connection,
         case.directory.path(),
+        case.directory.path(),
         "openai",
         Trigger::Success
     )

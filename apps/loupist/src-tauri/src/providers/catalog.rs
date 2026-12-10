@@ -548,6 +548,7 @@ pub fn google_antigravity_provider_option(connected: bool) -> ModelProviderOptio
             CredentialSource::Missing
         },
         supports_isolated_inference: true,
+        world_fallback_for: None,
         recommended: false,
         group: ProviderGroup::SignIn,
         console_url: None,

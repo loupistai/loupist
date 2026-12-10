@@ -71,7 +71,6 @@ pub(crate) struct McpBridgeConfig {
 pub(crate) struct McpBridgeHandle {
     pub tool_events: tokio::sync::mpsc::Receiver<McpToolEvent>,
     pub adapter: Arc<McpAdapter>,
-
     pub host_notes: adapter::HostNoteQueue,
     pub mcp_url: String,
     pub socket_path: PathBuf,
@@ -98,7 +97,6 @@ impl McpBridgeHandle {
             config.skill_references,
         );
         let turn_adapter = Arc::clone(&adapter);
-
         let host_notes = adapter.host_notes();
         let expected_peer_pid = Arc::new(AtomicU32::new(PEER_PID_UNSET));
         let (shutdown, shutdown_rx) = watch::channel(false);
@@ -155,7 +153,6 @@ impl McpBridgeHandle {
         Ok(Self {
             tool_events,
             adapter: turn_adapter,
-
             host_notes,
             mcp_url,
             socket_path,

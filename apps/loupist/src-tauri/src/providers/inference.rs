@@ -529,13 +529,14 @@ impl ProviderInferenceService {
                 }
                 let (reply, failure) =
                     google::inference::run(&service.artifacts, support, &request, cancelled).await;
+                let (provider_failure, retry_after_secs) = failure.unzip();
                 service.finish_reply(
                     &request.provider,
                     probe.as_ref(),
                     Ok(ParsedReply {
                         reply,
-                        provider_failure: failure,
-                        retry_after_secs: None,
+                        provider_failure,
+                        retry_after_secs: retry_after_secs.flatten(),
                         diagnostic: None,
                     }),
                 )
@@ -1001,11 +1002,7 @@ fn read_reply(path: &Path) -> Result<ParsedReply, ()> {
             body: result.body,
             usage: result.usage,
             failure_kind: result.failure_kind,
-            account_hold: match provider_failure {
-                Some(ProviderFailure::PlanLimit) => Some(AccountHold::PlanLimit),
-                Some(ProviderFailure::OutOfCredit) => Some(AccountHold::OutOfCredit),
-                _ => None,
-            },
+            account_hold: None,
         },
         diagnostic,
         provider_failure,

@@ -724,6 +724,7 @@ mod tests {
         record_in(
             &store,
             agent.path(),
+            agent.path(),
             "openai",
             Trigger::Connected(CredentialKind::Plan),
         )
@@ -731,11 +732,19 @@ mod tests {
         record_in(
             &store,
             agent.path(),
+            agent.path(),
             "openai",
             Trigger::Failure(ChatFailureKind::PlanLimit),
         )
         .unwrap();
-        record_in(&store, agent.path(), "openai", Trigger::Success).unwrap();
+        record_in(
+            &store,
+            agent.path(),
+            agent.path(),
+            "openai",
+            Trigger::Success,
+        )
+        .unwrap();
 
         let recovered = admission.state(None, limits, at + 20).unwrap();
         assert!(recovered.provider_holds.is_empty());
@@ -744,6 +753,7 @@ mod tests {
         // A later PlanLimit on the same day clears the prior recovery mark and re-holds.
         record_in(
             &store,
+            agent.path(),
             agent.path(),
             "openai",
             Trigger::Failure(ChatFailureKind::PlanLimit),
