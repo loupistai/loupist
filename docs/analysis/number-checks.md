@@ -9,8 +9,10 @@ the number with its unit and whose target is the `citation_url` it came from
 ([prompt rule](../agent/tools.md#tool-contracts-and-turn-preparation)). When the
 reply commits, the host normalizes the link-target aliases
 `citation_url=#evidence-<id>` and `citation_url:#evidence-<id>` to `#evidence-<id>`
-before checking or storing the answer. Only valid evidence link destinations are
-changed; code spans, fenced or indented code, labels and titles stay verbatim.
+before checking or storing the answer. If a single pair of backticks encloses
+an entire numeric link with a canonical evidence target, the host removes the
+backticks so the number can be checked and rendered as a chip. Other code spans,
+fenced or indented code, labels and titles stay verbatim.
 Reference-link definitions are normalized too. The stored answer supplies copy,
 export and completed delivery, so all see the same plain targets.
 `commands/tool_executor/number_checks.rs` then reads the answer's

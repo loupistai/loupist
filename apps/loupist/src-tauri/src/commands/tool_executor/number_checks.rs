@@ -30,8 +30,7 @@ pub(in crate::commands) struct EvidenceLink {
     pub evidence_id: String,
 }
 
-/// Restore the citation target when the model copied its result-field name.
-/// Use Markdown offsets so labels, titles, code spans and fences stay verbatim.
+/// Restore copied citation targets and standalone numeric evidence links quoted as code.
 pub(in crate::commands) fn normalize_evidence_link_aliases(content: &str) -> String {
     normalize_evidence_link_aliases_at_boundaries(content, &mut [])
 }
@@ -61,7 +60,30 @@ pub(in crate::commands) fn normalize_evidence_link_aliases_at_boundaries(
         }
     }
     let mut open = None;
+    let mut link_depth = 0;
     for (event, range) in parser.into_offset_iter() {
+        match &event {
+            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => link_depth += 1,
+            Event::End(TagEnd::Link | TagEnd::Image) => link_depth -= 1,
+            Event::Code(_) if link_depth == 0 => {
+                let source = &content[range.clone()];
+                if let Some((label, target)) = source
+                    .strip_prefix("`[")
+                    .and_then(|s| s.strip_suffix(")`"))
+                    .and_then(|s| s.split_once("]("))
+                {
+                    if !content[..range.start].ends_with(['!', '\\'])
+                        && !label.contains(['\n', '\r'])
+                        && evidence_id(target).is_some()
+                        && numbers::parse_printed(label).is_some()
+                    {
+                        removals.push(range.start..range.start + 1);
+                        removals.push(range.end - 1..range.end);
+                    }
+                }
+            }
+            _ => {}
+        }
         match event {
             Event::Start(Tag::Link {
                 dest_url,
@@ -1488,6 +1510,35 @@ mod tests {
         assert_eq!(number_checks.len(), 500);
         assert_eq!(number_checks[0].repaired_from.as_ref(), Some(&wrong));
         assert!(markdown.contains(&evidence.id));
+    }
+
+    #[test]
+    fn code_wrapped_numeric_evidence_uses_the_same_link_and_byte_boundaries() {
+        let content = "가격 `[KRW 182,400](#evidence-ev_krw)` and `[8.4%](#evidence-ev_margin)`.";
+        let mut boundaries = [content.find(" and").unwrap() as u32, content.len() as u32];
+        let normalized = normalize_evidence_link_aliases_at_boundaries(content, &mut boundaries);
+        assert_eq!(normalized, content.replace('`', ""));
+        assert_eq!(
+            &normalized[boundaries[0] as usize..],
+            " and [8.4%](#evidence-ev_margin)."
+        );
+        assert_eq!(boundaries[1] as usize, normalized.len());
+        let links = evidence_links(&normalized);
+        assert_eq!(
+            (links[0].text.as_str(), links[0].evidence_id.as_str()),
+            ("KRW 182,400", "ev_krw")
+        );
+        assert_eq!(links[1].index, 1);
+        for literal in [
+            "`[example](#evidence-ev_krw)`",
+            "`[8.4%](https://example.org)`",
+            "`see [8.4%](#evidence-ev_margin)`",
+            "``[8.4%](#evidence-ev_margin)``",
+            "[`[8.4%](#evidence-ev_margin)`](https://example.org)",
+            "```md\n`[8.4%](#evidence-ev_margin)`\n```",
+        ] {
+            assert_eq!(normalize_evidence_link_aliases(literal), literal);
+        }
     }
 
     #[test]
