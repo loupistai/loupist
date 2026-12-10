@@ -1280,7 +1280,8 @@ async function chatPreferences(scope) {
   else {
     await openMainTab(browser, "chat");
     await loupistSwitcherAction(browser, "settings");
-    await expand('[data-loupist-section="chat"]');
+    await clickControl(browser, '[data-loupist-nav="chat"]');
+    await displayed('[data-loupist-section="chat"]');
   }
   await expand("[data-testid=agent-config-file-details]");
   const expected = scope === "global" ? globalConfig : projectConfig;

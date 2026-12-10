@@ -344,13 +344,21 @@ pub(crate) mod tests {
 
     #[cfg(windows)]
     pub(crate) async fn fixture_handle(workspace: &Path) -> io::Result<McpBridgeHandle> {
+        start_fixture(workspace, Arc::new(MockExecutor::new())).await
+    }
+
+    async fn start_fixture(
+        workspace: &Path,
+        executor: Arc<MockExecutor>,
+    ) -> io::Result<McpBridgeHandle> {
         McpBridgeHandle::start(McpBridgeConfig {
             policy: test_policy(false, false),
-            executor: Arc::new(MockExecutor::new()),
-            broker_dir: workspace.to_owned(),
+            executor,
+            broker_dir: workspace.join("broker"),
             workspace_dir: workspace.to_owned(),
             enabled_capabilities: BTreeSet::from(["web-research".into()]),
             preloaded_capabilities: BTreeSet::new(),
+            skill_references: Default::default(),
             initial_mcp_tools: vec![],
         })
         .await
@@ -607,18 +615,7 @@ pub(crate) mod tests {
     async fn shutdown_joins_delayed_rpc_before_returning() {
         let tmp = tempfile::tempdir().unwrap();
         let executor = Arc::new(MockExecutor::new());
-        let handle = McpBridgeHandle::start(McpBridgeConfig {
-            policy: test_policy(false, false),
-            executor: executor.clone(),
-            broker_dir: tmp.path().join("broker"),
-            workspace_dir: tmp.path().to_owned(),
-            enabled_capabilities: BTreeSet::from(["web-research".into()]),
-            preloaded_capabilities: BTreeSet::new(),
-            skill_references: Default::default(),
-            initial_mcp_tools: vec![],
-        })
-        .await
-        .unwrap();
+        let handle = start_fixture(tmp.path(), executor.clone()).await.unwrap();
         handle.set_peer_pid(std::process::id());
         let auth = format!("Bearer {}", handle.token);
         let (_, _, headers) = send_unix_http_headers(

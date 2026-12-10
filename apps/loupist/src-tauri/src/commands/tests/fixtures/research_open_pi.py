@@ -241,18 +241,15 @@ def native_plan_file(call_id, operation, path, content=None):
 def native_chat_reply(surface, prompt):
     current = prompt.rsplit("<current_user_message>\n", 1)[-1].split("\n</current_user_message>", 1)[0]
     if surface == "bot":
-        if "Lamppost capacity report" in current and (
-            current.startswith("Propose a learning program")
-            or current.startswith("이 심층 리서치를 최신으로 유지하는 학습 프로그램")
-        ):
-            language = "KO" if current.startswith("이 심층") else "EN"
+        if "Lamppost capacity report" in current and "Lamppost capacity: which periods can we compare?" in current:
+            language = "KO" if any("가" <= char <= "힣" for char in current) else "EN"
             save_fixture_learning("deep-research-learning", f"Lamppost report watch {language}",
                                   "Check for changes to the saved Lamppost report.")
             finish_answer("The Lamppost report watch is ready for review.")
         else:
             finish_answer("Fixture Bot received the message.")
         return False
-    korean = "심층 리서치를 계속" in current
+    korean = "계획 파일" in current
     resume = "Continue this deep research" in current or korean
     if "Lamppost capacity" not in current and not resume:
         finish_answer("Fixture composer received the message.")
