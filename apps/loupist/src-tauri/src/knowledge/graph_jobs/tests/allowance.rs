@@ -684,7 +684,9 @@ fn a_limited_main_provider_admits_one_recovery_job_and_releases_the_same_day_hol
     use crate::providers::status::{
         record_in, transition, CredentialKind, Trigger, PROBE_WINDOW_MS,
     };
-    let case = Case::open();
+    let mut case = Case::open();
+    // Leave room for both filings after the account recovers.
+    case.settings.max_llm_calls = 8;
     let owner = "loupist-a";
     let main_job = queued(&case.store, &case.settings, owner, b"First filing.");
     let second = queued(&case.store, &case.settings, "loupist-b", b"Second filing.");
@@ -733,13 +735,23 @@ fn a_limited_main_provider_admits_one_recovery_job_and_releases_the_same_day_hol
         JOB_QUEUED
     );
     for user_attempt in [false, true] {
-        case.retag(&second, JobOrigin::Chat, user_attempt, DEFAULT_LLM_CALLS);
+        case.retag(
+            &second,
+            JobOrigin::Chat,
+            user_attempt,
+            case.settings.max_llm_calls,
+        );
         assert_eq!(
             claim(&case.store, &case.settings, &second.job_id, probe_at).status,
             JOB_QUEUED
         );
     }
-    case.retag(&second, JobOrigin::Background, false, DEFAULT_LLM_CALLS);
+    case.retag(
+        &second,
+        JobOrigin::Background,
+        false,
+        case.settings.max_llm_calls,
+    );
     assert!(record_in(
         &case.store.connection,
         case.directory.path(),

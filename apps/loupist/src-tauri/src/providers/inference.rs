@@ -1120,6 +1120,24 @@ mod tests {
             ProviderInferenceDisposition::NotSent
         );
         drop(lock);
+        let before_throttle = crate::commands::now_ms();
+        let throttled = service.infer(request("throttled")).await;
+        assert_eq!(throttled.account_hold, None);
+        assert_eq!(
+            throttled.disposition,
+            ProviderInferenceDisposition::Uncertain
+        );
+        let retry_at = crate::providers::status::rate_limit_until(
+            &state.store,
+            google::PROVIDER,
+            before_throttle,
+        )
+        .unwrap();
+        assert!(retry_at >= before_throttle + 25_000);
+        state
+            .store
+            .provider_cooldown_clear(google::PROVIDER)
+            .unwrap();
         let reply = service.infer(request("limited")).await;
         assert_eq!(reply.account_hold, Some(AccountHold::PlanLimit));
         assert_eq!(readiness().reason, Some(UnreadyReason::AccountWaiting));

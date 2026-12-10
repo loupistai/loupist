@@ -42,9 +42,12 @@ for line in sys.stdin:
         if mode == "tool":
             update({"sessionUpdate": "tool_call", "toolCallId": "unexpected", "title": "file"})
             continue
-        if mode == "limited":
+        if mode in ("limited", "throttled"):
+            error = ({"code": 429, "message": "subscription_sharing_usage_limit_exceeded"}
+                     if mode == "limited" else
+                     {"code": 429, "message": "Too many requests", "data": {"retryDelay": "25s"}})
             print(json.dumps({"jsonrpc": "2.0", "id": frame["id"], "error":
-                              {"code": 429, "message": "Too many requests"}}), flush=True)
+                              error}), flush=True)
             continue
         if mode == "timeout":
             continue
