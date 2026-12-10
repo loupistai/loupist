@@ -2,6 +2,7 @@ use super::*;
 #[cfg(unix)]
 use crate::commands::chat_runtime::chat_send;
 use crate::{providers::catalog::ExecutionModelLock, test_fixtures::chat_message};
+#[cfg(unix)]
 use tauri::Manager;
 
 const TURN_ENVELOPE: &str = r#"{"live_time":{"current_date_utc":"2026-08-10"}}"#;
@@ -83,6 +84,7 @@ pub(super) fn execution_model() -> ExecutionModelLock {
     }
 }
 
+#[cfg(unix)]
 fn mock_app(state: AppState) -> tauri::App<tauri::test::MockRuntime> {
     let app = tauri::test::mock_builder()
         .build(tauri::test::mock_context(tauri::test::noop_assets()))

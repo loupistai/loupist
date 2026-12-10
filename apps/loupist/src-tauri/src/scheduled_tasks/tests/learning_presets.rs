@@ -8,7 +8,10 @@ use crate::scheduled_tasks::{
 };
 
 fn agent_root() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("agent")
 }
 
 /// Fictional values from several markets and scripts.

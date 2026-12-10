@@ -47,6 +47,7 @@ use super::schema::STORE_SCHEMA_VERSION;
 use super::{StoreError, StoreResult};
 use crate::fs::artifact_trust::{
     ensure_private_regular_file, harden_private_regular_file_if_exists,
+    open_or_create_private_regular_file,
 };
 use crate::knowledge::KNOWLEDGE_SCHEMA_VERSION;
 
@@ -403,12 +404,14 @@ fn write_backup(connection: &Connection, database_path: &Path) -> StoreResult<Pa
             "the pre-upgrade backup could not be written: {error}"
         )));
     }
-    ensure_private_regular_file(&backup)?;
+    // Windows requires a writable handle to flush the backup. Sync the same
+    // handle that passed the private-file and reparse-point checks.
+    let backup_file = open_or_create_private_regular_file(&backup)?;
     for suffix in ["-journal", "-wal", "-shm"] {
         harden_private_regular_file_if_exists(&super::schema::sqlite_side_path(&backup, suffix))?;
     }
-    std::fs::File::open(&backup)
-        .and_then(|file| file.sync_all())
+    backup_file
+        .sync_all()
         .map_err(|error| StoreError::Invalid(error.to_string()))?;
     eprintln!("Loupist wrote a private pre-upgrade backup");
     Ok(backup)

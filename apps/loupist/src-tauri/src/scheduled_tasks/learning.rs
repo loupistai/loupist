@@ -546,7 +546,10 @@ mod tests {
 
     #[test]
     fn bundled_asset_preset_loads_with_weekday_and_delivery_defaults() {
-        let agent_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent");
+        let agent_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("agent");
         let preset = load_preset(
             &agent_root,
             super::super::types::LearningPresetId::AssetDaily,
