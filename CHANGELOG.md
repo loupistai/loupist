@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.2.4] - 2026-12-10
+## 0.2.4 - 2026-12-10
 
 - Settings shows which model builds each World. You can recover stalled work there and choose whether Loupist may switch to a model that charges for usage.
 - Deep Research checks its report against the evidence it collected and keeps recoverable drafts after an interruption. Comparing two research sessions preserves what you were already typing.
