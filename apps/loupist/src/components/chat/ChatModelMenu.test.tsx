@@ -56,6 +56,42 @@ it("opens the model tooltip after the pointer moves or the keyboard focuses it",
   expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 });
 
+const modelMenu = (
+  <TooltipProvider><ChatModelMenu models={[{ id: "openai/gpt-6.2-sol", name: "Deep Research Max Preview (Apr-21-2026)", provider: "openai", model: "gpt-6.2-sol", input: ["text"], reasoning: true, context_window: 272_000, max_tokens: 128_000, thinking_levels: ["medium"], thinking_level_map: {}, run_controls: [], credential_source: "saved" }]} providers={[chatgpt()]} selection={{ model_profile_id: "openai/gpt-6.2-sol", thinking_level: "medium", run_options: {} }} onSelectionChange={vi.fn()} /></TooltipProvider>
+);
+
+it("dismisses the model tooltip on Escape and keeps it closed while the pointer stays", async () => {
+  render(modelMenu);
+  const trigger = screen.getByTestId("composer-model-menu");
+  fireEvent.pointerMove(trigger);
+  expect(await screen.findByRole("tooltip")).toBeInTheDocument();
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  fireEvent.pointerMove(trigger);
+  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+});
+
+it("does not reopen the model tooltip when Escape closes the menu", async () => {
+  const user = userEvent.setup();
+  render(modelMenu);
+  const trigger = screen.getByRole("button", { name: /Model settings for this message/ });
+  await user.hover(trigger);
+  expect(await screen.findByRole("tooltip")).toBeVisible();
+  await user.click(trigger);
+  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+});
+
+it("does not open the model tooltip for a touch pointer", async () => {
+  const user = userEvent.setup();
+  render(modelMenu);
+  await user.pointer({ keys: "[TouchA>]", target: screen.getByTestId("composer-model-menu") });
+  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+});
+
 it("names the effective model and checks its real row with a Default tag only while inherited", async () => {
   const user = userEvent.setup();
   const model = { id: "openai/gpt-6.2-sol", name: "GPT-6.2 Sol", provider: "openai", model: "gpt-6.2-sol", input: ["text"], reasoning: true,

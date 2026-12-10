@@ -86,7 +86,8 @@ export function useChatViewModel({
   const modelSelection = chosen ? resolveExplicitSelection(model.catalog, chosen) : modelRunSelection(resolved);
   const { createThreadForLoupist } = threadActions;
   // A Research Session created from the empty draft has no model of its own yet.
-  const [sessionsBornHere, setSessionsBornHere] = useState<ReadonlySet<string>>(() => new Set());
+  // Keep the host notice id from that moment so only that one line stays hidden.
+  const [birthNoticeByThread, setBirthNoticeByThread] = useState<ReadonlyMap<string, string | null>>(() => new Map());
   const { adopt, get: getDraft, refresh: refreshDraft } = drafts;
   const { moveSelection } = model;
   // The new chat's choice as shown: what was picked in it, its Default row, or what it started from.
@@ -96,10 +97,11 @@ export function useChatViewModel({
       if (!selectedLoupist) return null;
       const created = await createThreadForLoupist(selectedLoupist.id);
       if (created) {
-        setSessionsBornHere((current) => {
+        const birthNoticeId = configuration.snapshot?.defaultModelChange?.id ?? null;
+        setBirthNoticeByThread((current) => {
           if (current.has(created.id)) return current;
-          const next = new Set(current);
-          next.add(created.id);
+          const next = new Map(current);
+          next.set(created.id, birthNoticeId);
           return next;
         });
         const loupistId = selectedLoupist.id;
@@ -162,7 +164,7 @@ export function useChatViewModel({
       }
       return created;
     },
-    [createThreadForLoupist, selectedLoupist, adopt, getDraft, refreshDraft, bridge, draftWrites, fileWrites, moveSelection, draftChoice],
+    [createThreadForLoupist, selectedLoupist, adopt, getDraft, refreshDraft, bridge, draftWrites, fileWrites, moveSelection, draftChoice, configuration],
   );
   const { changeSelection } = model;
   const changeSelectedModel = useCallback(
@@ -327,13 +329,15 @@ export function useChatViewModel({
     modelSetupMessage: model.needsVisibleModels ? i18n.t("app:app.showOrLoadAModelInSettings") : undefined,
     onOpenModelSettings,
     modelNotice: (() => {
-      // The host line is for a conversation that already had a model. A new
-      // session, a selection still loading, and the send that creates the thread
-      // must not paint it. A real fallback in this conversation still may.
-      const fellBack = activeChat.messages?.some((message) => Boolean(message.metadata?.replaced_model)) ?? false;
-      const bornHere = Boolean(effectiveThreadId && sessionsBornHere.has(effectiveThreadId));
-      if (!selectionReady || !snapshot || isEmptyChatThreadId(effectiveThreadId) || (bornHere && !fellBack) || chosen) return null;
-      return snapshot.defaultModelChange ?? null;
+      // The host line is for a conversation that already had a model. Hide the
+      // notice that was already current when this session was created, the empty
+      // draft, a selection that is still loading, and an explicit pick. A later
+      // notice id in that same session still shows.
+      const notice = snapshot?.defaultModelChange ?? null;
+      const birthNoticeId = effectiveThreadId ? birthNoticeByThread.get(effectiveThreadId) : undefined;
+      const suppressedBirth = birthNoticeId !== undefined && notice?.id === birthNoticeId;
+      if (!selectionReady || !snapshot || isEmptyChatThreadId(effectiveThreadId) || suppressedBirth || chosen) return null;
+      return notice;
     })(),
     onAcknowledgeModelNotice: model.acknowledgeModelNotice,
     hostAuto: !chosen && Boolean(resolved?.is_default),

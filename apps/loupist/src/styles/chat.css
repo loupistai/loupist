@@ -2105,8 +2105,9 @@ button.sent-image { cursor: zoom-in; }
 .message-model-note { flex: 1 0 100%; margin: var(--gg-space-2) 0 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
 /* Same centered column as `.composer-shell`: the reading pane stretches its children, so a bare line sits flush on the sidebar. */
 .model-notice-line { display: flex; align-items: flex-start; gap: var(--gg-space-2); box-sizing: border-box; flex: 0 0 auto; width: min(calc(100% - 2 * var(--chat-gutter, var(--gg-space-5))), var(--gg-size-chat-column)); margin: 0 auto var(--gg-space-1); min-height: var(--gg-size-control-sm); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
-.model-notice-line p { flex: 1 1 auto; min-width: 0; margin: 0; overflow-wrap: anywhere; }
-.model-notice-change { padding: 0; border: 0; background: none; color: var(--gg-color-accent-ink); font: inherit; line-height: inherit; white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.model-notice-line p { display: flex; align-items: center; column-gap: var(--gg-space-1); flex: 1 1 auto; min-width: 0; min-height: var(--gg-size-control-sm); margin: 0; overflow-wrap: anywhere; }
+.model-notice-copy { min-width: 0; overflow-wrap: anywhere; }
+.model-notice-change { flex: none; padding: 0; border: 0; background: none; color: var(--gg-color-accent-ink); font: inherit; line-height: inherit; white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .model-notice-change:focus-visible { outline: 2px solid var(--gg-color-focus); outline-offset: 2px; border-radius: var(--gg-radius-xs); }
 .model-notice-line [data-slot="button"] { flex: none; }
 .model-notice-line [data-slot="button"] svg { width: 16px; height: 16px; }

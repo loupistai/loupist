@@ -7,6 +7,20 @@ import { evidenceFixture } from "../../test/evidenceFixtures";
 import { LivePageButton, WorkspaceEvidence } from "./WorkspaceEvidence";
 import type { ChatEvidenceRef } from "../../types";
 
+function declared(selector: string, property: string) {
+  let value = "";
+  for (const sheet of document.styleSheets) {
+    let rules: CSSRuleList;
+    try { rules = sheet.cssRules; } catch { continue; }
+    for (const rule of rules) {
+      if (!(rule instanceof CSSStyleRule) || !rule.selectorText.split(",").some((part) => part.trim() === selector)) continue;
+      const next = rule.style.getPropertyValue(property);
+      if (next) value = next;
+    }
+  }
+  return value;
+}
+
 /** The reader with the live-page button from the panel status row beside it, as the panel draws them. */
 const Reader = ({ evidence }: { evidence: ChatEvidenceRef }) => <><LivePageButton evidence={evidence} /><WorkspaceEvidence evidence={evidence} /></>;
 import { renderWithOpen, destinations } from "../../test/open";
@@ -28,6 +42,10 @@ it("aligns the created-in value with the metadata values under it", async () => 
   expect(link).toHaveClass("evidence-step-link");
   expect(link.className).not.toMatch(/\bpx-/);
   expect(getComputedStyle(link).paddingLeft).toBe("0px");
+  expect(getComputedStyle(link).marginLeft).toBe("0px");
+  expect(declared(".evidence-metadata .evidence-step-link:hover", "text-decoration-line")).toBe("underline");
+  expect(declared(".evidence-metadata .evidence-step-link:hover", "padding-left")).toBe("");
+  expect(declared(".evidence-metadata .evidence-step-link:hover", "margin-left")).toBe("");
   document.documentElement.dataset.theme = "dark";
   document.documentElement.classList.add("dark");
   expect(new Set(insets()).size).toBe(1);

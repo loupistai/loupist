@@ -76,7 +76,12 @@ it("aligns the model notice with the composer column and wraps a long name", asy
   expect(copy?.parentElement).toContainElement(change);
   expect(banner).toContainElement(dismiss);
   expect(copy?.parentElement).not.toContainElement(dismiss);
-  expect(getComputedStyle(copy!.parentElement!).overflowWrap).toBe("anywhere");
+  const paragraph = copy!.parentElement!;
+  expect(getComputedStyle(paragraph).overflowWrap).toBe("anywhere");
+  expect(getComputedStyle(paragraph).alignItems).toBe("center");
+  expect(declared(".model-notice-line p", "min-height")).toBe("var(--gg-size-control-sm)");
+  expect(declared(".model-notice-line p", "align-items")).toBe("center");
+  expect(getComputedStyle(banner!).alignItems).toBe("flex-start");
   expect(getComputedStyle(change).whiteSpace).toBe("nowrap");
   expect(getComputedStyle(dismiss).flexGrow).toBe("0");
   expect(getComputedStyle(dismiss).flexShrink).toBe("0");
