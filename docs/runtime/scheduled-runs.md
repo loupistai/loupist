@@ -79,8 +79,9 @@ records an evaluation error, keeps the conservative read charge and advances
 the schedule.
 
 Checks can use `followed` and `price` for followed assets, `world_changes` for
-facts already in Memory, KRX daily bars and OpenDART filing lists, and bundled
-OpenBB equity history, filing lists and news. `world_changes` needs the task's
+facts already in Memory, native read-only finance connectors, bundled OpenBB data
+routes and enabled custom connections. A custom tool needs an unattended read-only
+Always grant. The reviewed tool name and server ID stay pinned for future checks. `world_changes` needs the task's
 Memory setting and no provider grant. A check refuses `since: previous_run`;
 it keeps its own cursor in `state`. The agent run a met check starts can pass
 `since: previous_run`, from the same scheduled-run context as any other
@@ -123,7 +124,13 @@ Check readings, errors and evidence can contain provider-authored text. The
 host treats those fields as outside text in proposal results, schedule history,
 Bot cards and the explanation turn. It raises the trust tier before handing
 the model those fields.
-Proposal replay starts with empty state on the oldest of the previous 20
+The proposal shows saved script defaults with any explicit argument overrides. Optional labels, units, currencies and formats control how the card displays the values. Long learning and schedule instructions can be expanded before approval. Learning cards also expand the subject list in place.
+
+A custom connection with Don't save enabled contributes its verdict, observation time and source receipt. The host discards the script's reading, evidence, state and diagnostic text before recording the check.
+
+The host tests today first. A failed test skips historical reads. Live quotes and custom connections use only the live verdict, and a check expiring within a day gets a single-day review. The check completes at its expiry or, with `fire_once`, after the first met occurrence. If background capacity holds the explanation, the one-shot alert still posts its card and uses its normal notification policy. The card records why the explanation did not run. Proposals require a future deadline at save and approval. Passing `expires_at: null` on an edit removes it.
+
+Historical proposal replay starts with empty state on the oldest of the previous 20
 weekdays. It carries state forward through successful evaluations and charges
 every data attempt, including refusals and unavailable results, against the
 320-read proposal budget. Before a historical cutoff, replay can use currently followed assets that
@@ -261,7 +268,8 @@ and the calls of an earlier quarter hour move to a row of their own (every time
 zone's midnight falls on a quarter hour, so a later time-zone change still
 dates each call right). A plan-limit or out-of-credit
 failure stored on any turn on a provider, an interactive Chat turn included,
-holds background work on that provider for the rest of the local day. A run
+holds background work on that provider until recovery or the end of the local
+day. A limited provider can recover through a [World probe](providers.md#shared-providers-and-world-processing). A run
 stores the provider it was admitted for, so a failed run's plan-limit or
 out-of-credit error holds the provider even when its usage row was lost. When
 the ledger refuses the row of any other such failure (a World attempt's final

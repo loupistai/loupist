@@ -2,6 +2,7 @@ import { StrictMode, useState, type ComponentProps } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
+import manifest from "../../../provider-manifest.json";
 import { ExtensionAvailabilityProvider } from "@/app/extensionAvailability";
 import { AGENT_SKILLS, FIXED_AGENT_SKILLS } from "@/lib/agentSkills";
 import type { ChatDraft } from "../../app/useChatDrafts";
@@ -11,14 +12,11 @@ import type { KnowledgePin } from "../../types";
 import { TooltipProvider } from "../ui/tooltip";
 import { ChatComposer } from "./ChatComposer";
 
-function RunningComposer({ surface, onFollowUp = vi.fn(), onSend = vi.fn(), onAbort = vi.fn(), isRunning = true, onSearchContext, chips, onChipsChange, layerOpen, userSkills = true, modelCount = 1, pendingSteering, waitingForSteerRun, steerAnnouncement, skills = [{ id: "research", name: "Research", description: "Research a topic", source: "personal" }] }: {
-  surface?: ComponentProps<typeof ChatComposer>["surface"];
+function RunningComposer({ provider = "test", onFollowUp = vi.fn(), onSend = vi.fn(), onAbort = vi.fn(), isRunning = true, onSearchContext, chips, onChipsChange, layerOpen, userSkills = true, modelCount = 1, skills = [{ id: "research", name: "Research", description: "Research a topic", source: "personal" }] }: {
+  provider?: string;
   layerOpen?: boolean;
   userSkills?: boolean;
   modelCount?: number;
-  pendingSteering?: boolean;
-  waitingForSteerRun?: boolean;
-  steerAnnouncement?: ComponentProps<typeof ChatComposer>["steerAnnouncement"];
   skills?: ComponentProps<typeof ChatComposer>["skills"];
   onFollowUp?: ComponentProps<typeof ChatComposer>["onFollowUp"];
   onSend?: ComponentProps<typeof ChatComposer>["onSend"];
@@ -31,10 +29,9 @@ function RunningComposer({ surface, onFollowUp = vi.fn(), onSend = vi.fn(), onAb
   const [prompt, setPrompt] = useState("");
   const [privateChat, setPrivateChat] = useState(false);
   return <ExtensionAvailabilityProvider value={{ userSkills, customConnections: false }}><TooltipProvider><ChatComposer
-    surface={surface} pendingSteering={pendingSteering} waitingForSteerRun={waitingForSteerRun} steerAnnouncement={steerAnnouncement}
     prompt={prompt} onPromptChange={setPrompt}
     privateChat={privateChat} isRunning={isRunning} error={null} streamAnnouncement=""
-    models={Array.from({ length: modelCount }, (_, index) => ({ id: index ? `model-${index}` : "model", provider: "test", model: "model", name: index ? `Model ${index}` : "Model", input: ["text", "image"] as ("text" | "image")[], reasoning: true, context_window: 10000, max_tokens: 1000, thinking_levels: ["medium"], thinking_level_map: {}, run_controls: [], credential_source: "saved" as const }))} providers={[]} modelSelection={{ model_profile_id: "model", thinking_level: "medium", run_options: {} }} modelIsDefault onChooseDefault={() => {}}
+    models={Array.from({ length: modelCount }, (_, index) => ({ id: index ? `model-${index}` : "model", provider, model: "model", name: index ? `Model ${index}` : "Model", input: ["text", "image"] as ("text" | "image")[], reasoning: true, context_window: 10000, max_tokens: 1000, thinking_levels: ["medium"], thinking_level_map: {}, run_controls: [], credential_source: "saved" as const }))} providers={[]} modelSelection={{ model_profile_id: "model", thinking_level: "medium", run_options: {} }} modelIsDefault onChooseDefault={() => {}}
     skills={skills} onAsOfChange={vi.fn()}
     plugins={[]}
     onPrivateChatChange={setPrivateChat} onModelSelectionChange={vi.fn()}
@@ -113,7 +110,7 @@ describe("ChatComposer input", () => {
     expect(onAbort).toHaveBeenCalledOnce();
   });
 
-  it("keeps its status region out of a busy container while a reply runs, so stops and guidance are spoken", () => {
+  it("keeps its status region out of a busy container while a reply runs, so status updates are spoken", () => {
     render(<RunningComposer />);
     for (const region of screen.getAllByRole("status")) expect(region.closest('[aria-busy="true"]')).toBeNull();
   });
@@ -337,7 +334,7 @@ describe("ChatComposer input", () => {
     await user.click(screen.getByRole("button", { name: "Send" }));
     expect(onSend).toHaveBeenCalledWith("", [expect.objectContaining({ filename: "research.pdf", mediaType: "application/pdf" })], "");
   });
-  it("selects a skill before Enter steers during an active response", async () => {
+  it("selects a skill before Enter queues during an active response", async () => {
     const user = userEvent.setup();
     const onFollowUp = vi.fn();
     const onSend = vi.fn();
@@ -353,8 +350,8 @@ describe("ChatComposer input", () => {
     expect(onSend).not.toHaveBeenCalled();
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     await user.keyboard("{Enter}");
-    expect(onSend).toHaveBeenCalledOnce();
-    expect(onFollowUp).not.toHaveBeenCalled();
+    expect(onFollowUp).toHaveBeenCalledOnce();
+    expect(onSend).not.toHaveBeenCalled();
   });
 
   it("lists bundled Skills by their Korean names in the / menu and adds the Skill by id", async () => {
@@ -422,7 +419,7 @@ describe("ChatComposer input", () => {
     expect(send).toHaveAttribute("type", "submit");
   });
 
-  it("shows only stop until there is text, then steers on Enter and queues on the modifier", async () => {
+  it("shows only stop until there is text, then queues on Enter or the modifier", async () => {
     const user = userEvent.setup();
     const onFollowUp = vi.fn();
     const onSend = vi.fn();
@@ -434,23 +431,12 @@ describe("ChatComposer input", () => {
     expect(textarea).toHaveAttribute("aria-keyshortcuts", "Enter Shift+Enter Control+Enter Meta+Enter");
     await user.type(textarea, "Hold this");
     expect(screen.getByRole("button", { name: "Queue next" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Guide now" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Stop response" })).toBeVisible();
-    expect(textarea).toHaveAccessibleDescription(/guides now.*queues for the next turn.*starts a new line/);
-    expect(screen.getAllByText("Guide now")).toHaveLength(1);
+    expect(textarea).toHaveAccessibleDescription(/queues the message for the next turn.*starts a new line/);
     expect(screen.getAllByText("Queue next")).toHaveLength(1);
     const queueBtn = screen.getByRole("button", { name: "Queue next" });
-    const steerBtn = screen.getByRole("button", { name: "Guide now" });
-    expect(steerBtn).toHaveAttribute("data-primary", "true");
-    // Focus opens each tooltip on its own. Pointer grace between these adjacent
-    // buttons keeps the previous tooltip in jsdom, where every box is at 0,0.
     act(() => { queueBtn.focus(); });
     expect(await screen.findByRole("tooltip", { name: /Queue for the next turn/ })).toBeVisible();
-    act(() => { steerBtn.focus(); });
-    await waitFor(() => {
-      expect(screen.getByRole("tooltip", { name: /Guide the reply in progress/ })).toBeVisible();
-      expect(screen.queryByRole("tooltip", { name: /Queue for the next turn/ })).toBeNull();
-    });
     act(() => { textarea.focus(); });
     await user.keyboard("{Shift>}{Enter}{/Shift}");
     expect(onFollowUp).not.toHaveBeenCalled();
@@ -459,62 +445,9 @@ describe("ChatComposer input", () => {
     await user.keyboard("{Control>}{Enter}{/Control}");
     expect(onFollowUp).toHaveBeenCalledOnce();
     expect(onSend).not.toHaveBeenCalled();
-    await user.type(textarea, "Steer now");
+    await user.type(textarea, "Queue another");
     await user.keyboard("{Enter}");
-    expect(onSend).toHaveBeenCalledOnce();
-  });
-
-  it("shows that Guide now is waiting, retains the draft, and enables the same button when the run starts", async () => {
-    const user = userEvent.setup();
-    const onSend = vi.fn();
-    const onFollowUp = vi.fn();
-    const view = render(<RunningComposer waitingForSteerRun onSend={onSend} onFollowUp={onFollowUp} />);
-    const textarea = screen.getByRole("textbox", { name: "Message Loupist" });
-    await user.type(textarea, "Use the cash flow statement");
-    const guide = screen.getByRole("button", { name: "Guide now" });
-    expect(screen.getByText("Waiting for the reply to start…")).toBeVisible();
-    expect(guide).toBeDisabled();
-    expect(guide).toHaveAttribute("aria-busy", "true");
-    await user.click(guide);
-    await user.click(textarea);
-    await user.keyboard("{Enter}");
-    expect(onSend).not.toHaveBeenCalled();
-    expect(onFollowUp).not.toHaveBeenCalled();
-    expect(textarea).toHaveValue("Use the cash flow statement");
-    expect(screen.getByRole("button", { name: "Queue next" })).toBeEnabled();
-
-    view.rerender(<RunningComposer onSend={onSend} onFollowUp={onFollowUp} />);
-    expect(guide).toBeEnabled();
-    expect(guide).not.toHaveAttribute("aria-busy");
-    await user.click(guide);
-    expect(onSend).toHaveBeenCalledExactlyOnceWith("Use the cash flow statement", [], "Use the cash flow statement", undefined, []);
-  });
-
-  it("keeps the Windows queue shortcut available while guidance waits", async () => {
-    const user = userEvent.setup();
-    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-    const onFollowUp = vi.fn();
-    const onSend = vi.fn();
-    try {
-      const view = render(<RunningComposer pendingSteering steerAnnouncement="queued" onSend={onSend} onFollowUp={onFollowUp} />);
-      const textarea = screen.getByRole("textbox", { name: "Message Loupist" });
-      expect(textarea).toHaveAttribute("placeholder", "Guide this reply…");
-      expect(screen.getByRole("button", { name: "Guide now" })).toBeDisabled();
-      expect(screen.getByRole("button", { name: "Guide now" })).toHaveAttribute("aria-busy", "true");
-      expect(screen.getByText("Queued guidance")).toHaveAttribute("aria-live", "polite");
-      await user.type(textarea, "Use the annual filing");
-      expect(textarea).toHaveAccessibleDescription(/Ctrl\+Enter queues/);
-      await user.keyboard("{Enter}");
-      expect(onSend).not.toHaveBeenCalled();
-      await user.keyboard("{Control>}{Enter}{/Control}");
-      expect(onFollowUp).toHaveBeenCalledOnce();
-      expect(textarea).toHaveFocus();
-      view.rerender(<RunningComposer steerAnnouncement="delivered" onSend={onSend} onFollowUp={onFollowUp} />);
-      expect(screen.getByText("Guidance applied")).toHaveAttribute("aria-live", "polite");
-      expect(screen.queryByText("Queued guidance")).toBeNull();
-    } finally {
-      platform.mockRestore();
-    }
+    expect(onFollowUp).toHaveBeenCalledTimes(2);
   });
 
   it("queues dropped files on Enter and via Queue while the current response runs", async () => {
@@ -536,33 +469,6 @@ describe("ChatComposer input", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it("hides Steer, Queue, and shortcut help on surface='bot' and shows Stop + Send while running", async () => {
-    const user = userEvent.setup();
-    const onFollowUp = vi.fn();
-    const onSend = vi.fn();
-    const onAbort = vi.fn();
-    render(<RunningComposer surface="bot" onFollowUp={onFollowUp} onSend={onSend} onAbort={onAbort} />);
-    const input = screen.getByRole("textbox", { name: "Message Loupist" });
-    expect(screen.getByRole("button", { name: "Stop response" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Guide now" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Queue next" })).toBeNull();
-    expect(screen.getByRole("textbox")).not.toHaveAttribute("aria-describedby");
-
-    await user.type(input, "Check SK hynix too");
-    expect(screen.getByRole("button", { name: "Stop response" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Guide now" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Queue next" })).toBeNull();
-    expect(screen.getByRole("textbox")).not.toHaveAttribute("aria-describedby");
-
-    await user.click(screen.getByRole("button", { name: "Send" }));
-    expect(onFollowUp).toHaveBeenCalledWith("Check SK hynix too", [], "Check SK hynix too");
-    expect(onSend).not.toHaveBeenCalled();
-
-    await user.click(screen.getByRole("button", { name: "Stop response" }));
-    expect(onAbort).toHaveBeenCalledOnce();
-  });
 });
 
 
@@ -897,11 +803,9 @@ describe("Deep research mention truthfulness, removal and undo/redo", () => {
     await user.click(screen.getByRole("button", { name: "Send" }));
     expect(onSend).toHaveBeenCalledWith("```\n$deep-research compare\n```", [], "    $deep-research compare");
 
-    // While running, indented code keeps Steer enabled and queues without Deep Research.
     rerender(<MentionHarness isRunning onSend={onSend} onFollowUp={onFollowUp} />);
     fireEvent.change(input, { target: { value: "\t$deep-research compare" } });
     expectDeepOff();
-    expect(screen.getByRole("button", { name: "Guide now" })).not.toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Queue next" }));
     expect(onFollowUp).toHaveBeenCalledWith("```\n$deep-research compare\n```", [], "\t$deep-research compare");
   });
@@ -955,7 +859,6 @@ describe("Deep research mention truthfulness, removal and undo/redo", () => {
     const titleQueueView = render(<MentionHarness isRunning initialPins={[forecastPin]} onSend={onSend} onFollowUp={onFollowUp} />);
     await user.type(screen.getByRole("textbox", { name: "Message Loupist" }), "$deep-research compare");
     expect(screen.getByRole("group", { name: "Deep research" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Guide now" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Queue next" }));
     expect(onFollowUp).toHaveBeenCalledWith('“Forecast 12"” $deep-research compare', [], '⟦Forecast 12"⟧ $deep-research compare', { minutes: 30 });
     titleQueueView.unmount();
@@ -1184,5 +1087,23 @@ describe("Deep research mention truthfulness, removal and undo/redo", () => {
       [],
       "⟦Quarterly report⟧ Compare margins",
     );
+  });
+
+  it.each([...manifest.providers.map(({ id }) => id), "google-antigravity", "custom"])("queues on Enter with %s", async (provider) => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const onFollowUp = vi.fn();
+    render(<RunningComposer provider={provider} onSend={onSend} onFollowUp={onFollowUp} />);
+    const input = screen.getByRole("textbox", { name: "Message Loupist" });
+    expect(input).toHaveAttribute("placeholder", "Queue a message for the next turn…");
+
+    await user.click(input);
+    await user.type(input, "Check Q4 margins");
+    expect(screen.queryByRole("button", { name: "Guide now" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Queue next" })).toBeVisible();
+
+    await user.keyboard("{Enter}");
+    expect(onFollowUp).toHaveBeenCalledExactlyOnceWith("Check Q4 margins", [], "Check Q4 margins");
+    expect(onSend).not.toHaveBeenCalled();
   });
 });

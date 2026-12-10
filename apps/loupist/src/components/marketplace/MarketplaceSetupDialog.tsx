@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { SecretInput } from "../settings/SecretInput";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -590,9 +591,8 @@ export function MarketplaceSetupDialog({
                           </span>
                         )}
                       </div>
-                      <Input
+                      <SecretInput
                         id={inputId}
-                        type="password"
                         aria-describedby={status?.stored ? `${inputId}-status` : undefined}
                         value={credentialDraft[field.id] ?? ""}
                         placeholder={

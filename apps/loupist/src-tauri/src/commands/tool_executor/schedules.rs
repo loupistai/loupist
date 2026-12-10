@@ -24,6 +24,12 @@ pub(in crate::commands) struct TriggerReviewRun {
     pub today: crate::scheduled_tasks::trigger::CheckOutput,
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::commands) struct ReviewTiming {
+    pub stale_after_days: u32,
+    pub expires_at_ms: Option<i64>,
+}
+
 pub(in crate::commands) fn spawn_dry_run(
     executor: AppToolExecutor,
     code: String,
@@ -31,7 +37,7 @@ pub(in crate::commands) fn spawn_dry_run(
     previous: Vec<crate::scheduled_tasks::types::TriggerEvaluation>,
     baseline: Option<TriggerScriptRef>,
     use_memory: bool,
-    stale_after_days: u32,
+    timing: ReviewTiming,
 ) -> tokio::task::JoinHandle<Result<TriggerReviewRun, String>> {
     tokio::spawn(async move {
         executor
@@ -41,7 +47,7 @@ pub(in crate::commands) fn spawn_dry_run(
                 &previous,
                 baseline.as_ref(),
                 use_memory,
-                stale_after_days,
+                timing,
             )
             .await
     })
@@ -107,7 +113,10 @@ pub(crate) async fn eval_dry_run_check(
         check.evaluations.clone(),
         check.approved_ref().cloned(),
         task.use_memory,
-        check.stale_after_days,
+        ReviewTiming {
+            stale_after_days: check.stale_after_days,
+            expires_at_ms: check.expires_at_ms,
+        },
     )
     .await
     .map_err(|_| crate::app::CommandError::internal("The dry run could not finish."))?;
@@ -551,6 +560,17 @@ impl AppToolExecutor {
             .stage(delivery_id, |pending| pending.quiet_schedule = true)
             .await;
         Ok(json!({"quiet":true}))
+    }
+
+    fn review_for_agent(&self, test: &TriggerDryRun) -> Value {
+        if let Some(trust) = test.custom_trust.as_deref() {
+            trust.restore_custom(&self.capture.turn_taint);
+        }
+        let mut review = json!(test);
+        if let Some(fields) = review.as_object_mut() {
+            fields.remove("custom_trust");
+        }
+        review
     }
 
     fn schedule_source(&self) -> Result<&str, BrokerError> {
@@ -1193,11 +1213,19 @@ impl AppToolExecutor {
                 Some(pending) => pending.test.as_ref(),
                 None => trigger.proposal_test.as_ref(),
             };
+            let plan = trigger
+                .pending
+                .as_ref()
+                .and_then(|pending| pending.configuration.as_ref());
+            let fire_once = plan.map_or(trigger.fire_once, |configuration| configuration.fire_once);
             result["trigger"] = json!({
+                "fire_once": fire_once,
+                "expires_at_ms": plan.map_or(trigger.expires_at_ms, |configuration| configuration.expires_at_ms),
+                "max_agent_runs_per_day": crate::scheduled_tasks::trigger::max_agent_runs_per_day(fire_once),
                 "state": trigger.state,
                 "summary": trigger.summary,
                 "when_met_summary": trigger.when_met_summary,
-                "tools": trigger.tools,
+                "tools": plan.map_or(trigger.tools.as_slice(), |configuration| configuration.tools.as_slice()),
                 "script": trigger.script,
                 "dry_run_ready": test.is_some_and(crate::scheduled_tasks::trigger::tested),
                 "approved": trigger.approved.as_ref().map(|approved| json!({
@@ -1211,8 +1239,11 @@ impl AppToolExecutor {
                     "when_met_summary": pending.configuration.as_ref().and_then(|plan| plan.when_met_summary.as_ref()),
                 })),
             });
-            if policy.use_memory && task.use_memory && method == ToolMethod::TriggerSave {
-                if let Some(test) = test {
+            if method == ToolMethod::TriggerSave {
+                if let Some(test) = test.filter(|test| {
+                    policy.use_memory && task.use_memory
+                        || test.today_outcome == TriggerOutcome::Error
+                }) {
                     let tools = trigger
                         .pending
                         .as_ref()
@@ -1223,21 +1254,60 @@ impl AppToolExecutor {
                     // A dry run that used data still returns its delimited
                     // review. A check using only its arguments needs only its
                     // verdicts and dates, without replaying earlier readings.
-                    result["dry_run"] = if self.capture.turn_taint.has_untrusted_content()
-                        || !tools.is_empty()
-                    {
-                        json!(test)
+                    let include_readings = policy.use_memory
+                        && task.use_memory
+                        && (self.capture.turn_taint.has_untrusted_content() || !tools.is_empty());
+                    result["dry_run"] = if include_readings {
+                        self.review_for_agent(test)
                     } else {
                         json!({
                             "today_met": test.today_met, "today_outcome": test.today_outcome,
                             "fired_on": test.fired_on, "replayed": test.replayed,
-                            "unreplayed": test.unreplayed, "reads": test.reads, "scores": test.scores,
+                            "unreplayed": test.unreplayed, "replay_mode": test.replay_mode, "reads": test.reads, "scores": test.scores,
                             "days": test.days.iter().map(|day| json!({"date": day.date, "outcome": day.outcome})).collect::<Vec<_>>(),
                         })
                     };
+                    if !include_readings && test.today_outcome == TriggerOutcome::Error {
+                        let dry = &mut result["dry_run"];
+                        // No guest text is returned in a host diagnostic. A successful
+                        // read still takes the ordinary delimited path when displayed.
+                        let code = test.error_code.as_ref();
+                        let may_name_tool =
+                            tools.is_empty() && !self.capture.turn_taint.has_untrusted_content();
+                        let (error, code) = match code {
+                            Some(
+                                crate::scheduled_tasks::types::TriggerErrorCode::RefusedTool {
+                                    tool,
+                                },
+                            ) if !may_name_tool
+                                || !crate::scheduled_tasks::trigger::tool_name_ok(tool) =>
+                            {
+                                (
+                                    "The check tried a tool outside its grants.".into(),
+                                    json!({"kind":"script_error"}),
+                                )
+                            }
+                            Some(code) => (code.message(), json!(code)),
+                            None => (
+                                "The check did not complete.".into(),
+                                json!({"kind":"incomplete"}),
+                            ),
+                        };
+                        dry["error"] = json!(error);
+                        dry["error_code"] = code;
+                        dry["host_diagnostic"] = json!(true);
+                    }
                 }
             } else if policy.use_memory && task.use_memory && method != ToolMethod::ScheduleUpdate {
                 // The edit receipt leaves the prior reading in the card.
+                for trust in trigger
+                    .last
+                    .iter()
+                    .chain(trigger.evaluations.iter().take(5))
+                    .filter_map(|evaluation| evaluation.custom_trust.as_deref())
+                {
+                    trust.restore_custom(&self.capture.turn_taint);
+                }
                 let summary = |evaluation: &crate::scheduled_tasks::types::TriggerEvaluation| json!({"outcome": evaluation.outcome, "reading": evaluation.reading, "as_of": evaluation.as_of, "error": evaluation.error, "at_ms": evaluation.at_ms});
                 result["trigger"]["last"] = json!(trigger.last.as_ref().map(summary));
                 result["trigger"]["evaluations"] = json!(trigger
@@ -1247,7 +1317,7 @@ impl AppToolExecutor {
                     .map(summary)
                     .collect::<Vec<_>>());
                 if let Some(test) = test {
-                    result["dry_run"] = json!(test);
+                    result["dry_run"] = self.review_for_agent(test);
                 }
             }
         }
@@ -1429,6 +1499,8 @@ impl AppToolExecutor {
             prompt: String,
             terms: String,
             when_met_summary: Option<String>,
+            fire_once: Option<bool>,
+            expires_at: Option<chrono::DateTime<chrono::FixedOffset>>,
             script: Option<String>,
             template: Option<String>,
             args: Option<serde_json::Map<String, Value>>,
@@ -1438,7 +1510,20 @@ impl AppToolExecutor {
             notify: Option<NotifyPolicy>,
             subjects: Option<Vec<TaskSubject>>,
         }
+        let expiry_supplied = params.get("expires_at").is_some();
         let request: Request = decode(params)?;
+        let validate_expiry = |expiry: Option<i64>| {
+            if expiry.is_some_and(|end| end <= crate::commands::now_ms()) {
+                Err(BrokerError::invalid(
+                    "expires_at",
+                    "choose a future time for this check",
+                ))
+            } else {
+                Ok(())
+            }
+        };
+        let expires_at_ms = request.expires_at.map(|ts| ts.timestamp_millis());
+        validate_expiry(expires_at_ms)?;
         crate::scheduled_tasks::trigger::validate_summary(&request.terms)
             .map_err(|_| BrokerError::invalid("terms", "one line of at most 160 characters"))?;
         if let Some(line) = request.when_met_summary.as_deref() {
@@ -1449,8 +1534,6 @@ impl AppToolExecutor {
         use crate::commands::triggers::{price_review_watch, scoped_price_args, scoped_price_ids};
         use crate::scheduled_tasks::trigger::set_price_subject_args;
         let args = crate::commands::triggers::trigger_args(request.args, request.template_params);
-        crate::commands::triggers::args_ok(&args)
-            .map_err(|error| BrokerError::invalid("args", error.to_string()))?;
         let (code, name, saved) = if let Some(template) = &request.template {
             let version = crate::commands::triggers::install_template(
                 &self.state,
@@ -1475,6 +1558,9 @@ impl AppToolExecutor {
                 "name a saved script or a bundled template",
             ));
         };
+        let args = saved.summary.metadata.arguments(args);
+        crate::commands::triggers::args_ok(&args)
+            .map_err(|error| BrokerError::invalid("args", error.to_string()))?;
         if saved.summary.metadata.after_outside_text {
             return Err(BrokerError::UntrustedTextPaused);
         }
@@ -1485,6 +1571,9 @@ impl AppToolExecutor {
             .ok_or_else(schedule_context_refusal)?;
 
         let mut trigger = TaskTrigger {
+            fire_once: request.fire_once.unwrap_or(false),
+            expires_at_ms,
+            arg_schema: saved.summary.metadata.arg_schema(),
             script: crate::commands::triggers::script_ref(&saved),
             summary: request.terms.clone(),
             when_met_summary: request.when_met_summary.clone(),
@@ -1528,6 +1617,15 @@ impl AppToolExecutor {
                 .trigger
                 .as_ref()
                 .ok_or_else(|| BrokerError::invalid("task_id", "That task has no check."))?;
+            trigger.fire_once = request.fire_once.unwrap_or(existing.fire_once);
+            if !expiry_supplied {
+                trigger.expires_at_ms = existing
+                    .pending
+                    .as_ref()
+                    .and_then(|pending| pending.configuration.as_ref())
+                    .map_or(existing.expires_at_ms, |pending| pending.expires_at_ms);
+                validate_expiry(trigger.expires_at_ms)?;
+            }
             if existing.script.name != name {
                 return Err(BrokerError::invalid(
                     "script",
@@ -1567,11 +1665,18 @@ impl AppToolExecutor {
             previous,
             baseline,
             use_memory,
-            trigger.stale_after_days,
+            ReviewTiming {
+                stale_after_days: trigger.stale_after_days,
+                expires_at_ms: trigger.expires_at_ms,
+            },
         )
         .await
         .map_err(|_| BrokerError::Execution("The dry run could not finish.".into()))?
         .map_err(|_| BrokerError::Execution("The dry run could not finish.".into()))?;
+        if !reviewed.tools.is_empty() {
+            self.capture.turn_taint.mark_untrusted_text();
+        }
+        validate_expiry(trigger.expires_at_ms)?;
         trigger.reads_per_check = reviewed.today.reads.max(1);
         trigger.tools = reviewed.tools;
         trigger.proposal_test = Some(reviewed.test);
@@ -1672,16 +1777,9 @@ impl AppToolExecutor {
         previous: &[crate::scheduled_tasks::types::TriggerEvaluation],
         baseline: Option<&TriggerScriptRef>,
         use_memory: bool,
-        stale_after_days: u32,
+        timing: ReviewTiming,
     ) -> Result<TriggerReviewRun, String> {
         use crate::scheduled_tasks::types::{MAX_TRIGGER_READS_PER_EVALUATION, MAX_TRIGGER_ROUNDS};
-        let allowed = super::python_reads::CHECK_READ_TOOLS
-            .iter()
-            .map(|name| TriggerToolGrant {
-                name: (*name).into(),
-                provider: None,
-            })
-            .collect::<Vec<_>>();
         let now = crate::local_time::now();
         let request =
             |now, as_of, state, replay, max_rounds, max_calls| super::python_reads::CheckRun {
@@ -1691,9 +1789,9 @@ impl AppToolExecutor {
                 args: args.clone(),
                 state,
                 now,
-                stale_after_days,
+                stale_after_days: timing.stale_after_days,
                 as_of,
-                allowed: &allowed,
+                allowed: &[],
                 discover_providers: true,
                 replay,
                 max_rounds,
@@ -1710,27 +1808,37 @@ impl AppToolExecutor {
             ))
             .await
             .map_err(|error| error.to_string())?;
-        let (mut dry, tools) =
-            replay_dry_run(&today, now.date_naive(), |date, state, max_calls| {
+        let (mut dry, tools) = replay_dry_run(
+            &today,
+            now.date_naive(),
+            timing
+                .expires_at_ms
+                .is_some_and(|end| end <= now.timestamp_millis().saturating_add(86_400_000)),
+            |date, state, max_calls| {
                 self.run_check(request(
-                    format!("{date}T23:59:59Z"),
-                    Some(date),
+                    crate::local_time::at_ms(crate::local_time::end_of_local_day_ms(date))
+                        .expect("replay day")
+                        .to_rfc3339(),
+                    Some(date.to_string()),
                     state,
                     None,
                     MAX_TRIGGER_ROUNDS,
                     max_calls,
                 ))
-            })
-            .await?;
+            },
+        )
+        .await?;
         let previous = if use_memory { previous } else { &[] };
-        dry.scores = Some(if let Some(baseline) = baseline {
-            replay_comparison(previous, baseline, |now, state, ledger| {
-                self.run_check(request(now, None, state, Some(ledger), 1, 0))
-            })
-            .await
-        } else {
-            Default::default()
-        });
+        dry.scores = Some(
+            if let Some(baseline) = baseline.filter(|_| today.outcome.updates_state()) {
+                replay_comparison(previous, baseline, |now, state, ledger| {
+                    self.run_check(request(now, None, state, Some(ledger), 1, 0))
+                })
+                .await
+            } else {
+                Default::default()
+            },
+        );
         Ok(TriggerReviewRun {
             test: dry,
             tools,
@@ -1831,17 +1939,45 @@ where
 async fn replay_dry_run<F>(
     today: &crate::scheduled_tasks::trigger::CheckOutput,
     date: chrono::NaiveDate,
-    mut check: impl FnMut(String, Value, usize) -> F,
+    single_day: bool,
+    mut check: impl FnMut(chrono::NaiveDate, Value, usize) -> F,
 ) -> Result<(TriggerDryRun, Vec<TriggerToolGrant>), String>
 where
     F: std::future::Future<
         Output = Result<crate::scheduled_tasks::trigger::CheckOutput, BrokerError>,
     >,
 {
+    use crate::scheduled_tasks::types::TriggerReplayMode;
     use crate::scheduled_tasks::types::{
         TriggerDryDay, MAX_TRIGGER_READS_PER_EVALUATION, TRIGGER_DRY_RUN_DAYS,
         TRIGGER_DRY_RUN_READS,
     };
+    let mode = if !today.outcome.updates_state() {
+        TriggerReplayMode::Skipped
+    } else if single_day {
+        TriggerReplayMode::SingleDay
+    } else if today.ledger.iter().any(|row| {
+        row.pointer("/call/tool") == Some(&json!("price"))
+            && row.pointer("/response/value/live_quote") == Some(&Value::Bool(true))
+    }) || today
+        .tools
+        .iter()
+        .any(|tool| !super::python_reads::supports_check_replay(&tool.name))
+        || today
+            .ledger
+            .iter()
+            .filter_map(|row| row.pointer("/call/tool").and_then(Value::as_str))
+            .any(|name| !super::python_reads::supports_check_replay(name))
+    {
+        TriggerReplayMode::LiveOnly
+    } else {
+        TriggerReplayMode::Replayed
+    };
+    if mode != TriggerReplayMode::Replayed {
+        let mut dry = crate::scheduled_tasks::trigger::dry_run_from_days(today, &[], 0);
+        dry.replay_mode = mode;
+        return Ok((dry, today.tools.clone()));
+    }
     let mut dates = Vec::with_capacity(TRIGGER_DRY_RUN_DAYS);
     let mut cursor = date;
     while dates.len() < TRIGGER_DRY_RUN_DAYS {
@@ -1861,9 +1997,8 @@ where
         if remaining == 0 {
             break;
         }
-        let date = date.to_string();
         let Ok(output) = check(
-            date.clone(),
+            date,
             state.clone(),
             remaining.min(MAX_TRIGGER_READS_PER_EVALUATION),
         )
@@ -1872,15 +2007,17 @@ where
             continue;
         };
         reads = reads.saturating_add(output.reads);
-        for tool in output.tools {
-            if !tools.contains(&tool) {
-                tools.push(tool);
+        for tool in &output.tools {
+            if !tools.contains(tool) {
+                tools.push(tool.clone());
             }
         }
         if matches!(output.outcome, TriggerOutcome::Met | TriggerOutcome::NotMet) {
+            let display = output.display_reading();
             state = output.state;
             days.push(TriggerDryDay {
-                date,
+                display,
+                date: date.to_string(),
                 outcome: output.outcome,
                 reading: output.reading,
             });
@@ -1923,6 +2060,8 @@ pub(super) mod tests {
             types::{ReplayBoundary, TriggerEvaluation, TriggerOutcome},
         };
         let occurrence = |at: i64, outcome, item| TriggerEvaluation {
+            custom_trust: None,
+            error_code: None,
             at_ms: at,
             scheduled_for_ms: at,
             outcome,
@@ -1982,6 +2121,8 @@ pub(super) mod tests {
             types::{ReplayBoundary, TriggerEvaluation},
         };
         let occurrence = |at: i64, outcome, ledger| TriggerEvaluation {
+            custom_trust: None,
+            error_code: None,
             at_ms: at,
             scheduled_for_ms: at,
             outcome,
@@ -2944,14 +3085,237 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn live_only_and_single_day_reviews_are_approvable_without_spending_historical_reads() {
+        use crate::scheduled_tasks::{
+            trigger,
+            types::{TriggerReplayMode, TriggerScores},
+        };
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+        for (tool, bounded, expected) in [
+            ("kis_read", false, TriggerReplayMode::LiveOnly),
+            (
+                "mcp__openbb__equity_price_quote",
+                false,
+                TriggerReplayMode::LiveOnly,
+            ),
+            (
+                "mcp__custom-0123456789abcdef0123456789abcdef__quote",
+                false,
+                TriggerReplayMode::LiveOnly,
+            ),
+            ("price", true, TriggerReplayMode::SingleDay),
+        ] {
+            let mut today = trigger::output_from_worker(
+                &json!({"status":"completed","check_verdict":{"met":false,"reading":"Inside band","as_of":"2026-12-10"}}),
+                vec![],
+                1,
+            );
+            today.tools.push(TriggerToolGrant {
+                name: tool.into(),
+                provider: None,
+            });
+            let (mut dry, _) = replay_dry_run(&today, date, bounded, |_, _, _| async {
+                panic!("unexpected historical call")
+            })
+            .await
+            .unwrap();
+            dry.scores = Some(TriggerScores::default());
+            assert_eq!(dry.replay_mode, expected);
+            assert_eq!((dry.replayed, dry.unreplayed, dry.reads), (0, 0, 1));
+            assert!(dry.days.is_empty() && trigger::tested(&dry));
+        }
+    }
+
+    #[test]
+    fn only_a_host_save_diagnostic_returns_an_undelimited_refused_tool_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let (executor, _) = fixture(&temp, true, "home-loupist-a");
+        for (method, host, raw) in [
+            (ToolMethod::ScheduleRead, true, false),
+            (ToolMethod::TriggerSave, false, false),
+            (ToolMethod::TriggerSave, true, true),
+        ] {
+            let mut result = json!({"dry_run":{"error_code":{"kind":"refused_tool","tool":"source_text"}, "host_diagnostic":host}});
+            let returning = executor.returning_untrusted(method, &result).unwrap();
+            assert_eq!(returning.is_none(), raw);
+            if let Some(returning) = returning {
+                crate::custom_connections::taint::delimit_returning(
+                    method,
+                    &returning,
+                    &mut result,
+                    &mut Default::default(),
+                );
+                assert!(result["dry_run"]["error_code"]["tool"]
+                    .as_str()
+                    .unwrap()
+                    .contains("<<untrusted id="));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn refused_check_returns_a_host_diagnostic_and_can_be_repaired_in_the_same_turn() {
+        let _worker = crate::python_run::PYTHON_WORKER_TEST_LOCK.lock().await;
+        let temp = tempfile::tempdir().unwrap();
+        let (mut executor, mut policy) = fixture(&temp, true, "home-loupist-a");
+        policy.use_memory = true;
+        Arc::get_mut(&mut executor.capture)
+            .unwrap()
+            .schedule_context
+            .as_mut()
+            .unwrap()
+            .use_memory = true;
+        let save = |code: &str| {
+            executor.state.store.script_save("loupist-a",
+            serde_json::from_value(json!({"name":"intraday","summary":"Check a quote","code":code,
+                "args":{"pct":{"default":2,"description":"Move threshold","format":"percent","label":"Threshold"}}})).unwrap(),
+            Default::default(), false).unwrap()
+        };
+        save("import loupist\nloupist.call('web_fetch', url='https://example.org')\n");
+        let params = json!({"script":"intraday","terms":"Check a price move","prompt":"Report the move.",
+            "fire_once":true, "expires_at": (crate::local_time::now()+chrono::Duration::hours(1)).to_rfc3339(),
+            "schedule":{"kind":"interval","every_minutes":5}});
+        for expiry in ["1969-01-01T00:00:00Z", "2020-01-01T00:00:00Z"] {
+            let mut past = params.clone();
+            past["expires_at"] = json!(expiry);
+            let error = executor
+                .execute(&policy, ToolMethod::TriggerSave, past)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, BrokerError::InvalidArguments { ref field, .. } if field == "expires_at")
+            );
+        }
+        let result = executor
+            .execute(&policy, ToolMethod::TriggerSave, params.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            result["dry_run"]["error_code"],
+            json!({"kind":"refused_tool","tool":"web_fetch"})
+        );
+        assert!(result["dry_run"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("web_fetch"));
+        assert_eq!(result["dry_run"]["replay_mode"], "skipped");
+        assert_eq!(result["dry_run"]["unreplayed"], 0);
+        assert!(!executor.capture.turn_taint.has_untrusted_content());
+        save("import loupist\nassert loupist.fresh_instant(loupist.now) and not loupist.fresh_instant('2026-01-01')\nloupist.result(False, 'Inside band', loupist.now[:10])\n");
+        let mut updated = params;
+        updated["task_id"] = result["task_id"].clone();
+        updated.as_object_mut().unwrap().remove("expires_at");
+        let result = executor
+            .execute(&policy, ToolMethod::TriggerSave, updated.clone())
+            .await
+            .unwrap();
+        assert_eq!(result["trigger"]["dry_run_ready"], true);
+        let task = service::get(
+            &executor.state,
+            "loupist-a",
+            result["task_id"].as_str().unwrap(),
+        )
+        .unwrap();
+        let check = task.trigger.unwrap();
+        assert!(check.fire_once && check.expires_at_ms.is_some());
+        assert_eq!(check.args["pct"], 2);
+        assert_eq!(result["trigger"]["max_agent_runs_per_day"], 1);
+        let mut approved = crate::commands::triggers::approve(
+            &executor.state,
+            "loupist-a",
+            &task.id,
+            task.revision,
+            check.script.version,
+            &check.script.sha256,
+        )
+        .unwrap();
+        assert_eq!(approved.status, TaskStatus::Active);
+        let now = crate::commands::now_ms();
+        let stored = crate::scheduled_tasks::trigger::output_from_worker(
+            &json!({"status":"completed","check_verdict":{"met":false,"reading":"No change","as_of":crate::local_time::now().date_naive().to_string()}}),
+            vec![
+                json!({"call":{"tool":"news_company","arguments":{}},"response":{"status":"ok","value":{"headline":"Stored provider text"}}}),
+            ],
+            1,
+        );
+        crate::scheduled_tasks::trigger::apply_output(
+            approved.trigger.as_mut().unwrap(),
+            now,
+            now,
+            stored,
+            0,
+        );
+        let revision = approved.revision;
+        executor
+            .state
+            .store
+            .scheduled_task_write(approved, revision, now)
+            .unwrap();
+        updated["expires_at"] = Value::Null;
+        // Refuse the new candidate today. A baseline exists, but it must not
+        // even start a comparison over the approved version's retained inputs.
+        save("import loupist\nloupist.call('web_fetch', url='https://example.org')\n");
+        let cleared = executor
+            .execute(&policy, ToolMethod::TriggerSave, updated)
+            .await
+            .unwrap();
+        assert!(cleared["trigger"]["expires_at_ms"].is_null());
+        assert_eq!(cleared["dry_run"]["replay_mode"], "skipped");
+        assert!(cleared["dry_run"]["scores"]["baseline"].is_null());
+        assert!(cleared["dry_run"]["scores"]["days"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert!(!executor.capture.turn_taint.has_untrusted_content());
+        let mut expired = service::get(&executor.state, "loupist-a", &task.id).unwrap();
+        let revision = expired.revision;
+        let pending = expired.trigger.as_mut().unwrap().pending.as_mut().unwrap();
+        assert!(pending
+            .configuration
+            .as_ref()
+            .unwrap()
+            .expires_at_ms
+            .is_none());
+        pending.configuration.as_mut().unwrap().expires_at_ms = Some(1);
+        pending.test = check.proposal_test.clone();
+        let (version, sha) = (pending.version, pending.sha256.clone());
+        let expired = executor
+            .state
+            .store
+            .scheduled_task_write(expired, revision, crate::commands::now_ms())
+            .unwrap();
+        let error = crate::commands::triggers::approve(
+            &executor.state,
+            "loupist-a",
+            &task.id,
+            expired.revision,
+            version,
+            &sha,
+        )
+        .unwrap_err();
+        assert!(error.message.contains("expired"));
+        assert_eq!(
+            check.arg_schema.unwrap()["pct"].label.as_deref(),
+            Some("Threshold")
+        );
+        assert_eq!(
+            check.proposal_test.unwrap().replay_mode,
+            crate::scheduled_tasks::types::TriggerReplayMode::SingleDay
+        );
+    }
+
+    #[tokio::test]
     async fn trigger_dry_run_visits_fixed_history_in_order_and_charges_unavailable_reads() {
         let date = chrono::NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
         for reads_per_date in [1, 24] {
             let mut today = crate::scheduled_tasks::trigger::errored("today", vec![], 3);
+            today.outcome = TriggerOutcome::NotMet;
+            today.error = None;
             today.state = json!({"today": true});
             let mut attempted = Vec::new();
             let mut expected_state = json!({});
-            let (dry, _) = replay_dry_run(&today, date, |day, state, remaining| {
+            let (dry, _) = replay_dry_run(&today, date, false, |day, state, remaining| {
+                let day = day.to_string();
                 assert_eq!(state, expected_state);
                 let mut output = crate::scheduled_tasks::trigger::errored(
                     "no data",
@@ -3099,6 +3463,8 @@ pub(super) mod tests {
         let card = crate::chat::home::trigger_card(
             &task,
             &crate::scheduled_tasks::types::TriggerEvaluation {
+                custom_trust: None,
+                error_code: None,
                 at_ms: 1,
                 scheduled_for_ms: 1,
                 outcome: TriggerOutcome::Met,
@@ -3418,8 +3784,10 @@ pub(super) mod tests {
             .pi
             .as_mut()
             .unwrap()
-            .system_prompt =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent/SYSTEM.md");
+            .system_prompt = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("agent/SYSTEM.md");
         let program = |key: &str| {
             let mut body = learning_program(true);
             body["request_key"] = json!(key);

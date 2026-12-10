@@ -47,6 +47,7 @@ use super::schema::STORE_SCHEMA_VERSION;
 use super::{StoreError, StoreResult};
 use crate::fs::artifact_trust::{
     ensure_private_regular_file, harden_private_regular_file_if_exists,
+    open_or_create_private_regular_file,
 };
 use crate::knowledge::KNOWLEDGE_SCHEMA_VERSION;
 
@@ -56,6 +57,7 @@ pub(super) use backup_cohort::record_completed_for_test;
 pub(crate) mod knowledge_13_to_14;
 mod knowledge_14_to_15;
 pub(crate) mod knowledge_15_to_16;
+pub(crate) mod knowledge_17_to_18;
 
 /// The oldest store schema the ladder upgrades (the format 0.0.1 installs use).
 pub(crate) const STORE_BASELINE_VERSION: i64 = 4;
@@ -91,6 +93,7 @@ const KNOWLEDGE_STEPS: &[Step] = &[
     knowledge_14_to_15::upgrade,
     knowledge_15_to_16::upgrade,
     knowledge_16_to_17,
+    knowledge_17_to_18::upgrade,
 ];
 
 const _: () = assert!(STORE_BASELINE_VERSION + STORE_STEPS.len() as i64 == STORE_SCHEMA_VERSION);
@@ -401,12 +404,14 @@ fn write_backup(connection: &Connection, database_path: &Path) -> StoreResult<Pa
             "the pre-upgrade backup could not be written: {error}"
         )));
     }
-    ensure_private_regular_file(&backup)?;
+    // Windows requires a writable handle to flush the backup. Sync the same
+    // handle that passed the private-file and reparse-point checks.
+    let backup_file = open_or_create_private_regular_file(&backup)?;
     for suffix in ["-journal", "-wal", "-shm"] {
         harden_private_regular_file_if_exists(&super::schema::sqlite_side_path(&backup, suffix))?;
     }
-    std::fs::File::open(&backup)
-        .and_then(|file| file.sync_all())
+    backup_file
+        .sync_all()
         .map_err(|error| StoreError::Invalid(error.to_string()))?;
     eprintln!("Loupist wrote a private pre-upgrade backup");
     Ok(backup)
@@ -1690,6 +1695,47 @@ pub(crate) fn upgrade_as_build_for_test(
 
 #[cfg(test)]
 pub(crate) fn drop_read_membership_for_test(connection: &Connection) {
+    connection
+        .execute_batch(
+            "DROP INDEX IF EXISTS knowledge_world_nodes_by_degree;
+         DROP INDEX IF EXISTS knowledge_world_nodes_by_identity;
+         DROP INDEX IF EXISTS knowledge_world_nodes_search;
+         DROP INDEX IF EXISTS knowledge_world_claims_by_endpoint_count;
+         DROP INDEX IF EXISTS knowledge_world_claims_by_status;
+         DROP INDEX IF EXISTS knowledge_world_claims_facts_by_node;
+         DROP INDEX IF EXISTS knowledge_world_claims_by_recorded;
+         DROP INDEX IF EXISTS knowledge_world_claims_search;
+         DROP INDEX IF EXISTS knowledge_growth_events_by_subject;
+         DROP INDEX IF EXISTS knowledge_growth_events_by_record_kind;",
+        )
+        .unwrap();
+    for (table, column) in [
+        ("knowledge_world_nodes", "degree"),
+        ("knowledge_world_nodes", "identity_keys"),
+        ("knowledge_world_nodes", "search_text"),
+        ("knowledge_world_claims", "source_node_id"),
+        ("knowledge_world_claims", "target_node_id"),
+        ("knowledge_world_claims", "endpoint_count"),
+        ("knowledge_world_claims", "search_text"),
+    ] {
+        let has_col: bool = connection
+            .query_row(
+                &format!(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('{table}') WHERE name='{column}')"
+                ),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        if has_col {
+            connection
+                .execute_batch(&format!("ALTER TABLE {table} DROP COLUMN {column};"))
+                .unwrap();
+        }
+    }
+    connection
+        .execute_batch("UPDATE knowledge_schema SET version=17 WHERE id=1 AND version=18;")
+        .unwrap();
     if connection.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('knowledge_asset_price_points') WHERE name='close_value')", [], |r| r.get::<_, bool>(0)).unwrap() {
         connection.execute_batch("ALTER TABLE knowledge_asset_price_points DROP COLUMN close_value;").unwrap();
     }

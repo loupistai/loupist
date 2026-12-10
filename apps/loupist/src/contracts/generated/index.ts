@@ -56,6 +56,7 @@ export type * from "./commands/knowledge/world_corrections";
 export type * from "./commands/knowledge/world_entity_corrections";
 export type * from "./commands/knowledge/world_restore";
 export type * from "./commands/knowledge/world_schema";
+export type * from "./commands/knowledge/world_setup";
 export type * from "./commands/knowledge/world_storage";
 export type * from "./commands/legacy_holdings";
 export type * from "./commands/power";
@@ -159,3 +160,5 @@ export type * from "./store/scripts";
 export type * from "./store/user_context";
 export type * from "./updater";
 export type * from "./web/browser";
+
+export const MAX_TRIGGER_AGENT_RUNS_PER_DAY = 12;

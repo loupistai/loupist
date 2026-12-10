@@ -132,7 +132,7 @@ error. The date is the first chip in the tray and never folds: its label reopens
 panel, × removes it, and Backspace in an empty composer removes it after every other
 chip. It changes the placeholder, stays in the Chat's draft for follow-ups until
 removed, and is sent as `as_of`, never as selected context. Queued messages keep
-their own date and editing a sent message reopens it with its date. The request
+their own date. The request
 shows an "As of {date}" tag above its bubble and the answer a "Known as of {date}"
 tag in its meta line. In the answer, a step refused for the date reads "Can't look
 back to {date} · {tool}" with a neutral mark and explains why when expanded; number

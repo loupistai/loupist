@@ -79,12 +79,12 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { ChatErrorState, type ProviderErrorAction } from "./ChatErrorState";
 import { AsOfNote } from "./AsOfNote";
 import { AsOfTag } from "./ComposerAsOf";
-import { ResearchSessionLink, type ResearchSessionLinkProps } from "./ThreadLink";
+import { ResearchSessionBatch, ResearchSessionLink, type ResearchSessionLinkProps } from "./ThreadLink";
 import { ThreadCards } from "./ThreadCards";
 import type { LoupistAvatarId } from "../../contracts/loupist";
 import { BotHandoffOpening, HandoffNote } from "./HandoffNote";
 import { DeepResearchAfter, DeepResearchPlanLink } from "./DeepResearchControls";
-import { parseDeepReply, resolveDeepPlanPath } from "./deepResearch";
+import { deepReport, parseDeepReply, resolveDeepPlanPath } from "./deepResearch";
 
 const t = i18n.getFixedT(null, "chat");
 const tUsage = i18n.getFixedT(null, "settings", "usage");
@@ -221,11 +221,12 @@ type Props = {
   /** Its skip was asked for and has not resolved yet. */
   skippingSave?: boolean;
   answerSlice?: AnswerSlice;
-  steerState?: "queued" | "delivered";
   /** Set on the latest finished answer: follow-up questions go into the composer. */
   onNextStep?: (question: string) => void;
   /** Puts text into this Chat's composer; never sends (Ask again on a setup card or a failed card). */
   onFillComposer?: (text: string) => void;
+  /** Unsent composer text. Compare results appends to it. */
+  composerText?: () => string;
   /** The user's message this answer replies to, which a setup card offers to ask again. */
   previousQuestion?: string;
   onReadWorldJob?: (jobId: string) => Promise<GraphJobView>;
@@ -241,9 +242,6 @@ type Props = {
   mentionPlugins?: ReadonlyArray<{ id: string; name: string }>;
   /** The user prompt identifies this reply before its streamed message ID is known. */
   sourceMessageId?: string;
-  onEditUser?: (message: ChatMessage) => void;
-  /** Editing waits for the running reply; the control stays in place so the thread does not jump when it ends. */
-  editDisabled?: boolean;
   /** Edit forks (X18): show the version of the chat before or after this message's version. */
   onEarlierVersion?: () => void;
   onLaterVersion?: () => void;
@@ -334,9 +332,9 @@ function ChatMessageCardComponent({
   onSkipSave,
   skippingSave = false,
   answerSlice,
-  steerState = message.steer ? "delivered" : undefined,
   onNextStep,
   onFillComposer,
+  composerText,
   previousQuestion,
   onReadWorldJob,
   onWorldChanged,
@@ -346,8 +344,6 @@ function ChatMessageCardComponent({
   mentionSkills = [],
   mentionPlugins = [],
   sourceMessageId,
-  onEditUser,
-  editDisabled = false,
   onEarlierVersion,
   onLaterVersion,
   onRetry,
@@ -448,6 +444,9 @@ function ChatMessageCardComponent({
       },
     }
     : undefined;
+  const userCopyText = message.role === "user"
+    ? (message.handoff_action ? t("handoff.choseLink") : message.content) || message.attachments?.map((file) => file.filename).join("\n")
+    : undefined;
   const copyText = settled
     ? (isLearningHandoff ? (publicMessageText(message, handoffExportContext) || null) : settled.copyText)
     : null;
@@ -472,10 +471,8 @@ function ChatMessageCardComponent({
   const markdownDocuments = (settledMessage?.artifact_refs ?? []).filter((artifact) => artifact.kind === "markdown");
   // Match the finished deep research report by exact (artifact_id, revision, digest), preserving all other documents/revisions.
   const deep = settledMessage ? parseDeepReply(settledMessage.deep) : undefined;
-  const report = deep?.outcome === "finished" ? markdownDocuments.at(-1) : undefined;
-  const sameArtifactRef = (left: ChatArtifactRef, right: ChatArtifactRef) =>
-    left.artifact_id === right.artifact_id && left.revision === right.revision && left.digest === right.digest;
-  const documents = report ? markdownDocuments.filter((artifact) => !sameArtifactRef(artifact, report)) : markdownDocuments;
+  const report = deep ? deepReport(settledMessage) : undefined;
+  const documents = markdownDocuments.filter(artifact => artifact !== report);
   const planPath = resolveDeepPlanPath(message.progress);
   const deepAfterRow = deep ? <DeepResearchAfter deep={deep} report={report} chatId={chatId} planPath={planPath} continueBlocked={deepContinueBlocked}
     keepLearningBlocked={deepKeepLearningBlocked}
@@ -570,7 +567,7 @@ function ChatMessageCardComponent({
           {documents.map((artifact) => (
             <button className="message-output-card" type="button" key={`${artifact.artifact_id}:${artifact.revision}:${artifact.digest}`} aria-label={t("chatMessageCard.openDocument", { title: artifact.title })} disabled={!go} onClick={() => go?.({ kind: "artifact", artifact, threadId: chatId, pinned: true })}>
               <FileTextIcon aria-hidden="true" />
-              <span><strong>{artifact.title}</strong><small>{t("chatMessageCard.document")}</small></span>
+              <span><strong>{artifact.title}</strong><small>{t(deep && (message.status === "aborted" || message.status === "error") ? "artifactContent.localDraft" : "chatMessageCard.document")}</small></span>
             </button>
           ))}
         </div>
@@ -588,9 +585,10 @@ function ChatMessageCardComponent({
       {bridge ? connectionSetups.map(block => <TurnBlock key={block.key} kind="card">
         <ConnectionSetupCard bridge={bridge} loupistId={loupistId} entryId={block.entryId} onAskAgain={askAgain} />
       </TurnBlock>) : null}
-      {settledMessage ? researchSessions?.map(session => <TurnBlock key={session.chatId} kind="card">
-        <ResearchSessionLink {...session} />
-      </TurnBlock>) : null}
+      {settledMessage && researchSessions?.length ? <TurnBlock kind="card">
+        {researchSessions.length === 1 ? <ResearchSessionLink {...researchSessions[0]} />
+          : <ResearchSessionBatch sessions={researchSessions} onCompare={onFillComposer} composerText={composerText} />}
+      </TurnBlock> : null}
       {deliverableShelf}
 
       {/* Sent images are thumbnails above the text (SentImages); other files stay as rows. */}
@@ -631,12 +629,15 @@ function ChatMessageCardComponent({
     />
   </ReplySaveSlot> : null;
   const showActionMenu = Boolean(settled && (copyText !== null || (!bot && hasDetails)));
+  const copyButton = (text: string, label: string, copiedLabel: string) => (
+    <AnswerActionTooltip label={copyState === "copied" ? t("chatMessageCard.copied") : label}>
+      <button type="button" aria-label={copyState === "copied" ? copiedLabel : label} onClick={() => { void copy(text); }}>
+        {copyState === "copied" ? <CheckIcon /> : <CopyIcon />}
+      </button>
+    </AnswerActionTooltip>
+  );
   const copyAction = copyText !== null || showActionMenu ? <div className="message-actions" data-print="omit">
-    {copyText !== null ? <AnswerActionTooltip label={copyState === "copied" ? t("chatMessageCard.copied") : t("chatMessageCard.copyAnswer")}>
-      <button type="button" aria-label={copyState === "copied" ? t("chatMessageCard.answerCopied") : t("chatMessageCard.copyAnswer")} onClick={() => {
-        void copy(copyText);
-      }}>{copyState === "copied" ? <CheckIcon /> : <CopyIcon />}</button>
-    </AnswerActionTooltip> : null}
+    {copyText !== null ? copyButton(copyText, t("chatMessageCard.copyAnswer"), t("chatMessageCard.answerCopied")) : null}
     {showActionMenu ? <DropdownMenu>
       <AnswerActionTooltip label={t("chatMessageCard.answerMenu")}>
         <DropdownMenuTrigger asChild><button type="button" data-answer-menu aria-label={t("chatMessageCard.answerMenu")}><MoreHorizontalIcon /></button></DropdownMenuTrigger>
@@ -674,7 +675,7 @@ function ChatMessageCardComponent({
         <ChatErrorState kind={settled.runState.failure} retryInSeconds={settled.runState.retryInSeconds} provider={providerName ?? t("chatError.yourProvider")}
           fallback={failureMessages()[settled.runState.failure] ?? failureMessages().other} onRetry={onRetry}
           onProviderAction={onProviderAction ? (action) => onProviderAction(action, message.execution_model?.provider) : undefined} />
-        {settled.runState.kept ? <p className="message-run-state-kept">{t("chatMessageCard.failedKept")}</p> : null}
+        {settled.runState.keptLabel && <p className="message-run-state-kept">{settled.runState.keptLabel}</p>}
         {scheduledRetry && bridge ? <RunScheduledAgain bridge={bridge} loupistId={loupistId} request={scheduledRetry} /> : null}
       </> : <>
         <p>{settled.runState.label}</p>
@@ -683,6 +684,7 @@ function ChatMessageCardComponent({
       </>}
     </div>
   ) : null;
+  const checkLimit = message.checks_overflow && <p>{t("artifactContent.checkLimit")}</p>;
   const asOfNote = message.role === "assistant" && complete && message.as_of_report ? <AsOfNote report={message.as_of_report} loupistName={loupistName} /> : null;
   const nextSteps = message.role === "assistant" && complete && onNextStep ? <NextSteps loupistId={loupistId} chatId={chatId} messageId={message.id} onAsk={onNextStep} /> : null;
 
@@ -723,6 +725,7 @@ function ChatMessageCardComponent({
               {memoryRow}
             </> : null}
           </TurnFooter>
+          {checkLimit}
           {asOfNote}
           {nextSteps}
         </div>
@@ -742,7 +745,7 @@ function ChatMessageCardComponent({
 
   return <>
     <article ref={article} data-message-id={message.id} data-latest={latest || undefined} data-entering={entering || undefined} data-turn-message="" data-phase={message.role === "assistant" ? phase : undefined}
-      data-answer-id={answerSlice ? message.id : undefined} data-answer-segment={answerSlice ? "final" : undefined} data-steer-state={steerState}
+      data-answer-id={answerSlice ? message.id : undefined} data-answer-segment={answerSlice ? "final" : undefined} data-steer-state={message.steer ? "delivered" : undefined}
       className={`message ${message.role} ${message.status ?? ""}`}>
       <div className="message-meta">
         {showIdentity ? <>
@@ -773,7 +776,6 @@ function ChatMessageCardComponent({
           </MessageContent>
         </Message>
       ) : null}
-      {steerState === "queued" ? <p className="steer-meta">{t("chatSteer.queuedMeta")}</p> : null}
       {message.role === "user" && message.handoff_action && message.handoff_note ? <HandoffNote note={message.handoff_note} fromLink /> : null}
       {transcript}
       {extras}
@@ -799,10 +801,12 @@ function ChatMessageCardComponent({
           {runState}
         </> : null}
       </TurnFooter> : null}
+      {checkLimit}
       {asOfNote}
       {nextSteps}
-      {message.role === "user" && !message.steer && (onEditUser || onEarlierVersion || onLaterVersion) ? <div className="message-actions message-action-bar" data-print="omit">
-        {onEditUser ? <button type="button" aria-label={t("chatMessageCard.editMessage")} title={editDisabled ? t("chatMessageCard.afterCurrentReply") : t("chatMessageCard.edit")} disabled={editDisabled} onClick={() => onEditUser(message)}>{t("chatMessageCard.edit")}</button> : null}
+      {message.role === "user" && !message.steer && (userCopyText || onEarlierVersion || onLaterVersion) ? <div className="message-actions message-action-bar" data-print="omit">
+        {userCopyText ? copyButton(userCopyText, t("chatMessageCard.copy"), t("chatMessageCard.copied")) : null}
+        {copyState === "failed" ? <span role="alert">{t("chatMessageCard.copyMessageFailed")}</span> : null}
         {onEarlierVersion ? <button type="button" className="message-version-link" onClick={onEarlierVersion}>{t("chatBranch.earlierVersion")}</button> : null}
         {onLaterVersion ? <button type="button" className="message-version-link" onClick={onLaterVersion}>{t("chatBranch.laterVersion")}</button> : null}
       </div> : null}

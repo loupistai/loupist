@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { App } from "../../App";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { PreviewBridge, prepareFixture } from "../../preview/fixtures";
-import { openApp } from "../renderApp";
+import { newChatButton, openApp } from "../renderApp";
 
 describe("Loupist · Model changes (W17.5)", () => {
   it("shows the default-changed line once and acknowledges it when the picker opens", async () => {
@@ -36,6 +36,28 @@ describe("Loupist · Model changes (W17.5)", () => {
     await waitFor(() => expect(send).toHaveBeenCalled());
     expect(ack).toHaveBeenCalledWith({ id: "notice-2" });
     expect(send.mock.calls[0][0]).toMatchObject({ model_profile_id: "", run_options: {} });
+  });
+
+  it("does not flash the default-changed line while a new Research Session is typed or sent", async () => {
+    const user = userEvent.setup();
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    bridge.setDefaultModelChange("loupist-quality", { id: "notice-fresh", previous: { id: "old", name: "Grok 4.7", provider: "xai", model: "grok-4.7" }, current: { id: "model-test", name: "Deep Research Max Preview (Apr-21-2026)", provider: "openai", model: "deep-research-max" } });
+    const ack = vi.spyOn(bridge, "modelNoticeAck");
+    const send = vi.spyOn(bridge, "chatSend");
+    await openApp(bridge);
+    await user.click(newChatButton());
+    expect(await screen.findByRole("heading", { name: "Untitled research session", level: 1 })).toBeVisible();
+    expect(document.querySelector(".model-notice-line")).toBeNull();
+    const composer = screen.getByRole("textbox", { name: "Message Loupist" });
+    await user.type(composer, "Compare the margins");
+    expect(document.querySelector(".model-notice-line")).toBeNull();
+    composer.focus();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    await screen.findByText("Response complete.");
+    expect(document.querySelector(".model-notice-line")).toBeNull();
+    expect(ack).not.toHaveBeenCalled();
   });
 
   // W17.5: Rust retries a retired model once with the default model inside the turn. The renderer never resends.

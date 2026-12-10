@@ -47,8 +47,7 @@ export const mainTab = async (name: RegExp) => {
     if (!document.querySelector(".loupist-header-identity")) fireEvent.click(screen.getByRole("button", { name: "Back" }));
     fireEvent.click(headerAction("Loupist settings"));
     const page = await screen.findByRole("region", { name: "Loupist settings" });
-    fireEvent.click(page.querySelector('[data-loupist-section="capabilities"] > summary')!);
-    fireEvent.click(page.querySelector('[data-loupist-section="workspace"] > summary')!);
+    fireEvent.click(within(page).getByRole("button", { name: "Skills & connections" }));
     return page;
   }
   if (label === "Connections") {

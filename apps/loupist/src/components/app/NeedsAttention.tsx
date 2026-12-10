@@ -59,6 +59,18 @@ export function attentionWhat(item: AttentionItem) {
       const days = item.daysUntilDue;
       return t(days !== undefined && days < 0 ? "attention.checkLate" : "attention.checkDue", { day: due ? dueDay(due, days) : "", title: item.title });
     }
+    case "accountAttention": {
+      const key = item.accountIssue === "needs_reconnect"
+        ? "attention.accountNeedsReconnect"
+        : item.accountIssue === "plan_limit"
+          ? "attention.accountPlanLimit"
+          : item.accountIssue === "plan_not_eligible"
+            ? "attention.accountPlanNotEligible"
+            : item.accountIssue === "out_of_credit"
+              ? "attention.accountOutOfCredit"
+              : "attention.accountDisconnected";
+      return t(key, { name: item.title });
+    }
   }
 }
 
@@ -92,6 +104,7 @@ function ReviewCard({ item, bridge }: { item: AttentionItem; bridge: LoupistBrid
 function dismissLabel(item: AttentionItem, visit?: number) {
   switch (item.kind) {
     case "savedKeyPermission":
+    case "accountAttention":
     case "approval":
     case "interactiveApproval":
     case "question": return null;
@@ -106,16 +119,23 @@ function dismissLabel(item: AttentionItem, visit?: number) {
   }
 }
 
+function accountAction(item: AttentionItem) {
+  if (item.kind !== "accountAttention") return null;
+  return t("attention.accountReconnectNamed", { name: item.title });
+}
+
 function WorklistRow({ item, owner, disabled, onReview, onDismiss }: {
   item: AttentionItem; owner: string; disabled: boolean;
   onReview: () => void; onDismiss: () => void;
 }) {
   const visit = useCurrentVisit(item.loupistId)?.id;
   const label = dismissLabel(item, visit);
+  const action = accountAction(item);
   return <li className="needs-attention-item" data-worklist-key={attentionKey(item)}>
     <button type="button" className="needs-attention-row" data-kind={item.kind} disabled={disabled} onClick={onReview}>
       <small>{owner}</small><span>{attentionWhat(item)}</span>
     </button>
+    {action ? <Button type="button" size="sm" disabled={disabled} onClick={onReview}>{action}</Button> : null}
     {label && <Button type="button" size="sm" variant="ghost" className="needs-attention-dismiss" disabled={disabled}
       onClick={onDismiss}>{label}</Button>}
   </li>;

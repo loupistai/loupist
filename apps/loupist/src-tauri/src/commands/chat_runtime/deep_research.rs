@@ -81,7 +81,6 @@ pub(super) fn continue_request(
     Ok(InteractiveChatSendRequest {
         turn,
         replace_last_exchange: None,
-        edit_message_id: None,
         continue_from: Some(reply.id.clone()),
     })
 }
@@ -94,7 +93,7 @@ fn continuable_reply(chat: &ChatSession) -> Result<(ChatDeepResearch, &ChatMessa
         .iter()
         .rfind(|message| message.role == crate::domain::ChatRole::Assistant)
         .filter(|message| !message.is_bot_post());
-    match reply.and_then(|reply| reply.deep.map(|deep| (deep, reply))) {
+    match reply.and_then(|reply| reply.deep.clone().map(|deep| (deep, reply))) {
         Some((deep, _)) if deep.outcome == DeepResearchOutcome::Finished => {
             Err(CommandError::invalid(
                 "this deep research reply finished; there is nothing to continue",
@@ -147,7 +146,7 @@ fn active_plan(chat: &ChatSession, reply: &ChatMessage) -> Option<String> {
 }
 
 const CONTINUE_EN: &str = "Continue this deep research from its plan file: keep the finished steps, go on from the first unfinished one, and read again what the report will cite.";
-const CONTINUE_KO: &str = "계획 파일에 따라 이 심층 리서치를 계속하십시오. 완료된 단계는 그대로 두고 완료되지 않은 첫 단계부터 진행하며, 보고서에 인용할 자료는 다시 읽으십시오.";
+const CONTINUE_KO: &str = "계획 파일에 따라 심층 리서치를 이어 가고 싶습니다. 아직 마치지 않은 첫 단계부터 진행하고, 보고서에 인용할 자료는 다시 확인해 주시면 좋겠습니다.";
 
 /// The host-composed Continue message. The `$deep-research` mention selects
 /// the Skill; the Skill recognizes a resume by its plan file.
@@ -202,7 +201,7 @@ mod tests {
         .settle(ChatMessageStatus::Complete);
         let mut older = reply(None);
         older.id = "reply-0".into();
-        let chat = session(vec![older, reply(Some(deep))]);
+        let chat = session(vec![older, reply(Some(deep.clone()))]);
         state.store.create_chat(&chat).unwrap();
         let stored = state.store.get_chat("chat-a").unwrap().unwrap();
         assert_eq!(stored.messages[0].deep, None);
@@ -257,7 +256,7 @@ mod tests {
             .unwrap(),
             serde_json::json!({
                 "type": "turn_budget", "run_id": "run-1",
-                "budget": {"startedAtMs": 1_732_000_000_000_i64, "limitMs": 900_000}
+                "budget": {"startedAtMs": 1_732_000_000_000_i64, "limitMs": 900_000, "elapsedMs": 0, "pausedAtMs": null}
             })
         );
     }
@@ -323,12 +322,15 @@ mod tests {
                 crate::agent_harness::snapshot("chat", &[], &[]).unwrap(),
                 None,
                 status,
-                &BTreeMap::new(),
             )
             .unwrap();
             let stored = store.get_chat(id).unwrap().unwrap();
             let reply = stored.messages.last().unwrap();
-            assert_eq!(reply.deep.map(|deep| deep.outcome), expected, "{id}");
+            assert_eq!(
+                reply.deep.clone().map(|deep| deep.outcome),
+                expected,
+                "{id}"
+            );
         }
     }
 
@@ -361,7 +363,7 @@ mod tests {
             reached_limit: false,
         }
         .settle(ChatMessageStatus::Aborted);
-        let mut stopped = reply(Some(deep));
+        let mut stopped = reply(Some(deep.clone()));
         let path = "outputs/freight/plan.md";
         stopped.progress = ChatProgressProjection::new(1)
             .with_active_plan(Some(path.into()))

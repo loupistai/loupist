@@ -9,8 +9,10 @@ the number with its unit and whose target is the `citation_url` it came from
 ([prompt rule](../agent/tools.md#tool-contracts-and-turn-preparation)). When the
 reply commits, the host normalizes the link-target aliases
 `citation_url=#evidence-<id>` and `citation_url:#evidence-<id>` to `#evidence-<id>`
-before checking or storing the answer. Only valid evidence link destinations are
-changed; code spans, fenced or indented code, labels and titles stay verbatim.
+before checking or storing the answer. If a single pair of backticks encloses
+an entire numeric link with a canonical evidence target, the host removes the
+backticks so the number can be checked and rendered as a chip. Other code spans,
+fenced or indented code, labels and titles stay verbatim.
 Reference-link definitions are normalized too. The stored answer supplies copy,
 export and completed delivery, so all see the same plain targets.
 `commands/tool_executor/number_checks.rs` then reads the answer's
@@ -28,7 +30,7 @@ plain text.
 The next reply's envelope carries `previous_reply_unlinked_figures` with each such
 number and the link it wrote, so the model can read the source again and cite it.
 A link that is not a number keeps rendering as "Source unavailable in this reply".
-A link to a read made in an earlier reply is not citable and is `unlinked` too. The answer stores at most 200 checks as
+A link to a read made in an earlier reply is not citable and is `unlinked` too. Markdown reports use the same check and repair pass. Report snapshots flag missing citation targets and indicate when figures exceed the check limit. The answer stores at most 500 checks as
 `number_checks` ([turn authority](../runtime/chat-turns.md#turn-authority-and-finalization));
 later links stay numbered citations. Host-composed and failed replies have none.
 Model text cannot set a status, and the renderer never rechecks. Each check names
@@ -492,6 +494,8 @@ bare fraction, no ×/÷100 conversion is tried, and a line unit that would need 
 guess is refused. Only originals count: a filing, data read or fetched page, or a
 `calculate` result over one, whose computed value also confirms a number. Search
 snippets, Memory reads and the model's own text never do.
+
+Chat answers and Markdown reports retain `checks_overflow` when later figures exceed the 500-check limit. Readers see the coverage note with the answer or report.
 
 ### When a number is missing
 

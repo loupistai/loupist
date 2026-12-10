@@ -214,6 +214,7 @@ describe("Loupist · Shell and Loupist", () => {
     const bridge = await openApp();
     const remove = vi.spyOn(bridge, "loupistDelete");
     await user.click(await mainTab(/Loupist settings/));
+    await user.click(screen.getByRole("button", { name: "Your workspace folder" }));
     expect(screen.getByLabelText("Workspace folder")).toHaveTextContent("/Users/research/Quality Compounder");
     await user.click(screen.getByRole("button", { name: "Remove Loupist" }));
     await user.click(within(screen.getByRole("dialog", { name: "Remove Loupist?" })).getByRole("button", { name: "Remove Loupist" }));

@@ -6,6 +6,9 @@ import userEvent from "@testing-library/user-event";
 import { MockLoupistBridge } from "../bridge/mockBridge";
 import type { LoupistUIMessage } from "../chat/ai-sdk";
 import { MOCK_LOUPISTS } from "../bridge/mock/fixtures";
+import type { ChatDraft } from "../app/useChatDrafts";
+import { composerChipInlineText, quoteChip } from "../chat/composerChips";
+import { validInlineReferences } from "../chat/composerInlineReferences";
 import type { ChatMessage, ChatThread } from "../types";
 import { TooltipProvider } from "./ui/tooltip";
 import { ChatView } from "./ChatView";
@@ -14,7 +17,7 @@ import { renderWithOpen, destinations } from "../test/open";
 import { evidenceFixture } from "../test/evidenceFixtures";
 
 const actions = vi.hoisted(() => ({
-  submit: vi.fn(), steer: vi.fn(), abort: vi.fn(), retryLast: vi.fn(),
+  submit: vi.fn(), abort: vi.fn(), retryLast: vi.fn(),
 }));
 
 vi.mock("../chat/useLoupistChat", () => ({
@@ -200,7 +203,7 @@ it.each([false, true])("queues a retry while offline and keeps the saved exchang
   }
 });
 
-it("retries the stopped exchange without applying an open edit", async () => {
+it("retries the stopped exchange with its original request", async () => {
   const props = viewProps([
     { id: "earlier", role: "user", content: "Use annual reports", created_at: "2026-10-31T00:00:00Z" },
     { id: "earlier-reply", role: "assistant", content: "Annual reports selected", status: "complete", created_at: "2026-10-31T00:00:02Z" },
@@ -212,15 +215,10 @@ it("retries the stopped exchange without applying an open edit", async () => {
   const pair = { user_message_id: "question", assistant_message_id: "stopped" };
   actions.retryLast.mockReset().mockResolvedValue({ prompt: "Compare margins", files: [], replaceLastExchange: pair });
   actions.submit.mockResolvedValue({ accepted: true, runId: "new-run" });
-  const branch = vi.spyOn(props.bridge, "chatBranch");
   render(<TooltipProvider><ChatView {...props} /></TooltipProvider>);
-  await userEvent.click(screen.getAllByRole("button", { name: "Edit message" })[0]!);
-  expect(composer()).toHaveValue("Use annual reports");
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(actions.submit).toHaveBeenCalledOnce());
   expect(actions.submit.mock.calls[0]?.[11]).toEqual(pair);
-  expect(branch).not.toHaveBeenCalled();
-  expect(composer()).toHaveValue("Use annual reports");
 });
 
 it("does not draw a running session when the one just opened is not in the list yet", () => {
@@ -474,6 +472,46 @@ describe("a research session Bot handed off", () => {
     ]);
   });
 
+  it("keeps an unsent Bot draft and its inline reference when Compare results adds its request", async () => {
+    const props = sessionProps("done");
+    const [bot, sample] = props.threads;
+    const chip = quoteChip("figures", "Q3 margin");
+    const token = composerChipInlineText(chip);
+    const notes = `Unsent research notes. Keep my original question and figures. ${token}`;
+    const start = notes.indexOf(token);
+    const draft: ChatDraft = {
+      prompt: notes, pins: [], files: [], chips: [chip],
+      inlineReferences: [{ key: `chip:${chip.key}`, kind: "quote", text: token, start, end: start + token.length }],
+    };
+    const reply: ChatMessage = {
+      id: "batch", role: "assistant", status: "complete", content: "I opened both sessions.", created_at: result.created_at,
+      research_sessions: [
+        { chatId: "child-a", handoffId: "handoff-a", title: "HBM" },
+        { chatId: "child-b", handoffId: "handoff-b", title: "DRAM" },
+      ],
+    };
+    const child = (id: string, handoffId: string, title: string): ChatThread => ({
+      ...sample!, id, home: false, title, messages: [],
+      research_handoff: { handoffId, status: "done", createdAtMs: 1 },
+    });
+    render(<TooltipProvider><ChatView {...props} activeThreadId={bot!.id} threads={[
+      { ...bot!, messages: [reply] }, child("child-a", "handoff-a", "HBM"), child("child-b", "handoff-b", "DRAM"),
+    ]} initialPrompt={notes} draft={draft} onDraftChange={(prompt) => { draft.prompt = prompt; }} /></TooltipProvider>);
+    const field = composer();
+    expect(field).toHaveValue(notes);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Compare results" }));
+    expect(field.value.startsWith(`${notes}\n\n`)).toBe(true);
+    expect(field.value).toContain("handoff-a, handoff-b");
+    expect(validInlineReferences(field.value, draft.inlineReferences ?? [])).toEqual(draft.inlineReferences);
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+    await user.type(field, " Edited.", { skipClick: true });
+    expect(field.value.startsWith(notes)).toBe(true);
+    expect(field.value).toContain("Edited.");
+    expect(field.value).toContain("handoff-a, handoff-b");
+  });
+
   it("joins the run while the session is shown and leaves it, still running, when Bot is shown again", async () => {
     const release = vi.fn();
     const watch = vi.fn<NonNullable<ComponentProps<typeof ChatView>["onWatchHostedRun"]>>((_threadId, onPhase) => { onPhase("live"); return release; });
@@ -488,19 +526,11 @@ describe("a research session Bot handed off", () => {
     expect(watch).toHaveBeenCalledOnce();
   });
 
-  it("guides the run from the composer while joining, with no model chosen, and stops it by its id", async () => {
+  it("stops a joined run by its id with no model chosen", async () => {
     const user = userEvent.setup();
-    actions.steer.mockImplementation(async (prompt, clientId) => ({
-      message_id: "guide", prompt, created_at: "2026-11-18T09:02:00Z", mode: "steer",
-      steering: { clientId, runId: RUN, answerId: "result", answerByteOffset: 0, deliveryState: "delivered" },
-    }));
     const props = sessionProps("running", vi.fn(() => () => {}));
     const abort = vi.spyOn(props.bridge, "chatAbort").mockResolvedValue();
     render(<TooltipProvider><ChatView {...props} /></TooltipProvider>);
-    await user.type(composer(), "Focus on Samsung too.");
-    await user.click(screen.getByRole("button", { name: "Guide now" }));
-    await waitFor(() => expect(actions.steer).toHaveBeenCalledExactlyOnceWith("Focus on Samsung too.", expect.any(String), RUN));
-    await waitFor(() => expect(document.querySelector('[data-steer-state="delivered"]')).toHaveTextContent("Focus on Samsung too."));
     expect(actions.submit).not.toHaveBeenCalled();
     await waitFor(() => expect(composer()).toHaveValue(""));
     await user.click(screen.getByRole("button", { name: "Stop response" }));
@@ -575,7 +605,7 @@ it("uses Schedule's localized title on Bot cards and keeps a custom task with th
   }
 });
 
-it("keeps finished answers readable during a run and disables editing", async () => {
+it("keeps finished answers readable during a run without editing controls", async () => {
   const created_at = "2026-10-03T00:00:00Z";
   const source = evidenceFixture({ id: "ev_filing", title: "Annual filing", excerpt: "The closing price was $42.30." });
   const props = viewProps([
@@ -594,9 +624,7 @@ it("keeps finished answers readable during a run and disables editing", async ()
   expect(await screen.findByText("Looking at last year.")).toBeVisible();
   await user.click(earlier.getByRole("button", { name: "Copy answer" }));
   expect(await navigator.clipboard.readText()).toContain("$42.30");
-  const edit = screen.getAllByRole("button", { name: "Edit message" })[0]!;
-  expect(edit).toBeDisabled();
-  expect(edit).toHaveAttribute("title", "Available when the current reply finishes.");
+  expect(screen.queryByRole("button", { name: "Edit message" })).toBeNull();
   await user.click(earlier.getByTestId("number-chip"));
   expect(await screen.findByRole("dialog")).toHaveTextContent("Annual filing");
   await user.keyboard("{Escape}");

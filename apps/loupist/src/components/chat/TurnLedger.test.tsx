@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
+import "../../styles/chat.css";
 import type { ChatEvidenceRef, ChatMessage, ChatProgress, ChatProgressItem } from "../../types";
 import { deriveTurnView } from "../../chat/turnView";
 import { hundredSteps, ownerTrail } from "../../preview/fixtures/ownerTrail";
@@ -41,6 +42,21 @@ const group = (scope: ParentNode, name: string | RegExp) => {
 };
 const region = (fold: Element) => document.getElementById(fold.getAttribute("aria-controls")!)!;
 const actions = (scope: ParentNode) => all(scope, "[data-testid=chat-progress-action]").map((action) => action.textContent);
+
+/** The declared value of one property, matching a selector or one part of a comma list. */
+function declared(selector: string, property: string) {
+  let value = "";
+  for (const sheet of document.styleSheets) {
+    let rules: CSSRuleList;
+    try { rules = sheet.cssRules; } catch { continue; }
+    for (const rule of rules) {
+      if (!(rule instanceof CSSStyleRule) || !rule.selectorText.split(",").some((part) => part.trim() === selector)) continue;
+      const next = rule.style.getPropertyValue(property);
+      if (next) value = next;
+    }
+  }
+  return value;
+}
 
 afterEach(async () => { await i18n.changeLanguage("en"); });
 
@@ -271,6 +287,57 @@ describe("what did not work", () => {
     expect(within(row!).getByText("Failed")).toBeVisible();
     expect(within(row!).getByText("Korea Investment")).toBeVisible();
     expect(within(row!).getByText("The source could not be reached. The answer does not use this.")).toHaveAttribute("data-trail-outcome", "unused");
+  });
+
+  it("lines a failed step up with the completed steps above it", async () => {
+    const evidence = {
+      id: `ev_${"a".repeat(32)}`, title: "A table", kind: "original", tool_name: "run_python", retrieved_at: "2026-11-13T02:00:00Z",
+      excerpt: "rows", excerpt_truncated: false, content_sha256: "b".repeat(64), warnings: [],
+    } as ChatEvidenceRef;
+    const { container } = render(ledger([
+      step("run_python", { category: "compute", operation: "execute", finishedAtMs: AT + 5_000, resultIds: [evidence.id] }),
+      step("run_python", { category: "compute", operation: "execute", finishedAtMs: AT + 9_000 }),
+      step("read", { category: "files", operation: "read", status: "failed", failureReason: "invalid_input" }),
+    ], "complete", { evidence_refs: [evidence] }));
+    const user = userEvent.setup();
+    await user.click(toggle());
+    await user.click(group(container, "Computed 2 times"));
+    const [inspectable, plain] = rowsIn(region(group(container, "Computed 2 times")));
+    const failed = container.querySelector<HTMLElement>("[data-trail-kind=problem] [data-testid=chat-progress-row]")!;
+    const failedGroup = failed.closest<HTMLElement>("[data-trail-kind=problem]")!;
+    expect(failedGroup).toHaveAttribute("data-single");
+    expect(inspectable!.querySelector("[data-testid=chat-progress-action]")!.tagName).toBe("BUTTON");
+    expect(failed.querySelector("[data-testid=chat-progress-action]")!.tagName).toBe("SPAN");
+    expect(plain!.querySelector("[data-testid=chat-progress-action]")!.tagName).toBe("SPAN");
+
+    // content-visibility on .reply-row leaves jsdom with no used padding, so the button and the span are measured outside the row.
+    const probe = document.createElement("div");
+    probe.innerHTML = `<button class="chat-progress-action chat-progress-inspect" type="button">Ran Python</button><span class="chat-progress-action">Read a file</span>`;
+    document.body.appendChild(probe);
+    const [button, span] = [probe.querySelector("button")!, probe.querySelector("span")!];
+    expect(getComputedStyle(button).paddingLeft).toBe("0px");
+    expect(getComputedStyle(span).paddingLeft).toBe("0px");
+    expect(getComputedStyle(button).marginLeft).toBe("0px");
+    expect(getComputedStyle(button).borderLeftWidth).toBe("0px");
+    probe.remove();
+    expect(declared(".chat-progress-action", "padding")).toBe("0");
+    expect(declared(".chat-progress-inspect", "padding")).toBe("0");
+    expect(declared(".chat-progress-inspect", "appearance")).toBe("none");
+    // The lone failed row and the opened group's rows use one glyph inset: chevron width + gap.
+    const glyphInset = "calc(var(--gg-space-3) + var(--gg-space-2))";
+    expect(declared(".trail-group[data-single]", "padding-left")).toBe(glyphInset);
+    expect(declared(".trail-group-items", "padding-left")).toBe("var(--gg-space-4)");
+    expect(declared(".trail-group-items", "margin-left")).toBe("calc(var(--gg-space-3) + var(--gg-space-2) - var(--gg-space-4))");
+    // The cause sits on the verb's column, one trail-gap under the row, not in the 8px column gap.
+    const detail = failed.querySelector(".chat-progress-failed-detail")!;
+    const detailRule = ".trail-row > .chat-progress-failed-detail";
+    expect(detail.parentElement).toBe(failed);
+    expect(detail.previousElementSibling).toHaveClass("chat-progress-copy");
+    expect(declared(detailRule, "margin")).toBe("0");
+    expect(declared(detailRule, "padding")).toBe("0");
+    expect(declared(detailRule, "grid-column")).toBe("2 / -1");
+    expect(declared(".trail-row", "row-gap")).toBe("2px");
+    expect(detail).toHaveTextContent("The source did not accept one of the request's values. The answer does not use this.");
   });
 
   it("says a path rule's own explanation for a refused step", async () => {

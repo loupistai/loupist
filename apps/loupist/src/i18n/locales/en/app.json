@@ -160,6 +160,7 @@
     "sessions": "Research sessions",
     "allSessions": "All sessions ({{formattedCount}})",
     "sessionsEmpty": "Start a new research session to dig into one question. Scheduled runs stay in Schedule unless you continue them.",
+    "sessionsEmptyDeep": "No deep research sessions yet.",
     "sessionsEmptyScheduled": "No scheduled sessions yet.",
     "sessionsEmptyAll": "No research sessions yet.",
     "sessionFilterAria": "Filter research sessions: {{filter}}",
@@ -330,7 +331,14 @@
     "triggerUpdate": "Update {{title}}?",
     "offer": "Turn on {{title}}?",
     "watchQuiet": "{{title}} has been quiet",
-    "watchLoud": "{{title}} is notifying often"
+    "watchLoud": "{{title}} is notifying often",
+    "accountNeedsReconnect": "Reconnect {{name}} to continue",
+    "accountPlanLimit": "{{name}} reached its plan limit",
+    "accountPlanNotEligible": "{{name}} plan does not include third-party apps",
+    "accountOutOfCredit": "{{name}} is out of credits",
+    "accountDisconnected": "Connect {{name}} to continue",
+    "accountReconnect": "Reconnect",
+    "accountReconnectNamed": "Reconnect {{name}}"
   },
   "notifications": {
     "finished": "{{loupist}} finished",

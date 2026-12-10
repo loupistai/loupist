@@ -9,6 +9,61 @@ use crate::{
     },
 };
 
+#[tokio::test]
+async fn crash_recovery_tests_deep_admission_preserves_limit_plan_and_cutoff() {
+    let fixture = AdmissionFixture::new();
+    fixture.connect(&[("openai-codex", Some("fixture"))]);
+    let mut request = fixture.request("deep-crash", "deep-session", "openai-codex/fixture");
+    request.prompt = "$deep-research earnings".into();
+    request.deep_research = Some(crate::commands::types::ChatDeepResearchRequest { minutes: 15 });
+    request.as_of = Some("2025-12-31".into());
+    let turn = fixture.admit(request);
+    let path = "outputs/earnings/plan.md";
+    let file = Path::new(&fixture.profile.workspace_root).join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, "# Earnings").unwrap();
+    let mut projection =
+        crate::chat::progress::ChatProgressProjection::new(turn.progress_started_at_ms);
+    projection.start_tool(
+        "write-plan",
+        "write",
+        &json!({"path":path}),
+        None,
+        turn.progress_started_at_ms,
+    );
+    projection.attach_activity(
+        "write-plan",
+        crate::chat::activity::ActivityReference {
+            detail_id: "b".repeat(32),
+            file_path: Some(path.into()),
+        },
+    );
+    projection.finish_tool("write-plan", false, turn.progress_started_at_ms + 1, None);
+    turn.on_event
+        .send(ChatStreamEvent::ProgressPatch {
+            run_id: turn.run_id.clone(),
+            patch: projection.take_patch().unwrap(),
+        })
+        .unwrap();
+    drop(turn);
+    fixture.state.close_for_restart_test();
+    let state = AppState::for_folder_test(fixture.root.path().join("app"));
+    let chat = state
+        .store
+        .get_chat_in_loupist(&fixture.profile.id, "deep-session")
+        .unwrap()
+        .unwrap();
+    let reply = chat.messages.last().unwrap();
+    assert_eq!(reply.status, ChatMessageStatus::Aborted);
+    assert_eq!(reply.deep.as_ref().unwrap().limit_ms, 900_000);
+    assert_eq!(
+        reply.deep.as_ref().unwrap().outcome,
+        crate::domain::DeepResearchOutcome::Stopped
+    );
+    assert_eq!(reply.progress.as_ref().unwrap().active_plan(), Some(path));
+    assert_eq!(reply.as_of.as_deref(), Some("2025-12-31"));
+}
+
 fn stopped_exchange(fixture: &AdmissionFixture) -> crate::domain::ChatSession {
     let mut stopped = chat("chat-retry-admission", &fixture.profile.id, 1);
     let mut question =
@@ -36,7 +91,6 @@ fn retry_request(
     crate::commands::types::InteractiveChatSendRequest {
         turn,
         continue_from: None,
-        edit_message_id: None,
         replace_last_exchange: Some(ChatRetryIntent {
             user_message_id: "question".into(),
             assistant_message_id: "stopped".into(),
@@ -466,41 +520,6 @@ fn interactive_send_keeps_the_flat_strict_wire_with_an_optional_retry() {
     );
     wire["unexpected"] = json!(true);
     assert!(serde_json::from_value::<InteractiveChatSendRequest>(wire).is_err());
-}
-
-#[test]
-fn wave0b_edit_archives_and_admits_in_the_same_write() {
-    let fixture = AdmissionFixture::new();
-    let stopped = stopped_exchange(&fixture);
-    let legacy =
-        crate::commands::records::prepare_chat_edit(&stopped, "question", None, 5).unwrap();
-    let legacy_dto = crate::commands::types::chat_dto(&legacy).unwrap();
-    assert!(legacy_dto.messages.is_empty());
-    assert_eq!(
-        legacy_dto.recovery_version_id.as_deref(),
-        Some(legacy.versions[0].id.as_str())
-    );
-    let edit = |model: &str| {
-        let mut request = retry_request(&fixture, &stopped, model);
-        request.replace_last_exchange = None;
-        request.edit_message_id = Some("question".into());
-        request.turn.prompt = "Compare cash flows".into();
-        request
-    };
-    let sink = || ChatEventSink::new(|_| Ok(()));
-    assert!(setup::admit_chat_turn(edit("missing"), sink(), &fixture.state, None).is_err());
-    assert_eq!(
-        fixture.state.store.get_chat(&stopped.id).unwrap().unwrap(),
-        stopped
-    );
-    fixture.connect(&[("openai-codex", Some("fixture"))]);
-    let admitted =
-        setup::admit_chat_turn(edit("openai-codex/fixture"), sink(), &fixture.state, None).unwrap();
-    assert!(matches!(admitted, ControlFlow::Continue(_)));
-    let saved = fixture.state.store.get_chat(&stopped.id).unwrap().unwrap();
-    assert_eq!(saved.messages.len(), 1);
-    assert_eq!(saved.messages[0].content, "Compare cash flows");
-    assert_eq!(saved.versions[0].messages, stopped.messages);
 }
 
 #[test]

@@ -2,7 +2,7 @@ import { chatTitle, scheduledSessionOrigin } from "@/app/chatTitle";
 import i18n, { useTranslation } from "@/i18n";
 import { useId, useRef } from "react";
 import { tabShortcut } from "../../app/shortcuts";
-import { CalendarClockIcon, ClockIcon, MoreHorizontalIcon, DownloadIcon, EyeOffIcon, MessageCircleIcon, PencilIcon, PrinterIcon, Trash2Icon } from "lucide-react";
+import { CalendarClockIcon, ClockIcon, MoreHorizontalIcon, DownloadIcon, EyeOffIcon, MessageCircleIcon, PencilIcon, PrinterIcon, TelescopeIcon, Trash2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { ChatThread } from "../../types";
 import { isEmptyChatThreadId } from "../../app/emptyChat";
-import { isScheduledSession } from "./loupistNavigation";
+import { isDeepResearchSession, isScheduledSession } from "./loupistNavigation";
 
 type Props = {
   iconOnly?: boolean;
@@ -39,6 +39,8 @@ export function LoupistChatItem({ iconOnly = false, thread, active, running, sav
   const continuedScheduled = Boolean(scheduledSessionOrigin(thread));
   const scheduledIcon = continuedScheduled || isScheduledSession(thread);
   const backgroundSession = !thread.home && !scheduledIcon && Boolean(thread.hide_from_recent);
+  const deep = isDeepResearchSession(thread);
+  const deepId = useId();
   const draftId = useId();
   const statusId = useId();
   const title = chatTitle(thread);
@@ -55,7 +57,7 @@ export function LoupistChatItem({ iconOnly = false, thread, active, running, sav
     : status === "finished" ? i18n.t("app:attention.finishedHidden")
       : status === "private" ? i18n.t("app:loupistChatItem.privateChat") : "";
   const draftLabel = i18n.t("app:loupistChatItem.unsentDraft");
-  const describedBy = [continuedScheduled ? originId : null, thread.home && !iconOnly ? homeDescId : null, draft ? draftId : null, statusLabel ? statusId : null].filter(Boolean).join(" ") || undefined;
+  const describedBy = [deep ? deepId : null, continuedScheduled ? originId : null, thread.home && !iconOnly ? homeDescId : null, draft ? draftId : null, statusLabel ? statusId : null].filter(Boolean).join(" ") || undefined;
   return (
     <SidebarMenuItem className="loupist-chat-row" data-testid="loupist-chat-row" data-home={thread.home || undefined}>
       <SidebarMenuButton
@@ -72,6 +74,7 @@ export function LoupistChatItem({ iconOnly = false, thread, active, running, sav
         {scheduledIcon ? <><CalendarClockIcon className="loupist-session-origin-icon" aria-hidden="true" />{continuedScheduled ? <span hidden id={originId}>{i18n.t("app:loupistChatItem.startedBySchedule")}</span> : null}</>
           : backgroundSession ? <ClockIcon className="loupist-session-origin-icon" aria-hidden="true" />
           : thread.home ? <MessageCircleIcon className="loupist-home-icon" aria-hidden="true" /> : null}
+        {deep && <><TelescopeIcon className="loupist-session-origin-icon" data-deep-session aria-hidden="true" /><span hidden id={deepId}>{i18n.t("chat:deep.name")}</span></>}
         {iconOnly ? null : thread.home ? <><span className="loupist-chat-title" data-testid="loupist-chat-title">{title}</span><span id={homeDescId} hidden>{homeDescriptor}</span><kbd className="loupist-place-key" aria-hidden="true">{tabShortcut(1)}</kbd></>
           : <span className="loupist-chat-title" data-testid="loupist-chat-title">{title}</span>}
         {draft ? <><span className="loupist-draft-dot" role="img" aria-label={draftLabel} title={draftLabel} /><span id={draftId} hidden>{draftLabel}</span></> : null}

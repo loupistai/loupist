@@ -1,13 +1,5 @@
+import { answerText } from "./turnView";
 import type { ChatControlReceipt, ChatMessage, ChatThread } from "../types";
-
-export type PendingSteer = {
-  clientId: string;
-  runId: string;
-  text: string;
-  createdAt: string;
-  queuedItemId?: string;
-  receipt?: ChatControlReceipt;
-};
 
 export type AnswerSlice = {
   text: string;
@@ -18,9 +10,9 @@ export type AnswerSlice = {
 };
 
 type DisplayMessage = { index: number; key: string; message: ChatMessage };
-type DisplaySteer = DisplayMessage & { kind: "message" | "pending_steer"; offset: number };
+type DisplaySteer = DisplayMessage & { kind: "message"; offset: number };
 export type DisplayEntry =
-  | (DisplayMessage & { kind: "message" | "pending_steer" })
+  | (DisplayMessage & { kind: "message" })
   | (DisplayMessage & { kind: "answer_segment"; slice: AnswerSlice });
 
 const encoder = new TextEncoder();
@@ -51,16 +43,11 @@ export function retainDeliveredSteering(shown: ChatMessage, stored: ChatMessage)
   };
 }
 
-function queuedSteerMessage(pending: PendingSteer): ChatMessage {
-  return { id: pending.clientId, role: "user", content: pending.text, created_at: pending.createdAt, status: "complete", steer: true };
-}
-
 /** Project one canonical answer at each interruption without changing the SDK transcript. */
 export function buildDisplayTimeline(
   messages: readonly ChatMessage[],
   messageKeys: readonly string[],
   timeline?: ChatThread["timeline"],
-  pendingSteers: readonly PendingSteer[] = [],
 ): DisplayEntry[] {
   const byId = new Map(messages.map((message, index) => [message.id, index]));
   const answerByRun = new Map(messages.flatMap((message, index) => message.run_id && message.role === "assistant"
@@ -78,13 +65,11 @@ export function buildDisplayTimeline(
   }
 
   const steersByAnswer = new Map<number, Map<string, DisplaySteer>>();
-  const placed = new Set<string>();
   const linkedSavedSteers = new Set<string>();
   const addSteer = (clientId: string, answerIndex: number, entry: Omit<DisplaySteer, "key">) => {
     const steers = steersByAnswer.get(answerIndex) ?? new Map<string, DisplaySteer>();
     steers.set(clientId, { ...entry, key: steerKey(clientId) });
     steersByAnswer.set(answerIndex, steers);
-    placed.add(clientId);
   };
   const addDelivered = (message: ChatMessage, answerIndex: number, index: number) => {
     const steering = message.steering!;
@@ -103,26 +88,6 @@ export function buildDisplayTimeline(
         addDelivered(message, answerIndex, index);
         linkedSavedSteers.add(message.id);
       }
-      // A saved steer also supersedes a local receipt if its answer is temporarily absent.
-      else placed.add(message.steering.clientId);
-    }
-  }
-
-  // A control receipt may arrive before the stream chunk. The chunk and saved
-  // message take precedence, including when finalization corrected the offset.
-  for (const pending of pendingSteers) {
-    if (placed.has(pending.clientId)) continue;
-    const answerId = pending.receipt?.steering.answerId;
-    const index = (answerId ? byId.get(answerId) : undefined) ?? answerByRun.get(pending.runId);
-    if (index === undefined) continue;
-    if (pending.receipt) {
-      addDelivered(deliveredSteerMessage(pending.receipt), index, index);
-    } else {
-      // Give the queued bubble the same slot as a delivery at the current answer boundary.
-      // The live footer follows it from the start, so it does not move out of the way on delivery.
-      addSteer(pending.clientId, index, {
-        kind: "pending_steer", index, message: queuedSteerMessage(pending), offset: encoder.encode(messages[index].content).length,
-      });
     }
   }
 
@@ -135,9 +100,17 @@ export function buildDisplayTimeline(
       result.push({ kind: "message", index, key, message });
       continue;
     }
+    const ordered = [...steers.values()].sort((left, right) => left.offset - right.offset);
+    const bytes = encoder.encode(message.content);
+    // Old offsets may describe text lost before a crash or replaced by a placeholder.
+    if ((message.status === "aborted" && !answerText(message)) || message.placeholder || ordered.some(({ offset }) => offset < 0 || offset > bytes.length || (bytes[offset] & 0xc0) === 0x80)) {
+      for (const steer of ordered) result.push(steer);
+      result.push({ kind: "message", index, key, message });
+      continue;
+    }
     let start = 0;
     let first = true;
-    for (const { offset: end, ...steer } of [...steers.values()].sort((left, right) => left.offset - right.offset)) {
+    for (const { offset: end, ...steer } of ordered) {
       if (end > start || (first && message.progress)) {
         const segmentKey = `${key}/before/${steer.key}`;
         result.push({
@@ -152,14 +125,6 @@ export function buildDisplayTimeline(
     result.push({
       kind: "answer_segment", index, key, message,
       slice: { text: sliceUtf8Bytes(message.content, start), startByte: start, first, isFinalSegment: true, segmentKey: key },
-    });
-  }
-  for (const pending of pendingSteers) {
-    if (placed.has(pending.clientId)) continue;
-    result.push({
-      kind: pending.receipt ? "message" : "pending_steer",
-      key: steerKey(pending.clientId), index: messages.length - 1,
-      message: pending.receipt ? deliveredSteerMessage(pending.receipt) : queuedSteerMessage(pending),
     });
   }
   return result;

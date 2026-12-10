@@ -11,8 +11,8 @@ const task = (patch: Partial<ScheduledTaskListItem>): ScheduledTaskListItem => (
 });
 
 it.each([
-  ["check", task({ trigger: { script: { name: "band", version: 1, sha256: "ab" }, summary: "", tools: [], args: { asset_ids: ["nvda"] }, state: "on", script_state: {}, evaluations: [], counters: { today: { day: "", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false }, approved_versions: [], stale_after_days: 5, reads_per_check: 1 } }), "check"],
-  ["failing check", task({ subjects: [{ asset: "nvda" }], trigger: { script: { name: "band", version: 1, sha256: "ab" }, summary: "", tools: [], args: {}, state: "failing", script_state: {}, evaluations: [], counters: { today: { day: "", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false }, approved_versions: [], stale_after_days: 5, reads_per_check: 1 } }), "check"],
+  ["check", task({ trigger: { fire_once: false, script: { name: "band", version: 1, sha256: "ab" }, summary: "", tools: [], args: { asset_ids: ["nvda"] }, state: "on", script_state: {}, evaluations: [], counters: { today: { day: "", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false }, approved_versions: [], stale_after_days: 5, reads_per_check: 1 } }), "check"],
+  ["failing check", task({ subjects: [{ asset: "nvda" }], trigger: { fire_once: false, script: { name: "band", version: 1, sha256: "ab" }, summary: "", tools: [], args: {}, state: "failing", script_state: {}, evaluations: [], counters: { today: { day: "", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false }, approved_versions: [], stale_after_days: 5, reads_per_check: 1 } }), "check"],
   ["watch preset", task({ preset: "price-move", subjects: [{ asset: "nvda" }] }), "watch"],
   ["custom watch", task({ subjects: [{ asset: "nvda" }] }), "watch"],
   ["daily", task({ kind: "learning" as ScheduledTaskListItem["kind"], preset: "asset-daily", subjects: [{ asset: "nvda" }] }), "daily"],
@@ -68,7 +68,7 @@ it("matches asset tasks by subject id, trigger asset_ids, or name and sorts awai
   const bySubject = task({ id: "paused", status: "paused", title: "Zeta", subjects: [{ asset: "nvda" }] });
   const byTriggerArg = task({
     id: "active-check", title: "Alpha", subjects: undefined,
-    trigger: { script: { name: "band", version: 1, sha256: "ab" }, summary: "", tools: [], args: { asset_ids: ["nvda"] }, state: "on", script_state: {}, evaluations: [], counters: { today: { day: "", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false }, approved_versions: [], stale_after_days: 5, reads_per_check: 1 },
+    trigger: { fire_once: false, script: { name: "band", version: 1, sha256: "ab" }, summary: "", tools: [], args: { asset_ids: ["nvda"] }, state: "on", script_state: {}, evaluations: [], counters: { today: { day: "", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false }, approved_versions: [], stale_after_days: 5, reads_per_check: 1 },
   });
   const byName = task({ id: "awaiting-name", status: "paused", awaiting_confirmation: true, title: "Name match", subjects: [{ name: "  nvidia corp " }] });
   const completed = task({ id: "done", status: "completed", subjects: [{ asset: "nvda" }] });

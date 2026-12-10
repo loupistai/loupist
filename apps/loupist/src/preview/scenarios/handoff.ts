@@ -137,6 +137,27 @@ const session = (kind: "note" | "link" | "legacy"): PreviewScenario["setup"] => 
 };
 
 export const handoffScenarios: PreviewScenario[] = [
+  { ...base("bot-handoff-batch", "Twelve delegated sessions at different stages", () => select(".handoff-batch > summary"), centerOn(".handoff-batch", "start")),
+    setup: async bridge => {
+      const states = ["done", "created", "running", "failed", "stopped"] as const;
+      const children = Array.from({ length: 12 }, (_, index) => ({
+        handoffId: `handoff-${index}`, chatId: `child-${index}`,
+        title: previewKo() ? `한울정밀 사업 부문별 분기 영업이익률 비교 ${index + 1}` : `Hanul Precision quarterly segment margin comparison ${index + 1}`,
+      }));
+      await withMessages(bridge, () => [{
+        id: "batch-reply", role: "assistant", status: "complete", created_at: at(1),
+        content: previewKo() ? "부문별 조사를 시작했습니다." : "I opened the segment research sessions.", research_sessions: children,
+      }]);
+      const selectWorkspace = bridge.loupistSelect.bind(bridge);
+      bridge.loupistSelect = async id => {
+        const workspace = await selectWorkspace(id);
+        workspace.threads.push(...children.map((child, index) => ({
+          id: child.chatId, title: child.title, loupist_id: id, home: false, updated_at: at(0), use_memory: true, update_memory: true, messages: [],
+          research_handoff: { handoffId: child.handoffId, status: states[index % states.length], createdAtMs: FIXTURE_TIME },
+        })));
+        return workspace;
+      };
+    } },
   { ...base("bot-attention-handoff", "A forwarded question settles in Bot when dismissed from Needs you",
     () => select('[data-attention-entry]:has(.attention-count)'),
     async () => {

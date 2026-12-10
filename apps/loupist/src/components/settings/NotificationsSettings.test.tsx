@@ -77,6 +77,8 @@ it("edits quiet hours in the interface language and saves a 24-hour value", asyn
   start.focus();
   await user.keyboard("{Enter}");
   expect(save).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert")).toHaveTextContent("Enter a time like 10:00 PM or 22:00.");
+  expect(start).toHaveAttribute("aria-invalid", "true");
   await act(async () => { await i18n.changeLanguage("ko"); });
   try {
     expect((start as HTMLInputElement).value).toMatch(/^오후\s10:00$/u);
@@ -86,6 +88,7 @@ it("edits quiet hours in the interface language and saves a 24-hour value", asyn
     await user.tab();
     await waitFor(() => expect((start as HTMLInputElement).value).toMatch(/^오후\s9:25$/u));
     expect(save).toHaveBeenCalledWith({ notifications: expect.objectContaining({ quietHours: { start: "21:25", end: "07:00" } }) });
+    expect(screen.queryByRole("alert")).toBeNull();
   } finally {
     await act(async () => { await i18n.changeLanguage("en"); });
   }

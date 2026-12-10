@@ -120,6 +120,28 @@ and World building's status and the run log name that model. A change between tw
 jobs asks nothing of the user. Sources saved while it waited, and work the old
 model could not do, are offered to the new model as after a saved model change.
 
+If the primary subscription needs reconnecting, Recommended keeps it as the
+primary even when its saved grant has expired or disappeared. A limited or
+reconnecting subscription can switch to a healthy included account. A switch
+to a metered account requires that provider in the configured fallback list.
+The host checks each fallback's current credential and reports which primary
+it replaced. With no eligible fallback, World waits.
+
+Settings › AI accounts shows that default: Auto or the named World model, a
+Subscription or Metered key badge, and the opt-in fallback order. Subscription
+accounts can stand in for each other. A metered key is used only after it is
+explicitly permitted there, including a key supplied by the environment. The
+fallback order applies to future requests across all Loupists following the
+app default. A retired pin keeps its account identity while the fallback list
+is edited. Changing the pinned model resets its thinking level and run options.
+In a Loupist’s World settings, choosing a recovery account pins its model for
+that Loupist. Switching settings panels preserves pending research guidance.
+Disconnecting an account can move its chosen World models back to Recommended.
+All Loupists are read before the first change. If a later write fails, the
+dialog lists the Loupists already moved and retry resumes with the remaining
+pins. Chat-only accounts stay out of both
+World model menus.
+
 Chosen never changes by itself. When its model is gone or its account is
 disconnected, World says "Choose another AI model", and Settings and the World
 status line offer **Use the recommended model**. A disconnect keeps the provider's

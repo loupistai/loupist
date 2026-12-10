@@ -21,6 +21,37 @@ const MAX_SCRIPTS: i64 = 50;
 const MAX_VERSIONS: usize = 20;
 const MAX_BYTES: i64 = 8 * 1024 * 1024;
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptArgFormat {
+    Number,
+    Currency,
+    Percent,
+    Date,
+    Datetime,
+    DurationDays,
+    AssetIds,
+    Text,
+}
+
+#[derive(Clone, Default, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ScriptArgDisplay {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub format: Option<ScriptArgFormat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub currency: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub unit: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -34,7 +65,7 @@ pub struct ScriptDraft {
     #[cfg_attr(
         test,
         ts(
-            type = "Record<string, { default: unknown; description: string }>",
+            type = "Record<string, ScriptArgDisplay & { default: unknown; description: string }>",
             optional
         )
     )]
@@ -50,7 +81,7 @@ pub struct ScriptMetadata {
     pub summary: String,
     #[cfg_attr(
         test,
-        ts(type = "Record<string, { default: unknown; description: string }>")
+        ts(type = "Record<string, ScriptArgDisplay & { default: unknown; description: string }>")
     )]
     pub args: Map<String, Value>,
     pub origin: ScriptOrigin,
@@ -59,6 +90,32 @@ pub struct ScriptMetadata {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_test: Option<ScriptTest>,
+}
+
+impl ScriptMetadata {
+    pub(crate) fn arguments(&self, overrides: Map<String, Value>) -> Map<String, Value> {
+        let mut args: Map<_, _> = self
+            .args
+            .iter()
+            .map(|(name, spec)| (name.clone(), spec["default"].clone()))
+            .collect();
+        args.extend(overrides);
+        args
+    }
+
+    pub(crate) fn arg_schema(
+        &self,
+    ) -> Option<std::collections::BTreeMap<String, ScriptArgDisplay>> {
+        let schema: std::collections::BTreeMap<_, _> = self
+            .args
+            .iter()
+            .filter_map(|(name, value)| {
+                let display: ScriptArgDisplay = serde_json::from_value(value.clone()).ok()?;
+                (display != ScriptArgDisplay::default()).then(|| (name.clone(), display))
+            })
+            .collect();
+        (!schema.is_empty()).then_some(schema)
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -196,7 +253,31 @@ pub(crate) fn validate_draft(draft: &ScriptDraft) -> StoreResult<()> {
                 name.is_empty()
                     || name.len() > 64
                     || !value.as_object().is_some_and(|spec| {
-                        spec.len() == 2
+                        spec.keys().all(|key| {
+                            matches!(
+                                key.as_str(),
+                                "default"
+                                    | "description"
+                                    | "label"
+                                    | "format"
+                                    | "currency"
+                                    | "unit"
+                            )
+                        }) && serde_json::from_value::<ScriptArgDisplay>(value.clone()).is_ok()
+                            && ["label", "unit"].iter().all(|key| {
+                                spec.get(*key).is_none_or(|v| {
+                                    v.as_str().is_some_and(|s| {
+                                        !s.trim().is_empty()
+                                            && s.chars().count() <= 160
+                                            && !s.chars().any(char::is_control)
+                                    })
+                                })
+                            })
+                            && spec.get("currency").is_none_or(|v| {
+                                v.as_str().is_some_and(|s| {
+                                    s.len() == 3 && s.bytes().all(|b| b.is_ascii_uppercase())
+                                })
+                            })
                             && spec.contains_key("default")
                             && spec.get("description").and_then(Value::as_str).is_some_and(
                                 |description| {

@@ -1216,6 +1216,7 @@ pub(crate) fn since_read(
         world_revision_id: None,
         cursor: None,
         limit: Some(256),
+        newest_first: None,
     };
     loop {
         let page = super::growth::query(tx, &request)?;

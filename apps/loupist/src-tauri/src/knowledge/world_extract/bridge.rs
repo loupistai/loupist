@@ -25,6 +25,7 @@ pub(super) const EMBEDDING_CALL_BUDGET: &str = "embedding call budget is exhaust
 pub(crate) enum Stop {
     BudgetExceeded(&'static str),
     NotSent,
+    AccountRefused,
     Uncertain,
     Rejected(&'static str),
     /// A model result Pydantic would have rejected.
@@ -267,6 +268,7 @@ impl<'a> Bridge<'a> {
     fn settle(&mut self, kind: &str, reply: InferenceReply) -> StopResult<Value> {
         match reply.disposition {
             InferenceDisposition::NotSent => Err(Stop::NotSent),
+            InferenceDisposition::AccountRefused => Err(Stop::AccountRefused),
             InferenceDisposition::Uncertain => {
                 self.attempted(kind);
                 if let Some(kind) = super::super::graph_inference::model_output_failure(&reply) {

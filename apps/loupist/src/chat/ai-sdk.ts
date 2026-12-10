@@ -99,11 +99,10 @@ export function createBufferedEventPipe<T>() {
   };
 }
 
-
 // Every stream event the renderer handles, typed from the contract so tsc fails when
 // a Rust variant is missing here. An event of any other type is ignored, not fatal.
 const STREAM_EVENT_TYPES: Record<ChatStreamEvent["type"], true> = {
-  started: true, instruction: true, memory: true, schedule: true, evidence: true, delta: true, generation_finished: true, title: true,
+  started: true, memory: true, schedule: true, evidence: true, delta: true, generation_finished: true, title: true,
   progress: true, progress_patch: true, turn_budget: true, phase: true, saving: true, memory_update: true, artifact_staged: true, artifact: true, completed: true,
   aborted: true, error: true, stream_reset: true,
 };
@@ -131,7 +130,6 @@ export type TauriChatRequestContext = {
   /** The composer's as-of date (`YYYY-MM-DD`); Rust enforces it. */
   as_of?: string;
   replace_last_exchange?: ChatSendRequest["replace_last_exchange"];
-  edit_message_id?: ChatSendRequest["edit_message_id"];
   /** The chip's limit for a message that selects the `deep-research` Skill. */
   deepResearch?: ChatSendRequest["deepResearch"];
   /** Continue the session's unfinished deep research: the host composes the message. */
@@ -207,8 +205,8 @@ export class TauriChatTransport implements ChatTransport<LoupistUIMessage> {
       throw new Error(t("aiSdk.aMessageOrAttachmentIsRequired"));
     }
 
-    const { onAdmission, privateChat, deep_research_continue, edit_message_id, replace_last_exchange, ...nativeContext } = context;
-    const exclusiveCount = Number(Boolean(deep_research_continue)) + Number(Boolean(edit_message_id)) + Number(Boolean(replace_last_exchange));
+    const { onAdmission, privateChat, deep_research_continue, replace_last_exchange, ...nativeContext } = context;
+    const exclusiveCount = Number(Boolean(deep_research_continue)) + Number(Boolean(replace_last_exchange));
     if (exclusiveCount > 1) {
       throw new Error(t("aiSdk.couldNotStartTheResponse"));
     }
@@ -222,7 +220,6 @@ export class TauriChatTransport implements ChatTransport<LoupistUIMessage> {
     return this.nativeStream(context, abortSignal, runId, (onEvent) => this.bridge.chatSend({
       ...nativeContext,
       ...(replace_last_exchange ? { replace_last_exchange } : {}),
-      ...(edit_message_id ? { edit_message_id } : {}),
       use_memory: !privateChat,
       update_memory: !privateChat,
       run_id: runId,

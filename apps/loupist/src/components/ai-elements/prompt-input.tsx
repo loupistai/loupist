@@ -31,6 +31,7 @@ import type {
   HTMLAttributes,
   KeyboardEventHandler,
   ReactNode,
+  Ref,
 } from "react";
 import {
   Children,
@@ -623,6 +624,8 @@ export type PromptInputButtonTooltip =
 
 export type PromptInputButtonProps = ComponentProps<typeof InputGroupButton> & {
   tooltip?: PromptInputButtonTooltip;
+  /** `pointer` opens after the pointer moves, or on keyboard :focus-visible. */
+  tooltipIntent?: "pointer";
 };
 
 export const PromptInputButton = ({
@@ -630,6 +633,13 @@ export const PromptInputButton = ({
   className,
   size,
   tooltip,
+  tooltipIntent,
+  onPointerEnter,
+  onPointerMove,
+  onPointerDown,
+  onPointerLeave,
+  onFocus,
+  onBlur,
   ...props
 }: PromptInputButtonProps) => {
   useTranslation("chat");
@@ -638,11 +648,37 @@ export const PromptInputButton = ({
 
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [intentOpen, setIntentOpen] = useState(false);
+  // Escape, a press, and the menu (including the moment it closes) keep the tip
+  // down until the pointer actually leaves. A later move while still hovering must not reopen it.
+  const blockUntilLeave = useRef(false);
+  const escapeDismiss = useRef(false);
+  const menuWasOpen = useRef(false);
+  const intentional = tooltipIntent === "pointer";
+  const holdClosed = () => {
+    blockUntilLeave.current = true;
+    setIntentOpen(false);
+  };
+  const { ref: forwardedRef, ...triggerProps } = props as typeof props & { ref?: Ref<HTMLButtonElement> };
+  const setButton = (node: HTMLButtonElement | null) => {
+    buttonRef.current = node;
+    if (typeof forwardedRef === "function") forwardedRef(node);
+    else if (forwardedRef) forwardedRef.current = node;
+  };
   useEffect(() => {
     const node = buttonRef.current;
     if (!node) return undefined;
-    // A menu trigger sets data-state="open" on this button. The tooltip would otherwise stay up over the menu.
-    const sync = () => setMenuOpen(node.dataset.state === "open");
+    // A menu trigger sets data-state="open" on this button. Hold the tooltip closed
+    // while that menu is open and on the frame it returns to closed, including Escape.
+    const sync = () => {
+      const open = node.dataset.state === "open";
+      if (open || menuWasOpen.current) {
+        blockUntilLeave.current = true;
+        setIntentOpen(false);
+      }
+      menuWasOpen.current = open;
+      setMenuOpen(open);
+    };
     sync();
     const observer = new MutationObserver(sync);
     observer.observe(node, { attributes: true, attributeFilter: ["data-state"] });
@@ -650,12 +686,41 @@ export const PromptInputButton = ({
   }, []);
   const button = (
     <InputGroupButton
-      ref={buttonRef}
       className={cn(className)}
       size={newSize}
       type="button"
       variant={variant}
-      {...props}
+      {...triggerProps}
+      ref={setButton}
+      onPointerEnter={(event) => {
+        onPointerEnter?.(event);
+      }}
+      onPointerMove={(event) => {
+        onPointerMove?.(event);
+        // Hover sends pointermove. A touch pointer never opens this tip.
+        if (!intentional || event.pointerType === "touch" || blockUntilLeave.current) return;
+        setIntentOpen(true);
+      }}
+      onPointerDown={(event) => {
+        onPointerDown?.(event);
+        if (!intentional || event.pointerType === "touch") return;
+        holdClosed();
+      }}
+      onPointerLeave={(event) => {
+        onPointerLeave?.(event);
+        if (!intentional) return;
+        blockUntilLeave.current = false;
+        setIntentOpen(false);
+      }}
+      onFocus={(event) => {
+        onFocus?.(event);
+        if (!intentional || blockUntilLeave.current) return;
+        if (event.currentTarget.matches(":focus-visible")) setIntentOpen(true);
+      }}
+      onBlur={(event) => {
+        onBlur?.(event);
+        if (intentional) setIntentOpen(false);
+      }}
     />
   );
 
@@ -669,9 +734,25 @@ export const PromptInputButton = ({
   const side = typeof tooltip === "string" ? "top" : (tooltip.side ?? "top");
 
   return (
-    <Tooltip open={menuOpen ? false : undefined}>
+    <Tooltip
+      open={menuOpen ? false : intentional ? intentOpen : undefined}
+      onOpenChange={(next) => {
+        // Opening stays with the pointer and keyboard handlers. Radix's close-others
+        // broadcast also reports closed, so only Escape (below) takes a close from here.
+        if (!intentional || next || !escapeDismiss.current) return;
+        escapeDismiss.current = false;
+        holdClosed();
+      }}
+    >
       <TooltipTrigger asChild>{button}</TooltipTrigger>
-      <TooltipContent side={side}>
+      <TooltipContent
+        side={side}
+        onEscapeKeyDown={() => {
+          if (!intentional) return;
+          escapeDismiss.current = true;
+          holdClosed();
+        }}
+      >
         {tooltipContent}
         {shortcut && (
           <span className="ml-2 text-muted-foreground">{shortcut}</span>

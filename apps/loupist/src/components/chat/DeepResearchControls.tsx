@@ -78,32 +78,51 @@ export function DeepResearchChip({ minutes, onMinutesChange, onRemove }: {
  * the reply's usual activity steps (passed in) and Stop. Past the limit the clock says
  * the reply is finishing with what it has.
  */
-export function DeepResearchHeader({ budget, stopping = false, waiting = false, onStop, children }: {
+export function DeepResearchHeader({ budget, stopping = false, waiting = false, planPath, onJumpToWaiting, onStop, children }: {
   budget: TurnBudget;
   /** Stop was pressed and the host has not confirmed yet. */
   stopping?: boolean;
   /** A QuestionCard or ApprovalCard is waiting for the user's answer. */
   waiting?: boolean;
+  /** Live qualifying plan path while research is running. */
+  planPath?: string;
+  /** Scroll/focus the active waiting card without duplicating Needs you. */
+  onJumpToWaiting?: () => void;
   onStop: () => void;
   /** The usual activity steps of the running reply. */
   children?: ReactNode;
 }) {
   useTranslation("chat");
-  const now = useNow(true);
+  const now = useNow(budget.pausedAtMs == null, budget.elapsedMs != null);
   const clock = deepResearchClock(budget, now);
   const limit = formatNumber(limitMinutes(budget.limitMs));
-  return <section className="deep-research-header" data-deep-research-header data-over-limit={clock.overLimit || undefined} data-waiting={waiting || undefined} aria-label={t("deep.name")}>
+  return <section className="deep-research-header" data-deep-research-header data-over-limit={clock.overLimit || undefined} data-waiting={waiting || undefined} data-paused={clock.paused || undefined} aria-label={t("deep.name")}>
     <div className="deep-research-header-row">
       <TelescopeIcon aria-hidden="true" />
       <span className="deep-research-header-title">{t("deep.name")}</span>
       <span className="deep-research-header-status">
         <span className="deep-research-header-clock" data-deep-research-clock role="timer">
-          {clock.overLimit ? t("deep.header.finishing") : t("deep.header.elapsed", { elapsed: clockLabel(clock.elapsedMs), limit })}
+          {clock.overLimit
+            ? t("deep.header.finishing")
+            : clock.paused
+              ? t("deep.header.paused", { elapsed: clockLabel(clock.elapsedMs), limit })
+              : t("deep.header.elapsed", { elapsed: clockLabel(clock.elapsedMs), limit })}
         </span>
-        {waiting ? <span className="deep-research-header-waiting" data-deep-research-waiting>{t("deep.header.waiting")}</span> : null}
+        {waiting ? (
+          onJumpToWaiting ? (
+            <button type="button" className="deep-research-header-waiting" data-deep-research-waiting onClick={onJumpToWaiting}>
+              {t("deep.header.waiting")}
+            </button>
+          ) : (
+            <span className="deep-research-header-waiting" data-deep-research-waiting>{t("deep.header.waiting")}</span>
+          )
+        ) : null}
       </span>
-      <Button type="button" variant="outline" size="sm" className="deep-research-stop" data-deep-research-stop disabled={stopping} aria-disabled={stopping}
-        onClick={onStop}><SquareIcon aria-hidden="true" />{t("deep.header.stop")}</Button>
+      <div className="deep-research-header-actions">
+        {planPath ? <DeepResearchPlanLink path={planPath} /> : null}
+        <Button type="button" variant="outline" size="sm" className="deep-research-stop" data-deep-research-stop disabled={stopping} aria-disabled={stopping}
+          onClick={onStop}><SquareIcon aria-hidden="true" />{t("deep.header.stop")}</Button>
+      </div>
     </div>
     <div className="deep-research-header-meter" aria-hidden="true"><span style={{ inlineSize: `${clock.fraction * 100}%` }} /></div>
     {children ? <div className="deep-research-header-steps">{children}</div> : null}
@@ -147,13 +166,13 @@ export function DeepResearchAfter({ deep, report, chatId, planPath, continueBloc
   const learnReasonId = useId();
   const after = deepAfter(deep);
   const showStatus = !after.finished;
-  const hasActions = Boolean((after.continueMinutes !== null && onContinue) || (after.finished && onKeepLearning) || planPath);
+  const hasActions = Boolean((after.continueMinutes !== null && onContinue) || ((report || after.finished) && onKeepLearning) || planPath);
   if (!showStatus && !report && !hasActions) return null;
   return <section className="deep-research-after" data-deep-research-after data-outcome={after.outcome} aria-label={t("deep.name")}>
     {showStatus ? <p className="deep-research-after-status" data-deep-research-status>{t(`deep.after.${after.outcome}`, { minutes: formatNumber(limitMinutes(deep.limitMs)) })}</p> : null}
-    {after.finished && report ? <div className="deep-research-report" data-deep-research-report>
+    {report ? <div className="deep-research-report" data-deep-research-report>
       <FileTextIcon aria-hidden="true" />
-      <span className="deep-research-report-copy"><span className="deep-research-report-kicker">{t("deep.after.report")}</span><span>{report.title}</span></span>
+      <span className="deep-research-report-copy"><span className="deep-research-report-kicker">{t(deep.outcome === "stopped" || deep.outcome === "failed" ? "artifactContent.localDraft" : "deep.after.report")}</span><span>{report.title}</span></span>
       {go ? <Button type="button" variant="outline" size="sm" onClick={() => go({ kind: "artifact", artifact: report, threadId: chatId, pinned: true })}>{t("deep.after.openReport")}</Button> : null}
     </div> : null}
     {hasActions ? <div className="deep-research-after-actions">
@@ -165,7 +184,7 @@ export function DeepResearchAfter({ deep, report, chatId, planPath, continueBloc
         </Button>
         {continueBlocked ? <small id={reasonId} className="deep-research-blocked">{continueBlocked}</small> : null}
       </> : null}
-      {after.finished && onKeepLearning ? <>
+      {(report || after.finished) && onKeepLearning ? <>
         <Button type="button" variant="outline" size="sm" data-deep-research-keep-learning disabled={Boolean(keepLearningBlocked)}
           aria-describedby={keepLearningBlocked ? learnReasonId : undefined} onClick={onKeepLearning}>
           <SparklesIcon aria-hidden="true" />{t("deep.after.keepLearning")}

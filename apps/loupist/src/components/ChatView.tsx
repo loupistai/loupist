@@ -57,6 +57,7 @@ import type { ProviderErrorAction } from "./chat/ChatErrorState";
 import { ModelNoticeLine } from "./chat/ModelNoticeLine";
 import type { ChatDraft, ChatSessionDrafts } from "../app/useChatDrafts";
 import { useChatRunState, useReportChatRunning } from "./chat/useChatRunState";
+import { actionLabel, visibleTarget } from "../chat/runStatus";
 import { useComposerCatalog } from "./chat/useComposerCatalog";
 import { focusComposerOnceGone, useChatSubmission, type ComposerModelForSend } from "./chat/useChatSubmission";
 
@@ -258,8 +259,8 @@ export function ChatView({
     return retained ? { kind: "evidence", evidence: retained } : undefined;
   }, []));
   const submission = useChatSubmission({
-    bridge, chat, loupist, threads, activeThread, activeThreadId, messages: run.messages, isRunning: run.isRunning, stopping: run.localIsStopping,
-    memorySaving: Boolean(run.saving), submit: run.submit, steer: run.steer,
+    bridge, chat, loupist, threads, activeThread, activeThreadId, messages: run.messages, isRunning: run.isRunning,
+    submit: run.submit,
     retryLast: run.retryLast, replaceThread: run.replaceThread, deepSkillEnabled: catalog.deepSkillEnabled,
     onOpenChat: (threadId) => { void open({ kind: "chat", threadId }); },
     onCreateThread, onWaitForMemory, knowledgePins, selectedArtifact, onConsumeSelectedArtifact, onConsumeKnowledgePins,
@@ -527,6 +528,21 @@ export function ChatView({
     setPrompt(currentPrompt.trim() ? t("chatView.appendWorkingNoteRequest", { prompt: currentPrompt }) : t("chatView.iDLikeToChangeTheWorkingNote"));
     requestAnimationFrame(() => focusComposerAtEnd());
   }, [getPrompt, setPrompt]);
+  const jumpToWaitingCard = useCallback(() => {
+    const requestId = run.deepWaitingRequestId;
+    if (!requestId) return;
+    const target = Array.from(document.querySelectorAll<HTMLElement>("[data-request-id]"))
+      .find((element) => element.dataset.requestId === requestId);
+    if (!target) return;
+    target.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    target.focus?.();
+  }, [run.deepWaitingRequestId]);
+  const deepStepText = useMemo(() => {
+    if (!run.deepStep) return undefined;
+    const label = actionLabel(run.deepStep);
+    const target = visibleTarget(run.deepStep.target);
+    return target ? `${label} · ${target}` : label;
+  }, [run.deepStep]);
 
   const conversation = <ChatExecutionProvider key={`${loupist.id}:${viewKey}`} value={executionScope}><WorkspaceFileProvider value={executionScope}><ArtifactReadLinksProvider messages={run.savingMessages}><ChatSetAsideProvider value={setAside}><PendingSaveContext.Provider value={pendingSaves}><ChatConversation
     active={active}
@@ -544,13 +560,13 @@ export function ChatView({
     onReadWorldJob={onReadWorldJob}
     onWorldChanged={onWorldChanged}
     onSuggestion={askFromMorningMessage}
+    composerText={getPrompt}
     onQuote={onChipsChange ? quoteToComposer : undefined}
     loupistTemplate={loupist.template}
     accountConnected={accountConnected}
     onConnectAccount={onOpenModelSettings ? openModelSettings : undefined}
     onOpenFollowing={onOpenFollowing}
     timeline={activeThread?.timeline}
-    pendingSteers={submission.pendingSteers}
     home={activeThread?.home}
     offerQuestions={!(draft?.asOf && knowledgePins.some((pin) => pin.kind === "journal"))}
     run={runStatus}
@@ -559,7 +575,6 @@ export function ChatView({
     mentionSkills={catalog.composerSkills}
     mentionPlugins={catalog.composerPlugins}
     bridge={bridge}
-    onEditUser={submission.editUser}
     versions={activeThreadVersions}
     recoveryVersionId={activeThread?.recovery_version_id}
     onSwitchVersion={run.isRunning || run.replySaving || !activeThread?.id ? undefined : submission.switchVersion}
@@ -594,7 +609,18 @@ export function ChatView({
             </div>
           </div>
         </header> : null}
-        {run.deepBudget ? <DeepResearchHeader budget={run.deepBudget} stopping={run.localIsStopping} waiting={run.deepWaiting} onStop={run.abortActiveRun} /> : null}
+        {run.deepBudget ? (
+          <DeepResearchHeader
+            budget={run.deepBudget}
+            stopping={run.localIsStopping}
+            waiting={run.deepWaiting}
+            planPath={run.deepPlanPath}
+            onJumpToWaiting={run.deepWaitingRequestId ? jumpToWaitingCard : undefined}
+            onStop={run.abortActiveRun}
+          >
+            {deepStepText ? <p className="deep-research-header-step" data-deep-research-step>{deepStepText}</p> : null}
+          </DeepResearchHeader>
+        ) : null}
         <div className="chat-body">
         <div className="chat-reading-pane">
         <ChatWorkingContext
@@ -615,6 +641,10 @@ export function ChatView({
           <ChatPendingQueue
             models={modelCatalog?.models ?? []}
             queued={researchQueue?.pending ?? []}
+            editingDrafts={submission.editingQueuedByThread[activeThread.id]}
+            onBeginEdit={(id) => beginEditQueued(activeThread.id, id)}
+            onEditDraftChange={(id, text) => setEditQueuedDraft(activeThread.id, id, text)}
+            onCancelEdit={(id) => endEditQueued(activeThread.id, id)}
             holdReason={holdReason}
             onRemove={(id) => { submission.removeQueuedItem(activeThread.id, id); }}
             onEdit={(id, text) => { submission.editQueuedItem(activeThread.id, id, text); }}
@@ -622,11 +652,7 @@ export function ChatView({
               moveVisibleQueuedItem(items, id, offset, researchQueue?.starting?.id)
             ))}
             onSendNow={submission.sendQueuedNow}
-            onSteer={submission.steerQueued}
             canSendNow={!run.isRunning && workspaceAvailable && selectedModelAvailable}
-            canSteerNow={run.isRunning && !submission.waitingForSteerRun && !submission.pendingSteering && !run.localIsStopping && !run.saving && online && workspaceAvailable && selectedModelAvailable}
-            activePrivateChat={!(activeThread.use_memory && activeThread.update_memory)}
-            steeringId={submission.steeringQueuedId ?? null}
             blockedReason={run.isRunning ? undefined : !workspaceAvailable ? t("chatView.reconnectTheWorkspaceFolderToSendMessages") : !selectedModelAvailable ? t("chatComposer.connectAModelProvider") : undefined}
             offline={!online}
           />
@@ -645,52 +671,37 @@ export function ChatView({
         ) : null}
 
         {modelNotice ? <ModelNoticeLine notice={modelNotice} onChange={() => { onAcknowledgeModelNotice?.(modelNotice.id); if (noAccount) connectAccount(); else setModelMenuRequest((value) => value + 1); }} onDismiss={() => { onAcknowledgeModelNotice?.(modelNotice.id); focusComposerOnceGone(); }} /> : null}
-        {submission.isEditingHere && submission.editing ? <p className="chat-editing-note" role="status">
-          <span>{t("chatBranch.editing")}</span>
-          {submission.editing.attachmentError ? <>
-            <span role="alert">{submission.editing.attachmentError}</span>
-            <button type="button" onClick={submission.retryEditAttachments}>{t("chatWorkingContext.tryAgain")}</button>
-          </> : null}
-          <button type="button" onClick={submission.cancelEditing}>{t("chatBranch.cancel")}</button>
-        </p> : null}
-        {draftSaveError && !submission.isEditingHere ? <p className="chat-draft-error" role="alert">{draftSaveError.message}</p> : null}
+        {draftSaveError ? <p className="chat-draft-error" role="alert">{draftSaveError.message}</p> : null}
         <ChatComposer
-          key={submission.isEditingHere && submission.editing ? `${viewKey}:edit:${submission.editing.editToken}` : viewKey}
-          surface={activeThread?.home ? "bot" : "session"}
-          attachmentDraft={submission.isEditingHere && submission.editing ? submission.editing.draft : draft}
+          key={viewKey}
+          attachmentDraft={draft}
           placeholder={[...loupist.name].length > 24 ? t("chatComposer.askYourLoupist") : t("chatComposer.askLoupistToAddContextForCommands", { loupistName: loupist.name })}
-          prompt={submission.isEditingHere && submission.editing ? submission.editing.prompt : submission.prompt}
+          prompt={submission.prompt}
           privateChat={submission.privateChat}
           isRunning={run.isRunning}
           isSaving={Boolean(run.saving)}
           isStopping={run.localIsStopping || Boolean(run.activeRecoveredRun?.abort_requested)}
           error={queuedErrorVisible ? null : run.error}
-          sendDisabledReason={activeThread?.research_handoff?.status === "created" ? t("link.queued") : !workspaceAvailable ? t("chatView.reconnectTheWorkspaceFolderToSendMessages") : submission.isEditingHere && submission.editing?.loadingAttachments ? t("workspaceFiles.opening") : submission.isEditingHere && run.isRunning ? t("chatMessageCard.afterCurrentReply") : undefined}
+          sendDisabledReason={activeThread?.research_handoff?.status === "created" ? t("link.queued") : !workspaceAvailable ? t("chatView.reconnectTheWorkspaceFolderToSendMessages") : undefined}
           streamAnnouncement={run.streamAnnouncement}
-          pendingSteering={submission.pendingSteering}
-          waitingForSteerRun={submission.waitingForSteerRun}
-          steerAnnouncement={submission.steerAnnouncement}
-          unsentSteer={submission.unsentSteer}
-          onRestoreSteer={submission.restoreSteer}
-          onDismissSteer={submission.dismissSteer}
           models={composerModels}
           providers={composerProviders}
           modelSelection={composerSelection}
           skills={catalog.composerSkills}
           plugins={catalog.composerPlugins}
-          selectedArtifact={submission.isEditingHere ? undefined : selectedArtifact}
-          onClearSelectedArtifact={submission.isEditingHere ? undefined : onClearSelectedArtifact}
-          knowledgePins={submission.isEditingHere ? [] : knowledgePins}
-          chips={submission.isEditingHere && submission.editing ? (submission.editing.draft.chips ?? NO_CHIPS) : (draft?.chips ?? NO_CHIPS)}
-          onChipsChange={submission.isEditingHere ? submission.setEditChips : (chips: ComposerChip[]) => onChipsChange?.(chips)}
+          selectedArtifact={selectedArtifact}
+          onClearSelectedArtifact={onClearSelectedArtifact}
+          knowledgePins={knowledgePins}
+          chips={draft?.chips ?? NO_CHIPS}
+          onChipsChange={(chips: ComposerChip[]) => onChipsChange?.(chips)}
           onSearchContext={catalog.searchContext}
-          onAddKnowledgePin={submission.isEditingHere ? undefined : onAddKnowledgePin}
+          onAddKnowledgePin={onAddKnowledgePin}
           mapScreenshot={catalog.mapScreenshot}
           readClipboardImage={() => bridge.clipboardReadImage()}
           evidenceSources={catalog.evidenceSources}
-          onSelectArtifact={submission.isEditingHere ? undefined : onSelectArtifact}
-          onRemoveKnowledgePin={submission.isEditingHere ? undefined : onRemoveKnowledgePin}
-          onPromptChange={submission.isEditingHere ? submission.setEditPrompt : submission.setPrompt}
+          onSelectArtifact={onSelectArtifact}
+          onRemoveKnowledgePin={onRemoveKnowledgePin}
+          onPromptChange={submission.setPrompt}
           onPrivateChatChange={submission.setPrivateChatChoice}
           onModelSelectionChange={onModelSelectionChange}
           modelName={modelName}
@@ -698,14 +709,14 @@ export function ChatView({
           noAccount={noAccount}
           onChooseDefault={chooseDefault}
           onSend={(next, files, draftText, deepResearch, submittedChips) => submission.send(next, files, { draftText, submittedChips, ...(deepResearch ? { deepResearch: { kind: "request", request: deepResearch } } : {}) })}
-          onFollowUp={submission.isEditingHere ? () => false : submission.enqueueFollowUp}
+          onFollowUp={submission.enqueueFollowUp}
           deepResearchDefaultMinutes={memoryDefaults?.deep_research_minutes}
           onAbort={run.abortActiveRun}
           onOpenModelSettings={onOpenModelSettings ? (noAccount ? connectAccount : openModelSettings) : undefined}
           onOpenUsage={openUsage}
           openModelMenuSignal={modelMenuRequest}
-          asOf={submission.isEditingHere && submission.editing ? submission.editing.asOf : draft?.asOf}
-          onAsOfChange={submission.isEditingHere ? submission.setEditAsOf : onAsOfChange}
+          asOf={draft?.asOf}
+          onAsOfChange={onAsOfChange}
           incomingFiles={incomingFiles?.composerKey === viewKey ? incomingFiles : undefined}
           onIncomingFilesTaken={takeIncomingFiles}
           layerOpen={activitySheet.open && activitySheet.placement === "overlay"}

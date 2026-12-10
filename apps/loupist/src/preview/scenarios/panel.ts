@@ -4,7 +4,7 @@ import { workspaceOverlayMedia } from "../../components/workspace/useWorkspacePa
 import type { ChatProgressItem } from "../../contracts/chat";
 import type { WorkbookRead } from "../../contracts/workspace";
 import i18n from "../../i18n";
-import { asSession, base, chatGrowth, chatResearchMap, click, enterMap, hasLayout, inlineChartFixture, localViewMap, mapCanvas, pressMenu, select, selectPanel, submitPrompt, until, visible, type PreviewScenario } from "./kit";
+import { asSession, backPreviewArtifactsWithStoredChat, base, chatGrowth, chatResearchMap, click, enterMap, hasLayout, inlineChartFixture, localViewMap, mapCanvas, pressMenu, select, selectPanel, submitPrompt, until, visible, type PreviewScenario } from "./kit";
 
 /** The chat's first answer is the one that adds names; its growth appears once it completes. */
 const firstMapChange = { messageId: "" };
@@ -270,7 +270,10 @@ export const panelScenarios: PreviewScenario[] = [
     await click('.composer-shell button[type="submit"]', root);
     if (sheet) await selectPanel("materials");
     await until(badgedTab, "New work did not mark its tab", 20_000);
-  }), setup: bridge => citedAnswerFixture(bridge, false, false) },
+  }), setup: async bridge => {
+    await citedAnswerFixture(bridge, false, false);
+    await backPreviewArtifactsWithStoredChat(bridge);
+  } },
   ...["chat-mini-map", "chat-mini-map-empty"].map((id): PreviewScenario => ({
     ...base(id, "Learned: the names this chat left in World", () => select('.chat-mini-map [data-testid="map-empty"]') ?? (mapCanvas() ? select(".chat-mini-map .map-canvas") : null), async root => {
       if (id === "chat-mini-map") {

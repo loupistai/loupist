@@ -11,11 +11,9 @@ const notification = '[data-testid="update-notification-card"]';
 const update = ".update-card";
 const pause = () => new Promise(resolve => setTimeout(resolve, 35));
 
-const queuedSteer = '.message.user[data-steer-state="queued"]';
 const deliveredSteer = '.message.user[data-steer-state="delivered"]';
 const steerPrefix = '[data-answer-segment="prefix"]';
 const steerFinal = '[data-answer-segment="final"]';
-const composerSteer = "[data-composer-steer]";
 
 async function inspectSteerBubble({ probe, js }, selector, border) {
   await probe({ kind: "container", root: selector });
@@ -102,6 +100,11 @@ async function inspectSaveRow({ js, probe, scroll, snapshot }, selector) {
   } else {
     await probe({ kind: "container", root: selector });
   }
+  await inspectPaintedBars(js, selector);
+  await inspectLeftEdge({ js, snapshot }, selector);
+}
+
+async function inspectPaintedBars(js, selector) {
   const bars = await js(selector => {
     const row = document.querySelector(selector);
     const painted = color => color !== "transparent" && color !== "rgba(0, 0, 0, 0)";
@@ -121,6 +124,9 @@ async function inspectSaveRow({ js, probe, scroll, snapshot }, selector) {
     return bars;
   }, selector);
   assert.deepEqual(bars, [], `Painted left bar in ${selector}`);
+}
+
+async function inspectLeftEdge({ js, snapshot }, selector) {
   // A gradient or inset shadow can paint a rule without a DOM node or a border.
   const clip = await js(selector => {
     const rect = document.querySelector(selector).getBoundingClientRect();
@@ -193,6 +199,19 @@ async function assertAttentionSurface(js, selector) {
   assert.deepEqual(sideShadows, [], selector);
 }
 
+async function inspectResearchChrome({ js, probe }, root) {
+  await inspectPaintedBars(js, root);
+  await assertPlainSides(js, root);
+  await probe({ kind: "container", root });
+  await probe({ kind: "hit", root: "button[data-attention-entry]" });
+  const notices = await js(() => {
+    const notice = document.querySelector(".composer-shell .composer-disclosure")?.innerText.trim();
+    if (!notice) return 0;
+    return document.body.innerText.split(notice).length - 1;
+  });
+  assert.equal(notices, 1, "One visible disclosure under the composer");
+}
+
 export const renderedScenarios = new Map([
   ["panel-dock-chart", async ({ cell, click, js, wait }) => {
     await wait(".workspace-work-tab .artifact-chart-shell canvas");
@@ -211,6 +230,66 @@ export const renderedScenarios = new Map([
     }, selector);
     assert.ok(width > 720 && width <= 1200, `Expanded chart width: ${width}`);
     assert.ok(Math.abs(height - width * 9 / 16) <= 1, `Expanded chart frame: ${width} × ${height}`);
+  }],
+  ["research-live-header", async ui => {
+    const root = "[data-deep-research-header]";
+    await inspectResearchChrome(ui, root);
+    const controls = ".deep-research-header-title, [role=timer], button";
+    await ui.probe({ kind: "container", root, controls, count: 4, inViewport: true });
+    await ui.probe({ kind: "copy", root: root + " [data-deep-research-step]" });
+    await ui.js(() => window.dispatchEvent(new Event("preview:research-question")));
+    await ui.wait(root + "[data-paused] button[data-deep-research-waiting]");
+    await ui.probe({ kind: "container", root, controls, count: 5, inViewport: true });
+    await ui.click(root + " [data-deep-research-waiting]");
+    assert.ok(await ui.js(() => document.activeElement?.classList.contains("question-card")));
+  }],
+  ["bot-handoff-batch", async ui => {
+    const root = ".handoff-batch";
+    await inspectResearchChrome(ui, root);
+    assert.ok(await ui.js(() => !document.querySelector(".handoff-batch").open));
+    await ui.scroll(root + " > summary");
+    await ui.click(root + " > summary");
+    await ui.wait(root + "[open] ul");
+    await inspectPaintedBars(ui.js, root);
+    await ui.probe({ kind: "container", root: root + " ul", controls: "button", count: 12 });
+    await assertAttentionSurface(ui.js, root + " .message-schedule-open");
+    const statuses = await ui.js(() => [...document.querySelectorAll(".handoff-batch [data-status]")].map(el => el.dataset.status));
+    assert.deepEqual(statuses, Array.from({ length: 12 }, (_, i) => ["done", "created", "running", "failed", "stopped"][i % 5]));
+    await ui.probe({ kind: "copy", root: ".handoff-batch-heading", includes: ui.cell.locale === "ko" ? "전체 12개 중 7개 종료" : "7 of 12 ended" });
+    const compare = root + " .bot-quiet-action";
+    await ui.scroll(compare);
+    await ui.click(compare);
+    // The page callback only sees its own arguments, so pass the selector in.
+    const readComposer = () => ui.js(selector => document.querySelector(selector).value, composer);
+    const empty = await readComposer();
+    const sessions = "handoff-0, handoff-5, handoff-10";
+    assert.ok(empty.includes(sessions), empty);
+    assert.ok(!empty.includes("handoff-11"));
+    const notes = "Unsent research notes. Keep my original question and figures. “Q3 margin”";
+    assert.ok(!empty.includes(notes));
+    await ui.type(composer, notes);
+    assert.equal(await readComposer(), notes);
+    await ui.click(compare);
+    const kept = await readComposer();
+    assert.ok(kept.startsWith(`${notes}\n\n`), kept);
+    assert.ok(kept.includes(sessions), kept);
+    assert.ok(!kept.includes("handoff-11"));
+  }],
+  ["research-limit-report", async ui => {
+    const root = '[data-deep-research-after][data-outcome="limit"]';
+    await inspectResearchChrome(ui, root);
+    const opener = root + " [data-deep-research-report] button";
+    await ui.scroll(opener);
+    await ui.click(opener);
+    await ui.wait("#workspace-panel .artifact-markdown");
+    const back = "[data-back-to-summary]";
+    if (ui.cell.size === "700x560") {
+      await ui.click(back);
+      await ui.wait("#workspace-panel", false);
+      assert.ok(await ui.js(selector => document.activeElement === document.querySelector(selector), opener));
+    } else {
+      assert.equal(await ui.js(selector => document.querySelectorAll(selector).length, back), 0);
+    }
   }],
   ["chat-durable-save", async ui => {
     const { cell, click, js, probe, scroll, key, wait } = ui;
@@ -301,36 +380,6 @@ export const renderedScenarios = new Map([
     await scroll(disputed);
     await probe({ kind: "hit", root: disputed });
   }],
-  ["chat-steer-queued", async (ui) => {
-    const { js, cell, probe, wait } = ui;
-    await inspectSteerBubble(ui, queuedSteer, "dashed");
-    await probe({ kind: "copy", root: `${queuedSteer} .steer-meta`, includes: cell.locale === "ko" ? "대기 중 · 다음 단계에 반영" : "Queued · applies next step" });
-    await probe({ kind: "container", root: ".chat-pending-card" });
-    assert.ok(await js((steer, composer, queued) => {
-      const guide = document.querySelector(steer);
-      const field = document.querySelector(composer);
-      window.previewSteerBubble = document.querySelector(queued);
-      return guide.disabled && guide.getAttribute("aria-busy") === "true" && field.value === "" && document.activeElement === field;
-    }, composerSteer, composer, queuedSteer));
-    const position = (selector) => js((selector) => {
-      const bubble = document.querySelector(selector);
-      const bounds = bubble.getBoundingClientRect();
-      return { viewport: bounds.top, turn: bounds.top - bubble.closest(".turn").getBoundingClientRect().top };
-    }, selector);
-    const before = await position(queuedSteer);
-    await js(() => window.dispatchEvent(new Event("preview:deliver-steer")));
-    await wait(deliveredSteer);
-    const live = await inspectOrderedSteer(ui, "live");
-    const after = await position(deliveredSteer);
-    assert.ok(Math.abs(after.turn - before.turn) <= 1 && Math.abs(after.viewport - before.viewport) <= 1,
-      `Delivery moved the steer bubble: ${JSON.stringify({ before, after })}`);
-    assert.ok(await js((selector) => document.querySelector(selector) === window.previewSteerBubble, deliveredSteer), "Delivery replaced the queued bubble node");
-    await js(() => window.dispatchEvent(new Event("preview:complete-steer")));
-    const complete = await inspectOrderedSteer(ui, "settled");
-    assert.ok(await js((selector) => document.querySelector(selector) === window.previewSteerBubble, deliveredSteer), "Completion replaced the delivered bubble node");
-    assert.equal(complete.top, live.top);
-    assert.equal(complete.nextTop, live.nextTop);
-  }],
   ["chat-steer-ordered", async (ui) => {
     await inspectOrderedSteer(ui, "settled");
   }],
@@ -368,6 +417,32 @@ export const renderedScenarios = new Map([
     await probe({ kind: "hit", root: controls });
     const title = await js(() => document.querySelector(".schedule-task-detail h2").textContent);
     assert.ok(title.trim(), "The saved legacy task should have a title");
+  }],
+  ["bot-intraday-check", async ({ cell, js, scroll, wait }) => {
+    const card = ".message-schedule .trigger-review";
+    await wait(`${card} .message-schedule-actions button:not(:disabled)`);
+    await scroll(`${card} .message-schedule-actions`);
+    const result = await js(selector => {
+      const root = document.querySelector(selector);
+      const buttons = [...root.querySelectorAll(".message-schedule-actions button")];
+      return {
+        bars: root.closest("article").querySelectorAll(".message-schedule-actions").length,
+        labels: buttons.map(button => button.textContent.trim()),
+        reachable: buttons.every(button => {
+          const r = button.getBoundingClientRect();
+          return button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        }),
+        paired: [...root.querySelectorAll(".schedule-check-args dt")].every(label => {
+          const value = label.nextElementSibling.getBoundingClientRect();
+          return value.left >= label.getBoundingClientRect().right - 1;
+        }),
+        text: root.textContent,
+      };
+    }, card);
+    assert.equal(result.bars, 1);
+    assert.ok(result.reachable && result.paired, JSON.stringify(result));
+    assert.ok(result.labels.includes(cell.locale === "ko" ? "나중에" : "Not now"), JSON.stringify(result.labels));
+    assert.doesNotMatch(result.text, /\(\)/u);
   }],
   ["schedule-check-awaiting", async ({ cell, click, escape, js, probe, wait }) => {
     await assertPlainSides(js, ".schedule-task");
@@ -526,25 +601,6 @@ export const renderedScenarios = new Map([
     const submitBtn = ".composer .composer-submit";
     const stopBtn = ".composer .composer-stop-action";
     const queueBtn = ".composer .composer-queue-action";
-    const steerBtn = composerSteer;
-    const runHelp = ".composer-run-help";
-    const recovery = ".composer-unsent-steer";
-    const assertRecovery = async () => {
-      await wait(runHelp, false);
-      await click(steerBtn);
-      await wait(queuedSteer);
-      await type(composer, cell.locale === "ko" ? "새 초안" : "New draft");
-      await js(() => window.dispatchEvent(new Event("preview:reject-steer")));
-      await wait(recovery);
-      await wait(queuedSteer, false);
-      assert.equal(await bodyBorder(), "1px");
-      assert.equal(await js(sel => getComputedStyle(document.querySelector(sel)).borderLeftWidth, recovery), "0px");
-      await probe({ kind: "container", root: recovery });
-      await probe({ kind: "hit", root: `${recovery} > button:first-of-type` });
-      await click(`${recovery} > button:last-of-type`);
-      await wait(recovery, false);
-      assert.ok(await js(sel => document.querySelector(sel) === document.activeElement, composer));
-    };
 
     const turnDeepOn = async () => {
       await click(addBtn);
@@ -567,13 +623,6 @@ export const renderedScenarios = new Map([
       }
       if (running) {
         if (draftSendable) {
-          if (!saving && !deepOn) {
-            enabled.push(steerBtn);
-            const { bounds } = await probe({ kind: "hit", root: steerBtn });
-            await wait(runHelp, false);
-            const compact = await js(sel => getComputedStyle(document.querySelector(`${sel} .composer-run-label`)).display === "none", steerBtn);
-            if (compact) assert.deepEqual([Math.round(bounds.width), Math.round(bounds.height)], [32, 32]);
-          }
           enabled.push(queueBtn);
         }
         if (!stopping) enabled.push(stopBtn);
@@ -584,7 +633,6 @@ export const renderedScenarios = new Map([
 
       const expectedDisabled = [];
       if (!running && !noAccount && !draftSendable) expectedDisabled.push({ sel: submitBtn, attr: "disabled" });
-      if (running && !saving && draftSendable && deepOn) expectedDisabled.push({ sel: steerBtn, attr: "disabled" });
       if (running && stopping) expectedDisabled.push({ sel: stopBtn, attr: "aria-disabled" });
 
       const metrics = await js((opts) => {
@@ -688,7 +736,7 @@ export const renderedScenarios = new Map([
         assert.ok(metrics.chipCheck.disjointBoundary, `Minutes and remove hit boundaries collided: ${JSON.stringify(metrics.chipCheck)}`);
       }
       if (running && saving) {
-        assert.equal(metrics.steerPresent, false, "Guide must be omitted while saving to Memory");
+        assert.equal(metrics.steerPresent, false, "Only queued follow-ups are available during a reply");
       }
       return metrics;
     };
@@ -788,12 +836,10 @@ export const renderedScenarios = new Map([
       await wait(queueBtn);
       const runOff700 = await assertToolbarRow({ deepOn: false, running: true, draftSendable: true });
       assert.ok(Math.abs(runOff700.footerBottom - runEmptyBottom700) <= 2, `700x560 running draft shifted footer bottom: ${runEmptyBottom700} -> ${runOff700.footerBottom}`);
-      await assertRecovery();
       await turnDeepOn();
       const runOn700 = await assertToolbarRow({ deepOn: true, running: true, draftSendable: true });
       assert.ok(Math.abs(runOn700.footerBottom - runEmptyBottom700) <= 2, `700x560 running Deep ON shifted footer bottom: ${runEmptyBottom700} -> ${runOn700.footerBottom}`);
       await js(() => window.dispatchEvent(new Event("preview:composer-saving")));
-      await wait(steerBtn, false);
       const saving700 = await assertToolbarRow({ deepOn: true, running: true, saving: true, draftSendable: true });
       assert.ok(Math.abs(saving700.footerBottom - runEmptyBottom700) <= 2, `700x560 saving shifted footer bottom: ${runEmptyBottom700} -> ${saving700.footerBottom}`);
       await click(stopBtn);
@@ -847,14 +893,13 @@ export const renderedScenarios = new Map([
     await click(submitBtn);
     await wait(stopBtn);
 
-    // 420px dock: Running empty -> Running OFF (3 circles) -> Running ON (3 circles).
+    // Check the running toolbar with an empty draft, then with Deep Research off and on.
     await assertToolbarRow({ deepOn: false, running: true, draftSendable: false });
     const runEmptyBottom = await js(sel => document.querySelector(sel).getBoundingClientRect().bottom, footer);
     await type(composer, cell.locale === "ko" ? "재고일수도 같이 확인해 줘" : "Also check inventory days");
     await wait(queueBtn);
     const runOff420 = await assertToolbarRow({ deepOn: false, running: true, draftSendable: true });
     assert.ok(Math.abs(runOff420.footerBottom - runEmptyBottom) <= 2, `Running draft shifted footer bottom: ${runEmptyBottom} -> ${runOff420.footerBottom}`);
-    await assertRecovery();
     await turnDeepOn();
     const runOn420 = await assertToolbarRow({ deepOn: true, running: true, draftSendable: true });
     assert.ok(Math.abs(runOn420.footerBottom - runEmptyBottom) <= 2, `Running Deep ON shifted footer bottom: ${runEmptyBottom} -> ${runOn420.footerBottom}`);
@@ -878,7 +923,6 @@ export const renderedScenarios = new Map([
 
     // Real 420px docked pane: Saving and Stopping states before resizing to 380px.
     await js(() => window.dispatchEvent(new Event("preview:composer-saving")));
-    await wait(steerBtn, false);
     const saving420 = await assertToolbarRow({ deepOn: true, running: true, saving: true, draftSendable: true });
     assert.ok(Math.abs(saving420.footerBottom - runEmptyBottom) <= 2, `420px saving shifted footer bottom: ${runEmptyBottom} -> ${saving420.footerBottom}`);
     await click(stopBtn);
@@ -915,12 +959,10 @@ export const renderedScenarios = new Map([
     await wait(chip, false);
     await assertToolbarRow({ deepOn: false, running: true, draftSendable: true });
 
-    await assertRecovery();
 
     // 380px Saving state (Guide hidden, Queue + Skip/Stop enabled and hit-tested).
     await turnDeepOn();
     await js(() => window.dispatchEvent(new Event("preview:composer-saving")));
-    await wait(steerBtn, false);
     const saving380 = await assertToolbarRow({ deepOn: true, running: true, saving: true, draftSendable: true });
     assert.ok(Math.abs(saving380.footerBottom - runEmptyBottom380) <= 2, `380px saving shifted footer bottom: ${runEmptyBottom380} -> ${saving380.footerBottom}`);
 
@@ -981,7 +1023,9 @@ export const renderedScenarios = new Map([
     await click(cta);
     await wait('[role="dialog"]');
   }],
-  ["research-finished-table", async ({ probe, scroll, titleWithSidebar, cell, js }) => {
+  ["research-finished-table", async ui => {
+    const { probe, scroll, titleWithSidebar, cell, js } = ui;
+    await inspectResearchChrome(ui, report);
     const phrase = cell.locale === "ko" ? "한울정밀 마진 비교" : "Hanul margin comparison";
     await titleWithSidebar(title, phrase);
     await probe({ kind: "copy", root: ".app-header-title", title: true, includes: phrase });
@@ -1400,6 +1444,26 @@ export const renderedScenarios = new Map([
       if (row.menuMid !== null) assert.ok(Math.abs(row.menuMid - row.buttonMid) <= 1, `Sidebar row menu button off-center: ${JSON.stringify(row)}`);
     }
   }],
+  ["chat-learning-proposal", async ({ click, js, probe, scroll, wait }) => {
+    const card = ".learning-program-card";
+    const prompt = card + " .schedule-prompt button";
+    const subjects = card + " button.learning-program-chip";
+    await wait(prompt);
+    assert.ok(await js(s => document.querySelector(s).textContent.endsWith("…"), card + " .learning-program-brief-preview"));
+    for (const control of [prompt, subjects]) {
+      await scroll(control);
+      await probe({ kind: "hit", root: control });
+      await click(control);
+      assert.equal(await js(s => document.querySelector(s).getAttribute("aria-expanded"), control), "true");
+    }
+    assert.equal(await js(s => document.querySelectorAll(s).length, card + " span.learning-program-chip"), 5);
+    assert.ok(await js(s => document.querySelector(s).scrollWidth <= document.querySelector(s).clientWidth + 1, card));
+    for (const control of [subjects, prompt]) {
+      await scroll(control);
+      await click(control);
+      assert.equal(await js(s => document.querySelector(s).getAttribute("aria-expanded"), control), "false");
+    }
+  }],
   ["chat-learning-program-card", async ({ probe, wait, click, js }) => {
     const card = ".learning-program-card";
     const status = `${card} .message-schedule-status`;
@@ -1444,6 +1508,40 @@ export const renderedScenarios = new Map([
     }, card);
     assert.strictEqual(after.open, true, `Details disclosure did not expand on click: ${JSON.stringify(after)}`);
     assert.strictEqual(after.overflow, false, `Expanded learning program card overflowed horizontally: ${JSON.stringify(after)}`);
+  }],
+  ["settings-world", async ({ click, scroll, wait, js, probe }) => {
+    const guidance = "[data-world-maintenance] summary";
+    await scroll(guidance);
+    await click(guidance);
+    const name = "서울중구로".repeat(40);
+    const input = ".anchor-entities input";
+    await wait(input);
+    await js((selector, name) => {
+      const field = document.querySelector(selector);
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, name);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }, input, name);
+    for (const choice of [".anchor-entities > div .anchor-choice", ".anchor-entities li .anchor-choice"]) {
+      await wait(choice);
+      await scroll(choice);
+      await probe({ kind: "hit", root: choice });
+      const contained = await js((selector, name) => {
+        const action = document.querySelector(selector);
+        const button = action.getBoundingClientRect();
+        const form = action.closest("form").getBoundingClientRect();
+        return button.left >= form.left && button.right <= form.right && action.title.includes(name);
+      }, choice, name);
+      assert.ok(contained, `Anchor action extends beyond the form or loses the full name: ${choice}`);
+    }
+    for (const panel of ["workspace", "world"]) {
+      const tab = `[data-loupist-nav="${panel}"]`;
+      await scroll(tab);
+      await click(tab);
+      await wait(`[data-loupist-section="${panel}"]`);
+      assert.equal(await js(() => document.activeElement.dataset.loupistSection), panel);
+      await wait('[data-loupist-section="profile"]', false);
+    }
+    assert.equal(await js(selector => document.querySelector(selector).value, input), name);
   }],
   ["settings-world-storage", async ({ probe, scroll, wait, click, escape, js, cell }) => {
     const storage = '[data-testid="world-storage-row"]';

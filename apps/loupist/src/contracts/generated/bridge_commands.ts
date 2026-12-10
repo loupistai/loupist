@@ -9,7 +9,7 @@ import type { DesktopSettings, LoginItemRequest } from "./briefings/login_item";
 import type { ChatActivityDetail } from "./chat/activity";
 import type { ChatArtifact, ChatArtifactVersion } from "./chat/artifacts";
 import type { BotInboxItem } from "./chat/bot_inbox";
-import type { ModelVisibilityUpdateRequest } from "./commands";
+import type { ModelVisibilityUpdateRequest, ProviderModelsVisibilityRequest } from "./commands";
 import type { ApprovalDecideRequest } from "./commands/approvals";
 import type { AssetEntitySetRequest, AssetVerdictUndoRequest } from "./commands/assets";
 import type { AssetFollowNameRequest, AssetIdRequest, AssetLookupRequest, AssetLookupResult, AssetOpenRequest, AssetPricePoint, AssetPriceSeriesRequest, AssetRow, AssetUnfollowOutcome, AssetUnfollowRequest, AssetsListRequest, StoredAssetQuote, ThinAssetPageView } from "./commands/assets/wire";
@@ -41,6 +41,7 @@ import type { ClaimCorrectRequest } from "./commands/knowledge/world_corrections
 import type { EntityCorrectRequest } from "./commands/knowledge/world_entity_corrections";
 import type { WorldRereadSourcesRequest, WorldRestoreRequest } from "./commands/knowledge/world_restore";
 import type { RemoveRequest, UndoRequest, WorldSchemaLoupistRequest } from "./commands/knowledge/world_schema";
+import type { GlobalWorldDefaultsSetRequest, GlobalWorldDefaultsView } from "./commands/knowledge/world_setup";
 import type { WorldStorageHealth, WorldStorageHealthRequest } from "./commands/knowledge/world_storage";
 import type { LegacyHoldingsStatus } from "./commands/legacy_holdings";
 import type { WorldKeepAwakeRequest } from "./commands/power";
@@ -50,7 +51,7 @@ import type { QuestionAnswerRequest } from "./commands/questions";
 import type { DeliveryRequest, LearningProgramUndoAllRequest, LearningProgramUpdateRequest, PresetCommand, ProposalDeclineRequest, ProposalVisitRequest, RevisionRequest, RunNowRequest, RunRequest, ScheduledTasksLoupistRequest, StatusRequest, TaskRequest, TriggerGetRequest, TriggerRevertRequest, TriggerReviewRequest, TriggerView } from "./commands/scheduled_tasks";
 import type { PythonReplay, PythonStepReplayRequest, ScriptGetRequest, ScriptSaveRequest, ScriptTestRequest, ScriptsListRequest } from "./commands/scripts";
 import type { SkillCreateRequest, SkillDeleteRequest, SkillImportRequest, SkillReadRequest, SkillSaveRequest } from "./commands/skills";
-import type { ChatArtifactListRequest, ChatArtifactReadRequest, ChatArtifactRestoreRequest, ChatArtifactViewDto, ChatAttachmentReadDto, ChatAttachmentReadRequest, ChatBranchRequest, ChatControlReceiptDto, ChatControlRequestDto, ChatCreateRequest, ChatDeleteRequest, ChatFeedbackRequest, ChatMemorySetAsideRequest, ChatRenameRequest, ChatSaveRequest, ChatSaveState, ChatSavesRequest, ChatThreadDto, ChatVersionSwitchRequest, ChatWatchRequest, ChatWatchSnapshot, InteractiveChatSendRequest, LoupistArtifactItemDto, LoupistArtifactListRequest, LoupistCreateRequest, LoupistDeleteRequest, LoupistImportRequest, LoupistProfileUpdateRequest, LoupistReconnectRequest, LoupistSummary, LoupistWorkspace, RunStarted } from "./commands/types";
+import type { ChatArtifactListRequest, ChatArtifactReadRequest, ChatArtifactRestoreRequest, ChatArtifactViewDto, ChatAttachmentReadDto, ChatAttachmentReadRequest, ChatCreateRequest, ChatDeleteRequest, ChatFeedbackRequest, ChatMemorySetAsideRequest, ChatRenameRequest, ChatSaveRequest, ChatSaveState, ChatSavesRequest, ChatThreadDto, ChatVersionSwitchRequest, ChatWatchRequest, ChatWatchSnapshot, InteractiveChatSendRequest, LoupistArtifactItemDto, LoupistArtifactListRequest, LoupistCreateRequest, LoupistDeleteRequest, LoupistImportRequest, LoupistProfileUpdateRequest, LoupistReconnectRequest, LoupistSummary, LoupistWorkspace, RunStarted } from "./commands/types";
 import type { UsageSummary, UsageSummaryRequest } from "./commands/usage";
 import type { ChatActivityRequest, WorkspacePathRequest } from "./commands/workspace";
 import type { DraftAttachment, DraftIdentity, StoredChatDraft, WorkspaceUiState, WorkspaceUiWriteRequest } from "./commands/workspace_ui";
@@ -129,6 +130,10 @@ export type BridgeCommands = {
   login_item_open_settings: { request: never, response: null },
   model_catalog_get: { request: never, response: ModelCatalogView },
   model_visibility_update: { request: ModelVisibilityUpdateRequest, response: ModelCatalogView },
+  set_provider_models_visibility: {
+    request: ProviderModelsVisibilityRequest,
+    response: ModelCatalogView,
+  },
   open_external_url: { request: never, response: null },
   run_activity_list: { request: never, response: Array<RunActivity> },
   notice_acknowledge: { request: never, response: AppSettings },
@@ -163,7 +168,6 @@ export type BridgeCommands = {
   bot_inbox_resume: { request: BotInboxRequest, response: Array<BotInboxItem> },
   bot_inbox_connectivity: { request: BotInboxConnectivityRequest, response: null },
   chat_send: { request: InteractiveChatSendRequest, response: RunStarted },
-  chat_steer: { request: ChatControlRequestDto, response: ChatControlReceiptDto },
   chat_unwatch: { request: ChatWatchRequest, response: null },
   chat_watch: { request: ChatWatchRequest, response: ChatWatchSnapshot | null },
   config_read: { request: ConfigReadRequest, response: ConfigSnapshot },
@@ -202,6 +206,8 @@ export type BridgeCommands = {
     request: KnowledgeGraphSettingsRequest,
     response: GraphProcessingView,
   },
+  world_defaults_get: { request: never, response: GlobalWorldDefaultsView },
+  world_defaults_set: { request: GlobalWorldDefaultsSetRequest, response: GlobalWorldDefaultsView },
   knowledge_growth_events: { request: GrowthEventsQuery, response: GrowthEventsPage },
   knowledge_learning_state: { request: KnowledgeCatalogRequest, response: LearningState },
   knowledge_learning_publication: {
@@ -279,7 +285,6 @@ export type BridgeCommands = {
   chat_artifact_list: { request: ChatArtifactListRequest, response: Array<ChatArtifact> },
   chat_artifact_read: { request: ChatArtifactReadRequest, response: ChatArtifactViewDto },
   chat_attachment_read: { request: ChatAttachmentReadRequest, response: ChatAttachmentReadDto },
-  chat_branch: { request: ChatBranchRequest, response: ChatThreadDto },
   chat_create: { request: ChatCreateRequest, response: ChatThreadDto },
   chat_delete: { request: ChatDeleteRequest, response: null },
   chat_feedback_set: { request: ChatFeedbackRequest, response: ChatFeedback },

@@ -92,6 +92,35 @@ describe("an idle Research Session start", () => {
     expect(within(conversation()).queryByText("Rejected idle request")).toBeNull();
   });
 
+  it.each(["Stop", "completion"])("holds a queued message open for editing across %s", async (settlement) => {
+    const user = userEvent.setup();
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const chatSend = vi.spyOn(bridge, "chatSend");
+    const release = bridge.pauseChatStreams();
+    try {
+      await openApp(bridge);
+      await send(user, "Start research");
+      await screen.findByRole("button", { name: "Stop response" });
+      await send(user, "Original follow-up", "Queue next");
+      await user.click(screen.getByRole("button", { name: "Queued message actions" }));
+      await user.click(screen.getByRole("menuitem", { name: "Edit queued message" }));
+      const editor = screen.getByRole("textbox", { name: "Queued message text" });
+      await user.clear(editor);
+      await user.type(editor, "Revised follow-up");
+      if (settlement === "Stop") await user.click(screen.getByRole("button", { name: "Stop response" }));
+      await act(async () => release());
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Stop response" })).toBeNull());
+      expect(editor).toHaveValue("Revised follow-up");
+      expect(chatSend).toHaveBeenCalledTimes(1);
+      await user.click(screen.getByRole("button", { name: "Save queued message" }));
+      await waitFor(() => expect(chatSend).toHaveBeenCalledTimes(2));
+      expect(within(conversation()).getByText("Revised follow-up")).toBeVisible();
+      expect(within(conversation()).queryByText("Original follow-up")).toBeNull();
+    } finally {
+      release();
+    }
+  });
+
   it("keeps a message queued during a running reply in Up next", async () => {
     const user = userEvent.setup();
     const bridge = new MockLoupistBridge({ delay_ms: 0 });

@@ -620,6 +620,22 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     return structuredClone(this.modelCatalog);
   }
 
+  async setProviderModelsVisibility(
+    request: Contract.ProviderModelsVisibilityRequest,
+  ): Promise<Contract.ModelCatalog> {
+    const providerIds = this.modelCatalog.models
+      .filter((model) => model.provider === request.provider)
+      .map((model) => model.id);
+    const hidden = new Set(this.modelCatalog.hidden_model_profile_ids);
+    for (const id of providerIds) {
+      if (request.visible_in_chat) hidden.delete(id);
+      else hidden.add(id);
+    }
+    const current = await this.configRead({ scope: { kind: "global" } });
+    await this.configUpdate({ scope: current.scope, expectedRevision: current.revision, set: { models: { hidden_model_profile_ids: [...hidden].sort() } }, unset: [] });
+    return structuredClone(this.modelCatalog);
+  }
+
   private executionModelLock(model_profile_id: string, thinking_level: string, run_options: Record<string, string>) {
     return executionModelLock(this.modelCatalog, model_profile_id, thinking_level, run_options);
   }
@@ -1319,20 +1335,6 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     }];
   }
 
-  async chatBranch(request: Contract.ChatBranchRequest): Promise<Contract.ChatThread> {
-
-    const thread = this.state.threads[request.loupist_id]?.find((item) => item.id === request.thread_id);
-    if (!thread) throw new Error("Chat not found.");
-    const byId = thread.messages.findIndex((message) => message.id === request.message_id);
-    const byPlace = request.position !== undefined && thread.messages[request.position]?.role === "user" && thread.messages[request.position]?.content === request.content ? request.position : -1;
-    const position = byId >= 0 ? byId : byPlace;
-    if (position < 0 || thread.messages[position]!.role !== "user") throw new Error("Only a message you sent can be edited.");
-    const tail = thread.messages.slice(position);
-    thread.messages = thread.messages.slice(0, position);
-    this.keepChatVersion(thread, position, tail);
-    return structuredClone(thread);
-  }
-
   async chatVersionSwitch(request: Contract.ChatVersionSwitchRequest): Promise<Contract.ChatThread> {
 
     const thread = this.state.threads[request.loupist_id]?.find((item) => item.id === request.thread_id);
@@ -1521,7 +1523,6 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
         request.thinking_level,
         request.run_options,
       ),
-      (thread, position, tail) => this.keepChatVersion(thread, position, tail),
     );
   }
 
@@ -1532,16 +1533,12 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     return this.chatSend(loupistChat.deepResearchContinueRequest(this.state, request), observer);
   }
 
-  chatSteer(request: Contract.ChatControlRequest) {
-    return loupistChat.chatSteer(this.state, request);
-  }
 
   chatRetryLast(request: { loupist_id: string; thread_id: string }) {
     return Promise.resolve(loupistChat.chatRetryLast(this.state, request));
   }
 
   async chatAbort(run_id: string): Promise<void> {
-    this.botInbox.pauseForStop(run_id);
     await loupistChat.chatAbort(this.state, run_id);
     this.expireRunAttention(run_id);
   }
@@ -1841,6 +1838,47 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   }) {
     const settings = knowledge.followRecommended(request.settings, await this.recommendedWorldModel());
     return this.worldView(request.loupistId, await knowledge.knowledgeGraphSettingsSet(this.state, { ...request, settings }));
+  }
+
+  async worldDefaultsGet(): Promise<Contract.GlobalWorldDefaultsView> {
+    const config = await this.configRead({ scope: { kind: "global" } });
+    const world = config.effective.world;
+    return {
+      primaryProvider: (await this.modelCatalogGet()).models.find(model => model.id === world.model_profile_id)?.provider
+        ?? world.model_profile_id?.split("/")[0],
+      modelProfileId: world.model_profile_id,
+      thinkingLevel: world.thinking_level,
+      runOptions: { ...world.run_options },
+      fallbackProviders: [...world.fallback_providers],
+      resolved: await this.recommendedWorldModel(),
+    };
+  }
+
+  async worldDefaultsSet(request: Contract.GlobalWorldDefaultsSetRequest): Promise<Contract.GlobalWorldDefaultsView> {
+    const current = await this.configRead({ scope: { kind: "global" } });
+    const unset: string[][] = [];
+    const modelId = request.modelProfileId?.trim() || null;
+    const thinking = request.thinkingLevel?.trim() || null;
+    const updatesModel = request.modelProfileId !== undefined || request.thinkingLevel !== undefined || request.runOptions !== undefined;
+    if (updatesModel) {
+      if (!modelId) unset.push(["world", "model_profile_id"]);
+      if (!thinking) unset.push(["world", "thinking_level"]);
+      unset.push(["world", "run_options"]);
+    }
+    await this.configUpdate({
+      scope: current.scope,
+      expectedRevision: current.revision,
+      set: {
+        world: {
+          ...(modelId ? { model_profile_id: modelId } : {}),
+          ...(thinking ? { thinking_level: thinking } : {}),
+          ...(updatesModel ? { run_options: request.runOptions ?? {} } : {}),
+          ...(request.fallbackProviders ? { fallback_providers: request.fallbackProviders } : {}),
+        },
+      },
+      unset,
+    });
+    return this.worldDefaultsGet();
   }
 
   worldKeepAwakeGet() {

@@ -1,14 +1,64 @@
 import { filingPassage } from "../../test/filingPassage";
 import i18n from "../../i18n";
+import "../../styles/evidence.css";
 import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { evidenceFixture } from "../../test/evidenceFixtures";
 import { LivePageButton, WorkspaceEvidence } from "./WorkspaceEvidence";
 import type { ChatEvidenceRef } from "../../types";
 
+function declared(selector: string, property: string) {
+  let value = "";
+  for (const sheet of document.styleSheets) {
+    let rules: CSSRuleList;
+    try { rules = sheet.cssRules; } catch { continue; }
+    for (const rule of rules) {
+      if (!(rule instanceof CSSStyleRule) || !rule.selectorText.split(",").some((part) => part.trim() === selector)) continue;
+      const next = rule.style.getPropertyValue(property);
+      if (next) value = next;
+    }
+  }
+  return value;
+}
+
 /** The reader with the live-page button from the panel status row beside it, as the panel draws them. */
 const Reader = ({ evidence }: { evidence: ChatEvidenceRef }) => <><LivePageButton evidence={evidence} /><WorkspaceEvidence evidence={evidence} /></>;
 import { renderWithOpen, destinations } from "../../test/open";
+
+it("aligns the created-in value with the metadata values under it", async () => {
+  const evidence = evidenceFixture({ coverage: "Full document" });
+  const view = renderWithOpen(<WorkspaceEvidence evidence={evidence} step={{ label: "Read a web page", itemId: "step-1" }} onRevealStep={vi.fn()} />);
+  const insets = () => [...document.querySelectorAll(".evidence-metadata dd")].map((cell) => {
+    const child = cell.firstElementChild;
+    const cellStyle = getComputedStyle(cell);
+    const childStyle = child ? getComputedStyle(child) : null;
+    return (Number.parseFloat(cellStyle.paddingLeft) || 0) + (Number.parseFloat(cellStyle.marginLeft) || 0)
+      + (childStyle ? (Number.parseFloat(childStyle.paddingLeft) || 0) + (Number.parseFloat(childStyle.marginLeft) || 0) : 0);
+  });
+  const labels = () => [...document.querySelectorAll(".evidence-metadata dt")].map((cell) => cell.textContent);
+  expect(labels()).toEqual(expect.arrayContaining(["Created in", "Retrieved", "Published", "Coverage"]));
+  expect(new Set(insets()).size).toBe(1);
+  const link = screen.getByRole("button", { name: "Read a web page" });
+  expect(link).toHaveClass("evidence-step-link");
+  expect(link.className).not.toMatch(/\bpx-/);
+  expect(getComputedStyle(link).paddingLeft).toBe("0px");
+  expect(getComputedStyle(link).marginLeft).toBe("0px");
+  expect(declared(".evidence-metadata .evidence-step-link:hover", "text-decoration-line")).toBe("underline");
+  expect(declared(".evidence-metadata .evidence-step-link:hover", "padding-left")).toBe("");
+  expect(declared(".evidence-metadata .evidence-step-link:hover", "margin-left")).toBe("");
+  document.documentElement.dataset.theme = "dark";
+  document.documentElement.classList.add("dark");
+  expect(new Set(insets()).size).toBe(1);
+  document.documentElement.classList.remove("dark");
+  delete document.documentElement.dataset.theme;
+
+  await i18n.changeLanguage("ko");
+  view.rerender(<WorkspaceEvidence evidence={evidence} step={{ label: "웹 자료 읽음", itemId: "step-1" }} onRevealStep={vi.fn()} />);
+  expect(labels()).toEqual(expect.arrayContaining(["생성 위치", "조회일", "발행일", "제공 범위"]));
+  expect(screen.getByRole("button", { name: "웹 자료 읽음" })).toHaveClass("evidence-step-link");
+  expect(new Set(insets()).size).toBe(1);
+  await i18n.changeLanguage("en");
+});
 
 it("shows a saved source excerpt with its original URL and retrieval context", async () => {
   const evidence = evidenceFixture();

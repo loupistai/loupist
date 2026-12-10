@@ -36,6 +36,7 @@ pub(in crate::commands) enum AcpEvent {
     ThoughtDelta,
     Tool(crate::mcp_bridge::McpToolEvent),
     UsageUpdate {
+        request_id: Option<String>,
         input_tokens: Option<u64>,
         output_tokens: Option<u64>,
         cached_tokens: Option<u64>,
@@ -362,7 +363,16 @@ fn invalid() -> io::Error {
 
 #[derive(Debug, thiserror::Error)]
 #[error("Google account request failed")]
-pub(super) struct AccountError(pub crate::pi::provider_failure::ProviderFailure);
+pub(crate) struct AccountError(
+    pub crate::pi::provider_failure::ProviderFailure,
+    pub Option<u32>,
+);
+
+impl AccountError {
+    pub(crate) fn from_io(error: &io::Error) -> Option<&Self> {
+        error.get_ref()?.downcast_ref()
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 #[error("transient macOS Seatbelt loopback bind denial")]
@@ -541,6 +551,10 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
                             .as_f64()
                             .or_else(|| update["costUsd"].as_f64());
                         return Ok(RpcStep::Event(AcpEvent::UsageUpdate {
+                            request_id: update["requestId"]
+                                .as_str()
+                                .filter(|id| !id.is_empty() && id.len() <= 256)
+                                .map(str::to_owned),
                             input_tokens,
                             output_tokens,
                             cached_tokens,
@@ -572,21 +586,17 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
             } else {
                 let message = error["message"].as_str().unwrap_or_default();
                 let code = error["code"].as_i64().unwrap_or_default();
-                // Classify the subscription's quota response without propagating its text.
-                match ProviderFailure::classify(&format!("{code} {message}")) {
-                    ProviderFailure::RateLimited => ProviderFailure::PlanLimit,
-                    ProviderFailure::Other
-                        if message.to_ascii_lowercase().contains("resource_exhausted") =>
-                    {
-                        ProviderFailure::PlanLimit
-                    }
-                    other => other,
-                }
+                ProviderFailure::classify(&format!("HTTP {code} {message} {}", error["data"]))
             };
+            let wait = crate::pi::provider_failure::retry_after_seconds(
+                &error["data"]["headers"],
+                &error.to_string(),
+                crate::commands::now_ms(),
+            );
             return Err(if authentication_required(error) {
-                io::Error::new(io::ErrorKind::PermissionDenied, AccountError(failure))
+                io::Error::new(io::ErrorKind::PermissionDenied, AccountError(failure, wait))
             } else {
-                io::Error::new(io::ErrorKind::InvalidData, AccountError(failure))
+                io::Error::new(io::ErrorKind::InvalidData, AccountError(failure, wait))
             });
         }
         Ok(RpcStep::Result(
@@ -948,9 +958,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
             RpcStep::Event(event) => Ok(AcpMessage::Event(event)),
             RpcStep::Continue => Ok(AcpMessage::Ignored),
             RpcStep::Result(reply) => {
-                if allow_tools {
-                    self.session = None;
-                }
+                self.prompted = false;
                 let stop_reason = reply["stopReason"].as_str().unwrap_or_default();
                 match stop_reason {
                     "end_turn" => Ok(AcpMessage::Completed(AcpStopReason::EndTurn)),
@@ -1017,6 +1025,89 @@ mod tests {
                 .unwrap_err();
             assert_eq!(is_transient_loopback_bind(&error), retry);
         }
+    }
+
+    #[tokio::test]
+    async fn wire_failures_preserve_throttle_hints_and_handshake_account_errors() {
+        use crate::pi::provider_failure::ProviderFailure::*;
+        for (method, error, expected, wait) in [
+            (
+                "session/prompt",
+                json!({"code":429,"message":"Too many requests","data":{"retryDelay":"10s"}}),
+                RateLimited,
+                Some(10),
+            ),
+            (
+                "initialize",
+                json!({"code":-32000,"message":"Authentication required"}),
+                NeedsReconnect,
+                None,
+            ),
+            (
+                "session/new",
+                json!({"code":429,"message":"subscription_sharing_usage_limit_exceeded"}),
+                PlanLimit,
+                None,
+            ),
+            (
+                "session/set_config_option",
+                json!({"code":-32000,"message":"Authentication required"}),
+                NeedsReconnect,
+                None,
+            ),
+        ] {
+            let frame = format!("{}\n", json!({"jsonrpc":"2.0","id":1,"error":error}));
+            let mut wire = Acp::new(BufReader::new(frame.as_bytes()), tokio::io::sink());
+            let err = wire
+                .request(method, json!({}), |_| Ok(()))
+                .await
+                .unwrap_err();
+            let account = AccountError::from_io(&err).unwrap();
+            assert_eq!((account.0, account.1), (expected, wait));
+            let command = super::super::google::handshake_error(err);
+            assert_eq!(
+                command.code.as_str(),
+                match expected {
+                    RateLimited => "rate_limited",
+                    NeedsReconnect => "authorization_required",
+                    PlanLimit => "provider_plan_limit",
+                    _ => unreachable!(),
+                }
+            );
+            assert_eq!(command.detail.unwrap()["retryAfterSeconds"], json!(wait));
+        }
+    }
+
+    #[tokio::test]
+    async fn tool_free_generation_can_receive_wrap_up_in_the_same_session() {
+        let response = br#"{"jsonrpc":"2.0","id":1,"result":{"stopReason":"cancelled"}}
+"#;
+        let mut wire = Acp::new(BufReader::new(&response[..]), Vec::new());
+        wire.selected_model = Some("gemini".into());
+        wire.session = Some("session-a".into());
+        let id = wire
+            .send_prompt_blocks(&[AcpPromptBlock::Text("Research".into())])
+            .await
+            .unwrap();
+        wire.cancel_session().await.unwrap();
+        assert!(matches!(
+            wire.read_next_prompt_message(id).await.unwrap(),
+            AcpMessage::Completed(AcpStopReason::Cancelled)
+        ));
+        wire.send_prompt_blocks(&[AcpPromptBlock::Text(crate::runs::budget::time_limit_note())])
+            .await
+            .unwrap();
+        let frames: Vec<Value> = String::from_utf8(wire.writer)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(frames[1]["method"], "session/cancel");
+        assert_eq!(frames[2]["params"]["sessionId"], "session-a");
+        assert!(frames[2]["params"]["prompt"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("publish"));
     }
 
     #[test]

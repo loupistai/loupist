@@ -212,6 +212,7 @@ where
     .await
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn drive_preclaimed<F, Fut, A>(
     store: &KnowledgeStore,
@@ -222,6 +223,45 @@ pub(crate) async fn drive_preclaimed<F, Fut, A>(
     followed: &[FollowedInstrument],
     assets: &Path,
     preclaimed: Option<GraphJobView>,
+    call_slots: Option<Arc<Semaphore>>,
+    resolution: Option<ResolutionSlot>,
+    on_account: A,
+    on_inference: F,
+) -> KnowledgeResult<GraphJobView>
+where
+    F: FnMut(Value, Option<ModelCharge>) -> Fut,
+    Fut: std::future::Future<Output = InferenceReply>,
+    A: Fn(&ModelCharge, i32) -> crate::store::StoreResult<()> + Send + Sync + 'static,
+{
+    drive_preclaimed_with_fast(
+        store,
+        settings,
+        job_id,
+        auth_mode,
+        now_ms,
+        followed,
+        assets,
+        preclaimed,
+        true,
+        call_slots,
+        resolution,
+        on_account,
+        on_inference,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn drive_preclaimed_with_fast<F, Fut, A>(
+    store: &KnowledgeStore,
+    settings: &mut GraphProcessingSettings,
+    job_id: &str,
+    auth_mode: &str,
+    now_ms: i64,
+    followed: &[FollowedInstrument],
+    assets: &Path,
+    preclaimed: Option<GraphJobView>,
+    fast_available: bool,
     call_slots: Option<Arc<Semaphore>>,
     resolution: Option<ResolutionSlot>,
     on_account: A,
@@ -254,6 +294,7 @@ where
         now_ms,
         followed,
         assets,
+        fast_available,
         call_slots,
         resolution,
         on_inference,
@@ -291,6 +332,7 @@ async fn drive_claimed<F, Fut, A>(
     now_ms: i64,
     followed: &[FollowedInstrument],
     assets: &Path,
+    fast_available: bool,
     call_slots: Option<Arc<Semaphore>>,
     resolution: Option<ResolutionSlot>,
     mut on_inference: F,
@@ -400,9 +442,13 @@ where
         }),
         operation_id: job.job_id.clone(),
         profile: opened.extraction.model_profile.clone(),
-        fast_profile: match &prepared {
-            PhaseWork::Map(map) => map.hints.fast_model.clone(),
-            PhaseWork::Reduce(episode) => episode.hints.fast_model.clone(),
+        fast_profile: if fast_available {
+            match &prepared {
+                PhaseWork::Map(map) => map.hints.fast_model.clone(),
+                PhaseWork::Reduce(episode) => episode.hints.fast_model.clone(),
+            }
+        } else {
+            String::new()
         },
         timeout_ms: opened.extraction.timeout_ms,
         max_llm_calls: opened
@@ -425,6 +471,7 @@ where
     let mut settings_changed = false;
     #[cfg(feature = "eval-harness")]
     let paid_permit_wait_us = std::sync::atomic::AtomicU64::new(0);
+    let mut account_refused = false;
     // Calls the pipeline sends together are in flight together; each one's
     // reply goes back on its own channel, so the pipeline reads them in order.
     let mut in_flight = FuturesUnordered::new();
@@ -440,7 +487,7 @@ where
                     let _ = reply.send(Answered { reply: not_sent(), elapsed: Duration::ZERO });
                     continue;
                 }
-                let charge = model.then(|| ModelCharge::new(&attempt_id, graph_inference::dispatch_provider(settings, &request), current_ms()));
+                let charge = model.then(|| ModelCharge::new(&attempt_id, graph_inference::dispatch_provider_checked(settings, &request, fast_available), current_ms()));
                 let account = on_account.clone();
                 let reservation = charge.clone();
                 let admitted = if let Some(reservation) = reservation {
@@ -494,7 +541,12 @@ where
             Some((response, reply, received, charge)) = in_flight.next(), if !in_flight.is_empty() => {
                 let paid_request = charge.is_some();
                 match (charge, &response.disposition) {
-                    (Some(charge), InferenceDisposition::NotSent) => {
+                    (
+                        Some(charge),
+                        InferenceDisposition::NotSent | InferenceDisposition::AccountRefused,
+                    ) => {
+                        account_refused |=
+                            response.disposition == InferenceDisposition::AccountRefused;
                         let owned_id = job_id.to_owned();
                         let attempt = attempt_id.clone();
                         let account = on_account.clone();
@@ -504,7 +556,12 @@ where
                             })
                         }).await?;
                     }
-                    (None, disposition) if *disposition != InferenceDisposition::NotSent => {
+                    (None, disposition)
+                        if !matches!(
+                            disposition,
+                            InferenceDisposition::NotSent | InferenceDisposition::AccountRefused
+                        ) =>
+                    {
                         embedding_calls += 1;
                     }
                     _ => {}
@@ -628,12 +685,13 @@ where
                 )
             });
         }
-        Err(_) => {
+        Err(err) => {
             let end = Unpublished {
                 uncertain,
                 paid: ran.paid,
                 suspended: suspended(wall_started, started),
                 settings_changed: settings_moved(store, job, settings, settings_changed),
+                account_refused: account_refused || matches!(err, Stop::AccountRefused),
                 cause: timed_out.then_some(ReconciliationCause::TimedOut),
             };
             return store.graph_finish_unpublished(settings, job_id, &attempt_id, end, now_ms);

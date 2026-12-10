@@ -3,6 +3,10 @@ mod errors;
 pub(super) mod openbb;
 mod point_in_time;
 
+pub(super) fn supports_dated_read(name: &str) -> bool {
+    point_in_time::dated_route(name).is_some()
+}
+
 use self::errors::{
     is_argument_failure, is_sec_contact_required, map_mcp_error, mcp_call_error_with_inventory,
     rejected_mcp_result, stopped_mcp_response,
@@ -937,7 +941,21 @@ impl AppToolExecutor {
                     attach_result_ref(delivered, &result_ref);
                 }
             }
-            model_payload.unwrap_or(payload)
+            let mut delivered = model_payload.unwrap_or(payload);
+            // Providerless OpenBB routes have a manifest-bound provider. Keep the
+            // host receipt with the sealed read even when the runtime omits it.
+            if super::python_reads::sealed_check_read()
+                && request.server_id == openbb::OPENBB_SERVER_ID
+                && !request
+                    .arguments
+                    .as_object()
+                    .is_some_and(|args| args.contains_key("provider"))
+            {
+                if let Some(provider) = &plan.requested_provider {
+                    delivered["provider"] = json!(provider);
+                }
+            }
+            delivered
         };
         Ok(match tools {
             Some(tools) => json!({ "result": payload, "tools": tools }),
@@ -4284,10 +4302,7 @@ done
         let body = crate::broker::error_body(&error);
         assert_eq!(body["code"], "sec_contact_required");
         assert_eq!(body["message"], "SEC answers only requests that declare a contact, and none is set in this app, so the sec provider was not used.");
-        assert_eq!(
-            body["next"],
-            "Call this tool again with another provider listed for it. Tell the user that adding their contact under Settings > Data connections > SEC EDGAR enables SEC data."
-        );
+        assert_eq!(body["next"], super::research::SEC_FALLBACK);
         assert!(PROVIDER_SETUP_NEXT.contains("coverage or reliability"));
         assert!(!PROVIDER_SETUP_NEXT.contains("name it when citing"));
         let mut activity = crate::chat::progress::ChatProgressProjection::new(1);

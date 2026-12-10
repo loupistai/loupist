@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
+import { supportsIsolatedInference } from "../../chat/providerManifest";
 import type { GraphProcessingView, KeepAwakeStatus } from "../../types";
 import { WorldProcessingSettings } from "./WorldProcessingSettings";
 
@@ -96,7 +97,10 @@ it("lists isolated World models and leaves out API-key, OpenRouter and custom en
   const row = (provider: string, name: string) => ({
     ...base, provider, id: `${provider}/${name}`, model: name, name, credential_source: "saved" as const,
   });
-  const account = (id: string) => ({ ...catalog.providers[0]!, id, label: id, credential_source: "saved" as const });
+  const account = (id: string) => ({
+    ...catalog.providers[0]!, id, label: id, credential_source: "saved" as const,
+    supports_isolated_inference: supportsIsolatedInference(id),
+  });
   vi.spyOn(props.bridge, "modelCatalogGet").mockResolvedValue({
     ...catalog,
     models: [
@@ -224,19 +228,24 @@ it("fixes a chosen model, even the recommended one, and goes back to Recommended
   expect(modelControl()).toHaveTextContent("Recommended (GPT-5.6 Luna) · High");
 });
 
-it("reads Recommended with no eligible account, in both languages", async () => {
+it.each([
+  { provider: "groq", model: "llama", offered: true },
+  { provider: "my-server", model: "local", offered: false },
+])("keeps Recommended and filters the $provider model by isolation, in both languages", async ({ provider, model, offered }) => {
   const props = setup();
-  // A connected isolated model that is not the recommended profile still opens the picker.
   const catalog = await props.bridge.modelCatalogGet();
   vi.spyOn(props.bridge, "modelCatalogGet").mockResolvedValue({
     ...catalog,
-    models: [{ ...catalog.models[0]!, id: "groq/llama", provider: "groq", model: "llama", name: "Local model" }],
-    providers: catalog.providers.map(item => item.id === "groq" ? { ...item, credential_source: "saved" as const } : item),
+    models: [{ ...catalog.models[0]!, id: `${provider}/${model}`, provider, model, name: "Local model" }],
+    providers: catalog.providers.map(item => item.id === provider ? { ...item, credential_source: "saved" as const } : item),
   });
   render(<WorldProcessingSettings {...props} />);
   const control = await screen.findByRole("button", { name: /World building model/ });
   expect(control).toHaveTextContent(/^Recommended$/);
-  expect(control).toBeEnabled();
+  await userEvent.click(control);
+  expect(await screen.findByRole("menuitemradio", { name: "Recommended" })).toBeVisible();
+  expect(Boolean(screen.queryByRole("menuitemradio", { name: "Local model" }))).toBe(offered);
+  await userEvent.keyboard("{Escape}");
   await inKorean(() => { expect(modelControl()).toHaveTextContent(/^권장$/); });
 });
 

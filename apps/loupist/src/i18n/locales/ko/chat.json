@@ -19,7 +19,6 @@
     "modelSetup": "모델 설정",
     "openSettings": "설정 열기",
     "reconnectTheWorkspaceFolderToSendMessages": "메시지를 보내려면 작업 폴더를 다시 연결하십시오",
-    "responseStoppedQueuedMessagesWereKept": "응답을 중지했습니다. 대기 중인 메시지는 유지되어 있습니다.",
     "responseFailedQueuedMessagesWereKept": "응답하지 못했습니다. 대기 중인 메시지는 유지되어 있습니다.",
     "chartRange": "선택한 차트 범위: {{start}}~{{end}}.",
     "withChartRange": "{{text}}\n\n선택한 차트 범위: {{start}}~{{end}}.",
@@ -73,18 +72,13 @@
     "manageSkillsTools": "스킬 및 도구 관리",
     "memory": "기억",
     "sendNext": "다음 턴 대기",
-    "steerPlaceholder": "진행 중인 답변에 지시하기…",
-    "guideThisResponse": "지금 전달",
-    "steerShort": "지금 전달",
     "queueShort": "다음 턴 대기",
-    "queueOnlyWithContext": "첨부·참조가 있어 다음 답변으로 예약됩니다",
     "stopResponse": "응답 중지",
     "send": "보내기",
     "messageLoupist": "Loupist에게 메시지",
     "askLoupistToAddContextForCommands": "{{loupistName}}에게 메시지",
     "askYourLoupist": "Loupist에게 메시지",
     "manageSkillsAndConnections": "스킬 및 연결 관리",
-    "useSendNextToIncludeAttachedFilesOrReferences": "첨부 파일과 참고 자료는 다음 턴에 보낼 수 있습니다.",
     "theSelectedModelDoesNotAcceptImages": "선택한 모델은 이미지를 지원하지 않습니다.",
     "selectedWork": "선택한 작업",
     "addedToThisMessage": "메시지에 추가됨",
@@ -93,9 +87,7 @@
     "chooseAThinkingLevel": "추론 수준 선택",
     "chooseAModel": "모델 선택",
     "sendNextDetail": "다음 턴에 보내도록 대기합니다",
-    "guideThisResponseDetail": "진행 중인 답변에 지금 전달합니다",
-    "waitingForReplyToStart": "답변이 시작되기를 기다리는 중…",
-    "runHelp": "{{send}}: 지금 전달합니다. {{guide}}: 다음 턴 대기합니다. {{newline}}: 줄을 바꿉니다.",
+    "runHelp": "{{send}} 키를 누르면 다음 턴 대기열에 메시지를 추가합니다. {{newline}} 키를 누르면 줄을 바꿉니다.",
     "shortcutMove": "이동",
     "shortcutSelect": "선택",
     "shortcutClose": "닫기",
@@ -136,7 +128,8 @@
     "attachmentTooLarge": "파일은 하나에 25 MB까지 보낼 수 있습니다. 큰 파일을 빼고 다시 보내십시오.",
     "draftSaveFailed": "초안을 저장하지 못했습니다. 창을 닫지 말고 다시 시도하십시오.",
     "draftTooLarge": "초안 크기가 저장 한도를 넘었습니다. 내용을 줄이거나 큰 참고 항목을 빼십시오.",
-    "draftReadFailed": "저장된 봇 초안을 열지 못했습니다. 다시 시도하십시오."
+    "draftReadFailed": "저장된 봇 초안을 열지 못했습니다. 다시 시도하십시오.",
+    "queuePlaceholder": "다음 턴에 보낼 메시지…"
   },
   "chatConversation": {
     "conversation": "대화",
@@ -146,6 +139,7 @@
     "addToQuestion": "질문에 추가"
   },
   "chatMessageCard": {
+    "edit": "편집",
     "modelRequests_other": "모델 요청 {{formattedCount}}회",
     "tokenUsageUnavailable": "토큰 사용량을 확인할 수 없습니다",
     "previewUnavailable": "미리보기를 사용할 수 없습니다",
@@ -168,16 +162,15 @@
     "answerMenu": "이 답변의 다른 작업",
     "copyMarkdown": "마크다운으로 복사",
     "copied": "복사했습니다",
-    "afterCurrentReply": "현재 답변이 끝나면 사용할 수 있습니다.",
-    "editMessage": "메시지 편집",
-    "edit": "편집",
+    "copy": "복사",
+    "copyMessageFailed": "복사하지 못했습니다. 메시지를 선택해 복사하십시오.",
     "couldNotCopySelectTheAnswerToCopyIt": "복사하지 못했습니다. 답변을 선택해 복사하십시오.",
     "empty_reply": "모델이 답변을 반환하지 않았습니다. 다시 시도하거나 요청을 바꾸십시오.",
     "provider_error": "AI 서비스가 답변하지 못했습니다. 설정에서 AI 서비스를 확인한 뒤 다시 시도하십시오.",
     "provider_timeout": "모델이나 도구가 응답을 멈췄습니다. 다시 시도하거나 오래 걸리는 작업은 대화 밖에서 실행하십시오.",
     "pi_exited": "응답이 예기치 않게 중지되었습니다. 다시 시도하십시오.",
     "protocol_error": "응답을 제대로 받지 못했습니다. 다시 시도하고, 반복되면 앱을 다시 시작하십시오.",
-    "output_limit": "답변 길이가 한도를 넘었습니다. 요청을 줄이거나 질문을 나누십시오.",
+    "output_limit": "모델이 응답 길이 한도에 도달했습니다. 질문을 나누어 다시 시도하십시오.",
     "memory_commit_failed": "기억 변경 사항을 저장하지 못했습니다. 다시 요청하십시오.",
     "store_failed": "응답을 저장하지 못했습니다. Loupist 폴더를 사용할 수 있고 여유 공간이 있는지 확인한 뒤 다시 시도하십시오.",
     "cancelled_by_conflict": "응답을 저장하기 전에 대화가 변경되었습니다. 최신 메시지를 확인한 뒤 다시 시도하십시오.",
@@ -210,7 +203,9 @@
     "plan_not_eligible": "이 ChatGPT 요금제는 다른 앱에서 쓸 수 없습니다.",
     "out_of_credit": "AI 계정의 크레딧이 떨어졌습니다.",
     "model_gone": "이 모델은 더 이상 제공되지 않습니다.",
-    "failedKept": "지금까지의 단계와 글은 남겨 두었습니다."
+    "failedKept": "지금까지의 단계와 글은 남겨 두었습니다.",
+    "failedKeptSteps": "지금까지의 단계는 남겨 두었습니다.",
+    "failedKeptText": "지금까지 작성한 글은 남겨 두었습니다."
   },
   "chatModelMenu": {
     "modelSettingsForThisMessage": "이 메시지의 모델 설정",
@@ -218,15 +213,6 @@
     "advanced": "고급 설정",
     "default": "기본값",
     "noAccount": "연결된 AI 계정 없음"
-  },
-  "chatSteer": {
-    "queuedMeta": "대기 중 · 다음 단계에 반영",
-    "restoredNotice": "답변이 먼저 끝나 반영되지 않아 입력창에 되돌렸습니다.",
-    "unsentNotice": "답변이 먼저 끝나 전달되지 않음: {{text}}",
-    "restoreAction": "되돌리기",
-    "dismissAction": "닫기",
-    "queuedAnnouncement": "지시 대기 중",
-    "deliveredAnnouncement": "지시 반영됨"
   },
   "chatPendingQueue": {
     "pendingChatInstructions": "대기 중인 대화 지침",
@@ -238,8 +224,6 @@
     "saveQueuedMessage": "대기 중인 메시지 저장",
     "cancelEdit": "편집 취소",
     "sendQueuedMessageNow": "대기 중인 메시지 지금 보내기",
-    "steerQueuedMessage": "진행 중인 답변에 지금 전달",
-    "steerBlockedContext": "첨부·참조·딥 리서치는 다음 답변으로 전송됩니다",
     "sendNextNow": "다음 메시지 보내기",
     "waitsUntilTheCurrentResponseFinishes": "현재 응답이 끝날 때까지 대기",
     "waitsUntilOnline": "다시 연결될 때까지 대기",
@@ -563,6 +547,7 @@
     "resizePanel": "패널 크기 조정",
     "closePanel": "패널 닫기",
     "expand": "크게 보기",
+    "backToSummary": "요약으로 돌아가기",
     "backToChat": "대화로 돌아가기",
     "dockBottom": "아래에 두기",
     "dockSide": "옆에 두기",
@@ -779,6 +764,14 @@
     "indicators": "지표: {{value1}}."
   },
   "artifactContent": {
+    "localDraft": "로컬 초안",
+    "sourceUnavailable": "확인할 수 없는 인용 출처가 있습니다.",
+    "reportUnavailable": "보고서 버전을 열 수 없습니다.",
+    "checkLimit": "처음 500개 수치를 확인했습니다. 이후 수치는 검증하지 않았습니다.",
+    "exportMd": "마크다운 저장",
+    "printReport": "인쇄 / PDF",
+    "exportFailed": "보고서를 내보내지 못했습니다.",
+    "backToPassage": "보고서 인용 위치로 돌아가기",
     "couldNotCopyThisDocumentTryAgain": "문서를 복사하지 못했습니다. 다시 시도하십시오.",
     "workView": "작업 보기",
     "preview": "미리보기",
@@ -1622,6 +1615,12 @@
     "runRemoved": "이 실행의 기록은 삭제되었습니다.",
     "deliveryLabel": "{{title}} 결과",
     "handoffLabel": "리서치: {{title}}",
+    "answerUnavailable": "이 세션의 답변을 불러올 수 없습니다.",
+    "digestUnavailable": "메모리에 저장한 내용의 요약을 불러올 수 없습니다.",
+    "batchTitle": "조사 세션",
+    "batchProgress": "전체 {{total}}개 중 {{settled}}개 종료",
+    "compareResults": "결과 비교",
+    "comparePrompt": "다음 세션의 조사 결과를 비교하고 싶습니다. 자료가 어디에서 일치하고 엇갈리는지 궁금합니다. {{sessions}}",
     "handoffDoneBadge": "리서치 완료",
     "sessionEnded": "세션 종료: {{title}}",
     "sessionEndedShort": "세션 종료",
@@ -1640,6 +1639,8 @@
         "daily_cap": "일일 설명 한도에 도달했습니다",
         "check_stopped": "설명 실행 전 확인이 중단되었습니다",
         "empty_scope": "이 확인에 해당하는 팔로우 종목이 없습니다",
+        "background_held": "백그라운드 실행이 보류되었습니다.",
+        "busy": "다른 실행이 진행 중입니다.",
         "start_failed": "설명 실행을 시작하지 못했습니다",
         "unfinished": "설명 실행이 끝나지 않았습니다",
         "quiet": "상세 설명 없이 조용히 기록했습니다"
@@ -1750,9 +1751,6 @@
   "chatBranch": {
     "earlierVersion": "이전 버전",
     "laterVersion": "이후 버전",
-    "editing": "메시지를 고치는 중입니다. 보내도 이전 버전은 남습니다.",
-    "cancel": "취소",
-    "couldNotEdit": "메시지를 고치지 못했습니다. 다시 시도하십시오.",
     "couldNotSwitch": "그 버전을 표시하지 못했습니다. 다시 시도하십시오."
   },
   "skillBlurb": {
@@ -1782,7 +1780,7 @@
   "modelNotice": {
     "change": "바꾸기",
     "dismiss": "닫기",
-    "changed": "이제 {{current}} 모델로 답변합니다(이전: {{previous}})",
+    "changed": "이제 {{current}} 모델로 답변합니다 (이전: {{previous}})",
     "available": "이제 {{current}} 모델로 답변합니다"
   },
   "vocabulary": {
@@ -2624,6 +2622,7 @@
     "remove": "심층 리서치 빼기",
     "header": {
       "elapsed": "{{limit}}분 중 {{elapsed}}",
+      "paused": "일시정지 · {{limit}}분 중 {{elapsed}}",
       "finishing": "시간 종료 · 찾은 내용으로 마무리하는 중",
       "waiting": "답변을 기다리는 중",
       "stop": "중지"
@@ -2633,7 +2632,7 @@
     },
     "after": {
       "finished": "심층 리서치를 마쳤습니다.",
-      "limit": "심층 리서치가 {{minutes}}분 한도에 도달했습니다.",
+      "limit": "설정한 조사 시간 {{minutes}}분이 지났습니다.",
       "stopped": "심층 리서치를 중지했습니다.",
       "failed": "심층 리서치를 마치지 못했습니다.",
       "continue": "계속하기",
@@ -2643,7 +2642,7 @@
       "openReport": "보고서 열기"
     },
     "keepLearningRequest": {
-      "lead": "이 심층 리서치를 최신으로 유지하는 학습 프로그램을 제안해 주십시오. 리서치한 질문에 관해 새로 나오는 내용을 따라가고, 보고서의 결론이 달라질 만한 것이 나오면 알려 주십시오.",
+      "lead": "이번 조사에서 다룬 주제를 계속 살펴볼 학습 계획을 부탁합니다. 새로운 자료가 보고서의 결론을 바꿀 만한지 검토하고, 달라진 점이 있으면 알려 주시면 좋겠습니다.",
       "subjects": "따라갈 주제:",
       "openQuestions": "남은 질문:",
       "question": "제가 한 질문:",
@@ -2653,7 +2652,7 @@
       "label": "심층 리서치 시간 한도",
       "description": "심층 리서치가 찾은 내용으로 마무리하기 전까지 조사할 수 있는 시간입니다. 입력창의 칩에서 메시지별로 바꿀 수 있습니다."
     },
-    "continueMessage": "계획 파일에 따라 이 심층 리서치를 계속하십시오. 완료된 단계는 그대로 두고 완료되지 않은 첫 단계부터 진행하며, 보고서에 인용할 자료는 다시 읽으십시오."
+    "continueMessage": "계획 파일에 따라 심층 리서치를 이어 가고 싶습니다. 아직 마치지 않은 첫 단계부터 진행하고, 보고서에 인용할 자료는 다시 확인해 주시면 좋겠습니다."
   },
   "sidePanel": {
     "tab": {
@@ -2742,6 +2741,12 @@
     "bareAll_other": "이 {{formattedCount}}개 단계는 세부 내용이 기록되지 않았습니다."
   },
   "triggerArgs": {
+    "baseline": "기준가",
+    "date": "적용일",
+    "changePercent": "기준 변동률",
+    "targetPrice": "목표가",
+    "stopPrice": "손절가",
+    "interval": "확인 간격",
     "bandPercent": "변동 폭 기준",
     "thresholdPct": "기준 변동률(%)",
     "threshold": "기준값",

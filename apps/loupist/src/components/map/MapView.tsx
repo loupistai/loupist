@@ -1,6 +1,6 @@
 import { CanvasBoundary } from "./CanvasBoundary";
 import { useConflictHighlights } from "./useConflictHighlights";
-import { weeklyNameCount, worldStatusLine } from "./stats";
+import { weeklyFollowedChangeCount, weeklyNameCount, worldStatusLine } from "./stats";
 import { XIcon, ScanIcon } from "lucide-react";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { LoupistBridge, KnowledgeCatalog, KnowledgeLocation, KnowledgePin } from "../../types";
@@ -24,14 +24,14 @@ import { replayStart, useMapReplay, useReplayVisible } from "./replay";
 import { MapLegend } from "./MapLegend";
 import { dismissMapHint, mapHintDismissed, recentFocal, rememberRecentFocal, rememberLegendOpen, storedLegendOpen } from "./mapVisit";
 import { MapWhatsNew } from "./MapWhatsNew";
-import { useGrowthSince, whatsNewEntries, whatsNewRows, type WhatsNewRow } from "./whatsNew";
+import { partitionWhatsNew, useGrowthSince, whatsNewEntries, whatsNewRows, type WhatsNewRow } from "./whatsNew";
 import { followedNames, localSet, neighborOrder, type MapScope } from "./localView";
 import { MapList } from "./MapList";
 import { entityCategory, isMetricNode, nodeCategory } from "../../knowledge/mapKinds";
 import { isBasePerspective, isLensNode, lensAppliedEntities, lensDisplayTitle } from "./lensReading";
 import { claimDegree, entityLabel, isDrawnRelation, projectClaim } from "../../knowledge/mapItems";
 import { waitingLabel, worldProcessing as deriveWorldProcessing, type WorldProcessing } from "../../knowledge/mapProcessing";
-import { frozenLayout } from "./layout";
+import { useFrozenLayout } from "./layout";
 import { WorldAsOfContext, useMapData, useMapDetail } from "./useMapData";
 import { WorldAsOfBanner } from "./MapAsOf";
 import { formatAsOf } from "../../chat/asOf";
@@ -213,7 +213,11 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `replay.open` runs once its start is ready.
   }, [pendingReplay, replay.start, replayFrom]);
   const replayed = useReplayVisible(visible, edges, replay.active ? replay.time : undefined);
-  const positions = useMemo(() => map ? frozenLayout(location.loupistId, map.worldRevisionId, worldNodes, worldEdges) : [], [map, worldNodes, worldEdges, location.loupistId]);
+  // Layout only the drawn ego subset (<= 150 nodes) when focused on 1-hop or 2-hop;
+  // full overview layout runs off-thread in the layout Web Worker.
+  const layoutNodes = useMemo(() => local ? worldNodes.filter((node) => local.ids.has(node.id)) : worldNodes, [local, worldNodes]);
+  const layoutEdges = useMemo(() => local ? worldEdges.filter((edge) => local.ids.has(edge.source) && local.ids.has(edge.target)) : worldEdges, [local, worldEdges]);
+  const positions = useFrozenLayout(location.loupistId, map?.worldRevisionId ?? null, map ? layoutNodes : [], map ? layoutEdges : []);
   const positioned = useMemo(() => positions.filter((n) => shownIds.has(n.id)), [positions, shownIds]);
   const changeFocal = (id: string) => {
     if (focalId && focalId !== id) setFocalHistory(history => [focalId, ...history.filter(item => item !== focalId)].slice(0, 10));
@@ -269,7 +273,12 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `focalChoice` re-reads the stored recent list after a choice.
   const recent = useMemo(() => recentFocal(location.loupistId), [location.loupistId, focalChoice]);
   const badge = useGrowthSince(bridge, location.loupistId, visit.lastSeenAtMs, active && !!data.map && visit.loupistId === location.loupistId && visit.lastSeenAtMs !== undefined, data.map?.generatedAtMs, data.map?.worldRevisionId, data.retry);
-  const badgeCount = useMemo(() => visit.lastSeenAtMs === undefined || badge.status !== "done" ? 0 : whatsNewEntries(whatsNewRows(badge.events, map, i18n.language, visit.lastSeenAtMs), i18n.language).length, [visit.lastSeenAtMs, badge.status, badge.events, map, i18n.language]);
+  const badgeCount = useMemo(() => {
+    if (visit.lastSeenAtMs === undefined || badge.status !== "done") return 0;
+    const allRows = whatsNewRows(badge.events, map, i18n.language, visit.lastSeenAtMs);
+    const { hasFollowed: followedPresent, followed } = partitionWhatsNew(allRows, map);
+    return whatsNewEntries(followedPresent ? followed : allRows, i18n.language).length;
+  }, [visit.lastSeenAtMs, badge.status, badge.events, map, i18n.language]);
   const openWhatsNew = () => { setLibraryOpen(false); setWhatsNewOpen(true); };
   const closeWhatsNew = () => { setWhatsNewOpen(false); toolbar.current?.querySelector<HTMLButtonElement>("[data-map-whats-new]")?.focus(); };
   useEffect(() => {
@@ -346,12 +355,23 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
   const shownNames = replayed.nodes.filter(node => node.kind === "entity");
   const boundedNames = !!map?.counts.entity.truncated;
   const entityTotal = map?.counts.entity.total ?? shownNames.length;
-  const weekly = map && !boundedNames ? weeklyNameCount(map.nodes.filter(node => node.kind === "entity"), visit.nowMs, entityTotal) : 0;
+  const hasFollowed = useMemo(() => (map?.nodes ?? []).some(node => node.kind === "entity" && !node.archived && node.watched), [map]);
+  const liveNowMs = useMemo(
+    () => asOf ? visit.nowMs : Math.max(visit.nowMs, map?.generatedAtMs ?? 0, Date.now()),
+    [asOf, map, visit.nowMs],
+  );
+  const weeklyFollowed = useMemo(
+    () => map ? weeklyFollowedChangeCount(map.nodes, map.edges, liveNowMs, badge.status === "done" ? badge.events : undefined) : 0,
+    [map, liveNowMs, badge.status, badge.events],
+  );
+  const weekly = map && !boundedNames ? weeklyNameCount(map.nodes.filter(node => node.kind === "entity"), liveNowMs, entityTotal) : 0;
   const stats = worldStatusLine(t, {
     shownNames: shownNames.length, totalNames: entityTotal, bounded: boundedNames,
     links: replayed.edges.filter(edge => edge.kind === "claim" && isDrawnRelation(edge)).length,
     disagreements: replayed.edges.filter(edge => edge.status === "disputed").length,
     weekly,
+    weeklyFollowed,
+    hasFollowed,
   });
   const showStats = !map || hasWorldNodes;
   const emptyLens = overlay && appliedEntities.length === 0 ? overlay : undefined;
@@ -435,7 +455,9 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
           <div className="map-stats" data-testid="map-stats" role="status">
             {showStats && (data.loading && !map ? t("map.loading") : <>
               <span title={boundedNames || local?.capped ? t("map.searchForOthers") : undefined}>{localStats ?? stats}</span>
-              {localStats && weekly > 0 ? <span className="map-growth" title={t("map.weeklyTip")}>{t("map.weeklyNames", { count: weekly, formattedCount: formatNumber(weekly) })}</span> : null}
+              {!localStats && weeklyFollowed > 0 && !boundedNames && weekly > 0 ? <span className="map-growth-secondary" title={t("map.weeklyTip")}>{t("map.weeklyNames", { count: weekly, formattedCount: formatNumber(weekly) })}</span> : null}
+              {localStats && weeklyFollowed > 0 ? <span className="map-growth" title={t("map.weeklyFollowedTip")}>{t("map.weeklyFollowed", { count: weeklyFollowed, formattedCount: formatNumber(weeklyFollowed) })}</span>
+                : localStats && !hasFollowed && weekly > 0 ? <span className="map-growth" title={t("map.weeklyTip")}>{t("map.weeklyNames", { count: weekly, formattedCount: formatNumber(weekly) })}</span> : null}
               {localStats && conflicts > 0 ? <span className="map-conflict-count" title={t("map.conflictTip")}>{t("map.disagreements", { count: conflicts, formattedCount: formatNumber(conflicts) })}</span> : null}
               {filtersActive(filters) ? <Button variant="link" onClick={() => { setFilters(defaultFilters()); setOverlayId(undefined); }}>{t("map.clearFilters")}</Button> : null}
             </>)}
@@ -464,7 +486,7 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
         </> : null}
       </div>
       {libraryOpen ? <MapLibrary key={`${location.loupistId}:library`} bridge={bridge} refreshKey={libraryRefreshKey} catalog={catalog} worldProcessing={processing} location={readerLocation ?? location} onOpen={next => { onOpen(next); if ((toolbar.current?.clientWidth ?? 0) > 0 && toolbar.current!.clientWidth <= 900) setLibraryOpen(false); }} onAsk={onAsk} onChanged={onChanged} onClose={() => setLibraryOpen(false)} onAddSource={onAddSource} onManageProcessing={onManageProcessing} onManageProviders={onManageProviders} /> : null}
-      {whatsNewOpen && !asOf ? <MapWhatsNew key={`${location.loupistId}:whats-new`} bridge={bridge} loupistId={location.loupistId} map={map} onRevisionChange={data.retry} lastSeenAtMs={visit.lastSeenAtMs} nowMs={visit.nowMs} sources={catalog.sources} onOpenRow={openWhatsNewRow} onOpenSource={openWhatsNewSource} onReplay={replayThese} onClose={closeWhatsNew} /> : null}
+      {whatsNewOpen && !asOf ? <MapWhatsNew key={`${location.loupistId}:whats-new`} bridge={bridge} loupistId={location.loupistId} map={map} onRevisionChange={data.retry} lastSeenAtMs={visit.lastSeenAtMs} nowMs={liveNowMs} sources={catalog.sources} onOpenRow={openWhatsNewRow} onOpenSource={openWhatsNewSource} onReplay={replayThese} onClose={closeWhatsNew} /> : null}
       {reading || selectedClaimId || (selected && map) ? (
         <MapInspectorPanel key={`${location.loupistId}:${reading?.surface ?? (selectedClaimId ? "claim" : "inspector")}`} mapWidth={mapWidth} leftOverlayOpen={libraryOpen || (whatsNewOpen && !asOf)}>
           {reading ? <MapReader bridge={bridge} catalog={catalog} worldProcessing={processing} location={reading} onOpen={onOpen} onPatch={onReaderPatch} onAsk={onAsk} onChanged={onChanged} onClose={clear} onBack={onBack} onOpenLink={onOpenLink} onManageProcessing={onManageProcessing} onManageProviders={onManageProviders} /> : selectedClaimId ? (

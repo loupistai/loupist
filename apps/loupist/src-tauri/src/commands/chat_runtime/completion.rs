@@ -56,7 +56,6 @@ fn checkpoint_answer(
     quiet_request: Option<&str>,
     title: Option<&str>,
     prepared: Option<&tickets::Prepared>,
-    steering_offsets: &BTreeMap<String, u32>,
 ) -> Result<(i64, bool, Option<MemorySaveSkipReason>), CommandError> {
     let store = &reply.state.store;
     let expected = store
@@ -74,7 +73,6 @@ fn checkpoint_answer(
                 .unwrap_or_default(),
         );
     }
-    remap_steering_offsets(&mut chat, steering_offsets);
     chat.messages.push(message.clone());
     chat.pi_session_cache = None;
     let refusal = std::cell::Cell::new(None);
@@ -163,7 +161,6 @@ fn emit_checkpoint(
     message: &ChatMessage,
     title: Option<String>,
     model: &ExecutionModelLock,
-    steering_offsets: &BTreeMap<String, u32>,
 ) {
     let Some(performance) = message.performance.clone() else {
         return;
@@ -178,7 +175,6 @@ fn emit_checkpoint(
         model,
         reply.harness,
         performance,
-        steering_offsets,
     );
 }
 
@@ -189,7 +185,6 @@ fn finish_skipped_save(
     title: Option<&str>,
     reason: MemorySaveSkipReason,
     ticket: Option<&tickets::PendingHeaderV1>,
-    steering_offsets: &BTreeMap<String, u32>,
 ) {
     let Some(performance) = &message.performance else {
         reply
@@ -267,7 +262,6 @@ fn finish_skipped_save(
             model,
             reply.harness,
             performance.clone(),
-            steering_offsets,
         ),
         Err(error) => {
             record_commit_failure(reply.on_event, CommitStage::Chat, error.code.as_str());
@@ -281,7 +275,6 @@ fn finish_skipped_save(
                 model,
                 reply.harness,
                 performance.clone(),
-                steering_offsets,
             );
         }
     }
@@ -298,7 +291,6 @@ pub(super) struct CompletedTurn<'a> {
     pub progress: &'a mut ChatProgressProjection,
     pub failure: &'a mut Option<String>,
     pub content: String,
-    pub instructions: Vec<AcceptedChatControl>,
     pub sealed_cache: Option<PiSessionCache>,
     pub task_pins: &'a [crate::commands::ChatKnowledgePin],
     pub task_update_memory: bool,
@@ -383,7 +375,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         progress,
         failure,
         mut content,
-        instructions,
         sealed_cache,
         task_pins,
         task_update_memory,
@@ -538,7 +529,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                             unsaved_response_content(host_composed, content),
                             execution_model.clone(),
                             finish_chat_progress(on_event, task_run_id, progress, now_ms(), false),
-                            &BTreeMap::new(),
                         );
                         return ControlFlow::Break(());
                     }
@@ -550,48 +540,43 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         let mut progress_snapshot =
             finish_chat_progress(on_event, task_run_id, progress, created_at_ms, false)
                 .unwrap_or_else(|| progress.snapshot());
-        let mut adjusted_offsets: Vec<_> = instructions
-            .iter()
-            .map(|receipt| receipt.steering.answer_byte_offset)
-            .collect();
         content = crate::commands::tool_executor::number_checks::normalize_evidence_link_aliases_at_boundaries(
-            &content, &mut adjusted_offsets,
+            &content, &mut [],
         );
         let evidence_refs = snapshot!(capture.evidence_refs);
         // Rust checks each number link against the evidence it names; the
         // answer's text cannot set a status (docs/analysis/number-checks.md#number-checks).
         // A link it rebinds to this reply's evidence is stored rebound.
-        let number_checks = if host_composed {
-            Vec::new()
+        let (number_checks, checks_overflow) = if host_composed {
+            (Vec::new(), false)
         } else {
             match tokio::time::timeout(
                 Duration::from_secs(2),
-                capture.number_checks_at_boundaries(
-                    &content,
-                    &evidence_refs,
-                    &mut adjusted_offsets,
-                ),
+                capture.number_checks_at_boundaries(&content, &evidence_refs, &mut []),
             )
             .await
             {
                 Ok(checked) => {
                     content = checked.content;
-                    checked.checks
+                    (checked.checks, checked.overflow)
                 }
                 Err(_) => {
                     missing_snapshot = true;
-                    Vec::new()
+                    (Vec::new(), false)
                 }
             }
         };
-        let steering_offsets = instructions
-            .into_iter()
-            .zip(adjusted_offsets)
-            .filter(|(receipt, adjusted)| receipt.steering.answer_byte_offset != *adjusted)
-            .map(|(receipt, adjusted)| (receipt.message_id, adjusted))
-            .collect::<BTreeMap<_, _>>();
         let as_of_report = capture.as_of_report(&on_event.tool_trace.snapshot());
-        let artifact_commits = snapshot!(capture.artifacts);
+        let mut artifact_commits = snapshot!(capture.artifacts);
+        for commit in &mut artifact_commits {
+            if let Err(error) = capture
+                .check_report(&mut commit.revision, &evidence_refs)
+                .await
+            {
+                *failure = Some(error.to_string());
+                return ControlFlow::Continue(());
+            }
+        }
         let artifact_refs = artifact_commits
             .iter()
             .map(|commit| commit.revision.artifact_ref(commit.artifact.title.clone()))
@@ -672,7 +657,17 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         progress_snapshot.save_activity = (!direct_completion).then(|| activity.clone());
         let progress_snapshot = Some(progress_snapshot);
         let mut completed_message = ChatMessage {
-            deep: on_event.deep_research(ChatMessageStatus::Complete),
+            deep: on_event
+                .deep_research(ChatMessageStatus::Complete)
+                .map(|mut deep| {
+                    deep.primary_report_ref = artifact_refs
+                        .iter()
+                        .find(|artifact| {
+                            artifact.kind == crate::chat::artifacts::ChatArtifactKind::Markdown
+                        })
+                        .cloned();
+                    deep
+                }),
             tool_refusals: on_event.tool_refusals(),
             performance: None,
             feedback: None,
@@ -686,11 +681,14 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
             host_composed,
             steer: false,
             steering: None,
+            delivered_instructions: None,
+            steering_offsets: None,
             retry_after_seconds: None,
             delivery: None,
             replaced_model: on_event.replaced_model(),
             as_of: capture.turn_as_of.clone(),
             number_checks: number_checks.clone(),
+            checks_overflow,
             as_of_report: as_of_report.clone(),
             alert: None,
 
@@ -742,9 +740,9 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                 waiting_for_other_chat: false,
                 blocking_chat_id: None,
                 final_text: (!host_composed).then(|| content.clone()),
-                steering_offsets: (!host_composed && !steering_offsets.is_empty())
-                    .then(|| steering_offsets.clone()),
+                steering_offsets: None,
                 number_checks: (!host_composed).then_some(number_checks),
+                checks_overflow,
                 save_activity: Some(activity.clone()),
             });
         }
@@ -870,7 +868,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                         quiet_request,
                         checkpoint_title,
                         prepared.as_ref(),
-                        &steering_offsets,
                     )
                 })
             }) {
@@ -889,7 +886,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                             title.as_deref(),
                             reason,
                             None,
-                            &steering_offsets,
                         );
                         return ControlFlow::Break(());
                     }
@@ -904,7 +900,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                         unsaved_response_content(host_composed, content),
                         execution_model.clone(),
                         progress_snapshot,
-                        &steering_offsets,
                     );
                     return ControlFlow::Break(());
                 }
@@ -923,7 +918,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                 title.as_deref(),
                 on_event.save_failure(),
                 ticket,
-                &steering_offsets,
             );
             return ControlFlow::Break(());
         }
@@ -974,15 +968,10 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                 final_text: None,
                 steering_offsets: None,
                 number_checks: None,
+                checks_overflow: false,
                 save_activity: Some(activity.clone()),
             });
-            emit_checkpoint(
-                reply,
-                &completed_message,
-                released_title,
-                execution_model,
-                &steering_offsets,
-            );
+            emit_checkpoint(reply, &completed_message, released_title, execution_model);
             released_reply = TerminalReply {
                 on_event: &released_sink,
                 ..*reply
@@ -1033,6 +1022,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                             final_text: None,
                             steering_offsets: None,
                             number_checks: None,
+                            checks_overflow: false,
                             save_activity: Some(activity.clone()),
                         });
                         // A released save keeps its wait in memory: writing it
@@ -1075,7 +1065,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                     title.as_deref(),
                     reason,
                     ticket,
-                    &steering_offsets,
                 );
                 return ControlFlow::Break(());
             }
@@ -1088,7 +1077,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                     title.as_deref(),
                     on_event.save_failure(),
                     ticket,
-                    &steering_offsets,
                 );
                 return ControlFlow::Break(());
             }
@@ -1136,7 +1124,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                                 &[]
                             },
                             cache: sealed_cache.as_ref(),
-                            steering: &steering_offsets,
                             quiet: quiet_request,
                             live_handoffs: &live_handoffs,
                             live_read_only_deliveries: &live_read_only_deliveries,
@@ -1251,7 +1238,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                     execution_model,
                     harness,
                     performance,
-                    &steering_offsets,
                 );
                 #[cfg(test)]
                 crate::pending_crash_probe::at("event_sent");
@@ -1273,7 +1259,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                         title.as_deref(),
                         reason,
                         ticket,
-                        &steering_offsets,
                     );
                     return ControlFlow::Break(());
                 }
@@ -1282,7 +1267,6 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                         completed_message.content,
                         execution_model.clone(),
                         progress_snapshot,
-                        &steering_offsets,
                     );
                     return ControlFlow::Break(());
                 }
@@ -1314,7 +1298,6 @@ pub(super) fn apply_replay(
                 checkpointed: Some(ticket.created_at_ms),
                 artifacts: &[],
                 cache: None,
-                steering: &BTreeMap::new(),
                 quiet: None,
                 live_handoffs: &[],
                 live_read_only_deliveries: &[],
@@ -1375,7 +1358,7 @@ mod commit_failure_tests {
         };
         cards::answer(&state, &owner.id, &id, 1).unwrap();
         let patches = super::super::saves::published(&state, "");
-        checkpoint_answer(&reply, &answer, &[], None, None, None, &BTreeMap::new()).unwrap();
+        checkpoint_answer(&reply, &answer, &[], None, None, None).unwrap();
         let after = home::ensure_home_thread(&state, &owner.id).unwrap();
         assert_eq!(after.messages.len(), before.messages.len() + 1);
         assert_eq!(after.messages.last().unwrap().id, answer.id);

@@ -58,26 +58,17 @@ describe("Loupist · Chat composer", () => {
     expect(composer()).toHaveValue("Composed input");
   });
 
-  it("steers the active response and sends an explicit follow-up afterwards", async () => {
+  it("queues a follow-up and starts it when the first reply completes", async () => {
     const user = userEvent.setup();
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     const release = bridge.pauseChatStreams();
     try {
-      const chatSteer = vi.spyOn(bridge, "chatSteer");
       const chatSend = vi.spyOn(bridge, "chatSend");
       await openApp(bridge);
       await send(user, "Start the long analysis");
       await screen.findByRole("button", { name: "Stop response" });
       expect(screen.queryByRole("button", { name: "Guide now" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Queue next" })).toBeNull();
-
-      await user.type(composer(), "Focus on downside risk");
-      await user.click(screen.getByRole("button", { name: "Guide now" }));
-      await waitFor(() => expect(chatSteer).toHaveBeenCalledWith(expect.objectContaining({ prompt: "Focus on downside risk", thread_id: "thread-margin" })));
-      expect(composer()).toHaveValue("");
-      const delivered = await screen.findByText("Focus on downside risk");
-      expect(delivered.closest(".message.user")).toHaveAttribute("data-steer-state", "delivered");
-      expect(screen.getByText("Guidance applied")).toHaveAttribute("aria-live", "polite");
 
       await user.type(composer(), "Queue this next");
       await user.click(screen.getByRole("button", { name: "Queue next" }));
@@ -87,53 +78,11 @@ describe("Loupist · Chat composer", () => {
       release();
       await waitFor(() => expect(chatSend).toHaveBeenCalledTimes(2), { timeout: 15_000 });
       expect(chatSend.mock.calls[1][0]).toMatchObject({ prompt: "Queue this next" });
-      expect(chatSteer).toHaveBeenCalledTimes(1);
     } finally {
       release();
     }
   });
 
-  it.each([false, true])("restores an instruction stopped before delivery without replacing a newer draft (%s)", async (newerDraft) => {
-    const user = userEvent.setup();
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
-    const release = bridge.pauseChatStreams();
-    try {
-      let rejectSteer!: (cause: unknown) => void;
-      const steer = vi.spyOn(bridge, "chatSteer").mockImplementation(() => new Promise((_resolve, reject) => { rejectSteer = reject; }));
-      const stop = bridge.chatAbort.bind(bridge);
-      vi.spyOn(bridge, "chatAbort").mockImplementation(async (runId) => {
-        await stop(runId);
-        rejectSteer({ code: "conflict", message: "The reply ended before delivery." });
-      });
-      await openApp(bridge);
-      await send(user, "Start an inventory review");
-      await screen.findByRole("button", { name: "Stop response" });
-      await user.type(composer(), "Check inventory days");
-      await user.keyboard("{Enter}");
-      await waitFor(() => expect(steer).toHaveBeenCalledOnce());
-      expect(composer()).toHaveValue("");
-      expect(composer()).toHaveFocus();
-      expect(screen.getByText("Queued · applies next step").closest(".message.user")).toHaveAttribute("data-steer-state", "queued");
-      const guide = screen.getByRole("button", { name: "Guide now" });
-      expect(guide).toBeDisabled();
-      expect(guide).toHaveAttribute("aria-busy", "true");
-      if (newerDraft) await user.type(composer(), "Read the next filing");
-      await user.click(screen.getByRole("button", { name: "Stop response" }));
-      if (newerDraft) {
-        expect(await screen.findByText("Not sent before the reply ended: Check inventory days")).toBeVisible();
-        expect(composer()).toHaveValue("Read the next filing");
-        await user.click(screen.getByRole("button", { name: "Restore" }));
-      }
-      await waitFor(() => expect(composer()).toHaveValue(newerDraft ? "Read the next filing\n\nCheck inventory days" : "Check inventory days"));
-      expect(document.querySelector("[data-steer-state]")).toBeNull();
-      expect(document.querySelector(".composer-unsent-steer")).toHaveTextContent("Reply ended before this applied — restored to your draft.");
-      await user.click(screen.getByRole("button", { name: "Dismiss" }));
-      expect(composer()).toHaveFocus();
-      expect(document.querySelector(".composer-unsent-steer")).toBeNull();
-    } finally {
-      release();
-    }
-  });
 
   it("freezes queued model settings, Memory authority and files before later composer changes", async () => {
     const user = userEvent.setup();
@@ -191,12 +140,10 @@ describe("Loupist · Chat composer", () => {
     await openApp(bridge);
     await send(user, "Start a long analysis");
     await user.click(await screen.findByRole("button", { name: "Stop response" }));
-    const queue = await screen.findByLabelText("Pending chat instructions");
-    await waitFor(() => expect(within(queue).getByRole("status").firstElementChild).toHaveTextContent(/^Response stopped\.$/));
     expect(screen.queryByText(/Queued messages were kept/)).toBeNull();
   });
 
-  it("keeps queued follow-ups when the active response is stopped", async () => {
+  it("automatically starts the queued follow-up when the active response is stopped", async () => {
     const user = userEvent.setup();
     const bridge = new MockLoupistBridge({ delay_ms: 8_000 });
     const chatSend = vi.spyOn(bridge, "chatSend");
@@ -206,11 +153,6 @@ describe("Loupist · Chat composer", () => {
     await user.type(composer(), "Ask this after the current turn");
     await user.keyboard("{Control>}{Enter}{/Control}");
     await user.click(screen.getByRole("button", { name: "Stop response" }));
-    expect(await screen.findByText("Response stopped. Queued messages were kept.")).toBeVisible();
-    expect(within(screen.getByLabelText("Pending chat instructions")).getByText("Ask this after the current turn")).toBeVisible();
-    expect(chatSend).toHaveBeenCalledTimes(1);
-    // The kept message is one press away, not behind its row's menu.
-    await user.click(screen.getByRole("button", { name: "Send next now" }));
     await waitFor(() => expect(chatSend).toHaveBeenCalledTimes(2));
     expect(chatSend.mock.calls[1][0]).toMatchObject({ prompt: "Ask this after the current turn" });
   });

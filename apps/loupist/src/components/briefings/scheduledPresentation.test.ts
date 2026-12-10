@@ -285,12 +285,12 @@ it("names every bundled learning preset and no other id", () => {
 
 it("computes trigger approval readiness and compact row outcomes for every task kind", () => {
   const dry = {
-    today_met: false, today_reading: "Northwind −1.2%", today_outcome: "not_met" as const,
+    replay_mode: "replayed" as const, today_met: false, today_reading: "Northwind −1.2%", today_outcome: "not_met" as const,
     fired_on: [], replayed: 10, unreplayed: 0, days: [], reads: 2,
     scores: { previous_met: 0, next_met: 0, compared: 0, days: [] },
   };
   const baseTrigger = {
-    script: { name: "price-band", version: 3, sha256: "ab" },
+    fire_once: false, script: { name: "price-band", version: 3, sha256: "ab" },
     summary: "Price band", tools: [], args: {}, state: "proposed", script_state: {},
     evaluations: [], counters: { today: { day: "2026-11-24", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false },
     approved_versions: [], stale_after_days: 5, reads_per_check: 1,
@@ -299,7 +299,7 @@ it("computes trigger approval readiness and compact row outcomes for every task 
   expect(canApproveTrigger({ ...baseTrigger, proposal_test: dry })).toEqual({ version: 3, sha256: "ab" });
   expect(canApproveTrigger({ ...baseTrigger, proposal_test: { ...dry, error: "NameError" } })).toBeNull();
   expect(canApproveTrigger({ ...baseTrigger, pending: { version: 4, sha256: "cd", test: dry } })).toBeNull();
-  expect(canApproveTrigger({ ...baseTrigger, pending: { version: 4, sha256: "cd", test: dry, configuration: { summary: "Updated", args: {}, tools: [], reads_per_check: 1 } } })).toEqual({ version: 4, sha256: "cd" });
+  expect(canApproveTrigger({ ...baseTrigger, pending: { version: 4, sha256: "cd", test: dry, configuration: { fire_once: false, summary: "Updated", args: {}, tools: [], reads_per_check: 1 } } })).toEqual({ version: 4, sha256: "cd" });
 
   const makeTask = (patch: Partial<ScheduledTaskListItem>) => ({
     id: "t1", loupist_id: "l1", kind: "custom", title: "Watch", prompt: "", revision: 1, status: "active",
@@ -364,7 +364,7 @@ it("localizes Fact changes terms clipped at the host's 160-character limit", asy
 it("localizes bundled English trigger readings cleanly in Korean without English leaks", async () => {
   expect(localizeTriggerReading("No asset beyond the band")).toBe("No asset beyond the band");
   const baseTrigger = {
-    script: { name: "price-band", version: 3, sha256: "ab" },
+    fire_once: false, script: { name: "price-band", version: 3, sha256: "ab" },
     summary: "Price band", tools: [], args: {}, state: "on", script_state: {},
     evaluations: [], counters: { today: { day: "2026-12-01", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false },
     approved_versions: [], stale_after_days: 5, reads_per_check: 1,
@@ -389,6 +389,8 @@ it("localizes bundled English trigger readings cleanly in Korean without English
   try {
     expect(taskRowOutcome(timeoutTask, false)).toEqual({ text: "오류 · 확인에 20초 넘게 걸렸습니다.", failed: true });
     expect(localizeTriggerReading("No asset beyond the band")).toBe("변동 기준을 넘은 자산 없음");
+    expect(localizeTriggerReading("fallback", { reading_key: "noLevelCrossed" })).toBe("기준 가격을 넘은 자산 없음");
+    expect(localizeTriggerReading("fallback", { reading_key: "recordedListedItems", reading_params: { count: 3 } })).toBe("목록 항목 3건 기록됨");
     expect(localizeTriggerReading("No level crossed")).toBe("기준 가격을 넘은 자산 없음");
     expect(localizeTriggerReading("No volume spike")).toBe("거래량 급증 없음");
     expect(localizeTriggerReading("No new item")).toBe("새 항목 없음");

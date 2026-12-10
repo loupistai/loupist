@@ -89,7 +89,7 @@
         "authorization": { "host": "accounts.x.ai", "path": "/oauth2/device" }
       },
       "isolated_inference": true,
-      "native_search": "model_only"
+      "native_search": "automatic"
     },
     {
       "id": "openrouter",

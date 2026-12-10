@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
-import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
+import { builtinProviders, getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { runProviderInference, validateInferenceRequest } from "./provider-inference.mjs";
 
 const model = getBuiltinModels("openai-codex").find((entry) => entry.id === "gpt-6-luna");
@@ -289,7 +289,79 @@ test("a dispatched call reaching its deadline returns a typed timeout", async ()
     assert.equal(f.captured.dispatches, 1);
     assert.equal(result.disposition, "uncertain");
     assert.equal(result.failure_kind, "timed_out");
-  } finally {
-    clearInterval(keepAlive);
+    assert.equal(result.body.status, "uncertain");
+  } finally { clearInterval(keepAlive); }
+});
+
+test("deterministic HTTP account and rate-limit refusals return account_refused with sanitized retry headers", async () => {
+  for (const status of [401, 402, 403, 429]) {
+    const f = fixture({
+      stopReason: "error",
+      output: "",
+      message: {
+        errorMessage: `HTTP ${status} private token details`,
+        usage: { input: 8, output: 0, totalTokens: 8 },
+      },
+    });
+    const result = await runProviderInference(f.ctx, request(), {
+      ...f.options,
+      fetch: async () => new Response("private error body", {
+        status,
+        headers: {
+          "retry-after": "45",
+          "x-ratelimit-reset-requests": "1m",
+          authorization: "Bearer private-secret",
+          "set-cookie": "session=private",
+        },
+      }),
+    });
+    assert.equal(result.disposition, "account_refused", `status ${status}`);
+    assert.equal(result.body.status, "account_refused");
+    assert.equal(JSON.stringify(result.body).includes("private"), false);
+    if (status === 429) {
+      assert.deepEqual(result.retry_headers, {
+        "retry-after": "45",
+        "x-ratelimit-reset-requests": "1m",
+      });
+    } else {
+      assert.equal(result.retry_headers, undefined);
+    }
   }
+  const partial = fixture({
+    output: "partial",
+    stopReason: "error",
+    message: { errorMessage: "rate_limit_exceeded", usage: { output: 0 } },
+  });
+  const result = await runProviderInference(partial.ctx, request(), {
+    ...partial.options, fetch: async () => new Response(null, { status: 429 }),
+  });
+  assert.equal(result.disposition, "uncertain");
+});
+
+test("a partial HTTP 200 stream ending in a rate limit keeps its uncertain disposition", async () => {
+  const selected = getBuiltinModels("openai").find((entry) => entry.id === "gpt-6-luna");
+  const provider = builtinProviders().find((entry) => entry.id === selected.provider);
+  const ctx = { modelRegistry: {
+    getAvailable: () => [selected],
+    streamSimple: (model, context, options) => provider.streamSimple(model, context, { ...options, apiKey: "fixture" }),
+  } };
+  const events = [
+    { type: "response.created", response: { id: "response_fixture", status: "in_progress", model: selected.id } },
+    { type: "response.output_item.added", output_index: 0, item: { type: "message", id: "msg_fixture", role: "assistant", content: [] } },
+    { type: "response.content_part.added", output_index: 0, content_index: 0, part: { type: "output_text", text: "", annotations: [] } },
+    { type: "response.output_text.delta", output_index: 0, content_index: 0, item_id: "msg_fixture", delta: "partial" },
+    { type: "response.failed", response: { status: "failed", error: { code: "rate_limit_exceeded", message: "rate_limit_exceeded" } } },
+  ];
+  const stream = events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("");
+  let calls = 0;
+  const result = await runProviderInference(ctx, { ...request(), provider: selected.provider }, {
+    fetch: async () => {
+      calls++;
+      return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  assert.equal(calls, 1);
+  assert.match(result.provider_error, /rate_limit_exceeded/);
+  assert.equal(result.usage.output, 0);
+  assert.equal(result.disposition, "uncertain");
 });

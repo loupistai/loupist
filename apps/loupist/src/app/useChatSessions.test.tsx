@@ -2,7 +2,6 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { MockLoupistBridge } from "../bridge/mockBridge";
 import { fromLoupistUIMessage } from "../chat/ai-sdk";
 import { buildDisplayTimeline } from "../chat/visibleSteers";
-import { completedRun } from "../test/streamFixtures";
 import type { ChatControlReceipt, ChatMessage, ChatSaveChangedEvent, ChatThread } from "../types";
 import { useChatSessions } from "./useChatSessions";
 
@@ -105,31 +104,17 @@ describe("useChatSessions", () => {
     const offset = new TextEncoder().encode(prefix).length;
     const answer: ChatMessage = { id: "answer", role: "assistant", status: "complete", content: prefix + suffix, created_at: thread.updated_at };
     const memory_update: ChatMessage["memory_update"] = { status: "no_change", commitId: null, changes: [], skipReason: "user" };
-    let receipts: ChatControlReceipt[] = [];
-    vi.spyOn(bridge, "chatSend").mockImplementationOnce(async ({ run_id }, emit) => {
-      receipts = ["현금흐름을 봐 줘.", "공시도 확인해 줘."].map((prompt, index) => ({
-        mode: "steer", message_id: `guide-${index}`, prompt, created_at: answer.created_at,
-        steering: { clientId: `client-${index}`, runId: run_id, answerId: answer.id, answerByteOffset: offset - 1, deliveryState: "delivered" },
-      }));
-      emit({ type: "started", run_id });
-      emit({ type: "delta", run_id, text: prefix });
-      for (const receipt of receipts) emit({ type: "instruction", run_id, receipt });
-      emit({
-        ...completedRun, type: "completed", run_id, message_id: answer.id, created_at: answer.created_at,
-        final_text: answer.content, steering_offsets: Object.fromEntries(receipts.map((item) => [item.message_id, offset])),
-        execution_model: { profile_id: "model-test", name: "Test", provider: "test", model: "test", thinking_level: "medium", run_options: {} },
-        agent_harness: { schema: "loupist-harness/1", mode: "chat", skill_ids: [], capability_ids: [], digest: "a".repeat(64) },
-      });
-      return { run_id };
-    });
+    const receipts: ChatControlReceipt[] = ["현금흐름을 봐 줘.", "공시도 확인해 줘."].map((prompt, index) => ({
+      mode: "steer", message_id: "guide-" + index, prompt, created_at: answer.created_at,
+      steering: { clientId: "client-" + index, runId: "saved-run", answerId: answer.id, answerByteOffset: offset - 1, deliveryState: "delivered" },
+    }));
+    const legacy: ChatThread = { ...thread, messages: [
+      { id: "request", role: "user", content: "Compare margins", created_at: answer.created_at },
+      { ...answer, delivered_instructions: receipts, steering_offsets: Object.fromEntries(receipts.map((item) => [item.message_id, offset])) },
+    ] };
     const { result } = renderHook(() => useChatSessions(bridge));
-    const chat = result.current.chatRegistry.ensure(thread);
-    await act(async () => {
-      result.current.setThreadsForLoupist(thread.loupist_id, [thread]);
-      await chat.sendMessage({ text: "Compare margins" }, { body: {
-        loupist_id: thread.loupist_id, thread_id: thread.id, privateChat: false, model_profile_id: "model-test", thinking_level: "medium", run_options: {},
-      } });
-    });
+    const chat = result.current.chatRegistry.ensure(legacy);
+    act(() => result.current.setThreadsForLoupist(thread.loupist_id, [legacy]));
     const shown = () => result.current.threadsByLoupist[thread.loupist_id][0].messages;
     const timeline = (messages: ChatMessage[]) => buildDisplayTimeline(messages, messages.map((message) => message.id))
       .map((entry) => entry.kind === "answer_segment" ? entry.slice.text : entry.message.content);

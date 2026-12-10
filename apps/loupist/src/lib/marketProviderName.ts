@@ -38,6 +38,8 @@ const PROVIDERS: Record<string, string> = {
   krx: "KRX",
   "krx.market-data": "KRX",
   opendart: "OpenDART",
+  "opendart.disclosures": "OpenDART",
+  "defillama.tvl": "DefiLlama",
 };
 
 /** A bare runtime id ("yfinance", "newsfeed_v2", "openbb.platform"), as opposed to a name a person wrote. */
@@ -51,6 +53,7 @@ export function providerName(source: string | undefined): string | undefined {
   const id = source?.trim();
   if (!id) return undefined;
   if (["kis", "korea investment open trading api", "koreainvestment.market-data"].includes(id.toLowerCase())) return i18n.t("assets:price.kis");
+  if (id.toLowerCase() === "world-bank.indicators") return i18n.t("connections:catalog.WorldBank");
   const named = PROVIDERS[id.toLowerCase()] ?? connectionText(id);
   return named === id && RUNTIME_ID.test(id) ? undefined : named;
 }

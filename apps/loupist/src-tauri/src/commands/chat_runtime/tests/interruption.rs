@@ -36,6 +36,16 @@ async fn reopen_interrupted_reply(
     expected_text: &str,
     failure_kind: Option<ChatFailureKind>,
 ) {
+    reopen_scripted_reply(events, None, expected_text, failure_kind, false).await;
+}
+
+async fn reopen_scripted_reply(
+    events: Vec<Value>,
+    continuation: Option<Vec<Value>>,
+    expected_text: &str,
+    failure_kind: Option<ChatFailureKind>,
+    private: bool,
+) {
     let root = tempfile::tempdir().unwrap();
     let app_dir = root.path().join("app");
     let workspace = root.path().join("workspace");
@@ -51,13 +61,20 @@ async fn reopen_interrupted_reply(
         serde_json::to_vec(&events).unwrap(),
     )
     .unwrap();
+    if let Some(events) = &continuation {
+        fs::write(
+            root.path().join("continuation-events.json"),
+            serde_json::to_vec(events).unwrap(),
+        )
+        .unwrap();
+    }
     let profile = profile("loupist-interrupted", &workspace, 1);
     seed_profile(&state.store, &profile);
     let chat = chat("chat-interrupted", &profile.id, 1);
     state.store.create_chat(&chat).unwrap();
     let mut request = send_request("interrupted-reply", &profile.id, &chat.id, PROMPT);
-    request.use_memory = true;
-    request.update_memory = true;
+    request.use_memory = !private;
+    request.update_memory = !private;
     let emitted = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&emitted);
     let sink = ChatEventSink::new(move |event| {
@@ -106,6 +123,9 @@ async fn reopen_interrupted_reply(
             "draft-document".into(),
             1,
             ChatArtifactPayload::Markdown {
+                number_checks: Vec::new(),
+                checks_overflow: false,
+                draft: false,
                 schema: "loupist-markdown/1".into(),
                 markdown: "Draft comparison.".into(),
             },
@@ -115,8 +135,22 @@ async fn reopen_interrupted_reply(
         .unwrap(),
         datasets: vec![],
     });
+    let deep = failure_kind == Some(ChatFailureKind::ProviderTimeout);
+    let retain_report = deep && !private;
+    if deep {
+        turn.on_event
+            .set_deep_research(crate::domain::DeepResearchTurn {
+                limit_ms: 900_000,
+                reached_limit: false,
+            });
+    }
     let streamed = stream::stream_chat_turn(&mut turn).await;
     finalize::finalize_chat_turn(turn, streamed).await;
+    let received = fs::read_to_string(root.path().join("continuation.txt")).ok();
+    assert_eq!(received.is_some(), continuation.is_some());
+    if let Some(prompt) = received {
+        assert!(prompt.contains("shorter tool calls"));
+    }
     state.close_after_turns_for_restart_test().await;
 
     let mut state = AppState::for_persistent_test(app_dir);
@@ -142,14 +176,29 @@ async fn reopen_interrupted_reply(
     );
     assert_eq!(view.placeholder, expected_text == FAILED_CHAT_CONTENT);
     assert_eq!(answer.memory_update.is_some(), completed);
-    assert_eq!(!answer.artifact_refs.is_empty(), completed);
+    assert_eq!(!answer.artifact_refs.is_empty(), completed || retain_report);
+    if retain_report {
+        assert_eq!(
+            answer.deep.as_ref().unwrap().primary_report_ref.as_ref(),
+            answer.artifact_refs.first()
+        );
+        let snapshot = state
+            .store
+            .read_chat_artifact("draft-document", Some(1))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            snapshot.revision.payload,
+            ChatArtifactPayload::Markdown { draft: true, .. }
+        ));
+    }
     assert_eq!(
         state
             .store
             .get_chat_artifact("draft-document")
             .unwrap()
             .is_some(),
-        completed
+        completed || retain_report
     );
     let principles = with_loupist_knowledge(&state, &profile.id, |tx, _| {
         crate::knowledge::principles::principle_list(tx, &profile.id, false)
@@ -195,7 +244,7 @@ async fn reopen_interrupted_reply(
             _ => panic!("expected one terminal event with the turn's outcome"),
         }
     }
-    if !completed {
+    if !completed && !retain_report {
         let retry_after_disconnect = failure_kind == Some(ChatFailureKind::Offline);
         if retry_after_disconnect {
             fs::remove_file(root.path().join("prompt-events.json")).unwrap();
@@ -289,8 +338,22 @@ async fn interrupted_reply_at_local_cap_reopens_with_only_the_admitted_prefix() 
 }
 
 #[tokio::test]
-async fn interrupted_reply_with_tool_calls_does_not_promote_working_text() {
+async fn pi_dispatch_keeps_an_empty_length_stop_without_a_truncated_tool() {
     reopen_interrupted_reply(
+        vec![
+            assistant_start(),
+            assistant_end("length", json!([])),
+            json!({"type":"agent_settled"}),
+        ],
+        FAILED_CHAT_CONTENT,
+        Some(ChatFailureKind::OutputLimit),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn pi_dispatch_recovers_once_after_a_truncated_tool_or_keeps_the_length_failure() {
+    let truncated = |id: &str| {
         vec![
             assistant_start(),
             text_delta("Working before the tool call."),
@@ -298,15 +361,90 @@ async fn interrupted_reply_with_tool_calls_does_not_promote_working_text() {
                 "length",
                 json!([
                     {"type":"text","text":"Working before the tool call."},
-                    {"type":"toolCall","id":"call-a","name":"world_read","arguments":{}}
+                    {"type":"toolCall","id":id,"name":"world_read","arguments":{}}
                 ]),
             ),
-            json!({"type":"agent_settled"}),
-        ],
+            json!({"type":"tool_execution_start","toolCallId":id,"toolName":"world_read","args":{}}),
+            json!({"type":"tool_execution_end","toolCallId":id,"toolName":"world_read","isError":true}),
+        ]
+    };
+    let mut partial = truncated("call-a");
+    partial.extend([
+        assistant_start(),
+        text_delta(PARTIAL),
+        assistant_end("length", json!([{"type":"text","text":PARTIAL}])),
+        json!({"type":"agent_settled"}),
+    ]);
+    reopen_interrupted_reply(partial, PARTIAL, Some(ChatFailureKind::OutputLimit)).await;
+
+    // Pi can try again before settling, with only reasoning in its last message.
+    let mut first = truncated("call-a");
+    first.extend([
+        assistant_start(),
+        assistant_end("length", json!([])),
+        json!({"type":"agent_settled"}),
+    ]);
+    let success = vec![
+        assistant_start(),
+        text_delta("Revenue rose."),
+        assistant_end("stop", json!([{"type":"text","text":"Revenue rose."}])),
+        json!({"type":"agent_settled"}),
+    ];
+    reopen_scripted_reply(first, Some(success), "Revenue rose.", None, false).await;
+
+    let mut direct = truncated("call-a");
+    direct.push(json!({"type":"agent_settled"}));
+    let mut retry = truncated("call-b");
+    retry.push(json!({"type":"agent_settled"}));
+    reopen_scripted_reply(
+        direct,
+        Some(retry),
         FAILED_CHAT_CONTENT,
         Some(ChatFailureKind::OutputLimit),
+        false,
     )
     .await;
+}
+
+#[tokio::test]
+async fn acp_stream_max_tokens_keeps_partial_text_as_an_output_limit_failure() {
+    use crate::commands::tests::chat_behavior::{
+        drain, install_google_fixture, link_google_fixture,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    initialized_workspace(&workspace, "acp-limit");
+    let app_dir = root.path().join("app");
+    let state = AppState::for_persistent_test(app_dir.clone());
+    install_google_fixture(&state);
+    let catalog = link_google_fixture(&state).await.unwrap();
+    let model = catalog
+        .models
+        .iter()
+        .find(|m| m.provider == crate::commands::provider_runtimes::google::PROVIDER)
+        .unwrap();
+    let owner = profile("loupist-acp-limit", &workspace, 1);
+    seed_profile(&state.store, &owner);
+    let thread = chat("chat-acp-limit", &owner.id, 1);
+    state.store.create_chat(&thread).unwrap();
+    let mut request = send_request("acp-limit", &owner.id, &thread.id, "exercise output limit");
+    request.model_profile_id = model.id.clone();
+    request.thinking_level = "off".into();
+    send_chat(request, ChatEventSink::new(|_| Ok(())), &state, None)
+        .await
+        .unwrap();
+    drain(&state).await;
+    state.close_after_turns_for_restart_test().await;
+
+    let reopened = AppState::for_persistent_test(app_dir);
+    let stored = reopened.store.get_chat(&thread.id).unwrap().unwrap();
+    let answer = stored.messages.last().unwrap();
+    assert_eq!(answer.failure_kind, Some(ChatFailureKind::OutputLimit));
+    assert_eq!(
+        answer.content,
+        "Google fixture answered exercise output limit"
+    );
 }
 
 fn provider_interruption(text: &str, reason: &str) -> Value {
@@ -443,6 +581,23 @@ async fn interrupted_reply_attempt_stays_out_of_a_successful_retry() {
         ],
         final_text,
         None,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn private_deep_research_timeout_preserves_prose_and_discards_the_report() {
+    reopen_scripted_reply(
+        vec![
+            assistant_start(),
+            text_delta(PARTIAL),
+            provider_interruption(PARTIAL, "WebSocket idle timeout after 300000ms"),
+            json!({"type":"agent_settled"}),
+        ],
+        None,
+        PARTIAL,
+        Some(ChatFailureKind::ProviderTimeout),
+        true,
     )
     .await;
 }

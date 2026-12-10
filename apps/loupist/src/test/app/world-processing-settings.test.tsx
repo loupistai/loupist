@@ -1,8 +1,7 @@
-import { chooseLoupist } from "../renderApp";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
-import { mainTab, openApp } from "../renderApp";
+import { chooseLoupist, mainTab, openApp, selectedLoupistButton } from "../renderApp";
 
 const openWorldProcessing = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(await mainTab(/Loupist settings/));
@@ -16,7 +15,8 @@ it("saves the World model per Loupist without touching global configuration", as
   const config = vi.spyOn(bridge, "configUpdate");
   await openApp(bridge);
   await openWorldProcessing(user);
-  expect(await screen.findByRole("textbox", { name: "Name" })).toHaveValue("Quality Compounder");
+  expect(await screen.findByRole("form", { name: "World building settings" })).toBeVisible();
+  expect(selectedLoupistButton()).toHaveTextContent("Quality Compounder");
   await user.click(await screen.findByRole("button", { name: /World building model/ }));
   await user.type(screen.getByRole("searchbox", { name: "Search models" }), "ChatGPT");
   await user.click(screen.getByRole("menuitemradio", { name: "GPT-5.6 Luna" }));
@@ -85,7 +85,8 @@ it("opens a source's processing settings and returns to the same filtered reader
   await user.click(await screen.findByRole("button", { name: /RFC 9110 HTTP semantics/ }));
   const sourceId = (await screen.findByRole("article", { name: "Source reader" })).getAttribute("data-source-id");
   await user.click(screen.getByRole("button", { name: "World building settings" }));
-  expect(await screen.findByRole("textbox", { name: "Name" })).toHaveValue("Quality Compounder");
+  expect(await screen.findByRole("form", { name: "World building settings" })).toBeVisible();
+  expect(selectedLoupistButton()).toHaveTextContent("Quality Compounder");
   await user.click(within(screen.getByRole("region", { name: "Loupist settings" })).getByRole("button", { name: "Back" }));
   expect(await screen.findByRole("article", { name: "Source reader" })).toHaveAttribute("data-source-id", sourceId);
   expect(screen.getByRole("textbox", { name: "Search sources" })).toHaveValue("RFC 9110");

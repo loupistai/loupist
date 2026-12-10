@@ -125,13 +125,50 @@ pub fn resolve(
     catalog: &ModelCatalog,
     statuses: &BTreeMap<String, ProviderStatusRow>,
 ) -> Option<AutoChoice> {
+    match resolve_ranked(view, catalog, statuses, false) {
+        Some(RankedAnchor::Choice(choice)) => Some(*choice),
+        _ => None,
+    }
+}
+
+/// Preserve the Chat provider's place when ranking World primaries. Only the
+/// World resolver decides whether to dispatch on that account or a fallback.
+pub(crate) fn world_anchor(
+    view: &ModelCatalogView,
+    catalog: &ModelCatalog,
+    statuses: &BTreeMap<String, ProviderStatusRow>,
+) -> Option<String> {
+    resolve_ranked(view, catalog, statuses, true).map(|anchor| match anchor {
+        RankedAnchor::Choice(choice) => choice.model.provider,
+        RankedAnchor::ReconnectingProvider(provider) => provider,
+    })
+}
+
+enum RankedAnchor {
+    Choice(Box<AutoChoice>),
+    ReconnectingProvider(String),
+}
+
+fn resolve_ranked(
+    view: &ModelCatalogView,
+    catalog: &ModelCatalog,
+    statuses: &BTreeMap<String, ProviderStatusRow>,
+    world_anchor: bool,
+) -> Option<RankedAnchor> {
+    let available = |provider: &str, source| {
+        source != CredentialSource::Missing
+            || (world_anchor
+                && statuses
+                    .get(provider)
+                    .is_some_and(ProviderStatusRow::reconnecting_plan))
+    };
     let hidden = view
         .hidden_model_profile_ids
         .iter()
         .map(String::as_str)
         .collect::<HashSet<_>>();
     let usable = |model: &&ConfiguredModelView| {
-        model.credential_source != CredentialSource::Missing
+        available(&model.provider, model.credential_source)
             && !hidden.contains(model.id.as_str())
             && ![model.model.as_str(), model.name.as_str()]
                 .into_iter()
@@ -141,7 +178,7 @@ pub fn resolve(
     let mut order = view
         .providers
         .iter()
-        .filter(|provider| provider.credential_source != CredentialSource::Missing)
+        .filter(|provider| available(provider.id, provider.credential_source))
         .map(|provider| provider.id.to_owned())
         .chain(
             view.custom_providers
@@ -150,11 +187,22 @@ pub fn resolve(
                 .map(|provider| provider.id.clone()),
         )
         .collect::<Vec<_>>();
+    if world_anchor {
+        for (provider, row) in statuses {
+            if row.reconnecting_plan()
+                && known_provider(provider)
+                && !order.iter().any(|existing| existing == provider)
+            {
+                order.push(provider.clone());
+            }
+        }
+    }
     // A sign-in that needs reconnecting answers only when no other account can.
     let needs_reconnect = |provider: &str| {
-        statuses
-            .get(provider)
-            .is_some_and(|row| row.state == crate::providers::status::ProviderState::NeedsReconnect)
+        !world_anchor
+            && statuses.get(provider).is_some_and(|row| {
+                row.state == crate::providers::status::ProviderState::NeedsReconnect
+            })
     };
     // Stable sort: providers without a stored date keep catalog order after dated ones.
     order.sort_by_key(|provider| {
@@ -191,7 +239,7 @@ pub fn resolve(
             for entry in &policy.models {
                 if let Some(model) = models.iter().find(|model| model.model == entry.id) {
                     if let Some(choice) = choose(model, Some(&entry.thinking_level)) {
-                        return Some(choice);
+                        return Some(RankedAnchor::Choice(Box::new(choice)));
                     }
                 }
             }
@@ -202,12 +250,25 @@ pub fn resolve(
             .filter(|model| model.reasoning && model.context_window >= MIN_RESEARCH_CONTEXT)
             .find_map(|model| choose(model, None))
         {
-            return Some(choice);
+            return Some(RankedAnchor::Choice(Box::new(choice)));
+        }
+        // Personal-client reconnects invalidate their local model snapshot before
+        // login completes. Keep a reconnecting plan at its ranked position so
+        // World stays on its billing policy instead of failing over unconsented.
+        if world_anchor
+            && statuses
+                .get(provider)
+                .is_some_and(ProviderStatusRow::reconnecting_plan)
+            && !view.models.iter().any(|model| &model.provider == provider)
+        {
+            return Some(RankedAnchor::ReconnectingProvider(provider.clone()));
         }
     }
     let mut rest = view.models.iter().filter(usable).collect::<Vec<_>>();
     rest.sort_by_key(|model| needs_reconnect(&model.provider));
-    rest.into_iter().find_map(|model| choose(model, None))
+    rest.into_iter()
+        .find_map(|model| choose(model, None))
+        .map(|choice| RankedAnchor::Choice(Box::new(choice)))
 }
 
 /// The same model default is used on every chat surface.
@@ -940,5 +1001,42 @@ mod tests {
                 .iter()
                 .any(|option| option.id == group.provider));
         }
+    }
+
+    #[test]
+    fn world_anchor_preserves_reconnecting_google_antigravity_without_model_snapshot() {
+        let directory = tempfile::tempdir().unwrap();
+        let google = crate::commands::provider_runtimes::google::PROVIDER;
+        // Only Anthropic is present in the live catalog because Google's connected-models.json
+        // was invalidated during an incomplete reconnect.
+        let (view, catalog) = connected_view(
+            directory.path(),
+            &[("anthropic", "api_key")],
+            vec![model("anthropic", "claude-sonnet-5-5", true, 1_000_000)],
+            &[],
+        );
+        let reconnecting_google = transition(
+            Some(dated(google, 1).1),
+            google,
+            Trigger::Failure(crate::domain::ChatFailureKind::NeedsReconnect),
+            2,
+        )
+        .unwrap();
+        let statuses = [
+            (google.to_owned(), reconnecting_google),
+            dated("anthropic", 3),
+        ]
+        .into_iter()
+        .collect();
+
+        assert_eq!(
+            world_anchor(&view, &catalog, &statuses).as_deref(),
+            Some(google)
+        );
+        // Chat Auto still resolves to the healthy runnable Anthropic model.
+        assert_eq!(
+            resolve(&view, &catalog, &statuses).unwrap().model.id,
+            "anthropic/claude-sonnet-5-5"
+        );
     }
 }

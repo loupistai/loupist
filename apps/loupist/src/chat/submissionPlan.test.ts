@@ -1,6 +1,6 @@
 import type { ComposerChip } from "./composerChips";
 import { EMPTY_CHAT_THREAD_ID } from "../app/emptyChat";
-import { OFFLINE_WAIT, REPLY_FAILED, REPLY_STOPPED } from "./draftSession";
+import { OFFLINE_WAIT, REPLY_FAILED } from "./draftSession";
 import {
   classifySendAction,
   draftViewKey,
@@ -14,7 +14,7 @@ import {
 const ready: SendActionInput = {
   hasText: true, hasFiles: false, workspaceAvailable: true, modelAvailable: true, running: false,
   bare: false, retry: false, home: false, deepSkillEnabled: false, selectsDeep: false,
-  saving: false, hasArtifact: false, hasPins: false, hasDeepRequest: false, hasThread: true, emptyThread: false,
+  hasThread: true, emptyThread: false,
 };
 
 const chip = (key: string): ComposerChip => ({ key, kind: "skill", id: key, label: key });
@@ -30,9 +30,8 @@ describe("submission plan", () => {
     expect(classifySendAction({ ...ready, hasText: false })).toBe("noop");
     expect(classifySendAction({ ...ready, workspaceAvailable: false })).toBe("noop");
     expect(classifySendAction({ ...ready, running: true, bare: true })).toBe("noop");
-    expect(classifySendAction({ ...ready, running: true })).toBe("steer");
+    expect(classifySendAction({ ...ready, running: true })).toBe("enqueue");
     expect(classifySendAction({ ...ready, running: true, home: true })).toBe("enqueue");
-    expect(classifySendAction({ ...ready, running: true, hasPins: true })).toBe("enqueue");
     expect(classifySendAction({ ...ready, running: true, hasFiles: true })).toBe("enqueue");
     expect(classifySendAction({ ...ready, home: true, deepSkillEnabled: true, selectsDeep: true })).toBe("promote_bot_deep");
     expect(classifySendAction({ ...ready, running: true, home: true, deepSkillEnabled: true, selectsDeep: true })).toBe("promote_bot_deep");
@@ -73,7 +72,7 @@ describe("submission plan", () => {
       .toEqual({ action: "hold", hold: OFFLINE_WAIT });
     expect(OFFLINE_WAIT).not.toBe("Waiting for a connection");
     expect(resolveQueueHoldOnSettle({ lastStatus: "aborted", online: true, hasExistingHold: false, queuedCount: 1 }))
-      .toEqual({ action: "hold", hold: REPLY_STOPPED });
+      .toEqual({ action: "dispatch_next" });
     expect(resolveQueueHoldOnSettle({ lastStatus: "error", online: true, hasExistingHold: false, queuedCount: 0 }))
       .toEqual({ action: "hold", hold: REPLY_FAILED });
     expect(resolveQueueHoldOnSettle({ lastStatus: "complete", online: true, hasExistingHold: true, queuedCount: 1 }))

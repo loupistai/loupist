@@ -656,7 +656,7 @@ mod tests {
         assert!(scope
             .prompt
             .contains("Start with the configured filings connections"));
-        assert!(scope.prompt.contains("among Live, Explicit name"));
+        assert!(scope.prompt.contains("Live, Explicit name"));
         assert!(!scope.prompt.contains("Gone"));
         assert!(scope.prompt.ends_with("Answer in Korean."));
         assert_eq!(scope.followed_ids, Some(vec![live.asset_id]));
@@ -688,7 +688,7 @@ mod tests {
         let mut old_task = task;
         old_task.prompt = old_task.prompt.split_once("\n\n").unwrap().1.to_owned();
         let old_scope = live_scope(&state, &old_task).unwrap().unwrap();
-        assert!(old_scope.prompt.contains("among Live, Explicit name"));
+        assert!(old_scope.prompt.contains("Live, Explicit name"));
         assert!(!old_scope.prompt.contains("Gone"));
     }
 

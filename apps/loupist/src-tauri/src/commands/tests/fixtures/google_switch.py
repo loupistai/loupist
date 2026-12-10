@@ -283,7 +283,7 @@ for line in sys.stdin:
 
         for token, text in [("obsolete-session", "late stale event"), (session, "Google fixture answered " + user_text)]:
             emit_update(token, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
-        result = {"stopReason": "end_turn"}
+        result = {"stopReason": "max_tokens" if user_text == "exercise output limit" else "end_turn"}
     else:
         raise RuntimeError(f"unexpected control: {method}")
     print(json.dumps({"jsonrpc": "2.0", "id": frame["id"], "result": result}), flush=True)

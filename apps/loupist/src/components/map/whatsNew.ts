@@ -1,17 +1,21 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import type { GrowthEvent, KnowledgeMap, KnowledgeMapEdge, KnowledgeMapNode, WorldGrowthSource } from "../../contracts/knowledge";
 import type { LoupistBridge } from "../../types";
 import { readWithWorldRetry } from "../../knowledge/readWithWorldRetry";
 import { commandErrorCode } from "../../lib/errors";
 import { relevantEvents } from "../../chat/morningMessage";
-import { claimIdForEdge, entityLabel, oneName } from "../../knowledge/mapItems";
+import { claimIdForEdge, entityLabel, isDrawnRelation, oneName } from "../../knowledge/mapItems";
 import { nodeCategory } from "../../knowledge/mapKinds";
 import { relationName } from "./relations";
 
 const DAY_MS = 86_400_000;
 /** A Source with more rows than this in the range shown is one expandable group. */
 const SOURCE_GROUP_THRESHOLD = 3;
+/** Page size for growth reads; capped at 4 full pages (20,000 events) per batch. */
+export const GROWTH_PAGE_LIMIT = 5000;
+export const MAX_GROWTH_BATCH_EVENTS = 20_000;
+const MAX_GROWTH_BATCH_PAGES = 20;
 
 /** What changed in the Loupist's knowledge, in the rows the What's new drawer lists. A `fact` is a value reported about one name. */
 export type WhatsNewKind = "name" | "relationship" | "fact" | "conflict" | "ended" | "reopened" | "disagree" | "superseded" | "method" | "principle" | "subject" | "idea";
@@ -36,6 +40,8 @@ export type WhatsNewRow = {
   /** New facts folded into a new name's row in the same publication. */
   facts?: number;
   factSubjectIds?: string[];
+  /** All World node IDs participating in a multi-party claim, for Following membership. */
+  claimEndpointIds?: string[];
   /** Title of a Source retained in the same reply, for historical events. */
   origin?: string;
   /** A claim's names in the interface language and its relation, when they are on the Map. A value reported about one name has no `b`. */
@@ -101,7 +107,20 @@ export function whatsNewRows(events: readonly GrowthEvent[] | null | undefined, 
   const nodes = new Map((map?.nodes ?? []).map((node) => [node.id, node]));
   const lenses = new Map((map?.nodes ?? []).filter((node) => node.recordId && node.kind !== "entity").map((node) => [node.recordId!, node]));
   const claims = new Map<string, KnowledgeMapEdge>();
-  for (const edge of map?.edges ?? []) if ((edge.kind === "claim" || edge.kind === "fact") && !claims.has(claimIdForEdge(edge))) claims.set(claimIdForEdge(edge), edge);
+  const claimEndpoints = new Map<string, Set<string>>();
+  for (const edge of map?.edges ?? []) {
+    if (edge.kind === "claim" || edge.kind === "fact") {
+      const claimId = claimIdForEdge(edge);
+      if (!claims.has(claimId)) claims.set(claimId, edge);
+      let endpoints = claimEndpoints.get(claimId);
+      if (!endpoints) {
+        endpoints = new Set<string>();
+        claimEndpoints.set(claimId, endpoints);
+      }
+      endpoints.add(edge.source);
+      endpoints.add(edge.target);
+    }
+  }
   const namesBounded = !!map?.counts?.entity?.truncated;
   const claimsBounded = !!(map?.counts?.claim?.truncated || map?.counts?.fact?.truncated);
   const ordered = relevantEvents(events);
@@ -140,6 +159,8 @@ export function whatsNewRows(events: readonly GrowthEvent[] | null | undefined, 
       if (changed === "added" ? firstAdd.get(`claim_added:${event.subjectId}`) !== event : seen.has(`disputed:${event.subjectId}`)) continue;
       seen.add(`${changed}:${event.subjectId}`);
       const edge = claims.get(event.subjectId);
+      const endpointSet = claimEndpoints.get(event.subjectId);
+      const claimEndpointIds = endpointSet ? [...endpointSet] : undefined;
       if (changed === "added" && edge && !firstSeenAfter(edge.firstSeenAtMs, sinceMs)) continue;
       // The stored proposition is English; the row speaks the interface language through the names and relation.
       const factSubjectId = event.publication?.factSubjectId;
@@ -151,19 +172,30 @@ export function whatsNewRows(events: readonly GrowthEvent[] | null | undefined, 
       // Rows that would read the same, from one publication, are one row.
       const ends = factSubjectId ?? (edge ? single ? edge.source : `${edge.source}>${edge.target}` : event.summary);
       const key = JSON.stringify([kind, ends, edge?.relation ?? "", publicationKey]);
+      const factSubjectIds = single ? [...new Set([factSubjectId, edge?.source, edge?.target, ...(claimEndpointIds ?? [])].filter((id): id is string => !!id))] : undefined;
       const same = alike.get(key);
-      if (same) { same.count += 1; continue; }
-      const factSubjectIds = single ? [...new Set([factSubjectId, edge?.source, edge?.target].filter((id): id is string => !!id))] : undefined;
+      if (same) {
+        same.count += 1;
+        if (claimEndpointIds?.length) {
+          same.claimEndpointIds = [...new Set([...(same.claimEndpointIds ?? []), ...claimEndpointIds])];
+        }
+        if (factSubjectIds?.length) {
+          same.factSubjectIds = [...new Set([...(same.factSubjectIds ?? []), ...factSubjectIds])];
+        }
+        continue;
+      }
       const gone = (!edge && !claimsBounded && !(kind === "fact" && a && !a.archived)) || (kind !== "conflict" && edge?.status === "withdrawn");
-      const row: WhatsNewRow = { ...base, kind, label: event.summary, link, claimId: event.subjectId, edge, gone, factSubjectIds,
+      const row: WhatsNewRow = { ...base, kind, label: event.summary, link, claimId: event.subjectId, edge, gone, factSubjectIds, claimEndpointIds,
         ...(single && a ? { node: gone || a.archived ? undefined : a, category: nodeCategory(a) } : {}) };
       alike.set(key, row);
       rows.push(row);
     } else if ((growth === "claim_ended" || growth === "claim_reopened" || growth === "claim_conflict") && event.summary.trim()) {
       const edge = event.subjectId ? claims.get(event.subjectId) : undefined;
+      const endpointSet = event.subjectId ? claimEndpoints.get(event.subjectId) : undefined;
+      const claimEndpointIds = endpointSet ? [...endpointSet] : undefined;
       const kind = growth === "claim_ended" ? "ended" : growth === "claim_reopened" ? "reopened" : "disagree";
       const gone = !edge && !claimsBounded;
-      rows.push({ ...base, kind, label: event.summary.trim(), claimId: event.subjectId ?? undefined, edge, gone });
+      rows.push({ ...base, kind, label: event.summary.trim(), claimId: event.subjectId ?? undefined, edge, claimEndpointIds, gone });
     } else if (growth === "lens_superseded" && event.summary.trim()) {
       const node = event.recordId ? lenses.get(event.recordId) : undefined;
       const page = node?.label || event.beforeSummary?.trim() || "";
@@ -255,41 +287,264 @@ export function groupByDay<T extends { atMs: number }>(rows: readonly T[], nowMs
   return groups;
 }
 
-export type GrowthLoad = { status: "loading" | "done" | "failed"; events: GrowthEvent[] };
+export type WhatsNewScope = "followed" | "all";
 
-/** Growth events since `since` (all of them when undefined); `enabled` false skips the read. */
-export function useGrowthSince(bridge: LoupistBridge, loupistId: string, since: number | undefined, enabled: boolean, untilMs?: number, revisionId?: string | null, advance?: () => void): GrowthLoad & { retry: () => void } {
-  const key = `${loupistId}:${since ?? "all"}`;
+export type FollowedNeighborhood = {
+  watchedIds: Set<string>;
+  neighborIds: Set<string>;
+  followedLensIds: Set<string>;
+};
+
+/**
+ * Followed entities, their 1-hop relationship neighbors, and the Lens pages
+ * anchored to any followed entity. Built in one linear pass over the projection.
+ */
+export function followedNeighborhood(map: KnowledgeMap | null | undefined): FollowedNeighborhood {
+  const watchedIds = new Set<string>();
+  const lensRecordByNode = new Map<string, string>();
+  for (const node of map?.nodes ?? []) {
+    if (node.kind === "entity") {
+      if (!node.archived && node.watched) watchedIds.add(node.id);
+    } else if (node.recordId) {
+      lensRecordByNode.set(node.id, node.recordId);
+    }
+  }
+  const neighborIds = new Set<string>();
+  const followedLensIds = new Set<string>();
+  if (!watchedIds.size) return { watchedIds, neighborIds, followedLensIds };
+  for (const edge of map?.edges ?? []) {
+    if (edge.kind === "claim" && isDrawnRelation(edge)) {
+      if (watchedIds.has(edge.source)) neighborIds.add(edge.target);
+      if (watchedIds.has(edge.target)) neighborIds.add(edge.source);
+    } else if (edge.kind === "applies_to") {
+      if (watchedIds.has(edge.target)) {
+        followedLensIds.add(edge.source);
+        const recordId = lensRecordByNode.get(edge.source);
+        if (recordId) followedLensIds.add(recordId);
+      } else if (watchedIds.has(edge.source)) {
+        followedLensIds.add(edge.target);
+        const recordId = lensRecordByNode.get(edge.target);
+        if (recordId) followedLensIds.add(recordId);
+      }
+    }
+  }
+  return { watchedIds, neighborIds, followedLensIds };
+}
+
+/** Whether a change row belongs in the followed-asset digest. */
+export function isFollowedWhatsNewRow(row: WhatsNewRow, neighborhood: FollowedNeighborhood): boolean {
+  if (!neighborhood.watchedIds.size) return true;
+  const touchesWatched = () =>
+    !!row.claimEndpointIds?.some((id) => neighborhood.watchedIds.has(id))
+    || !!(row.edge && (neighborhood.watchedIds.has(row.edge.source) || neighborhood.watchedIds.has(row.edge.target)));
+  if (row.kind === "name") {
+    const id = row.nameId ?? row.node?.id;
+    return !!id && (neighborhood.watchedIds.has(id) || neighborhood.neighborIds.has(id));
+  }
+  if (row.kind === "fact") {
+    if (row.node?.id && neighborhood.watchedIds.has(row.node.id)) return true;
+    if (row.factSubjectIds?.some((id) => neighborhood.watchedIds.has(id))) return true;
+    if (touchesWatched()) return true;
+    return false;
+  }
+  if (row.kind === "relationship" || row.kind === "conflict") {
+    if (touchesWatched()) return true;
+    if (row.node?.id && neighborhood.watchedIds.has(row.node.id)) return true;
+    return false;
+  }
+  if (row.kind === "ended" || row.kind === "reopened" || row.kind === "disagree") {
+    if (row.claimEndpointIds?.length || row.edge) return touchesWatched();
+    if (row.node?.id) return neighborhood.watchedIds.has(row.node.id);
+    // Ended/disputed claims that are absent from the live overview cannot be proven unfollowed; keep high-signal truth updates visible.
+    return true;
+  }
+  if (row.kind === "superseded" || row.kind === "method" || row.kind === "principle") return true;
+  if (row.recordId && neighborhood.followedLensIds.has(row.recordId)) return true;
+  if (row.node?.id && neighborhood.followedLensIds.has(row.node.id)) return true;
+  return false;
+}
+
+/**
+ * Partition What's new rows into followed-asset digest rows vs remaining World rows.
+ * When no entity is followed, every row stays in `followed` so the drawer never opens empty.
+ */
+export function partitionWhatsNew(rows: readonly WhatsNewRow[], map: KnowledgeMap | null | undefined) {
+  const neighborhood = followedNeighborhood(map);
+  if (!neighborhood.watchedIds.size) {
+    return { hasFollowed: false, followed: [...rows], other: [] as WhatsNewRow[] };
+  }
+  const followed: WhatsNewRow[] = [];
+  const other: WhatsNewRow[] = [];
+  for (const row of rows) {
+    if (isFollowedWhatsNewRow(row, neighborhood)) followed.push(row);
+    else other.push(row);
+  }
+  return { hasFollowed: true, followed, other };
+}
+
+export type GrowthLoad = {
+  status: "loading" | "done" | "failed";
+  refreshing: boolean;
+  events: GrowthEvent[];
+  hasMore: boolean;
+  loadingMore: boolean;
+};
+
+async function fetchGrowthBatch(
+  bridge: LoupistBridge,
+  loupistId: string,
+  sinceMs: number | undefined,
+  untilMs: number | undefined,
+  revisionId: string | null | undefined,
+  startCursor: string | undefined,
+  isCurrent: () => boolean,
+  maxEvents = MAX_GROWTH_BATCH_EVENTS,
+) {
+  const batch: GrowthEvent[] = [];
+  let cursor = startCursor;
+  let pages = 0;
+  do {
+    const result = await bridge.knowledgeGrowthEvents({
+      loupistId,
+      sinceMs,
+      untilMs,
+      worldRevisionId: revisionId ?? undefined,
+      limit: GROWTH_PAGE_LIMIT,
+      cursor,
+      newestFirst: true,
+    });
+    if (!isCurrent()) return { events: [] as GrowthEvent[], nextCursor: undefined as string | undefined };
+    batch.push(...result.events);
+    pages += 1;
+    const next = result.nextCursor ?? undefined;
+    if (next !== undefined && next === cursor) throw new Error("Growth event cursor did not advance");
+    cursor = next;
+  } while (cursor && batch.length < maxEvents && pages < MAX_GROWTH_BATCH_PAGES);
+  return { events: batch, nextCursor: cursor };
+}
+
+/**
+ * Growth events since `since` (all of them when undefined); `enabled` false skips the read.
+ * Bounds each fetch batch at 20,000 events (4 full pages) and exposes `loadMore` when more exist.
+ */
+export function useGrowthSince(
+  bridge: LoupistBridge,
+  loupistId: string,
+  since: number | undefined,
+  enabled: boolean,
+  untilMs?: number,
+  revisionId?: string | null,
+  advance?: () => void,
+  maxBatchEvents = MAX_GROWTH_BATCH_EVENTS,
+): GrowthLoad & { retry: () => void; loadMore: () => void } {
   const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<GrowthLoad & { key: string }>({ key, status: "loading", events: [] });
+  const scopeKey = `${loupistId}:${since ?? "all"}`;
+  const requestKey = JSON.stringify([loupistId, since ?? null, untilMs ?? null, revisionId ?? null, maxBatchEvents, attempt]);
+  const seriesGenRef = useRef(0);
+  const continuationGenRef = useRef<number | null>(null);
+  const advanceRef = useRef(advance);
+  advanceRef.current = advance;
+  const [state, setState] = useState<GrowthLoad & { scopeKey: string; requestKey: string; generation: number; nextCursor?: string }>({
+    scopeKey,
+    requestKey,
+    generation: 0,
+    status: "loading",
+    refreshing: false,
+    events: [],
+    hasMore: false,
+    loadingMore: false,
+  });
   useEffect(() => {
-    if (!enabled) return;
-    let current = true;
-    setState(previous => previous.key === key && previous.status === "done" ? previous : { key, status: "loading", events: [] });
+    const gen = ++seriesGenRef.current;
+    continuationGenRef.current = null;
+    if (!enabled) {
+      return () => {
+        seriesGenRef.current += 1;
+        continuationGenRef.current = null;
+      };
+    }
+    let active = true;
+    const isCurrent = () => active && seriesGenRef.current === gen;
+    setState(previous => previous.scopeKey === scopeKey && previous.status === "done"
+      ? { ...previous, refreshing: true, hasMore: false, loadingMore: false, nextCursor: undefined }
+      : { scopeKey, requestKey, generation: gen, status: "loading", refreshing: false, events: [], hasMore: false, loadingMore: false });
     void readWithWorldRetry(async () => {
-      const sinceMs = since === undefined ? undefined : Math.max(0, Math.floor(since)) + 1;
-      if (sinceMs !== undefined && untilMs !== undefined && sinceMs > untilMs) return [];
-      const all: GrowthEvent[] = [];
-      let cursor: string | undefined;
-      // A publication can start on one page and end on another. Publish the
-      // list once all pages for this pinned revision have been collected.
-      do {
-        const result = await bridge.knowledgeGrowthEvents({ loupistId, sinceMs, untilMs, worldRevisionId: revisionId ?? undefined, limit: 5000, cursor });
-        if (!current) return [];
-        all.push(...result.events);
-        const next = result.nextCursor ?? undefined;
-        if (next !== undefined && next === cursor) throw new Error("Growth event cursor did not advance");
-        cursor = next;
-      } while (cursor);
-      return all;
-    }, () => current).then((events) => { if (current) setState({ key, status: "done", events }); })
-      .catch(cause => {
-        if (!current) return;
-        if (advance && commandErrorCode(cause) === "conflict") advance();
-        else setState({ key, status: "failed", events: [] });
+      const startMs = since === undefined ? undefined : Math.max(0, Math.floor(since)) + 1;
+      if (startMs !== undefined && untilMs !== undefined && startMs > untilMs) {
+        return { events: [] as GrowthEvent[], nextCursor: undefined as string | undefined };
+      }
+      return fetchGrowthBatch(bridge, loupistId, startMs, untilMs, revisionId, undefined, isCurrent, maxBatchEvents);
+    }, isCurrent).then(({ events, nextCursor }) => {
+      if (isCurrent()) setState({ scopeKey, requestKey, generation: gen, status: "done", refreshing: false, events, hasMore: !!nextCursor, loadingMore: false, nextCursor });
+    }).catch(cause => {
+      if (!isCurrent()) return;
+      if (advanceRef.current && commandErrorCode(cause) === "conflict") advanceRef.current();
+      else setState({ scopeKey, requestKey, generation: gen, status: "failed", refreshing: false, events: [], hasMore: false, loadingMore: false });
+    });
+    return () => {
+      active = false;
+      seriesGenRef.current += 1;
+      continuationGenRef.current = null;
+    };
+  }, [bridge, loupistId, scopeKey, requestKey, since, enabled, attempt, untilMs, revisionId, maxBatchEvents]);
+
+  const loadMore = useCallback(() => {
+    const pinnedGen = state.generation;
+    if (
+      !enabled
+      || state.requestKey !== requestKey
+      || pinnedGen !== seriesGenRef.current
+      || state.status !== "done"
+      || state.refreshing
+      || !state.nextCursor
+      || state.loadingMore
+      || continuationGenRef.current === pinnedGen
+    ) {
+      return;
+    }
+    const pinnedKey = state.requestKey;
+    const startCursor = state.nextCursor;
+    const startMs = since === undefined ? undefined : Math.max(0, Math.floor(since)) + 1;
+    const isCurrent = () => seriesGenRef.current === pinnedGen;
+    continuationGenRef.current = pinnedGen;
+    setState(previous => previous.requestKey === pinnedKey && previous.generation === pinnedGen
+      ? { ...previous, loadingMore: true }
+      : previous);
+    void readWithWorldRetry(
+      () => fetchGrowthBatch(bridge, loupistId, startMs, untilMs, revisionId, startCursor, isCurrent, maxBatchEvents),
+      isCurrent,
+    ).then(({ events, nextCursor }) => {
+      if (!isCurrent()) return;
+      if (continuationGenRef.current === pinnedGen) continuationGenRef.current = null;
+      setState(previous => previous.requestKey !== pinnedKey || previous.generation !== pinnedGen ? previous : {
+        ...previous,
+        events: [...previous.events, ...events],
+        hasMore: !!nextCursor,
+        loadingMore: false,
+        nextCursor,
       });
-    return () => { current = false; };
-  }, [bridge, loupistId, key, since, enabled, attempt, untilMs, revisionId, advance]);
-  const load = state.key === key ? state : { status: "loading" as const, events: [] };
-  return { status: load.status, events: load.events, retry: () => setAttempt((value) => value + 1) };
+    }).catch(cause => {
+      if (!isCurrent()) return;
+      if (continuationGenRef.current === pinnedGen) continuationGenRef.current = null;
+      if (advanceRef.current && commandErrorCode(cause) === "conflict") advanceRef.current();
+      else setState(previous => previous.requestKey === pinnedKey && previous.generation === pinnedGen
+        ? { ...previous, loadingMore: false }
+        : previous);
+    });
+  }, [bridge, enabled, loupistId, maxBatchEvents, requestKey, revisionId, since, state.generation, state.loadingMore, state.nextCursor, state.refreshing, state.requestKey, state.status, untilMs]);
+
+  const load = state.scopeKey === scopeKey
+    ? (state.requestKey === requestKey
+        ? (enabled ? state : { ...state, refreshing: false })
+        : { ...state, refreshing: enabled, hasMore: false, loadingMore: false })
+    : { status: "loading" as const, refreshing: false, events: [], hasMore: false, loadingMore: false };
+  return {
+    status: load.status,
+    refreshing: load.refreshing,
+    events: load.events,
+    hasMore: load.hasMore,
+    loadingMore: load.loadingMore,
+    loadMore,
+    retry: () => setAttempt((value) => value + 1),
+  };
 }

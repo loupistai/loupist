@@ -1,7 +1,6 @@
 use super::*;
 use crate::{
     commands::chat_runtime::ChatAdmission,
-    runs::coordinator::RunKind,
     test_fixtures::{chat_message, create_folder_loupist},
 };
 
@@ -186,17 +185,13 @@ async fn bot_inbox_stop_and_reconnect_preserve_fifo_and_other_homes() {
     let first = submit_for(&state, OWNER, "first");
     let second = submit_for(&state, OWNER, "second");
     set_online(&state, false).unwrap();
-    pause_for_stop(&state, OWNER, "displayed").unwrap();
-    assert!(state
-        .claim_run_completion("displayed", RunKind::Chat)
-        .unwrap());
-    assert!(state.cancel_run("displayed", RunKind::Chat).await.is_err());
     set_online(&state, true).unwrap();
     let current = snapshot(&state, OWNER).unwrap();
-    assert!(current.iter().all(|item| item.state == BotInboxState::Held
-        && item.hold_reason == Some(BotInboxHold::ReplyStopped)));
+    assert!(current
+        .iter()
+        .all(|item| item.state == BotInboxState::Queued));
     let third = submit_for(&state, OWNER, "third");
-    assert_eq!(third.state, BotInboxState::Held);
+    assert_eq!(third.state, BotInboxState::Queued);
     let others = submit_for(&state, other, "other");
     assert_eq!(others.state, BotInboxState::Queued);
     assert!(claim(&state, other, others.seq, "other-home".into())
@@ -215,7 +210,11 @@ async fn bot_inbox_stop_and_reconnect_preserve_fifo_and_other_homes() {
         BotInboxState::Withdrawn
     );
     drop(admission);
-    let resumed = resume(&state, OWNER).unwrap();
+    let resumed: Vec<_> = snapshot(&state, OWNER)
+        .unwrap()
+        .into_iter()
+        .filter(|item| item.state == BotInboxState::Queued)
+        .collect();
     assert_eq!(
         resumed.iter().map(|item| item.seq).collect::<Vec<_>>(),
         [first.seq, second.seq]

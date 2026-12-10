@@ -26,14 +26,12 @@ pub(super) async fn commit_test_reply(
     let wait = while_pending.is_some();
     let loupist = chat.loupist_id.as_str();
     let older = while_pending.as_ref().map(|_| {
-        let (control, _) = chat_control_channel();
         state
-            .register_chat_run("older".into(), loupist.into(), "older-chat".into(), control)
+            .register_chat_run("older".into(), loupist.into(), "older-chat".into())
             .unwrap()
     });
-    let (control, _) = chat_control_channel();
     let _run = state
-        .register_chat_run("settled".into(), loupist.into(), chat.id.clone(), control)
+        .register_chat_run("settled".into(), loupist.into(), chat.id.clone())
         .unwrap();
     assert!(state
         .claim_run_completion("settled", RunKind::Chat)
@@ -94,7 +92,7 @@ pub(super) async fn commit_test_reply(
             progress: &mut progress,
             failure: &mut failure,
             content: content.into(),
-            instructions: Vec::new(),
+
             sealed_cache: None,
             task_pins: &[],
             task_update_memory: true,

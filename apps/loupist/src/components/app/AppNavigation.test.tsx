@@ -5,7 +5,7 @@ import { SidebarProvider } from "@/components/ui/sidebar";
 import { MOCK_LOUPISTS } from "../../bridge/mock/fixtures";
 import type { ChatThread } from "../../types";
 import { AppNavigation } from "./AppNavigation";
-import { eligibleResearchSessions, getLoupistChatList, isScheduledSession, recentLoupistChats } from "./loupistNavigation";
+import { eligibleResearchSessions, getLoupistChatList, isDeepResearchSession, isScheduledSession, recentLoupistChats } from "./loupistNavigation";
 import { emptyChatThread } from "../../app/emptyChat";
 
 const loupist = MOCK_LOUPISTS[0]!;
@@ -179,7 +179,7 @@ it("filters research sessions across My research, Scheduled, and All sessions pe
   const user = userEvent.setup();
   const home = makeThread(`home-${loupist.id}`, "Bot", "2026-10-30T00:00:00Z", { home: true });
   const userSession = makeThread("chat-user-1", "HBM supply deep dive", "2026-10-29T10:00:00Z", {
-    messages: [{ id: "m1", role: "user", status: "complete", content: "Check HBM4", created_at: "2026-10-29T10:00:00Z" }],
+    messages: [{ id: "m1", role: "user", status: "complete", content: "$deep-research Check HBM4", created_at: "2026-10-29T10:00:00Z" }],
   });
   const scheduledHidden = makeThread("scheduled-chat-daily", "Morning filing watch", "2026-10-29T12:00:00Z", {
     hide_from_recent: true,
@@ -195,7 +195,7 @@ it("filters research sessions across My research, Scheduled, and All sessions pe
   });
   const allThreads = [home, userSession, scheduledHidden, priceSetupHidden, emptyHidden];
 
-  // Pure helper checks across all 3 modes.
+  expect(eligibleResearchSessions(allThreads, "deep").map(t => t.id)).toEqual(["chat-user-1"]);
   expect(eligibleResearchSessions(allThreads, "default").map(t => t.id)).toEqual(["chat-user-1"]);
   expect(eligibleResearchSessions(allThreads, "scheduled").map(t => t.id)).toEqual(["scheduled-chat-daily"]);
   expect(eligibleResearchSessions(allThreads, "all").map(t => t.id)).toEqual([
@@ -217,6 +217,11 @@ it("filters research sessions across My research, Scheduled, and All sessions pe
   expect(screen.getByText("HBM supply deep dive")).toBeVisible();
   expect(screen.queryByText("Morning filing watch")).toBeNull();
   expect(screen.queryByText("Price check setup")).toBeNull();
+
+  await user.click(filterBtn);
+  await user.click(await screen.findByRole("menuitemradio", { name: "Deep research" }));
+  expect(screen.getByRole("button", { name: "HBM supply deep dive" })).toHaveAccessibleDescription("Deep research");
+  expect(screen.queryByText("Morning filing watch")).toBeNull();
 
   // Switch to Scheduled: shows only scheduled sessions and marks filter active.
   await user.click(filterBtn);
@@ -270,6 +275,42 @@ it("filters research sessions across My research, Scheduled, and All sessions pe
   await user.click(secondFilterBtn);
   await user.click(await screen.findByRole("menuitemradio", { name: "Scheduled" }));
   expect(screen.getByText("No scheduled sessions yet.")).toBeVisible();
+});
+
+it("leaves a disabled Deep research mention out of the badge and the Deep research filter once the reply settles", () => {
+  const at = "2026-12-01T10:00:00Z";
+  const ordinary = makeThread("ordinary", "Ordinary reply", at, {
+    messages: [
+      { id: "u", role: "user", status: "complete", created_at: at, content: "$deep-research Compare HBM supply." },
+      { id: "a", role: "assistant", status: "complete", created_at: at, content: "Ordinary answer." },
+    ],
+  });
+  expect(isDeepResearchSession(ordinary)).toBe(false);
+  expect(eligibleResearchSessions([ordinary], "deep").map(thread => thread.id)).toEqual([]);
+
+  const asking = makeThread("asking", "Still asking", at, {
+    messages: [{ id: "u", role: "user", status: "complete", created_at: at, content: "$deep-research Compare HBM supply." }],
+  });
+  const selected = makeThread("selected", "Enabled skill", at, {
+    messages: [{
+      id: "u", role: "user", status: "complete", created_at: at, content: "$deep-research Compare HBM supply.",
+      historical_selections: [{ kind: "bundled_skill", id: "deep-research", name: "Deep research" }],
+    }, { id: "a", role: "assistant", status: "complete", created_at: at, content: "Ordinary answer." }],
+  });
+  const finished = makeThread("finished", "Finished run", at, {
+    messages: [
+      { id: "u", role: "user", status: "complete", created_at: at, content: "Compare HBM supply." },
+      { id: "a", role: "assistant", status: "complete", created_at: at, content: "Report.", deep: { limitMs: 1_800_000, outcome: "finished" } },
+    ],
+  });
+  const running = makeThread("running", "Running", at, {
+    messages: [
+      { id: "u", role: "user", status: "complete", created_at: at, content: "Compare HBM supply." },
+      { id: "a", role: "assistant", status: "streaming", created_at: at, content: "", turn_budget: { startedAtMs: 1, limitMs: 1_800_000 } },
+    ],
+  });
+  expect([asking, selected, finished, running].map(isDeepResearchSession)).toEqual([true, true, true, true]);
+  expect(eligibleResearchSessions([ordinary, finished], "deep").map(thread => thread.id)).toEqual(["finished"]);
 });
 
 it("classifies scheduled sessions strictly by opening origin and keeps active threads visible across filters", () => {

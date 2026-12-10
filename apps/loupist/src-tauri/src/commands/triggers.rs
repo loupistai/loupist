@@ -20,6 +20,7 @@ use crate::{
 };
 
 pub(crate) struct TriggerContext {
+    pub custom_trust: Option<crate::chat::handoff::HandoffTrust>,
     pub version: u32,
     pub reading: String,
     pub as_of: String,
@@ -42,6 +43,19 @@ pub(crate) struct TriggerOccurrence {
     pub notify: crate::scheduled_tasks::types::NotifyPolicy,
     pub start_run: bool,
     pub manual: bool,
+}
+
+impl TriggerOccurrence {
+    pub(crate) fn delivery_card(&self, held: bool) -> Option<&crate::domain::ChatMessage> {
+        self.card.as_ref().filter(|_| {
+            !held
+                || self
+                    .task
+                    .trigger
+                    .as_ref()
+                    .is_some_and(|check| check.fire_once)
+        })
+    }
 }
 
 pub(crate) enum DuePreparation {
@@ -105,11 +119,16 @@ pub(crate) fn prepare_due(
         });
     };
     let due = task.next_run_at_ms.filter(|due| *due <= now);
-    if task.status != TaskStatus::Active
-        || task.awaiting_confirmation
-        || !trigger.state.evaluates()
-        || (!manual && due.is_none())
-    {
+    if task.status != TaskStatus::Active || task.awaiting_confirmation {
+        return Ok(DuePreparation::Done);
+    }
+    if trigger.expires_at_ms.is_some_and(|expiry| now >= expiry) {
+        task.status = TaskStatus::Completed;
+        task.next_run_at_ms = None;
+        write(state, task, now)?;
+        return Ok(DuePreparation::Done);
+    }
+    if !trigger.state.evaluates() || (!manual && due.is_none()) {
         return Ok(DuePreparation::Done);
     }
     if trigger
@@ -268,7 +287,8 @@ impl DueEvaluation {
             }
             EvaluationResult::Failed(error) => errored(&error.to_string()),
             EvaluationResult::TimedOut => {
-                let mut output = errored("The check exceeded its evaluation time limit.");
+                let mut output =
+                    scheduled_tasks::types::TriggerErrorCode::EvaluationTimeout.failed(vec![], 0);
                 // Some reads may have happened, so the replay prefix no longer covers
                 // this slot. Account for the abandoned reservation exactly once.
                 if let Ok(inputs) = inputs {
@@ -302,6 +322,7 @@ fn finish(
     loupist_runs: u32,
 ) -> Result<DueCheck, CommandError> {
     let check = task.trigger.as_mut().expect("due trigger");
+    let custom_trust = output.custom_trust.clone();
     let effect = trigger::apply_output(check, now, scheduled_for, output, loupist_runs);
     if !effect.post_card {
         task.next_run_at_ms =
@@ -316,6 +337,7 @@ fn finish(
     let last = check.last.as_ref().expect("met evaluation").clone();
     let run_trigger = trigger::run_trigger_from(&last).expect("met trigger has dated data");
     let context = TriggerContext {
+        custom_trust,
         version: run_trigger.version,
         reading: run_trigger.reading.clone(),
         as_of: run_trigger.as_of.clone(),
@@ -360,20 +382,7 @@ fn write(state: &AppState, task: Task, now: i64) -> Result<Task, CommandError> {
 }
 
 fn errored(line: &str) -> CheckOutput {
-    CheckOutput {
-        outcome: TriggerOutcome::Error,
-        reading: String::new(),
-        as_of: None,
-        per_item_dates: false,
-        evidence: Value::Null,
-        state: json!({}),
-        error: Some(line.to_owned()),
-        reads: 0,
-        tools: Vec::new(),
-        ledger: Vec::new(),
-        retry_after_seconds: None,
-        refused_tool: None,
-    }
+    trigger::errored(line, vec![], 0)
 }
 
 pub(crate) fn approved_source(
@@ -459,15 +468,13 @@ pub(crate) fn template_source(id: &str) -> Result<String, CommandError> {
 /// This code is exactly one of the bundled check templates: what the host
 /// ships and pins, not code a model wrote.
 pub(crate) fn is_bundled_template_code(code: &str) -> bool {
-    TEMPLATE_SOURCES
-        .iter()
-        .any(|(_, source)| source.trim_end() == code.trim_end())
+    bundled_template_id(code).is_some()
 }
 
-pub(super) fn template_has_item_dates(code: &str) -> bool {
+pub(super) fn bundled_template_id(code: &str) -> Option<&'static str> {
     TEMPLATE_SOURCES
         .iter()
-        .any(|(_, source)| source.trim_end() == code.trim_end())
+        .find_map(|(id, source)| (source.trim_end() == code.trim_end()).then_some(*id))
 }
 
 // Approved scripts retain their original source and hash. Guard verdicts from
@@ -521,6 +528,9 @@ pub(crate) fn note_saved_version(
             proposed_in_message_id: None,
             test: None,
             configuration: Some(TriggerConfiguration {
+                fire_once: trigger.fire_once,
+                expires_at_ms: trigger.expires_at_ms,
+                arg_schema: trigger.arg_schema.clone(),
                 summary: Some(trigger.summary.clone()),
                 when_met_summary: trigger.when_met_summary.clone(),
                 args: trigger.args.clone(),
@@ -633,6 +643,14 @@ pub(crate) fn approve(
         task.watch.subjects = Some(subjects.clone());
     }
     let now = now_ms();
+    if configuration
+        .expires_at_ms
+        .is_some_and(|expiry| expiry <= now)
+    {
+        return Err(CommandError::invalid(
+            "This check has expired. Review a new deadline before turning it on.",
+        ));
+    }
     trigger.set_configuration(configuration.clone());
     let approval = TriggerApproval {
         version,
@@ -959,11 +977,15 @@ pub(crate) async fn test_now_guarded(
             },
             trigger.approved_ref().cloned(),
             task.use_memory,
-            trigger.stale_after_days,
+            super::tool_executor::ReviewTiming {
+                stale_after_days: trigger.stale_after_days,
+                expires_at_ms: configuration.expires_at_ms,
+            },
         )
         .await
         .map_err(|_| CommandError::invalid("The dry run could not finish"))?
         .map_err(|_| CommandError::invalid("The dry run could not finish"))?;
+        configuration.arg_schema = script.summary.metadata.arg_schema();
         configuration.tools = review.tools;
         configuration.reads_per_check = review.today.reads.max(1);
         if let Some(pending) = &mut trigger.pending {
@@ -999,6 +1021,8 @@ pub(crate) async fn test_now_guarded(
         (output, expected_revision)
     };
     let evaluation = crate::scheduled_tasks::types::TriggerEvaluation {
+        custom_trust: output.custom_trust.clone().map(Box::new),
+        error_code: output.error_code(),
         at_ms: now_ms(),
         scheduled_for_ms: now_ms(),
         outcome: output.outcome,
@@ -1096,6 +1120,9 @@ mod tests {
             .unwrap();
         let sha256 = "ab".repeat(32);
         task.trigger = Some(TaskTrigger {
+            fire_once: false,
+            expires_at_ms: None,
+            arg_schema: None,
             script: TriggerScriptRef {
                 name: "price-band".into(),
                 version: 1,
@@ -1289,6 +1316,68 @@ mod tests {
             .store
             .scheduled_trigger_consume(&second, next_due, false, |_| Ok(()))
             .is_err());
+    }
+
+    #[test]
+    fn one_shot_completion_survives_restart_and_an_expired_check_does_no_work() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("app");
+        let state = AppState::for_persistent_test(path.clone());
+        crate::test_fixtures::create_folder_loupist(&state.store, "loupist-a", root.path());
+        let mut task = met_task(&state);
+        task.trigger.as_mut().unwrap().fire_once = true;
+        let task = write(&state, task, 1).unwrap();
+        let id = task.id.clone();
+        let (occurrence, due) = evaluate_met(&state, task, "Met");
+        state
+            .store
+            .scheduled_trigger_consume(&occurrence, due, false, |_| Ok(()))
+            .unwrap()
+            .unwrap();
+        drop(state);
+        let state = AppState::for_persistent_test(path);
+        let saved = state
+            .store
+            .scheduled_task_get("loupist-a", &id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.status, TaskStatus::Completed);
+        assert_eq!(saved.next_run_at_ms, None);
+        let mut task = met_task(&state);
+        let expiry = task.next_run_at_ms.unwrap() - 10;
+        let check = task.trigger.as_mut().unwrap();
+        check.state = TriggerPhase::Failing;
+        check.expires_at_ms = Some(-1);
+        assert!(check.validate().is_err());
+        check.expires_at_ms = Some(expiry);
+        let task = write(&state, task, 1).unwrap();
+        assert_eq!(task.next_run_at_ms, Some(expiry));
+        assert_eq!(
+            state.store.scheduled_tasks_next_due().unwrap(),
+            Some(expiry)
+        );
+        assert!(state
+            .store
+            .scheduled_tasks_due(expiry - 1, 10)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            state.store.scheduled_tasks_due(expiry, 10).unwrap()[0].id,
+            task.id
+        );
+        assert!(matches!(
+            prepare_due(&state, "loupist-a", &task.id, expiry, false, false).unwrap(),
+            DuePreparation::Done
+        ));
+        let saved = state
+            .store
+            .scheduled_task_get("loupist-a", &task.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.status, TaskStatus::Completed);
+        assert_eq!(saved.next_run_at_ms, None);
+        assert!(saved.trigger.unwrap().evaluations.is_empty());
+        assert_eq!(state.store.scheduled_tasks_next_due().unwrap(), None);
     }
 
     #[test]
@@ -1783,6 +1872,9 @@ mod tests {
         .is_err());
         let pending = update.trigger.as_mut().unwrap().pending.as_mut().unwrap();
         pending.configuration = Some(TriggerConfiguration {
+            fire_once: false,
+            expires_at_ms: None,
+            arg_schema: None,
             summary: Some("Beta moves 20%".into()),
             when_met_summary: Some("Tell me when Beta moves.".into()),
             args: Map::from_iter([
@@ -1886,6 +1978,9 @@ mod tests {
         let second = save("print('v2')\n");
         assert_ne!(first.summary.sha256, second.summary.sha256);
         let trigger = TaskTrigger {
+            fire_once: false,
+            expires_at_ms: None,
+            arg_schema: None,
             script: script_ref(&first),
             summary: "Prices outside a band".into(),
             when_met_summary: None,
@@ -1922,6 +2017,7 @@ mod tests {
         let framed = crate::agent_harness::attach_trigger(
             r#"{"live_time":{}}"#,
             &TriggerContext {
+                custom_trust: None,
                 version: 1,
                 reading: "Northwind -7.4%".into(),
                 as_of: "2026-11-24".into(),

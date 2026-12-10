@@ -36,7 +36,7 @@
   min-width: 0;
 }
 /* General sibling `~` matches even when hidden helper nodes exist in `[data-slot="input-group"]`. */
-.composer [data-slot="input-group"] > :is(.composer-attachments, .composer-unsent-steer, .composer-private-status, .composer-chip-tray) ~ .composer-body {
+.composer [data-slot="input-group"] > :is(.composer-attachments, .composer-private-status, .composer-chip-tray) ~ .composer-body {
   padding-top: 2px;
   border-top: 1px solid var(--gg-color-border-subtle);
 }
@@ -76,21 +76,17 @@
 .composer .composer-add-trigger,
 .composer-run-actions,
 .composer .composer-tile,
-.composer .composer-bot-stop,
-.composer .composer-queue-action,
-.composer .composer-steer-action {
+.composer .composer-queue-action {
   flex: 0 0 auto;
 }
 .composer .composer-add-trigger,
-.composer .composer-tile,
-.composer .composer-bot-stop {
+.composer .composer-tile {
   width: var(--gg-size-control-md);
   height: var(--gg-size-control-md);
   padding: 0;
   border-radius: var(--gg-radius-full);
 }
-.composer .composer-queue-action,
-.composer .composer-steer-action {
+.composer .composer-queue-action {
   width: auto;
   height: var(--gg-size-control-md);
   gap: 5px;
@@ -100,8 +96,7 @@
   font-weight: var(--gg-weight-medium);
   white-space: nowrap;
 }
-.composer .composer-queue-action svg,
-.composer .composer-steer-action svg { width: 14px; height: 14px; flex: none; }
+.composer .composer-queue-action svg { width: 14px; height: 14px; flex: none; }
 .composer .composer-add-trigger { color: var(--gg-color-text-tertiary); background: transparent; }
 .composer .composer-add-trigger:hover { color: var(--gg-color-text-primary); background: var(--gg-color-bg-hover); }
 .composer .composer-add-trigger svg { width: 18px; height: 18px; }
@@ -248,22 +243,17 @@
 .composer-run-actions > :not(.composer-tile) { animation: turn-fade-in var(--gg-motion-fast) var(--gg-ease-out) both; }
 /* After a press the tile dims and ignores presses until the host confirms the stop. */
 .composer-stopping .composer-stop-action { opacity: 0.55; pointer-events: none; }
-/* Steer and Queue, offered while a reply runs and the message has text.
-   Whichever action Enter performs carries data-primary="true" in accent; the other stays a crisp outline. */
-.composer .composer-steer-action,
+/* Follow-up drafts use the queue action while the current reply runs. */
 .composer .composer-queue-action {
   border: 1px solid var(--gg-color-border-default);
   color: var(--gg-color-text-secondary);
   background: transparent;
 }
-.composer .composer-steer-action:hover:not(:disabled),
 .composer .composer-queue-action:hover:not(:disabled) {
   border-color: var(--gg-color-border-strong);
   color: var(--gg-color-text-primary);
   background: var(--gg-color-bg-hover);
 }
-.composer .composer-steer-action[data-primary="true"],
-.composer .composer-steer-action[data-primary="true"]:hover:not(:disabled),
 .composer .composer-queue-action[data-primary="true"],
 .composer .composer-queue-action[data-primary="true"]:hover:not(:disabled) {
   border-color: transparent;
@@ -271,19 +261,15 @@
   background: var(--gg-color-accent);
 }
 /* Once a run action is primary, Stop steps back to an outline beside it. */
-.composer .composer-bot-stop,
-.composer .composer-run-actions:has(.composer-queue-action, .composer-steer-action) .composer-stop-action {
+.composer .composer-run-actions:has(.composer-queue-action) .composer-stop-action {
   color: var(--gg-color-text-primary);
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--gg-color-border-strong);
 }
-.composer .composer-bot-stop:hover:not(:disabled),
-.composer .composer-run-actions:has(.composer-queue-action, .composer-steer-action) .composer-stop-action:hover { color: var(--gg-color-text-primary); background: var(--gg-color-bg-hover); }
-.composer .composer-bot-stop > svg { width: 12px; height: 12px; fill: currentColor; }
+.composer .composer-run-actions:has(.composer-queue-action) .composer-stop-action:hover { color: var(--gg-color-text-primary); background: var(--gg-color-bg-hover); }
 /* Collapse running pill labels cleanly to compact icon circles on narrow viewports (<= 700px) and docked panes. */
 /* token-exception: breakpoint; vars unsupported in query conditions */
 @container composer (max-width: 620px) {
-  .composer .composer-steer-action,
   .composer .composer-queue-action {
     width: var(--gg-size-control-md);
     padding: 0;
@@ -296,37 +282,6 @@
 .composer-error { margin-bottom: var(--gg-space-2); max-height: 120px; overflow: auto; }
 .composer .inline-error { margin-bottom: 7px; }
 .composer .composer-attachments { padding: 4px var(--gg-space-1) 6px; }
-.composer-unsent-steer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--gg-space-1) var(--gg-space-2);
-  padding: var(--gg-space-1) var(--gg-space-2);
-  border-radius: var(--gg-radius-sm);
-  background: var(--gg-color-bg-hover);
-  color: var(--gg-color-text-primary);
-  font-size: var(--gg-text-meta);
-  line-height: var(--gg-leading-meta);
-}
-.composer-unsent-steer > p {
-  flex: 1 1 0;
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
-.composer-unsent-steer > button {
-  flex: none;
-  min-height: var(--gg-size-control-sm);
-  padding-inline: var(--gg-space-2);
-  border-radius: var(--gg-radius-sm);
-  color: var(--gg-color-text-primary);
-  font-weight: var(--gg-weight-medium);
-}
-.composer-unsent-steer > button:hover { background: var(--gg-color-bg-selected); }
 .composer-private-status { align-self: flex-start; max-width: 100%; padding: 2px var(--gg-space-1) var(--gg-space-1); }
 .composer-private-note { margin: var(--gg-space-1) 0 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); overflow-wrap: anywhere; }
 .composer-private-chip { display: inline-flex; align-items: center; gap: var(--gg-space-1); min-height: 24px; padding: 0 var(--gg-space-1) 0 var(--gg-space-2); border-radius: var(--gg-radius-full); background: var(--gg-color-bg-hover); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
@@ -358,10 +313,4 @@
 .composer-chip-more { height: var(--gg-space-6); padding: 0 var(--gg-space-2); border: 1px dashed var(--gg-color-border-default); border-radius: var(--gg-radius-full); background: transparent; color: var(--gg-color-text-secondary); font: inherit; font-size: var(--gg-text-meta); cursor: pointer; }
 .composer-chip-more:hover { color: var(--gg-color-text-primary); background: var(--gg-color-bg-hover); }
 
-.composer-run-status {
-  margin: 0;
-  padding: 0 6px 2px;
-  color: var(--gg-color-text-secondary);
-  font-size: var(--gg-text-caption);
-}
 .composer-disclosure { display: flex; align-items: center; justify-content: center; min-height: var(--gg-space-5); margin: 6px 0 0; text-align: center; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-caption); line-height: var(--gg-leading-caption); }

@@ -247,9 +247,10 @@ export function ScheduleTaskControls({
 
     {/* Inline aligned banners & live test/run progress directly beneath the action bar. */}
     {triggerReview && triggerReview.waiting && !triggerReview.canApprove ? (
-      <p className="trigger-step-hint schedule-status-banner" role="status" data-trigger-step={triggerReview.busyAction === "test" ? "testing" : triggerReview.dry?.error ? "error" : "test-required"}>
+      <p className="trigger-step-hint schedule-status-banner" role="status" data-trigger-step={triggerReview.busyAction === "test" ? "testing" : triggerReview.failedTest ? "error" : "test-required"}>
         {triggerReview.busyAction === "test" ? <><Spinner aria-hidden="true" role={undefined} />{t("schedule.check.testingHint")}</>
-          : triggerReview.dry?.error ? t("schedule.check.testErrorHint")
+          : triggerReview.expired ? t("standing.expired")
+          : triggerReview.failedTest ? t("schedule.check.testErrorHint")
           : t("schedule.check.testFirstHint")}
       </p>
     ) : null}
@@ -258,9 +259,9 @@ export function ScheduleTaskControls({
         <Spinner aria-hidden="true" role={undefined} />{t("schedule.check.testingHint")}
       </p>
     ) : null}
-    {triggerReview && triggerReview.state === "failing" && triggerReview.trigger.last?.error ? (
+    {triggerReview && triggerReview.state === "failing" && (triggerReview.trigger.last?.error || triggerReview.trigger.last?.error_code) ? (
       <p className="schedule-status-banner" data-tone="negative" role="status">
-        {t("schedule.check.stopped", { title: localizeTriggerSummary(triggerReview.trigger.summary, task.preset), error: localizeTriggerError(triggerReview.trigger.last.error) })}
+        {t("schedule.check.stopped", { title: localizeTriggerSummary(triggerReview.trigger.summary, task.preset), error: localizeTriggerError(triggerReview.trigger.last.error, triggerReview.trigger.last.error_code) })}
       </p>
     ) : null}
     {triggerReview?.trigger.last?.outcome === "no_data" ? (

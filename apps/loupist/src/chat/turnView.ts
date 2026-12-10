@@ -119,7 +119,7 @@ export type TurnSegment =
 /** How a settled turn ended, when not well. A busy answer carries the seconds until it retries itself. */
 export type RunState =
   | { kind: "stopped"; label: string }
-  | { kind: "failed"; failure: ChatFailureKind; retryInSeconds?: number; kept: boolean };
+  | { kind: "failed"; failure: ChatFailureKind; retryInSeconds?: number; keptLabel: string | null };
 
 export type TurnFooter =
   | { kind: "live"; line: LiveLine; sinceMs: number }
@@ -381,11 +381,15 @@ function runState(state: TurnState, { message, retry }: TurnInput, content: stri
   if (state.kind === "stopped") return { kind: "stopped", label: stoppedLabel(state.kept, message.progress?.items ?? []) };
   if (state.kind !== "failed") return null;
   const retryInSeconds = state.retryPending ? message.retry_after_seconds ?? BUSY_RETRY_SECONDS[retry.attempt - 1] ?? BUSY_RETRY_SECONDS[0] : undefined;
-  const kept = state.failure !== "store_failed" && (
-    (message.progress?.items ?? []).some((item) => isCounted(item) && item.status === "succeeded")
-    || Boolean(content.trim())
-  );
-  return { kind: "failed", failure: state.failure, retryInSeconds, kept };
+  const hasKeptSteps = message.progress?.items.some((item) => isCounted(item) && item.status === "succeeded");
+  const hasKeptText = Boolean(content.trim());
+  let keptLabel = null;
+  if (state.failure !== "store_failed") {
+    if (hasKeptSteps && hasKeptText) keptLabel = t("chatMessageCard.failedKept");
+    else if (hasKeptSteps) keptLabel = t("chatMessageCard.failedKeptSteps");
+    else if (hasKeptText) keptLabel = t("chatMessageCard.failedKeptText");
+  }
+  return { kind: "failed", failure: state.failure, retryInSeconds, keptLabel };
 }
 
 function status(input: TurnInput) {

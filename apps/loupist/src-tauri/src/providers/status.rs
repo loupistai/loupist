@@ -36,6 +36,22 @@ pub enum CredentialKind {
     None,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BillingClass {
+    IncludedPlan,
+    Metered,
+}
+
+impl CredentialKind {
+    /// Distinguishes included subscription/local plans from metered API/custom endpoints.
+    pub const fn billing_class(self) -> BillingClass {
+        match self {
+            Self::Plan | Self::Local => BillingClass::IncludedPlan,
+            Self::ApiKey | Self::Custom | Self::Environment | Self::None => BillingClass::Metered,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -128,6 +144,18 @@ pub struct ProviderStatusRow {
 }
 
 impl ProviderStatusRow {
+    /// Whether a missing live credential or local model snapshot still holds
+    /// this plan for reconnect instead of dropping it as disconnected.
+    pub(super) fn reconnecting_plan(&self) -> bool {
+        (self.state == ProviderState::NeedsReconnect
+            && self.credential_kind == CredentialKind::Plan)
+            || (self.provider == crate::commands::provider_runtimes::google::PROVIDER
+                && matches!(
+                    self.state,
+                    ProviderState::Connected | ProviderState::NeedsReconnect
+                ))
+    }
+
     /// A connected account with no stored history yet.
     pub fn fresh(provider: &str, kind: CredentialKind, now: i64) -> Self {
         Self::new(provider, kind, now)
@@ -210,8 +238,18 @@ pub fn transition(
         }
         Trigger::Failure(ChatFailureKind::OutOfCredit) => with_notice(row, NoticeKind::OutOfCredit),
         Trigger::Failure(ChatFailureKind::NeedsReconnect) => {
+            let default_kind = if provider == crate::commands::provider_runtimes::google::PROVIDER {
+                CredentialKind::Plan
+            } else {
+                CredentialKind::None
+            };
             let mut next =
-                row.unwrap_or_else(|| ProviderStatusRow::new(provider, CredentialKind::None, now));
+                row.unwrap_or_else(|| ProviderStatusRow::new(provider, default_kind, now));
+            if provider == crate::commands::provider_runtimes::google::PROVIDER
+                && next.credential_kind == CredentialKind::None
+            {
+                next.credential_kind = CredentialKind::Plan;
+            }
             next.state = ProviderState::NeedsReconnect;
             next.notice = None;
             next.updated_at_ms = now;
@@ -257,6 +295,14 @@ pub fn view(row: Option<&ProviderStatusRow>, live: CredentialKind) -> ProviderSt
                 used_by: row.used_by,
             }
         }
+        (Some(row), CredentialKind::None) if row.reconnecting_plan() => ProviderStatusView {
+            state: ProviderState::NeedsReconnect,
+            credential_kind: CredentialKind::Plan,
+            notice: None,
+            last_limit_at_ms: row.last_limit_at_ms,
+            connected_at_ms: row.connected_at_ms,
+            used_by: row.used_by,
+        },
         (_, CredentialKind::None) => ProviderStatusView::DISCONNECTED,
         (None, kind) => ProviderStatusView::from_credential(kind),
         (Some(row), kind) => ProviderStatusView {
@@ -436,18 +482,30 @@ pub fn custom_kind(base_url: &str) -> CredentialKind {
     }
 }
 
+struct RecordOutcome {
+    changed: bool,
+    released: bool,
+}
+
 /// Applies one trigger, persists it and emits `provider-status` when the view changed.
 pub fn record(state: &AppState, provider: &str, trigger: Trigger) -> Result<(), CommandError> {
-    let released = record_in(
+    let outcome = record_in_detailed(
         &state.store,
         &state.pi_agent_data_dir()?,
         &state.artifacts.app_data_dir,
         provider,
         trigger,
     )?;
-    if released {
+    if outcome.released {
         // Held World processing and method learning resume.
         state.graph.wake();
+        state.scheduled.changed();
+    } else if outcome.changed {
+        state.scheduled.changed();
+    }
+    if outcome.changed {
+        crate::commands::knowledge::follow_recommended_world_models_quietly(state);
+        crate::commands::attention::invalidate(state);
     }
     Ok(())
 }
@@ -461,10 +519,48 @@ pub fn record_in(
     provider: &str,
     trigger: Trigger,
 ) -> Result<bool, CommandError> {
+    let outcome = record_in_detailed(store, agent_dir, app_data_dir, provider, trigger)?;
+    if outcome.changed {
+        crate::briefings::desktop::attention_changed();
+    }
+    Ok(outcome.released)
+}
+
+fn record_in_detailed(
+    store: &crate::store::SqliteStore,
+    agent_dir: &std::path::Path,
+    app_data_dir: &std::path::Path,
+    provider: &str,
+    trigger: Trigger,
+) -> Result<RecordOutcome, CommandError> {
     let now = crate::commands::now_ms();
     if matches!(trigger, Trigger::Connected(_)) {
         // A new credential may offer models the old one had lost.
         store.gone_models_clear(provider).map_err(map_store)?;
+    }
+    let had_cooldown = if matches!(
+        trigger,
+        Trigger::Success | Trigger::Connected(_) | Trigger::Disconnected(_)
+    ) {
+        let prev = rate_limit_until(store, provider, now).is_some();
+        let _ = store.provider_cooldown_clear(provider);
+        prev
+    } else {
+        false
+    };
+    match trigger {
+        Trigger::Success | Trigger::Connected(_) => {
+            let _ = store.provider_recovery_mark(provider, now);
+        }
+        Trigger::Failure(
+            ChatFailureKind::PlanLimit
+            | ChatFailureKind::OutOfCredit
+            | ChatFailureKind::PlanNotEligible
+            | ChatFailureKind::NeedsReconnect,
+        ) => {
+            let _ = store.provider_recovery_clear(provider);
+        }
+        Trigger::Failure(_) | Trigger::Disconnected(_) => {}
     }
     let (current, next) = update_row(store, provider, |current| {
         transition(current, provider, trigger, now)
@@ -474,22 +570,26 @@ pub fn record_in(
         (Some(old), Some(new)) => !old.same_state(new),
         _ => true,
     };
-    if !changed {
-        return Ok(false);
+    if changed {
+        emit(
+            provider,
+            view(
+                next.as_ref(),
+                credential_kind_in(agent_dir, app_data_dir, provider),
+            ),
+        );
     }
-    emit(
-        provider,
-        view(
-            next.as_ref(),
-            credential_kind_in(agent_dir, app_data_dir, provider),
-        ),
-    );
-    Ok(current
+    let was_held = current
         .as_ref()
         .is_some_and(ProviderStatusRow::holds_background_work)
-        && !next
-            .as_ref()
-            .is_some_and(ProviderStatusRow::holds_background_work))
+        || had_cooldown;
+    let now_held = next
+        .as_ref()
+        .is_some_and(ProviderStatusRow::holds_background_work);
+    Ok(RecordOutcome {
+        changed,
+        released: was_held && !now_held,
+    })
 }
 
 /// Chat and scheduled outcomes on one credential (`ChatEventSink` hook). The
@@ -513,6 +613,53 @@ pub fn record_chat_outcome(
     }
 }
 
+fn live_used_by(state: &AppState) -> BTreeMap<String, UsedBy> {
+    let mut map: BTreeMap<String, UsedBy> = BTreeMap::new();
+    if let Ok(config) = crate::scoped_config::resolve(&state.artifacts.app_data_dir, None) {
+        if let Some(id) = config
+            .chat
+            .model_profile_id
+            .as_deref()
+            .filter(|id| !crate::providers::auto::uses_default(id))
+        {
+            if let Some((provider, _)) = id.split_once('/') {
+                map.entry(provider.to_owned()).or_default().chat_default = true;
+            }
+        }
+    }
+    let Ok(loupists) = state.store.list_loupists() else {
+        return map;
+    };
+    for loupist in loupists {
+        if let Ok(tasks) = state.store.scheduled_tasks_list_with_latest(&loupist.id) {
+            for item in tasks {
+                if item.task.status == crate::scheduled_tasks::types::TaskStatus::Completed {
+                    continue;
+                }
+                if let Some((provider, _)) = item.task.model_profile_id.split_once('/') {
+                    map.entry(provider.to_owned()).or_default().schedules += 1;
+                }
+            }
+        }
+        if let Ok(connection) = state.store.lock_loupist(&loupist.id) {
+            if crate::knowledge::load_settings(&connection, &loupist.id)
+                .is_ok_and(|settings| settings.enrichment_enabled && !settings.paused)
+            {
+                if let Ok(settings) = crate::knowledge::load_settings(&connection, &loupist.id) {
+                    if let Some(provider) = settings
+                        .helper_provider
+                        .as_deref()
+                        .filter(|p| !p.is_empty())
+                    {
+                        map.entry(provider.to_owned()).or_default().world_models += 1;
+                    }
+                }
+            }
+        }
+    }
+    map
+}
+
 /// Puts stored state on a catalog view: each provider's status and the
 /// pending model notice. A credential saved before its row existed gets one
 /// now, so every connected card has a "since" date.
@@ -521,12 +668,14 @@ pub fn decorate(
     catalog: &mut crate::providers::catalog::ModelCatalogView,
 ) -> Result<BTreeMap<String, ProviderStatusRow>, CommandError> {
     let mut rows = load_all(state)?;
-    // Personal-client models disappear on disconnect. Keep the account card
-    // while the disconnected status names a chosen World, schedule or Chat default.
+    // Personal-client models disappear on disconnect and when a reconnect attempt
+    // invalidates `connected-models.json` before login finishes. Keep the account
+    // card while the stored status is Disconnected or a reconnecting plan so
+    // Settings and Needs you can still recover or remove it.
     let google = crate::commands::provider_runtimes::google::PROVIDER;
     if rows
         .get(google)
-        .is_some_and(|row| row.state == ProviderState::Disconnected)
+        .is_some_and(|row| row.state == ProviderState::Disconnected || row.reconnecting_plan())
         && !catalog
             .providers
             .iter()
@@ -537,6 +686,15 @@ pub fn decorate(
             .push(crate::providers::catalog::google_antigravity_provider_option(false));
     }
     let now = crate::commands::now_ms();
+    let live_used = live_used_by(state);
+    let fallback_info = crate::providers::world_defaults::WorldModels::load(state)
+        .ok()
+        .map(|models| models.resolve_recommended(None))
+        .and_then(|res| {
+            let from = res.fallback_from_label.or(res.fallback_from_provider)?;
+            let to = res.model?.provider;
+            Some((to, from))
+        });
     let unsettled = |row: Option<&ProviderStatusRow>| {
         row.is_none_or(|row| {
             row.connected_at_ms.is_none() || row.state == ProviderState::Disconnected
@@ -564,10 +722,18 @@ pub fn decorate(
                 rows.insert(id.to_owned(), row);
             }
         }
-        view(rows.get(id), live)
+        let mut status = view(rows.get(id), live);
+        if status.state != ProviderState::Disconnected {
+            status.used_by = live_used.get(id).copied().unwrap_or_default();
+        }
+        status
     };
     for option in &mut catalog.providers {
         option.status = settle(option.id, option.status.credential_kind);
+        option.world_fallback_for = fallback_info
+            .as_ref()
+            .filter(|(to, _)| to == option.id)
+            .map(|(_, from)| from.clone());
     }
     for custom in &mut catalog.custom_providers {
         custom.status = settle(&custom.id, custom.status.credential_kind);
@@ -610,23 +776,55 @@ impl ProviderStatusRow {
     }
 }
 
+pub fn record_rate_limit(
+    store: &crate::store::SqliteStore,
+    provider: &str,
+    retry_after_secs: Option<u32>,
+    now: i64,
+) -> Result<i64, CommandError> {
+    let delay_override = retry_after_secs.map(|secs| i64::from(secs).saturating_mul(1000));
+    store
+        .provider_cooldown_record(provider, delay_override, now)
+        .map_err(map_store)
+}
+
+pub fn rate_limit_until(
+    store: &crate::store::SqliteStore,
+    provider: &str,
+    now: i64,
+) -> Option<i64> {
+    store
+        .provider_cooldown_until(provider)
+        .ok()
+        .flatten()
+        .filter(|until| *until > now)
+}
+
 pub fn background_hold(
     store: &crate::store::SqliteStore,
     provider: &str,
     now: i64,
 ) -> BackgroundHold {
+    let cooling_down = rate_limit_until(store, provider, now).is_some();
     let Some(row) = store
         .provider_status_get(provider)
         .ok()
         .flatten()
         .and_then(ProviderStatusRow::from_record)
     else {
-        return BackgroundHold::Clear;
+        return if cooling_down {
+            BackgroundHold::Held
+        } else {
+            BackgroundHold::Clear
+        };
     };
+    if cooling_down {
+        return BackgroundHold::Held;
+    }
     if !row.holds_background_work() {
         return BackgroundHold::Clear;
     }
-    if row.probe_may_clear() && probe_due_at(store, &row) <= now {
+    if row.probe_may_clear() && probe_due_at(store, &row).is_ok_and(|due| due <= now) {
         BackgroundHold::ProbeDue
     } else {
         BackgroundHold::Held
@@ -641,25 +839,45 @@ pub fn claim_probe(store: &crate::store::SqliteStore, provider: &str, now: i64) 
 }
 
 /// A window starts when the notice was recorded or when the last probe ran.
-fn probe_due_at(store: &crate::store::SqliteStore, row: &ProviderStatusRow) -> i64 {
+fn probe_due_at(
+    store: &crate::store::SqliteStore,
+    row: &ProviderStatusRow,
+) -> crate::store::StoreResult<i64> {
     let notice_at = row.notice.map_or(0, |notice| notice.at_ms);
-    let probed_at = store
-        .provider_probe_at(&row.provider)
-        .ok()
-        .flatten()
-        .unwrap_or(notice_at);
-    notice_at.max(probed_at).saturating_add(PROBE_WINDOW_MS)
+    let probed_at = store.provider_probe_at(&row.provider)?.unwrap_or(notice_at);
+    Ok(notice_at.max(probed_at).saturating_add(PROBE_WINDOW_MS))
 }
 
-/// When the next probe may start, for the background loop's wait.
-pub fn next_probe_at(store: &crate::store::SqliteStore) -> Option<i64> {
-    store
-        .provider_status_all()
-        .ok()?
+/// The earliest time a background job may probe each limited account.
+pub(crate) fn probe_windows(
+    store: &crate::store::SqliteStore,
+) -> crate::store::StoreResult<BTreeMap<String, (NoticeKind, i64)>> {
+    let mut windows = BTreeMap::new();
+    for row in store
+        .provider_status_all()?
         .into_iter()
         .filter_map(ProviderStatusRow::from_record)
-        .filter(ProviderStatusRow::probe_may_clear)
-        .map(|row| probe_due_at(store, &row))
+    {
+        if let Some(notice) = row.notice.filter(|_| row.probe_may_clear()) {
+            let due = probe_due_at(store, &row)?;
+            let due = store
+                .provider_cooldown_until(&row.provider)?
+                .map_or(due, |until| until.max(due));
+            windows.insert(row.provider, (notice.kind, due));
+        }
+    }
+    Ok(windows)
+}
+
+/// Ready work was offered at the last admission check. Select each future
+/// deadline before taking the minimum so overdue work cannot mask another wake.
+pub fn next_background_wake_at(store: &crate::store::SqliteStore, checked_at: i64) -> Option<i64> {
+    let windows = probe_windows(store).unwrap_or_default();
+    windows
+        .values()
+        .map(|&(_, at)| at)
+        .filter(|&at| at > checked_at)
+        .chain(store.provider_cooldown_next_wake(checked_at).ok().flatten())
         .min()
 }
 
@@ -962,7 +1180,10 @@ mod tests {
             background_hold(store, "openai", limited_at),
             BackgroundHold::Held
         );
-        assert_eq!(next_probe_at(store), Some(limited_at + PROBE_WINDOW_MS));
+        assert_eq!(
+            next_background_wake_at(store, limited_at),
+            Some(limited_at + PROBE_WINDOW_MS)
+        );
         let now = limited_at + PROBE_WINDOW_MS;
         assert_eq!(
             background_hold(store, "openai", now),
@@ -975,7 +1196,10 @@ mod tests {
             background_hold(store, "openai", now + 1),
             BackgroundHold::Held
         );
-        assert_eq!(next_probe_at(store), Some(now + PROBE_WINDOW_MS));
+        assert_eq!(
+            next_background_wake_at(store, now),
+            Some(now + PROBE_WINDOW_MS)
+        );
         assert_eq!(
             background_hold(store, "openai", now + PROBE_WINDOW_MS),
             BackgroundHold::ProbeDue
@@ -991,7 +1215,7 @@ mod tests {
             background_hold(store, "openai", now + 10 * PROBE_WINDOW_MS),
             BackgroundHold::Held
         );
-        assert_eq!(next_probe_at(store), None);
+        assert_eq!(next_background_wake_at(store, now), None);
     }
 
     #[test]
@@ -1014,6 +1238,231 @@ mod tests {
         assert_eq!(
             custom_kind("https://api.upstage.ai/v1"),
             CredentialKind::Custom
+        );
+    }
+
+    #[tokio::test]
+    async fn decorate_populates_isolated_inference_live_used_by_and_fallback_metadata() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(root.path().join("app"));
+        let auth_path = state.pi_agent_data_dir().unwrap().join("auth.json");
+        crate::fs::artifact_trust::ensure_private_regular_file(&auth_path).unwrap();
+        std::fs::write(
+            &auth_path,
+            serde_json::to_vec(&serde_json::json!({
+                "openai": {
+                    "type": "oauth",
+                    "access": "fixture-token",
+                    "refresh": "fixture-refresh",
+                    "expires": 1_900_000_000_000_u64
+                },
+                "anthropic": {"type": "api_key", "key": "fixture-key"}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        state
+            .set_model_catalog(crate::providers::catalog::ModelCatalog {
+                models: vec![
+                    crate::providers::catalog::ConfiguredModel {
+                        id: "openai/gpt-6-luna".into(),
+                        name: "GPT-6 Luna".into(),
+                        provider: "openai".into(),
+                        model: "gpt-6-luna".into(),
+                        input: vec!["text".into()],
+                        reasoning: true,
+                        context_window: 128_000,
+                        max_tokens: 16_000,
+                        thinking_levels: vec!["low".into(), "medium".into(), "high".into()],
+                        thinking_level_map: BTreeMap::new(),
+                        run_controls: vec![],
+                    },
+                    crate::providers::catalog::ConfiguredModel {
+                        id: "anthropic/claude-haiku-5-5".into(),
+                        name: "Claude Haiku 5.5".into(),
+                        provider: "anthropic".into(),
+                        model: "claude-haiku-5-5".into(),
+                        input: vec!["text".into()],
+                        reasoning: true,
+                        context_window: 128_000,
+                        max_tokens: 16_000,
+                        thinking_levels: vec!["low".into(), "medium".into(), "high".into()],
+                        thinking_level_map: BTreeMap::new(),
+                        run_controls: vec![],
+                    },
+                ],
+            })
+            .unwrap();
+        let workspace = root.path().join("alpha");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let loupist = crate::commands::loupist::create_folder_loupist(&state, &workspace)
+            .await
+            .unwrap();
+        let snap = crate::scoped_config::read_scope(
+            &state.artifacts.app_data_dir,
+            None,
+            crate::scoped_config::ConfigScope::Global,
+        )
+        .unwrap();
+        crate::scoped_config::update_scope(
+            &state.artifacts.app_data_dir,
+            None,
+            &crate::scoped_config::ConfigUpdateRequest {
+                scope: crate::scoped_config::ConfigScope::Global,
+                expected_revision: snap.revision,
+                set: crate::scoped_config::ConfigDocument {
+                    chat: Some(crate::scoped_config::ChatConfig {
+                        model_profile_id: Some("openai/gpt-6-luna".into()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                unset: vec![],
+            },
+        )
+        .unwrap();
+        state
+            .store
+            .scheduled_task_create(
+                &loupist.id,
+                crate::scheduled_tasks::types::TaskDraft {
+                    title: "Daily scan".into(),
+                    prompt: "Scan".into(),
+                    schedule: crate::scheduled_tasks::types::Schedule::Interval {
+                        every_minutes: 10,
+                    },
+                    target: crate::scheduled_tasks::types::TaskTarget::NewChat,
+                    model_profile_id: "anthropic/claude-haiku-5-5".into(),
+                    thinking_level: "medium".into(),
+                    run_options: BTreeMap::new(),
+                    use_memory: false,
+                    update_memory: false,
+                    status: crate::scheduled_tasks::types::TaskStatus::Active,
+                },
+                10,
+            )
+            .unwrap();
+
+        let catalog = state.model_catalog_view().unwrap();
+        let openai = catalog.providers.iter().find(|p| p.id == "openai").unwrap();
+        let anthropic = catalog
+            .providers
+            .iter()
+            .find(|p| p.id == "anthropic")
+            .unwrap();
+        assert!(openai.supports_isolated_inference);
+        assert!(openai.status.used_by.chat_default);
+        assert_eq!(openai.status.used_by.world_models, 1);
+        assert_eq!(anthropic.status.used_by.schedules, 1);
+        assert_eq!(anthropic.world_fallback_for, None);
+
+        crate::scoped_config::write_world_config(&state.artifacts.app_data_dir, |config| {
+            config.fallback_providers = vec!["anthropic".into()]
+        })
+        .unwrap();
+        record(
+            &state,
+            "openai",
+            Trigger::Failure(ChatFailureKind::PlanLimit),
+        )
+        .unwrap();
+        let after = state.model_catalog_view().unwrap();
+        let anthropic_after = after
+            .providers
+            .iter()
+            .find(|p| p.id == "anthropic")
+            .unwrap();
+        assert!(anthropic_after.world_fallback_for.is_some());
+        state.graph.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn reconnecting_google_antigravity_preserves_plan_status_after_model_snapshot_is_cleared() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(root.path().join("app"));
+        let google = crate::commands::provider_runtimes::google::PROVIDER;
+        record(&state, google, Trigger::Connected(CredentialKind::Plan)).unwrap();
+        record(
+            &state,
+            google,
+            Trigger::Failure(ChatFailureKind::NeedsReconnect),
+        )
+        .unwrap();
+
+        // No connected-models.json exists (as after `google::connect` calls `invalidate_models`).
+        let row = load(&state, google).unwrap().unwrap();
+        assert!(row.reconnecting_plan());
+        let status_view = view(Some(&row), CredentialKind::None);
+        assert_eq!(status_view.state, ProviderState::NeedsReconnect);
+        assert_eq!(status_view.credential_kind, CredentialKind::Plan);
+        assert_eq!(status_view.connected_at_ms, row.connected_at_ms);
+
+        let catalog = state.model_catalog_view().unwrap();
+        let option = catalog
+            .providers
+            .iter()
+            .find(|option| option.id == google)
+            .expect("Google Antigravity stays in catalog.providers while NeedsReconnect");
+        assert_eq!(option.label, "Google Antigravity");
+        assert_eq!(
+            option.credential_source,
+            crate::providers::catalog::CredentialSource::Missing
+        );
+        assert_eq!(option.status.state, ProviderState::NeedsReconnect);
+        assert_eq!(option.status.credential_kind, CredentialKind::Plan);
+    }
+
+    #[test]
+    fn connected_or_plan_limit_google_without_snapshot_holds_as_needs_reconnect() {
+        let google = crate::commands::provider_runtimes::google::PROVIDER;
+        for with_plan_limit in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let state = AppState::for_test(root.path().join("app"));
+            record(&state, google, Trigger::Connected(CredentialKind::Plan)).unwrap();
+            if with_plan_limit {
+                record(&state, google, Trigger::Failure(ChatFailureKind::PlanLimit)).unwrap();
+            }
+
+            let row = load(&state, google).unwrap().unwrap();
+            assert_eq!(row.state, ProviderState::Connected);
+            assert!(row.reconnecting_plan());
+            let status_view = view(Some(&row), CredentialKind::None);
+            assert_eq!(status_view.state, ProviderState::NeedsReconnect);
+            assert_eq!(status_view.credential_kind, CredentialKind::Plan);
+            assert_eq!(status_view.notice, None);
+            assert_eq!(status_view.connected_at_ms, row.connected_at_ms);
+            assert_eq!(status_view.last_limit_at_ms, row.last_limit_at_ms);
+
+            let catalog = state.model_catalog_view().unwrap();
+            let option = catalog
+                .providers
+                .iter()
+                .find(|option| option.id == google)
+                .expect("Google Antigravity stays in catalog.providers when snapshot is missing");
+            assert_eq!(
+                option.credential_source,
+                crate::providers::catalog::CredentialSource::Missing
+            );
+            assert_eq!(option.status.state, ProviderState::NeedsReconnect);
+            assert_eq!(option.status.credential_kind, CredentialKind::Plan);
+        }
+
+        // Explicitly disconnected Google row does not hold as a reconnecting plan.
+        let disconnected = transition(
+            transition(None, google, Trigger::Connected(CredentialKind::Plan), 1),
+            google,
+            Trigger::Disconnected(UsedBy {
+                schedules: 1,
+                chat_default: false,
+                world_models: 0,
+            }),
+            2,
+        )
+        .unwrap();
+        assert!(!disconnected.reconnecting_plan());
+        assert_eq!(
+            view(Some(&disconnected), CredentialKind::None).state,
+            ProviderState::Disconnected
         );
     }
 }

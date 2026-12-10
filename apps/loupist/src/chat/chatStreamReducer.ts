@@ -67,14 +67,23 @@ export function createChatStreamState(responseId: string): ChatStreamState {
 
 const idle = (state: ChatStreamState): ChatStreamReduction => ({ state, chunks: [], effects: [] });
 
-const begin = (state: ChatStreamState, createdAt: string | undefined, now: () => string, runId?: string): { state: ChatStreamState; chunks: Chunk[] } => {
+const begin = (
+  state: ChatStreamState,
+  createdAt: string | undefined,
+  now: () => string,
+  runId?: string,
+): { state: ChatStreamState; chunks: Chunk[] } => {
   if (state.started) return { state, chunks: [] };
   return {
     state: { ...state, started: true },
     chunks: [{
       type: "start",
       messageId: state.responseId,
-      messageMetadata: { created_at: createdAt ?? now(), status: "streaming", liveRunId: runId },
+      messageMetadata: {
+        created_at: createdAt ?? now(),
+        status: "streaming",
+        liveRunId: runId,
+      },
     }],
   };
 };
@@ -219,10 +228,6 @@ export function reduceChatStreamEvent(
   const opened = begin(state, event.type === "completed" ? event.created_at : undefined, now, event.run_id);
   let next = opened.state;
   const chunks = [...opened.chunks];
-  if (event.type === "instruction") {
-    chunks.push({ type: "data-instruction", id: event.receipt.steering.clientId, data: event.receipt });
-    return { state: next, chunks, effects };
-  }
   if (event.type === "schedule") {
     let receipt = event.receipt;
     if (!("question" in receipt)) {
@@ -270,7 +275,10 @@ export function reduceChatStreamEvent(
     return { state: next, chunks, effects };
   }
   if (event.type === "turn_budget") {
-    chunks.push({ type: "message-metadata", messageMetadata: { turn_budget: event.budget } });
+    const budget = event.budget.elapsedMs == null
+      ? event.budget
+      : { ...event.budget, receivedAt: performance.now() };
+    chunks.push({ type: "message-metadata", messageMetadata: { turn_budget: budget } });
     return { state: next, chunks, effects };
   }
   if (event.type === "phase") {
@@ -286,7 +294,7 @@ export function reduceChatStreamEvent(
         memorySaving: { run_id, waiting_for_other_chat, blocking_chat_id: blocking_chat_id ?? null },
         ...(final_text !== undefined ? { final_text } : {}),
         ...(steering_offsets ? { steering_offsets } : {}),
-        ...(number_checks !== undefined ? { number_checks } : {}),
+        ...(number_checks !== undefined ? { number_checks, checks_overflow: event.checks_overflow } : {}),
         ...(save_activity ? { saveActivity: { ...save_activity, blockingChatId: save_activity.blockingChatId ?? null } } : {}),
       },
     });
@@ -361,6 +369,7 @@ export function reduceChatStreamEvent(
         unsaved_theses: event.unsaved_theses,
         as_of: event.as_of,
         number_checks: event.number_checks,
+        checks_overflow: event.checks_overflow,
         as_of_report: event.as_of_report,
         performance: event.performance,
       },

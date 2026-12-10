@@ -94,12 +94,12 @@ recover its cited evidence from the publishing reply if that reply is retained.
 The lazily created `chat_artifact_revisions` table keeps bounded
 snapshots in the same database, without changing its schema version; deletion of
 an artifact cascades to its history. Publication, restore and pruning are atomic.
-A delivered `chart_publish` or `grid_publish` call also streams its staged content
+A delivered `artifact_publish`, `chart_publish` or `grid_publish` call also streams its staged content
 (`artifact_staged`) so the card fills at once. A revision in the same reply replaces
 the staged card under the same artifact id and revision. That event writes nothing;
 only the reply's commit stores one final revision per artifact and sends its
 `artifact` reference. A failed or undelivered revision leaves the earlier draft,
-and cancelling the reply drops all drafts.
+and an interrupted deep research turn may keep its delivered Markdown as a local draft. Both Memory switches must permit saving, the turn must be outside an as-of cutoff, and reset, connector and Don’t save policies must still allow retention. These drafts belong to the chat and never publish Memory changes.
 [Artifact history](../analysis/charts.md#visualizations) describes retention and revision reads. [Item surfaces](../analysis/surfaces.md#where-each-item-appears) owns that UI mapping.
 
 An acknowledged data read keeps its ordinary evidence receipt. The saved price
@@ -160,7 +160,7 @@ Rust labels the captured attachment from the message's upload record. Reader
 and receipt labels use that name while the capture keeps its exact file locator.
 
 The composer keeps unsent drafts and pending turns per Chat during the app
-session. Live guidance accepts text; attachments/references belong to a later turn.
+session. Follow-ups retain text, attachments and references for the next turn.
 Try again resubmits the original failed/stopped request, its saved attachments and its
 as-of date using current settings after clearing its derived cache. Accepted `steer`
 messages stay in the history and are skipped when choosing that request; local file effects remain.
@@ -220,10 +220,7 @@ cannot set it. A conflicting Lens update becomes a proposal. Failed or cancelled
 turns publish no staged Memory or completed delivery usage; immediate file,
 dataset-import and schedule changes have their own persistence boundaries.
 
-Editing a sent message archives its tail and records the replacement user message
-in the same admission transaction. On admission, Chat refreshes the saved
-version list and the replacement message's identity and timestamp. The answer
-continues streaming in place, and the earlier version is available at settlement.
+Sent messages retain their admitted text and attachments. A correction is a new user turn. Previously saved versions remain available when reopening older threads.
 
 A user question or approval parks its tool call. Once all parallel broker
 calls finish or park, the Chat releases reader admission while keeping its
@@ -276,47 +273,24 @@ raw credential-bearing payloads. A failed commit keeps a content-free
 [phase and reason category](../dev/diagnostics.md#diagnostics) in the local run log
 and eval trace; the host never copies the raw storage error into that category.
 
-In a Research Session, `chat_steer` requires the run ID observed by the renderer
-and a client-generated instruction ID. A stale run conflicts before it can
-receive guidance. Before sending a Pi steering RPC, Rust reserves the client ID
-in the Chat store. An identical retry joins the pending receipt or reads the
-stored outcome, including after restart. The renderer keeps the same ID when
-delivery is unconfirmed and uses a fresh ID on resubmission after a definitive
-host rejection. Reusing the ID for a different run or text conflicts. Bot's home
-thread returns `invalid_request` and directs the
-caller to send a follow-up.
-
-Pi 1.5.2 reports the RPC disposition `queued` or `handled`. Rust records a
-delivered instruction when Pi consumes it as a user message at a model turn
-boundary, including when that event precedes the RPC response. Internal budget
-notes share the Pi queue and stay out of Chat history. Stop closes admission
-for new instructions while retries of an in-flight instruction can still
-receive proof of delivery during the drain. At settlement, Rust rejects
-instructions that Pi has yet to consume.
+Bot and Research Sessions accept follow-ups for the next turn. Completing or stopping the active reply releases the oldest eligible queued message. The host can still send an internal budget note to Pi.
 
 A reply's answer is the text of the assistant messages that end the model's run:
 it stopped and called no tool (`commands/chat_runtime/answer.rs`). Text in a
 message that calls a tool is working text, whatever stop reason the provider
-reported. Pi runs those calls anyway, and an OpenAI-compatible `finish_reason:
-"stop"` beside tool calls reaches the host as `stop` (`pi/response.rs`). That text
+reported. Pi runs calls accompanied by an OpenAI-compatible `finish_reason:
+"stop"` and marks calls truncated by a length limit as failed (`pi/response.rs`). That text
 stays a progress note. It never reaches `content`, a settled `delta`, the
-checkpoint, the export or Copy. A steer that Pi consumes after a settled answer
-opens a new answer segment. The `instruction` stream event and stored steer
-identify the reply and the UTF-8 byte boundary before the instruction. The saved
-thread's optional `timeline` orders user messages and answer ranges, and cold
-context and `chat_history` follow that order, including for a stopped reply
-that retains settled text. Crash recovery shows the stopped placeholder whole
-after the delivered instructions. When citation repair moves a boundary, Rust
-stores the new offset on the instruction and its durable receipt. Events with
-repaired `final_text` also carry the changed offsets in `steering_offsets`,
-keyed by instruction message ID. The full answer text stays on its original ID
-for the Memory receipt, Copy and export. Legacy steers retain their saved
-history order.
+checkpoint, the export or Copy. Historical delivered instructions retain their original order. Legacy answer ranges use UTF-8 byte offsets, and the full answer keeps its identity for Copy, export and receipts. Crash recovery displays the whole stopped placeholder after any delivered instructions.
 
-Pi's `agent_settled` remains the completion barrier. The host closes steering
-admission there and can commit the answer with no further steer RPC responses.
+Pi’s `agent_settled` event remains the completion barrier.
+If Pi settles at its response length limit after truncating a tool call and
+there is no answer text to keep, Chat asks once for smaller tool calls or a
+concise answer in the same turn. Stop and the original turn budget still apply.
 When a provider disconnect, timeout or output limit interrupts an answer, the
-failed reply keeps the streamed, admitted text on reopen. Text from tool rounds
+failed reply keeps the streamed, admitted text on reopen, including after an
+Antigravity ACP `max_tokens` stop. The failure card identifies any saved steps
+and answer text separately. Text from tool rounds
 and earlier retry attempts stays in progress. The failure receipt reports the
 interruption, and only a completed turn can commit its staged Memory or documents.
 Cold context and `chat_history` use the existing failure placeholder for the
@@ -374,7 +348,7 @@ earlier message and carries its stored card state. The answer checkpoint reads
 the latest Chat row before adding its own reply.
 
 Every write of a pending save is scoped to its message ID and retries a lost Chat
-compare-and-swap after reading the row again. Steering, terminal replies and the
+compare-and-swap after reading the row again. Terminal replies and the
 answer checkpoint retry in the same way. A new turn's request write retries when only
 receipts changed. The Memory transaction finds its own reply by ID and never appends
 it. It keeps a rating, seals its Pi cache only while its reply is still the last
@@ -424,20 +398,31 @@ prompt, so both reach the same decision.
 
 The turn budget (`runs/budget.rs`) has a time form beside the request form of
 unattended runs. At the limit the host steers Pi once with a `loupist-host-note/1`
-block; its acknowledgement matches no pending guidance, so it never becomes a user
-turn. The run loop asks the budget once per wake (`TurnBudget::step`). At the limit
+block. This internal budget note stays outside the transcript. The run loop asks the budget once per wake (`TurnBudget::step`). At the limit
 plus five minutes the host cancels the reply as an unattended
 budget cancel does (`budget.outcome = cancelled`): the reply is stopped, files stay
 and staged Memory is dropped. The time form never refuses a read.
 
-The stream sends `turn_budget` with `budget {startedAtMs, limitMs}` when such a
-reply starts.
-The stored reply keeps `deep {limitMs, outcome}`, and every message read returns it;
+The plan starts with `loupist-research-plan/1` YAML frontmatter recording markets,
+subjects, open questions, cutoff and status, followed by a Markdown checklist.
+At 75% of active time, the host asks Pi or ACP to begin synthesis. In Pi, the
+model sees the latest six tool rounds in full. Earlier web fetches and large
+structured results from this reply keep their exact source handles and citations
+in the projected context. The host keeps the original evidence. At 400 of 512
+results or 24 of 32 MiB (including staged reads), Pi warns the model once.
+
+The host sends a `turn_budget` snapshot at start and on pause and resume.
+Each snapshot includes the frozen limit and monotonic active time (`elapsedMs`).
+The renderer advances the sample on its monotonic clock until the next snapshot.
+A non-null `pausedAtMs` freezes the display. Resume explicitly clears it.
+At the time limit ACP cancels the active prompt and sends the wrap-up instruction
+in a new prompt on the same session once the previous generation settles.
+The stored reply keeps `deep {limitMs, outcome, primaryReportRef?}`. The first delivered Markdown document is the report and subsequent documents are supplements. Keep learning follows the request’s typed Continue links to its original user message. The report can be opened even when the time limit was reached. The host retains the outcome, and every message read returns it;
 a reply without it, including every reply stored before it, is ordinary. The
 reply's stored status settles `outcome` in one place (`DeepResearchTurn::settle`):
 `finished` before the note, `limit` after it, `stopped` for Stop, the hard stop or a
-quit, and `failed` for an error, including one before the reply streams. A reply
-settled at startup recovery has no `deep`.
+quit, and `failed` for an error, including one before the reply streams. Startup recovery matches the admitted request to its frozen limit and last
+validated plan checkpoint. The stopped reply carries these and the request’s as-of date.
 
 `chat_deep_research_continue` takes the composer's current choices and submits the
 host-composed Continue message for the session's last reply when that is a deep
@@ -518,13 +503,12 @@ waiting Loupist a turn before admitting another child for the same Loupist.
 Bot posts the outcome when the run ends. While this app holds the run, the session's
 thread carries `handoff_run`, and showing the session attaches to the same Chat
 stream used for an ordinary turn. The host sends the opening transcript, replays
-answer deltas and delivered instructions in order along with current progress,
+answer deltas in order along with current progress,
 then follows new events. Each viewer can detach without
 cancelling; a lagging viewer gets a reset signal and can reload the snapshot.
 If the run has already ended, the viewer refreshes through the revisioned workspace
 reader and applies the result only while it still owns that Chat.
-Guidance (`chat_steer`) steers the existing run, as it does a reply the user
-started, and Stop in the session cancels it. When the run ends, Bot gets one post
+The user can queue a follow-up or stop the run from its session. When the run ends, Bot gets one post
 with the outcome ([Bot](../ui/home-thread.md#home-thread)).
 
 This app holds a Running hand-off while its Chat run is registered or its live
@@ -548,11 +532,7 @@ Attachments, as-of dates and chosen
 Skills are outside the hand-off. An interrupted or unverifiable pending hand-off
 shows a reason when it stops. The user can request the work again in a new turn.
 
-`chat_send` accepts an optional `edit_message_id` for an edited user message.
-Admission archives the old tail and appends the edited message in one SQLite
-compare-and-swap. An earlier admission failure leaves the active transcript
-intact. An empty transcript from a legacy `chat_branch` call exposes
-`recovery_version_id`, which `chat_version_switch` can restore.
+Archived versions from older databases remain accessible through `chat_version_switch`. A legacy empty transcript exposes its `recovery_version_id` for restoration.
 
 A user message can carry `retry_context` with its admitted artifact revision
 and Memory pins. A typed retry reads those references from the saved exchange,

@@ -1,9 +1,9 @@
 //! MCP JSON-RPC 2.0 dispatcher backed by `InProcessBroker` and Loupist's active tool catalog.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     path::PathBuf,
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex, RwLock},
 };
 
 use serde_json::{json, Value};
@@ -22,13 +22,24 @@ use super::{
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 const DEFAULT_PROTOCOL_VERSION: &str = "2025-03-26";
 
+pub(crate) type HostNoteQueue = Arc<Mutex<VecDeque<String>>>;
+
+pub(crate) fn push_host_note(queue: &HostNoteQueue, note: String) {
+    queue
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .push_back(note);
+}
+
 pub(crate) struct McpAdapter {
     events: tokio::sync::mpsc::Sender<McpToolEvent>,
     broker: Arc<InProcessBroker>,
+    skill_references: super::SkillReferences,
     workspace_dir: PathBuf,
     enabled_capabilities: BTreeSet<String>,
     state: RwLock<AdapterState>,
     notifications: broadcast::Sender<String>,
+    host_notes: HostNoteQueue,
 }
 
 struct AdapterState {
@@ -41,18 +52,20 @@ pub(crate) enum DispatchOutcome {
     Accepted,
 }
 
-pub(super) struct McpDelivery<'a> {
+pub(crate) struct McpDelivery<'a> {
     receipt: BrokerDelivery<'a>,
     call_id: Option<String>,
     output: Value,
+    notes: Vec<String>,
 }
 
 impl McpDelivery<'_> {
-    pub(super) async fn settle(self, adapter: &McpAdapter, delivered: bool) -> std::io::Result<()> {
+    pub(crate) async fn settle(self, adapter: &McpAdapter, delivered: bool) -> std::io::Result<()> {
         let Self {
             mut receipt,
             call_id,
             output,
+            notes,
         } = self;
         let result = if delivered {
             receipt.commit().await.map_err(std::io::Error::other)
@@ -60,6 +73,12 @@ impl McpDelivery<'_> {
             receipt.discard().await;
             Ok(())
         };
+        if !delivered || result.is_err() {
+            let mut queue = adapter.host_notes.lock().unwrap_or_else(|e| e.into_inner());
+            for note in notes.into_iter().rev() {
+                queue.push_front(note);
+            }
+        }
         if let Some(call_id) = call_id {
             let output = if delivered && result.is_ok() {
                 output
@@ -87,6 +106,7 @@ impl McpAdapter {
         enabled_capabilities: BTreeSet<String>,
         preloaded_capabilities: BTreeSet<String>,
         initial_mcp_tools: Vec<McpConnectionTool>,
+        skill_references: super::SkillReferences,
     ) -> Arc<Self> {
         let (tools, loaded_components) = initial_descriptors(
             broker.policy(),
@@ -99,28 +119,53 @@ impl McpAdapter {
             events,
             broker,
             workspace_dir,
+            skill_references,
             enabled_capabilities,
             state: RwLock::new(AdapterState {
                 tools,
                 loaded_components,
             }),
             notifications,
+            host_notes: Arc::default(),
         })
+    }
+
+    pub(crate) fn host_notes(&self) -> HostNoteQueue {
+        Arc::clone(&self.host_notes)
+    }
+
+    fn append_host_notes(&self, result: &mut Value) -> Vec<String> {
+        let Some(content) = result.get_mut("content").and_then(Value::as_array_mut) else {
+            return Vec::new();
+        };
+        let pending: Vec<String> = {
+            let mut queue = self
+                .host_notes
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            queue.drain(..).collect()
+        };
+
+        for note in &pending {
+            content.push(json!({ "type": "text", "text": note }));
+        }
+        pending
     }
 
     pub(crate) fn subscribe_notifications(&self) -> broadcast::Receiver<String> {
         self.notifications.subscribe()
     }
 
-    pub(super) fn delivery(&self) -> McpDelivery<'_> {
+    pub(crate) fn delivery(&self) -> McpDelivery<'_> {
         McpDelivery {
             receipt: self.broker.delivery(),
             call_id: None,
             output: Value::Null,
+            notes: Vec::new(),
         }
     }
 
-    pub(super) async fn handle_rpc(
+    pub(crate) async fn handle_rpc(
         &self,
         message: Value,
         delivery: &mut McpDelivery<'_>,
@@ -246,6 +291,7 @@ impl McpAdapter {
                 workspace_mcp::execute_workspace_tool(
                     receipt,
                     &self.workspace_dir,
+                    &self.skill_references,
                     name,
                     arguments,
                     Some(&call_id),
@@ -277,13 +323,14 @@ impl McpAdapter {
                 .map(format_broker_success),
         };
 
-        let result = match outcome {
+        let mut result = match outcome {
             Ok(mcp_result) => mcp_result,
             Err(error_body) => {
                 receipt.discard().await;
                 format_broker_error(error_body)
             }
         };
+        delivery.notes = self.append_host_notes(&mut result);
         delivery.output = result.clone();
         Ok(result)
     }

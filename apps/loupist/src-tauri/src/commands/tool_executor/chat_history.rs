@@ -543,6 +543,8 @@ mod tests {
         let mut message =
             host_message("fixture", "Card preview, not the answer.".into(), 1).unwrap();
         message.handoff = Some(crate::domain::HomeHandoff {
+            digest_unavailable: false,
+            answer_unavailable: false,
             memory_save_skip: None,
             discarded_memory_items: None,
             handoff_id: handoff.id.clone(),

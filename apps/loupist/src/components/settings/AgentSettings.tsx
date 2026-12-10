@@ -136,7 +136,7 @@ export function AgentSettings({ bridge, loupists, catalog, scope, onScopeChange,
       <section className="settings-section"><div className="agent-config-fields">
         <SettingField {...field("chat.model_profile_id", i18n.t("settings:agentSettings.defaultModel"))}>
           {resolved?.unavailable_reason === "no_connected_account" ? <Button id="config-chat.model_profile_id" variant="outline" onClick={onConnectAccount}>{i18n.t("chat:chatModelMenu.noAccount")}</Button>
-            : <ModelSelectionMenu triggerId="config-chat.model_profile_id" ariaLabel={i18n.t("settings:agentSettings.defaultModel")} disabled={disabled}
+            : <ModelSelectionMenu triggerId="config-chat.model_profile_id" ariaLabel={i18n.t("settings:agentSettings.defaultModel")} side="bottom" disabled={disabled}
                 models={models} providers={catalog?.providers ?? []} selection={selection} modelName={storedName ?? resolved?.model?.name} isDefault={!storedId && resolved?.is_default}
                 onChooseDefault={() => reset("chat.model_profile_id")}
                 onSelectionChange={next => {

@@ -4,7 +4,7 @@ import { CHART_SCHEMA } from "../../contracts/chat";
 import type { ChartDataset, ChartDocument, ChatArtifactView } from "../../types";
 import { asSession, base, centerOn, click, hasLayout, inlineChartFixture, select, selectAnswerWords, submitPrompt, until, type PreviewScenario } from "./kit";
 
-async function finishedResearchFixture(bridge: PreviewBridge, contract = false) {
+async function finishedResearchFixture(bridge: PreviewBridge, contract = false, outcome: "finished" | "limit" = "finished") {
   await prepareFixture(bridge, "answer");
   // Memory saving off leaves Keep learning visible and disabled, with the reason on its own line.
   const scope = { kind: "project" as const, loupistId: "loupist-quality" };
@@ -37,7 +37,6 @@ async function finishedResearchFixture(bridge: PreviewBridge, contract = false) 
         "",
         "The cash flow comparison uses the same reporting period.",
       ].join("\n");
-      answer.deep = { limitMs: 30 * 60_000, outcome: "finished" };
       answer.artifact_refs = [{
         artifact_id: "artifact-preview-deep-report",
         revision: 1,
@@ -45,6 +44,7 @@ async function finishedResearchFixture(bridge: PreviewBridge, contract = false) 
         title: ko ? "2026년 11월 국내 증시 — 급락과 월말 반등, 12월 확인할 신호" : "Hanul Precision: Q3 operating review and margin drivers",
         digest: "preview-deep-report",
       }];
+      answer.deep = { limitMs: 30 * 60_000, outcome, primaryReportRef: answer.artifact_refs[0] };
       answer.progress = {
         startedAtMs: 1,
         finishedAtMs: 2,
@@ -65,6 +65,17 @@ async function finishedResearchFixture(bridge: PreviewBridge, contract = false) 
       };
     }
     return workspace;
+  };
+  const read = bridge.chatArtifactRead.bind(bridge);
+  bridge.chatArtifactRead = async (owner, chat, id, revision) => {
+    if (id !== "artifact-preview-deep-report" || chat !== "preview-chat" || (revision && revision !== 1)) return read(owner, chat, id, revision);
+    const title = ko ? "한울정밀 영업이익률" : "Hanul Precision margins";
+    return {
+      artifact: { id, chat_session_id: chat, kind: "markdown", title, current_revision: 1, created_at_ms: 0, updated_at_ms: 0 },
+      revision: { artifact_id: id, revision: 1, digest: "preview-deep-report", created_at_ms: 0, source_message_id: "preview-answer",
+        payload: { kind: "markdown", schema: "loupist-markdown/1", markdown: `# ${title}\n\n${ko ? "분기별 마진을 비교했습니다." : "Quarterly margins rose."}` } },
+      chart_dataset: null,
+    };
   };
   asSession(bridge);
 }
@@ -312,6 +323,9 @@ export const chatReadingScenarios: PreviewScenario[] = [
   }, async () => {
     await centerOn('[data-deep-research-after]', "center")();
   }), setup: finishedResearchFixture },
+  { ...base("research-limit-report", "A time-limited report returns to its summary",
+    () => select('[data-deep-research-after][data-outcome="limit"] [data-deep-research-report]'), centerOn("[data-deep-research-after]", "center")),
+    setup: bridge => finishedResearchFixture(bridge, true, "limit") },
   { ...base("research-finished-table", "Finished research, a restored session title and a wrapped filing identifier",
     () => select('[data-deep-research-after][data-outcome="finished"] [data-deep-research-plan]'),
     centerOn("[data-deep-research-after]", "center")), setup: bridge => finishedResearchFixture(bridge, true) },

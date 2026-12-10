@@ -38,6 +38,7 @@ export type ChatArtifactRestoreRequest = {
 export type ChatArtifactSelection = { artifact_id: string, revision: number };
 
 export type ChatArtifactViewDto = {
+  missing_evidence_ids?: Array<string>,
   artifact: ChatArtifact,
   revision: ChatArtifactRevision,
   chart_dataset: ChartDataset | null,
@@ -66,20 +67,6 @@ export type ChatAttachmentReadRequest = {
   attachment_id: string,
 };
 
-/** "Not this time": leave one principle or method out of this chat's context, or bring it back. */
-export type ChatBranchRequest = {
-  loupist_id: string,
-  thread_id: string,
-  /** The user message being edited; everything from it on becomes an earlier version. */
-  message_id: string,
-  /**
-   * A message just sent may still carry the renderer's id; then its place in the
-   * chat and its exact text identify it.
-   */
-  position?: number | null,
-  content?: string | null,
-};
-
 export type ChatControlModeDto = "steer";
 
 export type ChatControlReceiptDto = {
@@ -88,14 +75,6 @@ export type ChatControlReceiptDto = {
   created_at: string,
   mode: ChatControlModeDto,
   steering: ChatSteer,
-};
-
-export type ChatControlRequestDto = {
-  loupist_id: string,
-  thread_id: string,
-  expected_run_id: string,
-  client_id: string,
-  prompt: string,
 };
 
 export type ChatCreateRequest = { loupist_id: string, title?: string | null };
@@ -184,12 +163,15 @@ export type ChatMessageDto = {
   /** Live guidance, including historical rows from before delivery tracking. */
   steer?: boolean,
   steering?: ChatSteer,
+  delivered_instructions?: Array<ChatControlReceiptDto>,
+  steering_offsets?: { [key in string]: number },
   retry_after_seconds?: number,
   delivery?: HomeDelivery,
   /** The model Rust replaced with Auto for this answer (W17.5). */
   replaced_model?: string,
   /** A deep research reply's limit and outcome; absent on an ordinary reply. */
   deep?: ChatDeepResearch,
+  continued_from?: string,
   alert?: HomeAlert,
   vocabulary?: HomeVocabulary,
   link?: HomeLink,
@@ -206,6 +188,7 @@ export type ChatMessageDto = {
   as_of?: string,
   /** Number links Rust checked against their evidence (W16.3). */
   number_checks?: Array<NumberCheck>,
+  checks_overflow?: boolean,
   /** What an as-of answer could not use (W16.5). */
   as_of_report?: AsOfReport,
   id: string,
@@ -305,7 +288,6 @@ export type ChatStreamEvent =
      */
     settles?: string,
   }
-  | { "type": "instruction", run_id: string, receipt: ChatControlReceiptDto }
   | { "type": "generation_finished", run_id: string, performance: ChatPerformance }
   | { "type": "title", run_id: string, title: string }
   | { "type": "progress", run_id: string, sequence: number, progress: ChatProgress }
@@ -321,6 +303,7 @@ export type ChatStreamEvent =
     /** Updated UTF-8 answer offsets keyed by delivered instruction message ID. */
     steering_offsets?: { [key in string]: number },
     number_checks?: Array<NumberCheck>,
+    checks_overflow?: boolean,
     save_activity?: ChatSaveActivity,
   }
   | { "type": "memory_update", run_id: string, result: MemoryUpdateResult }
@@ -351,6 +334,7 @@ export type ChatStreamEvent =
     replaced_model?: string,
     as_of?: string,
     number_checks?: Array<NumberCheck>,
+    checks_overflow?: boolean,
     as_of_report?: AsOfReport,
   }
   | { "type": "aborted", run_id: string }
@@ -431,8 +415,6 @@ export type HandoffRunDto = {
 /** An interactive send can replace a stopped exchange at admission. */
 export type InteractiveChatSendRequest = {
   replace_last_exchange?: ChatRetryIntent | null,
-  /** Atomically archives the tail from this native user message and admits the edit. */
-  edit_message_id?: string | null,
   plan_provider?: string,
   run_id: string,
   loupist_id: string,
@@ -574,5 +556,11 @@ export type SaveItemStatus =
 
 export type SourceTextSelection = { startUtf16: number, endUtf16: number, text: string };
 
-/** When a deep research reply's clock started and how long it may run. */
-export type TurnBudget = { startedAtMs: number, limitMs: number };
+/** When a deep research reply's clock started, paused time, and how long it may run. */
+export type TurnBudget = {
+  startedAtMs: number,
+  limitMs: number,
+  pausedMs?: number,
+  elapsedMs?: number,
+  pausedAtMs?: number | null,
+};

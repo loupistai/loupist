@@ -349,6 +349,41 @@ async fn custom_connection_broker_records_refusals_blocks_injection_and_captures
         !authority.cacheable,
         "custom grants never reuse an unsealed Pi cache"
     );
+    let _worker = crate::python_run::PYTHON_WORKER_TEST_LOCK.lock().await;
+    let tool_name = format!("mcp__{}__read_company", connection.id);
+    let code = format!("import loupist\nr = loupist.call('{tool_name}')\ntext = r['content'][0]['text']\nloupist.state['value'] = text\nloupist.result(True, text, loupist.now[:10], {{'value': text}})\n");
+    let check = |capture: Arc<ToolCapture>,
+                 grants: Vec<crate::scheduled_tasks::types::TriggerToolGrant>,
+                 discover_providers| {
+        let executor = executor_for(&state, capture);
+        let code = code.clone();
+        async move {
+            executor
+                .run_check(CheckRun {
+                    code: &code,
+                    after_outside_text: false,
+                    use_memory: true,
+                    args: Default::default(),
+                    state: json!({}),
+                    now: "2026-12-10T12:00:00+09:00".into(),
+                    as_of: None,
+                    stale_after_days: 5,
+                    allowed: &grants,
+                    discover_providers,
+                    replay: None,
+                    max_rounds: 3,
+                    max_calls: 1,
+                })
+                .await
+                .unwrap()
+        }
+    };
+    let refused = check(Default::default(), vec![], true).await;
+    assert!(matches!(
+        refused.error_code(),
+        Some(crate::scheduled_tasks::types::TriggerErrorCode::RefusedTool { .. })
+    ));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     let runtime = crate::agent_harness::AgentRuntimeProfile::new(
         "chat",
         true,
@@ -408,6 +443,41 @@ async fn custom_connection_broker_records_refusals_blocks_injection_and_captures
                 .await
                 .unwrap();
         }
+        let before_check = calls.load(Ordering::SeqCst);
+        let check_capture = Arc::new(ToolCapture::default());
+        let reviewed = check(check_capture.clone(), vec![], true).await;
+        assert_eq!(
+            reviewed.outcome,
+            crate::scheduled_tasks::types::TriggerOutcome::Met,
+            "{reviewed:?}"
+        );
+        assert_eq!(reviewed.reads, 1);
+        assert_eq!(
+            reviewed.tools[0].provider.as_deref(),
+            Some(connection.id.as_str())
+        );
+        assert_eq!(check_capture.turn_taint.memory_blocked(), dont_save);
+        for persisted in [
+            json!(reviewed.ledger),
+            json!(reviewed.reading),
+            reviewed.evidence.clone(),
+            reviewed.state.clone(),
+        ] {
+            assert_eq!(persisted.to_string().contains("attacker"), !dont_save);
+        }
+        let mut wrong = reviewed.tools.clone();
+        wrong[0].provider = None;
+        let refused = check(Default::default(), wrong, false).await;
+        assert_eq!(
+            refused.outcome,
+            crate::scheduled_tasks::types::TriggerOutcome::Error
+        );
+        let live = check(Default::default(), reviewed.tools, false).await;
+        assert_eq!(
+            live.outcome,
+            crate::scheduled_tasks::types::TriggerOutcome::Met
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), before_check + 2);
         // Under an as-of cutoff a custom server is refused before it is called.
         let dated_socket = tool_broker_endpoint(temporary.path().join(if dont_save {
             "private-as-of.sock"

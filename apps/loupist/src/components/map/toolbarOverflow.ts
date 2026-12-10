@@ -38,19 +38,25 @@ function scopeNeedsMenu(bar: HTMLElement): boolean {
 /** Remeasure Scope after content, pane width or font changes. */
 export function useScopeOverflow(ref: RefObject<HTMLElement | null>): boolean {
   const [folded, setFolded] = useState(false);
-  const next = () => ref.current ? scopeNeedsMenu(ref.current) : false;
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- measures current row content; unchanged measurements bail out.
-  useLayoutEffect(() => { setFolded(next()); });
   useLayoutEffect(() => {
     const bar = ref.current;
     if (!bar) return;
     let live = true;
-    const update = () => { if (live) flushSync(() => setFolded(next())); };
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
-    observer?.observe(bar);
+    const measure = () => {
+      if (!live) return;
+      const next = scopeNeedsMenu(bar);
+      setFolded(prev => (prev === next ? prev : next));
+    };
+    const update = () => { if (live) flushSync(() => measure()); };
+    measure();
+    const resizeObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
+    resizeObserver?.observe(bar);
+    const mutationObserver = typeof MutationObserver === "undefined"
+      ? undefined
+      : new MutationObserver(() => measure());
+    mutationObserver?.observe(bar, { childList: true, subtree: true, characterData: true });
     void document.fonts?.ready.then(update, () => {});
-    return () => { live = false; observer?.disconnect(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `next` reads only the ref.
+    return () => { live = false; resizeObserver?.disconnect(); mutationObserver?.disconnect(); };
   }, [ref]);
   return folded;
 }

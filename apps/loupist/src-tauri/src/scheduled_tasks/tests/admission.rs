@@ -28,6 +28,9 @@ fn check(state: &AppState, owner: &str, created: i64) -> Task {
         .scheduled_task_create(owner, draft(), created)
         .unwrap();
     task.trigger = Some(TaskTrigger {
+        fire_once: false,
+        expires_at_ms: None,
+        arg_schema: None,
         script: triggers::script_ref(&script),
         summary: "Watch price".into(),
         when_met_summary: None,
@@ -71,6 +74,112 @@ fn verdict(met: bool, observed_at: i64) -> trigger::CheckOutput {
         vec![json!({"call":{"tool":"price"},"response":{"status":"ok"}})],
         1,
     )
+}
+
+#[test]
+fn a_held_or_busy_one_shot_delivers_its_only_card_and_accounts_for_the_explanation() {
+    use crate::scheduled_tasks::{
+        allowance::{Admission, HoldReason, Limits},
+        store::LaunchAllowance,
+    };
+    for held in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(root.path().join("app"));
+        let owner = "research";
+        add_loupist(&state, root.path(), owner);
+        let mut task = check(&state, owner, 1);
+        task.trigger.as_mut().unwrap().fire_once = true;
+        let revision = task.revision;
+        let task = state.store.scheduled_task_write(task, revision, 2).unwrap();
+        let due = task.next_run_at_ms.unwrap();
+        let triggers::DuePreparation::Evaluate(check) =
+            triggers::prepare_due(&state, owner, &task.id, due, false, false).unwrap()
+        else {
+            panic!("due check");
+        };
+        let triggers::DueCheck::Met(occurrence) = check
+            .finish(
+                &state,
+                due,
+                triggers::EvaluationResult::Completed(Box::new(verdict(true, due))),
+            )
+            .unwrap()
+        else {
+            panic!("met check");
+        };
+        let allowance = LaunchAllowance {
+            admission: Admission::prepare(&state.store, Some(owner)).unwrap(),
+            limits: Limits {
+                background: 0,
+                ..Limits::default()
+            },
+            provider: None,
+            confirmed: false,
+        };
+        let result = state
+            .store
+            .scheduled_trigger_claim(
+                &occurrence,
+                due,
+                false,
+                held.then_some(&allowance),
+                |_| -> crate::store::StoreResult<()> {
+                    assert!(!held, "a held explanation must not be admitted");
+                    Err(crate::store::StoreError::Conflict("Chat busy"))
+                },
+            )
+            .unwrap();
+        let hold = match result {
+            Err(hold) => {
+                assert!(held);
+                assert_eq!(hold.reason, HoldReason::Allowance);
+                Some(hold)
+            }
+            Ok(claim) => {
+                assert!(!held && claim.is_none());
+                None
+            }
+        };
+        let saved = state
+            .store
+            .scheduled_task_get(owner, &task.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.hold, hold);
+        assert_eq!(saved.status, TaskStatus::Completed);
+        assert!(saved.next_run_at_ms.is_none());
+        assert_eq!(saved.trigger.unwrap().counters.agent_runs_today, 0);
+        let home = state
+            .store
+            .get_chat(&crate::chat::home::home_thread_id(owner))
+            .unwrap()
+            .unwrap();
+        assert_eq!(home.messages.len(), 1);
+        assert_eq!(
+            home.messages[0].id,
+            occurrence.delivery_card(held).unwrap().id
+        );
+        let delivered = home.messages[0]
+            .delivery
+            .as_ref()
+            .unwrap()
+            .trigger
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            delivered.reason_code,
+            Some(if held {
+                crate::domain::TriggerDeliveryReason::BackgroundHeld
+            } else {
+                crate::domain::TriggerDeliveryReason::StartFailed
+            })
+        );
+        assert_eq!(delivered.reading, "Price moved");
+        assert!(matches!(
+            triggers::prepare_due(&state, owner, &task.id, due + 1, false, false).unwrap(),
+            triggers::DuePreparation::Done
+        ));
+    }
 }
 
 #[test]

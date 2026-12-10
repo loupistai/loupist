@@ -738,61 +738,54 @@ mod turns {
     }
 
     #[tokio::test]
-    async fn model_gone_on_a_direct_bot_retry_or_edit_opens_children_on_auto() {
-        for edit in [false, true] {
-            let fixture = fixture();
-            super::super::chat_behavior::install_model_gone_catalog(&fixture.state);
-            let home = ensure_home_thread(&fixture.state, &fixture.loupist_id).unwrap();
-            let mut history = home.clone();
-            let prompt = "Who supplies HBM4?";
-            let user = crate::test_fixtures::chat_message("question", ChatRole::User, prompt);
-            let mut answer =
-                crate::test_fixtures::chat_message("reply", ChatRole::Assistant, "Stopped.");
-            answer.status = ChatMessageStatus::Aborted;
-            history.messages.extend([user, answer]);
-            fixture.state.store.replace_chat(&home, &history).unwrap();
-            save_bot_choice(
-                &fixture,
-                Some(json!({
-                    "modelProfileId": "openai/gone-model", "thinkingLevel": "high", "runOptions": {}
-                })),
-            );
-            let mut turn = send_request("bot-retry", &fixture.loupist_id, &home.id, prompt);
-            turn.model_profile_id = "openai/gone-model".into();
-            turn.thinking_level = "high".into();
-            let mut request = crate::commands::types::InteractiveChatSendRequest::from(turn);
-            if edit {
-                request.edit_message_id = Some("question".into());
-                request.turn.prompt = "Which HBM4 suppliers have announced capacity?".into();
-            } else {
-                request.replace_last_exchange = Some(crate::domain::ChatRetryIntent {
-                    user_message_id: "question".into(),
-                    assistant_message_id: "reply".into(),
-                });
-            }
-            fixture.options(json!({"siblings": "serial"}));
-            send_chat(
-                request,
-                ChatEventSink::new(|_| Ok(())),
-                &fixture.state,
-                None,
-            )
-            .await
-            .unwrap();
-            drain(&fixture.state).await;
-            let reply = settled_reply(&fixture.state, "bot-retry");
-            assert_eq!(reply.replaced_model.as_deref(), Some("Gone Model"));
-            let auto = reply.execution_model.unwrap();
-            assert_eq!(auto.profile_id, "openai/gpt-6.1-sol");
-            let children = fixture.settled_handoffs().await;
-            assert_eq!(children.len(), 2);
-            for child in children {
-                assert_eq!(child.status, HandoffStatus::Done);
-                assert_eq!(child.run.model_profile_id, auto.profile_id);
-                assert_eq!(child.run.thinking_level, auto.thinking_level);
-                assert_eq!(child.run.run_options, auto.run_options);
-                assert_eq!(session_choice(&fixture, &child.chat_id), None);
-            }
+    async fn model_gone_on_a_direct_bot_retry_opens_children_on_auto() {
+        let fixture = fixture();
+        super::super::chat_behavior::install_model_gone_catalog(&fixture.state);
+        let home = ensure_home_thread(&fixture.state, &fixture.loupist_id).unwrap();
+        let mut history = home.clone();
+        let prompt = "Who supplies HBM4?";
+        let user = crate::test_fixtures::chat_message("question", ChatRole::User, prompt);
+        let mut answer =
+            crate::test_fixtures::chat_message("reply", ChatRole::Assistant, "Stopped.");
+        answer.status = ChatMessageStatus::Aborted;
+        history.messages.extend([user, answer]);
+        fixture.state.store.replace_chat(&home, &history).unwrap();
+        save_bot_choice(
+            &fixture,
+            Some(json!({
+                "modelProfileId": "openai/gone-model", "thinkingLevel": "high", "runOptions": {}
+            })),
+        );
+        let mut turn = send_request("bot-retry", &fixture.loupist_id, &home.id, prompt);
+        turn.model_profile_id = "openai/gone-model".into();
+        turn.thinking_level = "high".into();
+        let mut request = crate::commands::types::InteractiveChatSendRequest::from(turn);
+        request.replace_last_exchange = Some(crate::domain::ChatRetryIntent {
+            user_message_id: "question".into(),
+            assistant_message_id: "reply".into(),
+        });
+        fixture.options(json!({"siblings": "serial"}));
+        send_chat(
+            request,
+            ChatEventSink::new(|_| Ok(())),
+            &fixture.state,
+            None,
+        )
+        .await
+        .unwrap();
+        drain(&fixture.state).await;
+        let reply = settled_reply(&fixture.state, "bot-retry");
+        assert_eq!(reply.replaced_model.as_deref(), Some("Gone Model"));
+        let auto = reply.execution_model.unwrap();
+        assert_eq!(auto.profile_id, "openai/gpt-6.1-sol");
+        let children = fixture.settled_handoffs().await;
+        assert_eq!(children.len(), 2);
+        for child in children {
+            assert_eq!(child.status, HandoffStatus::Done);
+            assert_eq!(child.run.model_profile_id, auto.profile_id);
+            assert_eq!(child.run.thinking_level, auto.thinking_level);
+            assert_eq!(child.run.run_options, auto.run_options);
+            assert_eq!(session_choice(&fixture, &child.chat_id), None);
         }
     }
 
@@ -900,20 +893,6 @@ mod turns {
             .messages
             .iter()
             .any(|message| message.content == confirmation && origin["message_id"] == message.id));
-
-        let request = crate::commands::types::ChatBranchRequest {
-            loupist_id: fixture.loupist_id.clone(),
-            thread_id: session.id.clone(),
-            message_id: session.messages[0].id.clone(),
-            position: Some(0),
-            content: Some(brief.into()),
-        };
-        let error = crate::commands::records::branch_chat(&fixture.state, request).unwrap_err();
-        assert_eq!(error.message, "only a message you sent can be edited");
-        assert_eq!(
-            fixture.state.store.get_chat(&session.id).unwrap().unwrap(),
-            session
-        );
     }
 
     #[tokio::test]
@@ -1069,7 +1048,7 @@ mod turns {
     }
 
     #[tokio::test]
-    async fn late_text_restricts_the_first_tool_and_the_original_message_survives_cold_rebuild() {
+    async fn late_text_restricts_the_first_tool_and_the_parent_excerpt_survives_cold_rebuild() {
         let fixture = fixture();
         fixture
             .state
@@ -1136,7 +1115,17 @@ mod turns {
         );
         assert!(delegated_body.contains("Who else can supply HBM4 in 2027?"));
         assert!(delegated_body.contains("Original Bot user message (background context only"));
-        assert!(delegated_body.ends_with(&request));
+        let excerpt = delegated_body.rsplit_once(":\n").unwrap().1;
+        assert!(
+            excerpt.starts_with("Alder announced")
+                && excerpt.ends_with("Use confirmed dates only.")
+        );
+        assert!(excerpt.contains('…') && excerpt.chars().count() <= 1_200);
+        let home = ensure_home_thread(&fixture.state, &fixture.loupist_id).unwrap();
+        assert!(home
+            .messages
+            .iter()
+            .any(|message| message.role == ChatRole::User && message.content == request));
         assert_eq!(delegated["thinking"], "high");
         let delegated_envelope = envelope(delegated);
         assert_eq!(
@@ -1202,7 +1191,7 @@ mod turns {
         let (_, history) = prompt.split_once("<conversation_history_jsonl>\n").unwrap();
         let first: serde_json::Value =
             serde_json::from_str(history.lines().next().unwrap()).unwrap();
-        assert_eq!(first["content"], request);
+        assert_eq!(first["content"], excerpt);
         assert_eq!(first["handoff_note"], note);
     }
 
@@ -1340,8 +1329,7 @@ mod turns {
     }
 
     #[tokio::test]
-    async fn a_running_bot_handoff_posts_nothing_streams_into_its_session_and_takes_steer_and_stop()
-    {
+    async fn a_running_bot_handoff_posts_nothing_streams_into_its_session_and_can_be_stopped() {
         use crate::{
             commands::{
                 loupist::thread_dtos,
@@ -1421,36 +1409,9 @@ mod turns {
             state.live_handoffs.detach(&first);
             while events.recv().await.is_some() {}
 
-            let steer = "Use confirmed delivery dates instead.";
-            let accepted = state.submit_chat_control(
-                loupist, &row.chat_id, run_id, "hosted-steer".into(), steer.into(),
-            ).await.unwrap();
-            assert!(fixture.calls().iter().any(|call| call["steer"] == steer));
-            let chat = state.store.get_chat(&row.chat_id).unwrap().unwrap();
-            assert!(chat.messages.iter().any(|message| message.id == accepted.message_id && message.steer && message.content == steer));
-
-            loop {
-                if let ChatStreamEvent::Instruction { run_id: observed_run, receipt } = other_events.recv().await.unwrap() {
-                    assert_eq!(&observed_run, run_id);
-                    assert_eq!(receipt.message_id, accepted.message_id);
-                    assert_eq!(receipt.steering.client_id, "hosted-steer");
-                    break;
-                }
-            }
             crate::chat::home::deliver_finished_runs(state, loupist).unwrap();
             assert!(bot_cards().is_empty(), "a delivery pass posted the running session");
             let (_, _, mut reattached) = attach("first").await;
-            loop {
-                match reattached.recv().await.unwrap() {
-                    ChatStreamEvent::Instruction { receipt, .. } => {
-                        assert_eq!(receipt.message_id, accepted.message_id);
-                        assert_eq!(receipt.steering, accepted.steering);
-                        break;
-                    }
-                    ChatStreamEvent::Progress { .. } => panic!("replay omitted the ordered instruction"),
-                    _ => {}
-                }
-            }
             state.cancel_run(run_id, RunKind::Chat).await.unwrap();
             for receiver in [&mut other_events, &mut reattached] {
                 while !matches!(receiver.recv().await.unwrap(), ChatStreamEvent::Aborted { run_id: stopped, .. } if &stopped == run_id) {}

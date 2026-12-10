@@ -11,6 +11,7 @@ export type ConfigDocument = Pick<Wire.ConfigDocument, "background_daily_request
   models?: { hidden_model_profile_ids?: string[] };
   connectors?: Record<string, Record<string, string>>;
   chat?: { model_profile_id?: string; thinking_level?: string; run_options?: Record<string, string>; use_memory?: boolean; update_memory?: boolean; deep_research_minutes?: 15 | 30 | 60 };
+  world?: { model_profile_id?: string; thinking_level?: string; run_options?: Record<string, string>; fallback_providers?: string[] };
   skills?: Record<string, { enabled?: boolean }>;
   pi?: {
     compaction?: { reserve_tokens?: number; keep_recent_tokens?: number };
@@ -25,6 +26,7 @@ export type EffectiveConfig = Pick<Wire.ResolvedConfig, "background_daily_reques
   models: { hidden_model_profile_ids: string[] };
   connectors: Record<string, Record<string, string>>;
   chat: { model_profile_id: string | null; thinking_level: string | null; run_options: Record<string, string>; use_memory: boolean; update_memory: boolean; deep_research_minutes: 15 | 30 | 60 };
+  world: { model_profile_id: string | null; thinking_level: string | null; run_options: Record<string, string>; fallback_providers: string[] };
   skills: Record<string, { enabled: boolean }>;
   pi: {
     compaction: { reserve_tokens: number; keep_recent_tokens: number };

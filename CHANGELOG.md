@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.4 - 2026-12-10
+
+- Settings shows which model builds each World. You can recover stalled work there and choose whether Loupist may switch to a model that charges for usage.
+- Deep Research checks its report against the evidence it collected and keeps recoverable drafts after an interruption. Comparing two research sessions preserves what you were already typing.
+- If a tool call hits the model’s output limit, Chat tries once to recover. If the reply still stops, you can see which steps finished.
+- Worlds with 1,000 or more nodes lay out the map in the background so you can keep exploring. The World tab stays steady when it refreshes, and What’s New shows changes to the things you follow.
+- Scheduled checks can run throughout the day, read from your approved custom MCP connections, and alert you just once when a condition is met. Expand a learning card to read text that was shortened to fit.
+- While Bot or Research is replying, press Enter to queue a follow-up. It starts when the reply finishes or you press Stop. You can edit a queued message before it goes out. Sent messages stay as written and have a Copy button.
+- Model-change notices line up with the composer and appear only when needed. Escape closes the model tooltip. Source details and failed tool steps now line up with their neighboring rows.
+
 ## 0.2.3 - 2026-12-09
 
 - Google Antigravity sign-in verifies the installed client before it runs using Google’s Apple Developer ID on macOS and its Google LLC Authenticode signature on Windows. Official Windows client updates can pass verification without a new Loupist release.

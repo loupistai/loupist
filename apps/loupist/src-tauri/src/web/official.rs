@@ -79,6 +79,31 @@ const WIKIDATA_PROPERTY_LABELS: &[(&str, &str)] = &[
     ("P348", "Version"),
 ];
 
+/// Naver's public permalink encodes the author and post number in the path.
+pub(super) fn naver_mobile_post(url: &Url) -> Option<Url> {
+    if url.scheme() != "https"
+        || url.host_str() != Some("blog.naver.com")
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let path = url.path().strip_prefix('/')?.trim_end_matches('/');
+    let (author, post) = path.split_once('/')?;
+    if author.is_empty()
+        || !author
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        || post.is_empty()
+        || !post.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let mut mobile = url.clone();
+    mobile.set_host(Some("m.blog.naver.com")).ok()?;
+    Some(mobile)
+}
+
 pub(super) fn match_official(url: &Url) -> Option<OfficialTarget> {
     match_wikipedia(url)
         .or_else(|| match_wikidata(url))

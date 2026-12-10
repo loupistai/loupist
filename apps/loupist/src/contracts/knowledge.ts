@@ -349,6 +349,8 @@ export type SourcesRetried = Wire.SourcesRetried;
 /** Recommended follows the bundled list and the connected accounts; Chosen keeps the user's pick. */
 export type WorldModelChoice = Wire.WorldModelChoice;
 export type RecommendedWorldModel = Wire.RecommendedWorldModel;
+export type GlobalWorldDefaultsView = Wire.GlobalWorldDefaultsView;
+export type GlobalWorldDefaultsSetRequest = Wire.GlobalWorldDefaultsSetRequest;
 
 export type GraphProcessingSettings = {
   enrichmentEnabled: boolean;
@@ -413,6 +415,7 @@ export type KeepAwakeStatus = Wire.KeepAwakeStatus;
 export type WorldKeepAwakeRequest = Wire.WorldKeepAwakeRequest;
 
 export type GraphProcessingView = {
+  helperProvider?: string;
   settings: GraphProcessingSettings;
   readiness: {
     status: "ready" | "disabled" | "paused" | "model_required" | "provider_disconnected" | "runtime_unavailable" | "model_unavailable" | "reconciliation_required" | "recovering";
@@ -420,6 +423,10 @@ export type GraphProcessingView = {
     providerName?: string | null;
     modelName?: string | null;
     authKind?: string | null;
+    fallbackFromProvider?: string | null;
+    fallbackFromLabel?: string | null;
+    fastModelStatus?: string | null;
+    fastModelNote?: GraphReadinessNote | null;
   };
   /** What the list recommends with the accounts connected now; null while none offers a listed model. */
   recommended: RecommendedWorldModel | null;
@@ -610,6 +617,8 @@ export type GrowthEventsQuery = {
   /** 1–5000; defaults to 500. Time bounds are inclusive. */
   limit?: number;
   cursor?: string;
+  /** When true, return newest events first (`atMs DESC, eventId DESC`) and page backward. */
+  newestFirst?: boolean;
 };
 
 export type GrowthEventsPage = {
@@ -655,6 +664,7 @@ export type KnowledgeMapEdge = {
   status?: ClaimStatus;
   weight?: number;
   firstSeenAtMs?: number;
+  lastChangedAtMs?: number;
 };
 export type KnowledgeMapItem = { assetId: string; symbol: string; market: string; displayName: string | null };
 export type KnowledgeMapCount = Wire.KnowledgeMapCount;

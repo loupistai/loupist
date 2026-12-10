@@ -486,7 +486,12 @@ impl SqliteStore {
         let runnable = serde_json::to_string(&TaskKind::KNOWN)?;
         let pages = self.for_each_readable_database(|_, connection| {
             Ok(connection.query_row(
-                "SELECT MIN(next_run_at_ms) FROM scheduled_tasks AS task WHERE status='active' AND json_extract(data_json,'$.kind') IN (SELECT value FROM json_each(?1)) AND coalesce(json_extract(data_json,'$.trigger.state'),'')<>'failing' AND NOT EXISTS (SELECT 1 FROM scheduled_task_runs AS run WHERE run.task_id=task.id AND run.status='running')",
+                "SELECT MIN(CASE WHEN json_extract(data_json,'$.trigger.state')='failing'
+                                 THEN json_extract(data_json,'$.trigger.expires_at_ms')
+                                 ELSE next_run_at_ms END)
+                 FROM scheduled_tasks AS task
+                 WHERE status='active' AND json_extract(data_json,'$.kind') IN (SELECT value FROM json_each(?1))
+                   AND NOT EXISTS (SELECT 1 FROM scheduled_task_runs AS run WHERE run.task_id=task.id AND run.status='running')",
                 [&runnable], |row| row.get::<_, Option<i64>>(0),
             )?)
         })?;
@@ -529,12 +534,27 @@ impl SqliteStore {
             if let Some(day) = crate::local_time::date_at_ms(now) {
                 connection.execute(
                     "UPDATE scheduled_tasks SET data_json=json_remove(data_json, '$.hold')
-                     WHERE CASE WHEN json_valid(data_json)
-                       THEN json_extract(data_json, '$.hold.local_day') <> ?1 ELSE 0 END",
+                     WHERE CASE WHEN json_valid(data_json) THEN
+                       json_extract(data_json, '$.hold.local_day') <> ?1 AND
+                       (status <> 'completed' OR coalesce(json_extract(data_json, '$.trigger.fire_once'),0)=0)
+                       ELSE 0 END",
                     [day.to_string()],
                 )?;
             }
-            let mut statement = connection.prepare(&format!("SELECT {TASK_COLUMNS} FROM scheduled_tasks AS task WHERE status='active' AND next_run_at_ms<=?1 AND loupist_id IN (SELECT value FROM json_each(?3)) AND json_extract(data_json,'$.kind') IN (SELECT value FROM json_each(?4)) AND coalesce(json_extract(data_json,'$.trigger.state'),'')<>'failing' AND NOT EXISTS (SELECT 1 FROM json_each(?5) AS live WHERE json_extract(live.value,'$[0]')=task.loupist_id AND json_extract(live.value,'$[1]')=task.id) AND NOT EXISTS (SELECT 1 FROM scheduled_task_runs AS run WHERE run.task_id=task.id AND run.status='running') ORDER BY next_run_at_ms, CASE WHEN json_extract(data_json,'$.kind')='learning' THEN coalesce(json_extract(data_json,'$.last_run_at_ms'),0) ELSE 0 END,id LIMIT ?2"))?;
+            let mut statement = connection.prepare(&format!(
+                "SELECT {TASK_COLUMNS} FROM scheduled_tasks AS task
+                 WHERE status='active' AND next_run_at_ms<=?1
+                   AND loupist_id IN (SELECT value FROM json_each(?3))
+                   AND json_extract(data_json,'$.kind') IN (SELECT value FROM json_each(?4))
+                   AND (coalesce(json_extract(data_json,'$.trigger.state'),'')<>'failing'
+                        OR json_extract(data_json,'$.trigger.expires_at_ms')<=?1)
+                   AND NOT EXISTS (SELECT 1 FROM json_each(?5) AS live
+                                   WHERE json_extract(live.value,'$[0]')=task.loupist_id
+                                     AND json_extract(live.value,'$[1]')=task.id)
+                   AND NOT EXISTS (SELECT 1 FROM scheduled_task_runs AS run WHERE run.task_id=task.id AND run.status='running')
+                 ORDER BY next_run_at_ms, CASE WHEN json_extract(data_json,'$.kind')='learning'
+                                               THEN coalesce(json_extract(data_json,'$.last_run_at_ms'),0) ELSE 0 END,id LIMIT ?2"
+            ))?;
             let rows = statement.query_map(params![now, limit.min(MAX_TASKS_PER_LOUPIST) as i64, eligible, runnable, checking], raw_task)?.collect::<Result<Vec<_>, _>>()?;
             // Skipped silently: this scan runs on each scheduler wake, and the task list
             // logs the same row when it is shown.
@@ -1638,7 +1658,11 @@ impl SqliteStore {
                 let counters = &mut task.trigger.as_mut().expect("evaluated trigger").counters;
                 counters.agent_runs_today = counters.agent_runs_today.saturating_sub(1);
             }
-            if empty_scope {
+            if task.trigger.as_ref().is_some_and(|t| t.fire_once) {
+                task.hold.clone_from(&hold);
+                task.status = TaskStatus::Completed;
+                task.next_run_at_ms = None;
+            } else if empty_scope {
                 task.status = TaskStatus::Paused;
                 task.next_run_at_ms = None;
                 task.last_error = Some(super::EMPTY_WATCH.into());
@@ -1653,7 +1677,7 @@ impl SqliteStore {
             touch(&mut task, now)?;
             update_task(&transaction, &mut task, current.revision)?;
         }
-        if let Some(card) = occurrence.card.clone().filter(|_| hold.is_none()) {
+        if let Some(card) = occurrence.delivery_card(hold.is_some()).cloned() {
             crate::chat::home::insert_trigger_card_in(
                 &transaction,
                 &task.loupist_id,
@@ -1661,6 +1685,10 @@ impl SqliteStore {
                 claim.as_ref().map(|(claim, _)| &claim.run),
                 if empty_scope {
                     Some(crate::domain::TriggerDeliveryReason::EmptyScope)
+                } else if hold.is_some() {
+                    Some(crate::domain::TriggerDeliveryReason::BackgroundHeld)
+                } else if busy {
+                    Some(crate::domain::TriggerDeliveryReason::Busy)
                 } else {
                     (occurrence.start_run && claim.is_none())
                         .then_some(crate::domain::TriggerDeliveryReason::StartFailed)
@@ -2008,7 +2036,9 @@ fn claim_in<T>(
     }
     task.last_run_at_ms = Some(now);
     task.last_error = None;
-    if matches!(task.schedule, Schedule::Once { .. }) {
+    if matches!(task.schedule, Schedule::Once { .. })
+        || (run.trigger.is_some() && task.trigger.as_ref().is_some_and(|t| t.fire_once))
+    {
         task.status = TaskStatus::Completed;
         task.next_run_at_ms = None;
     } else if !manual {
@@ -2545,6 +2575,17 @@ fn update_task(
     task: &mut Task,
     expected_revision: u64,
 ) -> StoreResult<()> {
+    if task.status == TaskStatus::Active {
+        if let Some(expiry) = task.trigger.as_ref().and_then(|check| check.expires_at_ms) {
+            if expiry <= task.updated_at_ms {
+                task.status = TaskStatus::Completed;
+                task.next_run_at_ms = None;
+            } else {
+                task.next_run_at_ms =
+                    Some(task.next_run_at_ms.map_or(expiry, |next| next.min(expiry)));
+            }
+        }
+    }
     task.validate()?;
     require_learning_capacity(connection, task)?;
     let json = bounded_task_json(task)?;

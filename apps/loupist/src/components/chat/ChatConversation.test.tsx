@@ -16,7 +16,6 @@ import { ChatConversation } from "./ChatConversation";
 import { ChatExecutionProvider } from "./ChatExecutionContext";
 import { SafeMessageResponse } from "./SafeMessageResponse";
 import * as composerMentions from "../../chat/composerMentions";
-import { REPLY_STOPPED } from "../../chat/draftSession";
 import { botQueuedTurnKey, type ChatSubmission } from "../../chat/submission";
 import type { BotQueuedItem } from "./BotQueuedTurn";
 
@@ -218,7 +217,7 @@ it.each([
   }
 });
 
-it("updates the live reply without rendering saved answers again, and can edit any sent message (X18)", async () => {
+it("updates the live reply without rendering saved answers again", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const message = (id: string, role: ChatMessage["role"], content: string): ChatMessage => ({
     id, role, content, status: "complete", created_at: "2026-10-24T00:00:00Z",
@@ -233,7 +232,7 @@ it("updates the live reply without rendering saved answers again, and can edit a
     ].map(toLoupistUIMessage),
   });
   const props = {
-    loupistId: "loupist-a", loupistName: "Loupist", onSuggestion: vi.fn(), onEditUser: vi.fn(),
+    loupistId: "loupist-a", loupistName: "Loupist", onSuggestion: vi.fn(),
     onOpenMemory: vi.fn(), onOpenMemoryPage: vi.fn(), onOpenArtifact: vi.fn(),
     onOpenLink: vi.fn(), onReadAttachment: vi.fn(),
   };
@@ -256,10 +255,7 @@ it("updates the live reply without rendering saved answers again, and can edit a
   }
   expect(vi.mocked(SafeMessageResponse).mock.calls.filter(([props]) => props.text === "Saved answer")).toHaveLength(0);
   expect(mentions).not.toHaveBeenCalled();
-  const edits = screen.getAllByRole("button", { name: "Edit message" });
-  expect(edits).toHaveLength(2);
-  await userEvent.setup().click(edits[1]!);
-  expect(props.onEditUser).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ content: "Current question" }), 2);
+  expect(screen.queryByRole("button", { name: "Edit message" })).toBeNull();
 
   act(() => {
     chat.messages = chat.messages.map((item) => item.id === "answer-1"
@@ -330,7 +326,7 @@ describe("Bot greeting", () => {
     const chat = new Chat<LoupistUIMessage>({ transport: new TauriChatTransport(bridge), messages: messages.map(toLoupistUIMessage) });
     function Conversation() {
       const { messages: list, messageKeys } = useLoupistChat({ bridge, chat, loupistId: "loupist-quality", activeThread: undefined, setThreads: vi.fn() });
-      return <ChatConversation loupistId="loupist-quality" loupistName="Loupist" bridge={bridge} home messages={list} messageKeys={messageKeys} onSuggestion={vi.fn()} onEditUser={vi.fn()} onReadAttachment={vi.fn()} />;
+      return <ChatConversation loupistId="loupist-quality" loupistName="Loupist" bridge={bridge} home messages={list} messageKeys={messageKeys} onSuggestion={vi.fn()} onReadAttachment={vi.fn()} />;
     }
     return render(<Conversation />);
   };
@@ -559,7 +555,7 @@ describe("Bot queued trailing bubbles", () => {
           botQueue={{
             items: [queuedItem("q-1", "Second ask"), queuedItem("q-2", "Third ask")],
             models: [{ id: "model-1", provider: "test", model: "model", name: "Model", input: ["text"], reasoning: true, context_window: 10000, max_tokens: 1000, thinking_levels: ["medium"], thinking_level_map: {}, run_controls: [], credential_source: "saved" }],
-            holdReason: REPLY_STOPPED,
+            holdReason: "reply_stopped",
             offline: false,
             canSendNow: true,
             onEdit,
@@ -859,7 +855,7 @@ describe("Bot delivery read acknowledgments", () => {
   });
 });
 
-it("keeps the queued steer node through delivery and renders the same Korean split after reopen", async () => {
+it("renders historical Korean answer segments and delivered instructions after reopen", async () => {
   const first = "한울정밀 영업이익률 📈";
   const last = "재고일수 비교 🧮";
   const text = first + last;
@@ -880,11 +876,9 @@ it("keeps the queued steer node through delivery and renders the same Korean spl
   ];
   const show = (messages: ChatMessage[], messageKeys: string[], options: Partial<React.ComponentProps<typeof ChatConversation>> = {}) =>
     <ChatConversation messages={messages} messageKeys={messageKeys} loupistId="loupist" loupistName="Lumi"
-      onSuggestion={vi.fn()} onEditUser={vi.fn()} onReadAttachment={vi.fn()} {...options} />;
-  const view = render(show([question, live], ["question", "live"], { pendingSteers: [pending], run: { running: true, stopping: false } }));
+      onSuggestion={vi.fn()} onReadAttachment={vi.fn()} {...options} />;
+  const view = render(show([question, { ...saved, delivered_instructions: [receipt] }], ["question", "live"]));
   const bubble = screen.getByText(pending.text).closest("article")!;
-  expect(bubble).toHaveAttribute("data-steer-state", "queued");
-  expect(within(bubble).getByText("Queued · applies next step")).toBeVisible();
 
   const assertOrder = () => {
     const pre = view.container.querySelector('[data-answer-segment="prefix"]')!;
@@ -903,7 +897,6 @@ it("keeps the queued steer node through delivery and renders the same Korean spl
     expect(post.querySelector(".turn-footer")).toBeTruthy();
     expect(view.container).not.toHaveTextContent("\uFFFD");
   };
-  view.rerender(show([question, { ...live, content: text, delivered_instructions: [receipt] }], ["question", "live"], { run: { running: true, stopping: false } }));
   await waitFor(assertOrder);
   view.rerender(show([question, savedSteer, saved], ["question", "native-steer", "live"], { timeline }));
   await waitFor(assertOrder);

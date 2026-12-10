@@ -9,6 +9,7 @@ import type { ScheduleReceipt, ScheduledTaskListItem } from "../../types";
 import { cadenceLabel, scheduledTaskTitle, tellsYouKey, unreadableTask } from "../briefings/scheduledPresentation";
 import { Button } from "../ui/button";
 import { TriggerCard } from "./TriggerCard";
+import { ProposalPrompt } from "./ProposalPrompt";
 import { LearningProgramCard } from "./LearningProgramCard";
 import { BotScheduleTasks } from "./BotScheduleTasks";
 import { useChatExecution } from "./ChatExecutionContext";
@@ -353,9 +354,13 @@ function ProposalReview({ receipt, task: knownTask, onOpen, onChanged, onChangeD
   </ScheduleCard>;
   if (task === null) return <ScheduleCard settledAt={resolved?.atMs} receipt={receipt} status={t("messageSchedules.discarded")} gone />;
   if (task && !sameCheck && (check && !task.replaces || proposalWasReplaced(receipt, task))) return <ScheduleCard settledAt={resolved?.atMs} receipt={receipt} status={t("messageSchedules.replaced")} gone />;
+  const dismissAction = scope && item && (!task || task.awaiting_confirmation) ? <>
+      <Button type="button" size="sm" variant="ghost" disabled={!canAct || busy || (visitDecline && visit === undefined)} onClick={() => void act("discard")}>{visitDecline ? i18n.t("briefings:standing.notNow") : t("messageSchedules.discard")}</Button>
+      {failed ? <span role="alert">{t("messageSchedules.couldNotChange")}</span> : null}
+  </> : null;
   const triggerReview = sameCheck && check && task && scope ? <TriggerCard trigger={check} bridge={scope.bridge}
     loupistId={task.loupist_id} taskId={task.id} revision={revision} schedule={task.schedule} prompt={task.prompt}
-    preset={task.preset} onChanged={onChanged} onChangeDraft={onChangeDraft} /> : null;
+    preset={task.preset} dismissAction={dismissAction} onChanged={onChanged} onChangeDraft={onChangeDraft} /> : null;
   if (task && !task.awaiting_confirmation) {
     const next = task.status === "active" && task.next_run_at_ms ? t("messageSchedules.nextRun", { date: formatDateTime(task.next_run_at_ms) }) : undefined;
     return <ScheduleCard settledAt={resolved?.atMs} receipt={{ ...receipt, task_id: task.id, schedule: task.schedule }} onOpen={onOpen} status={statuses()[task.status]} detail={next}>{triggerReview}</ScheduleCard>;
@@ -371,11 +376,11 @@ function ProposalReview({ receipt, task: knownTask, onOpen, onChanged, onChangeD
   }
   return <ScheduleCard receipt={receipt} onOpen={onOpen} status={item ? awaitingStatus : undefined}>
     {triggerReview ?? ((receipt.report || receipt.terms) && <WatchTerms receipt={receipt} />)}
-    {scope && item ? <div className="message-schedule-actions">
-      {!sameCheck && <Button type="button" size="sm" disabled={!canAct || busy} onClick={() => void act("confirm")}>{t("messageSchedules.turnOn")}</Button>}
-      {!sameCheck && onChangeDraft && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => onChangeDraft(i18n.t("briefings:schedule.changePrompt", { title: receipt.title }))}>{i18n.t(scope.surface === "bot" ? "briefings:schedule.check.change" : "briefings:schedule.changeAsk")}</Button>}
-      <Button type="button" size="sm" variant="ghost" disabled={!canAct || busy || (visitDecline && visit === undefined)} onClick={() => void act("discard")}>{visitDecline ? i18n.t("briefings:standing.notNow") : t("messageSchedules.discard")}</Button>
-      {failed ? <span role="alert">{t("messageSchedules.couldNotChange")}</span> : null}
+    {!triggerReview && task?.prompt?.trim() && task.prompt.trim() !== receipt.terms?.trim() && <ProposalPrompt prompt={task.prompt} />}
+    {scope && item && !triggerReview ? <div className="message-schedule-actions">
+      <Button type="button" size="sm" disabled={!canAct || busy} onClick={() => void act("confirm")}>{t("messageSchedules.turnOn")}</Button>
+      {onChangeDraft && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => onChangeDraft(i18n.t("briefings:schedule.changePrompt", { title: receipt.title }))}>{i18n.t(scope.surface === "bot" ? "briefings:schedule.check.change" : "briefings:schedule.changeAsk")}</Button>}
+      {dismissAction}
     </div> : null}
   </ScheduleCard>;
 }

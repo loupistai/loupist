@@ -142,6 +142,9 @@ fn a_subject_edit_replaces_the_fact_changes_arguments() {
                 },
                 proposed_in_message_id: Some("preset-facts".into()),
                 trigger: Some(TaskTrigger {
+                    fire_once: false,
+                    expires_at_ms: None,
+                    arg_schema: None,
                     script: TriggerScriptRef {
                         name: "world-change".into(),
                         version: 1,
@@ -3209,6 +3212,9 @@ fn a_learning_run_and_a_check_cursor_survive_restart() {
                     event: None,
                 },
                 trigger: Some(TaskTrigger {
+                    fire_once: false,
+                    expires_at_ms: None,
+                    arg_schema: None,
                     script: TriggerScriptRef {
                         name: "world-change".into(),
                         version: 1,

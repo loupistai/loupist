@@ -1121,7 +1121,7 @@ export const graphProcessingView = (settings: GraphProcessingSettings, catalog: 
   const status = jobs.some((job) => job.status === "reconcile_required") ? "reconciliation_required" : !settings.enrichmentEnabled ? "disabled" : settings.paused ? "paused" : !settings.helperModelProfileId ? "model_required" : !model ? "model_unavailable" : model.credential_source === "missing" || provider?.credential_source === "missing" ? "provider_disconnected" : "ready";
   // Like the host, a Recommended model waiting for an account says it waits for one.
   const note = status === "model_required" ? settings.worldModelChoice === "recommended" ? "awaiting_provider" : "choose_model" : status === "model_unavailable" ? "model_unavailable" : null;
-  return { settings, readiness: { status, providerName: provider?.label ?? null, modelName: model?.name ?? null, authKind: provider?.api_key === false && provider?.oauth ? "oauth" : model ? "api_key" : null, note }, recommended };
+  return { helperProvider: model?.provider, settings, readiness: { status, providerName: provider?.label ?? null, modelName: model?.name ?? null, authKind: provider?.api_key === false && provider?.oauth ? "oauth" : model ? "api_key" : null, note }, recommended };
 };
 
 /** A Recommended Loupist names what the list recommends now, as the host saves it. */
@@ -1281,22 +1281,27 @@ export const knowledgeGrowthEvents = async (state: MockBridgeState, request: Gro
   if (!Number.isInteger(limit) || limit < 1 || limit > 5000) throw new Error("growth event limit must be between 1 and 5000");
   for (const time of [request.sinceMs, request.untilMs]) if (time != null && (!Number.isSafeInteger(time) || time < 0)) throw new Error("growth event time is invalid");
   if (request.sinceMs != null && request.untilMs != null && request.sinceMs > request.untilMs) throw new Error("growth event time range is invalid");
-  type Cursor = { loupistId: string; sinceMs: number | null; untilMs: number | null; atMs: number; eventId: string };
+  const newestFirst = request.newestFirst ?? false;
+  type Cursor = { loupistId: string; sinceMs: number | null; untilMs: number | null; newestFirst?: boolean; atMs: number; eventId: string };
   let cursor: Cursor | undefined;
   if (request.cursor != null) {
     try {
       if (request.cursor.length > 4096) throw new Error();
       cursor = JSON.parse(request.cursor) as Cursor;
-      if (!cursor || cursor.loupistId !== request.loupistId || cursor.sinceMs !== (request.sinceMs ?? null) || cursor.untilMs !== (request.untilMs ?? null) || !Number.isSafeInteger(cursor.atMs) || typeof cursor.eventId !== "string") throw new Error();
+      if (!cursor || cursor.loupistId !== request.loupistId || cursor.sinceMs !== (request.sinceMs ?? null) || cursor.untilMs !== (request.untilMs ?? null) || (cursor.newestFirst ?? false) !== newestFirst || !Number.isSafeInteger(cursor.atMs) || typeof cursor.eventId !== "string") throw new Error();
     } catch { throw new Error("growth event cursor is invalid"); }
   }
   const candidates = ensure(state, request.loupistId).growth.filter((event) =>
     (request.sinceMs == null || event.atMs >= request.sinceMs) && (request.untilMs == null || event.atMs <= request.untilMs)
-    && (!cursor || event.atMs > cursor.atMs || (event.atMs === cursor.atMs && event.eventId > cursor.eventId))
-  ).sort((a, b) => a.atMs - b.atMs || (a.eventId < b.eventId ? -1 : a.eventId > b.eventId ? 1 : 0));
+    && (!cursor || (newestFirst
+      ? (event.atMs < cursor.atMs || (event.atMs === cursor.atMs && event.eventId < cursor.eventId))
+      : (event.atMs > cursor.atMs || (event.atMs === cursor.atMs && event.eventId > cursor.eventId))))
+  ).sort((a, b) => newestFirst
+    ? (b.atMs - a.atMs || (b.eventId < a.eventId ? -1 : b.eventId > a.eventId ? 1 : 0))
+    : (a.atMs - b.atMs || (a.eventId < b.eventId ? -1 : a.eventId > b.eventId ? 1 : 0)));
   const events = candidates.slice(0, limit);
   const last = events.at(-1);
-  return clone({ events, nextCursor: candidates.length > limit && last ? JSON.stringify({ loupistId: request.loupistId, sinceMs: request.sinceMs ?? null, untilMs: request.untilMs ?? null, atMs: last.atMs, eventId: last.eventId }) : null });
+  return clone({ events, nextCursor: candidates.length > limit && last ? JSON.stringify({ loupistId: request.loupistId, sinceMs: request.sinceMs ?? null, untilMs: request.untilMs ?? null, ...(newestFirst ? { newestFirst: true } : {}), atMs: last.atMs, eventId: last.eventId }) : null });
 };
 
 /** Fixed 30-day financial research fixture for the Map design preview. */

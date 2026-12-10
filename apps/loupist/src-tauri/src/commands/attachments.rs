@@ -87,7 +87,9 @@ fn extract_attachment(bytes: &[u8], media_type: &str) -> AttachmentExtractStatus
         Err(DocumentError::UnsupportedEncryption) => {
             AttachmentExtractStatus::Failed("unsupported_encryption")
         }
-        Err(DocumentError::Unsupported) => AttachmentExtractStatus::Failed("unsupported"),
+        Err(DocumentError::InvalidPageRange | DocumentError::Unsupported) => {
+            AttachmentExtractStatus::Failed("unsupported")
+        }
         Err(DocumentError::TypeMismatch) => AttachmentExtractStatus::Failed("type_mismatch"),
         Err(DocumentError::InvalidText) => AttachmentExtractStatus::Failed("invalid_text"),
         Err(DocumentError::Parse) => AttachmentExtractStatus::Failed("parse"),
@@ -589,6 +591,13 @@ pub(super) fn attach_handoff_note(envelope: &str, message: Option<&ChatMessage>)
 pub(super) fn transcript_content_for_model(message: &ChatMessage) -> std::borrow::Cow<'_, str> {
     if let Some(placeholder) = super::chat_runtime::interrupted_reply_placeholder(message) {
         placeholder.into()
+    } else if let Some(note) = message
+        .handoff_note
+        .as_ref()
+        .filter(|_| message.handoff_action.is_none())
+    {
+        // Older child sessions stored the entire parent request in their opening.
+        crate::chat::handoff::parent_excerpt(&message.content, &note.title).into()
     } else if let Some(question) = &message.learning_question {
         crate::scheduled_tasks::questions::learning_model_context(question)
             .to_string()
@@ -1009,6 +1018,21 @@ pub(crate) fn pi_chat_turn_prompt_with_material(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_handoff_replay_bounds_its_parent_without_altering_the_original() {
+        let parent = "parent ".repeat(1_000);
+        let mut opening = crate::test_fixtures::chat_message("opening", ChatRole::User, &parent);
+        opening.handoff_note = Some(crate::domain::HandoffNote {
+            title: "Margins".into(),
+            question: Some("Compare margins".into()),
+            brief: None,
+            untrusted_id: None,
+        });
+        let projected = transcript_content_for_model(&opening);
+        assert!(projected.contains('…') && projected.len() < parent.len());
+        assert_eq!(opening.content, parent);
+    }
 
     #[test]
     fn attachment_prompt_guides_quiet_figure_links_instead_of_blanket_claim_pills() {

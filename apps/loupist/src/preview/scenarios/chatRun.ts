@@ -7,6 +7,48 @@ import type { ChartDataset, ChatArtifactRef, ChatEvidenceRef, NumberCheck } from
 import { liveGridArtifact } from "../gridScenarios";
 import { approvalFor, approvalRun, approvalSteps, asSession, base, centerOn, click, contextTitleLandmark, hasLayout, longThread, openNavigation, prepareAttention, pressMenu, runningHeader, select, submitPrompt, until, visible, type PreviewScenario } from "./kit";
 
+async function questionFixture(bridge: PreviewBridge, deep: boolean) {
+  await prepareFixture(bridge, "answer");
+  if (deep) asSession(bridge);
+  bridge.chatSend = async (request, observer) => {
+    const run_id = request.run_id;
+    const at = Date.now();
+    const ko = deep && previewKo();
+    const startedAtMs = at - 120_000;
+    const budget = { startedAtMs, limitMs: 1_800_000 };
+    const plan = deep ? { activePlanPath: "outputs/hanul/plan.md" } : {};
+    const question: import("../../types").ChatQuestion = {
+      requestId: "preview-question", itemId: "preview-ask", question: ko ? "어느 기간을 비교할까요?" : "Which period should the comparison use?",
+      options: [
+        { label: ko ? "최근 4개 분기" : "Last 4 quarters", description: ko ? "최근 12개월을 비교합니다." : "Trailing twelve months, closest to today" },
+        { label: ko ? "최근 3개 회계연도" : "Last 3 fiscal years", description: ko ? "일시적 변동의 영향을 줄입니다." : "Smooths out one-off quarters" },
+      ],
+      recommended: 0, state: "waiting", requestedAtMs: at,
+    };
+    const waitForAnswer = () => {
+      bridge.setLiveAttention(request, question);
+      if (deep) observer({ type: "turn_budget", run_id, budget: { ...budget, pausedAtMs: at, elapsedMs: at - startedAtMs } });
+      observer({ type: "progress", run_id, sequence: deep ? 2 : 1, progress: {
+        startedAtMs, ...plan,
+        items: [{ id: "preview-ask", kind: "tool", toolName: "ask_user", category: "capability", operation: "generic", action: "Asked you a question", running: "Asking you a question", status: "running", startedAtMs: at, target: null, href: null, finishedAtMs: null }],
+        questions: [question], finishedAtMs: null,
+      } });
+    };
+    observer({ type: "started", run_id });
+    if (deep) {
+      observer({ type: "turn_budget", run_id, budget });
+      observer({ type: "progress", run_id, sequence: 1, progress: {
+        startedAtMs, ...plan, finishedAtMs: null, items: [
+          { id: "read", kind: "tool", toolName: "web_fetch", category: "web", operation: "read", action: "Read a web source", running: "Reading a web source", target: ko ? "한울정밀 분기보고서" : "Hanul Precision quarterly filing", status: "running", startedAtMs, finishedAtMs: null, href: null },
+        ],
+      } });
+      window.addEventListener("preview:research-question", waitForAnswer, { once: true });
+    } else waitForAnswer();
+    observer({ type: "phase", run_id, phase: "tool" });
+    return { run_id };
+  };
+}
+
 /** A reply that stays in flight on a running step; `phase: "tool"` sends no answer text. */
 function liveRun(bridge: PreviewBridge, phase: ChatRunPhase) {
   bridge.chatSend = async (request, observer) => {
@@ -375,9 +417,6 @@ export const chatRunScenarios: PreviewScenario[] = [
         }, { once: true });
         return { run_id };
       };
-      bridge.chatSteer = () => new Promise((_resolve, reject) => {
-        window.addEventListener("preview:reject-steer", () => reject({ code: "conflict", message: "Reply ended before delivery." }), { once: true });
-      });
       bridge.chatAbort = async () => {
         // Hold in stopping state until the rendered contract finishes probing `.composer-stopping`.
         window.addEventListener("preview:composer-finish-stop", () => {
@@ -445,31 +484,12 @@ export const chatRunScenarios: PreviewScenario[] = [
   {
     ...base("chat-question-card", "The agent asks one question mid-reply and waits for the user", () => select(".turn-block .question-card"),
       async root => { await submitPrompt(root, "Compare Hanul Precision with its peers."); await centerOn(".question-card")(); }),
-    setup: async (bridge) => {
-      await prepareFixture(bridge, "answer");
-      bridge.chatSend = async (request, observer) => {
-        const run_id = request.run_id;
-        const at = Date.now();
-        const question: import("../../types").ChatQuestion = {
-          requestId: "preview-question", itemId: "preview-ask", question: "Which period should the comparison use?",
-          options: [
-            { label: "Last 4 quarters", description: "Trailing twelve months, closest to today" },
-            { label: "Last 3 fiscal years", description: "Smooths out one-off quarters" },
-          ],
-          recommended: 0, state: "waiting", requestedAtMs: at - 6_000,
-        };
-        bridge.setLiveAttention(request, question);
-        observer({ type: "started", run_id });
-        observer({ type: "progress", run_id, sequence: 1, progress: {
-          startedAtMs: at - 8_000,
-          items: [{ id: "preview-ask", kind: "tool", toolName: "ask_user", category: "capability", operation: "generic", action: "Asked you a question", running: "Asking you a question", status: "running", startedAtMs: at - 6_000, target: null, href: null, finishedAtMs: null }],
-          questions: [question],
-          finishedAtMs: null,
-        } });
-        observer({ type: "phase", run_id, phase: "tool" });
-        return { run_id };
-      };
-    },
+    setup: bridge => questionFixture(bridge, false),
+  },
+  {
+    ...base("research-live-header", "Running research waits at its plan question", () => select("[data-deep-research-header] [data-deep-research-step]"),
+      async root => { await submitPrompt(root, "$deep-research Compare Hanul Precision margins."); }),
+    setup: bridge => questionFixture(bridge, true),
   },
   {
     ...base("chat-approval-decided", "Inspect a settled approval", () => select(".approval-line"), async root => {
@@ -531,15 +551,15 @@ export const chatRunScenarios: PreviewScenario[] = [
     // Narrow windows keep the sidebar behind its toggle.
     if (hasLayout() && document.documentElement.clientWidth < 768) await openNavigation(".loupist-draft-dot");
   }), setup: (bridge) => prepareFixture(bridge, "answer") },
-  // While a reply runs, typing offers its three controls.
-  { ...base("composer-run-typed", "While a reply runs, typed text offers Send next, Guide and Stop",
-    () => select("button.composer-queue-action") && select("button.composer-steer-action") && select("button.composer-stop-action"), async root => {
+  // Typing during a reply shows the queue action alongside Stop.
+  { ...base("composer-run-typed", "While a reply runs, typed text offers Queue next and Stop",
+    () => select("button.composer-queue-action") && select("button.composer-stop-action"), async root => {
       await submitPrompt(root);
       await until(runningHeader, "Run header did not appear");
       await typeInComposer(root, previewKo() ? "새 생산라인만 봐 줘" : "Focus on the new line only");
     }), setup: async (bridge) => { await prepareFixture(bridge, "streaming"); asSession(bridge); } },
-  // Right after Stop: the reply says it stopped and the message queued behind it is one press away.
-  { ...base("chat-stopped-queue", "After Stop, the kept message waits and Send next now sends it", () => select(".chat-pending-resume") && select("button.composer-tile[data-state='send']"), async root => {
+  // Stopping a reply starts the next queued message.
+  { ...base("chat-stopped-queue", "After Stop, the next queued message starts automatically", () => select(".message.assistant.aborted") && select(".message.assistant.streaming"), async root => {
     await submitPrompt(root);
     await until(runningHeader, "Run header did not appear");
     await typeInComposer(root, previewKo() ? "그다음 모로우부품과 비교해 줘" : "Then compare it with Morrow Components");
@@ -547,7 +567,7 @@ export const chatRunScenarios: PreviewScenario[] = [
     await until(() => select(".chat-pending-card"), "The queued row did not appear");
     // The host's confirmed stop, as after the Stop tile: the frozen preview clock never ends the renderer's own wait for it.
     await stopPreviewRun?.();
-    await until(() => select(".chat-pending-resume"), "The held queue did not offer the next message");
+    await until(() => !select(".chat-pending-card") && select(".message.assistant.streaming"), "The queued message did not start");
   }), setup: async (bridge) => { await prepareFixture(bridge, "streaming"); asSession(bridge); stopPreviewRun = () => bridge.chatAbort("preview"); } },
   // A queued message edited in place: Enter saves, Esc cancels, and its row keeps its place.
   { ...base("chat-queue-editing", "A queued message being edited in place", () => select(".chat-pending-editor"), async root => {

@@ -143,7 +143,6 @@ export type SameShapeContracts = [
 export type AcceptsContracts = [
   Expect<Equal<chat.ChatSaveRequest, Wire.BridgeCommands["chat_save_retry"]["request"]>>,
   Expect<Equal<chat.ChatSaveRequest, Wire.BridgeCommands["chat_save_discard"]["request"]>>,
-  Expect<Accepts<chat.ChatBranchRequest, Wire.ChatBranchRequest>>,
   Expect<Accepts<chat.ChatCreateRequest, Wire.ChatCreateRequest>>,
   Expect<Accepts<chat.ChatFeedbackRequest, Wire.ChatFeedbackRequest>>,
   Expect<Accepts<config.ConfigUpdateRequest, Wire.ConfigUpdateRequest>>,

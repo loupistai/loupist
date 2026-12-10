@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ChatMessage, HomeHandoff, LoupistBridge, ResearchHandoffChoices } from "../../types";
 import { commandErrorCode } from "../../lib/errors";
 import { relationName } from "../map/relations";
+import { Disclosure } from "../ui/disclosure";
 import { BotPostBody } from "./BotPost";
 import "@/styles/bot-cards.css";
 
@@ -103,6 +104,7 @@ export function ThreadLink({ message, bridge, loupistId, loupistName, composerCh
 
 export type ResearchSessionLinkProps = {
   chatId: string;
+  handoffId?: string;
   title?: string;
   status?: HomeHandoff["status"];
 };
@@ -125,4 +127,36 @@ export function ResearchSessionLink({ chatId, title, status }: ResearchSessionLi
     </button>
     {open.failed && <p className="inline-error" role="alert">{t("link.sessionUnavailable")}</p>}
   </div>;
+}
+
+/**
+ * Put a new composer request after unsent text. A blank draft receives the
+ * request alone. The same blank-line break is what a recovered steer uses.
+ */
+export function composerDraftWithRequest(current: string, request: string) {
+  return current.trim() ? `${current}\n\n${request}` : request;
+}
+
+export function ResearchSessionBatch({ sessions, onCompare, composerText }: {
+  sessions: readonly ResearchSessionLinkProps[];
+  onCompare?: (prompt: string) => void;
+  /** Unsent composer text, read when Compare results is clicked. */
+  composerText?: () => string;
+}) {
+  const { t } = useTranslation("chat");
+  const done = sessions.filter(session => session.status === "done");
+  const settled = done.length + sessions.filter(session => session.status === "failed" || session.status === "stopped").length;
+  const completedCards = done.flatMap(session => session.handoffId ? [session.handoffId] : []);
+  return <Disclosure className="handoff-batch" defaultOpen={sessions.length <= 3} title={
+    <span className="handoff-batch-heading">
+      <strong>{t("thread.batchTitle")}</strong>
+      <span>{t("thread.batchProgress", { settled, total: sessions.length })}</span>
+    </span>
+  }>
+    <ul>{sessions.map(session => <li key={session.chatId}><ResearchSessionLink {...session} /></li>)}</ul>
+    {completedCards.length >= 2 && onCompare && <button type="button" className="bot-quiet-action"
+      onClick={() => onCompare(composerDraftWithRequest(composerText?.() ?? "", t("thread.comparePrompt", { sessions: completedCards.join(", ") })))}>
+      {t("thread.compareResults")}
+    </button>}
+  </Disclosure>;
 }

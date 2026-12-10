@@ -15,6 +15,7 @@ import "@/styles/connect.css";
  */
 export const SIGN_IN_LABEL = { openai: "wizard.chatgpt", xai: "wizard.supergrok", "google-antigravity": "wizard.googleAntigravity" } as const;
 const SIGN_IN_LABELS: Partial<Record<string, (typeof SIGN_IN_LABEL)[keyof typeof SIGN_IN_LABEL]>> = SIGN_IN_LABEL;
+export const signInLabelKey = (provider: string) => SIGN_IN_LABELS[provider] ?? null;
 const SIGN_IN_NOTE: Partial<Record<string, "wizard.chatgptNote">> = { openai: "wizard.chatgptNote" };
 const KEY_NOTE: Partial<Record<string, "wizard.upstageNote" | "wizard.openrouterNote">> = { upstage: "wizard.upstageNote", openrouter: "wizard.openrouterNote" };
 

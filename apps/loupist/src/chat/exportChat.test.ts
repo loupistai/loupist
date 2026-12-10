@@ -1,4 +1,4 @@
-import { answerMarkdown, chatMarkdown, datasetCellText, datasetCsv, exportFileName } from "./exportChat";
+import { answerMarkdown, chatMarkdown, datasetCellText, datasetCsv, exportFileName, resolveThreadExportContext } from "./exportChat";
 import type { ChatThread } from "../types";
 
 it("writes a Markdown transcript with roles, times, citations as footnotes and the AI notice last", () => {
@@ -59,9 +59,9 @@ it("footnotes each number link with its own check, by its place among the links 
       number_checks: [{ link_index: 1, text: "0.5%", evidence_id: "e1", kind: "passage", status: "matched" }] }],
   };
   const markdown = chatMarkdown(thread, "Quality Compounder", Date.parse("2026-10-28T00:00:00Z"));
-  expect(markdown).toContain("Code `[0.5%](#evidence-e1)`; margin [0.5%](#evidence-e1), again 0.5%[^1].");
-  expect(markdown).toContain("[^1]: Q3 operating review — 2026-10-27 — https://hanul.example/q3");
-  expect(markdown).not.toContain("[^2]");
+  expect(markdown).toContain("Code `[0.5%](#evidence-e1)`; margin 0.5%[^1], again 0.5%[^2].");
+  expect(markdown).toContain("[^2]: Q3 operating review — 2026-10-27 — https://hanul.example/q3");
+  expect(markdown).toContain("[^1]: Q3 operating review — https://hanul.example/q3");
 });
 
 it("quotes CSV cells that need it and keeps file names safe", () => {
@@ -93,4 +93,17 @@ it("exports an answer as the card shows it: no host marker of a stopped or faile
   expect(markdown).not.toContain("Response stopped.");
   expect(markdown).not.toContain("Response could not be completed.");
   expect(answerMarkdown(stopped)).toMatch(/^Die Umsätze stiegen um 4 % \[\^1\]\.\n/u);
+});
+
+it("resolves the exact limited report for Markdown and PDF with shared footnote numbering", async () => {
+  const ref = { artifact_id: "report", revision: 2, kind: "markdown" as const, title: "Report", digest: "a".repeat(64) };
+  const thread: ChatThread = { id: "chat", loupist_id: "owner", title: "Margins", use_memory: true, update_memory: true, updated_at: "",
+    messages: [{ id: "answer", role: "assistant", content: "Summary", created_at: "", deep: { limitMs: 900000, outcome: "limit", primaryReportRef: ref }, artifact_refs: [ref] }] };
+  const chatArtifactRead = vi.fn().mockResolvedValue({ revision: { digest: ref.digest, payload: { kind: "markdown", markdown: "Margin [13%][s].\n\n[s]: #evidence-missing" } } });
+  const context = await resolveThreadExportContext({ assetsList: vi.fn(), chatArtifactRead }, "owner", thread);
+  expect(chatArtifactRead).toHaveBeenCalledWith("owner", "chat", "report", 2);
+  const exported = chatMarkdown(thread, "Lumi", 0, { context, notice: false });
+  expect(exported).toContain("Margin 13%[^1].");
+  expect(exported).not.toContain("#evidence-");
+  expect(exported).toContain("[^1]: A cited source is unavailable.");
 });

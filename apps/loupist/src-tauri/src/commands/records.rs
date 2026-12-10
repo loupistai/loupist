@@ -18,9 +18,9 @@ use super::{
     types::{
         chat_dto_with_memory, ChatArtifactListRequest, ChatArtifactReadRequest,
         ChatArtifactRestoreRequest, ChatArtifactViewDto, ChatAttachmentReadDto,
-        ChatAttachmentReadRequest, ChatBranchRequest, ChatCreateRequest, ChatDeleteRequest,
-        ChatFeedbackRequest, ChatMemorySetAsideRequest, ChatRenameRequest, ChatThreadDto,
-        ChatVersionSwitchRequest, LoupistArtifactItemDto, LoupistArtifactListRequest,
+        ChatAttachmentReadRequest, ChatCreateRequest, ChatDeleteRequest, ChatFeedbackRequest,
+        ChatMemorySetAsideRequest, ChatRenameRequest, ChatThreadDto, ChatVersionSwitchRequest,
+        LoupistArtifactItemDto, LoupistArtifactListRequest,
     },
     MAX_CHAT_TITLE_BYTES,
 };
@@ -101,87 +101,6 @@ pub async fn chat_rename(
     .await
 }
 
-/// Edit forks (X18): editing a sent user message keeps everything before it and
-/// sets the rest aside as an earlier version of the same chat, so the edited
-/// message can be sent in its place. Versions stay in this chat (attachments and
-/// artifacts keep resolving); the Pi session restarts from SQLite on the next turn.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn chat_branch(
-    request: ChatBranchRequest,
-    state: State<'_, AppState>,
-) -> Result<ChatThreadDto, CommandError> {
-    off_main_thread(&state, move |state| branch_chat(state, request)).await
-}
-
-pub(super) fn branch_chat(
-    state: &AppState,
-    request: ChatBranchRequest,
-) -> Result<ChatThreadDto, CommandError> {
-    let _activity = state
-        .maintenance
-        .admit_kind(MaintenanceActivityKind::ChatMutation)?;
-    let _mutation = state.register_run(
-        new_id("chat-mutation"),
-        request.loupist_id.clone(),
-        RunKind::ChatMutation,
-        RunTarget::ChatThread(request.thread_id.clone()),
-    )?;
-    let expected = artifact_chat(state, &request.loupist_id, &request.thread_id)?;
-    let chat = prepare_chat_edit(
-        &expected,
-        &request.message_id,
-        request.position.zip(request.content.as_deref()),
-        now_ms(),
-    )?;
-    // An edit that would set aside a reply still saving to Memory waits for it.
-    super::chat_runtime::saves::ensure_saves_kept(
-        state,
-        &request.loupist_id,
-        &request.thread_id,
-        Some(&chat),
-    )?;
-    state
-        .store
-        .replace_chat(&expected, &chat)
-        .map_err(map_store)?;
-    chat_dto_with_memory(state, &chat)
-}
-
-pub(in crate::commands) fn prepare_chat_edit(
-    expected: &ChatSession,
-    message_id: &str,
-    fallback: Option<(u32, &str)>,
-    timestamp: i64,
-) -> Result<ChatSession, CommandError> {
-    let by_place = || {
-        let (position, content) = fallback?;
-        let position = usize::try_from(position).ok()?;
-        let message = expected.messages.get(position)?;
-        (message.role == ChatRole::User && message.content == content).then_some(position)
-    };
-    let position = expected
-        .messages
-        .iter()
-        .position(|message| message.id == message_id)
-        .or_else(by_place)
-        .ok_or_else(|| CommandError::not_found("message"))?;
-    let target = &expected.messages[position];
-    if target.role != ChatRole::User
-        || target.handoff_note.is_some()
-        || target.handoff_action.is_some()
-    {
-        return Err(CommandError::invalid(
-            "only a message you sent can be edited",
-        ));
-    }
-    let mut chat = expected.clone();
-    let tail = chat.messages.split_off(position);
-    keep_version(&mut chat, position, tail, timestamp);
-    restart_session(&mut chat, timestamp);
-    Ok(chat)
-}
-
-/// Shows another version of the chat's tail ("Earlier version" / "Later
 /// version"); the one shown until now is kept as a version in turn.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn chat_version_switch(
@@ -355,7 +274,7 @@ pub(super) fn set_feedback(
         .iter_mut()
         .find(|message| message.id == request.message_id)
         .ok_or_else(|| CommandError::not_found("chat message"))?;
-    if message.role != crate::domain::ChatRole::Assistant
+    if message.role != ChatRole::Assistant
         || message.status != crate::domain::ChatMessageStatus::Complete
     {
         return Err(CommandError::conflict(
@@ -595,7 +514,7 @@ fn read_artifact(
     snapshot.hydrate_markdown_evidence(&chat);
     let mut dto = ChatArtifactViewDto::from(snapshot);
     crate::commands::knowledge::project_artifact_memory(state, &chat, &mut dto);
-    super::tool_executor::number_checks::replay::project_grid(state, &chat, &mut dto);
+    super::tool_executor::number_checks::replay::project_artifact(state, &chat, &mut dto);
     Ok(dto)
 }
 
@@ -662,7 +581,7 @@ fn restore_artifact(
         .map_err(map_store)?;
     let mut dto = ChatArtifactViewDto::from(snapshot);
     crate::commands::knowledge::project_artifact_memory(state, &chat, &mut dto);
-    super::tool_executor::number_checks::replay::project_grid(state, &chat, &mut dto);
+    super::tool_executor::number_checks::replay::project_artifact(state, &chat, &mut dto);
     Ok(dto)
 }
 
@@ -707,7 +626,7 @@ mod tests {
             revision: ChatArtifactRevision::new(
                 artifact_id.into(), 1,
                 ChatArtifactPayload::Markdown {
-                    schema: "loupist-markdown/1".into(),
+                    number_checks: Vec::new(), checks_overflow: false, draft: false, schema: "loupist-markdown/1".into(),
                     markdown: format!("[7](citation_url=#evidence-{second}) [8][source] [9](#evidence-{other_id}) [10](#evidence-{missing})\n\n[source]: citation_url:#evidence-{first}\n\n`[11](citation_url=#evidence-{code})`"),
                 },
                 "report-answer".into(), 2,
@@ -738,6 +657,13 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(stored().evidence_refs, expected);
+        assert_eq!(
+            stored()
+                .missing_evidence_ids()
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>(),
+            std::collections::BTreeSet::from([missing.clone(), other_id.clone()])
+        );
 
         // Earlier builds saved the revision without the evidence list.
         state.store.lock_loupist(loupist_id).unwrap().execute(
@@ -783,5 +709,12 @@ mod tests {
             expected
         );
         assert_eq!(stored().evidence_refs, expected);
+        assert_eq!(
+            stored()
+                .missing_evidence_ids()
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>(),
+            std::collections::BTreeSet::from([missing.clone(), other_id.clone()])
+        );
     }
 }

@@ -42,6 +42,7 @@ export type LoupistChatMetadata = HostPostRecords & Pick<ChatMessage, "itemOutco
   unsaved_theses?: ChatMessage["unsaved_theses"];
   as_of?: string;
   number_checks?: ChatMessage["number_checks"];
+  checks_overflow?: boolean;
   as_of_report?: ChatMessage["as_of_report"];
   feedback?: ChatMessage["feedback"];
   /** A host-authored request occupies a request slot in the SDK transcript. */
@@ -76,6 +77,7 @@ export type LoupistChatMetadata = HostPostRecords & Pick<ChatMessage, "itemOutco
   answer_key?: string;
   performance?: ChatPerformance;
   deep?: ChatMessage["deep"];
+  continued_from?: ChatMessage["continued_from"];
   turn_budget?: ChatMessage["turn_budget"];
 };
 
@@ -214,9 +216,11 @@ export const toLoupistUIMessage = (message: ChatMessage): LoupistUIMessage => {
       unsaved_theses: message.unsaved_theses,
       as_of: message.as_of,
       number_checks: message.number_checks,
+      checks_overflow: message.checks_overflow,
       as_of_report: message.as_of_report,
       performance: message.performance,
       feedback: message.feedback,
+      ...(message.continued_from ? { continued_from: message.continued_from } : {}),
       ...(message.deep ? { deep: message.deep } : {}),
     },
     parts: [
@@ -364,10 +368,12 @@ export const fromLoupistUIMessage = (message: LoupistUIMessage): ChatMessage => 
     replaced_model: message.metadata?.replaced_model,
     ...(message.metadata?.unsaved_theses?.length ? { unsaved_theses: message.metadata.unsaved_theses } : {}),
     ...(message.metadata?.as_of ? { as_of: message.metadata.as_of } : {}),
+    ...(message.metadata?.checks_overflow ? { checks_overflow: true } : {}),
     ...(message.metadata?.number_checks?.length ? { number_checks: message.metadata.number_checks } : {}),
     ...(message.metadata?.as_of_report ? { as_of_report: message.metadata.as_of_report } : {}),
     performance: message.metadata?.performance,
     feedback: message.metadata?.feedback,
+    ...(message.metadata?.continued_from ? { continued_from: message.metadata.continued_from } : {}),
     ...(message.metadata?.deep ? { deep: message.metadata.deep } : {}),
     ...(message.metadata?.turn_budget ? { turn_budget: message.metadata.turn_budget } : {}),
     progress,

@@ -19,8 +19,6 @@ import type {
   ChatArtifactView,
   ChatCreateRequest,
   ChatEvidenceRef,
-  ChatControlReceipt,
-  ChatControlRequest,
   ChatDeleteRequest,
   ChatMessage,
   ChatProgress,
@@ -597,15 +595,10 @@ export const chatSend = async (
   observer: StreamObserver<ChatStreamEvent>,
   capability_ids: string[],
   execution_model: ExecutionModelLock,
-  onArchiveVersion?: (thread: ChatThread, position: number, tail: ChatMessage[]) => void,
 ): Promise<{ run_id: string; answer_id: string }> => {
   const run_id = request.run_id;
   const thread = state.threads[request.loupist_id]?.find((chat) => chat.id === request.thread_id);
   const retry = request.replace_last_exchange;
-  const editId = request.edit_message_id;
-  if (retry && editId) {
-    throw commandError("invalid_request", "replace_last_exchange and edit_message_id are mutually exclusive");
-  }
   let messages = thread?.messages ?? [];
   if (retry) {
     if (!thread) throw new Error("Chat thread not found.");
@@ -615,15 +608,6 @@ export const chatSend = async (
       throw commandError("conflict", "Chat compare-and-swap");
     }
     messages = messages.filter((message) => message !== user && message !== assistant);
-  } else if (editId) {
-    if (!thread) throw new Error("Chat thread not found.");
-    const position = thread.messages.findIndex((message) => message.id === editId);
-    if (position < 0 || thread.messages[position]!.role !== "user") {
-      throw commandError("conflict", "Only a message you sent can be edited.");
-    }
-    const tail = thread.messages.slice(position);
-    messages = thread.messages.slice(0, position);
-    onArchiveVersion?.(thread, position, tail);
   }
   const controller = new AbortController();
   registerRunActivity(state, {
@@ -643,6 +627,7 @@ export const chatSend = async (
     thread.messages = [...messages, {
       id: makeId("user"),
       role: "user",
+      ...("continued_from" in request && typeof request.continued_from === "string" ? {continued_from: request.continued_from} : {}),
       content: request.prompt,
       created_at,
       status: "complete",
@@ -679,67 +664,6 @@ export const chatSend = async (
   return { run_id, answer_id };
 };
 
-const submitChatControl = async (
-  state: MockBridgeState,
-  request: ChatControlRequest,
-): Promise<ChatControlReceipt> => {
-  if (request.thread_id === homeThreadId(request.loupist_id)) {
-    throw commandError("invalid_request", "Send a follow-up message in Bot. Use a Research Session to guide a running reply.");
-  }
-  const thread = state.threads[request.loupist_id]?.find(
-    (item) => item.id === request.thread_id,
-  );
-  if (!thread) throw new Error("Chat thread not found.");
-  const prompt = request.prompt.trim();
-  if (!prompt) throw new Error("Prompt is required.");
-  const receipts = state.chat_control_receipts.get(thread) ?? new Map<string, ChatControlReceipt>();
-  const existing = receipts.get(request.client_id);
-  if (existing) {
-    if (existing.steering.runId !== request.expected_run_id || existing.prompt !== prompt) {
-      throw commandError("conflict", "This client ID belongs to a different instruction.");
-    }
-    return clone(existing);
-  }
-  const activity = state.run_activities.get(request.expected_run_id);
-  const run = state.chat_runs.get(request.expected_run_id);
-  if (!run || run.controller.signal.aborted || activity?.kind !== "chat"
-    || activity.loupist_id !== request.loupist_id || activity.target !== request.thread_id) {
-    throw commandError("conflict", "The expected Chat run is no longer active.");
-  }
-  const receipt: ChatControlReceipt = {
-    message_id: makeId("message"),
-    prompt,
-    created_at: new Date().toISOString(),
-    mode: "steer",
-    steering: {
-      clientId: request.client_id,
-      runId: request.expected_run_id,
-      answerId: run.answer_id,
-      answerByteOffset: 0,
-      deliveryState: "delivered",
-    },
-  };
-  thread.messages.push({
-    id: receipt.message_id,
-    role: "user",
-    content: prompt,
-    created_at: receipt.created_at,
-    status: "complete",
-    steer: true,
-    steering: clone(receipt.steering),
-  });
-  thread.updated_at = receipt.created_at;
-  receipts.set(request.client_id, receipt);
-  state.chat_control_receipts.set(thread, receipts);
-  run.observer({ type: "instruction", run_id: request.expected_run_id, receipt: clone(receipt) });
-  return clone(receipt);
-};
-
-export const chatSteer = (
-  state: MockBridgeState,
-  request: ChatControlRequest,
-) => submitChatControl(state, request);
-
 const DEEP_RESEARCH_MENTION = "$deep-research";
 const selectsDeepResearch = (prompt: string) => hasExplicitSkillMention(prompt, "deep-research");
 
@@ -747,7 +671,7 @@ const selectsDeepResearch = (prompt: string) => hasExplicitSkillMention(prompt, 
 export const deepResearchContinueRequest = (
   state: MockBridgeState,
   request: ChatDeepResearchContinueRequest,
-): ChatSendRequest => {
+): ChatSendRequest & { continued_from: string } => {
   const thread = state.threads[request.loupist_id]?.find((item) => item.id === request.thread_id);
   if (!thread) throw commandError("not_found", "Chat thread not found.");
   const reply = [...thread.messages].reverse().find((message) => message.role === "assistant");
@@ -757,6 +681,7 @@ export const deepResearchContinueRequest = (
   if (minutes !== 15 && minutes !== 30 && minutes !== 60) throw commandError("invalid_request", "The reply's limit is not an offered limit.");
   return {
     ...request,
+    continued_from: reply.id,
     prompt: `${DEEP_RESEARCH_MENTION} Continue this deep research from its plan file: keep the finished steps, go on from the first unfinished one, and read again what the report will cite.`,
     attachments: [],
     deepResearch: { minutes },
@@ -869,11 +794,11 @@ const streamChat = async (
   const deepLimitMs = !thread?.home && deepSkillEnabled && selectsDeepResearch(request.prompt)
     ? (request.deepResearch?.minutes ?? 30) * 60_000
     : undefined;
-  const deep = (outcome: ChatDeepResearch["outcome"]) => deepLimitMs ? { deep: { limitMs: deepLimitMs, outcome } } : {};
+  const deep = (outcome: ChatDeepResearch["outcome"], primaryReportRef?: ChatArtifactRef) => deepLimitMs ? { deep: { limitMs: deepLimitMs, outcome, ...(primaryReportRef ? { primaryReportRef } : {}) } } : {};
   try {
     observer({ type: "started", run_id });
     if (deepLimitMs) {
-      observer({ type: "turn_budget", run_id, budget: { startedAtMs: Date.now(), limitMs: deepLimitMs } });
+      observer({ type: "turn_budget", run_id, budget: { startedAtMs: Date.now(), limitMs: deepLimitMs, elapsedMs: 0, pausedAtMs: null } });
     }
     if (state.chat_stream_gate) await waitForStreamResume(state, controller.signal);
     if (request.prompt.includes("patch timeline")) {
@@ -1037,9 +962,7 @@ const streamChat = async (
     );
     if (artifact) {
       // As the host does: a chart is delivered as its call succeeds, its reference only at commit.
-      if (artifact.kind !== "markdown") {
-        observer({ type: "artifact_staged", run_id, view: clone(await chatArtifactRead(state, request.loupist_id, request.thread_id, artifact.artifact_id, artifact.revision)) });
-      }
+      observer({ type: "artifact_staged", run_id, view: clone(await chatArtifactRead(state, request.loupist_id, request.thread_id, artifact.artifact_id, artifact.revision)) });
       observer({ type: "artifact", run_id, artifact: clone(artifact) });
     }
 
@@ -1080,7 +1003,7 @@ const streamChat = async (
         artifact_refs: artifact ? [artifact] : undefined,
         ...(read ? { evidence_refs: [clone(read)] } : {}),
         progress: clone(progress),
-        ...deep("finished"),
+        ...deep("finished", artifact?.kind === "markdown" ? artifact : undefined),
       };
       thread.messages.push(assistant);
       thread.updated_at = created_at;

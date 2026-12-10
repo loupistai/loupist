@@ -35,6 +35,9 @@ test("a frozen soft budget appends one note to the next tool result", async (t) 
   const result = { content: [{ type: "text", text: "evidence" }] };
   await onMessageEnd();
   assert.equal(onToolResult(result), undefined);
+  const nearCapacity = { ...result, details: { result_registry_near_limit: true } };
+  assert.match(onToolResult(nearCapacity).content[1].text, /512-result or 32 MiB/);
+  assert.equal(onToolResult(nearCapacity), undefined);
   const onCompaction = (compactionEntry) => Promise.all(subscriptions.get("session_compact")
     .map(handler => handler({ reason: "threshold", compactionEntry })));
   await onCompaction({});

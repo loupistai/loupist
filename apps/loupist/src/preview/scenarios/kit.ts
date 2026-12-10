@@ -219,6 +219,11 @@ export function approvalRun(bridge: PreviewBridge) {
  */
 export async function inlineChartFixture(bridge: PreviewBridge) {
   await prepareFixture(bridge, "answer");
+  await backPreviewArtifactsWithStoredChat(bridge);
+}
+
+/** Artifact reads check the owning thread, so route preview writes and reads through a stored chat. */
+export async function backPreviewArtifactsWithStoredChat(bridge: PreviewBridge) {
   const [loupist] = await bridge.loupistList();
   const stored = await bridge.chatCreate({ loupist_id: loupist!.id, title: "Reading Hanul Precision’s margin decline" });
   const storedId = (id: string) => id === "preview-chat" ? stored.id : id;

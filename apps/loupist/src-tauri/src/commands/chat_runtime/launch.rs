@@ -74,9 +74,10 @@ pub(super) struct CaptureSetupParams<'a> {
 ///
 /// Fields follow the order in which the turn task first used each value.
 /// Finalize binds them in reverse, so once the reply is terminal they drop
-/// in this order: the sink and the Stop/steer channels before the tool
+/// in this order: the sink and the Stop channel before the tool
 /// capture, and the run lease (turn resources) after it.
 pub(super) struct LaunchedChatTurn {
+    pub connector_seal: String,
     pub progress_started_at_ms: i64,
     pub provider_wait_started_at: Instant,
     pub provider_idle_timeout: Duration,
@@ -87,7 +88,6 @@ pub(super) struct LaunchedChatTurn {
     pub card_rx: CardReceiver,
     pub cancel: tokio::sync::watch::Receiver<bool>,
     pub runtime: ChatTurnRuntime,
-    pub chat_controls: ChatControlReceiver,
     pub activity_recorder: ActivityRecorder,
     pub capture: Arc<ToolCapture>,
     pub app_state: AppState,
@@ -162,7 +162,6 @@ pub(super) async fn launch_chat_turn(
         retained_handoff_text,
         chat_started_at,
         run_id,
-        chat_controls,
         mut cancel,
         progress_started_at_ms,
         reset_witness,
@@ -314,6 +313,7 @@ pub(super) async fn launch_chat_turn(
             let _ = &from_bot_inbox;
             memo_on_early_exit.launched();
             return Ok(ControlFlow::Continue(LaunchedChatTurn {
+                connector_seal: connector_authority.sha256,
                 progress_started_at_ms,
                 provider_wait_started_at,
                 provider_idle_timeout,
@@ -328,7 +328,6 @@ pub(super) async fn launch_chat_turn(
                     mcp_bridge: pre.mcp_bridge,
                     prompt_blocks,
                 },
-                chat_controls,
                 activity_recorder,
                 capture: pre.capture,
                 app_state: state.clone(),
@@ -471,6 +470,18 @@ pub(super) async fn launch_chat_turn(
             !defer_bot_replies || !crate::commands::attachments::defer_bot_history_reply(message)
         });
     let turn_envelope = agent_harness::attach_unlinked_figures(&turn_envelope, previous_reply);
+    let turn_envelope = if let Some(limit) =
+        crate::runs::budget::for_chat(&profile.id, &chat.id).and_then(|budget| budget.time_limit())
+    {
+        agent_harness::attach_deep_research_budget(
+            &turn_envelope,
+            limit.limit_minutes(),
+            limit.grace_minutes(),
+            continue_plan_path.as_deref(),
+        )
+    } else {
+        turn_envelope
+    };
     let turn_envelope = if let Some(path) = &continue_plan_path {
         let mut fields: Value = serde_json::from_str(&turn_envelope).map_err(map_internal)?;
         fields[agent_harness::DEEP_RESEARCH_CONTINUE_BLOCK] =
@@ -684,6 +695,7 @@ pub(super) async fn launch_chat_turn(
     });
     memo_on_early_exit.launched();
     Ok(ControlFlow::Continue(LaunchedChatTurn {
+        connector_seal: task_connector_authority_sha256.clone(),
         progress_started_at_ms,
         provider_wait_started_at,
         provider_idle_timeout,
@@ -708,7 +720,6 @@ pub(super) async fn launch_chat_turn(
             prompt_request_id,
             resumed,
         })),
-        chat_controls,
         activity_recorder,
         capture,
         app_state,
@@ -796,6 +807,13 @@ pub(super) fn build_turn_capture(params: CaptureSetupParams<'_>) -> CaptureBundl
                 .as_ref()
                 .is_some_and(|run| run.untrusted),
     );
+    if let Some(trust) = envelope
+        .trigger
+        .as_ref()
+        .and_then(|check| check.custom_trust.as_ref())
+    {
+        trust.restore_custom(&capture.turn_taint);
+    }
     if let Some(trust) = handoff_trust {
         trust.restore_custom(&capture.turn_taint);
     }

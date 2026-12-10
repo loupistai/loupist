@@ -1425,7 +1425,7 @@ fn world_attempt_admission(
     calls: u32,
     settings: &GraphProcessingSettings,
 ) -> Result<Option<u32>, crate::scheduled_tasks::allowance::Hold> {
-    use crate::scheduled_tasks::allowance::{world_remaining, WorldOrigin};
+    use crate::scheduled_tasks::allowance::world_remaining;
     let document = &job.document;
     if document
         .map_cache
@@ -1434,18 +1434,13 @@ fn world_attempt_admission(
     {
         return Ok(Some(0));
     }
-    if document.episode_kind != EPISODE_SPAN || calls == 0 || document.user_attempt {
+    if document.episode_kind != EPISODE_SPAN || calls == 0 {
         return Ok(None);
     }
     let origin = allowance_origin(document);
     let remaining = world_remaining(state, origin, settings.helper_provider.as_deref())?;
-    if origin == WorldOrigin::Background {
-        if let Some(hold) = settings
-            .fast_model_route()
-            .and_then(|(provider, _)| state.provider_holds.get(provider))
-        {
-            return Err(hold.clone());
-        }
+    if document.user_attempt {
+        return Ok(None);
     }
     if remaining < daily_admission_calls(document, calls) {
         return Err(state.allowance_hold());
@@ -1453,7 +1448,7 @@ fn world_attempt_admission(
     Ok(Some(calls.min(remaining)))
 }
 
-/// A source span the daily allowance will not start. User attempts are never refused.
+/// A source span held by its provider or daily allowance. User attempts bypass the daily limit.
 pub(super) fn world_attempt_hold(
     state: &crate::scheduled_tasks::allowance::AllowanceState,
     job: &GraphJobView,
@@ -2409,7 +2404,11 @@ fn job_hold(hold: crate::scheduled_tasks::allowance::Hold) -> JobHold {
 
 /// World jobs still to run in this database: queued or running.
 pub(crate) fn backlog(tx: &Transaction<'_>) -> KnowledgeResult<u64> {
-    Ok(tx.query_row(
+    backlog_in_connection(tx)
+}
+
+pub(crate) fn backlog_in_connection(connection: &rusqlite::Connection) -> KnowledgeResult<u64> {
+    Ok(connection.query_row(
         "SELECT COUNT(*) FROM knowledge_graph_outbox WHERE status IN (?1, ?2)",
         params![JOB_QUEUED, JOB_RUNNING],
         |row| row.get::<_, i64>(0),
@@ -3710,6 +3709,9 @@ pub struct Unpublished {
     /// with (main or fast model, thinking level, run options, request allowance
     /// or timeout), so the host refused its next call or it ended while they differed.
     pub settings_changed: bool,
+    /// A sent call was deterministically refused before processing (e.g. 429,
+    /// plan limit, reconnect) with no output generated.
+    pub account_refused: bool,
     pub(super) cause: Option<ReconciliationCause>,
 }
 
@@ -3740,7 +3742,7 @@ pub fn finish_unpublished(
         }
     }
     if job.document.episode_kind == EPISODE_SPAN
-        && (purged || end.settings_changed)
+        && (purged || end.settings_changed || (end.account_refused && !end.uncertain))
         && !job.document.mutation_sent
     {
         // The host stopped the attempt. Its dispatched calls keep their
@@ -4275,6 +4277,18 @@ pub struct GraphReadiness {
     pub provider_name: Option<String>,
     pub model_name: Option<String>,
     pub auth_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub fallback_from_provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub fallback_from_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub fast_model_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub fast_model_note: Option<ReadinessNote>,
 }
 
 /// What the bundled list recommends for this Loupist with the accounts
@@ -4292,6 +4306,9 @@ pub struct RecommendedWorldModel {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct GraphProcessingView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub helper_provider: Option<String>,
     pub settings: GraphPublicSettings,
     pub readiness: GraphReadiness,
     /// Empty while no connected account offers a listed model.
@@ -4299,7 +4316,7 @@ pub struct GraphProcessingView {
 }
 
 impl GraphProcessingSettings {
-    pub(super) fn fast_model_route(&self) -> Option<(&str, &str)> {
+    pub(crate) fn fast_model_route(&self) -> Option<(&str, &str)> {
         self.fast_model
             .as_deref()?
             .split_once('/')
@@ -6650,5 +6667,53 @@ pub(in crate::knowledge) mod storage_publication_tests {
             store.graph_job(OWNER, &first.job_id).unwrap().status,
             JOB_COMPLETED
         );
+    }
+
+    #[test]
+    fn account_refused_requeues_without_quarantine_or_retry_burn() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = KnowledgeStore::open(temp.path().join("knowledge.sqlite")).unwrap();
+        let mut settings = GraphProcessingSettings {
+            enrichment_enabled: true,
+            helper_provider: Some("openai".into()),
+            helper_model: Some("gpt-6-luna".into()),
+            ..Default::default()
+        };
+        let source = retain(&store, OWNER, "Rate limited filing.");
+        let first = store
+            .transact(|write| write.enqueue_source_world(OWNER, &source, &settings, AT))
+            .unwrap()
+            .unwrap();
+
+        // Repeated deterministic refusals (> UNSENT_RETRIES) never burn retries or quarantine.
+        for step in 0..(UNSENT_RETRIES + 3) {
+            let now = AT + 1 + i64::from(step) * 2;
+            let running = store
+                .graph_mark_running(&settings, &first.job_id, now)
+                .unwrap();
+            let attempt = running.document.attempt_id.as_deref().unwrap();
+            let ended = store
+                .graph_finish_unpublished(
+                    &mut settings,
+                    &first.job_id,
+                    attempt,
+                    Unpublished {
+                        account_refused: true,
+                        ..Default::default()
+                    },
+                    now + 1,
+                )
+                .unwrap();
+            assert_eq!(ended.status, JOB_QUEUED);
+            assert!(!ended.document.inference_attempted);
+            assert!(!ended.document.usage_uncertain);
+            assert!(ended.document.attempt_id.is_none());
+            assert_eq!(ended.document.unsent_attempts, 0);
+            assert_eq!(ended.document.interrupted_attempts, 0);
+            assert_eq!(ended.document.host_interruptions, 0);
+        }
+        assert!(settings.quarantined_generations.is_empty());
+        let persisted = store.read(|read| load_settings(read.tx, OWNER)).unwrap();
+        assert!(persisted.quarantined_generations.is_empty());
     }
 }

@@ -26,6 +26,14 @@ it("posts a finished session as a distinct Research complete card with its title
   expect(destinations(onOpen)).toEqual([{ kind: "chat", threadId: "chat-session" }]);
 });
 
+it("distinguishes unavailable answer and Memory reads from a successful empty receipt", () => {
+  const { rerender } = render(<ThreadHandoff message={card({ answerUnavailable: true, digestUnavailable: true }, "")} loupistName="Quality" />);
+  expect(screen.getByText("The session answer is unavailable.")).toBeVisible();
+  expect(screen.getByText("The summary of what was saved to Memory is unavailable.")).toBeVisible();
+  rerender(<ThreadHandoff message={card({})} loupistName="Quality" />);
+  expect(screen.queryByText(/unavailable/)).toBeNull();
+});
+
 it("lists the items a finished hand-off could not keep", () => {
   render(<ThreadHandoff message={card({ memorySaveSkip: "failed", discardedMemoryItems: [{ kind: "lens_page", title: "Supply forecast" }] }, "I saved the supply forecast.")} loupistName="Quality" />);
   const article = within(screen.getByRole("article", { name: "Research: Hynix HBM supply" }));

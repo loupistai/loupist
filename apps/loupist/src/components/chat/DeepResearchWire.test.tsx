@@ -13,14 +13,16 @@ import type { ChatDeepResearchContinueRequest, ChatMessage, ChatSendRequest, Cha
 import { LearnRequestProvider, type LearnBlock } from "../briefings/LearnRequest";
 import { OpenProvider } from "../navigation/Open";
 import { TooltipProvider } from "../ui/tooltip";
+import { DeepResearchHeader } from "./DeepResearchControls";
 import { ChatView } from "../ChatView";
+import { attentionTransport, requestRow } from "../../test/attention";
 import { completedRun } from "../../test/streamFixtures";
 
 // The composer, the session header and the after-turn row mounted in the session view,
 // with the reply's run stubbed at `useLoupistChat`'s boundary: what reaches `submit` is
 // what the transport sends (checked against the bridge below).
 const actions = vi.hoisted(() => ({
-  submit: vi.fn(), steer: vi.fn(), abort: vi.fn(), retryLast: vi.fn(),
+  submit: vi.fn(), abort: vi.fn(), retryLast: vi.fn(),
   boundChat: null as { id?: string } | null,
 }));
 vi.mock("../../chat/useLoupistChat", () => ({
@@ -28,7 +30,7 @@ vi.mock("../../chat/useLoupistChat", () => ({
     messages: activeThread?.messages ?? [],
     messageKeys: activeThread?.messages.map((message) => message.id) ?? [],
     isRunning: activeThread?.messages.at(-1)?.status === "streaming", isStopping: false, announcement: "", error: null,
-    steer: actions.steer, abort: actions.abort, retryLast: actions.retryLast,
+    abort: actions.abort, retryLast: actions.retryLast,
     submit: (...args: unknown[]) => {
       actions.boundChat = chat ?? null;
       return actions.submit(...args);
@@ -442,7 +444,6 @@ describe("the composer", () => {
     renderView(props);
     await addFromPlusMenu();
     await user().type(composer(), "Next: Nordlys{Enter}");
-    expect(actions.steer).not.toHaveBeenCalled();
     expect(actions.submit).not.toHaveBeenCalled();
     expect(screen.getAllByText("Next: Nordlys", { exact: false }).length).toBeGreaterThan(0);
   });
@@ -674,20 +675,80 @@ describe("the session header while such a reply runs", () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] }); vi.setSystemTime(new Date("2026-03-02T09:12:04Z")); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it("shows the clock from the stream's turn budget, the current step and Stop", async () => {
-    const running = reply({ status: "streaming", content: "", turn_budget: { startedAtMs: Date.parse("2026-03-02T09:00:00Z"), limitMs: 30 * MINUTE },
-      progress: { startedAtMs: 1, finishedAtMs: null, items: [{ kind: "tool", id: "read", toolName: "read", category: "files", operation: "read", action: "Read the 2025 annual report",
-        target: null, href: null, status: "running", startedAtMs: 2, finishedAtMs: null }] } });
+  it("shows the clock from the stream's turn budget, the current step, live plan link and Stop", async () => {
+    const running = reply({
+      status: "streaming",
+      content: "",
+      turn_budget: { startedAtMs: Date.parse("2026-03-02T09:00:00Z"), limitMs: 30 * MINUTE },
+      progress: {
+        startedAtMs: 1,
+        finishedAtMs: null,
+        activePlanPath: "outputs/nordlys/plan.md",
+        items: [{
+          kind: "tool",
+          id: "read",
+          toolName: "read",
+          category: "files",
+          operation: "read",
+          action: "Read the 2025 annual report",
+          target: "annual.md",
+          href: null,
+          status: "running",
+          startedAtMs: 2,
+          finishedAtMs: null,
+        }, {
+          kind: "tool", id: "read-b", toolName: "read", category: "files", operation: "read",
+          action: "Read B", target: "completed.md", href: null, status: "succeeded",
+          startedAtMs: 3, finishedAtMs: 4,
+        }],
+      },
+    });
     renderView(await viewProps([question, running]));
     const header = screen.getByRole("region", { name: "Deep research" });
     expect(within(header).getByRole("timer")).toHaveTextContent("12:04 of 30 min");
     act(() => { vi.advanceTimersByTime(MINUTE); });
     expect(within(header).getByRole("timer")).toHaveTextContent("13:04 of 30 min");
-    // The header keeps budget/timer/Stop without duplicating the inline live line's step label.
-    expect(header.querySelector(".deep-research-header-step")).toBeNull();
+    expect(header.querySelector(".deep-research-header-step")).toHaveTextContent("annual.md");
+    expect(within(header).getByRole("button", { name: "Open the plan" })).toBeVisible();
     expect(screen.getByTestId("turn-live")).toHaveTextContent("Reading a file");
     within(header).getByRole("button", { name: "Stop" }).click();
     expect(actions.abort).toHaveBeenCalledOnce();
+  });
+
+  it("jumps focus from the header waiting button directly to the waiting question card", async () => {
+    const liveQuestion = {
+      requestId: "q-live",
+      question: "Which fiscal year should be the baseline?",
+      options: [{ label: "FY2025" }, { label: "FY2024" }],
+      state: "waiting" as const,
+      requestedAtMs: Date.parse("2026-03-02T09:12:00Z"),
+    };
+    const running = reply({
+      status: "streaming",
+      content: "",
+      turn_budget: {
+        startedAtMs: Date.parse("2026-03-02T09:00:00Z"),
+        limitMs: 30 * MINUTE,
+        pausedAtMs: Date.parse("2026-03-02T09:12:00Z"),
+      },
+      progress: {
+        startedAtMs: 1,
+        finishedAtMs: null,
+        activePlanPath: "outputs/nordlys/plan.md",
+        questions: [liveQuestion],
+        items: [],
+      },
+    });
+    const props = await viewProps([question, running]);
+    const host = attentionTransport([requestRow(props.loupist.id, "chat", "r", liveQuestion)]);
+    Object.assign(props.bridge, host.transport);
+    renderView(props);
+    const header = screen.getByRole("region", { name: "Deep research" });
+    expect(within(header).getByRole("timer")).toHaveTextContent("Paused · 12:00 of 30 min");
+    const card = await screen.findByRole("region", { name: "Question: Which fiscal year should be the baseline?" });
+    const waitButton = within(header).getByRole("button", { name: "Waiting for your answer" });
+    await user().click(waitButton);
+    expect(card).toHaveFocus();
   });
 
   it("is absent for an ordinary reply in progress", async () => {
@@ -776,6 +837,34 @@ describe("the wire", () => {
     const message = await last(stream as ReadableStream<never>);
     expect(sent[0]).toMatchObject({ prompt: "$deep-research Nordlys", deepResearch: { minutes: 15 } });
     expect(message?.turn_budget).toEqual({ startedAtMs: 1_000, limitMs: 15 * MINUTE });
+  });
+
+  it("resumes the header from the host sample across system clock corrections", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setInterval", "clearInterval"] });
+    try {
+      const chatSend = async (args: ChatSendRequest, emit: (event: ChatStreamEvent) => void) => {
+        emit({ type: "started", run_id: args.run_id });
+        const transition = (elapsedMs: number, pausedAtMs: number | null, pausedMs: number) =>
+          emit({ type: "turn_budget", run_id: args.run_id, budget: { startedAtMs: 1_000, limitMs: 15 * MINUTE, elapsedMs, pausedAtMs, pausedMs } });
+        transition(0, null, 0);
+        transition(60_000, 61_000, 0);
+        transition(60_000, null, 30_000);
+        emit({ type: "completed", run_id: args.run_id, message_id: "m", final_text: "", created_at: "2026-03-02T09:00:00Z", ...completedRun } as ChatStreamEvent);
+        return {run_id: args.run_id};
+      };
+      const transport = new TauriChatTransport({chatSend, chatAbort: vi.fn()} as unknown as LoupistBridge);
+      const message = await last(await transport.sendMessages({...request("Research"), body}) as ReadableStream<never>);
+      render(<DeepResearchHeader budget={message!.turn_budget!} onStop={vi.fn()} />);
+      for (const [correction, expected] of [[3_600_000, "1:05"], [-7_200_000, "1:10"]] as const) {
+        vi.setSystemTime(Date.now() + correction);
+        act(() => { vi.advanceTimersByTime(5_000); });
+        expect(screen.getByRole("timer")).toHaveTextContent(expected);
+      }
+      expect(screen.getByRole("timer")).toHaveTextContent("1:10 of 15 min");
+      expect(screen.getByRole("timer")).not.toHaveTextContent(/paused/i);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sends an ordinary request without the field", async () => {

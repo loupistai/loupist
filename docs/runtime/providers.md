@@ -34,8 +34,7 @@ Settings lists providers and their models (also Auto's order for providers with
 no connection date), holds the labels, the Settings group, the key page, the API
 key and its host variable (`api_key`), the sign-in (`sign_in`: label, flow, the
 one authorization page Rust opens, the paste rule, billing note, usage page,
-live plan models), isolated-inference support, native search (`automatic`, or
-`model_only` for xAI), the product names and the featured key-row position.
+live plan models), isolated-inference support, native search routing (including `automatic` for xAI), the product names and the featured key-row position.
 `development_only` entries (the Codex client) exist only in debug builds.
 Presets (Upstage Solar) carry their fixed address, API format, key page and row.
 Rust (`providers/manifest.rs`) validates the file at first use and derives the
@@ -67,6 +66,8 @@ row; its isolated ACP session already supports World building
 ## Shared providers and World processing
 
 Settings › AI accounts owns shared sign-ins, keys and the model catalog. It is the first Settings destination, followed by Usage, Loupists, Data connections, Chat defaults and Skills, then General (menu-bar residence, the AI notice and a privacy summary), Appearance, Keyboard and Updates. An unset Chat model follows the host’s recommended model. The catalog and scoped Settings snapshots identify the concrete choice before a turn starts. Response speed (Standard or Fast) sits under Advanced, where Fast selects the provider’s priority service tier.
+The same page holds the app-wide World processing default and its opt-in fallback order ([World building model](../knowledge/world-search.md#world-building-model)). Show all and Hide all change every model of one account in one call. A card that schedules, the Chat default or World models still use says so, and offers Switch World when that account needs reconnect, hit a plan limit, ran out of credit, or is disconnected.
+Needs you shows one row per account when reconnect, a plan limit or exhausted credit stalls scheduled or queued World work. Its action opens that account’s reconnect flow.
 Its Add a provider sheet and onboarding share one list of ways to connect
 (`components/settings/ProviderWays.tsx`, with Google Antigravity alongside featured
 rows from the provider manifest); the sheet adds Pi's other key providers
@@ -224,6 +225,13 @@ An in-process permit excludes concurrent probes. Preparation, runtime launch fai
 dispatch and a confirmed `not_sent` result leave the window available; a completed or uncertain dispatch
 spends it when its outcome is consumed.
 
+The World queue admits one job on the main provider when its probe is due,
+subject to the remaining daily allowance. A successful probe releases the
+provider hold that day. After checking ready work, the scheduler waits for
+the next future probe or cooldown across accounts. A partial HTTP 200 stream
+that ends in an account error keeps its reserved call, even when Pi reports
+zero output tokens.
+
 The catalog exposes its current recommended model in `default_selection`. Global and project configuration snapshots carry the effective `modelSelection`, including a model identity, default flag, supported thinking levels and run controls, and the chosen settings. An unavailable selection has a null model and a typed reason; it occurs only when no account can run a model, or the configuration or catalog cannot be read. The host keeps a composer override for each saved chat in this app profile. When the composer sees that the selected model is hidden, removed or disconnected, it clears the override and uses the Loupist's default. Choosing the Default row also clears the override. [Chat composer](../ui/chat-composer.md#chat-composer).
 
 Each project snapshot can carry a `defaultModelChange` with previous and current identities. Refresh the project configuration when catalog or provider status changes, and acknowledge a displayed change by ID with `model_notice_ack`. The host retains the notice across reads and restart until acknowledgement. The global catalog stores this per-Loupist observation separately from the selected model, using the extensible `app_settings` key space.
@@ -316,7 +324,9 @@ providers; a keyless server gets a placeholder. An edit keeps the saved key unle
 a new one is entered; changing the address drops it. Removing signs it out,
 deletes the entry and drops its models. Upstage Solar is a preset: Rust tests the
 key against Upstage's fixed Chat Completions address and saves its `solar` chat
-models as a custom endpoint. Custom providers serve Chat and briefings; World
+models as a custom endpoint. Saving a custom endpoint sets each model's Pi
+`maxTokens` to 32,768. Previously saved entries receive this default on their
+next save. Custom providers serve Chat and briefings; World
 processing needs isolated inference and does not accept them.
 When Test gets a missing-path response, the sheet suggests `/v1` only for a
 server-root address; an address that already has a path gets guidance to check

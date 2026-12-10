@@ -25,7 +25,7 @@ Closing brackets and adjacent Korean particles stay with the citation, including
 when the answer inserts a space before the closing bracket.
 
 Post-answer surfaces use a two-tier layout below the answer body: Tier 1 (`.message-deliverable-shelf`)
-holds actionable handoff/schedule receipts, the finished Deep Research report card (matched by
+holds actionable handoff/schedule receipts, the primary Deep Research report card (matched by
 exact `(artifact_id, revision, digest)` while preserving every other artifact document or revision),
 confirmed delivered files (across native file tools and Python `writtenPaths`), and secondary outputs.
 Tier 2 (`.message-footer-bar`) combines the sources trigger (opening the docked Side Panel `Sources`
@@ -396,8 +396,8 @@ give the same input a live stream gives.
 | Phase | It holds while | The reader sees | The reader can |
 | --- | --- | --- | --- |
 | `waiting` | The reply runs and has no step, note or text yet | The reply's shell and the live line: Starting, then Thinking, with the clock | Stop; type a message for after the reply |
-| `working` | A step or note exists and the answer is not being written | The trail's one line counting steps, cards where their steps started, the live line naming the newest step or the last action | Stop, queue, guide; open the trail; open a filled card |
-| `writing` | The host writes text and no step runs | The answer arriving word by word; the live line reads Writing | Stop, queue, guide; select and copy what is written |
+| `working` | A step or note exists and the answer is not being written | The trail's one line counting steps, cards where their steps started, the live line naming the newest step or the last action | Stop, queue; open the trail; open a filled card |
+| `writing` | The host writes text and no step runs | The answer arriving word by word; the live line reads Writing | Stop, queue; select and copy what is written |
 | `saving` | The answer is stored and its Memory save is running | The whole answer with its sources and Copy; in that row one line: Saving to Memory | Read, copy, open citations; Skip saving; send the next message when the save waits on its own |
 | `saving_blocked` | The save waits for another conversation of the same Loupist | The same line, naming the conversation it waits for as a link | Open that conversation; Skip saving |
 | `done` | The reply is complete and no save is pending | The settled row and the trail's receipt | Everything a finished answer offers |
@@ -545,18 +545,12 @@ text wraps.
 
 | State | Shows | Keys |
 | --- | --- | --- |
-| Running, empty | Stop in the trailing slot, with Guide now disabled if delivery is pending | Esc stops |
-| Running, with text | Guide now (filled), Queue next beside it, Stop | Enter guides where available or queues attached context. ⌘Enter (Ctrl+Enter) queues. Shift+Enter starts a new line. Esc stops. |
+| Running, empty | Stop in the trailing slot | Esc stops |
+| Running, with text | Queue next and Stop | Enter or ⌘Enter (Ctrl+Enter) queues. Shift+Enter starts a new line. Esc stops. |
 | Stopping | Stop dimmed, ignoring presses, until the host confirms | — |
 | Saving on the stream | Skip saving in Stop's place; Enter queues until the save ends | Enter queues |
 
-The composer shows shortcut cues while a Research Session reply runs. A pending
-instruction is a right-aligned user bubble with a dashed outline and a queued
-caption. On Pi's delivery confirmation that bubble settles in place. The
-host's UTF-8 offset splits the reply around the instruction in both live and
-reopened threads. The final segment holds the turn footer and actions for the
-canonical answer. A rejected instruction leaves the timeline and returns to
-the [composer](chat-composer.md#chat-composer).
+In older transcripts, delivered instructions appear at their saved UTF-8 boundaries. The final answer segment holds the footer and actions for the full answer.
 
 ### Saving, and the end
 
@@ -710,7 +704,7 @@ account. An ineligible plan offers an API key, needs reconnect offers Reconnect,
 retry. The account kinds also set the [provider status](../runtime/providers.md#shared-providers-and-world-processing).
 A `model_gone` failure (404 `model_not_found`) prunes the model. Queued Bot
 inputs and host-started research sessions keep their pinned settings and report
-the failure. Other turns that have produced no text, tool call or accepted steer
+the failure. Other turns that have produced no text or tool call
 ask once more using the current default on a fresh cold Pi
 (`commands/chat_runtime/model_gone.rs`). The answer stores `replaced_model`
 and names the model that answered instead. While offline a banner

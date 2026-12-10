@@ -84,19 +84,6 @@
   opacity: 1;
   transition: opacity var(--gg-motion-fast), border-color var(--gg-motion-fast);
 }
-.message.user[data-steer-state="queued"] .message-content {
-  opacity: 0.78;
-  border: 1px dashed var(--gg-color-border-default);
-}
-.steer-meta {
-  margin: var(--gg-space-1) 0 0;
-  padding-inline: var(--gg-space-1);
-  color: var(--gg-color-text-tertiary);
-  font-size: var(--gg-text-caption);
-  line-height: var(--gg-leading-meta);
-  text-align: right;
-  overflow-wrap: anywhere;
-}
 /* token-exception: breakpoint; vars unsupported in query conditions */
 @container chat-reading (max-width: 480px) {
   .message.user[data-steer-state] { max-width: 90%; }
@@ -304,40 +291,9 @@ svg foreignObject .katex:has(> math) {
   gap: var(--gg-space-1);
 }
 
-.chat-pending-steer {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  height: var(--gg-size-control-xs);
-  padding: 0 var(--gg-space-2);
-  border: 1px solid var(--gg-color-border-default);
-  border-radius: var(--gg-radius-full);
-  background: var(--gg-color-bg-raised);
-  color: var(--gg-color-text-secondary);
-  font: inherit;
-  font-size: var(--gg-text-caption);
-  font-weight: var(--gg-weight-medium);
-  white-space: nowrap;
-  cursor: pointer;
-}
 
-.chat-pending-steer:hover:not(:disabled) {
-  border-color: var(--gg-color-border-strong);
-  background: var(--gg-color-bg-hover);
-  color: var(--gg-color-text-primary);
-}
 
-.chat-pending-steer:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
 
-.chat-pending-steer svg {
-  width: 12px;
-  height: 12px;
-  flex: none;
-}
 
 .chat-pending-more,
 .chat-pending-actions button {
@@ -814,6 +770,9 @@ svg foreignObject .katex:has(> math) {
 }
 
 .chat-progress-action {
+  margin: 0;
+  padding: 0;
+  border: 0;
   color: var(--gg-color-text-secondary);
 }
 
@@ -1393,7 +1352,8 @@ button.chat-progress-names:hover { text-decoration: underline; }
 
 .workspace-chat-title { display: flex; align-items: center; gap: var(--gg-space-2); min-width: 0; width: min(100%, calc(var(--gg-size-chat-column) + 2 * var(--chat-gutter, var(--gg-space-5)))); padding-inline: var(--chat-gutter, var(--gg-space-5)); box-sizing: border-box; }
 
-.chat-progress-inspect { display: inline-flex; align-items: center; gap: 6px; text-align: left; text-decoration: none; }
+/* WebKit keeps a native inline padding while appearance is `button`, so an inspectable verb sat ~6px right of a plain one. */
+.chat-progress-inspect { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 0; border: 0; background: none; font: inherit; line-height: inherit; text-align: left; text-decoration: none; appearance: none; -webkit-appearance: none; cursor: pointer; }
 .chat-progress-inspect:hover { text-decoration: underline; }
 .chat-progress-inspect svg { width: var(--gg-space-3); height: var(--gg-space-3); flex: none; }
 .chat-execution-detail { grid-column: 2 / -1; min-width: 0; margin: 2px 0 var(--gg-space-2); padding: 0 0 0 2px; border: 0; background: transparent; }
@@ -1503,12 +1463,15 @@ div.message-action-bar > .message-actions { margin-top: 0; }
 .trail-fold-now::before { content: "· "; color: var(--gg-color-text-tertiary); }
 .trail-group[data-running] > .trail-fold .trail-fold-label { color: var(--gg-color-text-primary); }
 .trail-run > .trail-fold .trail-fold-label { color: var(--gg-color-text-primary); }
-.trail-group-items, .trail-run-items { min-width: 0; display: grid; gap: 2px; margin: 2px 0 var(--gg-space-1) 7px; padding-left: var(--gg-space-4); }
+/* A lone step and an opened group's rows share one glyph column. The disclosure glyph sits after its chevron (space-3 + space-2); the rows under it use that same inset. */
+.trail-group-items, .trail-run-items { min-width: 0; display: grid; gap: 2px; margin: 2px 0 var(--gg-space-1) 0; margin-left: calc(var(--gg-space-3) + var(--gg-space-2) - var(--gg-space-4)); padding-left: var(--gg-space-4); }
 .trail-group-items[hidden], .trail-run-items[hidden], .trail-row[hidden] { display: none; }
 .trail-group[data-single] { padding-left: calc(var(--gg-space-3) + var(--gg-space-2)); }
 .trail-group[data-single] > .trail-row { min-height: var(--gg-size-control-sm); padding: 3px 0; }
 /* One anatomy for every kind: glyph, verb, object, quiet detail, state. A row wraps; nothing is cut. */
-.trail-row { align-items: start; }
+.trail-row { align-items: start; row-gap: 2px; }
+.trail-row > .chat-progress-failed-detail,
+.trail-row > .chat-progress-skipped-detail { grid-column: 2 / -1; margin: 0; padding: 0; }
 .trail-row .chat-progress-node { margin-top: 2px; }
 .trail-row .chat-progress-node .source-favicon { width: 13px; height: 13px; }
 .trail-row .chat-progress-target { overflow: visible; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; color: var(--gg-color-text-primary); }
@@ -1577,7 +1540,7 @@ div.message-footer-bar { min-height: var(--gg-size-control-md); height: auto; fl
 article[data-turn-message] > .turn-footer .message-action-bar > .message-actions { margin-inline-start: auto; align-self: flex-start; }
 .message-action-bar > details > summary { width: auto; padding: 0 2px; }
 .chat-draft-error, .chat-fork-recovery { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gg-space-2); margin: var(--gg-space-2) 0; padding: var(--gg-space-2) var(--gg-space-3); border: 1px solid var(--gg-color-border-default); border-radius: var(--gg-radius-sm); background: var(--gg-color-bg-raised); font-size: var(--gg-text-meta); color: var(--gg-color-text-secondary); }
-.chat-draft-error { border-color: color-mix(in srgb, var(--gg-color-warning) 45%, var(--gg-color-border-subtle)); color: var(--gg-color-text-primary); }
+.chat-draft-error { box-sizing: border-box; width: min(calc(100% - 2 * var(--chat-gutter, var(--gg-space-5))), var(--gg-size-chat-column)); margin-inline: auto; border-color: color-mix(in srgb, var(--gg-color-warning) 45%, var(--gg-color-border-subtle)); color: var(--gg-color-text-primary); }
 .message-outputs { display: flex; flex-wrap: wrap; gap: var(--gg-space-2); margin-top: var(--gg-space-3); }
 .message-output-card { display: flex; align-items: center; gap: var(--gg-space-2); min-width: 140px; max-width: 100%; padding: var(--gg-space-2) 10px; border: 1px solid var(--gg-color-border-subtle); border-radius: 10px; background: transparent; text-align: left; }
 .message-output-card span { min-width: 0; display: grid; }
@@ -1734,11 +1697,11 @@ article[data-turn-message] > .turn-footer .message-action-bar > .message-actions
 .model-menu-catalog { min-height: 60px; max-height: min(240px, 30dvh); overflow-y: auto; padding: var(--gg-space-1) 6px; flex: 1 1 auto; }
 .model-menu-catalog [role="menuitemradio"] { min-height: 34px; }
 .model-menu-catalog [aria-checked="true"] { background: var(--gg-color-bg-selected); color: var(--gg-color-text-primary); }
-.model-menu-name { flex: 1; min-width: 0; white-space: normal; }
-.model-menu-catalog small { font-size: var(--gg-text-caption); color: var(--gg-color-text-secondary); }
+.model-menu-name { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.model-menu-catalog small { flex-shrink: 0; font-size: var(--gg-text-caption); color: var(--gg-color-text-secondary); }
 .model-menu-options { padding: 0 6px var(--gg-space-2); flex: 0 1 auto; overflow-y: auto; min-height: 0; }
 .model-menu-current { display: block; margin-top: 3px; color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); font-weight: var(--gg-weight-regular); }
-.model-menu-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gg-space-1); }
+.model-menu-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: var(--gg-space-1); }
 .model-menu-choices [role="menuitemradio"] { border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-xs); font-size: var(--gg-text-meta); }
 .model-menu-choices [aria-checked="true"] { color: var(--gg-color-text-primary); background: var(--gg-color-bg-selected); border-color: color-mix(in srgb, var(--gg-color-text-primary) 35%, var(--gg-color-border-subtle)); }
 .model-menu-footer { flex: none; padding: 6px; border-top: 1px solid var(--gg-color-border-subtle); }
@@ -1977,16 +1940,11 @@ button.sent-image { cursor: zoom-in; }
 .lightbox-caption p > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gg-color-text-secondary); }
 .lightbox-error { color: var(--gg-color-negative); }
 
-/* Edit forks (X18): links to the other versions beside Edit, and a note above the composer while editing. */
-/* Under a user bubble: text controls on one right-aligned row, "Edit · Earlier version". */
+/* Historical versions remain accessible below the original sent message. */
 .message.user .message-action-bar { justify-content: flex-end; }
 .message.user .message-actions button { display: inline-flex; align-items: center; width: auto; padding: 0 var(--gg-space-1); white-space: nowrap; }
-/* Edit waits while a reply runs: a quiet label, not a broken control, so the global disabled fade stays off. */
-.message.user .message-actions button:disabled { color: var(--gg-color-text-tertiary); opacity: 1; cursor: default; background: transparent; }
 .message-actions .message-version-link { color: var(--gg-color-accent-ink); }
-.message-actions .message-version-link::before { content: "·"; margin-right: var(--gg-space-2); color: var(--gg-color-text-tertiary); }
-.chat-editing-note { display: flex; align-items: center; justify-content: space-between; gap: var(--gg-space-3); width: min(calc(100% - 2 * var(--chat-gutter, var(--gg-space-5))), var(--gg-size-chat-column)); margin: 0 auto var(--gg-space-2); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
-.chat-editing-note button { min-height: var(--gg-size-control-sm); padding: 0; border: 0; background: transparent; color: var(--gg-color-accent-ink); font: inherit; cursor: pointer; }
+.message-actions button + .message-version-link::before { content: "·"; margin-right: var(--gg-space-2); color: var(--gg-color-text-tertiary); }
 
 /* Approval card (D3): one read-only tool waits for the user's OK; it settles into one line. */
 .approval-cards { display: grid; gap: var(--gg-space-2); margin: var(--gg-space-2) 0 var(--gg-space-3); }
@@ -2103,10 +2061,13 @@ button.sent-image { cursor: zoom-in; }
 .message-run-state button { display: inline-flex; align-items: center; gap: var(--gg-space-1); }
 .message-run-state button svg { width: 14px; height: 14px; }
 .message-model-note { flex: 1 0 100%; margin: var(--gg-space-2) 0 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
-.model-notice-line { display: flex; align-items: center; gap: var(--gg-space-2); min-height: 28px; margin: 0 0 var(--gg-space-1); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
-.model-notice-line p { flex: 1 1 auto; min-width: 0; margin: 0; }
-.model-notice-change { padding: 0; border: 0; background: none; color: var(--gg-color-accent-ink); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+/* Same centered column as `.composer-shell`: the reading pane stretches its children, so a bare line sits flush on the sidebar. */
+.model-notice-line { display: flex; align-items: flex-start; gap: var(--gg-space-2); box-sizing: border-box; flex: 0 0 auto; width: min(calc(100% - 2 * var(--chat-gutter, var(--gg-space-5))), var(--gg-size-chat-column)); margin: 0 auto var(--gg-space-1); min-height: var(--gg-size-control-sm); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
+.model-notice-line p { display: flex; align-items: center; column-gap: var(--gg-space-1); flex: 1 1 auto; min-width: 0; min-height: var(--gg-size-control-sm); margin: 0; overflow-wrap: anywhere; }
+.model-notice-copy { min-width: 0; overflow-wrap: anywhere; }
+.model-notice-change { flex: none; padding: 0; border: 0; background: none; color: var(--gg-color-accent-ink); font: inherit; line-height: inherit; white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .model-notice-change:focus-visible { outline: 2px solid var(--gg-color-focus); outline-offset: 2px; border-radius: var(--gg-radius-xs); }
+.model-notice-line [data-slot="button"] { flex: none; }
 .model-notice-line [data-slot="button"] svg { width: 16px; height: 16px; }
 .model-menu-plan { flex: none; padding: var(--gg-space-1) var(--gg-space-3) var(--gg-space-2); }
 .provider-plan-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-1); margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }

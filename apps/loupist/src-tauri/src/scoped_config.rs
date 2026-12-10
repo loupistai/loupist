@@ -56,6 +56,7 @@ optional_config!(ConfigDocument {
     models: ModelsConfig,
     connectors: BTreeMap<String, BTreeMap<String, String>>,
     chat: ChatConfig,
+    world: WorldConfig,
     skills: BTreeMap<String, SkillConfig>,
     pi: PartialPiConfig,
     bot: BotConfig,
@@ -77,6 +78,12 @@ optional_config!(ChatConfig {
     use_memory: bool,
     update_memory: bool,
     deep_research_minutes: u32,
+});
+optional_config!(WorldConfig {
+    model_profile_id: String,
+    thinking_level: String,
+    run_options: BTreeMap<String, String>,
+    fallback_providers: Vec<String>,
 });
 optional_config!(SkillConfig { enabled: bool });
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -188,6 +195,14 @@ impl Default for ResolvedChatConfig {
         }
     }
 }
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ResolvedWorldConfig {
+    pub model_profile_id: Option<String>,
+    pub thinking_level: Option<String>,
+    pub run_options: BTreeMap<String, String>,
+    pub fallback_providers: Vec<String>,
+}
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ResolvedConfig {
@@ -206,6 +221,8 @@ pub struct ResolvedConfig {
     pub models: ResolvedModelsConfig,
     pub connectors: BTreeMap<String, BTreeMap<String, String>>,
     pub chat: ResolvedChatConfig,
+    #[serde(default)]
+    pub world: ResolvedWorldConfig,
     pub skills: BTreeMap<String, ResolvedSkillConfig>,
     pub pi: PiConfig,
 }
@@ -225,6 +242,7 @@ impl Default for ResolvedConfig {
             models: ResolvedModelsConfig::default(),
             connectors: BTreeMap::new(),
             chat: ResolvedChatConfig::default(),
+            world: ResolvedWorldConfig::default(),
             skills: crate::agent_harness::default_skill_ids()
                 .into_iter()
                 .map(|id| {
@@ -812,14 +830,19 @@ fn validate(config: &ConfigDocument, scope: &ConfigScope) -> Result<(), String> 
         }
     }
     if matches!(scope, ConfigScope::Project { .. })
-        && (config.appearance.is_some() || config.models.is_some() || config.connectors.is_some())
+        && (config.appearance.is_some()
+            || config.models.is_some()
+            || config.connectors.is_some()
+            || config.world.is_some())
     {
         let section = if config.appearance.is_some() {
             "appearance"
         } else if config.models.is_some() {
             "models"
-        } else {
+        } else if config.connectors.is_some() {
             "connectors"
+        } else {
+            "world"
         };
         return Err(format!(
             "{section} is only supported in global configuration"
@@ -947,6 +970,39 @@ fn validate(config: &ConfigDocument, scope: &ConfigScope) -> Result<(), String> 
             for (key, value) in options {
                 bounded(key, "chat.run_options key", 128)?;
                 bounded(value, "chat.run_options value", 512)?;
+            }
+        }
+    }
+    if let Some(world) = &config.world {
+        if let Some(id) = world
+            .model_profile_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+        {
+            bounded(id, "world.model_profile_id", 512)?;
+        }
+        if let Some(level) = &world.thinking_level {
+            if !crate::providers::catalog::PI_THINKING_LEVELS.contains(&level.as_str()) {
+                return Err("world.thinking_level is not a supported thinking level".into());
+            }
+        }
+        if let Some(options) = &world.run_options {
+            if options.len() > 64 {
+                return Err("world.run_options exceeds 64 entries".into());
+            }
+            for (key, value) in options {
+                bounded(key, "world.run_options key", 128)?;
+                bounded(value, "world.run_options value", 512)?;
+            }
+        }
+        if let Some(fallbacks) = &world.fallback_providers {
+            if fallbacks.len() > 32 {
+                return Err("world.fallback_providers exceeds 32 entries".into());
+            }
+            for provider in fallbacks {
+                if !crate::providers::catalog::valid_provider_id(provider) {
+                    return Err("world.fallback_providers contains an invalid provider id".into());
+                }
             }
         }
     }
@@ -1253,6 +1309,19 @@ fn validate_unset(path: &[String], scope: &ConfigScope) -> Result<(), CommandErr
                 && (path.len() == 1 || path.len() == 2 && path[1] == "hidden_model_profile_ids")
         }
         "connectors" => matches!(scope, ConfigScope::Global) && path.len() <= 3,
+        "world" => {
+            matches!(scope, ConfigScope::Global)
+                && (path.len() == 1
+                    || path.len() == 2
+                        && [
+                            "model_profile_id",
+                            "thinking_level",
+                            "run_options",
+                            "fallback_providers",
+                        ]
+                        .contains(&path[1].as_str())
+                    || path.len() == 3 && path[1] == "run_options")
+        }
         "chat" => {
             path.len() == 1
                 || path.len() == 2
@@ -1494,30 +1563,89 @@ pub fn set_model_visible(
     model_profile_id: &str,
     visible: bool,
 ) -> Result<(), CommandError> {
-    let snapshot = read_scope(global_root, None, ConfigScope::Global)?;
-    let mut ids = snapshot.effective.models.hidden_model_profile_ids;
-    ids.retain(|id| id != model_profile_id);
-    if !visible {
-        ids.push(model_profile_id.to_owned());
-    }
-    ids.sort();
-    ids.dedup();
-    update_scope(
-        global_root,
-        None,
-        &ConfigUpdateRequest {
-            scope: ConfigScope::Global,
-            expected_revision: snapshot.revision,
-            set: ConfigDocument {
-                models: Some(ModelsConfig {
-                    hidden_model_profile_ids: Some(ids),
-                }),
-                ..Default::default()
+    set_models_visible(global_root, &[model_profile_id.to_owned()], visible)
+}
+
+pub fn set_models_visible(
+    global_root: &Path,
+    model_profile_ids: &[String],
+    visible: bool,
+) -> Result<(), CommandError> {
+    loop {
+        let snapshot = read_scope(global_root, None, ConfigScope::Global)?;
+        let mut ids = snapshot.effective.models.hidden_model_profile_ids;
+        for model_profile_id in model_profile_ids {
+            ids.retain(|id| id != model_profile_id);
+            if !visible {
+                ids.push(model_profile_id.clone());
+            }
+        }
+        ids.sort();
+        ids.dedup();
+        match update_scope(
+            global_root,
+            None,
+            &ConfigUpdateRequest {
+                scope: ConfigScope::Global,
+                expected_revision: snapshot.revision,
+                set: ConfigDocument {
+                    models: Some(ModelsConfig {
+                        hidden_model_profile_ids: Some(ids),
+                    }),
+                    ..Default::default()
+                },
+                unset: Vec::new(),
             },
-            unset: Vec::new(),
-        },
-    )?;
-    Ok(())
+        ) {
+            Err(error) if error.code == crate::app::CommandErrorCode::Conflict => continue,
+            result => return result.map(|_| ()),
+        }
+    }
+}
+
+pub fn read_world_config(global_root: &Path) -> Result<ResolvedWorldConfig, CommandError> {
+    Ok(resolve(global_root, None)?.world)
+}
+
+pub fn write_world_config(
+    global_root: &Path,
+    edit: impl Fn(&mut ResolvedWorldConfig),
+) -> Result<ResolvedWorldConfig, CommandError> {
+    loop {
+        let snapshot = read_scope(global_root, None, ConfigScope::Global)?;
+        let mut config = snapshot.effective.world;
+        edit(&mut config);
+        let mut unset = vec![vec!["world".into(), "run_options".into()]];
+        if config.model_profile_id.is_none() {
+            unset.push(vec!["world".into(), "model_profile_id".into()]);
+        }
+        if config.thinking_level.is_none() {
+            unset.push(vec!["world".into(), "thinking_level".into()]);
+        }
+        let set = ConfigDocument {
+            world: Some(WorldConfig {
+                model_profile_id: config.model_profile_id.clone(),
+                thinking_level: config.thinking_level.clone(),
+                run_options: Some(config.run_options.clone()),
+                fallback_providers: Some(config.fallback_providers.clone()),
+            }),
+            ..Default::default()
+        };
+        match update_scope(
+            global_root,
+            None,
+            &ConfigUpdateRequest {
+                scope: ConfigScope::Global,
+                expected_revision: snapshot.revision,
+                set,
+                unset,
+            },
+        ) {
+            Err(error) if error.code == crate::app::CommandErrorCode::Conflict => continue,
+            Ok(updated) => return Ok(updated.effective.world),
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 #[cfg(test)]

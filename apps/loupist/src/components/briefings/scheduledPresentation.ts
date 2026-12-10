@@ -5,7 +5,7 @@ import { connectionText } from "@/lib/connectionCopy";
 import { isWindowsPlatform } from "@/lib/platform";
 import type { ChatToolRefusal } from "../../contracts/chat";
 import type { SkippedTool } from "../../contracts/scheduled";
-import type { LearningBudget, LearningProgram, LearningScope, TaskTrigger, WatchPreset } from "../../contracts/generated";
+import type { LearningBudget, LearningProgram, LearningScope, TriggerDryRun, TriggerErrorCode, TaskTrigger, WatchPreset } from "../../contracts/generated";
 import { formatDate, formatDateTime, formatNumber, formatRelative, formatTime } from "@/i18n/format";
 import type { ScheduledCadence, ScheduledTaskListItem } from "../../types";
 import factChangesPreset from "../../../agent/watch-presets/fact-changes.json";
@@ -170,12 +170,17 @@ export function metDryRunDays<T extends { outcome: string }>(days: readonly T[])
   return days.filter(day => day.outcome === "met");
 }
 
+export function failedTriggerTest(dry: TriggerDryRun | undefined): boolean {
+  return dry !== undefined && (dry.today_outcome !== "met" && dry.today_outcome !== "not_met"
+    || dry.error_code != null || (dry.error?.trim().length ?? 0) > 0);
+}
+
 /** The pinned version and hash a check can approve, or null until a dry run passes. */
 export function canApproveTrigger(trigger: TaskTrigger): { version: number; sha256: string } | null {
   const dry = trigger.pending ? trigger.pending.test : trigger.proposal_test;
+  const expiry = (trigger.pending ? trigger.pending.configuration : trigger)?.expires_at_ms;
   const ok = Boolean(
-    dry?.scores && !dry.error
-    && (dry.today_outcome === "met" || dry.today_outcome === "not_met")
+    (expiry === undefined || expiry > Date.now()) && dry?.scores && !failedTriggerTest(dry)
     && (!trigger.pending || trigger.pending.configuration),
   );
   if (!ok) return null;
@@ -376,7 +381,16 @@ const hostTriggerErrors = new Map(Object.entries(resources.en.briefings.schedule
   .map(([key, message]) => [message, key as TriggerErrorKey] as const));
 
 /** Translate standard host errors, including those stored by earlier versions. */
-export function localizeTriggerError(error: string | null | undefined): string {
+export function localizeTriggerError(error: string | null | undefined, code?: TriggerErrorCode): string {
+  if (code) {
+    const keys = {
+      refused_tool: "refusedTool", timeout: "timeout", evaluation_timeout: "evaluationTimeout",
+      output_too_large: "outputTooLarge", incomplete: "incomplete", no_result: "noResult",
+      invalid_result: "invalidResult", state_too_large: "stateTooLarge", unsourced_figure: "unsourcedFigure",
+      rate_limited: "rateLimited", unavailable: "unavailable", stale: "stale", script_error: "scriptError",
+    } as const satisfies Record<TriggerErrorCode["kind"], TriggerErrorKey>;
+    return i18n.t(`briefings:schedule.checkError.${keys[code.kind]}`, code.kind === "refused_tool" ? { tool: code.tool } : {});
+  }
   const message = error?.trim() ?? "";
   const key = hostTriggerErrors.get(message);
   return key ? i18n.t(`briefings:schedule.checkError.${key}`) : message;
@@ -412,7 +426,7 @@ export function taskRowOutcome(
   const evaluation = task.trigger?.last;
   if (evaluation && (!task.latest_run || evaluation.at_ms > task.latest_run.started_at_ms)) {
     const label = i18n.t(`briefings:schedule.checkOutcome.${evaluation.outcome}`);
-    const reading = localizeTriggerReading(evaluation.reading) || (evaluation.outcome === "error" ? localizeTriggerError(evaluation.error) : "");
+    const reading = (evaluation.error_code || evaluation.outcome === "error" ? localizeTriggerError(evaluation.error, evaluation.error_code) : "") || localizeTriggerReading(evaluation.reading, evaluation.evidence);
     const text = reading ? `${label} · ${reading}` : label;
     return evaluation.outcome === "error" ? { text, failed: true } : { text };
   }

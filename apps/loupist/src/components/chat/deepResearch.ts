@@ -1,6 +1,6 @@
 import i18n from "@/i18n";
 import { formatNumber } from "@/i18n/format";
-import type { ChatDeepResearch, ChatSendRequest, ChatStreamEvent, DeepResearchMinutes } from "../../contracts/chat";
+import type { ChatArtifactRef, ChatDeepResearch, ChatMessage, ChatSendRequest, DeepResearchMinutes, TurnBudget } from "../../contracts/chat";
 import type { ComposerChip } from "../../chat/composerChips";
 import { removeTextSpans, type ComposerInlineReference, type TextSpan } from "../../chat/composerInlineReferences";
 import { explicitSkillMentionSpans, type ProtectedTextRange } from "../../chat/composerMentions";
@@ -27,12 +27,21 @@ export const DEFAULT_DEEP_RESEARCH_MINUTES: DeepResearchMinutes = 30;
 /** Composer request field: the time limit chosen on the chip. */
 export type DeepResearchRequest = NonNullable<ChatSendRequest["deepResearch"]>;
 /** Stream event `turn_budget`: when the turn's clock started and how long it may run. */
-export type TurnBudget = Extract<ChatStreamEvent, { type: "turn_budget" }>["budget"];
+export type { TurnBudget };
 export type DeepOutcome = ChatDeepResearch["outcome"];
 /** The stored reply's `deep` object. Absent means an ordinary reply. */
 export type DeepReply = ChatDeepResearch;
 /** How a message is deep research: a new request with the chip's limit, or Continue, whose message the host composes. */
 export type DeepResearchSend = NonNullable<ChatSubmission["deepResearch"]>;
+
+export function deepReport(message?: ChatMessage | null) {
+  if (!message?.deep) return undefined;
+  const documents = message.artifact_refs?.filter(ref => ref.kind === "markdown") ?? [];
+  const ref = message.deep.primaryReportRef;
+  if (ref) return documents.find(doc => doc.artifact_id === ref.artifact_id && doc.revision === ref.revision && doc.digest === ref.digest);
+  // Older completed replies did not identify their primary report.
+  return message.deep.outcome === "finished" && documents.length === 1 ? documents[0] : undefined;
+}
 
 const OUTCOMES: readonly DeepOutcome[] = ["finished", "limit", "stopped", "failed"];
 
@@ -215,10 +224,20 @@ export function deepResearchAvailability({ accountConnected }: { accountConnecte
 export const deepResearchChipLabel = (minutes: DeepResearchMinutes) => t("deep.chip", { minutes: formatNumber(minutes) });
 export const deepResearchOptionLabel = (minutes: DeepResearchMinutes) => t("deep.option", { minutes: formatNumber(minutes) });
 
-/** The header's clock: elapsed time against the limit, and whether the limit has passed. */
+/** The header's clock: elapsed time against the limit (excluding paused intervals), and whether the limit has passed. */
 export function deepResearchClock(budget: TurnBudget, nowMs: number) {
-  const elapsedMs = Math.max(0, nowMs - budget.startedAtMs);
-  return { elapsedMs, overLimit: elapsedMs >= budget.limitMs, fraction: budget.limitMs > 0 ? Math.min(1, elapsedMs / budget.limitMs) : 1 };
+  const paused = budget.pausedAtMs != null;
+  const effectiveNow = budget.pausedAtMs ?? nowMs;
+  const pausedMs = Math.max(0, budget.pausedMs ?? 0);
+  const elapsedMs = budget.elapsedMs == null
+    ? Math.max(0, effectiveNow - budget.startedAtMs - pausedMs)
+    : budget.elapsedMs + (paused ? 0 : Math.max(0, nowMs - (budget.receivedAt ?? nowMs)));
+  return {
+    elapsedMs,
+    overLimit: elapsedMs >= budget.limitMs,
+    fraction: budget.limitMs > 0 ? Math.min(1, elapsedMs / budget.limitMs) : 1,
+    paused,
+  };
 }
 
 export type DeepAfter = {
@@ -259,17 +278,26 @@ export function researchQuestion(text: string): string {
  * The user message that started the research that ended at `replyIndex`: a run of
  * Continues leads back over the unfinished deep research replies before it.
  */
-export function deepResearchQuestion(messages: ReadonlyArray<{ role: string; content: string; deep?: unknown }>, replyIndex: number): string | undefined {
-  let question: string | undefined;
-  for (let index = replyIndex - 1; index >= 0; index -= 1) {
-    const message = messages[index]!;
-    if (message.role === "user") { question = message.content; continue; }
-    if (message.role !== "assistant") continue;
-    const earlier = parseDeepReply(message.deep);
-    if (!earlier || earlier.outcome === "finished") break;
+type AncestryMessage = { id?: string; role: string; content: string; steer?: boolean; continued_from?: string };
+
+function researchOrigin(messages: readonly AncestryMessage[], replyIndex: number) {
+  let index = replyIndex;
+  while (--index >= 0) {
+    const request = messages[index]!;
+    if (request.role === "assistant") return undefined;
+    if (request.role !== "user" || request.steer) continue;
+    if (!request.continued_from) return request;
+    const parent = messages.findIndex(m => m.id === request.continued_from && m.role === "assistant");
+    if (parent < 0 || parent >= index) return undefined;
+    index = parent;
   }
-  return question === undefined ? undefined : researchQuestion(question) || undefined;
 }
+
+export function deepResearchOrigin(source_thread_id: string, messages: readonly AncestryMessage[], replyIndex: number, report_artifact_ref: ChatArtifactRef | undefined) {
+  const request = researchOrigin(messages, replyIndex);
+  return request?.id ? { source_thread_id, origin_user_message_id: request.id, report_artifact_ref } : undefined;
+}
+
 
 /**
  * The request Keep learning about this sends Bot, as Learn about this does: the

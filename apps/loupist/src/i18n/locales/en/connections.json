@@ -180,6 +180,14 @@
     "allConnections": "All connections",
     "readyToUse": "Ready to use",
     "needsAttention": "Needs attention",
+    "marketFilter": "Market",
+    "market": {
+      "all": "All",
+      "global": "Global",
+      "korea": "Korea",
+      "us": "US",
+      "crypto": "Crypto"
+    },
     "searchConnections": "Search connections",
     "clearSearch": "Clear search",
     "filterConnectionsByAccess": "Filter connections by access",

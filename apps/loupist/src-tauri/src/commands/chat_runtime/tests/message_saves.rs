@@ -163,14 +163,8 @@ impl Fixture {
 
     /// Another conversation's reader; saves wait for it until it is dropped.
     fn reader(&self) -> RunRegistration {
-        let (control, _) = chat_control_channel();
         self.state
-            .register_chat_run(
-                "reader".into(),
-                LOUPIST.into(),
-                "research-reader".into(),
-                control,
-            )
+            .register_chat_run("reader".into(), LOUPIST.into(), "research-reader".into())
             .unwrap()
     }
 
@@ -252,15 +246,9 @@ impl Fixture {
         };
         let ask = self.ask(index, &text);
         let run_id = format!("reply-run-{index}");
-        let (control, _) = chat_control_channel();
         let registration = self
             .state
-            .register_chat_run(
-                run_id.clone(),
-                LOUPIST.into(),
-                self.thread_id.clone(),
-                control,
-            )
+            .register_chat_run(run_id.clone(), LOUPIST.into(), self.thread_id.clone())
             .expect("the conversation takes its next message");
         assert!(self
             .state
@@ -371,7 +359,7 @@ impl Fixture {
                 progress: &mut progress,
                 failure: &mut failure,
                 content: format!("Answer {index}."),
-                instructions: Vec::new(),
+
                 sealed_cache,
                 task_pins: &[],
                 task_update_memory: true,
@@ -610,18 +598,6 @@ async fn history_rewrites_wait_for_a_pending_save_and_try_again_still_works_afte
     failed.status = ChatMessageStatus::Error;
     fixture.append(failed);
 
-    let branch = |message_id: &str| {
-        records::branch_chat(
-            &fixture.state,
-            crate::commands::types::ChatBranchRequest {
-                loupist_id: LOUPIST.into(),
-                thread_id: fixture.thread_id.clone(),
-                message_id: message_id.into(),
-                position: None,
-                content: None,
-            },
-        )
-    };
     let switch = || {
         records::switch_version(
             &fixture.state,
@@ -647,11 +623,6 @@ async fn history_rewrites_wait_for_a_pending_save_and_try_again_still_works_afte
     let delete =
         || records::delete_chat_session(&fixture.state, LOUPIST, &fixture.thread_id, |_| Ok(()));
     let before = fixture.stored();
-    assert_eq!(
-        branch("ask-0").unwrap_err().code,
-        "conflict",
-        "editing its request"
-    );
     assert_eq!(
         switch().unwrap_err().code,
         "conflict",
@@ -692,7 +663,6 @@ async fn history_rewrites_wait_for_a_pending_save_and_try_again_still_works_afte
     first.saved().await;
     assert_eq!(fixture.receipt(&first).status, MemoryUpdateStatus::Applied);
     assert!(rate(&first.message_id).is_ok());
-    assert!(branch("ask-0").is_ok());
     drop(app);
 }
 
@@ -770,14 +740,12 @@ async fn a_kill_keeps_two_pending_answers_and_stops_the_newer_turn_at_reopen() {
     second.stream_ended().await;
     // A newer turn had stored its request when the app was killed.
     fixture.ask(2, "Ask 2");
-    let (control, _) = chat_control_channel();
     let newer = fixture
         .state
         .register_chat_run(
             "reply-run-2".into(),
             LOUPIST.into(),
             fixture.thread_id.clone(),
-            control,
         )
         .unwrap();
     for reply in [first, second] {
@@ -1014,7 +982,7 @@ fn a_receipt_written_meanwhile_is_kept_under_the_next_user_message() {
         .replace_chat(&expected, &receipted)
         .unwrap();
     let mut chat = next(&expected);
-    saves::append_after_receipts(&fixture.state, &expected, &mut chat, None).unwrap();
+    saves::append_after_receipts(&fixture.state, &expected, &mut chat, |_| Ok(()), None).unwrap();
     let stored = fixture.stored();
     assert_eq!(stored, chat);
     assert_eq!(
@@ -1026,7 +994,7 @@ fn a_receipt_written_meanwhile_is_kept_under_the_next_user_message() {
     // Any other change keeps the conflict.
     let mut chat = next(&expected);
     assert_eq!(
-        saves::append_after_receipts(&fixture.state, &expected, &mut chat, None)
+        saves::append_after_receipts(&fixture.state, &expected, &mut chat, |_| Ok(()), None)
             .unwrap_err()
             .code,
         "conflict"

@@ -6,7 +6,7 @@ import { ModelSelectionMenu } from "./ModelSelectionMenu";
 const providers: ModelProviderOption[] = [{
   id: "provider", label: "Provider", credential_label: "API key", description: "",
   api_key: true, oauth: null, credential_source: "saved", recommended: false,
-  group: "more", console_url: null, sign_in_flow: null, billing_note: null,
+  group: "more", console_url: null, sign_in_flow: null, billing_note: null, supports_isolated_inference: true,
   status: { state: "connected", credential_kind: "api_key", notice: null, last_limit_at_ms: null, connected_at_ms: null, used_by: { schedules: 0, chat_default: false, world_models: 0 } },
 }];
 
@@ -23,6 +23,17 @@ function renderMenu() {
     onSelectionChange={onSelectionChange} />);
   return onSelectionChange;
 }
+
+it("opens downward and keeps a long model name intact", async () => {
+  const user = userEvent.setup();
+  const longName = "아주긴모델이름".repeat(12);
+  render(<ModelSelectionMenu models={[{ ...models[0], id: "long", name: longName, model: "provider/very-long-model-id-that-must-wrap" }]} providers={providers} side="bottom"
+    selection={{ model_profile_id: "long", thinking_level: "low", run_options: {} }} onSelectionChange={vi.fn()} />);
+  await user.click(screen.getByRole("button", { name: new RegExp(longName) }));
+  const dialog = screen.getByRole("dialog", { name: "Available models" });
+  expect(dialog).toHaveAttribute("data-side", "bottom");
+  expect(dialog.querySelector(".model-menu-name")).toHaveTextContent(longName);
+});
 
 it("selects a filtered model from search with the keyboard", async () => {
   const [entryKey, firstResult, nextKey, selected] = ["ArrowDown", "Research fast", "ArrowDown", "Research deep"];

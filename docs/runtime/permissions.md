@@ -41,7 +41,7 @@ A verified World link opened with **Look into it** starts at ThisTurn on the
 ordinary Session surface. It keeps the same tool policy as a user-started
 Session, subject to that exposure and the host's exclusion of `ask_user`.
 Rust applies the receipt before the broker or Pi starts. No host-started
-research run can ask a question; the user can open it and steer it instead.
+research run can ask a question; the user can open it and queue a follow-up.
 
 Only the actual stored user request supplies user-typed sites. The Bot's note
 and the World link's names and relationships are context. A later interactive
@@ -266,6 +266,11 @@ Tauri attaches it to every page it serves from `tauri://`, so a signed build enf
 | `style-src` | `'self' 'unsafe-inline'` | The bundle's stylesheets and React's `style` attributes. |
 | `connect-src` | `ipc: http://ipc.localhost` | The Tauri bridge only. The page fetches nothing else; Rust reads the web. |
 
+Tauri adds a nonce to the launch document's inline stylesheet. With a nonce in
+`style-src`, Chromium blocks dynamically inserted, unnonced style elements.
+The Vite build extracts the styles shipped inside `force-graph` and
+`float-tooltip` into the World canvas chunk's same-origin stylesheet.
+
 The renderer creates no object URLs. A file the user picks, drops or pastes is read once with
 `FileReader` into a `data:` URL, which is its preview, its saved draft copy and what `chat_send`
 receives (`prompt-input.tsx`); a `blob:` image or a `fetch` of a `blob:` URL is blocked. Code does not
@@ -275,7 +280,9 @@ entry points) and Vega charts use the expression interpreter (`ast: true`).
 Desktop `tauri dev` loads the Vite server directly and Tauri attaches the policy only to its own
 `tauri://` responses, so a development window, the native suites on Vite and the design preview run with
 no policy at all. The release renderer (`apps/loupist/e2e/release-renderer.mjs`) serves the built pages
-with this exact policy, plus a `report-uri` that changes no source, and fails a run on any violation:
+with the configured policy plus a `report-uri` and fails a run on any violation.
+To check the World preview against WebView2's additional style restriction,
+serve the built preview with `style-src-elem 'self'` as well.
 the web gate's `release-policy` step (Chrome, core scenarios) and `npm run test:native:release`
 (WKWebView, [Release renderer](../../apps/loupist/e2e/README.md#release-renderer)). Run both when the
 policy or what the renderer loads changes. Add a source only when a feature cannot work without it,

@@ -212,17 +212,10 @@ export class MockBotInbox {
     }
   }
 
-  pauseForStop(runId: string) {
-    const run = this.state.run_activities.get(runId);
-    if (run?.kind === "chat" && run.target === `home-${run.loupist_id}`) {
-      this.hold(run.loupist_id, "reply_stopped");
-    }
-  }
-
   observe(owner: string, event: ChatStreamEvent) {
     if (this.disposed || !this.homes.has(owner)) return;
     if (event.type === "completed" || event.type === "aborted" || event.type === "error") {
-      if (event.type !== "completed") this.hold(owner, event.type === "aborted" ? "reply_stopped" : "reply_failed");
+      if (event.type === "error") this.hold(owner, "reply_failed");
       this.wake(owner);
     }
   }
@@ -322,8 +315,8 @@ export class MockBotInbox {
         state: type === "completed" ? "completed" : type === "aborted" ? "stopped" : "failed",
         ...(syntheticAnswer && observedAnswerId ? { answer_id: observedAnswerId } : {}),
       });
-      if (type !== "completed") {
-        this.hold(owner, type === "aborted" ? "reply_stopped" : "reply_failed");
+      if (type === "error") {
+        this.hold(owner, "reply_failed");
       }
       this.wake(owner);
     };

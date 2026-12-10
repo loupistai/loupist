@@ -12,7 +12,7 @@ const status = (overrides: Partial<ProviderStatusView> = {}): ProviderStatusView
 });
 const provider = (id: string, overrides: Partial<ModelProviderOption>): ModelProviderOption => ({
   id, label: id, credential_label: "", description: "", api_key: true, oauth: null, credential_source: "saved", recommended: false,
-  group: "more", console_url: null, sign_in_flow: null, billing_note: null, status: status({ credential_kind: "api_key" }), ...overrides,
+  group: "more", console_url: null, sign_in_flow: null, billing_note: null, supports_isolated_inference: true, status: status({ credential_kind: "api_key" }), ...overrides,
 });
 
 const catalog: ModelCatalog = {
@@ -198,6 +198,173 @@ it("lets a ChatGPT sign-in bring its own models instead of loading them alongsid
   expect(screen.queryByText("Could not load ChatGPT models")).toBeNull();
 });
 
+it("shows or hides a provider's models with one batch call", async () => {
+  const user = userEvent.setup();
+  const props = panelProps();
+  props.onSetProviderModelsVisibility = vi.fn().mockResolvedValue(catalog);
+  render(<ModelSettingsPanel {...props} />);
+  const card = screen.getByRole("article", { name: "ChatGPT" });
+  await user.click(within(card).getByRole("button", { name: /Models \(1\)/u }));
+  await user.click(within(card).getByRole("button", { name: "Show all" }));
+  expect(props.onSetProviderModelsVisibility).toHaveBeenCalledExactlyOnceWith({ provider: "openai", visible_in_chat: true });
+  expect(props.onUpdateModelVisibility).not.toHaveBeenCalled();
+});
+
+it("keeps the World default on a subscription and adds a metered key only after an explicit opt-in", async () => {
+  const user = userEvent.setup();
+  const props = panelProps();
+  const anthropic = provider("anthropic", { label: "Anthropic", status: status() });
+  props.catalog = {
+    ...catalog,
+    providers: [
+      { ...catalog.providers[0], status: status({ state: "needs_reconnect" }) },
+      anthropic,
+      { ...catalog.providers[1], credential_source: "environment", status: status({ credential_kind: "environment" }) },
+    ],
+  };
+  const view = {
+    primaryProvider: "openai", modelProfileId: "openai/retired", thinkingLevel: "low", runOptions: { effort: "low" }, fallbackProviders: [] as string[],
+    resolved: { modelProfileId: "openai/model", thinkingLevel: "low", runOptions: { effort: "low" } },
+  };
+  props.bridge.worldDefaultsGet = vi.fn(async () => structuredClone(view));
+  props.bridge.worldDefaultsSet = vi.fn(async (request) => {
+    if (request.fallbackProviders) view.fallbackProviders = [...request.fallbackProviders];
+    if (request.modelProfileId !== undefined) view.modelProfileId = request.modelProfileId || null;
+    return structuredClone(view);
+  });
+  render(<ModelSettingsPanel {...props} />);
+  const card = await screen.findByRole("region", { name: "World processing default" });
+  expect(card).toHaveTextContent("Current: openai/retired");
+  expect(within(card).getByText("Subscription")).toBeVisible();
+  expect(card).toHaveTextContent("World processing is waiting on ChatGPT.");
+  expect(card).toHaveTextContent("This allows future World requests across all Loupists");
+  await user.click(within(card).getByRole("button", { name: "Prefer Anthropic as app-wide fallback · Subscription" }));
+  expect(props.bridge.worldDefaultsSet).toHaveBeenCalledWith({
+    fallbackProviders: ["anthropic"],
+  });
+  await user.selectOptions(within(card).getByRole("combobox", { name: "Add a fallback account" }), "xai");
+  expect(card).toHaveTextContent("Adding this account allows metered charges for future World requests across all Loupists.");
+  await user.click(within(card).getByRole("button", { name: "Add" }));
+  expect(props.bridge.worldDefaultsSet).toHaveBeenLastCalledWith(expect.objectContaining({ fallbackProviders: ["anthropic", "xai"] }));
+  await user.selectOptions(within(card).getByRole("combobox", { name: "World model" }), "openai/model");
+  expect(props.bridge.worldDefaultsSet).toHaveBeenLastCalledWith({ modelProfileId: "openai/model" });
+});
+
+it("moves only this provider's chosen World models to Auto when disconnect asks, and skips that when the box stays clear", async () => {
+  const user = userEvent.setup();
+  const props = panelProps();
+  props.catalog = structuredClone(catalog);
+  props.catalog.providers[0].status.used_by.world_models = 2;
+  props.catalog.models.push({ ...catalog.models[0], id: "xai/model", provider: "xai", name: "Grok" });
+  const settings = {
+    a: { worldModelChoice: "chosen", helperModelProfileId: "openai/model" },
+    b: { worldModelChoice: "chosen", helperModelProfileId: "xai/model" },
+  };
+  props.bridge.loupistList = vi.fn(async () => [{ id: "a" }, { id: "b" }]) as never;
+  props.bridge.knowledgeGraphSettingsGet = vi.fn(async ({ loupistId }: { loupistId: string }) => ({ settings: settings[loupistId as "a" | "b"] })) as never;
+  props.bridge.knowledgeGraphSettingsSet = vi.fn(async () => ({})) as never;
+  render(<ModelSettingsPanel {...props} />);
+  const card = screen.getByRole("article", { name: "ChatGPT" });
+  await user.click(within(card).getByRole("button", { name: "More actions for ChatGPT" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Disconnect ChatGPT" }));
+  const dialog = await screen.findByRole("dialog", { name: "Disconnect ChatGPT?" });
+  const move = within(dialog).getByRole("checkbox", { name: /Move affected Loupists to Auto/ });
+  expect(move).not.toBeChecked();
+  await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => expect(props.onDisconnect).toHaveBeenCalledWith("openai"));
+  expect(props.bridge.loupistList).not.toHaveBeenCalled();
+});
+
+it("moves a Loupist that pinned this provider's World model to Auto before disconnecting", async () => {
+  const user = userEvent.setup();
+  const props = panelProps();
+  props.catalog = structuredClone(catalog);
+  props.catalog.providers[0].status.used_by.world_models = 2;
+  props.catalog.models.push({ ...catalog.models[0], id: "xai/model", provider: "xai", name: "Grok" });
+  const settings = {
+    a: { worldModelChoice: "chosen", helperModelProfileId: "openai/model" },
+    b: { worldModelChoice: "chosen", helperModelProfileId: "xai/model" },
+    c: { worldModelChoice: "recommended", helperModelProfileId: "openai/model" },
+  };
+  props.bridge.loupistList = vi.fn(async () => [{ id: "a" }, { id: "b" }, { id: "c" }]) as never;
+  props.bridge.knowledgeGraphSettingsGet = vi.fn(async ({ loupistId }: { loupistId: string }) => ({ settings: settings[loupistId as "a" | "b" | "c"] })) as never;
+  props.bridge.knowledgeGraphSettingsSet = vi.fn(async () => ({})) as never;
+  render(<ModelSettingsPanel {...props} />);
+  await user.click(within(screen.getByRole("article", { name: "ChatGPT" })).getByRole("button", { name: "More actions for ChatGPT" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Disconnect ChatGPT" }));
+  const dialog = await screen.findByRole("dialog", { name: "Disconnect ChatGPT?" });
+  await user.click(within(dialog).getByRole("checkbox", { name: /Move affected Loupists to Auto/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => expect(props.onDisconnect).toHaveBeenCalledWith("openai"));
+  expect(props.bridge.knowledgeGraphSettingsSet).toHaveBeenCalledExactlyOnceWith({
+    loupistId: "a", settings: { worldModelChoice: "recommended", helperModelProfileId: "openai/model" },
+  });
+});
+
+it("does not disconnect when moving chosen World models fails", async () => {
+  const user = userEvent.setup();
+  const props = panelProps();
+  props.catalog = structuredClone(catalog);
+  props.catalog.providers[0].status.used_by.world_models = 1;
+  props.bridge.loupistList = vi.fn(async () => [{ id: "a" }]) as never;
+  props.bridge.knowledgeGraphSettingsGet = vi.fn(async () => { throw new Error("offline"); }) as never;
+  props.bridge.knowledgeGraphSettingsSet = vi.fn() as never;
+  render(<ModelSettingsPanel {...props} />);
+  await user.click(within(screen.getByRole("article", { name: "ChatGPT" })).getByRole("button", { name: "More actions for ChatGPT" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Disconnect ChatGPT" }));
+  const dialog = await screen.findByRole("dialog", { name: "Disconnect ChatGPT?" });
+  await user.click(within(dialog).getByRole("checkbox", { name: /Move affected Loupists to Auto/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("offline");
+  expect(props.onDisconnect).not.toHaveBeenCalled();
+});
+
+it.each(["needs_reconnect", "plan_limit"] as const)("starts the requested provider’s reconnect flow for %s", async issue => {
+  const props = panelProps();
+  props.catalog = structuredClone(catalog);
+  const option = props.catalog.providers[1];
+  if (issue === "needs_reconnect") option.status.state = issue;
+  else option.status.notice = { kind: issue, at_ms: 1 };
+  const consumed = vi.fn();
+  render(<ModelSettingsPanel {...props} reconnectProvider={option.id} onReconnectProviderConsumed={consumed} />);
+  expect(await screen.findByRole("dialog", { name: /xAI/ })).toBeVisible();
+  expect(consumed).toHaveBeenCalledOnce();
+});
+
+it("reports completed migrations and resumes after a later write fails on a retired pin", async () => {
+  const props = panelProps();
+  props.catalog = structuredClone(catalog);
+  props.catalog.providers[0].status.used_by.world_models = 2;
+  const moved = new Set<string>();
+  const order: string[] = [];
+  const owners = ["Alpha", "Beta"];
+  props.bridge.loupistList = vi.fn(async () => owners.map(name => ({ id: name, name }))) as never;
+  props.bridge.knowledgeGraphSettingsGet = vi.fn(async ({ loupistId }) => {
+    order.push("read " + loupistId);
+    return { helperProvider: "openai", settings: { helperModelProfileId: "retired", worldModelChoice: moved.has(loupistId) ? "recommended" : "chosen" } };
+  }) as never;
+  let fail = true;
+  props.bridge.knowledgeGraphSettingsSet = vi.fn(async ({ loupistId }) => {
+    order.push("write " + loupistId);
+    if (loupistId === "Beta" && fail) throw new Error("write failed");
+    moved.add(loupistId);
+  }) as never;
+  const user = userEvent.setup();
+  render(<ModelSettingsPanel {...props} />);
+  await user.click(screen.getByRole("button", { name: "More actions for ChatGPT" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Disconnect ChatGPT" }));
+  const dialog = await screen.findByRole("dialog", { name: "Disconnect ChatGPT?" });
+  await user.click(within(dialog).getByRole("checkbox", { name: /Move affected Loupists to Auto/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("Already moved to Auto: Alpha");
+  expect(order).toEqual(["read Alpha", "read Beta", "write Alpha", "write Beta"]);
+  expect(props.onDisconnect).not.toHaveBeenCalled();
+  fail = false;
+  await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => expect(props.onDisconnect).toHaveBeenCalledWith("openai"));
+  expect(order.slice(4)).toEqual(["read Alpha", "read Beta", "write Beta"]);
+});
+
 it("words a busy model load in the reader's language and offers to try again", async () => {
   const user = userEvent.setup();
   const props = panelProps();
@@ -376,4 +543,127 @@ it("updates individual and bulk model visibility against the bridge contract on 
     "google-antigravity/gemini-2.5-flash",
     "google-antigravity/gemini-2.5-pro",
   ]);
+});
+
+it("routes Google Antigravity Hide all / Show all through setProviderModelsVisibility and keeps a reconnecting card actionable", async () => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const initialCatalog = await bridge.modelCatalogGet();
+  const pro = {
+    ...initialCatalog.models[0]!,
+    id: "google-antigravity/gemini-2.5-pro",
+    provider: "google-antigravity",
+    model: "gemini-2.5-pro",
+    name: "Gemini 2.5 Pro",
+  };
+  const flash = {
+    ...initialCatalog.models[0]!,
+    id: "google-antigravity/gemini-2.5-flash",
+    provider: "google-antigravity",
+    model: "gemini-2.5-flash",
+    name: "Gemini 2.5 Flash",
+  };
+  const googleCatalog: ModelCatalog = {
+    ...initialCatalog,
+    providers: [],
+    custom_providers: [],
+    models: [pro, flash],
+    hidden_model_profile_ids: [],
+  };
+  Object.assign(bridge, { modelCatalog: structuredClone(googleCatalog) });
+  const batchSpy = vi.spyOn(bridge, "setProviderModelsVisibility");
+  const baseProps = panelProps();
+  let latestCatalog = googleCatalog;
+  const { rerender } = render(
+    <ModelSettingsPanel
+      {...baseProps}
+      bridge={bridge}
+      catalog={latestCatalog}
+      onSetProviderModelsVisibility={async (request) => {
+        latestCatalog = await bridge.setProviderModelsVisibility(request);
+        return latestCatalog;
+      }}
+    />,
+  );
+
+  const card = screen.getByRole("article", { name: "Google Antigravity" });
+  await user.click(within(card).getByRole("button", { name: /Models \(2\)/u }));
+  await user.click(within(card).getByRole("button", { name: "Hide all" }));
+  expect(batchSpy).toHaveBeenCalledWith({ provider: "google-antigravity", visible_in_chat: false });
+  expect(latestCatalog.hidden_model_profile_ids).toEqual([
+    "google-antigravity/gemini-2.5-flash",
+    "google-antigravity/gemini-2.5-pro",
+  ]);
+
+  rerender(
+    <ModelSettingsPanel
+      {...baseProps}
+      bridge={bridge}
+      catalog={latestCatalog}
+      onSetProviderModelsVisibility={async (request) => {
+        latestCatalog = await bridge.setProviderModelsVisibility(request);
+        return latestCatalog;
+      }}
+    />,
+  );
+  await user.click(within(card).getByRole("button", { name: "Show all" }));
+  expect(batchSpy).toHaveBeenCalledWith({ provider: "google-antigravity", visible_in_chat: true });
+  expect(latestCatalog.hidden_model_profile_ids).toEqual([]);
+
+  // After `invalidate_models` clears models during an incomplete reconnect, the card stays
+  // visible, Needs-you Reconnect opens its sheet, and Disconnect stays available in More actions.
+  const onReconnectProviderConsumed = vi.fn();
+  const onDisconnect = vi.fn(async () => latestCatalog);
+  const reconnectingCatalog: ModelCatalog = {
+    ...initialCatalog,
+    providers: [{
+      id: "google-antigravity",
+      label: "Google Antigravity",
+      credential_label: "Google account",
+      description: "Connect your personal Google subscription through the official Antigravity client.",
+      api_key: false,
+      oauth: null,
+      credential_source: "missing",
+      supports_isolated_inference: true,
+      recommended: false,
+      group: "sign_in",
+      console_url: null,
+      sign_in_flow: null,
+      billing_note: null,
+      status: {
+        state: "needs_reconnect",
+        credential_kind: "plan",
+        connected_at_ms: Date.UTC(2026, 9, 31, 9, 0),
+        notice: null,
+        last_limit_at_ms: null,
+        used_by: { chat_default: false, world_models: 0, schedules: 0 },
+      },
+    }],
+    custom_providers: [],
+    models: [],
+    hidden_model_profile_ids: [],
+  };
+  rerender(
+    <ModelSettingsPanel
+      {...baseProps}
+      bridge={bridge}
+      catalog={reconnectingCatalog}
+      reconnectProvider="google-antigravity"
+      onReconnectProviderConsumed={onReconnectProviderConsumed}
+      onDisconnect={onDisconnect}
+    />,
+  );
+  expect(onReconnectProviderConsumed).toHaveBeenCalledOnce();
+  const connectSheet = await screen.findByRole("dialog", { name: "Google Antigravity" });
+  expect(connectSheet).toHaveAttribute("data-connect-sheet", "google-antigravity");
+  await user.click(within(connectSheet).getByRole("button", { name: "Close" }));
+  const recoveryCard = screen.getByRole("article", { name: "Google Antigravity" });
+  expect(recoveryCard).toHaveAttribute("data-state", "needs_reconnect");
+  await user.click(within(recoveryCard).getByRole("button", { name: "More actions for Google Antigravity" }));
+  const disconnectItem = await screen.findByRole("menuitem", { name: "Disconnect Google Antigravity" });
+  expect(disconnectItem).not.toHaveAttribute("aria-disabled", "true");
+  await user.click(disconnectItem);
+  const dialog = await screen.findByRole("dialog", { name: "Disconnect Google Antigravity?" });
+  await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+  expect(onDisconnect).toHaveBeenCalledWith("google-antigravity");
 });

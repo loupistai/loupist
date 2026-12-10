@@ -1,12 +1,12 @@
 //! Pi RPC handling for one Chat turn. The chat loop keeps select, cancellation,
 //! and the provider watchdog; this module applies one provider payload.
 use super::answer::AnswerStream;
-use super::controls::{ControlBinding, PiControls};
 use super::progress::emit_chat_phase;
 use super::*;
 
 pub(super) enum PiRpcStep {
     Continue { arm_commentary: bool },
+    RecoverLengthTool,
     Break,
 }
 
@@ -19,9 +19,6 @@ pub(super) struct PiRpcTurn<'a> {
     pub aborted: &'a mut bool,
     pub terminal_completion_claimed: &'a mut bool,
     pub failure: &'a mut Option<String>,
-    pub controls: &'a mut PiControls,
-    pub control_binding: &'a ControlBinding<'a>,
-    pub instructions: &'a mut Vec<AcceptedChatControl>,
     pub first_text_ms: &'a mut Option<u64>,
     pub answer_text_ms: &'a mut Option<u64>,
     pub generation_ms: &'a mut Option<u64>,
@@ -37,6 +34,7 @@ pub(super) struct PiRpcTurn<'a> {
     pub pi: &'a mut PiProcess,
     pub app_state: &'a AppState,
     pub prompt_request_id: u64,
+    pub length_tool_recovery_attempted: bool,
     pub chat_started_at: Instant,
     pub setup_ms: u64,
     pub resumed: bool,
@@ -52,9 +50,6 @@ pub(super) async fn apply_pi_rpc(turn: PiRpcTurn<'_>, payload: &Value) -> PiRpcS
         aborted,
         terminal_completion_claimed,
         failure,
-        controls,
-        control_binding,
-        instructions,
         first_text_ms,
         answer_text_ms,
         generation_ms,
@@ -70,22 +65,12 @@ pub(super) async fn apply_pi_rpc(turn: PiRpcTurn<'_>, payload: &Value) -> PiRpcS
         pi,
         app_state,
         prompt_request_id,
+        length_tool_recovery_attempted,
         chat_started_at,
         setup_ms,
         resumed,
     } = turn;
     let mut arm_commentary = false;
-    if let Some(control) = controls.observe_boundary(payload) {
-        let offset = super::answer::instruction_boundary(content);
-        match control_binding.deliver(control, offset) {
-            Ok(receipt) => instructions.push(receipt),
-            Err(error) => {
-                *failure = Some(error.message);
-                let _ = pi.abort().await;
-                return PiRpcStep::Break;
-            }
-        }
-    }
     match payload.get("type").and_then(Value::as_str) {
         Some("message_start") => {
             let mut answer = AnswerStream {
@@ -455,18 +440,25 @@ pub(super) async fn apply_pi_rpc(turn: PiRpcTurn<'_>, payload: &Value) -> PiRpcS
                         Err(error) => *failure = Some(error.message),
                     }
                 }
+                Err(crate::pi::response::LENGTH_LIMIT)
+                    if !length_tool_recovery_attempted
+                        && assistant_capture.saw_truncated_tool
+                        && content.trim().is_empty()
+                        && finalize::interrupted_answer_text(
+                            assistant_capture.has_interrupted_draft(),
+                            progress,
+                        )
+                        .is_none() =>
+                {
+                    return PiRpcStep::RecoverLengthTool;
+                }
                 Err(message) => *failure = Some(message.into()),
             }
             return PiRpcStep::Break;
         }
         Some("response") => {
             if let Some(request_id) = payload.get("id").and_then(Value::as_u64) {
-                if let Some(control) = controls.response(payload) {
-                    control_binding.reject(
-                        control,
-                        "Pi did not queue the instruction for model context",
-                    );
-                } else if request_id == prompt_request_id
+                if request_id == prompt_request_id
                     && payload.get("success").and_then(Value::as_bool) == Some(false)
                 {
                     // A provider-controlled error may echo request or

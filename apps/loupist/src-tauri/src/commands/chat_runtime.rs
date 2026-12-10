@@ -5,7 +5,6 @@ mod acp_launch;
 mod acp_stream;
 mod answer;
 mod completion;
-mod controls;
 pub(crate) mod deep_research;
 mod finalize;
 mod launch;
@@ -21,10 +20,6 @@ mod stream;
 mod terminal;
 mod watchdog;
 
-#[cfg(test)]
-pub(super) use controls::deliver_fixture_chat_control;
-pub(crate) use controls::replay_chat_control;
-use controls::{reject_queued_chat_controls, remap_steering_offsets};
 pub(super) use pi_launch::*;
 pub(crate) use saves::publish_message_update;
 pub(super) use terminal::*;
@@ -52,10 +47,6 @@ use crate::{
     agent_harness::{self, AgentHarnessSnapshot},
     app::{AppState, CommandError, CommandErrorCode},
     broker::{start_tool_broker, tool_broker_endpoint},
-    chat::control::{
-        chat_control_channel, AcceptedChatControl, ChatControlError, ChatControlReceiver,
-        ChatControlRequest,
-    },
     chat::execution_session::ChatExecutionSession,
     chat::progress::{ChatProgress, ChatProgressOperation, ChatProgressProjection},
     chat::turn::ChatTurnResources,
@@ -84,10 +75,9 @@ use super::{
     new_id, now_ms, require_text,
     tool_executor::{AppToolExecutor, ToolCapture},
     types::{
-        memory_ref_dto, ChatControlModeDto, ChatControlReceiptDto, ChatControlRequestDto,
-        ChatPerformanceDto, ChatRunPhase, ChatSendRequest, ChatSessionCacheStatusDto,
-        ChatStreamEvent, ChatWatchRequest, ChatWatchSnapshot, InteractiveChatSendRequest,
-        RunStarted,
+        memory_ref_dto, ChatPerformanceDto, ChatRunPhase, ChatSendRequest,
+        ChatSessionCacheStatusDto, ChatStreamEvent, ChatWatchRequest, ChatWatchSnapshot,
+        InteractiveChatSendRequest, RunStarted,
     },
     MAX_CHAT_OUTPUT_BYTES, MAX_PROMPT_BYTES,
 };
@@ -116,6 +106,7 @@ pub(crate) struct ChatEventSink {
     pub(crate) eval_native_read: Option<Arc<EvalNativeReadCallback>>,
     pub(in crate::commands) price_setup_connect_failed: Option<Arc<std::sync::atomic::AtomicBool>>,
     send: Arc<ChatEventCallback>,
+    checkpoint_plan: Option<Arc<PlanCheckpoint>>,
     baseline: Option<Arc<ChatBaselineCallback>>,
     evidence: Arc<std::sync::Mutex<Vec<crate::commands::types::ChatEvidenceViewDto>>>,
     tool_refusals: Arc<std::sync::Mutex<Vec<crate::domain::ChatToolRefusal>>>,
@@ -141,6 +132,8 @@ pub(crate) struct ChatEventSink {
     deep_research: Arc<std::sync::Mutex<Option<crate::domain::DeepResearchTurn>>>,
 }
 
+type PlanCheckpoint = dyn Fn(&str) -> Result<(), ()> + Send + Sync;
+
 type ProviderOutcomeCallback =
     dyn Fn(&crate::providers::catalog::ExecutionModelLock, Option<ChatFailureKind>) + Send + Sync;
 
@@ -158,6 +151,7 @@ impl ChatEventSink {
             price_setup_connect_failed: None,
             send: Arc::new(send),
             baseline: None,
+            checkpoint_plan: None,
             evidence: Arc::default(),
             schedules: Arc::default(),
             tool_refusals: Arc::default(),
@@ -193,6 +187,13 @@ impl ChatEventSink {
     }
 
     pub(crate) fn send(&self, event: ChatStreamEvent) -> Result<(), ()> {
+        if let (Some(checkpoint), ChatStreamEvent::ProgressPatch { patch, .. }) =
+            (&self.checkpoint_plan, &event)
+        {
+            if let Some(plan) = &patch.active_plan_path {
+                checkpoint(plan)?;
+            }
+        }
         if let ChatStreamEvent::Schedule { receipt, .. } = &event {
             let mut receipts = self
                 .schedules
@@ -675,40 +676,6 @@ fn elapsed_millis(started_at: Instant) -> u64 {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn chat_steer(
-    request: ChatControlRequestDto,
-    state: State<'_, AppState>,
-) -> Result<ChatControlReceiptDto, CommandError> {
-    let loupist_id = require_text(&request.loupist_id, "Loupist", 512)?;
-    let thread_id = require_text(&request.thread_id, "Chat thread", 512)?;
-    if thread_id == crate::chat::home::home_thread_id(&loupist_id) {
-        return Err(CommandError::invalid(
-            "Send a follow-up message in Bot. Use a Research Session to guide a running reply.",
-        ));
-    }
-    let prompt = require_text(&request.prompt, "prompt", MAX_PROMPT_BYTES)?;
-    let run_id = validated_chat_run_id(&request.expected_run_id)?;
-    let client_id = require_text(&request.client_id, "instruction ID", 256)?;
-    let accepted = state
-        .submit_chat_control(&loupist_id, &thread_id, &run_id, client_id, prompt.clone())
-        .await?;
-    chat_control_receipt(accepted, prompt)
-}
-
-fn chat_control_receipt(
-    accepted: AcceptedChatControl,
-    prompt: String,
-) -> Result<ChatControlReceiptDto, CommandError> {
-    Ok(ChatControlReceiptDto {
-        message_id: accepted.message_id,
-        prompt,
-        created_at: iso_time(accepted.created_at_ms)?,
-        mode: ChatControlModeDto::Steer,
-        steering: accepted.steering,
-    })
-}
-
-#[tauri::command(rename_all = "snake_case")]
 pub async fn chat_send(
     request: InteractiveChatSendRequest,
     on_event: Channel<ChatStreamEvent>,
@@ -757,7 +724,6 @@ pub(crate) struct ChatAdmission {
     loupist_id: String,
     thread_id: String,
     registration: RunRegistration,
-    controls: ChatControlReceiver,
     pub(crate) bot_inbox: Option<Arc<crate::chat::bot_inbox::Claim>>,
     pub(crate) untrusted_text: bool,
     /// The scheduled run this turn is; its request is then the task's, not the user's.
@@ -824,12 +790,10 @@ impl ChatAdmission {
         let run_id = validated_chat_run_id(run_id)?;
         require_text(loupist_id, "Loupist", 512)?;
         require_text(thread_id, "Chat thread", 512)?;
-        let (control, controls) = chat_control_channel();
         let registration = state.register_chat_workload(
             run_id.clone(),
             loupist_id.to_owned(),
             thread_id.to_owned(),
-            control,
             background,
         )?;
         Ok(Self {
@@ -838,7 +802,6 @@ impl ChatAdmission {
             loupist_id: loupist_id.to_owned(),
             thread_id: thread_id.to_owned(),
             registration,
-            controls,
             bot_inbox: None,
             untrusted_text: false,
             scheduled: None,
@@ -1157,9 +1120,6 @@ pub fn chat_retry_last(
 #[tauri::command(rename_all = "snake_case")]
 pub async fn chat_abort(run_id: String, state: State<'_, AppState>) -> Result<(), CommandError> {
     validated_chat_run_id(&run_id)?;
-    if let Some(owner) = state.run_coordinator.active_home_owner(&run_id)? {
-        crate::chat::bot_inbox::pause_for_stop(&state, &owner, &run_id)?;
-    }
     state.cancel_run(&run_id, RunKind::Chat).await
 }
 
@@ -1195,7 +1155,8 @@ fn classify_turn_failure(error: &CommandError, fallback: ChatFailureKind) -> Cha
         crate::pi::provider_failure::OTHER | "Pi rejected the prompt" => {
             ChatFailureKind::ProviderError
         }
-        "Pi assistant response reached its length limit"
+        crate::pi::response::LENGTH_LIMIT
+        | acp_stream::TOKEN_LIMIT
         | "Pi assistant message exceeded its output limit" => ChatFailureKind::OutputLimit,
         reason if reason.starts_with("Pi stopped before the turn settled") => {
             ChatFailureKind::PiExited

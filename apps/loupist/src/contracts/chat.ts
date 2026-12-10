@@ -157,6 +157,9 @@ export type ChatArtifactPayload =
       kind: "markdown";
       schema: "loupist-markdown/1";
       markdown: string;
+      number_checks?: NumberCheck[];
+      checks_overflow?: boolean;
+      draft?: boolean;
     }
   | {
       kind: "chart";
@@ -211,6 +214,7 @@ export type ChatArtifactVersion = Wire.ChatArtifactVersion;
 export type ChatArtifactRestoreRequest = Wire.ChatArtifactRestoreRequest;
 
 export type ChatArtifactView = {
+  missing_evidence_ids?: string[];
   artifact: ChatArtifact;
   revision: ChatArtifactRevision;
   chart_dataset: ChartDataset | null;
@@ -318,14 +322,12 @@ export type ChatSaveChangedEvent = Omit<Wire.ChatSaveChangedEvent, "message"> & 
 export type ChatMessage = HostPostRecords & Pick<Wire.ChatMessageDto,
   "id" | "role" | "content" | "created_at" | "research_session_id" | "research_sessions" | "handoff_note" | "handoff_action" | "scheduled" |
   "itemOutcomes" | "pendingSave" | "pendingSaveReason" | "saveGeneration" |
-  "tool_refusals" | "failure_kind" | "retry_after_seconds" | "steer" | "steering" | "offline_reads" |
-  "replaced_model" | "unsaved_theses" | "as_of" | "number_checks" | "as_of_report" | "placeholder" | "deep" | "historical_selections" | "retry_context"
+  "tool_refusals" | "failure_kind" | "retry_after_seconds" | "steer" | "continued_from" | "steering" | "delivered_instructions" | "steering_offsets" | "offline_reads" |
+  "replaced_model" | "unsaved_theses" | "as_of" | "number_checks" | "checks_overflow" | "as_of_report" | "placeholder" | "deep" | "historical_selections" | "retry_context"
 > & Partial<Pick<Wire.ChatMessageDto, "feedback" | "host_composed">> & {
   status?: Wire.ChatMessageDto["status"] | "streaming";
-  /** Live reply identity and instructions confirmed by the host stream. */
+  /** Live reply identity. */
   run_id?: string;
-  delivered_instructions?: ChatControlReceipt[];
-  steering_offsets?: Extract<Wire.ChatStreamEvent, { type: "completed" }>["steering_offsets"];
   memory_refs?: MemoryRef[];
   lens_receipts?: import("./memory").LensReceipt[];
   evidence_refs?: ChatEvidenceRef[];
@@ -417,7 +419,6 @@ export type ChatVersionSummary = {
 };
 
 /** `position` and `content` find a just-sent message that still carries the renderer's own id. */
-export type ChatBranchRequest = { loupist_id: string; thread_id: string; message_id: string; position?: number; content?: string };
 export type ChatVersionSwitchRequest = Wire.ChatVersionSwitchRequest;
 
 export type LoupistWorkspace = {
@@ -468,26 +469,23 @@ export type ChatSendRequest = {
   pins?: ChatKnowledgePin[];
   selected_artifact?: ChatArtifactSelection;
   replace_last_exchange?: ChatRetryIntent;
-  edit_message_id?: string;
   /** The limit for a request that selects the `deep-research` Skill; absent uses Chat defaults. */
   deepResearch?: { minutes: DeepResearchMinutes };
 };
 
 export type DeepResearchMinutes = 15 | 30 | 60;
 /** When a deep research reply's clock started and how long it may run (`turn_budget` stream event). */
-export type TurnBudget = Wire.TurnBudget;
+export type TurnBudget = Wire.TurnBudget & { receivedAt?: number };
 /** A deep research reply's frozen limit and how it ended; absent on an ordinary reply. */
 export type ChatDeepResearch = Wire.ChatDeepResearch;
 /** The composer's current choices for Continue; the host composes the message. */
 export type ChatDeepResearchContinueRequest = Wire.ChatDeepResearchContinueRequest;
 
-export type ChatControlRequest = Wire.ChatControlRequestDto;
 export type ChatControlReceipt = Wire.ChatControlReceiptDto;
 
 /** One event on a Chat run's stream, as the renderer reads it (`ChatStreamEvent` in Rust). */
 export type ChatStreamEvent =
   | { type: "started"; run_id: string }
-  | Extract<Wire.ChatStreamEvent, { type: "instruction" }>
   | { type: "stream_reset"; run_id: string }
   | { type: "memory"; run_id: string; memories: MemoryRef[] }
   | { type: "schedule"; run_id: string; receipt: ScheduleReceipt }
@@ -513,7 +511,7 @@ export type ChatStreamEvent =
     }
   | { type: "progress_patch"; run_id: string; patch: ChatProgressPatch }
   /** A deep research reply's frozen time limit, at its start. */
-  | { type: "turn_budget"; run_id: string; budget: TurnBudget }
+  | { type: "turn_budget"; run_id: string; budget: Wire.TurnBudget }
   | { type: "phase"; run_id: string; phase: ChatRunPhase }
   | Extract<Wire.ChatStreamEvent, { type: "saving" }>
   | {
@@ -551,6 +549,7 @@ export type ChatStreamEvent =
       replaced_model?: string;
       as_of?: string;
       number_checks?: NumberCheck[];
+      checks_overflow?: boolean;
       as_of_report?: AsOfReport;
     }
   | { type: "aborted"; run_id: string }
@@ -578,7 +577,7 @@ export type {
 } from "./generated";
 
 export type BotInboxDraft = Omit<ChatSendRequest,
-  "run_id" | "loupist_id" | "thread_id" | "replace_last_exchange" | "edit_message_id">;
+  "run_id" | "loupist_id" | "thread_id" | "replace_last_exchange">;
 export type BotInboxSubmitRequest = Omit<Wire.BotInboxSubmitRequest, "draft"> & { draft: BotInboxDraft };
 
 export type ChatWatchRequest = Wire.ChatWatchRequest;

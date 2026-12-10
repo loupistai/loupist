@@ -21,8 +21,35 @@ const FAILURE_KINDS = new Set([
 ]);
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const DIAGNOSTIC_STOP_REASONS = new Set(["stop", "length", "toolUse", "error", "aborted"]);
+const ACCOUNT_REFUSED_STATUSES = new Set([401, 402, 403, 429]);
+const RETRY_HEADERS = new Set([
+  "retry-after",
+  "retry-after-ms",
+  "x-ratelimit-reset-requests",
+  "x-ratelimit-reset-tokens",
+  "anthropic-ratelimit-requests-reset",
+  "anthropic-ratelimit-tokens-reset",
+  "anthropic-ratelimit-input-tokens-reset",
+  "anthropic-ratelimit-output-tokens-reset",
+]);
+const MAX_RETRY_HEADER_BYTES = 128;
 // Rust classifies at most this much of the provider's error text.
 const MAX_PROVIDER_ERROR_CHARS = 8192;
+
+function extractRetryHeaders(headers) {
+  if (!headers || typeof headers.get !== "function") return null;
+  const extracted = {};
+  let count = 0;
+  for (const key of RETRY_HEADERS) {
+    const raw = headers.get(key);
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim();
+    if (!trimmed || Buffer.byteLength(trimmed) > MAX_RETRY_HEADER_BYTES) continue;
+    extracted[key] = trimmed;
+    count++;
+  }
+  return count > 0 ? extracted : null;
+}
 
 function reportDiagnostic(observer, diagnostic) {
   if (!observer) return;
@@ -122,18 +149,27 @@ function modelJsonText(text, api) {
   return text.slice(headerEnd + 1, -3).trim();
 }
 
-function failedReply(dispatched, kind, message) {
+function failedReply(dispatched, kind, message, { httpStatus = null, timedOut = false, retryHeaders = null } = {}) {
   const failure_kind = FAILURE_KINDS.has(kind) ? kind : "provider_failure";
   const usage = message ? usageOf(message) : {};
-  const disposition = dispatched ? "uncertain" : "not_sent";
-  const text = dispatched
-    ? "The model response was incomplete, invalid, cancelled, or unavailable after dispatch. Automatic retry is disabled."
-    : "The model request could not be dispatched.";
+  const accountRefused = dispatched
+    && ACCOUNT_REFUSED_STATUSES.has(httpStatus)
+    && !(usage.output > 0)
+    && !message?.content?.some((part) => part.text || part.thinking || part.type === "toolCall")
+    && !timedOut
+    && failure_kind !== "cancelled";
+  const disposition = !dispatched ? "not_sent" : accountRefused ? "account_refused" : "uncertain";
+  const text = !dispatched
+    ? "The model request could not be dispatched."
+    : accountRefused
+      ? "The provider refused this request before processing it."
+      : "The model response was incomplete, invalid, cancelled, or unavailable after dispatch. Automatic retry is disabled.";
   return {
     disposition,
     body: { status: disposition, message: text, failure_kind },
     usage: Object.keys(usage).length ? usage : null,
     failure_kind,
+    ...(retryHeaders ? { retry_headers: retryHeaders } : {}),
   };
 }
 
@@ -157,6 +193,7 @@ export async function runProviderInference(ctx, request, { signal, onDispatch = 
   let stopReason = null;
   let providerError = null;
   let providerMessage = null;
+  let retryHeaders = null;
   const diagnose = (kind) => reportDiagnostic(onDiagnostic, {
     type: "inference_diagnostic", phase, failure_kind: kind,
     dispatched, cancelled: cancellation.aborted,
@@ -199,6 +236,7 @@ export async function runProviderInference(ctx, request, { signal, onDispatch = 
         dispatched = true;
         const response = await send(url, { ...init, signal: cancellation });
         httpStatus = Number.isInteger(response.status) && response.status >= 100 && response.status <= 599 ? response.status : null;
+        if (httpStatus === 429 || httpStatus === 503) retryHeaders = extractRetryHeaders(response.headers);
         return boundedResponse(response, cancellation);
       },
     }).result();
@@ -229,7 +267,7 @@ export async function runProviderInference(ctx, request, { signal, onDispatch = 
     const timedOut = deadline.aborted && cancellation.reason === deadline.reason;
     const kind = timedOut ? "timed_out" : failureKind ?? (cancellation.aborted ? "cancelled" : "provider_failure");
     diagnose(kind);
-    const failed = failedReply(dispatched, kind, providerMessage);
+    const failed = failedReply(dispatched, kind, providerMessage, { httpStatus, timedOut, retryHeaders });
     return providerError ? { ...failed, provider_error: providerError } : failed;
   }
 }

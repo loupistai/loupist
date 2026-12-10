@@ -73,6 +73,8 @@ export function ThreadHandoff({ message, loupistName }: { message: ChatMessage; 
         <h3 className="thread-handoff-title">{handoff.title}</h3>
         {open.failed && <p className="inline-error" role="alert">{t("link.sessionUnavailable")}</p>}
         {preview ? <p className="thread-delivery-text thread-handoff-preview">{preview}</p> : null}
+        {handoff.answerUnavailable && <p className="thread-delivery-source">{t("thread.answerUnavailable")}</p>}
+        {handoff.digestUnavailable && <p className="thread-delivery-source">{t("thread.digestUnavailable")}</p>}
         {skippedSavedKeys && <p className="thread-delivery-source">{skippedSavedKeys}</p>}
         <MemorySaveWarning reason={skipped} items={handoff.discardedMemoryItems} />
         {reason ? <p className="thread-delivery-text" data-stop-reason={reason}>{t(`thread.stopped.${reason}`)}</p> : null}

@@ -8,8 +8,7 @@ use super::stream::StreamedChatTurn;
 use super::*;
 use crate::chat::activity::ActivityRecorder;
 
-pub(super) async fn finalize_chat_turn(mut turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
-    reject_queued_chat_controls(&mut turn.chat_controls);
+pub(super) async fn finalize_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
     let notification = turn
         .capture
         .surface
@@ -65,9 +64,10 @@ fn research_notification_text(
 
 async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
     // Bound in reverse of the field order. Locals drop in reverse, so once the
-    // reply is terminal the link receivers, sink and Stop/steer channels drop
+    // reply is terminal the link receivers, sink and Stop channel drop
     // before the tool capture, and the run lease (turn resources) after it.
     let LaunchedChatTurn {
+        connector_seal,
         gone_retry: _,
         carried_progress: _,
         continue_plan_path: _,
@@ -88,7 +88,6 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
         app_state,
         capture,
         activity_recorder,
-        chat_controls: _chat_controls,
         runtime,
         cancel: _cancel,
         card_rx: _card_rx,
@@ -107,7 +106,6 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
         aborted,
         terminal_completion_claimed,
         mut failure,
-        instructions,
         first_text_ms,
         answer_text_ms,
         generation_ms,
@@ -126,6 +124,7 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
             final_text: None,
             steering_offsets: None,
             number_checks: None,
+            checks_overflow: false,
             save_activity: Some(crate::chat::progress::ChatSaveActivity {
                 started_at_ms: save_started_at_ms,
                 finished_at_ms: None,
@@ -176,6 +175,76 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
         harness: &harness,
     };
 
+    let mut drafts = Vec::new();
+    let connections = capture.turn_taint.connection_ids();
+    let eligible = (aborted || failure.is_some())
+        && task_use_memory
+        && task_update_memory
+        && runtime_settled
+        && !capture.as_of_turn()
+        && !capture.turn_taint.memory_blocked()
+        && on_event.deep_research(ChatMessageStatus::Aborted).is_some();
+    let guards = if eligible {
+        super::pending_save::connection_guards(
+            &app_state,
+            &task_loupist_id,
+            connections.iter().map(String::as_str).collect(),
+        )
+        .ok()
+        .flatten()
+    } else {
+        None
+    };
+    if guards.is_some() {
+        let evidence = capture.evidence_refs.lock().await.clone();
+        for mut commit in capture.artifacts.lock().await.clone() {
+            if let crate::chat::artifacts::ChatArtifactPayload::Markdown { draft, .. } =
+                &mut commit.revision.payload
+            {
+                *draft = true;
+                if commit.artifact.current_revision > 1 {
+                    commit.artifact.id = new_id("artifact");
+                    commit.artifact.current_revision = 1;
+                    commit.artifact.created_at_ms = commit.artifact.updated_at_ms;
+                    commit.revision.artifact_id.clone_from(&commit.artifact.id);
+                    commit.revision.revision = 1;
+                }
+                if capture
+                    .check_report(&mut commit.revision, &evidence)
+                    .await
+                    .is_ok()
+                {
+                    drafts.push(commit);
+                }
+            }
+        }
+    }
+    let draft_save = capture
+        .reset_witness
+        .as_ref()
+        .filter(|_| !drafts.is_empty())
+        .map(|w| (drafts.as_slice(), w));
+    let persist_interruption = |text, trace, model, progress, status| {
+        let authority = draft_save.and_then(|_| crate::marketplace::try_connector_lifecycle_lock());
+        let allowed = authority.is_some()
+            && crate::commands::read_chat_connector_authority(&app_state, &task_loupist_id)
+                .is_ok_and(|current| current.sha256 == connector_seal);
+        persist_terminal_with_drafts(
+            &app_state.store,
+            &on_event,
+            &task_run_id,
+            &thread_id,
+            &task_message_id,
+            text,
+            trace,
+            memory_revision.clone(),
+            model,
+            harness.clone(),
+            progress,
+            status,
+            draft_save.filter(|_| allowed),
+        )
+    };
     if aborted {
         let progress_snapshot =
             finish_chat_progress(&on_event, &task_run_id, &mut progress, now_ms(), true);
@@ -190,11 +259,12 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
             content.clone()
         };
         let persist_result = durable_memory_trace(memories).and_then(|trace| {
-            reply.aborted(
+            persist_interruption(
                 aborted_content,
                 trace,
                 execution_model.clone(),
                 progress_snapshot,
+                ChatTerminalStatus::Aborted,
             )
         });
         match persist_result {
@@ -215,7 +285,6 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
             progress: &mut progress,
             failure: &mut failure,
             content: std::mem::take(&mut content),
-            instructions,
             sealed_cache: sealed_cache.as_ref().map(|(cache, _)| cache.clone()),
             task_pins: &task_pins,
             task_update_memory,
@@ -248,11 +317,8 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
                     app_state.claim_run_completion(&task_run_id, RunKind::Chat),
                     Ok(true)
                 ));
-        if keep_text && terminal_completion_claimed && has_interrupted_draft {
-            if let Some(text) = progress
-                .live_commentary_text()
-                .filter(|text| !text.trim().is_empty())
-            {
+        if keep_text && terminal_completion_claimed {
+            if let Some(text) = interrupted_answer_text(has_interrupted_draft, &progress) {
                 let settled = if content.is_empty() {
                     text.to_owned()
                 } else {
@@ -277,11 +343,36 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
             } else {
                 FAILED_CHAT_CONTENT
             };
+            if keep_text
+                && draft_save.is_some()
+                && empty_memory_trace()
+                    .and_then(|trace| {
+                        persist_interruption(
+                            text.to_owned(),
+                            trace,
+                            execution_model.clone(),
+                            progress_snapshot.clone(),
+                            ChatTerminalStatus::Error,
+                        )
+                    })
+                    .is_ok()
+            {
+                return;
+            }
             let _ = reply.failed_with_text(text, execution_model, progress_snapshot);
         } else {
             let _ = reply.failed_with_stop_precedence(execution_model, progress_snapshot);
         }
     }
+}
+
+pub(super) fn interrupted_answer_text(
+    has_interrupted_draft: bool,
+    progress: &ChatProgressProjection,
+) -> Option<&str> {
+    progress
+        .live_commentary_text()
+        .filter(|text| has_interrupted_draft && !text.trim().is_empty())
 }
 
 /// Borrowed view of a streamed turn while its processes stop.

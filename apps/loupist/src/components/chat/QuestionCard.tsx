@@ -155,7 +155,7 @@ export function QuestionCard({ question, bridge, loupistId }: { question: ChatQu
   }
   const committed = resolved && committedRequest(resolved.item.question ?? question, resolved.disposition);
   const terminal = committed && committed.state !== "waiting" ? committed : question;
-  if (terminal.state === "waiting") return <p className="question-line" data-request-id={question.requestId}>{question.question}</p>;
+  if (terminal.state === "waiting") return <p tabIndex={-1} className="question-line" data-request-id={question.requestId}>{question.question}</p>;
   return <SettledQuestion question={terminal} identity={key ?? question.requestId} at={resolved?.atMs} />;
 }
 

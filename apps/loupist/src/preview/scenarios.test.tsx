@@ -85,7 +85,9 @@ describe("design preview scenarios", () => {
         const button = scenario.landmark()!;
         expect(button).toHaveTextContent(title);
         expect(button).toHaveTextContent(summary);
-        expect(document.querySelector("[data-map-whats-new] .map-badge")).toHaveTextContent("3");
+        expect(document.querySelector('[data-whats-new-scope="all"]')).toHaveAttribute("aria-pressed", "true");
+        // None of this table’s companies is followed, so they do not contribute to the toolbar badge.
+        expect(document.querySelector("[data-map-whats-new] .map-badge")).toBeNull();
         expect(document.querySelectorAll('.map-whats-new-row[data-kind="name"]')).toHaveLength(2);
         expect(button.nextElementSibling).toHaveAccessibleName(locale === "ko" ? "이 자료에서 온 변경 40건 보기" : "Show the 40 changes from this source");
         fireEvent.click(button);

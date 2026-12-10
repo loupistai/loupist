@@ -30,15 +30,14 @@ const reply: ChatMessage = { id: "answer", role: "assistant", status: "complete"
 
 /** A research session opened from a hand-off, through the same stream adapter and hook the app reads it with. */
 function session(first: ChatMessage, last: ChatMessage = reply) {
-  const onEditUser = vi.fn();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const chat = new Chat<LoupistUIMessage>({ transport: new TauriChatTransport(bridge), messages: [first, last].map(toLoupistUIMessage) });
   function Conversation() {
     const { messages, messageKeys } = useLoupistChat({ bridge, chat, loupistId: "loupist-quality", activeThread: undefined, setThreads: vi.fn() });
     return <ChatConversation loupistId="loupist-quality" loupistName="Loupist" bridge={bridge} messages={messages} messageKeys={messageKeys}
-      onSuggestion={vi.fn()} onEditUser={onEditUser} onRetry={vi.fn()} onReadAttachment={vi.fn()} />;
+      onSuggestion={vi.fn()} onRetry={vi.fn()} onReadAttachment={vi.fn()} />;
   }
-  return { onEditUser, ...render(<Conversation />) };
+  return render(<Conversation />);
 }
 const firstMessage = () => document.querySelector<HTMLElement>(".message.user")!;
 
@@ -75,7 +74,7 @@ it.each(["user", "bot_handoff"] as const)("offers retry after a stopped answer o
   session({ id: "opening", role, content: "Check filings", created_at: at }, { ...reply, status: "aborted" });
   if (role === "user") {
     expect(await screen.findByRole("button", { name: "Try again" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Edit message" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit message" })).toBeNull();
   } else {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit message" })).toBeNull();

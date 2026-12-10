@@ -54,6 +54,8 @@ pub(crate) enum McpToolEvent {
     },
 }
 
+pub(crate) type SkillReferences = std::collections::BTreeMap<String, &'static [u8]>;
+
 pub(crate) struct McpBridgeConfig {
     pub policy: ToolPolicy,
     pub executor: Arc<dyn ToolExecutor>,
@@ -62,12 +64,14 @@ pub(crate) struct McpBridgeConfig {
     pub workspace_dir: PathBuf,
     pub enabled_capabilities: BTreeSet<String>,
     pub preloaded_capabilities: BTreeSet<String>,
+    pub skill_references: SkillReferences,
     pub initial_mcp_tools: Vec<McpConnectionTool>,
 }
 
 pub(crate) struct McpBridgeHandle {
     pub tool_events: tokio::sync::mpsc::Receiver<McpToolEvent>,
     pub adapter: Arc<McpAdapter>,
+    pub host_notes: adapter::HostNoteQueue,
     pub mcp_url: String,
     pub socket_path: PathBuf,
     pub token: String,
@@ -90,8 +94,10 @@ impl McpBridgeHandle {
             config.enabled_capabilities,
             config.preloaded_capabilities,
             config.initial_mcp_tools,
+            config.skill_references,
         );
         let turn_adapter = Arc::clone(&adapter);
+        let host_notes = adapter.host_notes();
         let expected_peer_pid = Arc::new(AtomicU32::new(PEER_PID_UNSET));
         let (shutdown, shutdown_rx) = watch::channel(false);
 
@@ -147,6 +153,7 @@ impl McpBridgeHandle {
         Ok(Self {
             tool_events,
             adapter: turn_adapter,
+            host_notes,
             mcp_url,
             socket_path,
             token,
@@ -337,13 +344,21 @@ pub(crate) mod tests {
 
     #[cfg(windows)]
     pub(crate) async fn fixture_handle(workspace: &Path) -> io::Result<McpBridgeHandle> {
+        start_fixture(workspace, Arc::new(MockExecutor::new())).await
+    }
+
+    async fn start_fixture(
+        workspace: &Path,
+        executor: Arc<MockExecutor>,
+    ) -> io::Result<McpBridgeHandle> {
         McpBridgeHandle::start(McpBridgeConfig {
             policy: test_policy(false, false),
-            executor: Arc::new(MockExecutor::new()),
-            broker_dir: workspace.to_owned(),
+            executor,
+            broker_dir: workspace.join("broker"),
             workspace_dir: workspace.to_owned(),
             enabled_capabilities: BTreeSet::from(["web-research".into()]),
             preloaded_capabilities: BTreeSet::new(),
+            skill_references: Default::default(),
             initial_mcp_tools: vec![],
         })
         .await
@@ -419,6 +434,7 @@ pub(crate) mod tests {
             workspace_dir: ws.clone(),
             enabled_capabilities: enabled,
             preloaded_capabilities: BTreeSet::new(),
+            skill_references: Default::default(),
             initial_mcp_tools: vec![],
         })
         .await
@@ -599,17 +615,7 @@ pub(crate) mod tests {
     async fn shutdown_joins_delayed_rpc_before_returning() {
         let tmp = tempfile::tempdir().unwrap();
         let executor = Arc::new(MockExecutor::new());
-        let handle = McpBridgeHandle::start(McpBridgeConfig {
-            policy: test_policy(false, false),
-            executor: executor.clone(),
-            broker_dir: tmp.path().join("broker"),
-            workspace_dir: tmp.path().to_owned(),
-            enabled_capabilities: BTreeSet::from(["web-research".into()]),
-            preloaded_capabilities: BTreeSet::new(),
-            initial_mcp_tools: vec![],
-        })
-        .await
-        .unwrap();
+        let handle = start_fixture(tmp.path(), executor.clone()).await.unwrap();
         handle.set_peer_pid(std::process::id());
         let auth = format!("Bearer {}", handle.token);
         let (_, _, headers) = send_unix_http_headers(
@@ -660,6 +666,36 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn research_reads_sealed_korean_statements_reference() {
+        let executor = Arc::new(MockExecutor::new());
+        let broker = InProcessBroker::new(test_policy(false, false), executor);
+        let refs = crate::agent_harness::bundled_skill_support_files("deep-research")
+            .iter()
+            .map(|(path, bytes)| {
+                (
+                    format!("references/{}", path.rsplit('/').next().unwrap()),
+                    *bytes,
+                )
+            })
+            .collect();
+        let mut delivery = broker.delivery();
+        let response = workspace_mcp::execute_workspace_tool(
+            &mut delivery,
+            std::path::Path::new(""),
+            &refs,
+            "read",
+            json!({"path":"references/korea-statements.md"}),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(response["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Statement basis"));
+    }
+
+    #[tokio::test]
     async fn http_receipt_commits_after_response_write_and_discards_on_disconnect() {
         for disconnect in [true, false] {
             let executor = Arc::new(MockExecutor::new());
@@ -675,6 +711,7 @@ pub(crate) mod tests {
                 BTreeSet::from(["memory-save".into()]),
                 BTreeSet::new(),
                 vec![],
+                Default::default(),
             );
             let (_shutdown, shutdown_rx) = watch::channel(false);
             // A one-byte transport window prevents completion of write_all until
@@ -748,8 +785,15 @@ pub(crate) mod tests {
 
         let broker = Arc::new(InProcessBroker::new(test_policy(false, false), executor));
         let (events, _rx) = tokio::sync::mpsc::channel(16);
-        let adapter =
-            adapter::McpAdapter::new(events, broker, ws, enabled, BTreeSet::new(), vec![]);
+        let adapter = adapter::McpAdapter::new(
+            events,
+            broker,
+            ws,
+            enabled,
+            BTreeSet::new(),
+            vec![],
+            Default::default(),
+        );
 
         // Enabled component tools are exposed eagerly for Antigravity compatibility
         assert!(adapter

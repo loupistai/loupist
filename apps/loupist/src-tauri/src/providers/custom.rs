@@ -24,6 +24,7 @@ const FILE: &str = "models.json";
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 const MAX_PROVIDERS: usize = 20;
 const MAX_MODELS: usize = 20;
+const DEFAULT_MODEL_MAX_TOKENS: u32 = 32_768;
 const MAX_NAME_CHARS: usize = 60;
 const MAX_URL_BYTES: usize = 512;
 const MAX_MODEL_ID_BYTES: usize = 128;
@@ -162,7 +163,7 @@ pub fn write(agent_dir: &Path, provider: &CustomProvider) -> Result<(), CommandE
             "models": provider
                 .model_ids
                 .iter()
-                .map(|id| json!({ "id": id, "name": id }))
+                .map(|id| json!({ "id": id, "name": id, "maxTokens": DEFAULT_MODEL_MAX_TOKENS }))
                 .collect::<Vec<_>>(),
         }),
     );
@@ -335,6 +336,13 @@ mod tests {
         assert!(saved["providers"]["ollama"].is_object());
         assert!(saved["modelOverrides"].is_object());
         let entry = &saved["providers"]["custom-my-ollama"];
+        assert_eq!(
+            entry["models"],
+            json!([
+                {"id": "qwen2.5:7b", "name": "qwen2.5:7b", "maxTokens": 32768},
+                {"id": "llama3", "name": "llama3", "maxTokens": 32768}
+            ])
+        );
         // No key, header or interpolation ever reaches models.json.
         assert!(entry.get("apiKey").is_none() && entry.get("headers").is_none());
         assert_eq!(list(dir.path()).unwrap(), vec![provider.clone()]);

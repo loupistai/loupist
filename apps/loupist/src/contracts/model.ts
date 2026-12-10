@@ -99,6 +99,7 @@ export type CustomProviderRequest = {
 };
 
 export type ModelVisibilityUpdateRequest = Wire.ModelVisibilityUpdateRequest;
+export type ProviderModelsVisibilityRequest = Wire.ProviderModelsVisibilityRequest;
 
 export type ProviderConfigureRequest = {
   provider: string;

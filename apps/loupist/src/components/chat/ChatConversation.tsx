@@ -38,10 +38,10 @@ import { isLearningHandoffQuestion, learningHandoffPrompt, learningHandoffSubjec
 import { dedupeConversationScheduleReceipts } from "../../chat/scheduleReceipts";
 import { Button } from "../ui/button";
 import { useLearnRequests } from "../briefings/LearnRequest";
-import { deepResearchQuestion, keepLearningRequest } from "./deepResearch";
+import { deepResearchOrigin, researchQuestion, keepLearningRequest } from "./deepResearch";
 import { isRunningPhase, isSavingPhase, replyPhaseOf } from "../../chat/replyPhase";
 import { botQueuedTurnKey } from "../../chat/submission";
-import { buildDisplayTimeline, type DisplayEntry, type PendingSteer } from "../../chat/visibleSteers";
+import { buildDisplayTimeline, type DisplayEntry } from "../../chat/visibleSteers";
 import { BotQueuedTurn, type BotQueueControls } from "./BotQueuedTurn";
 
 function researchLinks(message: ChatMessage, threads: ReadonlyMap<string, ChatThread>): ResearchSessionLinkProps[] | undefined {
@@ -51,6 +51,7 @@ function researchLinks(message: ChatMessage, threads: ReadonlyMap<string, ChatTh
     const thread = threads.get(link.chatId);
     return {
       chatId: link.chatId,
+      handoffId: thread?.research_handoff?.handoffId ?? ("handoffId" in link ? link.handoffId : undefined),
       title: thread?.title || ("title" in link ? link.title : undefined),
       status: thread?.research_handoff?.status ?? (thread?.handoff_run ? "running" : undefined),
     };
@@ -88,10 +89,11 @@ type Props = {
   /** Saves whose skip was asked for and has not resolved yet. */
   skippingSaves?: ReadonlySet<string>;
   timeline?: ChatThread["timeline"];
-  pendingSteers?: readonly PendingSteer[];
   onReadWorldJob?: (jobId: string) => Promise<GraphJobView>;
   onWorldChanged?: () => void;
   onSuggestion: (suggestion: string) => void;
+  /** Unsent composer text, read when Compare results adds its request. */
+  composerText?: () => string;
   /** False with no AI account: the first-visit checklist asks to connect one. */
   accountConnected?: boolean;
   onConnectAccount?: () => void;
@@ -104,8 +106,6 @@ type Props = {
   ) => Promise<string>;
   mentionSkills?: ReadonlyArray<{ id: string; name: string; source?: string }>;
   mentionPlugins?: ReadonlyArray<{ id: string; name: string }>;
-  /** Edit forks (X18): editing a sent message starts a new version from it. */
-  onEditUser?: (message: ChatMessage, index: number) => void;
   /** The other versions of this chat's tail, and how to show one. */
   versions?: ChatVersionSummary[];
   /** Empty legacy edit fork recovery target (`ChatThreadDto.recovery_version_id`). */
@@ -155,10 +155,10 @@ export const ChatConversation = memo(function ChatConversation({
   onSkipSave,
   skippingSaves,
   timeline,
-  pendingSteers,
   onReadWorldJob,
   onWorldChanged,
   onSuggestion,
+  composerText,
   accountConnected,
   onConnectAccount,
   onOpenFollowing,
@@ -166,7 +166,6 @@ export const ChatConversation = memo(function ChatConversation({
   onReadAttachment,
   mentionSkills,
   mentionPlugins,
-  onEditUser,
   versions = [],
   recoveryVersionId,
   onSwitchVersion,
@@ -203,10 +202,6 @@ export const ChatConversation = memo(function ChatConversation({
   // "New since you left" (X5): answers that finished after the user last had this chat in view.
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
-  const editUser = useCallback((message: ChatMessage) => {
-    const index = messagesRef.current.findIndex(item => item.id === message.id);
-    if (index >= 0) onEditUser?.(message, index);
-  }, [onEditUser]);
   const [newSinceId, setNewSinceId] = useState<string | undefined>(() => chatId && active ? firstNewSince(messages, chatSeenAt(chatId)) : undefined);
   const clearNewSince = useCallback(() => {
     setNewSinceId(undefined);
@@ -376,8 +371,7 @@ export const ChatConversation = memo(function ChatConversation({
     shell ? [...messages, shell] : messages,
     shell ? [...effectiveMessageKeys, shell.id] : effectiveMessageKeys,
     timeline,
-    pendingSteers,
-  )), [effectiveMessageKeys, messages, pendingSteers, shell, timeline]);
+  )), [effectiveMessageKeys, messages, shell, timeline]);
   const dedupedScheduleReceipts = useMemo(() => dedupeConversationScheduleReceipts(messages), [messages]);
   // A link's latest research: a session still at work, else the last one Bot posted.
   const researchThreads = useMemo(() => new Map((threads ?? [])
@@ -418,12 +412,18 @@ export const ChatConversation = memo(function ChatConversation({
   // Deep research offers nothing while a reply runs; Continue is for the session's last reply only, as the host requires.
   const learnRequests = useLearnRequests();
   const deepIdle = !run?.running;
-  const keepLearning = (index: number) => learnRequests && learnRequests.block !== "loading" && deepIdle ? (reportTitle: string | undefined) =>
-    learnRequests.ask(keepLearningRequest({ subjects: [], openQuestions: [], question: deepResearchQuestion(messages, index), reportTitle })) : undefined;
+  const keepLearning = (index: number) => {
+    if (!chatId || !learnRequests || learnRequests.block === "loading" || !deepIdle) return undefined;
+    const origin = deepResearchOrigin(chatId, messages, index, messages[index]?.deep?.primaryReportRef);
+    const request = origin && messages.find(m => m.id === origin.origin_user_message_id);
+    if (!request) return undefined;
+    return (reportTitle: string | undefined) => learnRequests.ask(keepLearningRequest({
+      subjects: [], openQuestions: [], question: researchQuestion(request.content), reportTitle: origin.report_artifact_ref?.title ?? reportTitle,
+    }));
+  };
   const keepLearningBlocked = learnRequests?.block === "noAccount" ? i18n.t("briefings:schedule.learning.entry.noAccount")
     : learnRequests?.block === "memoryOff" ? i18n.t("briefings:schedule.learning.entry.memoryOff") : undefined;
   // Editing a request sets aside every reply after it; one still saving to Memory waits for its receipt.
-  const lastSavingIndex = messages.reduce((last, message, index) => (replySaves(message) ? index : last), -1);
   // The user's question each answer replies to, offered again by a setup card once the connection is ready.
   const previousQuestions = useMemo(() => {
     let question: string | undefined;
@@ -614,10 +614,10 @@ export const ChatConversation = memo(function ChatConversation({
               workspacePath={workspacePath}
               progressFocus={progressFocus}
               answerSlice={answerSlice}
-              steerState={entry.kind === "pending_steer" ? "queued" : message.steer ? "delivered" : undefined}
               stopping={(message === shell || index === messages.length - 1) && Boolean(run?.stopping)}
               onNextStep={primary && index === messages.length - 1 && message.role === "assistant" && message.status === "complete" ? onSuggestion : undefined}
               onFillComposer={message.role === "assistant" ? onSuggestion : undefined}
+              composerText={composerText}
               previousQuestion={message.role === "assistant" ? previousQuestions[index] : undefined}
               onReadWorldJob={onReadWorldJob}
               onWorldChanged={onWorldChanged}
@@ -627,9 +627,6 @@ export const ChatConversation = memo(function ChatConversation({
               onReadAttachment={onReadAttachment}
               mentionSkills={mentionSkills}
               mentionPlugins={mentionPlugins}
-              // A chosen action has no words of the user's to edit.
-              onEditUser={message.role === "user" && !message.steer && !message.handoff_action && !message.scheduled && onEditUser ? editUser : undefined}
-              editDisabled={message.role === "user" && (Boolean(run?.running) || index < lastSavingIndex)}
               onEarlierVersion={message.role === "user" && !message.steer && onSwitchVersion ? versionAt(index, "earlier", onSwitchVersion) : undefined}
               onLaterVersion={message.role === "user" && !message.steer && onSwitchVersion ? versionAt(index, "later", onSwitchVersion) : undefined}
               onRetry={message.role === "assistant" && index === lastTurnIndex && (message.status === "error" || message.status === "aborted") && lastRequest?.role === "user" && !lastRequestScheduled ? onRetry : undefined}

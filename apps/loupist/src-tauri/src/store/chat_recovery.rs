@@ -3,15 +3,54 @@
 use rusqlite::{params, Connection, TransactionBehavior};
 
 use crate::{
-    chat::{
-        bot_inbox,
-        control::{ChatControlOutcome, STEERING_ENDED},
-    },
+    chat::{bot_inbox, control::ChatControlOutcome},
     commands::{new_id, now_ms},
     domain::{ChatMessage, ChatMessageStatus, ChatRole, ChatSession, STOPPED_REPLY_CONTENT},
 };
 
 use super::{from_json, to_json, StoreError, StoreResult};
+
+/// One checkpoint per session, keyed to the exact request that will be admitted.
+impl super::SqliteStore {
+    pub(crate) fn checkpoint_deep_turn(
+        conn: &rusqlite::Transaction,
+        thread: &str,
+        request: &str,
+        limit: u64,
+        plan: Option<&str>,
+    ) -> StoreResult<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS deep_turn_checkpoints (
+            thread TEXT PRIMARY KEY REFERENCES chat_sessions(id) ON DELETE CASCADE,
+            request TEXT NOT NULL, limit_ms INTEGER NOT NULL, plan TEXT) STRICT",
+        )?;
+        conn.execute(
+            "INSERT OR REPLACE INTO deep_turn_checkpoints VALUES (?1, ?2, ?3, ?4)",
+            params![
+                thread,
+                request,
+                i64::try_from(limit)
+                    .map_err(|_| StoreError::Invalid("Invalid time limit".into()))?,
+                plan
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn checkpoint_deep_plan(
+        &self,
+        owner: &str,
+        thread: &str,
+        request: &str,
+        plan: &str,
+    ) -> StoreResult<()> {
+        self.lock_loupist(owner)?.execute(
+            "UPDATE deep_turn_checkpoints SET plan=?3 WHERE thread=?1 AND request=?2",
+            params![thread, request, plan],
+        )?;
+        Ok(())
+    }
+}
 
 /// The app catalog retains queued inputs even when their folders are offline.
 pub(super) fn recover_bot_inbox(connection: &mut Connection) -> StoreResult<()> {
@@ -27,6 +66,7 @@ pub(super) fn stop_interrupted_turns(
     loupist_id: &str,
 ) -> StoreResult<()> {
     let bound = bot_inbox::interrupted_ids(catalog, loupist_id)?;
+    let has_checkpoints: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='deep_turn_checkpoints')", [], |row| row.get(0))?;
     let interrupted = {
         let mut statement = connection.prepare(
             "SELECT id, data_json FROM chat_sessions WHERE loupist_id = ?1
@@ -57,7 +97,7 @@ pub(super) fn stop_interrupted_turns(
                 continue;
             };
             let finished_at_ms = now_ms().max(chat.updated_at_ms.saturating_add(1));
-            let reply = ChatMessage::terminal_reply(
+            let mut reply = ChatMessage::terminal_reply(
                 bound
                     .get(&request.id)
                     .cloned()
@@ -75,10 +115,26 @@ pub(super) fn stop_interrupted_turns(
                 request.as_of.clone(),
             )
             .map_err(|error| StoreError::Invalid(error.to_string()))?;
+            if has_checkpoints {
+                use rusqlite::OptionalExtension;
+                if let Some((limit_ms, plan)) = connection.query_row(
+                    "SELECT limit_ms, plan FROM deep_turn_checkpoints WHERE thread=?1 AND request=?2",
+                    params![id, request.id], |row| Ok((u64::from(row.get::<_, u32>(0)?), row.get::<_, Option<String>>(1)?))
+                ).optional()? {
+                    reply.deep = Some(crate::domain::DeepResearchTurn { limit_ms, reached_limit: false }.settle(reply.status));
+                    if let Some(path) = plan {
+                        reply.progress = crate::chat::progress::ChatProgressProjection::new(request.created_at_ms)
+                            .with_active_plan(Some(path)).finish(finished_at_ms, true);
+                    }
+                }
+            }
             chat.messages.push(reply);
             for record in chat.control_receipts.values_mut() {
                 if matches!(record.outcome, ChatControlOutcome::Pending) {
-                    record.outcome = ChatControlOutcome::Rejected(STEERING_ENDED.into());
+                    record.outcome = ChatControlOutcome::Rejected(
+                        "The active response ended before the instruction reached its context"
+                            .into(),
+                    );
                 }
             }
             // An untitled session takes the title its reply would have given it.
@@ -235,6 +291,56 @@ mod crash_recovery_tests {
         assert!(dto.timeline.is_none());
         assert_eq!(dto.messages[1].id, "steer");
         assert_eq!(dto.messages[2].content, STOPPED_REPLY_CONTENT);
+    }
+
+    #[test]
+    fn historical_embedded_instructions_survive_restart_and_reach_the_renderer() {
+        let fixture = Fixture::new();
+        let mut chat = interrupted_request("legacy-inline");
+        let answer = chat_message("answer", ChatRole::Assistant, "한 둘");
+        let mut historical = serde_json::to_value(&answer).unwrap();
+        historical["delivered_instructions"] = serde_json::json!([{
+            "message_id": "embedded", "prompt": "Check dates.", "created_at": "2025-01-03",
+            "mode": "steer", "steering": {"clientId": "old-client", "runId": "old-run",
+                "answerId": "answer", "answerByteOffset": 3, "deliveryState": "delivered"}
+        }]);
+        historical["steering_offsets"] = serde_json::json!({"embedded": 4});
+        chat.messages.push(answer);
+        fixture.state.store.create_chat(&chat).unwrap();
+        fixture.state.store.lock_loupist(LOUPIST).unwrap().execute(
+            "UPDATE chat_sessions SET data_json = json_set(data_json, '$.messages[1]', json(?2)) WHERE id = ?1",
+            params![chat.id, historical.to_string()],
+        ).unwrap();
+
+        let fixture = fixture.restart();
+        let saved = fixture.read(&chat.id);
+        let mut continued = saved.clone();
+        continued.messages.push(chat_message(
+            "next",
+            ChatRole::User,
+            "Check the next filing.",
+        ));
+        fixture
+            .state
+            .store
+            .replace_chat(&saved, &continued)
+            .unwrap();
+        assert!(matches!(
+            fixture.state.store.replace_chat(&saved, &saved),
+            Err(StoreError::Conflict(_))
+        ));
+        let saved = fixture.read(&chat.id);
+        let dto = crate::commands::types::chat_dto(&saved).unwrap();
+        assert_eq!(dto.messages.len(), 3);
+        assert_eq!(dto.messages[1].content, "한 둘");
+        let receipt = &dto.messages[1].delivered_instructions[0];
+        assert_eq!(receipt.prompt, "Check dates.");
+        assert_eq!(receipt.message_id, "embedded");
+        assert_eq!(receipt.steering.answer_byte_offset, 3);
+        assert_eq!(
+            dto.messages[1].steering_offsets.as_ref().unwrap()["embedded"],
+            4
+        );
     }
 
     #[test]

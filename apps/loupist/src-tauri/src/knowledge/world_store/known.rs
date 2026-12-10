@@ -14,7 +14,7 @@ use crate::knowledge::model::{
 };
 use crate::knowledge::{KnowledgeError, KnowledgeResult, KnowledgeWrite, MAX_WORLD_DEPENDENCIES};
 
-use super::{from_json, RevisionRef, Store, Tier};
+use super::{from_json, RevisionRef, Tier};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SpanFacts {
@@ -275,7 +275,7 @@ const CLAIM_BODY: &str = "SELECT body_json, assertion_json FROM knowledge_world_
      WHERE world_record_id = ?1 AND claim_id = ?2";
 
 const ASSERTIONS: &str = "SELECT claim_id, assertion_json FROM knowledge_world_claims
-     WHERE world_record_id = ?1 AND assertion_json IS NOT NULL";
+     WHERE world_record_id = ?1 AND assertion_json IS NOT NULL ORDER BY claim_id";
 const EPISODE_GENERATION: &str = "SELECT rowid, episode_id
      FROM knowledge_world_episodes INDEXED BY knowledge_world_episodes_by_time
      WHERE loupist_id=?1 AND world_record_id=?2 ORDER BY created_at_ms, rowid";
@@ -330,22 +330,77 @@ fn bodies<T: DeserializeOwned>(tx: &Connection, world: &str, sql: &str) -> Knowl
     rows.map(|row| from_json(&row?)).collect()
 }
 
+const LOAD_CLAIMS_CHUNK: usize = 400;
+
+fn use_tables(tx: &Connection, world: &str) -> KnowledgeResult<bool> {
+    if crate::knowledge::world::reads::test_switch::snapshot_forced(world) {
+        return Ok(false);
+    }
+    if matches!(super::store(tx, world)?, super::Store::Tables) {
+        return Ok(true);
+    }
+    // Inside an uncommitted write transaction on a snapshot-backed World,
+    // `snapshot_json` may carry uncommitted edits ahead of the table mirror.
+    if tx.transaction_state(Some(MAIN_DB))? == TransactionState::Write {
+        return Ok(false);
+    }
+    super::mirrored(tx, world)
+}
+
 fn load_claims(
     tx: &Connection,
     world: &str,
     ids: &BTreeSet<String>,
     body: &mut WorldSnapshotBody,
 ) -> KnowledgeResult<()> {
-    let mut stmt = tx.prepare_cached(CLAIM_BODY)?;
-    for id in ids {
-        let (claim, assertion) = stmt.query_row(params![world, id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+    if ids.is_empty() {
+        return Ok(());
+    }
+    if ids.len() == 1 {
+        let mut stmt = tx.prepare_cached(CLAIM_BODY)?;
+        for id in ids {
+            let (claim, assertion) = stmt.query_row(params![world, id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })?;
+            body.claims.push(from_json(&claim)?);
+            if let Some(assertion) = assertion {
+                body.temporal
+                    .assertions
+                    .insert(id.clone(), from_json(&assertion)?);
+            }
+        }
+        return Ok(());
+    }
+    let ordered: Vec<&str> = ids.iter().map(String::as_str).collect();
+    for chunk in ordered.chunks(LOAD_CLAIMS_CHUNK) {
+        let placeholders = (2..2 + chunk.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT claim_id, body_json, assertion_json FROM knowledge_world_claims
+             WHERE world_record_id = ?1 AND claim_id IN ({placeholders})
+             ORDER BY claim_id"
+        );
+        let mut stmt = tx.prepare(&sql)?;
+        let mut p: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() + 1);
+        p.push(&world);
+        for id in chunk {
+            p.push(id);
+        }
+        let rows = stmt.query_map(rusqlite::params_from_iter(p), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
         })?;
-        body.claims.push(from_json(&claim)?);
-        if let Some(assertion) = assertion {
-            body.temporal
-                .assertions
-                .insert(id.clone(), from_json(&assertion)?);
+        for row in rows {
+            let (id, claim, assertion) = row?;
+            body.claims.push(from_json(&claim)?);
+            if let Some(assertion) = assertion {
+                body.temporal.assertions.insert(id, from_json(&assertion)?);
+            }
         }
     }
     Ok(())
@@ -359,7 +414,7 @@ pub(crate) fn clock_claims(
     claims: &[crate::knowledge::GraphClaim],
 ) -> KnowledgeResult<Vec<crate::knowledge::GraphClaim>> {
     let mut clocks = claims.to_vec();
-    if !matches!(super::store(tx, world)?, Store::Tables) {
+    if !use_tables(tx, world)? {
         return Ok(clocks);
     }
     let Some(template) = claims.first() else {
@@ -728,24 +783,22 @@ pub(crate) fn load_known_input(
     let tx = write.transaction();
     #[cfg(test)]
     LOADS.with(|loads| loads.set(loads.get() + 1));
-    let store = super::store(tx, &world)?;
     let has_entity_actions = cutoff.is_some() && has_entity_actions(tx, owner, &world)?;
-    let snapshot = match store {
-        Store::Tables if !has_entity_actions => None,
-        _ => {
-            let (revision, mut body) = super::load_body(tx, &world, Tier::All)?;
-            if let Some(day) = cutoff.filter(|_| has_entity_actions) {
-                crate::knowledge::world_entity_corrections::project(
-                    tx,
-                    owner,
-                    &world,
-                    &revision.revision_id,
-                    day,
-                    &mut body,
-                )?;
-            }
-            Some(body)
+    let snapshot = if use_tables(tx, &world)? && !has_entity_actions {
+        None
+    } else {
+        let (revision, mut body) = super::load_body(tx, &world, Tier::All)?;
+        if let Some(day) = cutoff.filter(|_| has_entity_actions) {
+            crate::knowledge::world_entity_corrections::project(
+                tx,
+                owner,
+                &world,
+                &revision.revision_id,
+                day,
+                &mut body,
+            )?;
         }
+        Some(body)
     };
     let partial = snapshot.is_none();
     let cited = match &snapshot {
@@ -1042,7 +1095,7 @@ pub(crate) fn memoized(
         incarnation: crate::knowledge::call_read::generation(tx, owner)?.1,
         removed: crate::knowledge::memory_controls::load(tx, owner)?.removed,
         episodes,
-        tables: matches!(super::store(tx, &world)?, Store::Tables),
+        tables: use_tables(tx, &world)?,
     };
     with_memo(|memo| {
         let lock = || {
@@ -1156,7 +1209,11 @@ mod tests {
                 vec![world],
                 &["sqlite_autoindex_knowledge_world_links_1"],
             ),
-            (CLAIM_TICKS, vec![world], &[claims_pk]),
+            (
+                CLAIM_TICKS,
+                vec![world],
+                &["knowledge_world_claims_by_recorded"],
+            ),
             (
                 EPISODE_GENERATION,
                 vec![owner, world],

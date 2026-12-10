@@ -151,6 +151,12 @@ try {
     const stopNetworkListener = browser.onEvent(({ method, params }) => {
       if (method === "Network.requestWillBeSent" && params.type !== "WebSocket") { requests.add(params.requestId); lastNetworkChange = performance.now(); }
       if (method === "Network.loadingFinished" || method === "Network.loadingFailed") { requests.delete(params.requestId); lastNetworkChange = performance.now(); }
+      // CDP hands the worker bootstrap request to a new target with the same ID.
+      // Its loadingFinished never reaches the page, even once the worker has run.
+      if (method === "Target.attachedToTarget" && params.targetInfo.type === "worker") {
+        requests.delete(params.targetInfo.targetId);
+        lastNetworkChange = performance.now();
+      }
     });
     if (freshBrowser) await page("Page.addScriptToEvaluateOnNewDocument", { source: `
       // Freeze before any fixture IDs are created, including the world-graph route
@@ -171,6 +177,7 @@ try {
     await page("Emulation.setTimezoneOverride", { timezoneId: "Asia/Seoul" });
     await page("Emulation.setLocaleOverride", { locale: "en-US" });
     await page("Network.enable");
+    await page("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "worker" }] });
     await page("Network.setCacheDisabled", { cacheDisabled: true });
     await page("Network.setBlockedURLs", { urls: ["https://*", "http://*.example/*"] });
     if (contract && !commissioned) {

@@ -67,9 +67,11 @@ Enable immutable GitHub Releases.
 
 Pull requests that change the Tauri host, agent, scripts, or compatibility
 workflow run the filtered Rust host regressions on `windows-latest`. The job
-checks every filter against the Windows test binary and exercises clipboard
-image handling with a disposable runner fixture. Pushes to `main` in the public
-repository run the same host regressions. The job reads the library test
+checks every filter against the Windows test binary, including database upgrades
+and learning presets. It exercises clipboard image handling with a disposable
+runner fixture and runs all-target Clippy with warnings treated as errors.
+Pushes to `main` in the public repository run the same host checks.
+The job reads the library test
 executable from `cargo test --lib --no-run --message-format=json-render-diagnostics`
 and does not require `deps` to contain only one `loupist_desktop-*.exe`, so a
 warm workspace cache may keep an older hashed binary. Those main pushes are

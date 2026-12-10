@@ -145,6 +145,164 @@ pub(crate) fn release_unknown_world_models(state: &AppState, known: &dyn Fn(&str
     }
 }
 
+#[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalWorldDefaultsView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub primary_provider: Option<String>,
+    pub model_profile_id: Option<String>,
+    pub thinking_level: Option<String>,
+    pub run_options: std::collections::BTreeMap<String, String>,
+    pub fallback_providers: Vec<String>,
+    pub resolved: Option<crate::knowledge::RecommendedWorldModel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub fallback_from_provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub fallback_from_label: Option<String>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GlobalWorldDefaultsSetRequest {
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub model_profile_id: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub thinking_level: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub run_options: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub fallback_providers: Option<Vec<String>>,
+}
+
+pub(crate) fn world_defaults_view(
+    state: &AppState,
+) -> Result<GlobalWorldDefaultsView, CommandError> {
+    let config = crate::scoped_config::read_world_config(&state.artifacts.app_data_dir)?;
+    let resolution = WorldModels::load(state)?.resolve_recommended(None);
+    Ok(GlobalWorldDefaultsView {
+        primary_provider: resolution.primary_provider,
+        model_profile_id: config.model_profile_id,
+        thinking_level: config.thinking_level,
+        run_options: config.run_options,
+        fallback_providers: config.fallback_providers,
+        resolved: resolution
+            .model
+            .map(|model| crate::knowledge::RecommendedWorldModel {
+                model_profile_id: model.profile_id,
+                thinking_level: model.thinking_level,
+                run_options: model.run_options,
+            }),
+        fallback_from_provider: resolution.fallback_from_provider,
+        fallback_from_label: resolution.fallback_from_label,
+    })
+}
+
+pub(crate) fn set_world_defaults(
+    state: &AppState,
+    request: GlobalWorldDefaultsSetRequest,
+) -> Result<GlobalWorldDefaultsView, CommandError> {
+    let updates_model = request.model_profile_id.is_some()
+        || request.thinking_level.is_some()
+        || request.run_options.is_some();
+    let model_profile_id = request
+        .model_profile_id
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let mut thinking_level = request
+        .thinking_level
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let mut run_options = request.run_options.unwrap_or_default();
+    let updates_fallbacks = request.fallback_providers.is_some();
+    let requested_fallbacks = request.fallback_providers.unwrap_or_default();
+
+    if let Some(profile_id) = model_profile_id.as_deref() {
+        let model = state.full_model_catalog()?.resolve(profile_id)?;
+        if !crate::providers::inference::supports_isolated_inference(&model.provider) {
+            return Err(CommandError::invalid(
+                "The selected model does not support World processing.",
+            ));
+        }
+        if let Some(level) = thinking_level.as_deref() {
+            model.validate_thinking_level(level)?;
+        }
+        if !run_options.is_empty() {
+            model.validate_run_options(&run_options)?;
+        }
+    } else {
+        if let Some(level) = thinking_level.as_deref() {
+            if !crate::providers::catalog::PI_THINKING_LEVELS.contains(&level) {
+                return Err(CommandError::invalid("Thinking level is not supported."));
+            }
+        } else {
+            thinking_level = None;
+        }
+        run_options.clear();
+    }
+
+    if requested_fallbacks.len() > 32 {
+        return Err(CommandError::invalid(
+            "Too many fallback providers selected.",
+        ));
+    }
+    let mut fallback_providers = Vec::new();
+    for provider in requested_fallbacks {
+        let trimmed = provider.trim().to_owned();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !crate::providers::catalog::valid_provider_id(&trimmed)
+            || !crate::providers::inference::supports_isolated_inference(&trimmed)
+        {
+            return Err(CommandError::invalid(
+                "A fallback provider does not support World processing.",
+            ));
+        }
+        if !fallback_providers.contains(&trimmed) {
+            fallback_providers.push(trimmed);
+        }
+    }
+
+    crate::scoped_config::write_world_config(&state.artifacts.app_data_dir, |config| {
+        if updates_model {
+            config.model_profile_id.clone_from(&model_profile_id);
+            config.thinking_level.clone_from(&thinking_level);
+            config.run_options.clone_from(&run_options);
+        }
+        if updates_fallbacks {
+            config.fallback_providers.clone_from(&fallback_providers);
+        }
+    })?;
+    follow_recommended_world_models_quietly(state);
+    state.graph.wake();
+    crate::commands::attention::invalidate(state);
+    world_defaults_view(state)
+}
+
+#[tauri::command(async, rename_all = "snake_case")]
+pub(crate) fn world_defaults_get(
+    state: tauri::State<'_, AppState>,
+) -> Result<GlobalWorldDefaultsView, CommandError> {
+    world_defaults_view(&state)
+}
+
+#[tauri::command(async, rename_all = "snake_case")]
+pub(crate) fn world_defaults_set(
+    request: GlobalWorldDefaultsSetRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<GlobalWorldDefaultsView, CommandError> {
+    set_world_defaults(&state, request)
+}
+
 /// Fix this Loupist's World model as if the user had chosen it.
 #[cfg(test)]
 pub(crate) fn set_world_model_for_test(state: &AppState, loupist_id: &str, profile_id: &str) {
@@ -884,5 +1042,552 @@ pub(super) mod tests {
             note(&state, &loupist_id),
             json("model_unavailable", "model_unavailable")
         );
+    }
+
+    #[tokio::test]
+    async fn removing_a_reconnecting_plan_grant_keeps_recommended_on_its_billing_policy() {
+        use crate::providers::status::{record, CredentialKind, Trigger};
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(root.path().join("app"));
+        connect_fixture(&state);
+        let auth_path = state.pi_agent_data_dir().unwrap().join("auth.json");
+        let mut auth: serde_json::Value =
+            serde_json::from_slice(&fs::read(&auth_path).unwrap()).unwrap();
+        auth["openai"] = serde_json::json!({"type": "oauth", "access": "fixture", "refresh": "fixture", "expires": 1_900_000_000_000_u64});
+        fs::write(&auth_path, serde_json::to_vec(&auth).unwrap()).unwrap();
+        record(&state, "openai", Trigger::Connected(CredentialKind::Plan)).unwrap();
+        record(
+            &state,
+            "anthropic",
+            Trigger::Connected(CredentialKind::ApiKey),
+        )
+        .unwrap();
+        let resolve = || WorldModels::load(&state).unwrap().resolve_recommended(None);
+        assert_eq!(resolve().model.unwrap().provider, "openai");
+        record(
+            &state,
+            "openai",
+            Trigger::Failure(crate::domain::ChatFailureKind::NeedsReconnect),
+        )
+        .unwrap();
+        assert_eq!(resolve().model.unwrap().provider, "openai");
+        sign_in(&state, &["anthropic"]);
+        let held = resolve();
+        assert_eq!(held.primary_provider.as_deref(), Some("openai"));
+        assert!(held.model.is_none());
+
+        set_world_defaults(
+            &state,
+            GlobalWorldDefaultsSetRequest {
+                model_profile_id: None,
+                thinking_level: None,
+                run_options: None,
+                fallback_providers: Some(vec!["anthropic".into()]),
+            },
+        )
+        .unwrap();
+        let fallback = resolve();
+        assert_eq!(fallback.model.unwrap().provider, "anthropic");
+        assert_eq!(fallback.fallback_from_provider.as_deref(), Some("openai"));
+        state.graph.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn editing_fallbacks_preserves_a_retired_pin_and_switching_models_resets_effort() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(root.path().join("app"));
+        connect_fixture(&state);
+        crate::scoped_config::write_world_config(&state.artifacts.app_data_dir, |config| {
+            config.model_profile_id = Some("openai/retired".into());
+            config.thinking_level = Some("high".into());
+            config
+                .run_options
+                .insert("old-control".into(), "fast".into());
+        })
+        .unwrap();
+
+        let patch =
+            |json| set_world_defaults(&state, serde_json::from_value(json).unwrap()).unwrap();
+        let edited = patch(serde_json::json!({"fallbackProviders": ["anthropic"]}));
+        assert_eq!(edited.primary_provider.as_deref(), Some("openai"));
+        assert_eq!(edited.model_profile_id.as_deref(), Some("openai/retired"));
+        assert_eq!(edited.run_options["old-control"], "fast");
+        assert_eq!(edited.thinking_level.as_deref(), Some("high"));
+        assert_eq!(
+            edited.resolved.unwrap().model_profile_id,
+            "anthropic/claude-haiku-4-5"
+        );
+
+        let changed = patch(serde_json::json!({"modelProfileId": "openai/gpt-6-luna"}));
+        assert_eq!(changed.fallback_providers, vec!["anthropic"]);
+        assert_eq!(changed.thinking_level, None);
+        assert!(changed.run_options.is_empty());
+        state.graph.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn global_world_defaults_fast_model_health_and_batch_visibility() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = AppState::for_folder_test(root.path().join("app"));
+        let pi_path = root.path().to_path_buf();
+        std::sync::Arc::make_mut(&mut state.artifacts).pi = Some(crate::app::PiArtifacts {
+            executable: pi_path.clone(),
+            runtime_dir: pi_path.clone(),
+            extension: pi_path.clone(),
+            provider_extension: pi_path.clone(),
+            system_prompt: pi_path,
+            provider: String::new(),
+            model: String::new(),
+            thinking_level: String::new(),
+            run_options: BTreeMap::new(),
+            provider_credential: None,
+        });
+        connect_fixture(&state);
+        offer(
+            &state,
+            &[
+                ("openai", "gpt-6-luna"),
+                ("openai", "gpt-5.4-mini"),
+                ("anthropic", "claude-haiku-4-5"),
+            ],
+        );
+        let rec = create(&state, root.path(), "rec").await;
+        let chosen = create(&state, root.path(), "chosen").await;
+        save(&state, &chosen, |public| {
+            choose(public, "anthropic/claude-haiku-4-5", "low");
+        });
+
+        let saved = set_world_defaults(
+            &state,
+            GlobalWorldDefaultsSetRequest {
+                model_profile_id: Some("openai/gpt-5.4-mini".into()),
+                thinking_level: Some("medium".into()),
+                run_options: Some(BTreeMap::new()),
+                fallback_providers: Some(vec!["anthropic".into()]),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            saved.model_profile_id.as_deref(),
+            Some("openai/gpt-5.4-mini")
+        );
+        assert_eq!(saved.fallback_providers, vec!["anthropic"]);
+        assert_eq!(
+            world_model(&state, &rec),
+            (Recommended, Some("openai/gpt-5.4-mini".into()))
+        );
+        assert_eq!(
+            world_model(&state, &chosen),
+            (Chosen, Some("anthropic/claude-haiku-4-5".into()))
+        );
+        assert_eq!(
+            world_defaults_view(&state)
+                .unwrap()
+                .resolved
+                .unwrap()
+                .model_profile_id,
+            "openai/gpt-5.4-mini"
+        );
+
+        // Configure fast_model on anthropic and fail anthropic -> main readiness stays "ready"
+        // while fast_model_status reports falling_back_to_main.
+        save(&state, &rec, |public| {
+            public.fast_model = Some("anthropic/claude-haiku-4-5".into());
+        });
+        crate::providers::status::record(
+            &state,
+            "anthropic",
+            crate::providers::status::Trigger::Failure(
+                crate::domain::ChatFailureKind::NeedsReconnect,
+            ),
+        )
+        .unwrap();
+        let view =
+            super::super::graph_settings_view(&state, &rec, &settings(&state, &rec)).unwrap();
+        assert_eq!(view.readiness.status, "ready");
+        assert_eq!(
+            view.readiness.fast_model_status.as_deref(),
+            Some("falling_back_to_main")
+        );
+        assert!(view.readiness.fast_model_note.is_some());
+
+        // Batch hide/show all models of a provider in one call.
+        state
+            .set_models_visible(
+                &["openai/gpt-6-luna".into(), "openai/gpt-5.4-mini".into()],
+                false,
+            )
+            .unwrap();
+        let hidden = state.model_catalog_view().unwrap().hidden_model_profile_ids;
+        assert!(hidden.contains(&"openai/gpt-6-luna".to_string()));
+        assert!(hidden.contains(&"openai/gpt-5.4-mini".to_string()));
+        state.graph.shutdown().await.unwrap();
+    }
+
+    fn write_google_antigravity_models(state: &AppState, json: &str) -> std::path::PathBuf {
+        let account = state
+            .artifacts
+            .app_data_dir
+            .join("official-clients/google-personal");
+        fs::create_dir_all(&account).unwrap();
+        let snapshot = account.join("connected-models.json");
+        crate::fs::artifact_trust::ensure_private_regular_file(&snapshot).unwrap();
+        fs::write(&snapshot, json).unwrap();
+        snapshot
+    }
+
+    #[tokio::test]
+    async fn set_world_defaults_accepts_google_antigravity_model_and_rejects_unknown_google_profile(
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(root.path().join("app"));
+        let profile = "google-antigravity/gemini-4-hydrogen";
+        write_google_antigravity_models(
+            &state,
+            r#"[{"id":"gemini-4-hydrogen","name":"Gemini 4 Hydrogen","thinking_level_map":{"low":"low","medium":"medium","high":"high"}}]"#,
+        );
+        let rec = create(&state, root.path(), "rec").await;
+
+        let saved = set_world_defaults(
+            &state,
+            GlobalWorldDefaultsSetRequest {
+                model_profile_id: Some(profile.into()),
+                thinking_level: Some("low".into()),
+                run_options: Some(BTreeMap::new()),
+                fallback_providers: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.model_profile_id.as_deref(), Some(profile));
+        assert_eq!(
+            saved.primary_provider.as_deref(),
+            Some("google-antigravity")
+        );
+        assert_eq!(
+            saved.resolved.as_ref().map(|m| m.model_profile_id.as_str()),
+            Some(profile)
+        );
+        assert_eq!(
+            world_defaults_view(&state)
+                .unwrap()
+                .resolved
+                .unwrap()
+                .model_profile_id,
+            profile
+        );
+        assert_eq!(
+            world_model(&state, &rec),
+            (Recommended, Some(profile.into()))
+        );
+
+        let unknown = set_world_defaults(
+            &state,
+            GlobalWorldDefaultsSetRequest {
+                model_profile_id: Some("google-antigravity/unknown".into()),
+                thinking_level: None,
+                run_options: None,
+                fallback_providers: None,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(unknown.code, "not_found");
+        state.graph.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn invalidating_reconnecting_google_antigravity_keeps_recommended_on_its_billing_policy()
+    {
+        use crate::providers::{
+            catalog::CredentialSource,
+            status::{record, CredentialKind, ProviderState, Trigger},
+        };
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(root.path().join("app"));
+        let google = crate::commands::provider_runtimes::google::PROVIDER;
+        let snapshot = write_google_antigravity_models(
+            &state,
+            r#"[{"id":"gemini-4-hydrogen","name":"Gemini 4 Hydrogen","thinking_level_map":{"low":"low","medium":"medium","high":"high"}}]"#,
+        );
+        sign_in(&state, &["anthropic"]);
+        offer(&state, &[("anthropic", "claude-haiku-4-5")]);
+
+        // Connect Google Antigravity first (included plan -> Chat Auto anchor),
+        // then Anthropic second (metered API key, not in fallback_providers).
+        record(&state, google, Trigger::Connected(CredentialKind::Plan)).unwrap();
+        state
+            .store
+            .provider_status_transition(google, |row| {
+                row.map(|mut r| {
+                    r.connected_at_ms = Some(1_000);
+                    r
+                })
+            })
+            .unwrap();
+        record(
+            &state,
+            "anthropic",
+            Trigger::Connected(CredentialKind::ApiKey),
+        )
+        .unwrap();
+        state
+            .store
+            .provider_status_transition("anthropic", |row| {
+                row.map(|mut r| {
+                    r.connected_at_ms = Some(2_000);
+                    r
+                })
+            })
+            .unwrap();
+
+        let rec = create(&state, root.path(), "rec").await;
+        let resolve = || WorldModels::load(&state).unwrap().resolve_recommended(None);
+        assert_eq!(resolve().model.unwrap().provider, google);
+        assert_eq!(
+            world_model(&state, &rec),
+            (
+                Recommended,
+                Some("google-antigravity/gemini-4-hydrogen".into())
+            )
+        );
+
+        record(
+            &state,
+            google,
+            Trigger::Failure(crate::domain::ChatFailureKind::NeedsReconnect),
+        )
+        .unwrap();
+        assert_eq!(resolve().model.unwrap().provider, google);
+        assert_eq!(resolve().fallback_from_provider, None);
+
+        // Simulate `google::connect` calling `invalidate_models` before login finishes,
+        // followed by cancel/failure and `update_google_world_models`.
+        fs::remove_file(&snapshot).unwrap();
+        follow_recommended_world_models(&state).unwrap();
+
+        let held = resolve();
+        assert_eq!(held.primary_provider.as_deref(), Some(google));
+        assert!(held.model.is_none());
+        assert!(held.fallback_from_provider.is_none());
+        assert_eq!(world_model(&state, &rec), (Recommended, None));
+
+        // Settings recovery card and Needs-you Reconnect target stay present with Plan identity.
+        let catalog = state.model_catalog_view().unwrap();
+        let card = catalog
+            .providers
+            .iter()
+            .find(|option| option.id == google)
+            .expect("Google Antigravity card must remain present during NeedsReconnect");
+        assert_eq!(card.label, "Google Antigravity");
+        assert_eq!(card.credential_source, CredentialSource::Missing);
+        assert_eq!(card.status.state, ProviderState::NeedsReconnect);
+        assert_eq!(card.status.credential_kind, CredentialKind::Plan);
+        assert_eq!(card.status.connected_at_ms, Some(1_000));
+
+        // Explicit opt-in fallback enables metered Anthropic with human label.
+        set_world_defaults(
+            &state,
+            GlobalWorldDefaultsSetRequest {
+                model_profile_id: None,
+                thinking_level: None,
+                run_options: None,
+                fallback_providers: Some(vec!["anthropic".into()]),
+            },
+        )
+        .unwrap();
+        let fallback = resolve();
+        assert_eq!(fallback.model.unwrap().provider, "anthropic");
+        assert_eq!(fallback.fallback_from_provider.as_deref(), Some(google));
+        assert_eq!(
+            fallback.fallback_from_label.as_deref(),
+            Some("Google Antigravity")
+        );
+        let catalog_with_fallback = state.model_catalog_view().unwrap();
+        let anthropic = catalog_with_fallback
+            .providers
+            .iter()
+            .find(|option| option.id == "anthropic")
+            .unwrap();
+        assert_eq!(
+            anthropic.world_fallback_for.as_deref(),
+            Some("Google Antigravity")
+        );
+
+        // Explicit Chat default on Google Antigravity also holds without fallback even if
+        // Anthropic was connected earlier.
+        set_world_defaults(
+            &state,
+            GlobalWorldDefaultsSetRequest {
+                model_profile_id: None,
+                thinking_level: None,
+                run_options: None,
+                fallback_providers: Some(vec![]),
+            },
+        )
+        .unwrap();
+        state
+            .store
+            .provider_status_transition("anthropic", |row| {
+                row.map(|mut r| {
+                    r.connected_at_ms = Some(500);
+                    r
+                })
+            })
+            .unwrap();
+        set_chat_default(&state, None, "google-antigravity/gemini-4-hydrogen");
+        let explicit_held = resolve();
+        assert_eq!(explicit_held.primary_provider.as_deref(), Some(google));
+        assert!(explicit_held.model.is_none());
+
+        // Explicitly disconnecting Google Antigravity releases the hold onto Anthropic.
+        crate::commands::provider_runtimes::google::forget(&state).unwrap();
+        let after_disconnect = resolve();
+        assert_eq!(after_disconnect.model.unwrap().provider, "anthropic");
+        state.graph.shutdown().await.unwrap();
+    }
+
+    async fn assert_invalidated_google_plan_holds_without_metered_fallback(
+        plan_limit_notice: bool,
+    ) {
+        use crate::providers::{
+            catalog::CredentialSource,
+            status::{record, CredentialKind, ProviderState, Trigger},
+        };
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(root.path().join("app"));
+        let google = crate::commands::provider_runtimes::google::PROVIDER;
+        let snapshot = write_google_antigravity_models(
+            &state,
+            r#"[{"id":"gemini-4-hydrogen","name":"Gemini 4 Hydrogen","thinking_level_map":{"low":"low","medium":"medium","high":"high"}}]"#,
+        );
+        sign_in(&state, &["anthropic"]);
+        offer(&state, &[("anthropic", "claude-haiku-4-5")]);
+
+        // Connect Google Antigravity first (included plan), then Anthropic via API key
+        // (metered, outside fallback_providers).
+        record(&state, google, Trigger::Connected(CredentialKind::Plan)).unwrap();
+        state
+            .store
+            .provider_status_transition(google, |row| {
+                row.map(|mut r| {
+                    r.connected_at_ms = Some(1_000);
+                    r
+                })
+            })
+            .unwrap();
+        record(
+            &state,
+            "anthropic",
+            Trigger::Connected(CredentialKind::ApiKey),
+        )
+        .unwrap();
+        state
+            .store
+            .provider_status_transition("anthropic", |row| {
+                row.map(|mut r| {
+                    r.connected_at_ms = Some(2_000);
+                    r
+                })
+            })
+            .unwrap();
+
+        let rec = create(&state, root.path(), "rec").await;
+        let resolve = || WorldModels::load(&state).unwrap().resolve_recommended(None);
+        assert_eq!(resolve().model.unwrap().provider, google);
+        assert_eq!(
+            world_model(&state, &rec),
+            (
+                Recommended,
+                Some("google-antigravity/gemini-4-hydrogen".into())
+            )
+        );
+
+        if plan_limit_notice {
+            record(
+                &state,
+                google,
+                Trigger::Failure(crate::domain::ChatFailureKind::PlanLimit),
+            )
+            .unwrap();
+            assert_eq!(resolve().model.unwrap().provider, google);
+            assert_eq!(resolve().fallback_from_provider, None);
+        }
+
+        // Invalidate connected-models.json while stored state is still Connected
+        // (healthy or PlanLimit), then update Recommended World models as on
+        // cancelled/failed replacement sign-in.
+        fs::remove_file(&snapshot).unwrap();
+        follow_recommended_world_models(&state).unwrap();
+
+        let held = resolve();
+        assert_eq!(held.primary_provider.as_deref(), Some(google));
+        assert!(held.model.is_none());
+        assert!(held.fallback_from_provider.is_none());
+        assert_eq!(world_model(&state, &rec), (Recommended, None));
+        let persisted = settings(&state, &rec);
+        assert_eq!(persisted.helper_provider, None);
+        assert_eq!(persisted.helper_model_profile_id, None);
+
+        // Settings recovery card remains visible with NeedsReconnect + Plan identity.
+        let catalog = state.model_catalog_view().unwrap();
+        let card = catalog
+            .providers
+            .iter()
+            .find(|option| option.id == google)
+            .expect("Google Antigravity card must stay present after snapshot invalidation");
+        assert_eq!(card.label, "Google Antigravity");
+        assert_eq!(card.credential_source, CredentialSource::Missing);
+        assert_eq!(card.status.state, ProviderState::NeedsReconnect);
+        assert_eq!(card.status.credential_kind, CredentialKind::Plan);
+        assert_eq!(card.status.connected_at_ms, Some(1_000));
+        assert_eq!(card.status.last_limit_at_ms.is_some(), plan_limit_notice);
+
+        // Opt-in fallback explicitly enables metered Anthropic with human label.
+        set_world_defaults(
+            &state,
+            GlobalWorldDefaultsSetRequest {
+                model_profile_id: None,
+                thinking_level: None,
+                run_options: None,
+                fallback_providers: Some(vec!["anthropic".into()]),
+            },
+        )
+        .unwrap();
+        let fallback = resolve();
+        assert_eq!(fallback.model.unwrap().provider, "anthropic");
+        assert_eq!(fallback.fallback_from_provider.as_deref(), Some(google));
+        assert_eq!(
+            fallback.fallback_from_label.as_deref(),
+            Some("Google Antigravity")
+        );
+
+        // Removing opt-in fallback restores the hold; explicit forget releases it.
+        set_world_defaults(
+            &state,
+            GlobalWorldDefaultsSetRequest {
+                model_profile_id: None,
+                thinking_level: None,
+                run_options: None,
+                fallback_providers: Some(vec![]),
+            },
+        )
+        .unwrap();
+        let held_again = resolve();
+        assert_eq!(held_again.primary_provider.as_deref(), Some(google));
+        assert!(held_again.model.is_none());
+
+        crate::commands::provider_runtimes::google::forget(&state).unwrap();
+        let after_disconnect = resolve();
+        assert_eq!(after_disconnect.model.unwrap().provider, "anthropic");
+        state.graph.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelled_connected_google_reconnect_keeps_recommended_on_billing_policy() {
+        assert_invalidated_google_plan_holds_without_metered_fallback(false).await;
+    }
+
+    #[tokio::test]
+    async fn cancelled_plan_limit_google_reconnect_keeps_recommended_on_billing_policy() {
+        assert_invalidated_google_plan_holds_without_metered_fallback(true).await;
     }
 }

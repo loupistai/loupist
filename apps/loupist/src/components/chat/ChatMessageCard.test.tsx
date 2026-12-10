@@ -36,6 +36,11 @@ function renderAnswer(message: ChatMessage, extra: Partial<ComponentProps<typeof
 const opened = <K extends ChatDestination["kind"]>(open: Mock<Open>, kind: K) =>
   open.mock.calls.map(([to]) => to).filter((to): to is Extract<ChatDestination, { kind: K }> => to.kind === kind);
 
+it("shows the checked range when the host reports additional figures", () => {
+  renderAnswer(answer({ checks_overflow: true }));
+  expect(screen.getByText(i18n.t("chat:artifactContent.checkLimit"))).toBeVisible();
+});
+
 it("leaves Cmd+C and the copy event alone for selected answer text", async () => {
   const reader = user();
   const text = "매출은 전년 동기 대비 증가했습니다.";
@@ -299,6 +304,26 @@ it.each(["en", "ko"])("shows one localized failure notice in %s and preserves a 
     expect(screen.getByText(partial.content)).toBeVisible();
     expect(screen.getByRole("button", { name: i18n.t("chat:chatMessageCard.copyAnswer") })).toBeVisible();
     expect(screen.getByRole("alert")).toBeVisible();
+  } finally {
+    await i18n.changeLanguage("en");
+  }
+});
+
+it.each([
+  ["en", "The model reached its response length limit.", "Your steps so far were kept."],
+  ["ko", "모델이 응답 길이 한도에 도달했습니다.", "지금까지의 단계는 남겨 두었습니다."],
+])("describes an output limit with saved steps and an empty answer in %s", async (language, limit, steps) => {
+  await i18n.changeLanguage(language);
+  try {
+    const failed = answer({ status: "error", failure_kind: "output_limit", content: "Response could not be completed.", placeholder: true,
+      progress: { startedAtMs: 0, finishedAtMs: 2000, items: [{ id: "read", kind: "tool", toolName: "read", category: "files", operation: "read", action: "Read a file", status: "succeeded", target: null, href: null, startedAtMs: 0, finishedAtMs: 1000 }] },
+    });
+    renderAnswer(failed);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(limit);
+    expect(alert).toHaveTextContent(steps);
+    expect(alert).not.toHaveTextContent(i18n.t("chat:chatMessageCard.failedKept"));
+    expect(screen.queryByText(failed.content)).toBeNull();
   } finally {
     await i18n.changeLanguage("en");
   }
@@ -614,7 +639,7 @@ it.each([false, true])("shows a save failure without promising retention (placeh
 
 it("uses the regular user bubble for a legacy instruction and omits editing", () => {
   const steer: ChatMessage = { id: "steer", role: "user", status: "complete", content: "Focus on margins", created_at: "2026-10-10T00:00:00Z", steer: true };
-  const { view } = renderAnswer(steer, { onEditUser: vi.fn() });
+  const { view } = renderAnswer(steer, {});
   const bubble = view.container.querySelector("article.message.user");
   expect(bubble).toHaveAttribute("data-steer-state", "delivered");
   expect(bubble).toHaveTextContent(steer.content);
@@ -1234,4 +1259,23 @@ it("marks Bot turns with attached offer or ask cards as data-has-card for border
   expect(document.querySelector('article[data-message-id="bot-offer"]')).toHaveAttribute("data-has-card", "true");
   view.rerender(wrap(withAsk));
   expect(document.querySelector('article[data-message-id="bot-ask"]')).toHaveAttribute("data-has-card", "true");
+});
+
+it.each([
+  ["en", "Copy", "Copied", "Edit"],
+  ["ko", "복사", "복사했습니다", "편집"],
+])("copies a sent user message without offering an edit in %s", async (locale, label, copied, edit) => {
+  await i18n.changeLanguage(locale);
+  try {
+    const reader = user();
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    const content = "Compare the two filings.\nKeep the original dates.";
+    renderAnswer(answer({ role: "user", content }));
+    expect(screen.queryByRole("button", { name: edit })).toBeNull();
+    await reader.click(screen.getByRole("button", { name: label }));
+    expect(write).toHaveBeenCalledExactlyOnceWith(content);
+    expect(await screen.findByRole("button", { name: copied })).toBeVisible();
+  } finally {
+    await i18n.changeLanguage("en");
+  }
 });

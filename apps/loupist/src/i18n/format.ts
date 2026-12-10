@@ -72,6 +72,12 @@ const KO_CURRENCY: Record<string, string> = { KRW: "원", USD: "달러", JPY: "�
 /** English scale words, the ones answers print ("₩452.3bn"). */
 const EN_SCALES = [[1e12, "tn"], [1e9, "bn"], [1e6, "m"]] as const;
 
+/** Exact unit price in the active locale, including the Korean won suffix. */
+export function formatUnitPrice(value: number, currency: string) {
+  if (isKorean() && currency === "KRW") return `${formatNumber(value)}${KO_CURRENCY.KRW}`;
+  return formatNumber(value, { style: "currency", currency, maximumFractionDigits: 8 });
+}
+
 function currencySymbol(code: string) {
   try {
     const symbol = new Intl.NumberFormat("en", { style: "currency", currency: code, currencyDisplay: "symbol" }).formatToParts(0).find((part) => part.type === "currency")?.value ?? code;

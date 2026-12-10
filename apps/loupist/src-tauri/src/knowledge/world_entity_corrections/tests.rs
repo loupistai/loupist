@@ -635,6 +635,7 @@ fn a_reserved_spelling_requires_its_owner_subject_action_and_publication() {
                 world_revision_id: None,
                 limit: None,
                 cursor: None,
+                newest_first: None,
             })
         })
         .unwrap();

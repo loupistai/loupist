@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -31,6 +32,7 @@ jobs:
       - uses: ./.github/actions/setup-toolchains
         with:
           rust: "true"
+          rust-components: clippy
           rust-cache-key: windows-host
           cache-workspace-crates: "true"
           save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -92,9 +94,12 @@ jobs:
             'python_run::supervise::tests::'
             'python_run::windows_runtime::tests::'
             'python_run::workbook::tests::'
+            'scheduled_tasks::learning::tests::'
+            'scheduled_tasks::tests::learning_presets::'
             'scoped_config::tests::persisting_updates_over_existing_config_preserves_content_and_clears_temporary_attributes'
             'sharing::commands::share::credential_scan_tests::'
             'skills::tests::'
+            'store::tests::upgrade'
             'updater::tests::'
             'util::windows_reveal::tests::'
             'web::browser::history::tests::'
@@ -122,6 +127,10 @@ jobs:
             [System.Windows.Forms.Clipboard]::Clear()
             $bitmap.Dispose()
           }
+
+      - name: Lint Windows host with Clippy
+        working-directory: apps/loupist/src-tauri
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Exercise the official clients through the native host controls
         if: github.ref == 'refs/heads/codex/joint-v0.2.0'

@@ -16,7 +16,6 @@ use tauri::{AppHandle, Manager};
 #[cfg(windows)]
 use crate::fs::windows::{filesystem_identity, open_regular_no_reparse};
 use crate::{
-    chat::control::{AcceptedChatControl, ChatControlHandle},
     finance_data::FinanceDataService,
     fs::artifact_trust::{ensure_private_directory, ensure_private_regular_file},
     fs::secure_delete::SecureDeletionRoot,
@@ -739,6 +738,23 @@ impl AppState {
         Ok(())
     }
 
+    pub fn set_models_visible(
+        &self,
+        model_profile_ids: &[String],
+        visible: bool,
+    ) -> Result<(), CommandError> {
+        let catalog = self.full_model_catalog()?;
+        for model_profile_id in model_profile_ids {
+            catalog.resolve(model_profile_id)?;
+        }
+        crate::scoped_config::set_models_visible(
+            &self.artifacts.app_data_dir,
+            model_profile_ids,
+            visible,
+        )?;
+        Ok(())
+    }
+
     pub fn set_model_catalog(&self, catalog: ModelCatalog) -> Result<(), CommandError> {
         catalog.validate()?;
         self.store
@@ -888,9 +904,8 @@ impl AppState {
         run_id: String,
         loupist_id: String,
         thread_id: String,
-        control: ChatControlHandle,
     ) -> Result<RunRegistration, CommandError> {
-        self.register_chat_workload(run_id, loupist_id, thread_id, control, false)
+        self.register_chat_workload(run_id, loupist_id, thread_id, false)
     }
 
     pub(crate) fn register_chat_workload(
@@ -898,7 +913,6 @@ impl AppState {
         run_id: String,
         loupist_id: String,
         thread_id: String,
-        control: ChatControlHandle,
         scheduled: bool,
     ) -> Result<RunRegistration, CommandError> {
         self.ensure_loupist_available(&loupist_id)?;
@@ -909,7 +923,6 @@ impl AppState {
                 kind: RunKind::Chat,
                 target: RunTarget::ChatThread(thread_id),
             },
-            control,
             scheduled,
             || self.ensure_loupist_available(&loupist_id),
         )
@@ -1014,46 +1027,6 @@ impl AppState {
                     .await
                     .map_err(|_| CommandError::internal("Loupist shutdown drain timed out"))?
             }
-        }
-    }
-
-    pub async fn submit_chat_control(
-        &self,
-        loupist_id: &str,
-        thread_id: &str,
-        run_id: &str,
-        client_id: String,
-        prompt: String,
-    ) -> Result<AcceptedChatControl, CommandError> {
-        self.ensure_loupist_available(loupist_id)?;
-        let replay = || {
-            crate::commands::chat_runtime::replay_chat_control(
-                self.store.as_ref(),
-                loupist_id,
-                thread_id,
-                run_id,
-                &client_id,
-                &prompt,
-            )
-        };
-        if let Some(delivered) = replay()? {
-            return Ok(delivered);
-        }
-        let result = self
-            .run_coordinator
-            .submit_chat_control(
-                loupist_id,
-                thread_id,
-                run_id,
-                client_id.clone(),
-                prompt.clone(),
-            )
-            .await;
-        match result {
-            Ok(delivered) => Ok(delivered),
-            // The first call may have persisted delivery and closed admission
-            // between our lookup and the coordinator check.
-            Err(error) => replay()?.ok_or(error),
         }
     }
 

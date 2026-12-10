@@ -500,18 +500,57 @@ impl SqliteStore {
         chat: &ChatSession,
     ) -> StoreResult<()> {
         pending_save::guard_replacement(tx, table, chat)?;
-        let changed = tx.execute(
-            &format!("UPDATE {table} SET updated_at_ms = ?2, data_json = ?3 WHERE id = ?1 AND loupist_id = ?4 AND data_json = ?5"),
-            params![
-                chat.id,
-                chat.updated_at_ms,
-                to_json(chat)?,
-                chat.loupist_id,
-                to_json(expected)?,
-            ],
-        )?;
-        if changed != 1 {
-            return Err(StoreError::Conflict("Chat compare-and-swap"));
+        Self::update_chat_row(tx, table, expected, chat)
+    }
+
+    fn update_chat_row(
+        tx: &rusqlite::Transaction<'_>,
+        table: &str,
+        expected: &ChatSession,
+        chat: &ChatSession,
+    ) -> StoreResult<()> {
+        let data = to_json(chat)?;
+        let write = |before: &str| -> StoreResult<usize> {
+            Ok(tx.execute(
+                &format!("UPDATE {table} SET updated_at_ms = ?2, data_json = ?3 WHERE id = ?1 AND loupist_id = ?4 AND data_json = ?5"),
+                params![chat.id, chat.updated_at_ms, data, chat.loupist_id, before],
+            )?)
+        };
+        if write(&to_json(expected)?)? == 0 {
+            // Historical steering records may use a different key order or supported spelling.
+            // Compare the decoded row and still guard the write with its exact stored bytes.
+            if expected.control_receipts.is_empty()
+                && !expected
+                    .messages
+                    .iter()
+                    .chain(
+                        expected
+                            .versions
+                            .iter()
+                            .flat_map(|version| &version.messages),
+                    )
+                    .any(|message| {
+                        message.steer
+                            || message.steering.is_some()
+                            || message.delivered_instructions.is_some()
+                            || message.steering_offsets.is_some()
+                    })
+            {
+                return Err(StoreError::Conflict("Chat compare-and-swap"));
+            }
+            let raw: Option<String> = tx
+                .query_row(
+                    &format!("SELECT data_json FROM {table} WHERE id = ?1 AND loupist_id = ?2"),
+                    params![chat.id, chat.loupist_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(raw) = raw else {
+                return Err(StoreError::Conflict("Chat compare-and-swap"));
+            };
+            if from_json::<ChatSession>(&raw)? != *expected || write(&raw)? != 1 {
+                return Err(StoreError::Conflict("Chat compare-and-swap"));
+            }
         }
         Ok(())
     }
@@ -587,6 +626,16 @@ impl SqliteStore {
             .iter()
             .find(|message| message.id == source_message_id.unwrap_or_default())
             .ok_or(StoreError::Conflict("artifact source message"))?;
+        if message.status != crate::domain::ChatMessageStatus::Complete
+            && commits.iter().any(|c| {
+                !matches!(
+                    c.revision.payload,
+                    crate::chat::artifacts::ChatArtifactPayload::Markdown { draft: true, .. }
+                )
+            })
+        {
+            return Err(StoreError::Conflict("interrupted artifact must be a draft"));
+        }
         if message.artifact_refs != expected_refs {
             return Err(StoreError::Conflict("artifact message reference"));
         }
@@ -610,14 +659,7 @@ impl SqliteStore {
             persist_artifact_commit(transaction, chat.id.as_str(), commit)?;
             artifact_history::retain_commit(transaction, chat, commit)?;
         }
-        let changed = transaction.execute(
-            "UPDATE chat_sessions SET updated_at_ms = ?2, data_json = ?3 WHERE id = ?1 AND data_json = ?4",
-            params![chat.id, chat.updated_at_ms, to_json(chat)?, to_json(expected)?],
-        )?;
-        if changed != 1 {
-            return Err(StoreError::Conflict("artifact Chat compare-and-swap"));
-        }
-        Ok(())
+        Self::update_chat_row(transaction, "main.chat_sessions", expected, chat)
     }
 }
 

@@ -10,13 +10,15 @@ Each page starts with one 56px header (`AppHeader`) that identifies the current 
 The application sidebar's Settings action and the Settings sidebar's Back action share one footer style:
 a 34px row with the same icon and label alignment, text color, corner radius and hover state. The footer does not shrink when the navigation scrolls. Both footers stay at the foot of the window: on a short window the Settings section list scrolls inside the sidebar above Back, and scrolls as far as it takes to keep the open section's row in view there (Updates at 700 x 560).
 
-Settings search finds the controls and help text shown by each settings page. A label matches in English or Korean. Choosing a result keeps the search in place until the user clears it or leaves Settings. A result names its section and opens it at the matching control, expanding its disclosure when needed. The index reads the labels presented by the available settings and excludes input values.
+Settings search finds the controls and help text shown by each settings page. A label matches in English or Korean. Choosing a result keeps the search in place until the user clears it or leaves Settings. A result names its section and opens it at the matching control, expanding its disclosure when needed. A Loupist subsection result opens the current Loupist and focuses that panel. The index reads the labels presented by the available settings and excludes input values.
 
 ## Chat selection
 
 Comparing preset templates keeps the Custom draft until New Loupist closes. Closing New Loupist returns keyboard focus to the control that opened it, or to the Loupist at the top of the sidebar when the switcher it came from has closed. Cancelling keeps the active profile and its unsent chat draft. On a window 620 px tall or shorter (down to the 700 x 560 minimum) its template cards show their titles alone, so the preview card with the face, name and the chosen template's focus stands whole above the fold of the scrolling form; each description stays in its card's accessible name. At that height the fixed footer places the background-reading notice to the left of Cancel and Create. Taller windows give the notice its own row above the buttons.
 
 The Loupist at the top of the sidebar opens the switcher (`LoupistSwitcher`): every Loupist with its face, name and unread count, the current one checked, then Loupist settings and New Loupist. The switcher, Settings and Search distinguish identical names with a short focus excerpt. If the excerpts are identical or missing, each receives a stable profile number within the group. Choosing one switches the entire workspace and opens that Loupist's Bot. The same trigger can reopen the switcher while its previous menu is fading out. A face shows its working ring while that Loupist has an active Chat run, including background runs, and each running Loupist keeps a live status while the switcher is closed; another Loupist's unread results put a dot on the current face. With reduced motion, the ring stays still. The avatar is the Loupist's face, a round character holding a loupe (`LoupistAvatar`). Creation, onboarding's name step and Loupist settings offer ten face colours; each of the ten stored portrait IDs is one colour. Older icon IDs map to fixed colours, and profiles without a chosen one use a stable colour based on their ID. The sidebar lists Bot first, then recent research sessions. A session the host started for its own work is not one of them: a price setup, and a scheduled run's session until the user writes in it ([run sessions](../runtime/scheduled-runs.md#scheduled-chats)); its results reach Bot and Schedule. Search finds older sessions and these, until such a session goes with its run. The sidebar marks the current conversation, and lists it while it is open even when it is one the host keeps out (`getLoupistChatList`). Before anything is typed, the palette's Research sessions are the same recent ones. World opens the names and relationships view, and Lens opens research principles. On the expanded row, the Bot’s menu opens scheduled work; the rail does not show it. Settings remains in the sidebar footer. Existing Chat and home IDs remain valid.
+
+The Deep research filter lists sessions that used the Deep research Skill. A session counts when a reply recorded that turn, while the turn is still running, or when the request stored the enabled Skill. An unanswered request that names the Skill counts as well. A request whose reply settled as an ordinary exchange stays with the other filters, including when the Skill was disabled and the typed mention remained. A telescope beside the title identifies these sessions in every filter. The current saved session stays visible when switching filters.
 
 ### Running replies
 
@@ -61,6 +63,10 @@ header. Settings and the ⌘K palette open the same list. There is one row per
 waiting identity, with the owner's name and the question or action. Saved-key
 permission belongs to the workspace. Opening a row focuses its exact decision
 or opens the same review directly when the chat card is still arriving.
+An account that has stalled World or scheduled work, with no eligible fallback,
+is one global row and cannot be dismissed. Reconnect opens that account's card
+in Settings › AI accounts. Review account opens the same page for a plan limit,
+an ineligible plan or a spent key.
 
 Rust publishes an attention snapshot with a host epoch and monotone revision.
 A live connection approval carries the request and its options. A refusal from

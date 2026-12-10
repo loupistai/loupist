@@ -128,6 +128,11 @@ pub(crate) fn create_private_directory(path: &Path) -> Result<(), ArtifactTrustE
 /// Creates or hardens one app-owned regular file. Existing symlinks and
 /// special files are rejected before opening; Unix files are held at 0600.
 pub(crate) fn ensure_private_regular_file(path: &Path) -> Result<(), ArtifactTrustError> {
+    open_or_create_private_regular_file(path).map(drop)
+}
+
+/// Returns the writable handle used to validate and harden an app-owned file.
+pub(crate) fn open_or_create_private_regular_file(path: &Path) -> Result<File, ArtifactTrustError> {
     #[cfg(windows)]
     ensure_existing_ancestry_trusted(path)?;
     let exists = match std::fs::symlink_metadata(path) {
@@ -166,7 +171,8 @@ pub(crate) fn ensure_private_regular_file(path: &Path) -> Result<(), ArtifactTru
             return Err(ArtifactTrustError::Untrusted);
         }
     }
-    reject_changed_path(path, &file, false)
+    reject_changed_path(path, &file, false)?;
+    Ok(file)
 }
 
 /// Reads one bounded app-owned regular file without following a replaced path.

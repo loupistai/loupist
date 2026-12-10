@@ -496,11 +496,11 @@ pub(crate) mod oracle {
         for (table, columns) in [
             (
                 "knowledge_world_nodes",
-                "node_id, loupist_id, name, kind, body_json",
+                "node_id, loupist_id, name, kind, body_json, degree, identity_keys, search_text",
             ),
             (
                 "knowledge_world_claims",
-                "claim_id, loupist_id, relation, status, valid_at, invalid_at, publication_time, recorded_at_ms, body_json, assertion_json",
+                "claim_id, loupist_id, relation, status, valid_at, invalid_at, publication_time, recorded_at_ms, body_json, assertion_json, source_node_id, target_node_id, endpoint_count, search_text",
             ),
             ("knowledge_world_claim_endpoints", "claim_id, node_id, role"),
             (

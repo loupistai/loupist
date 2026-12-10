@@ -519,7 +519,7 @@ impl ScheduledSupervisor {
             (claimed, occurrence)
         };
         if let Some(occurrence) = &occurrence {
-            if occurrence.card.is_some() && !claimed.held {
+            if occurrence.delivery_card(claimed.held).is_some() {
                 crate::briefings::desktop::notify_trigger(
                     state,
                     loupist_id,

@@ -73,7 +73,7 @@ export function WorkspaceEvidence({ evidence, step, onRevealStep }: {
     </div> : null}
     {notRetained ? <div className="evidence-notices" role="alert"><p>{t("chatWorkspacePanel.sourceNotRetained")}</p></div> : null}
     <dl className="evidence-metadata">
-      {step?.label ? <><dt>{t("workspaceEvidence.createdIn")}</dt><dd>{step.itemId && onRevealStep ? <Button type="button" variant="ghost" size="sm" onClick={() => onRevealStep(step.itemId!)}>{step.label}</Button> : step.label}</dd></> : null}
+      {step?.label ? <><dt>{t("workspaceEvidence.createdIn")}</dt><dd>{step.itemId && onRevealStep ? <button type="button" className="evidence-step-link" onClick={() => onRevealStep(step.itemId!)}>{step.label}</button> : step.label}</dd></> : null}
       {origin.attribution ? <><dt>{t("workspaceEvidence.provider")}</dt><dd>{origin.attribution}</dd></> : null}
       {!evidence.memory_origin ? <><dt>{t("workspaceEvidence.retrieved")}</dt><dd><time dateTime={evidence.retrieved_at}>{readableTime(evidence.retrieved_at)}</time></dd></> : null}
       {origin.publication ? <><dt>{t(origin.publication.kind === "updated" ? "workspaceEvidence.updated" : "workspaceEvidence.published")}</dt>

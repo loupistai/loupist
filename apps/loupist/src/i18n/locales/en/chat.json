@@ -18,7 +18,6 @@
     "modelSetup": "Model setup",
     "openSettings": "Open Settings",
     "reconnectTheWorkspaceFolderToSendMessages": "Reconnect the workspace folder to send messages",
-    "responseStoppedQueuedMessagesWereKept": "Response stopped. Queued messages were kept.",
     "responseFailedQueuedMessagesWereKept": "Response failed. Queued messages were kept.",
     "chartRange": "Selected chart range: {{start}} to {{end}}.",
     "withChartRange": "{{text}}\n\nSelected chart range: {{start}} to {{end}}.",
@@ -73,18 +72,13 @@
     "manageSkillsTools": "Manage skills & tools",
     "memory": "Memory",
     "sendNext": "Queue next",
-    "steerPlaceholder": "Guide this reply…",
-    "guideThisResponse": "Guide now",
-    "steerShort": "Guide now",
     "queueShort": "Queue next",
-    "queueOnlyWithContext": "Attachments and references queue for the next turn",
     "stopResponse": "Stop response",
     "send": "Send",
     "messageLoupist": "Message Loupist",
     "askLoupistToAddContextForCommands": "Message {{loupistName}}",
     "askYourLoupist": "Message your Loupist",
     "manageSkillsAndConnections": "Manage skills and connections",
-    "useSendNextToIncludeAttachedFilesOrReferences": "Use Queue next to include attachments or references.",
     "theSelectedModelDoesNotAcceptImages": "The selected model does not accept images.",
     "selectedWork": "Selected work",
     "addedToThisMessage": "Added to this message",
@@ -93,9 +87,7 @@
     "chooseAThinkingLevel": "Choose a thinking level",
     "chooseAModel": "Choose a model",
     "sendNextDetail": "Queue for the next turn",
-    "guideThisResponseDetail": "Guide the reply in progress",
-    "waitingForReplyToStart": "Waiting for the reply to start…",
-    "runHelp": "{{send}} guides now. {{guide}} queues for the next turn. {{newline}} starts a new line.",
+    "runHelp": "{{send}} queues the message for the next turn. {{newline}} starts a new line.",
     "shortcutMove": "move",
     "shortcutSelect": "select",
     "shortcutClose": "close",
@@ -139,7 +131,8 @@
     "attachmentTooLarge": "Each file must be 25 MB or smaller. Remove the larger file and send again.",
     "draftSaveFailed": "Couldn't save this draft. Keep the window open and try again.",
     "draftTooLarge": "This draft exceeds the storage limit. Shorten the message or remove large references.",
-    "draftReadFailed": "Couldn't open the saved Bot draft. Try again."
+    "draftReadFailed": "Couldn't open the saved Bot draft. Try again.",
+    "queuePlaceholder": "Queue a message for the next turn…"
   },
   "chatConversation": {
     "conversation": "Conversation",
@@ -149,6 +142,7 @@
     "addToQuestion": "Add to question"
   },
   "chatMessageCard": {
+    "edit": "Edit",
     "modelRequests_one": "{{formattedCount}} model request",
     "modelRequests_other": "{{formattedCount}} model requests",
     "tokenUsageUnavailable": "Token usage unavailable",
@@ -172,16 +166,15 @@
     "answerMenu": "More for this answer",
     "copyMarkdown": "Copy as Markdown",
     "copied": "Copied",
-    "afterCurrentReply": "Available when the current reply finishes.",
-    "editMessage": "Edit message",
-    "edit": "Edit",
+    "copy": "Copy",
+    "copyMessageFailed": "Could not copy. Select the message to copy it.",
     "couldNotCopySelectTheAnswerToCopyIt": "Could not copy. Select the answer to copy it.",
     "empty_reply": "The model returned no answer. Try again or rephrase your request.",
     "provider_error": "The provider could not answer. Check the provider in Settings, then try again.",
     "provider_timeout": "The model or a tool stopped responding; try again or run a long job outside Chat.",
     "pi_exited": "The response stopped unexpectedly. Try again.",
     "protocol_error": "The response could not be received correctly. Try again; if it repeats, restart the app.",
-    "output_limit": "The answer exceeded the response limit. Shorten your request or split it into smaller questions.",
+    "output_limit": "The model reached its response length limit. Try splitting your request into smaller questions.",
     "memory_commit_failed": "Your Memory changes could not be saved. Try the request again.",
     "store_failed": "The response could not be saved. Check that your Loupist folder is available and has free space, then try again.",
     "cancelled_by_conflict": "The conversation changed before this response was saved. Review the latest messages, then try again.",
@@ -218,7 +211,9 @@
     "plan_not_eligible": "This ChatGPT plan can't be used in other apps.",
     "out_of_credit": "Your AI account is out of credit.",
     "model_gone": "This model isn't offered anymore.",
-    "failedKept": "The steps and the text so far were kept."
+    "failedKept": "The steps and the text so far were kept.",
+    "failedKeptSteps": "Your steps so far were kept.",
+    "failedKeptText": "The text so far was kept."
   },
   "chatModelMenu": {
     "modelSettingsForThisMessage": "Model settings for this message",
@@ -226,15 +221,6 @@
     "advanced": "Advanced",
     "default": "Default",
     "noAccount": "No AI account"
-  },
-  "chatSteer": {
-    "queuedMeta": "Queued · applies next step",
-    "restoredNotice": "Reply ended before this applied — restored to your draft.",
-    "unsentNotice": "Not sent before the reply ended: {{text}}",
-    "restoreAction": "Restore",
-    "dismissAction": "Dismiss",
-    "queuedAnnouncement": "Queued guidance",
-    "deliveredAnnouncement": "Guidance applied"
   },
   "chatPendingQueue": {
     "pendingChatInstructions": "Pending chat instructions",
@@ -246,8 +232,6 @@
     "saveQueuedMessage": "Save queued message",
     "cancelEdit": "Cancel edit",
     "sendQueuedMessageNow": "Send queued message now",
-    "steerQueuedMessage": "Guide current reply",
-    "steerBlockedContext": "Attachments, references, or deep research queue for the next turn",
     "sendNextNow": "Send next now",
     "waitsUntilTheCurrentResponseFinishes": "Waits until the current response finishes",
     "waitsUntilOnline": "Waits until you're back online",
@@ -596,6 +580,7 @@
     "resizePanel": "Resize panel",
     "closePanel": "Close panel",
     "expand": "Expand",
+    "backToSummary": "Back to summary",
     "backToChat": "Back to chat",
     "dockBottom": "Dock at bottom",
     "dockSide": "Dock at side",
@@ -819,6 +804,14 @@
     "indicators": "Indicators: {{value1}}."
   },
   "artifactContent": {
+    "localDraft": "Local draft",
+    "sourceUnavailable": "A cited source is unavailable.",
+    "reportUnavailable": "The report revision is unavailable.",
+    "checkLimit": "The first 500 figures were checked. Later figures are unchecked.",
+    "exportMd": "Save Markdown",
+    "printReport": "Print / PDF",
+    "exportFailed": "Could not export this report.",
+    "backToPassage": "Back to report passage",
     "couldNotCopyThisDocumentTryAgain": "Could not copy this document. Try again.",
     "workView": "Work view",
     "preview": "Preview",
@@ -1668,6 +1661,12 @@
     "runRemoved": "This run's record was removed.",
     "deliveryLabel": "Result from {{title}}",
     "handoffLabel": "Research: {{title}}",
+    "answerUnavailable": "The session answer is unavailable.",
+    "digestUnavailable": "The summary of what was saved to Memory is unavailable.",
+    "batchTitle": "Research sessions",
+    "batchProgress": "{{settled}} of {{total}} ended",
+    "compareResults": "Compare results",
+    "comparePrompt": "Compare the findings from these completed sessions and explain where their evidence agrees or differs: {{sessions}}.",
     "handoffDoneBadge": "Research complete",
     "sessionEnded": "Session ended: {{title}}",
     "sessionEndedShort": "Session ended",
@@ -1686,6 +1685,8 @@
         "daily_cap": "Daily explanation limit reached",
         "check_stopped": "Check stopped before running an explanation",
         "empty_scope": "No followed assets matched this check",
+        "background_held": "Background work is on hold.",
+        "busy": "Another run is using the available capacity.",
         "start_failed": "Could not start the explanation run",
         "unfinished": "The explanation run did not finish",
         "quiet": "Noted quietly without a full explanation"
@@ -1807,9 +1808,6 @@
   "chatBranch": {
     "earlierVersion": "Earlier version",
     "laterVersion": "Later version",
-    "editing": "Editing your message. Sending keeps the earlier version.",
-    "cancel": "Cancel",
-    "couldNotEdit": "Couldn't edit this message. Try again.",
     "couldNotSwitch": "Couldn't show that version. Try again."
   },
   "skillBlurb": {
@@ -2693,6 +2691,7 @@
     "remove": "Remove deep research",
     "header": {
       "elapsed": "{{elapsed}} of {{limit}} min",
+      "paused": "Paused · {{elapsed}} of {{limit}} min",
       "finishing": "Time is up · finishing with what it found",
       "waiting": "Waiting for your answer",
       "stop": "Stop"
@@ -2835,6 +2834,12 @@
     "bareAll_other": "No detail was recorded for these {{formattedCount}} steps."
   },
   "triggerArgs": {
+    "baseline": "Baseline price",
+    "date": "Date",
+    "changePercent": "Change threshold",
+    "targetPrice": "Target price",
+    "stopPrice": "Stop price",
+    "interval": "Interval",
     "bandPercent": "Band percent",
     "thresholdPct": "Threshold (%)",
     "threshold": "Threshold",

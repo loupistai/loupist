@@ -31,7 +31,7 @@ function session(first: ChatMessage) {
   function Conversation() {
     const { messages, messageKeys } = useLoupistChat({ bridge, chat, loupistId: "loupist-quality", activeThread: undefined, setThreads: vi.fn() });
     return <ChatConversation loupistId="loupist-quality" loupistName="Loupist" bridge={bridge} messages={messages} messageKeys={messageKeys}
-      onSuggestion={vi.fn()} onEditUser={vi.fn()} onReadAttachment={vi.fn()} />;
+      onSuggestion={vi.fn()} onReadAttachment={vi.fn()} />;
   }
   return render(<Conversation />);
 }
@@ -69,7 +69,7 @@ it("runs a scheduled run that did not finish again through its task, not as the 
     function Conversation() {
       const { messages, messageKeys } = useLoupistChat({ bridge, chat, loupistId: "loupist-quality", activeThread: undefined, setThreads: vi.fn() });
       return <OpenProvider open={open}><ChatConversation loupistId="loupist-quality" loupistName="Loupist" bridge={bridge} messages={messages} messageKeys={messageKeys}
-        onSuggestion={vi.fn()} onEditUser={vi.fn()} onReadAttachment={vi.fn()} onRetry={onRetry} /></OpenProvider>;
+        onSuggestion={vi.fn()} onReadAttachment={vi.fn()} onRetry={onRetry} /></OpenProvider>;
     }
     const { unmount } = render(<Conversation />);
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
@@ -88,7 +88,7 @@ it("runs a scheduled run that did not finish again through its task, not as the 
   function Busy() {
     const { messages, messageKeys } = useLoupistChat({ bridge, chat, loupistId: "loupist-quality", activeThread: undefined, setThreads: vi.fn() });
     return <ChatConversation loupistId="loupist-quality" loupistName="Loupist" bridge={bridge} messages={messages} messageKeys={messageKeys}
-      onSuggestion={vi.fn()} onEditUser={vi.fn()} onReadAttachment={vi.fn()} onRetry={onRetry} />;
+      onSuggestion={vi.fn()} onReadAttachment={vi.fn()} onRetry={onRetry} />;
   }
   render(<Busy />);
   await user.click(await screen.findByRole("button", { name: "Run now" }));

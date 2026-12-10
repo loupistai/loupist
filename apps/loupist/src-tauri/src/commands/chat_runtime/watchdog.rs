@@ -117,7 +117,6 @@ pub(super) enum ChatLoopInput {
     WatchdogElapsed,
     CommentaryFlush,
     CancelChanged(Result<(), tokio::sync::watch::error::RecvError>),
-    Control(Option<ChatControlRequest>),
     /// An approval or question card changed: (tool call id, card), or None once the sender is gone.
     Card(Option<(Option<String>, super::launch::CardUpdate)>),
     PiEvent(PiEventReceive),
@@ -126,7 +125,6 @@ pub(super) enum ChatLoopInput {
 pub(super) async fn receive_expired_watchdog_input(
     mut first_provider_body_progress_timer: Pin<&mut tokio::time::Sleep>,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
-    chat_controls: Option<&mut ChatControlReceiver>,
     pi_events: &mut tokio::sync::broadcast::Receiver<PiEvent>,
     watchdog_expiry_event_deferrals: &mut usize,
 ) -> ChatLoopInput {
@@ -141,12 +139,6 @@ pub(super) async fn receive_expired_watchdog_input(
             ChatLoopInput::PiEvent(event)
         },
         _ = first_provider_body_progress_timer.as_mut() => ChatLoopInput::WatchdogElapsed,
-        control = async {
-            match chat_controls {
-                Some(receiver) => receiver.recv().await,
-                None => std::future::pending().await,
-            }
-        } => ChatLoopInput::Control(control),
     }
 }
 
@@ -573,7 +565,6 @@ mod tests {
         // At expiry, Stop wins first, then a queued Pi event beats the timer.
         for cancelled in [false, true] {
             let (cancel_sender, mut cancel) = tokio::sync::watch::channel(false);
-            let (_control, mut chat_controls) = chat_control_channel();
             let (pi_sender, mut pi_events) = tokio::sync::broadcast::channel(1);
             pi_sender
                 .send(PiEvent::Rpc {
@@ -589,7 +580,6 @@ mod tests {
             let input = receive_expired_watchdog_input(
                 timer.as_mut(),
                 &mut cancel,
-                Some(&mut chat_controls),
                 &mut pi_events,
                 &mut deferrals,
             )

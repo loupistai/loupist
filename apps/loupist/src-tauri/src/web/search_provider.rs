@@ -508,10 +508,9 @@ mod tests {
             resolve_search_candidates(WebSearchPolicy::ModelOnly, Some("xai")).unwrap(),
             vec![native("xai")]
         );
-        // xAI's search runs only when the user chose model-only routing.
         assert_eq!(
             resolve_search_candidates(WebSearchPolicy::Automatic, Some("xai")).unwrap(),
-            vec![SearchProviderId::ExaPublic]
+            vec![native("xai"), SearchProviderId::ExaPublic]
         );
         assert_eq!(
             resolve_search_candidates(WebSearchPolicy::Automatic, Some("anthropic")).unwrap(),

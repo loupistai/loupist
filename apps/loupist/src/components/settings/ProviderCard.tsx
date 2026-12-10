@@ -22,6 +22,9 @@ export const LAST_LIMIT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export const providerCardTitle = (option: ModelProviderOption) =>
   option.custom ? option.custom.name : providerShortName(option.id, option.status.credential_kind) ?? option.label;
 
+export const isMetered = (option: ModelProviderOption) =>
+  option.status.credential_kind !== "plan" && option.status.credential_kind !== "local";
+
 const hostOf = (address: string) => {
   try { return new URL(address).host; } catch { return address; }
 };
@@ -38,6 +41,15 @@ export function reconnectTarget(option: ModelProviderOption): ConnectSheetTarget
 /** True when a Disconnected card still matters: something keeps pointing at the account. */
 export const stillUsed = (status: ProviderStatusView) =>
   status.used_by.schedules > 0 || status.used_by.chat_default || status.used_by.world_models > 0;
+
+function UsedBy({ status, chatNamed }: { status: ProviderStatusView; chatNamed: boolean }) {
+  const { t } = useTranslation("settings");
+  return <>
+    {status.used_by.chat_default && !chatNamed ? <p className="provider-card-meta">{t("providers.usedByChat")}</p> : null}
+    {status.used_by.world_models > 0 ? <p className="provider-card-meta">{t("providers.usedByWorld", { count: status.used_by.world_models, formattedCount: formatNumber(status.used_by.world_models) })}</p> : null}
+    {status.used_by.schedules > 0 ? <p className="provider-card-meta">{t("providers.usedBy", { count: status.used_by.schedules, formattedCount: formatNumber(status.used_by.schedules) })}</p> : null}
+  </>;
+}
 
 type ProviderCardProps = {
   option: ModelProviderOption;
@@ -65,6 +77,8 @@ type ProviderCardProps = {
   onRemove: () => void;
   onSetVisibility: (modelProfileId: string, visible: boolean) => void;
   onSetAllVisible: (visible: boolean) => void;
+  /** Scrolls to the World default card when this account is holding World or schedules. */
+  onSwitchWorld?: () => void;
 };
 
 /** One provider (spec providers §2.3): state, credential, billing, one notice, then its models. */
@@ -79,7 +93,7 @@ function useProviderCredit(providerId: string, readQuota: ProviderCardProps["rea
   return credit;
 }
 
-export function ProviderCard({ canReload = true, searchControls = false, option, models, hiddenModels, chatModel, loading, removing, loadError, locked, reloadDisabled, visibilityBusyId, now = Date.now(), weeklyUsage, readQuota, onOpenUsageSettings, onReload, onConnect, onOpenUsage, onRemove, onSetVisibility, onSetAllVisible }: ProviderCardProps) {
+export function ProviderCard({ canReload = true, searchControls = false, option, models, hiddenModels, chatModel, loading, removing, loadError, locked, reloadDisabled, visibilityBusyId, now = Date.now(), weeklyUsage, readQuota, onOpenUsageSettings, onReload, onConnect, onOpenUsage, onRemove, onSetVisibility, onSetAllVisible, onSwitchWorld }: ProviderCardProps) {
   const { t } = useTranslation("settings");
   const credit = useProviderCredit(option.id, readQuota);
   const [expanded, setExpanded] = useState(false);
@@ -103,9 +117,10 @@ export function ProviderCard({ canReload = true, searchControls = false, option,
       <header className="provider-card-heading"><h3>{title}</h3><ProviderStateLabel status={status} /></header>
       {usageLine}
       {creditText}
-      {status.used_by.schedules > 0 ? <p className="provider-card-meta">{t("providers.usedBy", { count: status.used_by.schedules, formattedCount: formatNumber(status.used_by.schedules) })}</p> : null}
+      <UsedBy status={status} chatNamed={false} />
       <div className="provider-card-footer"><span className="provider-card-actions">
-        <Button type="button" size="sm" disabled={locked} onClick={() => onConnect(reconnectTarget(option))}>{t("providers.connect")}</Button>
+        <Button type="button" size="sm" data-provider-reconnect disabled={locked} onClick={() => onConnect(reconnectTarget(option))}>{t("providers.connect")}</Button>
+        {onSwitchWorld && (status.used_by.world_models > 0 || status.used_by.schedules > 0) ? <Button type="button" size="sm" variant="outline" disabled={locked} onClick={onSwitchWorld}>{t("providers.switchWorld")}</Button> : null}
         <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={onRemove}>{removing ? <LoaderCircleIcon className="animate-spin" /> : null}{t("providers.remove")}</Button>
       </span></div>
     </article></li>;
@@ -133,6 +148,7 @@ export function ProviderCard({ canReload = true, searchControls = false, option,
         <p className="provider-card-meta">{credential}</p>
         {usageLine}
         {creditText}
+        <UsedBy status={status} chatNamed={Boolean(chatModel)} />
         {reconnect ? <p className="provider-card-body">{t("providers.reconnectBody")}</p> : null}
         {plan && option.billing_note === "chatgpt_plan" ? <p className="provider-card-body" data-plan-line="chatgpt">
           {t("providers.usingPlan")}
@@ -144,7 +160,7 @@ export function ProviderCard({ canReload = true, searchControls = false, option,
           <p>{notice.kind === "plan_limit" ? t("providers.noticePlanLimit", { dateTime: formatDateTime(notice.at_ms) })
             : notice.kind === "plan_not_eligible" ? t("providers.noticeNotEligible") : t("providers.noticeNoCredit")}</p>
           {notice.kind === "plan_limit" && usagePage ? <Button type="button" size="sm" variant="ghost" onClick={() => onOpenUsage(option.id)}>{t("providers.manageUsage")}<ExternalLinkIcon aria-hidden="true" /></Button>
-            : notice.kind === "plan_not_eligible" ? <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={() => onConnect({ kind: "provider", provider: "openai", method: "api_key" })}>{t("providers.useApiKey")}</Button> : null}
+            : notice.kind === "plan_not_eligible" && option.api_key ? <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={() => onConnect({ kind: "provider", provider: option.id, method: "api_key" })}>{t("providers.useApiKey")}</Button> : null}
         </div> : lastLimit !== null ? <p className="provider-card-meta">{t("providers.lastLimit", { date: formatDate(lastLimit) })}</p> : null}
         {loadError ? <Alert variant="destructive"><AlertTitle>{t("modelSettingsPanel.loadModelsErrorTitle", { provider: title })}</AlertTitle><AlertDescription>{loadError}
           {canReload && !expanded ? <Button type="button" size="sm" variant="ghost" aria-label={t("modelSettingsPanel.reloadModelsForLabel", { label: title })} disabled={reloadDisabled} onClick={onReload}>
@@ -157,12 +173,13 @@ export function ProviderCard({ canReload = true, searchControls = false, option,
               {t("providers.models", { formattedCount: formatNumber(models.length) })}<ChevronDownIcon className={expanded ? "rotate-180" : ""} aria-hidden="true" />
             </Button>
             {/* Only an account that needs it shows a filled Reconnect; otherwise Reconnect or Change key and Disconnect sit in More. */}
-            {reconnect && canReconnect ? <Button type="button" size="sm" aria-label={t("modelSettingsPanel.reconnectLabel", { label: title })} disabled={locked} onClick={() => onConnect(reconnectTarget(option))}>{t("providers.reconnect")}</Button> : null}
+            {reconnect && canReconnect ? <Button type="button" size="sm" data-provider-reconnect aria-label={t("modelSettingsPanel.reconnectLabel", { label: title })} disabled={locked} onClick={() => onConnect(reconnectTarget(option))}>{t("providers.reconnect")}</Button> : null}
+            {onSwitchWorld && (reconnect || notice?.kind === "plan_limit" || notice?.kind === "out_of_credit") && (status.used_by.world_models > 0 || status.used_by.schedules > 0) ? <Button type="button" size="sm" variant="outline" disabled={locked} onClick={onSwitchWorld}>{t("providers.switchWorld")}</Button> : null}
             <DropdownMenu>
               <DropdownMenuTrigger asChild><Button type="button" size="icon-sm" variant="ghost" aria-label={t("providers.moreActions", { label: title })} disabled={locked}>{removing ? <LoaderCircleIcon className="animate-spin" /> : <MoreHorizontalIcon />}</Button></DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 {canReconnect && !reconnect ? <DropdownMenuItem onSelect={() => onConnect(reconnectTarget(option))}>{reconnectText}</DropdownMenuItem> : null}
-                <DropdownMenuItem aria-label={removeLabel} disabled={option.credential_source !== "saved"} title={option.credential_source === "environment" ? t("modelSettingsPanel.thisProviderIsConnectedFromTheEnvironment") : undefined} onSelect={onRemove}>{removeText}</DropdownMenuItem>
+                <DropdownMenuItem aria-label={removeLabel} disabled={option.credential_source !== "saved" && !(option.credential_source === "missing" && reconnect)} title={option.credential_source === "environment" ? t("modelSettingsPanel.thisProviderIsConnectedFromTheEnvironment") : undefined} onSelect={onRemove}>{removeText}</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </span>
@@ -187,6 +204,7 @@ export function ProviderCard({ canReload = true, searchControls = false, option,
                 <div key={model.id} className={`settings-model-row ${index ? "has-divider" : ""}`} title={model.model}>
                   <span className="min-w-0 flex-1">
                     <strong className="block truncate text-sm">{model.name}</strong>
+                    {model.model !== model.name ? <span className="provider-model-id">{model.model}</span> : null}
                     <span className="provider-card-meta">{t("providers.context", { tokens: formatNumber(model.context_window) })}</span>
                   </span>
                   {visibilityBusyId === model.id ? <LoaderCircleIcon className="size-4 animate-spin text-muted-foreground" /> : null}

@@ -14,7 +14,7 @@ type SavedScores = TriggerScores & { baseline?: typeof baseline };
 const reviewedScores: SavedScores = { baseline, previous_met: 2, next_met: 1, compared: 4, days: [] };
 
 const trigger = (patch: Partial<TaskTrigger> = {}): TaskTrigger => ({
-  script: { name: "price-band", version: 3, sha256: "ab".repeat(32) },
+  fire_once: false, script: { name: "price-band", version: 3, sha256: "ab".repeat(32) },
   summary: "Prices outside a 5 percent band",
   tools: [{ name: "price" }, { name: "followed" }],
   args: { band_percent: 5 },
@@ -26,7 +26,7 @@ const trigger = (patch: Partial<TaskTrigger> = {}): TaskTrigger => ({
   stale_after_days: 5,
   reads_per_check: 4,
   proposal_test: {
-    today_met: false, today_reading: "Northwind −1.2%", today_outcome: "not_met",
+    replay_mode: "replayed" as const, today_met: false, today_reading: "Northwind −1.2%", today_outcome: "not_met",
     fired_on: ["2026-11-12", "2026-11-24"], replayed: 18, unreplayed: 2,
     days: [{ date: "2026-11-12", outcome: "met", reading: "Northwind +6.2%" }, { date: "2026-11-24", outcome: "met", reading: "Northwind −7.4%" }],
     reads: 8,
@@ -62,6 +62,31 @@ it("shows the dry run, both versions' scores, and the code", async () => {
   expect(code.closest("dl")).toBeNull();
   expect(controls.closest("dl")).toBeNull();
   expect(code.closest(".trigger-review")).toContainElement(controls);
+});
+
+it("names reviewed providers and omits unresolved connection ids", async () => {
+  const id = `custom-${"1".repeat(32)}`;
+  const missing = `custom-${"2".repeat(32)}`;
+  const list = vi.fn().mockResolvedValue([{ id, name: "Company research" }]);
+  render(<TriggerCard trigger={trigger({ tools: [
+    { name: "kis_read", provider: "koreainvestment.market-data" },
+    { name: "dart_financials", provider: "opendart.disclosures" },
+    { name: "worldbank_series", provider: "world-bank.indicators" },
+    { name: "defillama_read", provider: "defillama.tvl" },
+    { name: `mcp__${id}__read_company`, provider: id },
+    { name: `mcp__${missing}__read_other`, provider: missing },
+  ] })} bridge={bridge({ customConnectionList: list })} loupistId="desk" taskId="task" schedule={schedule} revision={7} />);
+  const row = await screen.findByText(/Read company \(Company research\)/);
+  for (const expected of ["Market data", "OpenDART", "World Bank", "DefiLlama", "Read other"]) {
+    expect(row).toHaveTextContent(expected);
+  }
+  expect(row).not.toHaveTextContent(/custom-|opendart\.disclosures|world-bank\.indicators|defillama\.tvl/);
+});
+
+it("explains why a previously reviewed proposal has expired", async () => {
+  render(<TriggerCard trigger={trigger({ expires_at_ms: 1 })} bridge={bridge()} loupistId="desk" taskId="task" schedule={schedule} revision={7} />);
+  expect(await screen.findByRole("button", { name: "Turn on" })).toBeDisabled();
+  expect(screen.getByText(i18n.t("briefings:standing.expired"))).toBeVisible();
 });
 
 it("labels checks with a missing replay baseline and hides empty scores", () => {
@@ -128,14 +153,14 @@ it("requires a successful dry run for the pending arguments and providers before
   expect(await screen.findByRole("button", { name: "Update to v4" })).toBeDisabled();
   rerender(<TriggerCard trigger={trigger({ state: "update_proposed", pending: {
     ...pending, test: trigger().proposal_test,
-    configuration: { summary: "Check for an eight percent move", args: { band_percent: 8 }, tools: [{ name: "price", provider: "provider-b" }], reads_per_check: 1 },
+    configuration: { fire_once: false, summary: "Check for an eight percent move", args: { band_percent: 8 }, tools: [{ name: "price", provider: "yfinance" }], reads_per_check: 1 },
   } })} bridge={bridge({}, "triggerUpdate", 8)} loupistId="desk" taskId="task" schedule={schedule} revision={8} />);
   expect(screen.getByText("Check for an eight percent move")).toBeVisible();
   expect(screen.queryByText("Prices outside a 5 percent band")).not.toBeInTheDocument();
   expect(screen.getByText("Band percent")).toBeVisible();
   expect(screen.getByText("Band percent").closest("div")).toHaveTextContent("8");
   expect(screen.queryByText("8", { selector: "code" })).toBeNull();
-  expect(screen.getByText("Price (provider-b)")).toBeVisible();
+  expect(screen.getByText("Price (Yahoo Finance)")).toBeVisible();
   expect(await screen.findByRole("button", { name: "Update to v4" })).toBeEnabled();
 });
 
@@ -208,6 +233,23 @@ it("projects daily reads from the live check cost and cadence", () => {
   expect(screen.getByText("About 128 data reads a day")).toBeVisible();
 });
 
+it("counts only eligible slots before expiry and displays the host recurring limit", () => {
+  const now = Date.parse("2026-12-10T15:14:00+09:00");
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    const check = trigger({ expires_at_ms: now + 16 * 60_000, reads_per_check: 2,
+      active_hours: { days: [4], start: "09:00", end: "15:25", timezone: "Asia/Seoul" } });
+    const props = { trigger: check, bridge: bridge(), loupistId: "desk", taskId: "task", revision: 7 };
+    const view = render(<TriggerCard {...props} schedule={{ kind: "interval", every_minutes: 5 }} />);
+    expect(screen.getByText("About 4 data reads until expiry")).toBeVisible();
+    expect(screen.getByText(i18n.t("briefings:schedule.check.dailyRunLimit", { count: 12 }))).toBeVisible();
+    view.rerender(<TriggerCard {...props} schedule={{ kind: "daily", timezone: "Asia/Seoul", hour: 16, minute: 0 }} />);
+    expect(screen.getByText("About 0 data reads until expiry")).toBeVisible();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("shows reads for each run day without multiplying by the scheduled weekdays", () => {
   render(<TriggerCard trigger={trigger({ reads_per_check: 2 })} bridge={bridge()}
     loupistId="desk" taskId="task"
@@ -222,6 +264,13 @@ it("uses the full active interval window on its run day", () => {
   } })} bridge={bridge()} loupistId="desk" taskId="task"
     schedule={{ kind: "interval", every_minutes: 60 }} revision={7} />);
   expect(screen.getByText("About 16 data reads per run day")).toBeVisible();
+});
+
+it("shows the stopped banner with a structured error alone", () => {
+  const last = { at_ms: 1, scheduled_for_ms: 1, outcome: "error" as const, reading: "", evidence: {}, version: 2,
+    sha256: baseline.sha256, reads: 0, coalesced: false, ledger: [], error_code: { kind: "incomplete" as const } };
+  render(<TriggerCard trigger={trigger({ state: "failing", last })} bridge={bridge()} loupistId="desk" taskId="task" schedule={schedule} revision={7} />);
+  expect(screen.getByText(/did not complete/i)).toBeVisible();
 });
 
 it("shows a failing check and a result that is only the reading", () => {
@@ -274,7 +323,7 @@ it("explains why Turn on is disabled, promotes Test now, and shows progress whil
 
 it("omits empty Reads and inapplicable band_percent on Fact changes, and localizes Band percent in Korean", async () => {
   const factCheck = trigger({
-    script: { name: "world-change", version: 1, sha256: "ab".repeat(32) },
+    fire_once: false, script: { name: "world-change", version: 1, sha256: "ab".repeat(32) },
     summary: "Fact changes",
     tools: [],
     args: { asset_ids: ["asset-1"], band_percent: 5 },
@@ -317,5 +366,34 @@ it("omits empty Reads and inapplicable band_percent on Fact changes, and localiz
     expect(screen.queryByText("읽는 것")).toBeNull();
   } finally {
     await act(async () => { await i18n.changeLanguage("en"); });
+  }
+});
+
+it("shows a host refusal and repair hint for a failed legacy reading without projecting reads", async () => {
+  const dry = { ...trigger().proposal_test!, today_outcome: "error" as const, error: "", today_reading: "",
+    error_code: { kind: "refused_tool" as const, tool: "web_fetch" }, unreplayed: 20 };
+  render(<TriggerCard trigger={trigger({ proposal_test: dry })} bridge={bridge()} loupistId="desk" taskId="task" schedule={schedule} revision={7} />);
+  expect(await screen.findByRole("button", { name: "Turn on" })).toBeDisabled();
+  expect(screen.getByText(/cannot read web_fetch/)).toBeVisible();
+  expect(screen.getByText(/Fix the check in Bot/)).toBeVisible();
+  expect(screen.queryByText(/could not be replayed|data reads a day|\(\)/)).toBeNull();
+});
+
+it.each(["ko", "en", "en-XA"])("formats live baseline parameters and enables a one-shot check in %s", async language => {
+  const previous = i18n.language;
+  try {
+    await i18n.changeLanguage(language);
+    const dry = { ...trigger().proposal_test!, today_reading: "  ", days: [], fired_on: [], replayed: 0, unreplayed: 0, replay_mode: "live_only" as const };
+    const check = trigger({ fire_once: true, proposal_test: dry, args: { baseline: 187000, pct: 2, day: "2026-12-10" },
+      arg_schema: { baseline: { label: "Basis", format: "currency", currency: "KRW" } } });
+    const { container } = render(<TriggerCard trigger={check} bridge={bridge()} loupistId="desk" taskId="task" schedule={schedule} revision={7} />);
+    expect(await screen.findByRole("button", { name: i18n.t("briefings:schedule.turnOn") })).toBeEnabled();
+    expect(screen.getByText("Basis").closest("div")).toHaveTextContent(language === "ko" ? "187,000원" : "₩187,000");
+    expect(screen.getByText("2%")).toBeVisible();
+    expect(container).toHaveTextContent(i18n.t("briefings:schedule.check.liveOnly"));
+    expect(container).toHaveTextContent(i18n.t("briefings:schedule.check.onceAndStop"));
+    expect(container).not.toHaveTextContent("()");
+  } finally {
+    await i18n.changeLanguage(previous);
   }
 });

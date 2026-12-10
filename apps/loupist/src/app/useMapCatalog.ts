@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import i18n from "@/i18n";
 import type { GraphProcessingView, KnowledgeCatalog, LoupistBridge } from "../types";
 import { worldProcessing } from "../knowledge/mapProcessing";
+import { readWithWorldRetry } from "../knowledge/readWithWorldRetry";
 import { errorMessage } from "../lib/errors";
 
 export const ACTIVE_PROGRESS_POLL_MS = 2_500;
@@ -41,14 +42,39 @@ export function useMapCatalog(bridge: LoupistBridge, loupistId: string | null, r
       if (!live) return;
       setSnapshot(previous => {
         const prior = previous?.loupistId === loupistId ? previous : { loupistId, catalog: null, error: null, world: null };
-        return { ...prior, ...fields };
+        // Only deduplicate stamped catalogs; an unstamped poll during writer contention
+        // cannot prove off-head state (e.g. watchlist) is unchanged, so keep a fresh
+        // catalog reference for `useMapData` to check (guarded by `sameKnowledgeMap`).
+        const nextCatalog = "catalog" in fields
+          ? (prior.catalog && fields.catalog
+              ? (fields.catalog.mapContentVersion
+                  && JSON.stringify(prior.catalog) === JSON.stringify(fields.catalog)
+                  ? prior.catalog
+                  : fields.catalog === prior.catalog
+                    ? { ...fields.catalog }
+                    : fields.catalog)
+              : fields.catalog ?? null)
+          : prior.catalog;
+        const nextWorld = "world" in fields
+          ? (prior.world && fields.world && JSON.stringify(prior.world) === JSON.stringify(fields.world)
+              ? prior.world
+              : fields.world ?? null)
+          : prior.world;
+        const nextError = "error" in fields ? (fields.error ?? null) : prior.error;
+        if (previous?.loupistId === loupistId
+          && nextCatalog === prior.catalog
+          && nextWorld === prior.world
+          && nextError === prior.error) {
+          return previous;
+        }
+        return { loupistId, catalog: nextCatalog, error: nextError, world: nextWorld };
       });
     };
-    const catalogRead = bridge.knowledgeCatalog({ loupistId }).then(
+    const catalogRead = readWithWorldRetry(() => bridge.knowledgeCatalog({ loupistId }), () => live).then(
       catalog => update(catalog.loupistId === loupistId ? { catalog, error: null } : { error: null }),
       cause => update({ error: errorMessage(cause, i18n.t("knowledge:map.catalogError")) }),
     );
-    const settingsRead = bridge.knowledgeGraphSettingsGet({ loupistId }).then(world => update({ world }));
+    const settingsRead = readWithWorldRetry(() => bridge.knowledgeGraphSettingsGet({ loupistId }), () => live).then(world => update({ world }));
     void Promise.allSettled([catalogRead, settingsRead]).then(() => {
       if (live) setSettledCycle(cycle);
     });

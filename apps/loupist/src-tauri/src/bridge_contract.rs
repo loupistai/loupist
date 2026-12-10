@@ -66,6 +66,7 @@ fn saving_serializes_the_finished_answer_with_its_number_marks() {
         final_text: Some("Services were [96,169](#evidence-ev_sales).".into()),
         steering_offsets: Some(BTreeMap::from([("instruction".into(), 14)])),
         number_checks: Some(vec![serde_json::from_value(number_check.clone()).unwrap()]),
+        checks_overflow: true,
         save_activity: Some(ChatSaveActivity {
             started_at_ms: 1000,
             finished_at_ms: None,
@@ -83,6 +84,7 @@ fn saving_serializes_the_finished_answer_with_its_number_marks() {
             "final_text": "Services were [96,169](#evidence-ev_sales).",
             "steering_offsets": {"instruction": 14},
             "number_checks": [number_check],
+            "checks_overflow": true,
             "save_activity": {
                 "startedAtMs": 1000, "finishedAtMs": null,
                 "waitedMs": 1200, "blockingChatId": "chat-older"
@@ -223,9 +225,7 @@ fn roots(collector: &mut Collector<'_>) {
         crate::commands::types::ChatArtifactViewDto,
         crate::commands::types::ChatAttachmentReadDto,
         crate::commands::types::ChatAttachmentReadRequest,
-        crate::commands::types::ChatBranchRequest,
         crate::commands::types::ChatControlReceiptDto,
-        crate::commands::types::ChatControlRequestDto,
         crate::commands::types::ChatCreateRequest,
         crate::commands::types::ChatDeleteRequest,
         crate::commands::types::ChatFeedbackRequest,
@@ -410,6 +410,7 @@ commands! {
         login_item_open_settings: () => ();
         model_catalog_get: () => crate::providers::catalog::ModelCatalogView;
         model_visibility_update: crate::commands::ModelVisibilityUpdateRequest => crate::providers::catalog::ModelCatalogView;
+        set_provider_models_visibility: crate::commands::ProviderModelsVisibilityRequest => crate::providers::catalog::ModelCatalogView;
         open_external_url: () => ();
         run_activity_list: () => Vec<crate::runs::coordinator::RunActivity>;
         notice_acknowledge: () => crate::store::app_settings::AppSettings;
@@ -444,7 +445,6 @@ commands! {
         bot_inbox_resume: crate::commands::bot_inbox::BotInboxRequest => Vec<crate::chat::bot_inbox::BotInboxItem>;
         bot_inbox_connectivity: crate::commands::bot_inbox::BotInboxConnectivityRequest => ();
         chat_send: crate::commands::types::InteractiveChatSendRequest => crate::commands::types::RunStarted;
-        chat_steer: crate::commands::types::ChatControlRequestDto => crate::commands::types::ChatControlReceiptDto;
         chat_unwatch: crate::commands::types::ChatWatchRequest => ();
         chat_watch: crate::commands::types::ChatWatchRequest => Option<crate::commands::types::ChatWatchSnapshot>;
         config_read: crate::scoped_config::ConfigReadRequest => crate::scoped_config::ConfigSnapshot;
@@ -471,6 +471,8 @@ commands! {
         knowledge_graph_recover: crate::commands::knowledge::KnowledgeGraphLoupistRequest => crate::knowledge::GraphProcessingView;
         knowledge_graph_settings_get: crate::commands::knowledge::KnowledgeGraphLoupistRequest => crate::knowledge::GraphProcessingView;
         knowledge_graph_settings_set: crate::commands::knowledge::KnowledgeGraphSettingsRequest => crate::knowledge::GraphProcessingView;
+        world_defaults_get: () => crate::commands::knowledge::world_setup::GlobalWorldDefaultsView;
+        world_defaults_set: crate::commands::knowledge::world_setup::GlobalWorldDefaultsSetRequest => crate::commands::knowledge::world_setup::GlobalWorldDefaultsView;
         knowledge_growth_events: crate::knowledge::GrowthEventsQuery => crate::knowledge::GrowthEventsPage;
         knowledge_learning_state: crate::commands::knowledge::KnowledgeCatalogRequest => crate::knowledge::learning::LearningState;
         knowledge_learning_publication: crate::commands::knowledge::LearningPublicationRequest => Option<crate::knowledge::learning::LearningPublication>;
@@ -530,7 +532,6 @@ commands! {
         chat_artifact_list: crate::commands::types::ChatArtifactListRequest => Vec<crate::chat::artifacts::ChatArtifact>;
         chat_artifact_read: crate::commands::types::ChatArtifactReadRequest => crate::commands::types::ChatArtifactViewDto;
         chat_attachment_read: crate::commands::types::ChatAttachmentReadRequest => crate::commands::types::ChatAttachmentReadDto;
-        chat_branch: crate::commands::types::ChatBranchRequest => crate::commands::types::ChatThreadDto;
         chat_create: crate::commands::types::ChatCreateRequest => crate::commands::types::ChatThreadDto;
         chat_delete: crate::commands::types::ChatDeleteRequest => ();
         chat_feedback_set: crate::commands::types::ChatFeedbackRequest => crate::domain::ChatFeedback;
@@ -780,6 +781,11 @@ async fn command_signatures() {
         crate::commands::provider_runtimes::provider_runtime_files(any()).await;
     let _: Result<crate::commands::provider_runtimes::control::ClientCheck, CommandError> =
         crate::commands::provider_runtimes::control::provider_check_client(any(), any()).await;
+    let _: Result<crate::providers::catalog::ModelCatalogView, CommandError> =
+        crate::commands::set_provider_models_visibility(
+            any::<crate::commands::ProviderModelsVisibilityRequest>(),
+            any(),
+        );
     let _: Result<(), CommandError> = crate::commands::open_external_url(any());
     let _: Result<(), CommandError> = crate::app_menu::app_menu_update(any(), any(), any());
     let _: Result<Vec<crate::runs::coordinator::RunActivity>, CommandError> =
@@ -872,12 +878,6 @@ async fn command_signatures() {
         crate::commands::chat_runtime::deep_research::chat_deep_research_continue(
             any::<crate::commands::chat_runtime::deep_research::ChatDeepResearchContinueRequest>(),
             any(),
-            any(),
-        )
-        .await;
-    let _: Result<crate::commands::types::ChatControlReceiptDto, CommandError> =
-        crate::commands::chat_runtime::chat_steer(
-            any::<crate::commands::types::ChatControlRequestDto>(),
             any(),
         )
         .await;
@@ -990,6 +990,13 @@ async fn command_signatures() {
     let _: Result<crate::knowledge::GraphProcessingView, CommandError> =
         crate::commands::knowledge::knowledge_graph_settings_set(
             any::<crate::commands::knowledge::KnowledgeGraphSettingsRequest>(),
+            any(),
+        );
+    let _: Result<crate::commands::knowledge::world_setup::GlobalWorldDefaultsView, CommandError> =
+        crate::commands::knowledge::world_setup::world_defaults_get(any());
+    let _: Result<crate::commands::knowledge::world_setup::GlobalWorldDefaultsView, CommandError> =
+        crate::commands::knowledge::world_setup::world_defaults_set(
+            any::<crate::commands::knowledge::world_setup::GlobalWorldDefaultsSetRequest>(),
             any(),
         );
     let _: Result<crate::knowledge::GrowthEventsPage, CommandError> =
@@ -1276,12 +1283,6 @@ async fn command_signatures() {
             any::<crate::commands::types::ChatAttachmentReadRequest>(),
             any(),
         );
-    let _: Result<crate::commands::types::ChatThreadDto, CommandError> =
-        crate::commands::records::chat_branch(
-            any::<crate::commands::types::ChatBranchRequest>(),
-            any(),
-        )
-        .await;
     let _: Result<crate::commands::types::ChatThreadDto, CommandError> =
         crate::commands::records::chat_create(
             any::<crate::commands::types::ChatCreateRequest>(),
@@ -2118,6 +2119,10 @@ fn generate() -> Result<BTreeMap<PathBuf, String>, String> {
         ));
         files.insert(file, text);
     }
+    index.push_str(&format!(
+        "\nexport const MAX_TRIGGER_AGENT_RUNS_PER_DAY = {};\n",
+        crate::scheduled_tasks::types::MAX_TRIGGER_AGENT_RUNS_PER_DAY
+    ));
     files.insert(PathBuf::from("index.ts"), index);
     Ok(files)
 }

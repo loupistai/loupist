@@ -1,6 +1,5 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Chat } from "@ai-sdk/react";
 import { useRef, useState } from "react";
 import i18n from "@/i18n";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
@@ -15,7 +14,6 @@ import {
   type ChatWorkspaceSession,
   type FilesOpenTarget,
 } from "../../chat/workspace";
-import { TauriChatTransport, toLoupistUIMessage, type LoupistUIMessage } from "../../chat/ai-sdk";
 import { publishWorkspaceFileWrites, resetWorkspaceFileWriteVersionsForTest } from "../../chat/deliveredFiles";
 import { answerMarkdown, chatMarkdown, publicMessageText, resolveThreadExportContext } from "../../chat/exportChat";
 import { keepNumberParticles } from "../../chat/keepParticles";
@@ -34,9 +32,8 @@ import { resolveDeepPlanPath, isQualifyingPlanPath } from "./deepResearch";
 import { LearningProgramCard } from "./LearningProgramCard";
 import { ThreadDelivery } from "./ThreadDelivery";
 import { TriggerCard } from "./TriggerCard";
-import { resolveCanonicalEditMessage, useChatSubmission } from "./useChatSubmission";
 import type { ChatDraft } from "../../app/useChatDrafts";
-import type { ChatMessage, ChatThread, KnowledgePin, LoupistSummary, ScheduledTask, WorkingNote } from "../../types";
+import type { ChatMessage, ChatThread, LoupistSummary, ScheduledTask, WorkingNote } from "../../types";
 
 const loupistSummary = {
   id: "loupist-a",
@@ -171,334 +168,6 @@ describe("Astra review regressions (P0, all 10 P1s, all 11 P2s)", () => {
 
   // ---------------------------------------------------------------------------
   // P1 #1: Edit cross-SDK session / Cancel / replace-edit / A->B->A fence
-  // ---------------------------------------------------------------------------
-  it("P1-1: fences edit send against thread switch (A->B, A->B->A), Cancel, and replace-edit during held model lookup", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
-    const threadA: ChatThread = {
-      id: "thread-a", loupist_id: loupistSummary.id, title: "A", updated_at: "2026-10-01T00:00:00Z",
-      use_memory: true, update_memory: true,
-      messages: [
-        { id: "u-a1", role: "user", content: "Original A1", status: "complete", created_at: "2026-10-01T00:00:00Z" },
-        { id: "a-a1", role: "assistant", content: "Reply A1", status: "complete", created_at: "2026-10-01T00:00:01Z" },
-        { id: "u-a2", role: "user", content: "Original A2", status: "complete", created_at: "2026-10-01T00:00:02Z" },
-        { id: "a-a2", role: "assistant", content: "Reply A2", status: "complete", created_at: "2026-10-01T00:00:03Z" },
-      ],
-    };
-    const threadB: ChatThread = {
-      id: "thread-b", loupist_id: loupistSummary.id, title: "B", updated_at: "2026-10-01T00:00:00Z",
-      use_memory: true, update_memory: true,
-      messages: [{ id: "u-b1", role: "user", content: "Original B1", status: "complete", created_at: "2026-10-01T00:00:00Z" }],
-    };
-    vi.spyOn(bridge, "loupistSelect").mockResolvedValue({
-      loupist: loupistSummary, threads: [threadA, threadB],
-    });
-    const catalog = await bridge.modelCatalogGet();
-    const submitA = vi.fn(async () => ({ accepted: true as const, runId: "r-a" }));
-    const submitB = vi.fn(async () => ({ accepted: true as const, runId: "r-b" }));
-    const chatA = new Chat<LoupistUIMessage>({ transport: new TauriChatTransport(bridge), messages: threadA.messages.map(toLoupistUIMessage) });
-    const chatB = new Chat<LoupistUIMessage>({ transport: new TauriChatTransport(bridge), messages: threadB.messages.map(toLoupistUIMessage) });
-
-    let modelGate = deferred<{ model_profile_id: string; thinking_level: string; run_options: Record<string, string> }>();
-    const makeProps = (which: "a" | "b"): Parameters<typeof useChatSubmission>[0] => ({
-      bridge,
-      loupist: loupistSummary,
-      threads: [threadA, threadB],
-      activeThread: which === "a" ? threadA : threadB,
-      activeThreadId: which === "a" ? "thread-a" : "thread-b",
-      messages: which === "a" ? threadA.messages : threadB.messages,
-      chat: which === "a" ? chatA : chatB,
-      isRunning: false,
-      memorySaving: false,
-      configurationReady: true,
-      modelCatalog: catalog,
-      modelSelection: { model_profile_id: catalog.models[0]!.id, thinking_level: "medium", run_options: {} },
-      hostAuto: false,
-      deepSkillEnabled: true,
-      knowledgePins: [] as KnowledgePin[],
-      submit: which === "a" ? submitA : submitB,
-      steer: vi.fn(async () => null),
-
-      retryLast: vi.fn(async () => null),
-      replaceThread: vi.fn(),
-      onCreateThread: vi.fn(async () => null),
-      onModelUsed: vi.fn(),
-      onResolveModelSelection: () => modelGate.promise,
-      onRunQueued: vi.fn(),
-      onOpenLink: vi.fn(),
-    } as unknown as Parameters<typeof useChatSubmission>[0]);
-
-    const { result, rerender } = renderHook((props) => useChatSubmission(props), { initialProps: makeProps("a") });
-
-    // Case 1: Switch A -> B while model lookup is pending -> zero submits on A or B.
-    modelGate = deferred();
-    act(() => result.current.editUser(threadA.messages[0]!, 0));
-    let sendPromise!: Promise<boolean>;
-    act(() => { sendPromise = result.current.send("Edited A1", []); });
-    rerender(makeProps("b"));
-    modelGate.resolve({ model_profile_id: catalog.models[0]!.id, thinking_level: "medium", run_options: {} });
-    expect(await sendPromise).toBe(false);
-    expect(submitA).not.toHaveBeenCalled();
-    expect(submitB).not.toHaveBeenCalled();
-
-    // Case 2: Switch A -> B -> A while model lookup is pending -> visitEpoch changed, zero submits.
-    rerender(makeProps("a"));
-    modelGate = deferred();
-    act(() => result.current.editUser(threadA.messages[0]!, 0));
-    act(() => { sendPromise = result.current.send("Edited A1 again", []); });
-    rerender(makeProps("b"));
-    rerender(makeProps("a"));
-    modelGate.resolve({ model_profile_id: catalog.models[0]!.id, thinking_level: "medium", run_options: {} });
-    expect(await sendPromise).toBe(false);
-    expect(submitA).not.toHaveBeenCalled();
-
-    // Case 3: Cancel during model lookup -> zero submits.
-    modelGate = deferred();
-    act(() => result.current.editUser(threadA.messages[0]!, 0));
-    act(() => { sendPromise = result.current.send("Edited then cancelled", []); });
-    act(() => result.current.cancelEditing());
-    modelGate.resolve({ model_profile_id: catalog.models[0]!.id, thinking_level: "medium", run_options: {} });
-    expect(await sendPromise).toBe(false);
-    expect(submitA).not.toHaveBeenCalled();
-
-    // Case 4: Replace edit (click Edit on turn 2 while turn 1 lookup is pending) -> first send aborted.
-    modelGate = deferred();
-    act(() => result.current.editUser(threadA.messages[0]!, 0));
-    act(() => { sendPromise = result.current.send("Turn 1 edit", []); });
-    act(() => result.current.editUser(threadA.messages[2]!, 2));
-    modelGate.resolve({ model_profile_id: catalog.models[0]!.id, thinking_level: "medium", run_options: {} });
-    expect(await sendPromise).toBe(false);
-    expect(submitA).not.toHaveBeenCalled();
-  });
-
-  // ---------------------------------------------------------------------------
-  // P1 #2: SDK-only user ID right after terminal delivery + identical text + branch change
-  // ---------------------------------------------------------------------------
-  it("P1-2: resolves canonical SQLite message ID for SDK-only user turn, identical text turns, attachment bytes, and rejects intervening branch switches", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
-    const storedMessages: ChatMessage[] = [
-      { id: "sql-u1", role: "user", content: "Analyze AAPL", status: "complete", created_at: "2026-10-01T00:00:00Z" },
-      { id: "sql-a1", role: "assistant", content: "First analysis", status: "complete", created_at: "2026-10-01T00:00:01Z" },
-      {
-        id: "sql-u2", role: "user", content: "Analyze AAPL", status: "complete", created_at: "2026-10-01T00:00:02Z",
-        attachments: [{ id: "att-2", filename: "q3.pdf", media_type: "application/pdf", size_bytes: 12 }],
-      },
-      { id: "sql-a2", role: "assistant", content: "Second analysis", status: "complete", created_at: "2026-10-01T00:00:03Z" },
-    ];
-    let currentStored = [...storedMessages];
-    vi.spyOn(bridge, "loupistSelect").mockImplementation(async () => ({
-      loupist: loupistSummary,
-      threads: [{
-        id: "thread-sdk", loupist_id: loupistSummary.id, title: "AAPL", updated_at: "2026-10-01T00:00:03Z",
-        use_memory: true, update_memory: true, messages: currentStored,
-      }],
-    }));
-    const readAtt = vi.spyOn(bridge, "chatAttachmentRead").mockResolvedValue({ data_url: "data:application/pdf;base64,JVBERi0x" });
-
-    // Unreconciled SDK list: turn 2 has local SDK ID `local-sdk-u2` (no native_message_id), while assistant has real `sql-a2`.
-    const sdkUiMessages: LoupistUIMessage[] = [
-      toLoupistUIMessage(storedMessages[0]!),
-      toLoupistUIMessage(storedMessages[1]!),
-      {
-        id: "local-sdk-u2",
-        role: "user",
-        parts: [{ type: "text", text: "Analyze AAPL" }],
-        metadata: { status: "complete", created_at: "2026-10-01T00:00:02Z" },
-      },
-      toLoupistUIMessage(storedMessages[3]!),
-    ];
-    const displayedMessages: ChatMessage[] = [
-      storedMessages[0]!,
-      storedMessages[1]!,
-      { ...storedMessages[2]!, id: "local-sdk-u2" },
-      storedMessages[3]!,
-    ];
-
-    const catalog = await bridge.modelCatalogGet();
-    const submit = vi.fn(async () => ({ accepted: true as const, runId: "r-edit" }));
-    const chat = new Chat<LoupistUIMessage>({ transport: new TauriChatTransport(bridge), messages: sdkUiMessages });
-    const activeThread: ChatThread = {
-      id: "thread-sdk", loupist_id: loupistSummary.id, title: "AAPL", updated_at: "2026-10-01T00:00:03Z",
-      use_memory: true, update_memory: true, messages: displayedMessages,
-    };
-
-    const { result } = renderHook(() => useChatSubmission({
-      bridge, loupist: loupistSummary, threads: [activeThread], activeThread, activeThreadId: activeThread.id,
-      messages: displayedMessages, chat, isRunning: false, memorySaving: false, configurationReady: true,
-      modelCatalog: catalog, modelSelection: { model_profile_id: catalog.models[0]!.id, thinking_level: "medium", run_options: {} },
-      hostAuto: false, deepSkillEnabled: true, knowledgePins: [], submit, steer: vi.fn(async () => null),
-      retryLast: vi.fn(async () => null), replaceThread: vi.fn(),
-      onCreateThread: vi.fn(async () => null), onModelUsed: vi.fn(),
-    } as unknown as Parameters<typeof useChatSubmission>[0]));
-
-    act(() => result.current.editUser(displayedMessages[2]!, 2));
-    await waitFor(() => expect(result.current.editing?.loadingAttachments).toBe(false));
-    // Must read attachments via canonical `sql-u2`, NOT `local-sdk-u2` or identical-text `sql-u1`!
-    expect(readAtt).toHaveBeenCalledWith(loupistSummary.id, "thread-sdk", "sql-u2", "att-2");
-    expect(result.current.editing?.draft.files[0]?.url).toBe("data:application/pdf;base64,JVBERi0x");
-
-    // Simulate intervening branch switch before Send -> must refuse cleanly without calling submit!
-    const editSnapshot = result.current.editing!;
-    currentStored = [
-      storedMessages[0]!,
-      storedMessages[1]!,
-      { id: "sql-u2-alt", role: "user", content: "Analyze AAPL", status: "complete", created_at: "2026-10-01T00:00:02Z" },
-      { id: "sql-a2-alt", role: "assistant", content: "Different branch", status: "complete", created_at: "2026-10-01T00:00:03Z" },
-    ];
-    expect(resolveCanonicalEditMessage(currentStored, editSnapshot)).toBeNull();
-    let ok = true;
-    await act(async () => { ok = await result.current.send("Updated AAPL", editSnapshot.draft.files); });
-    expect(ok).toBe(false);
-    expect(submit).not.toHaveBeenCalled();
-
-    // Restore original branch -> Send resolves `sql-u2` and passes visual ID `local-sdk-u2`.
-    currentStored = [...storedMessages];
-    await act(async () => { ok = await result.current.send("Updated AAPL", editSnapshot.draft.files); });
-    expect(ok).toBe(true);
-    expect(submit).toHaveBeenCalledOnce();
-    const call = submit.mock.calls[0] as unknown[];
-    expect(call[12]).toBe("sql-u2");
-    expect(call[13]).toBe("local-sdk-u2");
-  });
-
-  // ---------------------------------------------------------------------------
-  // P1 #3: Ordinary chart context leak, Bot Deep edit bypass, and run starting during edit
-  // ---------------------------------------------------------------------------
-  it("P1-3: isolates edits from ordinary chart range/pins/date, prevents Bot Deep promotion on edit, and blocks edit send if a run starts", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
-    const botThread: ChatThread = {
-      id: "home-loupist-a", loupist_id: loupistSummary.id, title: "Bot", home: true, updated_at: "2026-10-01T00:00:00Z",
-      use_memory: true, update_memory: true,
-      messages: [
-        { id: "bot-u1", role: "user", content: "Check Nvidia", status: "complete", created_at: "2026-10-01T00:00:00Z", as_of: "2025-12-31" },
-        { id: "bot-a1", role: "assistant", content: "Done", status: "complete", created_at: "2026-10-01T00:00:01Z" },
-      ],
-    };
-    vi.spyOn(bridge, "loupistSelect").mockResolvedValue({
-      loupist: loupistSummary, threads: [botThread],
-    });
-    const catalog = await bridge.modelCatalogGet();
-    const submit = vi.fn(async () => ({ accepted: true as const, runId: "r-bot-edit" }));
-    const onCreateThread = vi.fn(async () => null);
-    const onConsumeSelectedArtifact = vi.fn();
-    const onConsumeKnowledgePins = vi.fn();
-    const ordinaryDraft: ChatDraft = { prompt: "Unrelated ordinary draft", pins: [], files: [], chips: [], asOf: "2026-06-30" };
-    const chat = new Chat<LoupistUIMessage>({ transport: new TauriChatTransport(bridge), messages: botThread.messages.map(toLoupistUIMessage) });
-    const pin: KnowledgePin = { kind: "world_node", loupistId: loupistSummary.id, objectId: "ent-1", label: "Apple" };
-
-    const makeProps = (isRunning: boolean): Parameters<typeof useChatSubmission>[0] => ({
-      bridge, loupist: loupistSummary, threads: [botThread], activeThread: botThread, activeThreadId: botThread.id,
-      messages: botThread.messages, chat, isRunning, memorySaving: false, configurationReady: true,
-      modelCatalog: catalog, modelSelection: { model_profile_id: catalog.models[0]!.id, thinking_level: "medium", run_options: {} },
-      hostAuto: false, deepSkillEnabled: true,
-      draft: ordinaryDraft,
-      knowledgePins: [pin],
-      selectedArtifact: {
-        artifact_id: "chart-1", revision: 1, digest: "d1", kind: "chart" as const, title: "Price",
-        selected_range: { from: "2025-01-01", to: "2025-06-01" },
-      },
-      onConsumeSelectedArtifact,
-      onConsumeKnowledgePins,
-      submit, steer: vi.fn(async () => null), retryLast: vi.fn(async () => null),
-      replaceThread: vi.fn(), onCreateThread, onModelUsed: vi.fn(),
-    } as unknown as Parameters<typeof useChatSubmission>[0]);
-
-    const { result, rerender } = renderHook((props) => useChatSubmission(props), { initialProps: makeProps(false) });
-    act(() => result.current.editUser(botThread.messages[0]!, 0));
-
-    // If a run starts during edit, send must refuse cleanly without queuing/steering.
-    rerender(makeProps(true));
-    let accepted = true;
-    await act(async () => { accepted = await result.current.send("$deep-research Check Nvidia margins", []); });
-    expect(accepted).toBe(false);
-    expect(submit).not.toHaveBeenCalled();
-    expect(onCreateThread).not.toHaveBeenCalled();
-
-    // When idle, editing a Bot message with typed Deep Research stays an atomic edit on Bot,
-    // without chart range decoration, without creating a new thread, and without consuming ordinary draft/pins/chart.
-    rerender(makeProps(false));
-    await act(async () => {
-      accepted = await result.current.send("$deep-research Check Nvidia margins", [], {
-        deepResearch: { kind: "request", request: { minutes: 15 } },
-      });
-    });
-    expect(accepted).toBe(true);
-    expect(onCreateThread).not.toHaveBeenCalled();
-    expect(onConsumeSelectedArtifact).not.toHaveBeenCalled();
-    expect(onConsumeKnowledgePins).not.toHaveBeenCalled();
-    expect(ordinaryDraft.prompt).toBe("Unrelated ordinary draft");
-    expect(submit).toHaveBeenCalledOnce();
-    const call = submit.mock.calls[0] as unknown[];
-    expect(call[0]).toBe("home-loupist-a");
-    expect(call[1]).toBe("$deep-research Check Nvidia margins");
-    expect(String(call[1])).not.toContain("2025-01-01");
-    expect(call[7]).toEqual([]); // pins empty
-    expect(call[8]).toBeUndefined(); // selectedArtifact absent
-    expect(call[9]).toBe("2025-12-31"); // original edit asOf preserved, not ordinary 2026-06-30
-    expect(call[12]).toBe("bot-u1"); // atomic edit_message_id preserved
-  });
-
-  // ---------------------------------------------------------------------------
-  // P1 #4: Attachment hydration merges newly added files & survives failed Retry
-  // ---------------------------------------------------------------------------
-  it("P1-4: merges hydrated original attachments with newly added files without remounting and preserves them across failed Retry", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
-    const msg: ChatMessage = {
-      id: "u-att", role: "user", content: "See attached", status: "complete", created_at: "2026-10-01T00:00:00Z",
-      attachments: [{ id: "orig-1", filename: "original.pdf", media_type: "application/pdf", size_bytes: 10 }],
-    };
-    const thread: ChatThread = {
-      id: "thread-att", loupist_id: loupistSummary.id, title: "Att", updated_at: "2026-10-01T00:00:00Z",
-      use_memory: true, update_memory: true, messages: [msg],
-    };
-    vi.spyOn(bridge, "loupistSelect").mockResolvedValue({ loupist: loupistSummary, threads: [thread] });
-
-    let readGate = deferred<{ data_url: string }>();
-    vi.spyOn(bridge, "chatAttachmentRead").mockImplementation(() => readGate.promise);
-
-    const catalog = await bridge.modelCatalogGet();
-    const ordinaryDraft: ChatDraft = { prompt: "Keep my ordinary draft", pins: [], files: [], chips: [] };
-    const chat = new Chat<LoupistUIMessage>({ transport: new TauriChatTransport(bridge), messages: [toLoupistUIMessage(msg)] });
-    const { result } = renderHook(() => useChatSubmission({
-      bridge, loupist: loupistSummary, threads: [thread], activeThread: thread, activeThreadId: thread.id,
-      messages: [msg], chat, isRunning: false, memorySaving: false, configurationReady: true,
-      modelCatalog: catalog, modelSelection: { model_profile_id: catalog.models[0]!.id, thinking_level: "medium", run_options: {} },
-      hostAuto: false, deepSkillEnabled: true, draft: ordinaryDraft, knowledgePins: [],
-      submit: vi.fn(async () => ({ accepted: true as const, runId: "r1" })),
-      steer: vi.fn(async () => null), retryLast: vi.fn(async () => null),
-      replaceThread: vi.fn(), onCreateThread: vi.fn(async () => null), onModelUsed: vi.fn(),
-    } as unknown as Parameters<typeof useChatSubmission>[0]));
-
-    act(() => result.current.editUser(msg, 0));
-    const initialToken = result.current.editing!.editToken;
-
-    // User adds a second file while original attachment hydration is still pending.
-    const addedFile = { id: "new-2", type: "file" as const, filename: "extra.csv", mediaType: "text/csv", url: "data:text/csv;base64,YSxi" };
-    act(() => {
-      result.current.editing!.draft.files = [addedFile];
-      result.current.editing!.draft.onFilesChanged?.([addedFile]);
-    });
-
-    // First hydration fails -> added file must remain intact.
-    readGate.reject(new Error("disk busy"));
-    await waitFor(() => expect(result.current.editing?.attachmentError).toBeTruthy());
-    expect(result.current.editing?.draft.files.map((f) => f.filename)).toEqual(["extra.csv"]);
-    expect(result.current.editing?.editToken).toBe(initialToken);
-
-    // Retry succeeds -> both original.pdf and extra.csv merge with exact bytes, stable editToken, ordinary draft intact.
-    readGate = deferred();
-    act(() => result.current.retryEditAttachments());
-    readGate.resolve({ data_url: "data:application/pdf;base64,T1JJRw==" });
-    await waitFor(() => expect(result.current.editing?.loadingAttachments).toBe(false));
-    expect(result.current.editing?.editToken).toBe(initialToken);
-    expect(result.current.editing?.draft.files.map((f) => ({ name: f.filename, url: f.url }))).toEqual([
-      { name: "original.pdf", url: "data:application/pdf;base64,T1JJRw==" },
-      { name: "extra.csv", url: "data:text/csv;base64,YSxi" },
-    ]);
-    expect(ordinaryDraft.prompt).toBe("Keep my ordinary draft");
-  });
-
-  // ---------------------------------------------------------------------------
-  // P1 #5 + P2 #7 (focus): Answer-in-Bot real shell epoch + scroll + focus + cancel on later nav
   // ---------------------------------------------------------------------------
   it("P1-5 & P2-7: Answer in Bot survives its own setTab('chat') epoch increment, scrolls & focuses delayed target post, and cancels on subsequent user navigation", async () => {
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
@@ -1338,11 +1007,11 @@ describe("Astra review regressions (P0, all 10 P1s, all 11 P2s)", () => {
     // Failed asset lookup transitions out of loading to Korean unavailable label.
     await waitFor(() => expect(screen.getByText("종목 2개(이름을 불러올 수 없음)")).toBeVisible());
     expect(screen.queryByText(/불러오는 중/)).toBeNull();
-    // Primary <dl> grid contains NO raw JSON braces.
-    const grid = document.querySelector("dl.schedule-delivery")!;
-    expect(grid.textContent).not.toContain("{");
-    expect(grid.textContent).not.toContain("}");
-    expect(grid.textContent).toContain("설정 2개");
+    const summary = screen.getByText("Region: KR · Nested: 설정 2개");
+    expect(summary).toBeVisible();
+    const args = summary.closest("dl")!;
+    expect(args).toContainElement(screen.getByText("종목 2개(이름을 불러올 수 없음)"));
+    expect(args).not.toHaveTextContent(/[{}]|min_cap|KRW/);
   });
 
   // ---------------------------------------------------------------------------

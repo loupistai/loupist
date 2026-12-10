@@ -70,14 +70,17 @@ export const elapsedLabel = (milliseconds: number) => {
 };
 
 /** A one-second clock while `running`; frozen otherwise. */
-export function useNow(running: boolean) {
-  const [now, setNow] = useState(() => Date.now());
+const monotonicNow = () => performance.now();
+
+export function useNow(running: boolean, monotonic = false) {
+  const read = monotonic ? monotonicNow : Date.now;
+  const [now, setNow] = useState(() => read());
   useEffect(() => {
     if (!running) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    setNow(read());
+    const timer = window.setInterval(() => setNow(read()), 1_000);
     return () => window.clearInterval(timer);
-  }, [running]);
+  }, [running, read]);
   return now;
 }
 

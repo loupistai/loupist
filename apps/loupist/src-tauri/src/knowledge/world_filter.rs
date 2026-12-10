@@ -110,14 +110,14 @@ pub(super) fn filter<'a>(
     FilteredWorld { nodes, claims }
 }
 
-fn node_matches(node: &GraphNode, search: &str) -> bool {
+pub(super) fn node_matches(node: &GraphNode, search: &str) -> bool {
     search.is_empty()
         || super::identity::spellings(node)
             .chain([node.description.as_str(), node.kind.as_str()])
             .any(|text| text.to_lowercase().contains(search))
 }
 
-fn claim_matches(claim: &GraphClaim, filters: &WorldFilters<'_>) -> bool {
+pub(super) fn claim_matches(claim: &GraphClaim, filters: &WorldFilters<'_>) -> bool {
     (filters.relations.is_empty() || filters.relations.contains(&claim.relation))
         && (filters.statuses.is_empty() || filters.statuses.contains(&claim.status))
         && (filters.binding_roles.is_empty()
@@ -180,7 +180,7 @@ pub(crate) fn last_day(value: &str) -> Option<chrono::NaiveDate> {
     NaiveDate::from_ymd_opt(year, 12, 31)
 }
 
-fn claim_matches_search(claim: &GraphClaim, search: &str) -> bool {
+pub(super) fn claim_matches_search(claim: &GraphClaim, search: &str) -> bool {
     [&claim.proposition, &claim.attribution, &claim.relation]
         .into_iter()
         .chain(claim.qualifiers.iter().map(|item| &item.value))

@@ -161,6 +161,7 @@
     "sessions": "리서치 세션",
     "allSessions": "모든 세션 보기 ({{formattedCount}})",
     "sessionsEmpty": "한 가지 주제를 깊게 조사할 때 새 리서치를 시작하십시오. 예약 결과는 예약에 남으며, 대화를 이어간 항목만 여기에도 표시됩니다.",
+    "sessionsEmptyDeep": "아직 심층 리서치 세션이 없습니다.",
     "sessionsEmptyScheduled": "예약 세션이 아직 없습니다.",
     "sessionsEmptyAll": "리서치 세션이 아직 없습니다.",
     "sessionFilterAria": "리서치 세션 필터: {{filter}}",
@@ -327,7 +328,14 @@
     "triggerUpdate": "{{title}} 새 버전",
     "offer": "{{title}} 켜기",
     "watchQuiet": "{{title}} · 오래 조용함",
-    "watchLoud": "{{title}} · 알림이 잦음"
+    "watchLoud": "{{title}} · 알림이 잦음",
+    "accountNeedsReconnect": "계속하려면 {{name}} 계정을 다시 연결하십시오",
+    "accountPlanLimit": "{{name}} 플랜 사용 한도에 도달했습니다",
+    "accountPlanNotEligible": "{{name}} 플랜은 외부 앱 연동을 지원하지 않습니다",
+    "accountOutOfCredit": "{{name}} 크레딧이 모두 소진되었습니다",
+    "accountDisconnected": "계속하려면 {{name}} 계정을 연결하십시오",
+    "accountReconnect": "다시 연결",
+    "accountReconnectNamed": "{{name}} 다시 연결"
   },
   "notifications": {
     "finished": "{{loupist}} 작업 완료",

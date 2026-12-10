@@ -53,7 +53,7 @@ export const shellScenarios: PreviewScenario[] = [
   base("loupist-settings", "Editable Loupist profile", () => select(".loupist-settings-page #loupist-profile-focus"), async () => { await openLoupistSettings(); await until(() => select("#loupist-profile-name"), "Profile editor did not open"); }),
   { ...base("loupist-settings-tracking", "What World tracks", () => select(".loupist-tracking-changes"), async () => {
     await openLoupistSettings();
-    await click('[data-loupist-section="world"] > summary');
+    await click('[data-loupist-nav="world"]');
     await click("[data-loupist-tracking-advanced] > summary");
     await until(() => select(".loupist-tracking-list"), "Tracking list did not load");
     select(".loupist-tracking")?.scrollIntoView({ block: "start" });

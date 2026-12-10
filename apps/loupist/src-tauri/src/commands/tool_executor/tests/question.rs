@@ -86,26 +86,19 @@ async fn an_option_answer_resumes_the_waiting_call_and_settles_the_card() {
 
 #[tokio::test]
 async fn an_ask_user_card_releases_the_reader_until_the_answer_can_resume() {
-    use crate::{chat::control::chat_control_channel, runs::coordinator::RunKind};
+    use crate::runs::coordinator::RunKind;
     let temporary = tempfile::tempdir().unwrap();
     let (mut executor, mut cards) = asking_executor(&temporary, None);
     let state = executor.state.clone();
-    let (control, _) = chat_control_channel();
     let _reader = state
-        .register_chat_run(
-            "asking".into(),
-            "loupist-a".into(),
-            "chat-a".into(),
-            control,
-        )
+        .register_chat_run("asking".into(), "loupist-a".into(), "chat-a".into())
         .unwrap();
     let executor_capture = &mut Arc::get_mut(&mut executor).unwrap().capture;
     Arc::get_mut(executor_capture).unwrap().chat_run_id = Some("asking".into());
     let pending = spawn_ask(&executor, fork());
     let (_, waiting) = cards.recv().await.unwrap();
-    let (control, _) = chat_control_channel();
     let _saver = state
-        .register_chat_run("saver".into(), "loupist-a".into(), "chat-b".into(), control)
+        .register_chat_run("saver".into(), "loupist-a".into(), "chat-b".into())
         .unwrap();
     assert!(state.claim_run_completion("saver", RunKind::Chat).unwrap());
     state
@@ -504,4 +497,44 @@ async fn an_answered_question_allows_deleting_only_the_selected_schedule() {
         .scheduled_task_get("loupist-a", &south.id)
         .unwrap()
         .is_some());
+}
+
+#[tokio::test]
+async fn waiting_on_ask_user_pauses_and_resumes_deep_research_time_budget() {
+    let temporary = tempfile::tempdir().unwrap();
+    let (executor, mut cards) = asking_executor(&temporary, None);
+    let limit = crate::runs::budget::TimeLimit::freeze(
+        Some(15),
+        30,
+        tokio::time::Instant::now(),
+        1_732_000_000_000,
+    );
+    let lease = crate::runs::budget::BudgetLease::bind_time("loupist-a", "chat-a", limit);
+    let budget = crate::runs::budget::for_chat("loupist-a", "chat-a").unwrap();
+    let mut rev = budget.subscribe_changes();
+
+    let pending = spawn_ask(&executor, fork());
+    let (_, waiting) = cards.recv().await.unwrap();
+    assert_eq!(waiting.state, QuestionState::Waiting);
+    tokio::time::timeout(std::time::Duration::from_secs(1), rev.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    let during = budget.turn_budget().unwrap();
+    assert!(during.paused_at_ms.is_some());
+    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+
+    questions::answer("loupist-a", &waiting.request_id, QuestionAnswer::Choice(0)).unwrap();
+    let (_, answered) = cards.recv().await.unwrap();
+    assert_eq!(answered.state, QuestionState::Answered);
+    assert!(pending.await.unwrap().is_ok());
+
+    tokio::time::timeout(std::time::Duration::from_secs(1), rev.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    let after = budget.turn_budget().unwrap();
+    assert_eq!(after.paused_at_ms, None);
+    assert!(after.paused_ms.is_some());
+    drop(lease);
 }

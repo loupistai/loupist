@@ -267,6 +267,9 @@ article.message-schedule > .message-schedule-actions {
   line-height: var(--gg-leading-body);
   overflow-wrap: anywhere;
 }
+.learning-program-brief-preview[data-expanded="true"] { white-space: pre-wrap; }
+button.learning-program-chip { cursor: pointer; }
+.schedule-prompt { min-width: 0; }
 .learning-program-details {
   min-width: 0;
   margin-top: var(--gg-space-1);
@@ -400,6 +403,24 @@ article.message-schedule .schedule-kv-list > div {
   padding-block: 0;
   border-top: 0;
 }
+article.message-schedule .trigger-review .schedule-delivery > div {
+  grid-template-columns: minmax(0, 7rem) minmax(0, 1fr);
+  gap: var(--gg-space-2);
+}
+.schedule-check-args {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gg-space-1) var(--gg-space-4);
+  padding-block: var(--gg-space-1);
+}
+.schedule-check-args > div,
+article.message-schedule .schedule-check-args > div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gg-space-1);
+  border: 0;
+  padding: 0;
+}
 article.message-schedule > .schedule-kv-list.schedule-delivery {
   gap: var(--gg-space-2) var(--gg-space-4);
 }
@@ -500,3 +521,14 @@ button.schedule-subject-chip { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   .bot-card { animation: none; }
 }
+
+.handoff-batch { min-width: 0; }
+.handoff-batch .ui-disclosure-body { display: grid; gap: var(--gg-space-2); }
+.handoff-batch-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--gg-space-2); }
+.handoff-batch-heading span { color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
+.handoff-batch ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--gg-space-1); padding: 0; margin: 0; list-style: none; }
+.handoff-batch li { min-width: 0; }
+.handoff-batch .message-schedules { margin: 0; }
+.handoff-batch .message-schedule-open { padding: var(--gg-space-1) var(--gg-space-2); }
+.handoff-batch .message-schedule-heading strong { white-space: normal; overflow-wrap: anywhere; font-size: var(--gg-text-control); }
+.handoff-batch .bot-quiet-action { justify-self: start; }

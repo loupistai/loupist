@@ -287,3 +287,23 @@ it("opens inline-work citations from markdown documents in the evidence reader i
     expect.objectContaining({ kind: "evidence", evidence: expect.objectContaining({ id: "ev_doc_python" }) }),
   ]);
 });
+
+it("shows a draft's own checked figure and reports missing sources and unchecked overflow", async () => {
+  const { renderWithOpen } = await import("../../test/open");
+  const { evidenceFixture } = await import("../../test/evidenceFixtures");
+  const evidence = evidenceFixture({ id: "ev_margin", title: "Quarterly filing" });
+  const view: ChatArtifactView = {
+    artifact: { ...chartView.artifact, kind: "markdown" },
+    revision: { ...chartView.revision, payload: {
+      kind: "markdown", schema: "loupist-markdown/1", markdown: "Margin [12%](#evidence-ev_margin). [2](#evidence-ev_missing)",
+      draft: true, checks_overflow: true,
+      number_checks: [{ link_index: 0, evidence_id: evidence.id, text: "12%", kind: "passage", status: "matched" }],
+    } },
+    evidence_refs: [evidence], missing_evidence_ids: ["ev_missing"], chart_dataset: null,
+  };
+  renderWithOpen(<ArtifactContent view={view} theme="light" />);
+  expect(await screen.findByTestId("number-chip")).toHaveAttribute("data-status", "matched");
+  expect(screen.getByText("Local draft")).toBeVisible();
+  expect(screen.getByText("A cited source is unavailable.")).toBeVisible();
+  expect(screen.getByText(/Later figures are unchecked/u)).toBeVisible();
+});

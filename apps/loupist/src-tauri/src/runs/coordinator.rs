@@ -9,7 +9,6 @@ use tokio::{sync::watch, time::Instant};
 
 use crate::{
     app::CommandError,
-    chat::control::{AcceptedChatControl, ChatControlError, ChatControlHandle},
     domain::MemorySaveSkipReason,
     runs::maintenance::{ActivityLease, MaintenanceBlocker, MaintenanceCoordinator},
 };
@@ -93,7 +92,6 @@ struct ActiveRun {
     background: bool,
     started_at_ms: i64,
     cancel: watch::Sender<bool>,
-    chat_control: Option<ChatControlHandle>,
     terminal: TerminalState,
     chat_access: ChatAccess,
     tools_running: usize,
@@ -149,16 +147,10 @@ enum ChatAccess {
 }
 
 impl ActiveRun {
-    fn new(
-        spec: RunSpec,
-        cancel: watch::Sender<bool>,
-        chat_control: Option<ChatControlHandle>,
-        background: bool,
-    ) -> Self {
+    fn new(spec: RunSpec, cancel: watch::Sender<bool>, background: bool) -> Self {
         Self {
             spec,
             cancel,
-            chat_control,
             background,
             started_at_ms: chrono::Utc::now().timestamp_millis(),
             terminal: TerminalState::Running,
@@ -531,7 +523,6 @@ impl RunCoordinator {
                 target: RunTarget::ChatThread(message.thread_id.clone()),
             },
             cancel,
-            None,
             false,
         );
         run.released = Some(message);
@@ -771,28 +762,24 @@ impl RunCoordinator {
         spec: RunSpec,
         availability_check: impl FnOnce() -> Result<(), CommandError>,
     ) -> Result<RunRegistration, CommandError> {
-        self.register_with_controls(spec, None, false, availability_check)
+        self.register_workload(spec, false, availability_check)
     }
 
     pub fn register_chat(
         &self,
         spec: RunSpec,
-        chat_control: ChatControlHandle,
         background: bool,
         availability_check: impl FnOnce() -> Result<(), CommandError>,
     ) -> Result<RunRegistration, CommandError> {
         if spec.kind != RunKind::Chat {
-            return Err(CommandError::internal(
-                "Chat controls may only be attached to Chat runs",
-            ));
+            return Err(CommandError::internal("Expected a Chat run"));
         }
-        self.register_with_controls(spec, Some(chat_control), background, availability_check)
+        self.register_workload(spec, background, availability_check)
     }
 
-    fn register_with_controls(
+    fn register_workload(
         &self,
         spec: RunSpec,
-        chat_control: Option<ChatControlHandle>,
         background: bool,
         availability_check: impl FnOnce() -> Result<(), CommandError>,
     ) -> Result<RunRegistration, CommandError> {
@@ -813,10 +800,9 @@ impl RunCoordinator {
 
         let (cancel, receiver) = watch::channel(false);
         let run_id = spec.run_id.clone();
-        table.runs.insert(
-            run_id.clone(),
-            ActiveRun::new(spec, cancel, chat_control, background),
-        );
+        table
+            .runs
+            .insert(run_id.clone(), ActiveRun::new(spec, cancel, background));
         drop(table);
         self.notify_change();
         Ok(RunRegistration {
@@ -831,54 +817,6 @@ impl RunCoordinator {
                 _activity: activity,
             },
         })
-    }
-
-    pub async fn submit_chat_control(
-        &self,
-        loupist_id: &str,
-        thread_id: &str,
-        expected_run_id: &str,
-        client_id: String,
-        prompt: String,
-    ) -> Result<AcceptedChatControl, CommandError> {
-        let map_control = |error: ChatControlError| CommandError::conflict(error.to_string());
-        let mut observed = {
-            let table = self
-                .inner
-                .lock()
-                .map_err(|_| CommandError::internal("run coordinator lock was poisoned"))?;
-            let run = table
-                .runs
-                .get(expected_run_id)
-                .filter(|run| {
-                    run.spec.kind == RunKind::Chat
-                        && run.spec.loupist_id == loupist_id
-                        && matches!(
-                            &run.spec.target,
-                            RunTarget::ChatThread(value) if value == thread_id
-                        )
-                })
-                .ok_or_else(|| {
-                    CommandError::conflict("The expected Chat run is no longer active")
-                })?;
-            run.chat_control
-                .as_ref()
-                .ok_or_else(|| CommandError::internal("Chat control is missing"))?
-                .enqueue(
-                    client_id,
-                    prompt,
-                    run.holds_target() && run.terminal == TerminalState::Running,
-                )
-                .map_err(map_control)?
-        };
-        let result = observed
-            .wait_for(Option::is_some)
-            .await
-            .map_err(|_| map_control(ChatControlError::Closed))?;
-        result
-            .clone()
-            .expect("waited for a result")
-            .map_err(map_control)
     }
 
     fn admit(table: &RunTable, incoming: &RunSpec, background: bool) -> Result<(), CommandError> {
@@ -962,22 +900,6 @@ impl RunCoordinator {
                     error.message.as_str(),
                     MODEL_POOL_FULL | BACKGROUND_POOL_FULL | TARGET_BUSY | CLOSING
                 ))
-    }
-
-    pub(crate) fn active_home_owner(&self, run_id: &str) -> Result<Option<String>, CommandError> {
-        let table = self.table()?;
-        Ok(table
-            .runs
-            .get(run_id)
-            .filter(|run| {
-                run.spec.kind == RunKind::Chat
-                    && run.holds_target()
-                    && run.spec.target
-                        == RunTarget::ChatThread(crate::chat::home::home_thread_id(
-                            &run.spec.loupist_id,
-                        ))
-            })
-            .map(|run| run.spec.loupist_id.clone()))
     }
 
     pub async fn cancel(&self, run_id: &str, expected_kind: RunKind) -> Result<(), CommandError> {
@@ -1192,9 +1114,8 @@ mod tests {
                     // Other profiles may use the same target name independently.
                     let mut run = spec(&run_id, RunKind::Chat, &format!("chat-{}", index / 3));
                     run.loupist_id = format!("profile-{}", index % 3);
-                    let (control, _) = crate::chat::control::chat_control_channel();
                     let mut registration = coordinator
-                        .register_chat(run, control, background, || Ok(()))
+                        .register_chat(run, background, || Ok(()))
                         .unwrap();
                     let first_tool = coordinator.begin_chat_tool(&run_id).await.unwrap();
                     ready.send(index).await.unwrap();
@@ -1213,8 +1134,7 @@ mod tests {
             let register = |id, owner: &str, target, background| {
                 let mut run = spec(id, RunKind::Chat, target);
                 run.loupist_id = owner.into();
-                let (control, _) = crate::chat::control::chat_control_channel();
-                coordinator.register_chat(run, control, background, || Ok(()))
+                coordinator.register_chat(run, background, || Ok(()))
             };
 
             for index in 0..59 {
@@ -1527,14 +1447,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_human_wait_parks_only_after_parallel_calls_drain_and_rejoins_after_save() {
         let coordinator = RunCoordinator::default();
-        let (controls, mut instructions) = crate::chat::control::chat_control_channel();
         let _reader = coordinator
-            .register_chat(
-                spec("reader", RunKind::Chat, "question"),
-                controls,
-                false,
-                || Ok(()),
-            )
+            .register_chat(spec("reader", RunKind::Chat, "question"), false, || Ok(()))
             .unwrap();
         let _saver = coordinator
             .register(spec("saver", RunKind::Chat, "answer"), || Ok(()))
@@ -1565,61 +1479,8 @@ mod tests {
                 .await
                 .is_err()
         );
-        let stale = coordinator
-            .submit_chat_control(
-                "loupist-a",
-                "question",
-                "saver",
-                "client".into(),
-                "Use the updated figure".into(),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(stale.code, "conflict");
-        assert!(instructions.try_recv().is_none());
-        let submit = || {
-            coordinator.submit_chat_control(
-                "loupist-a",
-                "question",
-                "reader",
-                "client".into(),
-                "Use the updated figure".into(),
-            )
-        };
-        let first = submit();
-        let retry = submit();
-        tokio::pin!(first, retry);
-        let request = tokio::select! {
-            biased;
-            _ = &mut first => panic!("original instruction settled while parked"),
-            _ = &mut retry => panic!("retry settled while parked"),
-            instruction = instructions.recv() => instruction.unwrap(),
-        };
-        assert!(
-            instructions.try_recv().is_none(),
-            "retry enqueued another instruction"
-        );
-        assert_eq!(request.client_id, "client");
-        let mismatch = coordinator
-            .submit_chat_control(
-                "loupist-a",
-                "question",
-                "reader",
-                "client".into(),
-                "Different guidance".into(),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(mismatch.code, "conflict");
         coordinator.finish_chat_save("saver");
         question.resume().await.unwrap();
-        request.complete(Err(ChatControlError::Rejected(
-            "test terminal result".into(),
-        )));
-        assert_eq!(
-            first.await.unwrap_err().message,
-            retry.await.unwrap_err().message
-        );
         question.park();
         coordinator.cancel("reader", RunKind::Chat).await.unwrap();
         assert!(question.resume().await.is_err());
@@ -1628,61 +1489,6 @@ mod tests {
             .register(spec("writer", RunKind::MemoryWrite, "memory"), || Ok(()))
             .unwrap();
         drop(writer);
-    }
-
-    #[tokio::test]
-    async fn a_retry_after_stop_waits_for_an_instruction_already_sent() {
-        let coordinator = RunCoordinator::default();
-        let (controls, mut instructions) = crate::chat::control::chat_control_channel();
-        let _run = coordinator
-            .register_chat(
-                spec("run", RunKind::Chat, "thread"),
-                controls,
-                false,
-                || Ok(()),
-            )
-            .unwrap();
-        let submit = |client: &str| {
-            coordinator.submit_chat_control(
-                "loupist-a",
-                "thread",
-                "run",
-                client.into(),
-                "Use the new figure.".into(),
-            )
-        };
-        let original = submit("client");
-        tokio::pin!(original);
-        let sent = tokio::select! {
-            _ = &mut original => panic!("instruction settled before delivery"),
-            request = instructions.recv() => request.unwrap(),
-        };
-        coordinator.cancel("run", RunKind::Chat).await.unwrap();
-        instructions.close();
-        assert_eq!(submit("new").await.unwrap_err().code, "conflict");
-
-        let retry = submit("client");
-        tokio::pin!(retry);
-        tokio::select! {
-            biased;
-            result = &mut retry => panic!("retry settled before the Stop drain: {result:?}"),
-            () = std::future::ready(()) => {}
-        }
-        assert!(instructions.try_recv().is_none());
-        let receipt = AcceptedChatControl {
-            message_id: "instruction".into(),
-            created_at_ms: 2,
-            steering: crate::domain::ChatSteer {
-                client_id: "client".into(),
-                run_id: "run".into(),
-                answer_id: "answer".into(),
-                answer_byte_offset: 4,
-                delivery_state: crate::domain::ChatSteerDeliveryState::Delivered,
-            },
-        };
-        sent.complete(Ok(receipt.clone()));
-        assert_eq!(original.await.unwrap(), receipt);
-        assert_eq!(retry.await.unwrap(), receipt);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1697,11 +1503,8 @@ mod tests {
         let reader = coordinator
             .register(spec("reader", RunKind::Chat, "other"), || Ok(()))
             .unwrap();
-        let (control, _receiver) = crate::chat::control::chat_control_channel();
         let first = coordinator
-            .register_chat(spec("first", RunKind::Chat, "bot"), control, false, || {
-                Ok(())
-            })
+            .register_chat(spec("first", RunKind::Chat, "bot"), false, || Ok(()))
             .unwrap();
         assert!(coordinator
             .claim_completion("first", RunKind::Chat)
@@ -1719,11 +1522,8 @@ mod tests {
             .queue_chat_save("first", Some(message("first")))
             .unwrap();
         // The conversation takes its next turn; steering reaches only that turn.
-        let (control, _receiver) = crate::chat::control::chat_control_channel();
         let second = coordinator
-            .register_chat(spec("second", RunKind::Chat, "bot"), control, false, || {
-                Ok(())
-            })
+            .register_chat(spec("second", RunKind::Chat, "bot"), false, || Ok(()))
             .unwrap();
         assert!(coordinator
             .register(spec("third", RunKind::Chat, "bot"), || Ok(()))

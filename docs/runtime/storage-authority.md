@@ -145,7 +145,8 @@ from the current catalog.
 A database from store 4 and Knowledge 6 onward (the format 0.0.1 installs use) is
 upgraded one version at a time, each step in its own transaction. Before the first
 step Rust writes `<database>.upgrade-backup-<UTC stamp>` beside it with `VACUUM
-INTO`, created owner-only (`0600`) and synced. A failed step rolls back, so the
+INTO`, created owner-only (`0600` on Unix) and synced through the validated
+writable handle before migration. A failed step rolls back, so the
 database stays at its last completed version, and the error names the backup.
 The catalog upgrades at startup. A folder upgrades when its storage is first bound
 (listing, a turn, a briefing or a scheduled run) or when it is registered by import

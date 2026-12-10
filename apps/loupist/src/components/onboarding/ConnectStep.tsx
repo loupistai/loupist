@@ -45,8 +45,14 @@ export function ConnectStep({ bridge, catalog, onCatalogChange, connected, onCon
     {connected ? <div className="onboarding-success" role="status"><CheckCircleIcon aria-hidden="true" />{t("wizard.connected", { provider: connected })}</div>
       : flow.state.phase === "waiting" ? <SignInFlow flow={flow} />
         : <ProviderSignInWays catalog={catalog} disabled={locked} actions={{ onSignIn: signIn, onGoogle: openGoogle }} />}
-    {flow.state.phase === "error" ? <SignInFlow flow={flow} onUseApiKey={() => { flow.dismiss(); setSheet({ kind: "provider", provider: "openai", method: "api_key" }); }} /> : null}
-    <Disclosure className="onboarding-other" title={t("wizard.other")} open={otherOpen} onOpenChange={setOtherOpen} onFocus={revealFocused} bodyTabIndex={0}>
+    {flow.state.phase === "error" ? <SignInFlow flow={flow} onUseApiKey={() => {
+      flow.dismiss();
+      const provider = flow.state.phase === "error" ? flow.state.provider : "openai";
+      const option = catalog?.providers.find(item => item.id === provider);
+      if (option && !option.api_key) return;
+      setSheet({ kind: "provider", provider, method: "api_key" });
+    }} /> : null}
+    <Disclosure className="onboarding-other" title={t("wizard.other")} open={otherOpen || Boolean(sheet)} onOpenChange={setOtherOpen} onFocus={revealFocused} bodyTabIndex={0}>
       <ProviderWays catalog={catalog} includeMore={false} disabled={locked} actions={{
         runtimeFiles: () => bridge.providerRuntimeFiles(),
         checkClient: client => bridge.providerCheckClient({ client }),
