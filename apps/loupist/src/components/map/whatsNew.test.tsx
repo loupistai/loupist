@@ -709,3 +709,51 @@ it("virtualizes expanded 300-child Sources with measured row heights and keeps k
     rafSpy.mockRestore();
   }
 });
+
+it("withholds exhausted empty copy while an R1->R2 replacement read is still in flight", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const loupistId = (await bridge.loupistList())[0]!.id;
+  const map = await bridge.knowledgeMap({ loupistId });
+  const now = map.generatedAtMs;
+  let resolveR2!: (value: { events: GrowthEvent[]; nextCursor: string | null }) => void;
+  const pendingR2 = new Promise<{ events: GrowthEvent[]; nextCursor: string | null }>((resolve) => {
+    resolveR2 = resolve;
+  });
+  vi.spyOn(bridge, "knowledgeGrowthEvents").mockImplementation(async (request) => {
+    if (request.worldRevisionId === "rev-r2") return pendingR2;
+    const page = Number(request.cursor || 0);
+    return {
+      events: Array.from({ length: 5000 }, (_, index) => event("source_retained", `src-${page}-${index}`, now - 1, {
+        eventId: `retained-${page}-${index}`,
+        summary: "Retained source",
+      })),
+      nextCursor: String(page + 1),
+    };
+  });
+  const renderDrawer = (worldRevisionId: string) => (
+    <MapWhatsNew
+      bridge={bridge}
+      loupistId={loupistId}
+      map={{ ...map, worldRevisionId }}
+      lastSeenAtMs={now - 24 * HOUR}
+      nowMs={now}
+      onReplay={vi.fn()}
+      onClose={vi.fn()}
+      onOpenRow={vi.fn()}
+    />
+  );
+  const view = render(renderDrawer("rev-r1"));
+  await screen.findByRole("button", { name: "Load older" });
+
+  // Advance to R2 while its first read is still pending: never announce an exhausted empty result.
+  view.rerender(renderDrawer("rev-r2"));
+  expect(screen.getByRole("status")).toHaveTextContent("Loading what's new…");
+  expect(screen.getByRole("status")).not.toHaveTextContent(/Nothing new since/);
+  expect(screen.queryByRole("button", { name: "Load older" })).toBeNull();
+
+  // Once R2 settles with no events and no cursor, render the exhausted empty message.
+  await act(async () => {
+    resolveR2({ events: [], nextCursor: null });
+  });
+  expect(screen.getByRole("status")).toHaveTextContent(/Nothing new since/);
+});

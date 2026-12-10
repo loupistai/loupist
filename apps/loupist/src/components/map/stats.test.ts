@@ -106,3 +106,23 @@ it("counts an older followed claim disputed this week so the weekly indicator ma
   expect(weeklyFollowedChangeCount(nodes, [edgeWithLastChanged], NOW)).toBe(1);
   expect(weeklyFollowedChangeCount(nodes, [edgeWithoutLastChanged], NOW, [disputeEvent])).toBe(1);
 });
+
+it("counts a retained followed claim withdrawn this week on first visit without a badge event feed", () => {
+  const twelveDaysAgo = NOW - 12 * day;
+  const withdrawnToday = NOW - 60_000;
+  const nodes = [
+    { id: "a", label: "Company A", kind: "entity" as const, entityKind: "Organization", degree: 1, watched: true, firstSeenAtMs: twelveDaysAgo },
+    { id: "b", label: "Company B", kind: "entity" as const, entityKind: "Organization", degree: 1, watched: false, firstSeenAtMs: twelveDaysAgo },
+  ];
+  const withdrawnEdge = {
+    id: "claim-withdrawn-old",
+    kind: "claim" as const,
+    source: "a",
+    target: "b",
+    relation: "SUPPLIES",
+    status: "withdrawn" as const,
+    firstSeenAtMs: twelveDaysAgo,
+    lastChangedAtMs: withdrawnToday,
+  };
+  expect(weeklyFollowedChangeCount(nodes, [withdrawnEdge], NOW)).toBe(1);
+});

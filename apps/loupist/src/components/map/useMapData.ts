@@ -31,7 +31,7 @@ export function useMapData(bridge: LoupistBridge, loupistId: string, refreshKey?
   const recordId = world?.recordId;
   const catalogRevision = world?.revisionId;
   // Without a host version, each catalog response may include a change outside the World head.
-  const contentVersion = catalog?.mapContentVersion ?? catalog;
+  const contentVersion = catalog?.mapContentVersion || catalog;
   const [result, setResult] = useState<{ loupistId: string; recordId?: string; asOf?: string; map: KnowledgeMap; arrivedAt: number }>();
   const [error, setError] = useState(false);
   const [fetching, setFetching] = useState(true);

@@ -551,6 +551,7 @@
     "newOlderAvailable": "Showing the most recent changes.",
     "newLoadOlder": "Load older",
     "newLoadingOlder": "Loading older changes…",
+    "newLoading": "Loading what's new…",
     "newError": "Couldn't load what's new.",
     "newFromSource": "from “{{title}}”",
     "newConflict": "Two sources disagree: {{summary}}",

@@ -529,3 +529,62 @@ it("keeps the World canvas mounted with zero centered loading/empty flashes and 
   // Zero spurious MapCanvas re-renders across all 3 unchanged polls.
   expect(canvasFailure.renders).toBe(rendersAfterOpen);
 });
+
+it("counts a live dispute arriving after the World tab opened in the weekly followed indicator", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const loupistId = (await bridge.loupistList())[0]!.id;
+  const request = { loupistId };
+  const [map, catalog] = await Promise.all([bridge.knowledgeMap(request), bridge.knowledgeCatalog(request)]);
+  const claimEdge = map.edges.find(edge => edge.kind === "claim" && edge.source !== edge.target)!;
+  const openedAt = Date.now();
+  const twelveDaysAgo = openedAt - 12 * 86_400_000;
+  let clock = openedAt;
+  let disputed = false;
+  const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+  try {
+    vi.spyOn(bridge, "knowledgeMap").mockImplementation(async () => ({
+      ...map,
+      worldRevisionId: disputed ? "rev-live-dispute" : "rev-initial",
+      generatedAtMs: clock,
+      nodes: map.nodes.map(node => ({ ...node, firstSeenAtMs: twelveDaysAgo, watched: node.id === claimEdge.source })),
+      edges: [{
+        ...claimEdge,
+        status: disputed ? "disputed" : "active",
+        firstSeenAtMs: twelveDaysAgo,
+        lastChangedAtMs: disputed ? clock : undefined,
+      }],
+    }));
+    const baseLocation: KnowledgeLocation = {
+      loupistId,
+      surface: "world",
+      recordId: catalog.worlds[0]?.recordId,
+    };
+    const draw = (refreshKey: number) => (
+      <MapView
+        bridge={bridge}
+        catalog={catalog}
+        refreshKey={refreshKey}
+        location={baseLocation}
+        onPatch={vi.fn()}
+        onOpen={vi.fn()}
+        onAsk={vi.fn()}
+      />
+    );
+    const view = render(draw(0));
+    await waitFor(() => expect(screen.getByTestId("map-stats")).toHaveTextContent("37 names"));
+    expect(screen.getByTestId("map-stats")).not.toHaveTextContent("followed asset changed");
+
+    clock += 60_000;
+    disputed = true;
+    view.rerender(draw(1));
+    await waitFor(() => expect(screen.getByTestId("map-stats")).toHaveTextContent("disagreement"));
+    const liveStats = screen.getByTestId("map-stats").textContent;
+    expect(liveStats).toContain("1 followed asset changed");
+    view.unmount();
+    render(draw(2));
+    await waitFor(() => expect(screen.getByTestId("map-stats")).toHaveTextContent("disagreement"));
+    expect(screen.getByTestId("map-stats").textContent).toBe(liveStats);
+  } finally {
+    nowSpy.mockRestore();
+  }
+});

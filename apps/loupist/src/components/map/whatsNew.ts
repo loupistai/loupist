@@ -384,6 +384,7 @@ export function partitionWhatsNew(rows: readonly WhatsNewRow[], map: KnowledgeMa
 
 export type GrowthLoad = {
   status: "loading" | "done" | "failed";
+  refreshing: boolean;
   events: GrowthEvent[];
   hasMore: boolean;
   loadingMore: boolean;
@@ -448,6 +449,7 @@ export function useGrowthSince(
     requestKey,
     generation: 0,
     status: "loading",
+    refreshing: false,
     events: [],
     hasMore: false,
     loadingMore: false,
@@ -464,8 +466,8 @@ export function useGrowthSince(
     let active = true;
     const isCurrent = () => active && seriesGenRef.current === gen;
     setState(previous => previous.scopeKey === scopeKey && previous.status === "done"
-      ? { ...previous, hasMore: false, loadingMore: false, nextCursor: undefined }
-      : { scopeKey, requestKey, generation: gen, status: "loading", events: [], hasMore: false, loadingMore: false });
+      ? { ...previous, refreshing: true, hasMore: false, loadingMore: false, nextCursor: undefined }
+      : { scopeKey, requestKey, generation: gen, status: "loading", refreshing: false, events: [], hasMore: false, loadingMore: false });
     void readWithWorldRetry(async () => {
       const startMs = since === undefined ? undefined : Math.max(0, Math.floor(since)) + 1;
       if (startMs !== undefined && untilMs !== undefined && startMs > untilMs) {
@@ -473,11 +475,11 @@ export function useGrowthSince(
       }
       return fetchGrowthBatch(bridge, loupistId, startMs, untilMs, revisionId, undefined, isCurrent, maxBatchEvents);
     }, isCurrent).then(({ events, nextCursor }) => {
-      if (isCurrent()) setState({ scopeKey, requestKey, generation: gen, status: "done", events, hasMore: !!nextCursor, loadingMore: false, nextCursor });
+      if (isCurrent()) setState({ scopeKey, requestKey, generation: gen, status: "done", refreshing: false, events, hasMore: !!nextCursor, loadingMore: false, nextCursor });
     }).catch(cause => {
       if (!isCurrent()) return;
       if (advanceRef.current && commandErrorCode(cause) === "conflict") advanceRef.current();
-      else setState({ scopeKey, requestKey, generation: gen, status: "failed", events: [], hasMore: false, loadingMore: false });
+      else setState({ scopeKey, requestKey, generation: gen, status: "failed", refreshing: false, events: [], hasMore: false, loadingMore: false });
     });
     return () => {
       active = false;
@@ -493,6 +495,7 @@ export function useGrowthSince(
       || state.requestKey !== requestKey
       || pinnedGen !== seriesGenRef.current
       || state.status !== "done"
+      || state.refreshing
       || !state.nextCursor
       || state.loadingMore
       || continuationGenRef.current === pinnedGen
@@ -528,13 +531,16 @@ export function useGrowthSince(
         ? { ...previous, loadingMore: false }
         : previous);
     });
-  }, [bridge, enabled, loupistId, maxBatchEvents, requestKey, revisionId, since, state.generation, state.loadingMore, state.nextCursor, state.requestKey, state.status, untilMs]);
+  }, [bridge, enabled, loupistId, maxBatchEvents, requestKey, revisionId, since, state.generation, state.loadingMore, state.nextCursor, state.refreshing, state.requestKey, state.status, untilMs]);
 
   const load = state.scopeKey === scopeKey
-    ? (state.requestKey === requestKey ? state : { ...state, hasMore: false, loadingMore: false })
-    : { status: "loading" as const, events: [], hasMore: false, loadingMore: false };
+    ? (state.requestKey === requestKey
+        ? (enabled ? state : { ...state, refreshing: false })
+        : { ...state, refreshing: enabled, hasMore: false, loadingMore: false })
+    : { status: "loading" as const, refreshing: false, events: [], hasMore: false, loadingMore: false };
   return {
     status: load.status,
+    refreshing: load.refreshing,
     events: load.events,
     hasMore: load.hasMore,
     loadingMore: load.loadingMore,

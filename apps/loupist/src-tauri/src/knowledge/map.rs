@@ -787,7 +787,7 @@ fn load_world_nodes_by_ids(
 fn is_claim_change_kind(kind: &str) -> bool {
     matches!(
         kind,
-        "claim_disputed" | "claim_ended" | "claim_reopened" | "claim_conflict"
+        "claim_disputed" | "claim_withdrawn" | "claim_ended" | "claim_reopened" | "claim_conflict"
     )
 }
 
@@ -842,7 +842,7 @@ fn batch_claim_times(
             "SELECT subject_id, kind, MIN(at_ms), MAX(at_ms)
              FROM knowledge_growth_events
              WHERE loupist_id = ?1
-               AND kind IN ('claim_added', 'claim_disputed', 'claim_ended', 'claim_reopened', 'claim_conflict')
+              AND kind IN ('claim_added', 'claim_disputed', 'claim_withdrawn', 'claim_ended', 'claim_reopened', 'claim_conflict')
                AND subject_id IN ({})
              GROUP BY subject_id, kind",
             placeholders(2, chunk.len())
@@ -2812,5 +2812,61 @@ mod tests {
             .expect("disputed claim edge present in overview");
         assert_eq!(edge.first_seen_at_ms, Some(old_added));
         assert_eq!(edge.last_changed_at_ms, Some(disputed_today));
+    }
+
+    #[test]
+    fn withdrawal_on_older_claim_populates_last_changed_at_ms_on_both_paths() {
+        use crate::knowledge::world::reads::{test_switch, Reader};
+
+        let (mut db, world_id, _rev_id, context, now_ms) = scale_fixture(10, 5, 2, 0, 0);
+        let day_ms = 86_400_000_i64;
+        let old_added = now_ms - 12 * day_ms;
+        let withdrawn_today = now_ms - 1_000;
+        let tx = db.transaction().unwrap();
+        let target_claim: String = tx
+            .query_row(
+                "SELECT claim_id FROM knowledge_world_claims
+                 WHERE world_record_id = ?1 AND endpoint_count > 1
+                 ORDER BY claim_id LIMIT 1",
+                [&world_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        tx.execute(
+            "INSERT INTO knowledge_growth_events
+             (event_id, loupist_id, at_ms, kind, record_id, subject_id, actor, summary)
+             VALUES ('gev-old-add-wd', 'loupist-a', ?1, 'claim_added', ?2, ?3, 'processing', 'added')",
+            params![old_added, &world_id, &target_claim],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO knowledge_growth_events
+             (event_id, loupist_id, at_ms, kind, record_id, subject_id, actor, summary)
+             VALUES ('gev-today-withdrawn', 'loupist-a', ?1, 'claim_withdrawn', ?2, ?3, 'processing', 'withdrawn')",
+            params![withdrawn_today, &world_id, &target_claim],
+        )
+        .unwrap();
+
+        let (sql_map, sql_decisions) = test_switch::decisions(&world_id, || {
+            query(&tx, &request(Some(100)), &context).unwrap()
+        });
+        let (snap_map, snap_decisions) = test_switch::decisions(&world_id, || {
+            test_switch::on_snapshot(&world_id, || {
+                query(&tx, &request(Some(100)), &context).unwrap()
+            })
+        });
+        assert_eq!(sql_decisions, vec![(Reader::Map, true)]);
+        assert_eq!(snap_decisions, vec![(Reader::Map, false)]);
+        assert_eq!(
+            serde_json::to_vec(&sql_map).unwrap(),
+            serde_json::to_vec(&snap_map).unwrap(),
+        );
+        let edge = sql_map
+            .edges
+            .iter()
+            .find(|e| e.id == target_claim)
+            .expect("withdrawn claim edge present in overview");
+        assert_eq!(edge.first_seen_at_ms, Some(old_added));
+        assert_eq!(edge.last_changed_at_ms, Some(withdrawn_today));
     }
 }

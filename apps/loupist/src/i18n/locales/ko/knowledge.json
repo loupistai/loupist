@@ -533,6 +533,7 @@
     "newOlderAvailable": "최근 변화부터 표시합니다.",
     "newLoadOlder": "이전 변화 불러오기",
     "newLoadingOlder": "이전 변화를 불러오는 중…",
+    "newLoading": "새 소식을 불러오는 중…",
     "newError": "새 소식을 불러오지 못했습니다.",
     "newFromSource": "“{{title}}”에서",
     "newConflict": "출처가 엇갈림: {{summary}}",

@@ -42,9 +42,17 @@ export function useMapCatalog(bridge: LoupistBridge, loupistId: string | null, r
       if (!live) return;
       setSnapshot(previous => {
         const prior = previous?.loupistId === loupistId ? previous : { loupistId, catalog: null, error: null, world: null };
+        // Only deduplicate stamped catalogs; an unstamped poll during writer contention
+        // cannot prove off-head state (e.g. watchlist) is unchanged, so keep a fresh
+        // catalog reference for `useMapData` to check (guarded by `sameKnowledgeMap`).
         const nextCatalog = "catalog" in fields
-          ? (prior.catalog && fields.catalog && JSON.stringify(prior.catalog) === JSON.stringify(fields.catalog)
-              ? prior.catalog
+          ? (prior.catalog && fields.catalog
+              ? (fields.catalog.mapContentVersion
+                  && JSON.stringify(prior.catalog) === JSON.stringify(fields.catalog)
+                  ? prior.catalog
+                  : fields.catalog === prior.catalog
+                    ? { ...fields.catalog }
+                    : fields.catalog)
               : fields.catalog ?? null)
           : prior.catalog;
         const nextWorld = "world" in fields

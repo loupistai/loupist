@@ -332,18 +332,18 @@ export function MapWhatsNew({ bridge, loupistId, map, onRevisionChange, lastSeen
           setFocusedKey(null);
         }
       }}
-      aria-busy={load.status === "loading"}
+      aria-busy={load.status === "loading" || load.refreshing}
     >
       {load.status === "loading" ? <div className="map-whats-new-skeleton" aria-hidden="true"><span /><span /><span /></div>
         : load.status === "failed" ? <div className="map-whats-new-state" role="alert"><p>{t("map.newError")}</p><Button variant="outline" size="sm" onClick={load.retry}>{t("map.retry")}</Button></div>
           : <>
               {!allRows.length ? (
                 <p className="map-whats-new-state" role="status">
-                  {load.hasMore ? t("map.newRecentEmpty") : t("map.newEmpty", { date: shortDate(from) })}
+                  {load.refreshing ? t("map.newLoading") : load.hasMore ? t("map.newRecentEmpty") : t("map.newEmpty", { date: shortDate(from) })}
                 </p>
               ) : !rows.length && activeScope === "followed" ? (
                 <div className="map-whats-new-state" role="status">
-                  <p>{load.hasMore ? t("map.newFollowedRecentEmpty") : t("map.newFollowedEmpty", { date: shortDate(from) })}</p>
+                  <p>{load.refreshing ? t("map.newLoading") : load.hasMore ? t("map.newFollowedRecentEmpty") : t("map.newFollowedEmpty", { date: shortDate(from) })}</p>
                   {otherEntryCount > 0 ? <Button variant="outline" size="sm" data-whats-new-show-other onClick={showAllChanges}>
                     {t("map.newOtherChanges", { count: otherEntryCount, formattedCount: formatNumber(otherEntryCount) })}
                   </Button> : null}

@@ -356,11 +356,15 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
   const boundedNames = !!map?.counts.entity.truncated;
   const entityTotal = map?.counts.entity.total ?? shownNames.length;
   const hasFollowed = useMemo(() => (map?.nodes ?? []).some(node => node.kind === "entity" && !node.archived && node.watched), [map]);
-  const weeklyFollowed = useMemo(
-    () => map ? weeklyFollowedChangeCount(map.nodes, map.edges, visit.nowMs, badge.status === "done" ? badge.events : undefined) : 0,
-    [map, visit.nowMs, badge.status, badge.events],
+  const liveNowMs = useMemo(
+    () => asOf ? visit.nowMs : Math.max(visit.nowMs, map?.generatedAtMs ?? 0, Date.now()),
+    [asOf, map, visit.nowMs],
   );
-  const weekly = map && !boundedNames ? weeklyNameCount(map.nodes.filter(node => node.kind === "entity"), visit.nowMs, entityTotal) : 0;
+  const weeklyFollowed = useMemo(
+    () => map ? weeklyFollowedChangeCount(map.nodes, map.edges, liveNowMs, badge.status === "done" ? badge.events : undefined) : 0,
+    [map, liveNowMs, badge.status, badge.events],
+  );
+  const weekly = map && !boundedNames ? weeklyNameCount(map.nodes.filter(node => node.kind === "entity"), liveNowMs, entityTotal) : 0;
   const stats = worldStatusLine(t, {
     shownNames: shownNames.length, totalNames: entityTotal, bounded: boundedNames,
     links: replayed.edges.filter(edge => edge.kind === "claim" && isDrawnRelation(edge)).length,
@@ -482,7 +486,7 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
         </> : null}
       </div>
       {libraryOpen ? <MapLibrary key={`${location.loupistId}:library`} bridge={bridge} refreshKey={libraryRefreshKey} catalog={catalog} worldProcessing={processing} location={readerLocation ?? location} onOpen={next => { onOpen(next); if ((toolbar.current?.clientWidth ?? 0) > 0 && toolbar.current!.clientWidth <= 900) setLibraryOpen(false); }} onAsk={onAsk} onChanged={onChanged} onClose={() => setLibraryOpen(false)} onAddSource={onAddSource} onManageProcessing={onManageProcessing} onManageProviders={onManageProviders} /> : null}
-      {whatsNewOpen && !asOf ? <MapWhatsNew key={`${location.loupistId}:whats-new`} bridge={bridge} loupistId={location.loupistId} map={map} onRevisionChange={data.retry} lastSeenAtMs={visit.lastSeenAtMs} nowMs={visit.nowMs} sources={catalog.sources} onOpenRow={openWhatsNewRow} onOpenSource={openWhatsNewSource} onReplay={replayThese} onClose={closeWhatsNew} /> : null}
+      {whatsNewOpen && !asOf ? <MapWhatsNew key={`${location.loupistId}:whats-new`} bridge={bridge} loupistId={location.loupistId} map={map} onRevisionChange={data.retry} lastSeenAtMs={visit.lastSeenAtMs} nowMs={liveNowMs} sources={catalog.sources} onOpenRow={openWhatsNewRow} onOpenSource={openWhatsNewSource} onReplay={replayThese} onClose={closeWhatsNew} /> : null}
       {reading || selectedClaimId || (selected && map) ? (
         <MapInspectorPanel key={`${location.loupistId}:${reading?.surface ?? (selectedClaimId ? "claim" : "inspector")}`} mapWidth={mapWidth} leftOverlayOpen={libraryOpen || (whatsNewOpen && !asOf)}>
           {reading ? <MapReader bridge={bridge} catalog={catalog} worldProcessing={processing} location={reading} onOpen={onOpen} onPatch={onReaderPatch} onAsk={onAsk} onChanged={onChanged} onClose={clear} onBack={onBack} onOpenLink={onOpenLink} onManageProcessing={onManageProcessing} onManageProviders={onManageProviders} /> : selectedClaimId ? (
