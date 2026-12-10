@@ -1297,6 +1297,7 @@ fn processed_chat_source_stamps_world_growth_and_a_map_source_does_not() {
                 world_revision_id: None,
                 limit: Some(100),
                 cursor: None,
+                newest_first: None,
             })
             .unwrap()
             .events

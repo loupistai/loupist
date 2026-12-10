@@ -76,6 +76,9 @@ pub struct GrowthEventsQuery {
     pub world_revision_id: Option<String>,
     pub limit: Option<u32>,
     pub cursor: Option<String>,
+    /// When true, return newest events first (`at_ms DESC, event_id DESC`) and page backward with `<`.
+    #[serde(default)]
+    pub newest_first: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -86,6 +89,10 @@ pub struct GrowthEventsPage {
     pub next_cursor: Option<String>,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Cursor {
@@ -93,6 +100,8 @@ struct Cursor {
     since_ms: Option<i64>,
     until_ms: Option<i64>,
     world_revision_id: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    newest_first: bool,
     at_ms: i64,
     event_id: String,
 }
@@ -164,6 +173,7 @@ fn temporal_growth_kinds_round_trip() {
             world_revision_id: None,
             limit: None,
             cursor: None,
+            newest_first: None,
         },
     )
     .unwrap();
@@ -515,22 +525,45 @@ pub(super) fn query(
                 .map_err(|_| KnowledgeError::Invalid("growth event cursor is invalid"))
         })
         .transpose()?;
+    let newest_first = request.newest_first.unwrap_or(false);
     if cursor.as_ref().is_some_and(|cursor| {
         cursor.loupist_id != request.loupist_id
             || cursor.since_ms != request.since_ms
             || cursor.until_ms != request.until_ms
             || cursor.world_revision_id != request.world_revision_id
+            || cursor.newest_first != newest_first
     }) {
         return Err(KnowledgeError::Invalid(
             "growth event cursor does not match the query",
         ));
     }
-    let mut statement = tx.prepare(
-        "SELECT event_id, loupist_id, at_ms, kind, record_id, subject_id, origin_chat_id, origin_message_id,
-         actor, summary, before_summary, after_summary, origin, rationale, publication_json FROM knowledge_growth_events
-         WHERE loupist_id = ?1 AND (?2 IS NULL OR at_ms >= ?2) AND (?3 IS NULL OR at_ms <= ?3)
-         AND (?4 IS NULL OR (at_ms, event_id) > (?4, ?5)) ORDER BY at_ms, event_id LIMIT ?6"
-    )?;
+    let sql = match (newest_first, cursor.is_some()) {
+        (false, false) => {
+            "SELECT event_id, loupist_id, at_ms, kind, record_id, subject_id, origin_chat_id, origin_message_id,
+             actor, summary, before_summary, after_summary, origin, rationale, publication_json FROM knowledge_growth_events
+             WHERE loupist_id = ?1 AND (?2 IS NULL OR at_ms >= ?2) AND (?3 IS NULL OR at_ms <= ?3)
+             ORDER BY at_ms, event_id LIMIT ?6"
+        }
+        (false, true) => {
+            "SELECT event_id, loupist_id, at_ms, kind, record_id, subject_id, origin_chat_id, origin_message_id,
+             actor, summary, before_summary, after_summary, origin, rationale, publication_json FROM knowledge_growth_events
+             WHERE loupist_id = ?1 AND (?2 IS NULL OR at_ms >= ?2) AND (?3 IS NULL OR at_ms <= ?3)
+             AND (at_ms, event_id) > (?4, ?5) ORDER BY at_ms, event_id LIMIT ?6"
+        }
+        (true, false) => {
+            "SELECT event_id, loupist_id, at_ms, kind, record_id, subject_id, origin_chat_id, origin_message_id,
+             actor, summary, before_summary, after_summary, origin, rationale, publication_json FROM knowledge_growth_events
+             WHERE loupist_id = ?1 AND (?2 IS NULL OR at_ms >= ?2) AND (?3 IS NULL OR at_ms <= ?3)
+             ORDER BY at_ms DESC, event_id DESC LIMIT ?6"
+        }
+        (true, true) => {
+            "SELECT event_id, loupist_id, at_ms, kind, record_id, subject_id, origin_chat_id, origin_message_id,
+             actor, summary, before_summary, after_summary, origin, rationale, publication_json FROM knowledge_growth_events
+             WHERE loupist_id = ?1 AND (?2 IS NULL OR at_ms >= ?2) AND (?3 IS NULL OR at_ms <= ?3)
+             AND (at_ms, event_id) < (?4, ?5) ORDER BY at_ms DESC, event_id DESC LIMIT ?6"
+        }
+    };
+    let mut statement = tx.prepare(sql)?;
     let mut events = statement
         .query_map(
             params![
@@ -620,6 +653,7 @@ pub(super) fn query(
             since_ms: request.since_ms,
             until_ms: request.until_ms,
             world_revision_id: request.world_revision_id.clone(),
+            newest_first,
             at_ms: last.at_ms,
             event_id: last.event_id.clone(),
         })?)
@@ -670,4 +704,103 @@ fn world_storage_growth_kinds_do_not_count_as_claim_changes() {
     );
     assert_eq!(change_feed.rows.len(), 1);
     assert_eq!(change_feed.rows[0].kind, "claim_added");
+}
+
+#[cfg(test)]
+#[test]
+fn newest_first_pages_descending_without_gaps_and_rejects_mismatched_order_cursor() {
+    let store = crate::store::SqliteStore::open_in_memory().unwrap();
+    let mut db = store.lock().unwrap();
+    let tx = db.transaction().unwrap();
+    let items = [
+        ("ev-1", 100),
+        ("ev-2", 200),
+        ("ev-3", 200),
+        ("ev-4", 300),
+        ("ev-5", 400),
+    ];
+    for (id, at_ms) in items {
+        let mut event = GrowthEvent::new("owner", "world", at_ms, "entity_added", "loupist", id);
+        event.event_id = id.into();
+        event.insert(&tx).unwrap();
+    }
+    // Default ascending order stays intact.
+    let asc = query(
+        &tx,
+        &GrowthEventsQuery {
+            loupist_id: "owner".into(),
+            since_ms: None,
+            until_ms: None,
+            world_revision_id: None,
+            limit: Some(2),
+            cursor: None,
+            newest_first: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        asc.events
+            .iter()
+            .map(|event| event.event_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["ev-1", "ev-2"]
+    );
+    let asc_cursor = asc.next_cursor.clone().unwrap();
+
+    // Newest-first pages strictly descending by (at_ms, event_id).
+    let mut desc_ids = Vec::new();
+    let mut cursor = None;
+    let mut first_desc_cursor = None;
+    loop {
+        let page = query(
+            &tx,
+            &GrowthEventsQuery {
+                loupist_id: "owner".into(),
+                since_ms: None,
+                until_ms: None,
+                world_revision_id: None,
+                limit: Some(2),
+                cursor,
+                newest_first: Some(true),
+            },
+        )
+        .unwrap();
+        desc_ids.extend(page.events.into_iter().map(|event| event.event_id));
+        if first_desc_cursor.is_none() {
+            first_desc_cursor = page.next_cursor.clone();
+        }
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(desc_ids, vec!["ev-5", "ev-4", "ev-3", "ev-2", "ev-1"]);
+
+    // Passing an ascending cursor to a newest-first query (and vice versa) is rejected.
+    assert!(query(
+        &tx,
+        &GrowthEventsQuery {
+            loupist_id: "owner".into(),
+            since_ms: None,
+            until_ms: None,
+            world_revision_id: None,
+            limit: Some(2),
+            cursor: Some(asc_cursor),
+            newest_first: Some(true),
+        },
+    )
+    .is_err());
+    assert!(query(
+        &tx,
+        &GrowthEventsQuery {
+            loupist_id: "owner".into(),
+            since_ms: None,
+            until_ms: None,
+            world_revision_id: None,
+            limit: Some(2),
+            cursor: first_desc_cursor,
+            newest_first: Some(false),
+        },
+    )
+    .is_err());
 }

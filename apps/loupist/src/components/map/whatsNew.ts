@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import type { GrowthEvent, KnowledgeMap, KnowledgeMapEdge, KnowledgeMapNode, WorldGrowthSource } from "../../contracts/knowledge";
 import type { LoupistBridge } from "../../types";
@@ -40,6 +40,8 @@ export type WhatsNewRow = {
   /** New facts folded into a new name's row in the same publication. */
   facts?: number;
   factSubjectIds?: string[];
+  /** All World node IDs participating in a multi-party claim, for Following membership. */
+  claimEndpointIds?: string[];
   /** Title of a Source retained in the same reply, for historical events. */
   origin?: string;
   /** A claim's names in the interface language and its relation, when they are on the Map. A value reported about one name has no `b`. */
@@ -105,7 +107,20 @@ export function whatsNewRows(events: readonly GrowthEvent[] | null | undefined, 
   const nodes = new Map((map?.nodes ?? []).map((node) => [node.id, node]));
   const lenses = new Map((map?.nodes ?? []).filter((node) => node.recordId && node.kind !== "entity").map((node) => [node.recordId!, node]));
   const claims = new Map<string, KnowledgeMapEdge>();
-  for (const edge of map?.edges ?? []) if ((edge.kind === "claim" || edge.kind === "fact") && !claims.has(claimIdForEdge(edge))) claims.set(claimIdForEdge(edge), edge);
+  const claimEndpoints = new Map<string, Set<string>>();
+  for (const edge of map?.edges ?? []) {
+    if (edge.kind === "claim" || edge.kind === "fact") {
+      const claimId = claimIdForEdge(edge);
+      if (!claims.has(claimId)) claims.set(claimId, edge);
+      let endpoints = claimEndpoints.get(claimId);
+      if (!endpoints) {
+        endpoints = new Set<string>();
+        claimEndpoints.set(claimId, endpoints);
+      }
+      endpoints.add(edge.source);
+      endpoints.add(edge.target);
+    }
+  }
   const namesBounded = !!map?.counts?.entity?.truncated;
   const claimsBounded = !!(map?.counts?.claim?.truncated || map?.counts?.fact?.truncated);
   const ordered = relevantEvents(events);
@@ -144,6 +159,8 @@ export function whatsNewRows(events: readonly GrowthEvent[] | null | undefined, 
       if (changed === "added" ? firstAdd.get(`claim_added:${event.subjectId}`) !== event : seen.has(`disputed:${event.subjectId}`)) continue;
       seen.add(`${changed}:${event.subjectId}`);
       const edge = claims.get(event.subjectId);
+      const endpointSet = claimEndpoints.get(event.subjectId);
+      const claimEndpointIds = endpointSet ? [...endpointSet] : undefined;
       if (changed === "added" && edge && !firstSeenAfter(edge.firstSeenAtMs, sinceMs)) continue;
       // The stored proposition is English; the row speaks the interface language through the names and relation.
       const factSubjectId = event.publication?.factSubjectId;
@@ -155,19 +172,30 @@ export function whatsNewRows(events: readonly GrowthEvent[] | null | undefined, 
       // Rows that would read the same, from one publication, are one row.
       const ends = factSubjectId ?? (edge ? single ? edge.source : `${edge.source}>${edge.target}` : event.summary);
       const key = JSON.stringify([kind, ends, edge?.relation ?? "", publicationKey]);
+      const factSubjectIds = single ? [...new Set([factSubjectId, edge?.source, edge?.target, ...(claimEndpointIds ?? [])].filter((id): id is string => !!id))] : undefined;
       const same = alike.get(key);
-      if (same) { same.count += 1; continue; }
-      const factSubjectIds = single ? [...new Set([factSubjectId, edge?.source, edge?.target].filter((id): id is string => !!id))] : undefined;
+      if (same) {
+        same.count += 1;
+        if (claimEndpointIds?.length) {
+          same.claimEndpointIds = [...new Set([...(same.claimEndpointIds ?? []), ...claimEndpointIds])];
+        }
+        if (factSubjectIds?.length) {
+          same.factSubjectIds = [...new Set([...(same.factSubjectIds ?? []), ...factSubjectIds])];
+        }
+        continue;
+      }
       const gone = (!edge && !claimsBounded && !(kind === "fact" && a && !a.archived)) || (kind !== "conflict" && edge?.status === "withdrawn");
-      const row: WhatsNewRow = { ...base, kind, label: event.summary, link, claimId: event.subjectId, edge, gone, factSubjectIds,
+      const row: WhatsNewRow = { ...base, kind, label: event.summary, link, claimId: event.subjectId, edge, gone, factSubjectIds, claimEndpointIds,
         ...(single && a ? { node: gone || a.archived ? undefined : a, category: nodeCategory(a) } : {}) };
       alike.set(key, row);
       rows.push(row);
     } else if ((growth === "claim_ended" || growth === "claim_reopened" || growth === "claim_conflict") && event.summary.trim()) {
       const edge = event.subjectId ? claims.get(event.subjectId) : undefined;
+      const endpointSet = event.subjectId ? claimEndpoints.get(event.subjectId) : undefined;
+      const claimEndpointIds = endpointSet ? [...endpointSet] : undefined;
       const kind = growth === "claim_ended" ? "ended" : growth === "claim_reopened" ? "reopened" : "disagree";
       const gone = !edge && !claimsBounded;
-      rows.push({ ...base, kind, label: event.summary.trim(), claimId: event.subjectId ?? undefined, edge, gone });
+      rows.push({ ...base, kind, label: event.summary.trim(), claimId: event.subjectId ?? undefined, edge, claimEndpointIds, gone });
     } else if (growth === "lens_superseded" && event.summary.trim()) {
       const node = event.recordId ? lenses.get(event.recordId) : undefined;
       const page = node?.label || event.beforeSummary?.trim() || "";
@@ -306,6 +334,9 @@ export function followedNeighborhood(map: KnowledgeMap | null | undefined): Foll
 /** Whether a change row belongs in the followed-asset digest. */
 export function isFollowedWhatsNewRow(row: WhatsNewRow, neighborhood: FollowedNeighborhood): boolean {
   if (!neighborhood.watchedIds.size) return true;
+  const touchesWatched = () =>
+    !!row.claimEndpointIds?.some((id) => neighborhood.watchedIds.has(id))
+    || !!(row.edge && (neighborhood.watchedIds.has(row.edge.source) || neighborhood.watchedIds.has(row.edge.target)));
   if (row.kind === "name") {
     const id = row.nameId ?? row.node?.id;
     return !!id && (neighborhood.watchedIds.has(id) || neighborhood.neighborIds.has(id));
@@ -313,16 +344,16 @@ export function isFollowedWhatsNewRow(row: WhatsNewRow, neighborhood: FollowedNe
   if (row.kind === "fact") {
     if (row.node?.id && neighborhood.watchedIds.has(row.node.id)) return true;
     if (row.factSubjectIds?.some((id) => neighborhood.watchedIds.has(id))) return true;
-    if (row.edge && (neighborhood.watchedIds.has(row.edge.source) || neighborhood.watchedIds.has(row.edge.target))) return true;
+    if (touchesWatched()) return true;
     return false;
   }
   if (row.kind === "relationship" || row.kind === "conflict") {
-    if (row.edge && (neighborhood.watchedIds.has(row.edge.source) || neighborhood.watchedIds.has(row.edge.target))) return true;
+    if (touchesWatched()) return true;
     if (row.node?.id && neighborhood.watchedIds.has(row.node.id)) return true;
     return false;
   }
   if (row.kind === "ended" || row.kind === "reopened" || row.kind === "disagree") {
-    if (row.edge) return neighborhood.watchedIds.has(row.edge.source) || neighborhood.watchedIds.has(row.edge.target);
+    if (row.claimEndpointIds?.length || row.edge) return touchesWatched();
     if (row.node?.id) return neighborhood.watchedIds.has(row.node.id);
     // Ended/disputed claims that are absent from the live overview cannot be proven unfollowed; keep high-signal truth updates visible.
     return true;
@@ -379,6 +410,7 @@ async function fetchGrowthBatch(
       worldRevisionId: revisionId ?? undefined,
       limit: GROWTH_PAGE_LIMIT,
       cursor,
+      newestFirst: true,
     });
     if (!isCurrent()) return { events: [] as GrowthEvent[], nextCursor: undefined as string | undefined };
     batch.push(...result.events);
@@ -404,47 +436,84 @@ export function useGrowthSince(
   advance?: () => void,
   maxBatchEvents = MAX_GROWTH_BATCH_EVENTS,
 ): GrowthLoad & { retry: () => void; loadMore: () => void } {
-  const key = `${loupistId}:${since ?? "all"}`;
   const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<GrowthLoad & { key: string; nextCursor?: string }>({
-    key,
+  const scopeKey = `${loupistId}:${since ?? "all"}`;
+  const requestKey = JSON.stringify([loupistId, since ?? null, untilMs ?? null, revisionId ?? null, maxBatchEvents, attempt]);
+  const seriesGenRef = useRef(0);
+  const continuationGenRef = useRef<number | null>(null);
+  const advanceRef = useRef(advance);
+  advanceRef.current = advance;
+  const [state, setState] = useState<GrowthLoad & { scopeKey: string; requestKey: string; generation: number; nextCursor?: string }>({
+    scopeKey,
+    requestKey,
+    generation: 0,
     status: "loading",
     events: [],
     hasMore: false,
     loadingMore: false,
   });
   useEffect(() => {
-    if (!enabled) return;
-    let current = true;
-    setState(previous => previous.key === key && previous.status === "done"
-      ? previous
-      : { key, status: "loading", events: [], hasMore: false, loadingMore: false });
+    const gen = ++seriesGenRef.current;
+    continuationGenRef.current = null;
+    if (!enabled) {
+      return () => {
+        seriesGenRef.current += 1;
+        continuationGenRef.current = null;
+      };
+    }
+    let active = true;
+    const isCurrent = () => active && seriesGenRef.current === gen;
+    setState(previous => previous.scopeKey === scopeKey && previous.status === "done"
+      ? { ...previous, hasMore: false, loadingMore: false, nextCursor: undefined }
+      : { scopeKey, requestKey, generation: gen, status: "loading", events: [], hasMore: false, loadingMore: false });
     void readWithWorldRetry(async () => {
       const startMs = since === undefined ? undefined : Math.max(0, Math.floor(since)) + 1;
       if (startMs !== undefined && untilMs !== undefined && startMs > untilMs) {
         return { events: [] as GrowthEvent[], nextCursor: undefined as string | undefined };
       }
-      return fetchGrowthBatch(bridge, loupistId, startMs, untilMs, revisionId, undefined, () => current, maxBatchEvents);
-    }, () => current).then(({ events, nextCursor }) => {
-      if (current) setState({ key, status: "done", events, hasMore: !!nextCursor, loadingMore: false, nextCursor });
+      return fetchGrowthBatch(bridge, loupistId, startMs, untilMs, revisionId, undefined, isCurrent, maxBatchEvents);
+    }, isCurrent).then(({ events, nextCursor }) => {
+      if (isCurrent()) setState({ scopeKey, requestKey, generation: gen, status: "done", events, hasMore: !!nextCursor, loadingMore: false, nextCursor });
     }).catch(cause => {
-      if (!current) return;
-      if (advance && commandErrorCode(cause) === "conflict") advance();
-      else setState({ key, status: "failed", events: [], hasMore: false, loadingMore: false });
+      if (!isCurrent()) return;
+      if (advanceRef.current && commandErrorCode(cause) === "conflict") advanceRef.current();
+      else setState({ scopeKey, requestKey, generation: gen, status: "failed", events: [], hasMore: false, loadingMore: false });
     });
-    return () => { current = false; };
-  }, [bridge, loupistId, key, since, enabled, attempt, untilMs, revisionId, advance, maxBatchEvents]);
+    return () => {
+      active = false;
+      seriesGenRef.current += 1;
+      continuationGenRef.current = null;
+    };
+  }, [bridge, loupistId, scopeKey, requestKey, since, enabled, attempt, untilMs, revisionId, maxBatchEvents]);
 
   const loadMore = useCallback(() => {
-    if (state.key !== key || state.status !== "done" || !state.nextCursor || state.loadingMore) return;
+    const pinnedGen = state.generation;
+    if (
+      !enabled
+      || state.requestKey !== requestKey
+      || pinnedGen !== seriesGenRef.current
+      || state.status !== "done"
+      || !state.nextCursor
+      || state.loadingMore
+      || continuationGenRef.current === pinnedGen
+    ) {
+      return;
+    }
+    const pinnedKey = state.requestKey;
     const startCursor = state.nextCursor;
     const startMs = since === undefined ? undefined : Math.max(0, Math.floor(since)) + 1;
-    setState(previous => previous.key === key ? { ...previous, loadingMore: true } : previous);
+    const isCurrent = () => seriesGenRef.current === pinnedGen;
+    continuationGenRef.current = pinnedGen;
+    setState(previous => previous.requestKey === pinnedKey && previous.generation === pinnedGen
+      ? { ...previous, loadingMore: true }
+      : previous);
     void readWithWorldRetry(
-      () => fetchGrowthBatch(bridge, loupistId, startMs, untilMs, revisionId, startCursor, () => true, maxBatchEvents),
-      () => true,
+      () => fetchGrowthBatch(bridge, loupistId, startMs, untilMs, revisionId, startCursor, isCurrent, maxBatchEvents),
+      isCurrent,
     ).then(({ events, nextCursor }) => {
-      setState(previous => previous.key !== key ? previous : {
+      if (!isCurrent()) return;
+      if (continuationGenRef.current === pinnedGen) continuationGenRef.current = null;
+      setState(previous => previous.requestKey !== pinnedKey || previous.generation !== pinnedGen ? previous : {
         ...previous,
         events: [...previous.events, ...events],
         hasMore: !!nextCursor,
@@ -452,13 +521,17 @@ export function useGrowthSince(
         nextCursor,
       });
     }).catch(cause => {
-      if (advance && commandErrorCode(cause) === "conflict") advance();
-      else setState(previous => previous.key === key ? { ...previous, loadingMore: false } : previous);
+      if (!isCurrent()) return;
+      if (continuationGenRef.current === pinnedGen) continuationGenRef.current = null;
+      if (advanceRef.current && commandErrorCode(cause) === "conflict") advanceRef.current();
+      else setState(previous => previous.requestKey === pinnedKey && previous.generation === pinnedGen
+        ? { ...previous, loadingMore: false }
+        : previous);
     });
-  }, [advance, bridge, key, loupistId, maxBatchEvents, revisionId, since, state.key, state.loadingMore, state.nextCursor, state.status, untilMs]);
+  }, [bridge, enabled, loupistId, maxBatchEvents, requestKey, revisionId, since, state.generation, state.loadingMore, state.nextCursor, state.requestKey, state.status, untilMs]);
 
-  const load = state.key === key
-    ? state
+  const load = state.scopeKey === scopeKey
+    ? (state.requestKey === requestKey ? state : { ...state, hasMore: false, loadingMore: false })
     : { status: "loading" as const, events: [], hasMore: false, loadingMore: false };
   return {
     status: load.status,

@@ -252,6 +252,7 @@ fn a_read_moves_one_step_with_dated_evidence_and_only_once_a_thesis_exists() {
                 world_revision_id: None,
                 limit: None,
                 cursor: None,
+                newest_first: None,
             })
         })
         .unwrap();

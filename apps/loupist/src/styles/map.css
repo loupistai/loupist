@@ -407,6 +407,7 @@
 .map-whats-new-group > .map-whats-new-row { min-width:0; padding-inline-end:var(--gg-space-2); }
 .map-whats-new-group > [aria-expanded=true] svg { transform:rotate(180deg); }
 .map-whats-new-list .map-whats-new-children { padding-inline-start:var(--gg-space-4); }
+.map-whats-new-list .map-whats-new-child-item { padding-inline-start:var(--gg-space-4); }
 
 .map-whats-new-row[aria-disabled=true] { color:var(--gg-color-text-tertiary); cursor:default; }
 .map-whats-new-row[aria-disabled=true]:hover { background:transparent; }

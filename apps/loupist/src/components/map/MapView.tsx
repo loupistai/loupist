@@ -356,7 +356,10 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
   const boundedNames = !!map?.counts.entity.truncated;
   const entityTotal = map?.counts.entity.total ?? shownNames.length;
   const hasFollowed = useMemo(() => (map?.nodes ?? []).some(node => node.kind === "entity" && !node.archived && node.watched), [map]);
-  const weeklyFollowed = useMemo(() => map ? weeklyFollowedChangeCount(map.nodes, map.edges, visit.nowMs) : 0, [map, visit.nowMs]);
+  const weeklyFollowed = useMemo(
+    () => map ? weeklyFollowedChangeCount(map.nodes, map.edges, visit.nowMs, badge.status === "done" ? badge.events : undefined) : 0,
+    [map, visit.nowMs, badge.status, badge.events],
+  );
   const weekly = map && !boundedNames ? weeklyNameCount(map.nodes.filter(node => node.kind === "entity"), visit.nowMs, entityTotal) : 0;
   const stats = worldStatusLine(t, {
     shownNames: shownNames.length, totalNames: entityTotal, bounded: boundedNames,

@@ -527,6 +527,8 @@
     "replayRange": "{{from}} → 지금",
     "newEmpty": "{{date}} 이후 새 소식이 없습니다.",
     "newFollowedEmpty": "{{date}} 이후 관심 자산에 변화가 없습니다.",
+    "newRecentEmpty": "가장 최근 기록에는 표시할 변화가 아직 없습니다.",
+    "newFollowedRecentEmpty": "가장 최근 기록에는 관심 자산에 변화가 아직 없습니다.",
     "newOtherChanges_other": "월드의 다른 변화 {{formattedCount}}건 보기",
     "newOlderAvailable": "최근 변화부터 표시합니다.",
     "newLoadOlder": "이전 변화 불러오기",

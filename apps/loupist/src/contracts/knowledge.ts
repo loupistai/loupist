@@ -610,6 +610,8 @@ export type GrowthEventsQuery = {
   /** 1–5000; defaults to 500. Time bounds are inclusive. */
   limit?: number;
   cursor?: string;
+  /** When true, return newest events first (`atMs DESC, eventId DESC`) and page backward. */
+  newestFirst?: boolean;
 };
 
 export type GrowthEventsPage = {
@@ -655,6 +657,7 @@ export type KnowledgeMapEdge = {
   status?: ClaimStatus;
   weight?: number;
   firstSeenAtMs?: number;
+  lastChangedAtMs?: number;
 };
 export type KnowledgeMapItem = { assetId: string; symbol: string; market: string; displayName: string | null };
 export type KnowledgeMapCount = Wire.KnowledgeMapCount;

@@ -50,8 +50,8 @@ export function buildAdjacency(edges: readonly LayoutEdgeInput[]): Map<string, s
 }
 
 /**
- * Deterministic d3-force layout returning `[id, MapPoint]` entries for `nodes`
- * merged over any previously frozen coordinates. Runs identically on the main
+ * Deterministic d3-force layout returning `[id, MapPoint]` entries for `nodes`,
+ * seeded from any previously frozen coordinates. Runs identically on the main
  * thread (synchronous fallback) and inside `layout.worker.ts`.
  */
 export function computeLayoutPoints(
@@ -114,7 +114,7 @@ export function computeLayoutPoints(
     }
     simulation.stop();
   }
-  const positions = new Map(previous ?? undefined);
+  const positions = new Map<string, MapPoint>();
   for (const seed of seeds) {
     positions.set(seed.id, { x: seed.x, y: seed.y });
   }

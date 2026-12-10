@@ -478,6 +478,7 @@ mod tests {
                 world_revision_id: None,
                 limit: None,
                 cursor: None,
+                newest_first: None,
             })
             .unwrap();
         assert!(growth.events.iter().all(|e| e.actor == "user"));

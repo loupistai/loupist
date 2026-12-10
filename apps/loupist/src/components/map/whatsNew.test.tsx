@@ -1,10 +1,10 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import i18n from "@/i18n";
 import userEvent from "@testing-library/user-event";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
-import type { GrowthEvent, KnowledgeMap } from "../../contracts/knowledge";
+import type { GrowthEvent, GrowthEventsQuery, KnowledgeMap } from "../../contracts/knowledge";
 import { MapWhatsNew } from "./MapWhatsNew";
-import { firstSeenAfter, groupByDay, sinceMs, whatsNewEntries, whatsNewLinkText, whatsNewRows, whatsNewTotals } from "./whatsNew";
+import { firstSeenAfter, groupByDay, partitionWhatsNew, sinceMs, useGrowthSince, whatsNewEntries, whatsNewLinkText, whatsNewRows, whatsNewTotals } from "./whatsNew";
 
 const NOW = new Date(2026, 9, 31, 12).getTime();
 const HOUR = 3_600_000;
@@ -458,26 +458,254 @@ it("opens on the followed digest with <= 30 DOM rows when 851 unfollowed names a
   expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
 });
 
-it("caps the initial growth batch at 4 full pages and loads older changes on demand", async () => {
+it("fetches newest events first across 20,001 ascending host events so the newest followed change is in the first batch and Load older fetches older events", async () => {
   const user = userEvent.setup();
-  const makeEvent = (index: number, atMs: number) => event("entity_added", `n-${index}`, atMs, { eventId: `e-${index}`, summary: `Name ${index}` });
-  // Simulate 5 pages of 5,000 events each using a small batch stub: 5 full-size pages on page 0..4.
-  const fullPage = (page: number) => Array.from({ length: 5000 }, (_, i) => makeEvent(page * 5000 + i, NOW - (page * 5000 + i) * 100));
-  const read = vi.fn().mockImplementation(async ({ cursor }: { cursor?: string }) => {
-    const page = cursor ? Number(cursor) : 0;
+  // Build 20,001 ascending events matching the real host's (atMs, eventId) ascending storage.
+  const total = 20_001;
+  const baseAt = NOW - 30_000_000;
+  const allAscending: GrowthEvent[] = Array.from({ length: total }, (_, i) => {
+    const atMs = baseAt + i * 1000;
+    if (i === total - 1) {
+      return event("claim_disputed", "c-newest", atMs, {
+        eventId: `e-${String(i).padStart(5, "0")}`,
+        summary: "Newest followed dispute",
+      });
+    }
+    return event("entity_added", `u-${i}`, atMs, {
+      eventId: `e-${String(i).padStart(5, "0")}`,
+      summary: `Unfollowed ${i}`,
+    });
+  });
+  const read = vi.fn().mockImplementation(async (req: GrowthEventsQuery) => {
+    const limit = req.limit ?? 500;
+    const newestFirst = req.newestFirst ?? false;
+    const ordered = newestFirst ? [...allAscending].reverse() : allAscending;
+    const startIndex = req.cursor ? Number(req.cursor) : 0;
+    const slice = ordered.slice(startIndex, startIndex + limit);
+    const nextIndex = startIndex + slice.length;
     return {
-      events: page < 4 ? fullPage(page) : [makeEvent(20000, NOW - 2_500_000)],
-      nextCursor: page < 4 ? String(page + 1) : null,
+      events: slice,
+      nextCursor: nextIndex < ordered.length ? String(nextIndex) : null,
     };
   });
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   vi.spyOn(bridge, "knowledgeGrowthEvents").mockImplementation(read);
-  // No followed nodes so we inspect directly.
-  const unwatchedMap: KnowledgeMap = { ...map, nodes: map.nodes.map(n => ({ ...n, watched: false })) };
-  render(<MapWhatsNew bridge={bridge} loupistId="loupist" map={unwatchedMap} lastSeenAtMs={NOW - 7 * DAY_MS} nowMs={NOW} onOpenRow={vi.fn()} onReplay={vi.fn()} onClose={vi.fn()} />);
-  const loadOlder = await screen.findByRole("button", { name: "Load older" });
+  const followedMap: KnowledgeMap = {
+    ...map,
+    nodes: [
+      { id: "hanul", label: "Hanul Precision", kind: "entity", entityKind: "Organization", degree: 1, watched: true, firstSeenAtMs: baseAt - DAY_MS },
+      { id: "peer", label: "Peer Corp", kind: "entity", entityKind: "Organization", degree: 1, watched: false, firstSeenAtMs: baseAt - DAY_MS },
+    ],
+    edges: [{ id: "c-newest", kind: "claim", source: "hanul", target: "peer", relation: "SUPPLIES", status: "disputed", firstSeenAtMs: baseAt - DAY_MS }],
+  };
+  render(<MapWhatsNew bridge={bridge} loupistId="loupist" map={followedMap} lastSeenAtMs={baseAt - 1} nowMs={NOW} onOpenRow={vi.fn()} onReplay={vi.fn()} onClose={vi.fn()} />);
+  // First batch (4 full pages = 20,000 events) MUST ask newestFirst=true and contain event 20,000 immediately.
+  expect(await screen.findByText(/Hanul Precision → Peer Corp/)).toBeVisible();
   expect(read).toHaveBeenCalledTimes(4);
+  expect(read.mock.calls.every(([req]) => req.newestFirst === true)).toBe(true);
+  const loadOlder = screen.getByRole("button", { name: "Load older" });
   await user.click(loadOlder);
   await waitFor(() => expect(read).toHaveBeenCalledTimes(5));
   expect(screen.queryByRole("button", { name: "Load older" })).toBeNull();
+  // The 5th page retrieved the oldest event (index 0: Unfollowed 0).
+  await user.click(screen.getByRole("button", { name: "All" }));
+  await expect(read.mock.results[4]?.value).resolves.toMatchObject({
+    events: [expect.objectContaining({ eventId: "e-00000" })],
+  });
+});
+
+it("shows Load older instead of definitive empty copy when 4 pages of retained-Source events precede a followed change on page 5", async () => {
+  const user = userEvent.setup();
+  const baseAt = NOW - 30_000_000;
+  const retainedPage = (page: number) => Array.from({ length: 5000 }, (_, i) =>
+    event("source_retained", null, NOW - (page * 5000 + i) * 100, {
+      eventId: `src-${page}-${i}`,
+      summary: `Retained source ${page}-${i}`,
+    }),
+  );
+  const read = vi.fn().mockImplementation(async ({ cursor }: GrowthEventsQuery) => {
+    const page = cursor ? Number(cursor) : 0;
+    if (page < 4) {
+      return { events: retainedPage(page), nextCursor: String(page + 1) };
+    }
+    return {
+      events: [event("claim_disputed", "c1", baseAt, { eventId: "ev-followed", summary: "Followed margin conflict" })],
+      nextCursor: null,
+    };
+  });
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  vi.spyOn(bridge, "knowledgeGrowthEvents").mockImplementation(read);
+  render(<MapWhatsNew bridge={bridge} loupistId="loupist" map={map} lastSeenAtMs={baseAt - 1} nowMs={NOW} onOpenRow={vi.fn()} onReplay={vi.fn()} onClose={vi.fn()} />);
+  const loadOlder = await screen.findByRole("button", { name: "Load older" });
+  expect(read).toHaveBeenCalledTimes(4);
+  // Definitive empty message is withheld while older pages remain.
+  expect(screen.queryByText(/Nothing new since/)).toBeNull();
+  expect(screen.getByText("No changes to show in the most recent updates yet.")).toBeVisible();
+  await user.click(loadOlder);
+  expect(await screen.findByText(/Hanul Precision → Operating margin/)).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(5);
+  expect(screen.queryByRole("button", { name: "Load older" })).toBeNull();
+});
+
+it("ignores late R1 continuation results, cursors, and errors after switching to R2", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  let resolveR1Continuation!: (value: { events: GrowthEvent[]; nextCursor: string | null }) => void;
+  let rejectR2Continuation!: (cause: unknown) => void;
+  const requests: GrowthEventsQuery[] = [];
+  vi.spyOn(bridge, "knowledgeGrowthEvents").mockImplementation((req) => {
+    requests.push(req);
+    if (req.worldRevisionId === "R1" && !req.cursor) {
+      return Promise.resolve({ events: [event("entity_added", "e111", NOW - 1000, { eventId: "e111" })], nextCursor: "cur-r1-1" });
+    }
+    if (req.worldRevisionId === "R1" && req.cursor === "cur-r1-1") {
+      return new Promise((resolve) => {
+        resolveR1Continuation = resolve;
+      });
+    }
+    if (req.worldRevisionId === "R2" && !req.cursor) {
+      return Promise.resolve({ events: [event("entity_added", "e222", NOW - 500, { eventId: "e222" })], nextCursor: "cur-r2-1" });
+    }
+    if (req.worldRevisionId === "R2" && req.cursor === "cur-r2-1") {
+      return new Promise((_resolve, reject) => {
+        rejectR2Continuation = reject;
+      });
+    }
+    if (req.worldRevisionId === "R3" && !req.cursor) {
+      return Promise.resolve({ events: [event("entity_added", "e333-r3", NOW - 250, { eventId: "e333-r3" })], nextCursor: "cur-r3-1" });
+    }
+    if (req.worldRevisionId === "R3" && req.cursor === "cur-r3-1") {
+      return Promise.resolve({ events: [event("entity_added", "e334-r3", NOW - 300, { eventId: "e334-r3" })], nextCursor: null });
+    }
+    return Promise.resolve({ events: [], nextCursor: null });
+  });
+  const advance = vi.fn();
+  const { result, rerender } = renderHook(
+    ({ rev }) => useGrowthSince(bridge, "loupist", NOW - DAY_MS, true, NOW, rev, advance, 1),
+    { initialProps: { rev: "R1" } },
+  );
+  await waitFor(() => expect(result.current.events.map((e) => e.eventId)).toEqual(["e111"]));
+
+  // Start R1 continuation (held in flight), then switch to R2.
+  act(() => { result.current.loadMore(); });
+  rerender({ rev: "R2" });
+  await waitFor(() => expect(result.current.events.map((e) => e.eventId)).toEqual(["e222"]));
+  expect(result.current.hasMore).toBe(true);
+
+  // Resolve the stale R1 continuation: it MUST NOT mix e333 into R2 or overwrite R2's cursor.
+  await act(async () => {
+    resolveR1Continuation({ events: [event("entity_added", "e333", NOW - 2000, { eventId: "e333" })], nextCursor: "cur-r1-2" });
+  });
+  expect(result.current.events.map((e) => e.eventId)).toEqual(["e222"]);
+  expect(result.current.hasMore).toBe(true);
+
+  // Start R2 continuation (held), switch to R3, then fail stale R2 with conflict: must NOT trigger advance().
+  act(() => { result.current.loadMore(); });
+  rerender({ rev: "R3" });
+  await waitFor(() => expect(result.current.events.map((e) => e.eventId)).toEqual(["e333-r3"]));
+  await act(async () => {
+    rejectR2Continuation(Object.assign(new Error("conflict"), { code: "conflict" }));
+  });
+  expect(advance).not.toHaveBeenCalled();
+
+  // Continuing R3 must use R3's own cursor, never R1's or R2's.
+  act(() => { result.current.loadMore(); });
+  await waitFor(() => expect(result.current.events.map((e) => e.eventId)).toEqual(["e333-r3", "e334-r3"]));
+  expect(requests.at(-1)).toMatchObject({ worldRevisionId: "R3", cursor: "cur-r3-1" });
+});
+
+it("includes a multi-party claim in Following when only a secondary endpoint is followed while keeping one display row", () => {
+  const multiMap: KnowledgeMap = {
+    ...map,
+    nodes: [
+      { id: "A", label: "Company A", kind: "entity", entityKind: "Organization", degree: 1, watched: false },
+      { id: "B", label: "Company B", kind: "entity", entityKind: "Organization", degree: 1, watched: false },
+      { id: "C", label: "Company C", kind: "entity", entityKind: "Organization", degree: 1, watched: true },
+    ],
+    edges: [
+      { id: 'multi-1:"B"', kind: "claim", source: "A", target: "B", relation: "PARTNERS_WITH", status: "active", firstSeenAtMs: NOW - HOUR },
+      { id: 'multi-1:"C"', kind: "claim", source: "A", target: "C", relation: "PARTNERS_WITH", status: "active", firstSeenAtMs: NOW - HOUR },
+    ],
+  };
+  const rows = whatsNewRows([
+    event("claim_added", "multi-1", NOW - HOUR, { summary: "A partners with B and C" }),
+  ], multiMap, "en", NOW - DAY_MS);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.link).toEqual({ a: "Company A", b: "Company B", relation: "PARTNERS_WITH" });
+  const partitioned = partitionWhatsNew(rows, multiMap);
+  expect(partitioned.followed).toHaveLength(1);
+  expect(partitioned.other).toHaveLength(0);
+});
+
+it("virtualizes expanded 300-child Sources with measured row heights and keeps keyboard focus across scrolls", async () => {
+  const user = userEvent.setup();
+  const source = { recordId: "big-src", revisionId: "big-rev", sourceId: "big", title: "300-row industry filing" };
+  const publication = { revisionId: "world-big", source };
+  const nodes: KnowledgeMap["nodes"] = Array.from({ length: 300 }, (_, i) => ({
+    id: `co-${String(i).padStart(3, "0")}`,
+    label: `Company ${String(i).padStart(3, "0")}`,
+    kind: "entity",
+    entityKind: "Organization",
+    degree: 0,
+    watched: false,
+    firstSeenAtMs: NOW - i * 1000,
+  }));
+  const events: GrowthEvent[] = nodes.map((node, i) =>
+    event("entity_added", node.id, NOW - i * 1000, { eventId: `ev-${i}`, summary: node.label, publication }),
+  );
+  const bigMap: KnowledgeMap = { ...map, nodes, edges: [] };
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  vi.spyOn(bridge, "knowledgeGrowthEvents").mockResolvedValue({ events, nextCursor: null });
+
+  // Simulate a 475px tall drawer where each wrapped row measures 236px tall (as in Korean layout).
+  const clientHeightSpy = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("map-whats-new-list") ? 475 : 236;
+  });
+  const offsetHeightSpy = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.dataset.virtualKey ? 236 : 40;
+  });
+  const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const height = this.dataset.virtualKey ? 236 : 475;
+    return { x: 0, y: 0, top: 0, left: 0, width: 320, height, right: 320, bottom: height, toJSON() { return {}; } } as DOMRect;
+  });
+  const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+    cb(performance.now());
+    return 1;
+  });
+  try {
+    const view = render(<MapWhatsNew bridge={bridge} loupistId="loupist" map={bigMap} lastSeenAtMs={NOW - DAY_MS} nowMs={NOW} onOpenRow={vi.fn()} onReplay={vi.fn()} onClose={vi.fn()} />);
+    const expandBtn = await screen.findByRole("button", { name: "Show the 300 changes from this source" });
+    await user.click(expandBtn);
+
+    // Expanded 300-child Source MUST virtualize its children and never mount all 300 rows at once.
+    expect(view.container.querySelector('[data-virtualized="true"]')).not.toBeNull();
+    const mountedAfterExpand = view.container.querySelectorAll("[data-growth-row]").length;
+    expect(mountedAfterExpand).toBeLessThanOrEqual(45);
+
+    // Focus the first child button of the expanded Source.
+    const firstChild = screen.getByRole("button", { name: /Company 000/ });
+    firstChild.focus();
+    expect(firstChild).toHaveFocus();
+
+    // Scrolling to 600px with 236px tall rows is still near child #2; first child stays mounted and focused.
+    const scroller = view.container.querySelector<HTMLDivElement>(".map-whats-new-list")!;
+    scroller.scrollTop = 600;
+    fireEvent.scroll(scroller);
+    expect(document.activeElement).toBe(firstChild);
+    expect(view.container.querySelectorAll("[data-growth-row]").length).toBeLessThanOrEqual(45);
+
+    // Even scrolling far past the group (50,000px), the focused child stays mounted so focus NEVER drops to BODY.
+    scroller.scrollTop = 50_000;
+    fireEvent.scroll(scroller);
+    expect(document.activeElement).toBe(firstChild);
+    expect(document.activeElement).not.toBe(document.body);
+
+    // Pressing Tab reaches the actual next child of the same Source, not an unrelated distant row.
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Company 001/ }));
+  } finally {
+    clientHeightSpy.mockRestore();
+    offsetHeightSpy.mockRestore();
+    rectSpy.mockRestore();
+    rafSpy.mockRestore();
+  }
 });

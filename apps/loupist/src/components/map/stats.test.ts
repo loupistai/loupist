@@ -1,5 +1,7 @@
 import type { TFunction } from "i18next";
 import i18n from "../../i18n";
+import type { GrowthEvent, KnowledgeMap } from "../../contracts/knowledge";
+import { partitionWhatsNew, whatsNewRows } from "./whatsNew";
 import { weeklyFollowedChangeCount, weeklyNameCount, worldStatusLine } from "./stats";
 
 const t = i18n.getFixedT(null, "knowledge") as TFunction<"knowledge">;
@@ -60,4 +62,47 @@ it("counts projected entities first seen this week and never more than the total
   ];
   expect(weeklyNameCount(entities, NOW, 100)).toBe(1);
   expect(weeklyNameCount(entities, NOW, 0)).toBe(0);
+});
+
+it("counts an older followed claim disputed this week so the weekly indicator matches the Following conflict digest", () => {
+  const twelveDaysAgo = NOW - 12 * day;
+  const today = NOW - 60_000;
+  const nodes = [
+    { id: "a", label: "Company A", kind: "entity" as const, entityKind: "Organization", degree: 1, watched: true, firstSeenAtMs: twelveDaysAgo },
+    { id: "b", label: "Company B", kind: "entity" as const, entityKind: "Organization", degree: 1, watched: false, firstSeenAtMs: twelveDaysAgo },
+  ];
+  const edgeWithoutLastChanged = {
+    id: "claim-old",
+    kind: "claim" as const,
+    source: "a",
+    target: "b",
+    relation: "SUPPLIES",
+    status: "disputed" as const,
+    firstSeenAtMs: twelveDaysAgo,
+  };
+  const edgeWithLastChanged = {
+    ...edgeWithoutLastChanged,
+    lastChangedAtMs: today,
+  };
+  const disputeEvent: GrowthEvent = {
+    eventId: "gev-dispute",
+    loupistId: "loupist",
+    atMs: today,
+    kind: "claim_disputed",
+    recordId: "world",
+    subjectId: "claim-old",
+    originChatId: null,
+    originMessageId: null,
+    actor: "processing",
+    summary: "A supply to B disputed",
+    beforeSummary: null,
+    afterSummary: null,
+  };
+  const map = { nodes, edges: [edgeWithLastChanged], counts: {}, unmatchedWatchlist: [], worldRevisionId: "rev", generatedAtMs: NOW } as unknown as KnowledgeMap;
+  const digest = partitionWhatsNew(whatsNewRows([disputeEvent], map, "en", NOW - 7 * day), map);
+  expect(digest.followed).toHaveLength(1);
+  expect(digest.followed[0]!.kind).toBe("conflict");
+  // Both the host-provided `lastChangedAtMs` AND current-week growth events count the followed asset.
+  expect(weeklyFollowedChangeCount(nodes, [edgeWithLastChanged], NOW)).toBe(1);
+  expect(weeklyFollowedChangeCount(nodes, [edgeWithoutLastChanged], NOW, [disputeEvent])).toBe(1);
 });

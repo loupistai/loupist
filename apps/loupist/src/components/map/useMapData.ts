@@ -11,6 +11,20 @@ import type { KnowledgeCatalog, KnowledgeMap } from "../../contracts/knowledge";
  */
 export const WorldAsOfContext = createContext<string | undefined>(undefined);
 
+function sameKnowledgeMap(a: KnowledgeMap, b: KnowledgeMap): boolean {
+  if (a === b) return true;
+  if (
+    a.worldRevisionId !== b.worldRevisionId
+    || a.generatedAtMs !== b.generatedAtMs
+    || a.nodes.length !== b.nodes.length
+    || a.edges.length !== b.edges.length
+    || a.unmatchedWatchlist.length !== b.unmatchedWatchlist.length
+  ) {
+    return false;
+  }
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 export function useMapData(bridge: LoupistBridge, loupistId: string, refreshKey?: number, active = true, catalog?: KnowledgeCatalog) {
   const asOf = useContext(WorldAsOfContext);
   const world = catalog?.worlds[0];
@@ -20,22 +34,35 @@ export function useMapData(bridge: LoupistBridge, loupistId: string, refreshKey?
   const contentVersion = catalog?.mapContentVersion ?? catalog;
   const [result, setResult] = useState<{ loupistId: string; recordId?: string; asOf?: string; map: KnowledgeMap; arrivedAt: number }>();
   const [error, setError] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [fetching, setFetching] = useState(true);
   const [retryKey, setRetryKey] = useState(0);
   const retry = useCallback(() => setRetryKey(n => n + 1), []);
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
-    setLoading(true); setError(false);
+    setFetching(true);
+    setError(false);
     // An as-of World is this view's own: other surfaces share today's read, never this one.
     const read = () => asOf ? bridge.knowledgeMap({ loupistId, maxNodes: MAP_READ_NODES, asOf }) : readKnowledgeMap(bridge, loupistId, { fresh: true });
     void readWithWorldRetry(read, () => !cancelled).then((map) => {
-      if (!cancelled) setResult({ loupistId, recordId, asOf, map, arrivedAt: performance.now() });
-    }).catch(() => { if (!cancelled) setError(true); }).finally(() => { if (!cancelled) setLoading(false); });
+      if (cancelled) return;
+      setResult(previous => {
+        if (
+          previous
+          && previous.loupistId === loupistId
+          && previous.recordId === recordId
+          && previous.asOf === asOf
+          && sameKnowledgeMap(previous.map, map)
+        ) {
+          return previous;
+        }
+        return { loupistId, recordId, asOf, map, arrivedAt: performance.now() };
+      });
+    }).catch(() => { if (!cancelled) setError(true); }).finally(() => { if (!cancelled) setFetching(false); });
     return () => { cancelled = true; };
   }, [bridge, loupistId, refreshKey, retryKey, active, recordId, catalogRevision, contentVersion, asOf]);
   const current = result?.loupistId === loupistId && result.recordId === recordId && result.asOf === asOf ? result : undefined;
-  return { arrivedAt: current?.arrivedAt, map: current?.map, loading, error, retry };
+  return { arrivedAt: current?.arrivedAt, map: current?.map, loading: fetching && !current, error, retry };
 }
 
 type WorldRead = Partial<Pick<WorldGraphQuery, "centerNodeId" | "centerClaimId" | "search" | "statuses" | "nodeLimit" | "edgeLimit" | "asOf">>;

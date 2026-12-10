@@ -123,6 +123,7 @@ fn snapshot(state: &AppState, loupist: &str) -> Result<Value> {
             world_revision_id: None,
             limit: Some(200),
             cursor,
+            newest_first: None,
         })?;
         growth.extend(page.events);
         cursor = page.next_cursor;

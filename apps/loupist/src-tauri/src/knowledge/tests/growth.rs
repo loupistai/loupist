@@ -12,6 +12,7 @@ fn query(loupist_id: &str) -> GrowthEventsQuery {
         world_revision_id: None,
         limit: Some(5000),
         cursor: None,
+        newest_first: None,
     }
 }
 

@@ -2404,6 +2404,7 @@ mod memory_error_tests {
                 world_revision_id: None,
                 limit: None,
                 cursor: None,
+                newest_first: None,
             },
             app.state(),
         )

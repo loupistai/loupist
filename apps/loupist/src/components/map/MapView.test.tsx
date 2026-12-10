@@ -479,3 +479,53 @@ it("preserves an external location.view.search update that arrives during active
   await new Promise((resolve) => setTimeout(resolve, 260));
   expect(onPatchSpy).not.toHaveBeenCalled();
 });
+
+it("keeps the World canvas mounted with zero centered loading/empty flashes and zero canvas re-renders across unchanged periodic polls", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const loupistId = "loupist-quality";
+  const catalog = await bridge.knowledgeCatalog({ loupistId });
+  const map = await bridge.knowledgeMap({ loupistId });
+  // Simulate repeated background polls where mapContentVersion drops to undefined (busy writer)
+  // and the host returns an identical KnowledgeMap payload each time.
+  vi.spyOn(bridge, "knowledgeMap").mockImplementation(async () => structuredClone(map));
+  const baseLocation: KnowledgeLocation = {
+    loupistId,
+    surface: "world",
+    recordId: catalog.worlds[0]?.recordId,
+    revisionId: catalog.worlds[0]?.revisionId,
+  };
+  const view = render(
+    <MapView
+      bridge={bridge}
+      catalog={{ ...catalog, mapContentVersion: "v1" }}
+      location={baseLocation}
+      onPatch={vi.fn()}
+      onOpen={vi.fn()}
+      onAsk={vi.fn()}
+    />,
+  );
+  await screen.findByText("37 names · 36 relationships");
+  await screen.findByTestId("map-canvas");
+  const rendersAfterOpen = canvasFailure.renders;
+
+  // Trigger 3 consecutive background refreshes (unversioned catalog + unchanged map payload).
+  for (let tick = 0; tick < 3; tick += 1) {
+    await act(async () => {
+      view.rerender(
+        <MapView
+          bridge={bridge}
+          catalog={{ ...catalog, mapContentVersion: undefined }}
+          location={baseLocation}
+          onPatch={vi.fn()}
+          onOpen={vi.fn()}
+          onAsk={vi.fn()}
+        />,
+      );
+    });
+    expect(view.container.querySelector(".map-skeleton")).toBeNull();
+    expect(view.container.querySelector('[data-testid="map-empty"]')).toBeNull();
+    expect(view.container.querySelector('[data-testid="map-view"]')).toHaveAttribute("aria-busy", "false");
+  }
+  // Zero spurious MapCanvas re-renders across all 3 unchanged polls.
+  expect(canvasFailure.renders).toBe(rendersAfterOpen);
+});

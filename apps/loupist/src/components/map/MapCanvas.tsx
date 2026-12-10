@@ -45,6 +45,15 @@ const ramp = (value: number, from: number, to: number) => { const t = Math.min(1
 type Offset = { dx: number; dy: number };
 type Focus = { ids: ReadonlySet<string> | null; id?: string; both: boolean };
 type ScopeFade = { key: string; start: number; entering: ReadonlySet<string>; leaving: PositionedNode[]; leavingEdges: KnowledgeMapEdge[] };
+const EMPTY_GHOSTS = { nodes: [] as PositionedNode[], edges: [] as KnowledgeMapEdge[] };
+function sameFocus(a: Focus, b: Focus): boolean {
+  if (a === b) return true;
+  if (a.id !== b.id || a.both !== b.both) return false;
+  if (a.ids === b.ids) return true;
+  if (!a.ids || !b.ids || a.ids.size !== b.ids.size) return false;
+  for (const id of a.ids) if (!b.ids.has(id)) return false;
+  return true;
+}
 // Evaluate the CSS spring curve for the two halves of the canvas pulse.
 function springProgress(progress: number, [x1, y1, x2, y2]: number[]) {
   const cubic = (t: number, a: number, b: number) => 3 * (1 - t) ** 2 * t * a + 3 * (1 - t) * t ** 2 * b + t ** 3;
@@ -324,7 +333,7 @@ function MapCanvas({ active = true, nodes, edges, scopeKey, selectedId, focalId,
   const drawProbe = probeAllowed && new URLSearchParams(location.search).get("probe") === "draw";
   // Leaving names stay in the drawing only while they fade.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the leaving names live in a ref; these values are its recompute triggers.
-  const ghosts = useMemo(() => fadeLive() ? { nodes: scopeFade.current.leaving, edges: scopeFade.current.leavingEdges } : { nodes: [], edges: [] }, [nodes, edges, scopeFading]);
+  const ghosts = useMemo(() => fadeLive() ? { nodes: scopeFade.current.leaving, edges: scopeFade.current.leavingEdges } : EMPTY_GHOSTS, [nodes, edges, scopeFading]);
   const ghostIds = useMemo(() => new Set(ghosts.nodes.map((n) => n.id)), [ghosts]);
   const ghostEdgeIds = useMemo(() => new Set(ghosts.edges.map((e) => e.id)), [ghosts]);
   const data = useMemo(() => {
@@ -349,15 +358,17 @@ function MapCanvas({ active = true, nodes, edges, scopeKey, selectedId, focalId,
   // Pointing at or selecting a name eases its neighbourhood forward and the rest back, instead of snapping.
   const focusState = useMemo<Focus>(() => ({ ids: neighbors, id: hovered?.id ?? selectedId, both: Boolean(overlayIds || compact?.highlightIds?.size) }), [neighbors, hovered, selectedId, overlayIds, compact?.highlightIds]);
   const focusFade = useRef({ from: focusState, to: focusState, start: 0 });
-  if (focusFade.current.to !== focusState) focusFade.current = { from: focusFade.current.to, to: focusState, start: performance.now() };
+  const focusChanged = !sameFocus(focusFade.current.to, focusState);
+  if (focusChanged) focusFade.current = { from: focusFade.current.to, to: focusState, start: performance.now() };
+  const focusFadeStart = focusFade.current.start;
   const focusProgress = useRef(1);
   const [focusFading, setFocusFading] = useState(false);
   useEffect(() => {
-    if (reduced || !focusFade.current.start) { setFocusFading(false); return undefined; }
+    if (reduced || !focusFadeStart) { setFocusFading(false); return undefined; }
     setFocusFading(true);
     const timer = setTimeout(() => setFocusFading(false), FOCUS_FADE_MS + 16);
     return () => clearTimeout(timer);
-  }, [focusState, reduced]);
+  }, [focusFadeStart, reduced]);
   const hubs = useMemo(() => new Set([...nodes].sort((a, b) => b.degree - a.degree).slice(0, Math.ceil(nodes.length * .15)).map((n) => n.id)), [nodes]);
   const topHubs = useMemo(() => new Set(nodes.filter((n) => n.kind === "entity" && !isMetricNode(n) && n.degree > 0).sort((a, b) => b.degree - a.degree || a.id.localeCompare(b.id)).slice(0, TOP_HUBS).map((n) => n.id)), [nodes]);
   const selectedNeighbors = useMemo(() => new Set(edges.filter(edge => edge.source === selectedId || edge.target === selectedId).flatMap(edge => [edge.source, edge.target])), [edges, selectedId]);
@@ -900,7 +911,7 @@ function MapCanvas({ active = true, nodes, edges, scopeKey, selectedId, focalId,
         }
         ctx.restore();
       }} nodePointerAreaPaint={(node, color, ctx) => { if (ghostIds.has(node.id)) return; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(node.x, node.y, Math.max(9, nodeRadius(node)), 0, Math.PI * 2); ctx.fill(); }}
-      linkLabel={() => ""} onLinkHover={setHoveredEdge}
+      linkLabel={() => ""} onLinkHover={(link) => setHoveredEdge(prev => (prev?.id === link?.id ? prev : link))}
       linkCanvasObjectMode={() => "replace"} linkCanvasObject={(link, ctx, scale) => {
         if (typeof link.source === "string" || typeof link.target === "string") return;
         const source = link.source, target = link.target;
@@ -1010,7 +1021,7 @@ function MapCanvas({ active = true, nodes, edges, scopeKey, selectedId, focalId,
           ctx.fillStyle = dimSet && !dimSet.has(node.id) ? palette.colors["dim-label"] : palette.colors.label; ctx.fillText(text, textX, box.y);
         }
         ctx.restore();
-      }} onNodeHover={setHovered} onNodeClick={(node) => onSelect(node)} onBackgroundClick={onClear}
+      }} onNodeHover={(node) => setHovered(prev => (prev?.id === node?.id ? prev : node))} onNodeClick={(node) => onSelect(node)} onBackgroundClick={onClear}
       onZoom={(transform) => { wakeLoopRef.current(IDLE_PAUSE_MS); const center = api.current?.centerAt(); if (center && finiteCamera({ ...center, scale: transform.k })) { camera.current = { ...center, scale: transform.k }; cameras.set(scopeKey, camera.current); while (cameras.size > 12) cameras.delete(cameras.keys().next().value!); } }}
       onZoomEnd={() => wakeLoopRef.current(60)}
     /> : null}

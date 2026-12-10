@@ -1206,10 +1206,7 @@ fn query_world_tables(
         || !filters.statuses.is_empty()
         || !filters.publication_times.is_empty()
         || filters.published_by.is_some();
-    if chosen_edges.is_empty()
-        && !claim_filter
-        && (!query.search.is_empty() || !query.kinds.is_empty())
-    {
+    if chosen_edges.is_empty() && !claim_filter && (!search.is_empty() || !query.kinds.is_empty()) {
         let candidate_node_ids: Vec<String> = if !search.is_empty() {
             search_node_ids
                 .into_iter()
@@ -1511,7 +1508,7 @@ fn page_claims(
     if chosen_edges.is_empty()
         && query.center_node_id.is_none()
         && query.center_claim_id.is_none()
-        && (!query.search.is_empty() || !query.kinds.is_empty())
+        && (!query.search.trim().is_empty() || !query.kinds.is_empty())
     {
         let mut ids: Vec<_> = nodes_by_id.keys().copied().collect();
         if let Some(last) = after {
@@ -2320,5 +2317,109 @@ mod span_qualifier_tests {
             elapsed_ms < cap_ms,
             "page_claims(100 edges) took {elapsed_ms:.2} ms (budget < {cap_ms} ms)"
         );
+    }
+
+    #[test]
+    fn whitespace_only_search_matches_snapshot_and_tables_on_claimless_world() {
+        use crate::knowledge::world::reads::{test_switch, Reader};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store =
+            crate::knowledge::KnowledgeStore::open(dir.path().join("knowledge.sqlite")).unwrap();
+        let created = store
+            .create_record(crate::knowledge::CreateRecord {
+                loupist_id: "loupist-a".into(),
+                kind: crate::knowledge::RecordKind::World,
+                title: "Claimless World".into(),
+                at_ms: 1_000,
+            })
+            .unwrap();
+        let body: WorldSnapshotBody = serde_json::from_value(serde_json::json!({
+            "nodes": [
+                {
+                    "id": "n-alpha",
+                    "name": "Alpha Corp",
+                    "aliases": [],
+                    "description": "",
+                    "kind": "company",
+                    "sourceRole": "entity",
+                    "properties": {}
+                },
+                {
+                    "id": "n-beta",
+                    "name": "Beta Person",
+                    "aliases": [],
+                    "description": "",
+                    "kind": "person",
+                    "sourceRole": "entity",
+                    "properties": {}
+                }
+            ],
+            "claims": [],
+            "annotations": []
+        }))
+        .unwrap();
+        let sealed = store
+            .seal_world(crate::knowledge::SealWorld {
+                loupist_id: "loupist-a".into(),
+                record_id: created.record_id.clone(),
+                expected_revision_id: None,
+                nodes: body.nodes,
+                claims: body.claims,
+                annotations: body.annotations,
+                dependencies: Vec::new(),
+                at_ms: 1_000,
+            })
+            .unwrap();
+
+        store
+            .read(|read| {
+                for (search, kinds, expected_ids) in [
+                    ("", vec![], vec![]),
+                    (" ", vec![], vec![]),
+                    (" \t\n ", vec![], vec![]),
+                    (" ", vec!["company".to_string()], vec!["n-alpha"]),
+                    (" alpha ", vec![], vec!["n-alpha"]),
+                ] {
+                    let q = WorldGraphQuery {
+                        loupist_id: "loupist-a".into(),
+                        record_id: created.record_id.clone(),
+                        revision_id: sealed.revision_id.clone(),
+                        center_node_id: None,
+                        center_claim_id: None,
+                        search: search.into(),
+                        kinds,
+                        relations: Vec::new(),
+                        binding_roles: Vec::new(),
+                        statuses: Vec::new(),
+                        publication_times: Vec::new(),
+                        as_of: None,
+                        cursor: None,
+                        node_limit: Some(50),
+                        edge_limit: Some(50),
+                        byte_limit: Some(256_000),
+                    };
+                    let (snap_view, snap_decisions) =
+                        test_switch::decisions(&created.record_id, || {
+                            test_switch::on_snapshot(&created.record_id, || {
+                                read.query_world(q.clone()).unwrap()
+                            })
+                        });
+                    let (sql_view, sql_decisions) =
+                        test_switch::decisions(&created.record_id, || read.query_world(q).unwrap());
+                    assert_eq!(snap_decisions, vec![(Reader::WorldQuery, false)]);
+                    assert_eq!(sql_decisions, vec![(Reader::WorldQuery, true)]);
+                    assert_eq!(
+                        serde_json::to_vec(&sql_view).unwrap(),
+                        serde_json::to_vec(&snap_view).unwrap(),
+                        "parity mismatch for search={search:?}"
+                    );
+                    let actual_ids: Vec<&str> =
+                        sql_view.nodes.iter().map(|n| n.id.as_str()).collect();
+                    assert_eq!(actual_ids, expected_ids, "search={search:?}");
+                }
+                Ok(())
+            })
+            .unwrap();
     }
 }

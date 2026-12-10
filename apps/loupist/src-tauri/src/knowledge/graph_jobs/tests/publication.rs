@@ -495,6 +495,7 @@ fn growth_uses_the_publishing_source_even_when_two_jobs_finish_at_the_same_time(
             world_revision_id: second.document.sealed_revision_id.clone(),
             limit: None,
             cursor: None,
+            newest_first: None,
         })
         .unwrap()
         .events;
@@ -569,6 +570,7 @@ fn growth_records_no_single_source_for_a_manual_publication_with_several_sources
             world_revision_id: Some(published.revision_id.clone()),
             limit: None,
             cursor: None,
+            newest_first: None,
         })
         .unwrap()
         .events;
@@ -679,6 +681,7 @@ fn published_revisions(
             world_revision_id: None,
             limit: None,
             cursor: None,
+            newest_first: None,
         })
         .unwrap()
         .events
@@ -726,6 +729,7 @@ fn a_chunk_episode_commits_with_its_seal_and_an_aborted_step_leaves_nothing_to_r
             world_revision_id: Some(first_revision.clone()),
             limit: None,
             cursor: None,
+            newest_first: None,
         })
         .unwrap()
         .events;

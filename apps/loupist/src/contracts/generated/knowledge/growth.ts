@@ -37,6 +37,10 @@ export type GrowthEventsQuery = {
   worldRevisionId?: string | null,
   limit?: number | null,
   cursor?: string | null,
+  /**
+   * When true, return newest events first (`at_ms DESC, event_id DESC`) and page backward with `<`.
+   */
+  newestFirst?: boolean | null,
 };
 
 export type WorldGrowthPublication = {

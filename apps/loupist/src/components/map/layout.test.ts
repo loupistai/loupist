@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { frozenLayout, useFrozenLayout } from "./layout";
+import { frozenLayout, MAX_RETAINED_COORDS_PER_OWNER, retainedCoordinateCount, useFrozenLayout } from "./layout";
 import { buildAdjacency, computeLayoutPoints, type LayoutWorkerRequest, type LayoutWorkerResponse } from "./layoutCore";
 import type { KnowledgeMapEdge, KnowledgeMapNode } from "../../contracts/knowledge";
 
@@ -167,4 +167,60 @@ it('runs off-thread in a Web Worker, supersedes stale revisions, preserves previ
   } finally {
     vi.stubGlobal("Worker", originalWorker);
   }
+});
+
+it("sends only current-node previous coordinates across the worker boundary over 128 disjoint views and bounds owner history", () => {
+  const instances: DisjointMockWorker[] = [];
+  const responses: LayoutWorkerResponse[] = [];
+  class DisjointMockWorker {
+    onmessage: ((event: MessageEvent<LayoutWorkerResponse>) => void) | null = null;
+    onerror: ((event: Event) => void) | null = null;
+    terminated = false;
+    requests: LayoutWorkerRequest[] = [];
+    constructor(_url: string | URL, _options?: WorkerOptions) {
+      instances.push(this);
+    }
+    postMessage(request: LayoutWorkerRequest) {
+      this.requests.push(request);
+      const prev = request.previous ? new Map(request.previous) : null;
+      const computed = computeLayoutPoints(request.nodes, request.edges, prev);
+      const response: LayoutWorkerResponse = { token: request.token, entries: [...computed.entries()] };
+      responses.push(response);
+      this.onmessage?.({ data: response } as MessageEvent<LayoutWorkerResponse>);
+    }
+    terminate() {
+      this.terminated = true;
+    }
+  }
+  const originalWorker = globalThis.Worker;
+  vi.stubGlobal("Worker", DisjointMockWorker);
+  try {
+    const owner = "worker-disjoint-128";
+    const hook = renderHook(
+      ({ rev, n }) => useFrozenLayout(owner, rev, n, []),
+      { initialProps: { rev: "r-0", n: [node("disjoint-0")] } },
+    );
+    for (let i = 1; i < 128; i += 1) {
+      hook.rerender({ rev: `r-${i}`, n: [node(`disjoint-${i}`)] });
+    }
+    const allRequests = instances.flatMap((worker) => worker.requests);
+    expect(allRequests).toHaveLength(128);
+    // No unrelated historical coordinates are ever copied into worker requests or returned in worker responses.
+    expect(allRequests.every((req) => req.previous === null)).toBe(true);
+    expect(responses).toHaveLength(128);
+    expect(responses.every((res) => res.entries.length === 1)).toBe(true);
+    expect(retainedCoordinateCount(owner)).toBe(128);
+    hook.unmount();
+  } finally {
+    vi.stubGlobal("Worker", originalWorker);
+  }
+
+  // Exceeding the per-owner cap bounds retained historical coordinates strictly via LRU eviction.
+  const cappedOwner = "bounded-lru-owner";
+  const batchSize = 500;
+  for (let batch = 0; batch < 5; batch += 1) {
+    const batchNodes = Array.from({ length: batchSize }, (_, i) => node(`lru-${batch}-${i}`));
+    frozenLayout(cappedOwner, `lru-rev-${batch}`, batchNodes, []);
+  }
+  expect(retainedCoordinateCount(cappedOwner)).toBeLessThanOrEqual(MAX_RETAINED_COORDS_PER_OWNER);
 });

@@ -544,6 +544,8 @@
     "replayRange": "{{from}} → now",
     "newEmpty": "Nothing new since {{date}}.",
     "newFollowedEmpty": "No changes on followed assets since {{date}}.",
+    "newRecentEmpty": "No changes to show in the most recent updates yet.",
+    "newFollowedRecentEmpty": "No changes on followed assets in the most recent updates yet.",
     "newOtherChanges_one": "Show {{formattedCount}} other change in World",
     "newOtherChanges_other": "Show {{formattedCount}} other changes in World",
     "newOlderAvailable": "Showing the most recent changes.",

@@ -68,6 +68,7 @@ fn landed(state: &AppState, loupist: &str) -> Result<Value> {
             world_revision_id: None,
             limit: Some(500),
             cursor: None,
+            newest_first: None,
         })?
         .events;
     let context = state.store.map_context(loupist)?;

@@ -31,6 +31,7 @@ export type KnowledgeMapEdge = {
   status?: ClaimStatus,
   weight?: number,
   firstSeenAtMs?: number,
+  lastChangedAtMs?: number,
 };
 
 export type KnowledgeMapNode = {
