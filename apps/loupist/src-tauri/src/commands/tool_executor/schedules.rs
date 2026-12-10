@@ -1510,7 +1510,20 @@ impl AppToolExecutor {
             notify: Option<NotifyPolicy>,
             subjects: Option<Vec<TaskSubject>>,
         }
+        let expiry_supplied = params.get("expires_at").is_some();
         let request: Request = decode(params)?;
+        let validate_expiry = |expiry: Option<i64>| {
+            if expiry.is_some_and(|end| end <= crate::commands::now_ms()) {
+                Err(BrokerError::invalid(
+                    "expires_at",
+                    "choose a future time for this check",
+                ))
+            } else {
+                Ok(())
+            }
+        };
+        let expires_at_ms = request.expires_at.map(|ts| ts.timestamp_millis());
+        validate_expiry(expires_at_ms)?;
         crate::scheduled_tasks::trigger::validate_summary(&request.terms)
             .map_err(|_| BrokerError::invalid("terms", "one line of at most 160 characters"))?;
         if let Some(line) = request.when_met_summary.as_deref() {
@@ -1559,7 +1572,7 @@ impl AppToolExecutor {
 
         let mut trigger = TaskTrigger {
             fire_once: request.fire_once.unwrap_or(false),
-            expires_at_ms: request.expires_at.map(|ts| ts.timestamp_millis()),
+            expires_at_ms,
             arg_schema: saved.summary.metadata.arg_schema(),
             script: crate::commands::triggers::script_ref(&saved),
             summary: request.terms.clone(),
@@ -1605,7 +1618,14 @@ impl AppToolExecutor {
                 .as_ref()
                 .ok_or_else(|| BrokerError::invalid("task_id", "That task has no check."))?;
             trigger.fire_once = request.fire_once.unwrap_or(existing.fire_once);
-            trigger.expires_at_ms = trigger.expires_at_ms.or(existing.expires_at_ms);
+            if !expiry_supplied {
+                trigger.expires_at_ms = existing
+                    .pending
+                    .as_ref()
+                    .and_then(|pending| pending.configuration.as_ref())
+                    .map_or(existing.expires_at_ms, |pending| pending.expires_at_ms);
+                validate_expiry(trigger.expires_at_ms)?;
+            }
             if existing.script.name != name {
                 return Err(BrokerError::invalid(
                     "script",
@@ -1656,6 +1676,7 @@ impl AppToolExecutor {
         if !reviewed.tools.is_empty() {
             self.capture.turn_taint.mark_untrusted_text();
         }
+        validate_expiry(trigger.expires_at_ms)?;
         trigger.reads_per_check = reviewed.today.reads.max(1);
         trigger.tools = reviewed.tools;
         trigger.proposal_test = Some(reviewed.test);
@@ -1808,14 +1829,16 @@ impl AppToolExecutor {
         )
         .await?;
         let previous = if use_memory { previous } else { &[] };
-        dry.scores = Some(if let Some(baseline) = baseline {
-            replay_comparison(previous, baseline, |now, state, ledger| {
-                self.run_check(request(now, None, state, Some(ledger), 1, 0))
-            })
-            .await
-        } else {
-            Default::default()
-        });
+        dry.scores = Some(
+            if let Some(baseline) = baseline.filter(|_| today.outcome.updates_state()) {
+                replay_comparison(previous, baseline, |now, state, ledger| {
+                    self.run_check(request(now, None, state, Some(ledger), 1, 0))
+                })
+                .await
+            } else {
+                Default::default()
+            },
+        );
         Ok(TriggerReviewRun {
             test: dry,
             tools,
@@ -3103,11 +3126,45 @@ pub(super) mod tests {
         }
     }
 
+    #[test]
+    fn only_a_host_save_diagnostic_returns_an_undelimited_refused_tool_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let (executor, _) = fixture(&temp, true, "home-loupist-a");
+        for (method, host, raw) in [
+            (ToolMethod::ScheduleRead, true, false),
+            (ToolMethod::TriggerSave, false, false),
+            (ToolMethod::TriggerSave, true, true),
+        ] {
+            let mut result = json!({"dry_run":{"error_code":{"kind":"refused_tool","tool":"source_text"}, "host_diagnostic":host}});
+            let returning = executor.returning_untrusted(method, &result).unwrap();
+            assert_eq!(returning.is_none(), raw);
+            if let Some(returning) = returning {
+                crate::custom_connections::taint::delimit_returning(
+                    method,
+                    &returning,
+                    &mut result,
+                    &mut Default::default(),
+                );
+                assert!(result["dry_run"]["error_code"]["tool"]
+                    .as_str()
+                    .unwrap()
+                    .contains("<<untrusted id="));
+            }
+        }
+    }
+
     #[tokio::test]
     async fn refused_check_returns_a_host_diagnostic_and_can_be_repaired_in_the_same_turn() {
         let _worker = crate::python_run::PYTHON_WORKER_TEST_LOCK.lock().await;
         let temp = tempfile::tempdir().unwrap();
-        let (executor, policy) = fixture(&temp, true, "home-loupist-a");
+        let (mut executor, mut policy) = fixture(&temp, true, "home-loupist-a");
+        policy.use_memory = true;
+        Arc::get_mut(&mut executor.capture)
+            .unwrap()
+            .schedule_context
+            .as_mut()
+            .unwrap()
+            .use_memory = true;
         let save = |code: &str| {
             executor.state.store.script_save("loupist-a",
             serde_json::from_value(json!({"name":"intraday","summary":"Check a quote","code":code,
@@ -3118,6 +3175,17 @@ pub(super) mod tests {
         let params = json!({"script":"intraday","terms":"Check a price move","prompt":"Report the move.",
             "fire_once":true, "expires_at": (crate::local_time::now()+chrono::Duration::hours(1)).to_rfc3339(),
             "schedule":{"kind":"interval","every_minutes":5}});
+        for expiry in ["1969-01-01T00:00:00Z", "2020-01-01T00:00:00Z"] {
+            let mut past = params.clone();
+            past["expires_at"] = json!(expiry);
+            let error = executor
+                .execute(&policy, ToolMethod::TriggerSave, past)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, BrokerError::InvalidArguments { ref field, .. } if field == "expires_at")
+            );
+        }
         let result = executor
             .execute(&policy, ToolMethod::TriggerSave, params.clone())
             .await
@@ -3136,8 +3204,9 @@ pub(super) mod tests {
         save("import loupist\nassert loupist.fresh_instant(loupist.now) and not loupist.fresh_instant('2026-01-01')\nloupist.result(False, 'Inside band', loupist.now[:10])\n");
         let mut updated = params;
         updated["task_id"] = result["task_id"].clone();
+        updated.as_object_mut().unwrap().remove("expires_at");
         let result = executor
-            .execute(&policy, ToolMethod::TriggerSave, updated)
+            .execute(&policy, ToolMethod::TriggerSave, updated.clone())
             .await
             .unwrap();
         assert_eq!(result["trigger"]["dry_run_ready"], true);
@@ -3151,7 +3220,7 @@ pub(super) mod tests {
         assert!(check.fire_once && check.expires_at_ms.is_some());
         assert_eq!(check.args["pct"], 2);
         assert_eq!(result["trigger"]["max_agent_runs_per_day"], 1);
-        let approved = crate::commands::triggers::approve(
+        let mut approved = crate::commands::triggers::approve(
             &executor.state,
             "loupist-a",
             &task.id,
@@ -3161,6 +3230,70 @@ pub(super) mod tests {
         )
         .unwrap();
         assert_eq!(approved.status, TaskStatus::Active);
+        let now = crate::commands::now_ms();
+        let stored = crate::scheduled_tasks::trigger::output_from_worker(
+            &json!({"status":"completed","check_verdict":{"met":false,"reading":"No change","as_of":crate::local_time::now().date_naive().to_string()}}),
+            vec![
+                json!({"call":{"tool":"news_company","arguments":{}},"response":{"status":"ok","value":{"headline":"Stored provider text"}}}),
+            ],
+            1,
+        );
+        crate::scheduled_tasks::trigger::apply_output(
+            approved.trigger.as_mut().unwrap(),
+            now,
+            now,
+            stored,
+            0,
+        );
+        let revision = approved.revision;
+        executor
+            .state
+            .store
+            .scheduled_task_write(approved, revision, now)
+            .unwrap();
+        updated["expires_at"] = Value::Null;
+        // Refuse the new candidate today. A baseline exists, but it must not
+        // even start a comparison over the approved version's retained inputs.
+        save("import loupist\nloupist.call('web_fetch', url='https://example.org')\n");
+        let cleared = executor
+            .execute(&policy, ToolMethod::TriggerSave, updated)
+            .await
+            .unwrap();
+        assert!(cleared["trigger"]["expires_at_ms"].is_null());
+        assert_eq!(cleared["dry_run"]["replay_mode"], "skipped");
+        assert!(cleared["dry_run"]["scores"]["baseline"].is_null());
+        assert!(cleared["dry_run"]["scores"]["days"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert!(!executor.capture.turn_taint.has_untrusted_content());
+        let mut expired = service::get(&executor.state, "loupist-a", &task.id).unwrap();
+        let revision = expired.revision;
+        let pending = expired.trigger.as_mut().unwrap().pending.as_mut().unwrap();
+        assert!(pending
+            .configuration
+            .as_ref()
+            .unwrap()
+            .expires_at_ms
+            .is_none());
+        pending.configuration.as_mut().unwrap().expires_at_ms = Some(1);
+        pending.test = check.proposal_test.clone();
+        let (version, sha) = (pending.version, pending.sha256.clone());
+        let expired = executor
+            .state
+            .store
+            .scheduled_task_write(expired, revision, crate::commands::now_ms())
+            .unwrap();
+        let error = crate::commands::triggers::approve(
+            &executor.state,
+            "loupist-a",
+            &task.id,
+            expired.revision,
+            version,
+            &sha,
+        )
+        .unwrap_err();
+        assert!(error.message.contains("expired"));
         assert_eq!(
             check.arg_schema.unwrap()["pct"].label.as_deref(),
             Some("Threshold")

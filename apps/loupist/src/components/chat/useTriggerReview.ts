@@ -201,7 +201,7 @@ export function useTriggerReview({
   visit,
   active = true,
 }: UseTriggerReviewInput) {
-  const { t } = useTranslation("briefings");
+  const { t, i18n } = useTranslation("briefings");
   const { t: tChat } = useTranslation("chat");
   const capture = useChatAction(bridge, loupistId, visit);
   const [code, setCode] = useState<string | null>(null);
@@ -236,6 +236,18 @@ export function useTriggerReview({
 
   const dry = trigger.pending ? trigger.pending.test : trigger.proposal_test;
   const configuration = trigger.pending?.configuration ?? (!trigger.pending ? trigger : undefined);
+  const needsConnections = configuration?.tools.some(tool => tool.provider?.startsWith("custom-")) ?? false;
+  const [connectionNames, setConnectionNames] = useState<ReadonlyMap<string, string>>(new Map());
+  useEffect(() => {
+    let live = true;
+    setConnectionNames(new Map());
+    if (needsConnections && typeof bridge.customConnectionList === "function") {
+      void bridge.customConnectionList({ loupist_id: loupistId }).then(rows => {
+        if (live) setConnectionNames(new Map(rows.map(row => [row.id, row.name])));
+      }).catch(() => {});
+    }
+    return () => { live = false; };
+  }, [bridge, loupistId, needsConnections, revision]);
   const summary = localizeTriggerSummary(configuration?.summary ?? trigger.summary, preset);
   const whenMet = whenMetSummary(configuration?.when_met_summary ?? trigger.when_met_summary, preset);
   const rawArgs = configuration?.args ?? {};
@@ -256,8 +268,10 @@ export function useTriggerReview({
   });
   const toolDisplay = configuration?.tools.map((tool) => {
     const name = tool.name.split("__").at(-1) ?? tool.name;
-    const title = readNounFor(name) ?? humanizeToolName(name);
-    const provider = providerName(tool.provider) ?? tool.provider;
+    const noun = readNounFor(name);
+    const title = noun ? noun.charAt(0).toLocaleUpperCase(i18n.language) + noun.slice(1) : humanizeToolName(name);
+    const provider = tool.provider?.startsWith("custom-")
+      ? connectionNames.get(tool.provider) : providerName(tool.provider);
     return provider ? `${title} (${provider})` : title;
   }).join(", ") ?? "";
   const metDays = dry ? metDryRunDays(dry.days) : [];
@@ -359,6 +373,7 @@ export function useTriggerReview({
     pending,
     waiting,
     canApprove,
+    expired: expiry !== undefined && expiry <= now,
     canRevert,
     scores,
     notComparable,

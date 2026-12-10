@@ -5622,7 +5622,7 @@
           },
           "args": { "type": "object" },
           "fire_once": { "type": "boolean", "description": "Complete after the first met check." },
-          "expires_at": { "type": "string", "format": "date-time", "description": "Stop checking at this RFC 3339 instant, including its time-zone offset." },
+          "expires_at": { "anyOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }], "description": "Stop checking at this future RFC 3339 instant, including its time-zone offset. Pass null to clear an existing deadline." },
           "schedule": { "type": "object" },
           "active_hours": { "type": "object" },
           "notify": { "type": "string" },

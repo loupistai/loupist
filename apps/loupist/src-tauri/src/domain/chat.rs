@@ -1146,6 +1146,8 @@ pub enum TriggerDeliveryReason {
     DailyCap,
     CheckStopped,
     EmptyScope,
+    BackgroundHeld,
+    Busy,
     StartFailed,
     Unfinished,
     Quiet,

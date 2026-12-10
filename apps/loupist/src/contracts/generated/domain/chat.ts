@@ -436,6 +436,8 @@ export type TriggerDeliveryReason =
   | "daily_cap"
   | "check_stopped"
   | "empty_scope"
+  | "background_held"
+  | "busy"
   | "start_failed"
   | "unfinished"
   | "quiet";

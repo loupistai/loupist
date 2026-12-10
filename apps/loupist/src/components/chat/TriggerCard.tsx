@@ -118,13 +118,14 @@ function TriggerReview({ trigger, bridge, loupistId, taskId, revision, schedule,
 
   return <div className="trigger-review" data-trigger-state={trigger.state} data-attention-key={key} tabIndex={-1}>
     <TriggerSummaryContent review={review} prompt={prompt} />
-    {trigger.state === "failing" && trigger.last?.error && <p className="briefings-meta trigger-note" role="status">{t("schedule.check.stopped", { title: localizeTriggerSummary(trigger.summary, preset), error: localizeTriggerError(trigger.last.error, trigger.last.error_code) })}</p>}
+    {trigger.state === "failing" && (trigger.last?.error || trigger.last?.error_code) && <p className="briefings-meta trigger-note" role="status">{t("schedule.check.stopped", { title: localizeTriggerSummary(trigger.summary, preset), error: localizeTriggerError(trigger.last.error, trigger.last.error_code) })}</p>}
     {trigger.last?.outcome === "no_data" && <p className="briefings-meta trigger-note" role="status">{t("schedule.check.couldNotRead", { time: new Date(trigger.last.at_ms).toLocaleTimeString() })}</p>}
     {trigger.last?.outcome === "rate_limited" && <p className="briefings-meta trigger-note" role="status">{t("schedule.check.waitingRate")}</p>}
     {trigger.last?.outcome === "stale" && <p className="briefings-meta trigger-note" role="status">{trigger.last.as_of ? t("schedule.check.stale", { date: trigger.last.as_of }) : t("schedule.checkOutcome.stale")}</p>}
     {tested && <p className="briefings-meta trigger-note" role="status">{tested}</p>}
     {waiting && !canApprove && <p className="trigger-step-hint" role="status" data-trigger-step={busyAction === "test" ? "testing" : failedTest ? "error" : "test-required"}>
       {busyAction === "test" ? <><Spinner aria-hidden="true" role={undefined} />{t("schedule.check.testingHint")}</>
+        : review.expired ? t("standing.expired")
         : failedTest ? t("schedule.check.testErrorHint")
         : t("schedule.check.testFirstHint")}
     </p>}

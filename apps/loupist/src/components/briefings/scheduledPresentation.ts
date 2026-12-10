@@ -178,8 +178,9 @@ export function failedTriggerTest(dry: TriggerDryRun | undefined): boolean {
 /** The pinned version and hash a check can approve, or null until a dry run passes. */
 export function canApproveTrigger(trigger: TaskTrigger): { version: number; sha256: string } | null {
   const dry = trigger.pending ? trigger.pending.test : trigger.proposal_test;
+  const expiry = (trigger.pending ? trigger.pending.configuration : trigger)?.expires_at_ms;
   const ok = Boolean(
-    dry?.scores && !failedTriggerTest(dry)
+    (expiry === undefined || expiry > Date.now()) && dry?.scores && !failedTriggerTest(dry)
     && (!trigger.pending || trigger.pending.configuration),
   );
   if (!ok) return null;

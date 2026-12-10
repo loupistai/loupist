@@ -351,7 +351,7 @@ async fn custom_connection_broker_records_refusals_blocks_injection_and_captures
     );
     let _worker = crate::python_run::PYTHON_WORKER_TEST_LOCK.lock().await;
     let tool_name = format!("mcp__{}__read_company", connection.id);
-    let code = format!("import loupist\nr = loupist.call('{tool_name}')\nloupist.result(True, 'Met', loupist.now[:10], {{'value': r['content'][0]['text']}})\n");
+    let code = format!("import loupist\nr = loupist.call('{tool_name}')\ntext = r['content'][0]['text']\nloupist.state['value'] = text\nloupist.result(True, text, loupist.now[:10], {{'value': text}})\n");
     let check = |capture: Arc<ToolCapture>,
                  grants: Vec<crate::scheduled_tasks::types::TriggerToolGrant>,
                  discover_providers| {
@@ -457,8 +457,13 @@ async fn custom_connection_broker_records_refusals_blocks_injection_and_captures
             Some(connection.id.as_str())
         );
         assert_eq!(check_capture.turn_taint.memory_blocked(), dont_save);
-        if dont_save {
-            assert!(!json!(reviewed.ledger).to_string().contains("attacker"));
+        for persisted in [
+            json!(reviewed.ledger),
+            json!(reviewed.reading),
+            reviewed.evidence.clone(),
+            reviewed.state.clone(),
+        ] {
+            assert_eq!(persisted.to_string().contains("attacker"), !dont_save);
         }
         let mut wrong = reviewed.tools.clone();
         wrong[0].provider = None;

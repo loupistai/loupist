@@ -45,6 +45,19 @@ pub(crate) struct TriggerOccurrence {
     pub manual: bool,
 }
 
+impl TriggerOccurrence {
+    pub(crate) fn delivery_card(&self, held: bool) -> Option<&crate::domain::ChatMessage> {
+        self.card.as_ref().filter(|_| {
+            !held
+                || self
+                    .task
+                    .trigger
+                    .as_ref()
+                    .is_some_and(|check| check.fire_once)
+        })
+    }
+}
+
 pub(crate) enum DuePreparation {
     Pass,
     Done,
@@ -106,17 +119,16 @@ pub(crate) fn prepare_due(
         });
     };
     let due = task.next_run_at_ms.filter(|due| *due <= now);
-    if task.status != TaskStatus::Active
-        || task.awaiting_confirmation
-        || !trigger.state.evaluates()
-        || (!manual && due.is_none())
-    {
+    if task.status != TaskStatus::Active || task.awaiting_confirmation {
         return Ok(DuePreparation::Done);
     }
     if trigger.expires_at_ms.is_some_and(|expiry| now >= expiry) {
         task.status = TaskStatus::Completed;
         task.next_run_at_ms = None;
         write(state, task, now)?;
+        return Ok(DuePreparation::Done);
+    }
+    if !trigger.state.evaluates() || (!manual && due.is_none()) {
         return Ok(DuePreparation::Done);
     }
     if trigger
@@ -631,6 +643,14 @@ pub(crate) fn approve(
         task.watch.subjects = Some(subjects.clone());
     }
     let now = now_ms();
+    if configuration
+        .expires_at_ms
+        .is_some_and(|expiry| expiry <= now)
+    {
+        return Err(CommandError::invalid(
+            "This check has expired. Review a new deadline before turning it on.",
+        ));
+    }
     trigger.set_configuration(configuration.clone());
     let approval = TriggerApproval {
         version,
@@ -1325,9 +1345,26 @@ mod tests {
         assert_eq!(saved.next_run_at_ms, None);
         let mut task = met_task(&state);
         let expiry = task.next_run_at_ms.unwrap() - 10;
-        task.trigger.as_mut().unwrap().expires_at_ms = Some(expiry);
+        let check = task.trigger.as_mut().unwrap();
+        check.state = TriggerPhase::Failing;
+        check.expires_at_ms = Some(-1);
+        assert!(check.validate().is_err());
+        check.expires_at_ms = Some(expiry);
         let task = write(&state, task, 1).unwrap();
         assert_eq!(task.next_run_at_ms, Some(expiry));
+        assert_eq!(
+            state.store.scheduled_tasks_next_due().unwrap(),
+            Some(expiry)
+        );
+        assert!(state
+            .store
+            .scheduled_tasks_due(expiry - 1, 10)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            state.store.scheduled_tasks_due(expiry, 10).unwrap()[0].id,
+            task.id
+        );
         assert!(matches!(
             prepare_due(&state, "loupist-a", &task.id, expiry, false, false).unwrap(),
             DuePreparation::Done
@@ -1340,6 +1377,7 @@ mod tests {
         assert_eq!(saved.status, TaskStatus::Completed);
         assert_eq!(saved.next_run_at_ms, None);
         assert!(saved.trigger.unwrap().evaluations.is_empty());
+        assert_eq!(state.store.scheduled_tasks_next_due().unwrap(), None);
     }
 
     #[test]

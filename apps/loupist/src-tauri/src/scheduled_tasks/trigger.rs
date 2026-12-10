@@ -273,6 +273,16 @@ impl TaskTrigger {
         {
             return Err(invalid("a check names one saved script version"));
         }
+        if self.expires_at_ms.is_some_and(|expiry| expiry < 0)
+            || self
+                .pending
+                .as_ref()
+                .and_then(|pending| pending.configuration.as_ref())
+                .and_then(|plan| plan.expires_at_ms)
+                .is_some_and(|expiry| expiry < 0)
+        {
+            return Err(invalid("a check expiry must be a nonnegative timestamp"));
+        }
         validate_summary(&self.summary)?;
         if let Some(line) = &self.when_met_summary {
             validate_when_met_summary(line)?;

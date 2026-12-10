@@ -126,7 +126,9 @@ Bot cards and the explanation turn. It raises the trust tier before handing
 the model those fields.
 The proposal shows saved script defaults with any explicit argument overrides. Optional labels, units, currencies and formats control how the card displays the values. Long learning and schedule instructions can be expanded before approval. Learning cards also expand the subject list in place.
 
-The host tests today first. A failed test skips historical reads. Live quotes and custom connections use only the live verdict, and a check expiring within a day gets a single-day review. The check completes at its expiry or, with `fire_once`, after the first met occurrence.
+A custom connection with Don't save enabled contributes its verdict, observation time and source receipt. The host discards the script's reading, evidence, state and diagnostic text before recording the check.
+
+The host tests today first. A failed test skips historical reads. Live quotes and custom connections use only the live verdict, and a check expiring within a day gets a single-day review. The check completes at its expiry or, with `fire_once`, after the first met occurrence. If background capacity holds the explanation, the one-shot alert still posts its card and uses its normal notification policy. The card records why the explanation did not run. Proposals require a future deadline at save and approval. Passing `expires_at: null` on an edit removes it.
 
 Historical proposal replay starts with empty state on the oldest of the previous 20
 weekdays. It carries state forward through successful evaluations and charges

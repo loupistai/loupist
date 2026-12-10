@@ -941,7 +941,21 @@ impl AppToolExecutor {
                     attach_result_ref(delivered, &result_ref);
                 }
             }
-            model_payload.unwrap_or(payload)
+            let mut delivered = model_payload.unwrap_or(payload);
+            // Providerless OpenBB routes have a manifest-bound provider. Keep the
+            // host receipt with the sealed read even when the runtime omits it.
+            if super::python_reads::sealed_check_read()
+                && request.server_id == openbb::OPENBB_SERVER_ID
+                && !request
+                    .arguments
+                    .as_object()
+                    .is_some_and(|args| args.contains_key("provider"))
+            {
+                if let Some(provider) = &plan.requested_provider {
+                    delivered["provider"] = json!(provider);
+                }
+            }
+            delivered
         };
         Ok(match tools {
             Some(tools) => json!({ "result": payload, "tools": tools }),

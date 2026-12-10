@@ -164,14 +164,27 @@ fn prepare_check_read(policy: &ToolPolicy, call: &ReadCall) -> Result<ReadCall, 
     Ok(call)
 }
 
-fn check_provider_call(call: &ReadCall, check: &CheckRun<'_>) -> Option<ReadCall> {
+fn check_provider_call(
+    call: &ReadCall,
+    allowed: &[crate::scheduled_tasks::types::TriggerToolGrant],
+    discover: bool,
+    implicit_provider: Option<&str>,
+) -> Option<ReadCall> {
+    if let Some(provider) = implicit_provider {
+        let grant = crate::scheduled_tasks::types::TriggerToolGrant {
+            name: call.tool.clone(),
+            provider: Some(provider.to_owned()),
+        };
+        return (!call.arguments.contains_key("provider")
+            && trigger::admit_grant(allowed, &grant, discover))
+        .then(|| call.clone());
+    }
     let mut call = call.clone();
-    if check.discover_providers || check_memory_tool(&call) {
+    if discover || check_memory_tool(&call) {
         return Some(call);
     }
     if call.tool.starts_with("mcp__openbb__") {
-        let mut providers = check
-            .allowed
+        let mut providers = allowed
             .iter()
             .filter(|grant| grant.name == call.tool)
             .filter_map(|grant| grant.provider.as_deref());
@@ -189,11 +202,7 @@ fn check_provider_call(call: &ReadCall, check: &CheckRun<'_>) -> Option<ReadCall
             }
         };
         call.arguments.insert("provider".into(), json!(provider));
-    } else if !trigger::admit_grant(
-        check.allowed,
-        &observed_check_grant(&call, &Value::Null),
-        false,
-    ) {
+    } else if !trigger::admit_grant(allowed, &observed_check_grant(&call, &Value::Null), false) {
         return None;
     }
     Some(call)
@@ -214,9 +223,9 @@ fn observed_check_grant(
             .map(|(server, _)| server),
         name if name.starts_with("mcp__openbb__") => value
             .pointer("/structuredContent/provider")
-            .or_else(|| value.get("provider"))
-            .or_else(|| call.arguments.get("provider"))
-            .and_then(Value::as_str),
+            .and_then(Value::as_str)
+            .or_else(|| value.get("provider").and_then(Value::as_str))
+            .or_else(|| call.arguments.get("provider").and_then(Value::as_str)),
         "price" => value.get("provider").and_then(Value::as_str),
         _ => None,
     };
@@ -403,6 +412,16 @@ impl AppToolExecutor {
                 if trust.dont_save() {
                     // Retain the source receipt for the verdict, never raw custom
                     // response bytes. These receipts cannot deserialize as replay inputs.
+                    output.reading.clear();
+                    output.evidence = Value::Null;
+                    output.state = json!({});
+                    output.error_code = output.error_code().map(|code| match code {
+                        crate::scheduled_tasks::types::TriggerErrorCode::RefusedTool { .. } => {
+                            crate::scheduled_tasks::types::TriggerErrorCode::ScriptError
+                        }
+                        other => other,
+                    });
+                    output.error = output.error_code.as_ref().map(|code| code.message());
                     output.ledger = trigger::successful_read_sources(&output.ledger)
                         .into_iter()
                         .map(|tool| json!({"call":{"tool":tool},"response":{"status":"ok"}}))
@@ -571,11 +590,26 @@ impl AppToolExecutor {
                     continue;
                 }
                 reads += 1;
+                let implicit_provider = call.tool.strip_prefix("mcp__openbb__").and_then(|tool| {
+                    self.state
+                        .artifacts
+                        .mcp_runtimes
+                        .get("openbb")?
+                        .providerless_tool_policy
+                        .implicit_provider
+                        .get(tool)
+                        .map(String::as_str)
+                });
                 let response = if !approved(&call) {
                     Response::refused("not_approved")
                 } else if check_memory_tool(&call) && !policy.use_memory {
                     Response::refused("needs_permission")
-                } else if let Some(provider_call) = check_provider_call(&call, &check) {
+                } else if let Some(provider_call) = check_provider_call(
+                    &call,
+                    check.allowed,
+                    check.discover_providers,
+                    implicit_provider,
+                ) {
                     let response = if call.tool == "price" && policy.as_of.is_none() {
                         match HOST_PYTHON_READ
                             .scope(
@@ -597,7 +631,14 @@ impl AppToolExecutor {
                     };
                     if let Response::Ok { value } = &response {
                         let grant = observed_check_grant(&provider_call, value);
-                        if !trigger::admit_grant(check.allowed, &grant, check.discover_providers) {
+                        if implicit_provider
+                            .is_some_and(|provider| Some(provider) != grant.provider.as_deref())
+                            || !trigger::admit_grant(
+                                check.allowed,
+                                &grant,
+                                check.discover_providers,
+                            )
+                        {
                             Response::refused("not_approved")
                         } else {
                             if !tools.contains(&grant) {
@@ -1833,31 +1874,42 @@ mod tests {
             name: tool.into(),
             provider: Some("yfinance".into()),
         }];
-        let check = CheckRun {
-            code: "pass",
-            after_outside_text: false,
-            use_memory: true,
-            args: Default::default(),
-            state: json!({}),
-            now: String::new(),
-            as_of: None,
-            stale_after_days: trigger::DEFAULT_STALE_AFTER_DAYS,
-            allowed: &allowed,
-            discover_providers: false,
-            replay: None,
-            max_rounds: 3,
-            max_calls: 24,
-        };
         let mut call = ReadCall {
             tool: tool.into(),
             arguments: Default::default(),
         };
         assert_eq!(
-            check_provider_call(&call, &check).unwrap().arguments["provider"],
+            check_provider_call(&call, &allowed, false, None)
+                .unwrap()
+                .arguments["provider"],
             "yfinance"
         );
         call.arguments.insert("provider".into(), json!("fmp"));
-        assert!(check_provider_call(&call, &check).is_none());
+        assert!(check_provider_call(&call, &allowed, false, None).is_none());
+
+        let manifest: Value =
+            serde_json::from_str(include_str!("../../../../openbb/runtime-manifest.json")).unwrap();
+        for (tool, provider) in manifest["providerless_tool_policy"]["implicit_provider"]
+            .as_object()
+            .unwrap()
+        {
+            let provider = provider.as_str().unwrap();
+            let mut call = ReadCall {
+                tool: format!("mcp__openbb__{tool}"),
+                arguments: Default::default(),
+            };
+            let observed = observed_check_grant(
+                &call,
+                &json!({"structuredContent":{"provider":null}, "provider":provider}),
+            );
+            assert_eq!(observed.provider.as_deref(), Some(provider));
+            let grants = [observed];
+            let implicit = check_provider_call(&call, &grants, false, Some(provider)).unwrap();
+            assert!(!implicit.arguments.contains_key("provider"));
+            assert!(check_provider_call(&call, &grants, false, Some("unreviewed")).is_none());
+            call.arguments.insert("provider".into(), json!(provider));
+            assert!(check_provider_call(&call, &grants, false, Some(provider)).is_none());
+        }
     }
 
     #[tokio::test]

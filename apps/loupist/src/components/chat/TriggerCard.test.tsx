@@ -64,6 +64,31 @@ it("shows the dry run, both versions' scores, and the code", async () => {
   expect(code.closest(".trigger-review")).toContainElement(controls);
 });
 
+it("names reviewed providers and omits unresolved connection ids", async () => {
+  const id = `custom-${"1".repeat(32)}`;
+  const missing = `custom-${"2".repeat(32)}`;
+  const list = vi.fn().mockResolvedValue([{ id, name: "Company research" }]);
+  render(<TriggerCard trigger={trigger({ tools: [
+    { name: "kis_read", provider: "koreainvestment.market-data" },
+    { name: "dart_financials", provider: "opendart.disclosures" },
+    { name: "worldbank_series", provider: "world-bank.indicators" },
+    { name: "defillama_read", provider: "defillama.tvl" },
+    { name: `mcp__${id}__read_company`, provider: id },
+    { name: `mcp__${missing}__read_other`, provider: missing },
+  ] })} bridge={bridge({ customConnectionList: list })} loupistId="desk" taskId="task" schedule={schedule} revision={7} />);
+  const row = await screen.findByText(/Read company \(Company research\)/);
+  for (const expected of ["Market data", "OpenDART", "World Bank", "DefiLlama", "Read other"]) {
+    expect(row).toHaveTextContent(expected);
+  }
+  expect(row).not.toHaveTextContent(/custom-|opendart\.disclosures|world-bank\.indicators|defillama\.tvl/);
+});
+
+it("explains why a previously reviewed proposal has expired", async () => {
+  render(<TriggerCard trigger={trigger({ expires_at_ms: 1 })} bridge={bridge()} loupistId="desk" taskId="task" schedule={schedule} revision={7} />);
+  expect(await screen.findByRole("button", { name: "Turn on" })).toBeDisabled();
+  expect(screen.getByText(i18n.t("briefings:standing.expired"))).toBeVisible();
+});
+
 it("labels checks with a missing replay baseline and hides empty scores", () => {
   const test = trigger().proposal_test!;
   const skipped = { date: "2026-11-24", previous: "met", next: "no_data" } as const;
@@ -128,14 +153,14 @@ it("requires a successful dry run for the pending arguments and providers before
   expect(await screen.findByRole("button", { name: "Update to v4" })).toBeDisabled();
   rerender(<TriggerCard trigger={trigger({ state: "update_proposed", pending: {
     ...pending, test: trigger().proposal_test,
-    configuration: { fire_once: false, summary: "Check for an eight percent move", args: { band_percent: 8 }, tools: [{ name: "price", provider: "provider-b" }], reads_per_check: 1 },
+    configuration: { fire_once: false, summary: "Check for an eight percent move", args: { band_percent: 8 }, tools: [{ name: "price", provider: "yfinance" }], reads_per_check: 1 },
   } })} bridge={bridge({}, "triggerUpdate", 8)} loupistId="desk" taskId="task" schedule={schedule} revision={8} />);
   expect(screen.getByText("Check for an eight percent move")).toBeVisible();
   expect(screen.queryByText("Prices outside a 5 percent band")).not.toBeInTheDocument();
   expect(screen.getByText("Band percent")).toBeVisible();
   expect(screen.getByText("Band percent").closest("div")).toHaveTextContent("8");
   expect(screen.queryByText("8", { selector: "code" })).toBeNull();
-  expect(screen.getByText("Price (provider-b)")).toBeVisible();
+  expect(screen.getByText("Price (Yahoo Finance)")).toBeVisible();
   expect(await screen.findByRole("button", { name: "Update to v4" })).toBeEnabled();
 });
 
@@ -239,6 +264,13 @@ it("uses the full active interval window on its run day", () => {
   } })} bridge={bridge()} loupistId="desk" taskId="task"
     schedule={{ kind: "interval", every_minutes: 60 }} revision={7} />);
   expect(screen.getByText("About 16 data reads per run day")).toBeVisible();
+});
+
+it("shows the stopped banner with a structured error alone", () => {
+  const last = { at_ms: 1, scheduled_for_ms: 1, outcome: "error" as const, reading: "", evidence: {}, version: 2,
+    sha256: baseline.sha256, reads: 0, coalesced: false, ledger: [], error_code: { kind: "incomplete" as const } };
+  render(<TriggerCard trigger={trigger({ state: "failing", last })} bridge={bridge()} loupistId="desk" taskId="task" schedule={schedule} revision={7} />);
+  expect(screen.getByText(/did not complete/i)).toBeVisible();
 });
 
 it("shows a failing check and a result that is only the reading", () => {

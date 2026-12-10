@@ -1704,6 +1704,8 @@
         "daily_cap": "Daily explanation limit reached",
         "check_stopped": "Check stopped before running an explanation",
         "empty_scope": "No followed assets matched this check",
+        "background_held": "Background work is on hold.",
+        "busy": "Another run is using the available capacity.",
         "start_failed": "Could not start the explanation run",
         "unfinished": "The explanation run did not finish",
         "quiet": "Noted quietly without a full explanation"

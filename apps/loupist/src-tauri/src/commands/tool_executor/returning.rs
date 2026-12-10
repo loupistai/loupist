@@ -60,10 +60,16 @@ impl AppToolExecutor {
                     }
                 };
                 for prefix in ["/trigger/last", "/dry_run"] {
-                    for field in ["reading", "today_reading", "error", "as_of"] {
+                    for field in [
+                        "reading",
+                        "today_reading",
+                        "error",
+                        "error_code/tool",
+                        "as_of",
+                    ] {
                         if method == ToolMethod::TriggerSave
                             && prefix == "/dry_run"
-                            && field == "error"
+                            && matches!(field, "error" | "error_code/tool")
                             && result.pointer("/dry_run/host_diagnostic")
                                 == Some(&Value::Bool(true))
                         {
@@ -73,7 +79,10 @@ impl AppToolExecutor {
                     }
                 }
                 for (path, fields) in [
-                    ("/trigger/evaluations", &["reading", "error", "as_of"][..]),
+                    (
+                        "/trigger/evaluations",
+                        &["reading", "error", "error_code/tool", "as_of"][..],
+                    ),
                     ("/dry_run/days", &["reading"][..]),
                 ] {
                     if let Some(rows) = result.pointer(path).and_then(Value::as_array) {
