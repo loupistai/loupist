@@ -84,19 +84,6 @@
   opacity: 1;
   transition: opacity var(--gg-motion-fast), border-color var(--gg-motion-fast);
 }
-.message.user[data-steer-state="queued"] .message-content {
-  opacity: 0.78;
-  border: 1px dashed var(--gg-color-border-default);
-}
-.steer-meta {
-  margin: var(--gg-space-1) 0 0;
-  padding-inline: var(--gg-space-1);
-  color: var(--gg-color-text-tertiary);
-  font-size: var(--gg-text-caption);
-  line-height: var(--gg-leading-meta);
-  text-align: right;
-  overflow-wrap: anywhere;
-}
 /* token-exception: breakpoint; vars unsupported in query conditions */
 @container chat-reading (max-width: 480px) {
   .message.user[data-steer-state] { max-width: 90%; }
@@ -304,40 +291,9 @@ svg foreignObject .katex:has(> math) {
   gap: var(--gg-space-1);
 }
 
-.chat-pending-steer {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  height: var(--gg-size-control-xs);
-  padding: 0 var(--gg-space-2);
-  border: 1px solid var(--gg-color-border-default);
-  border-radius: var(--gg-radius-full);
-  background: var(--gg-color-bg-raised);
-  color: var(--gg-color-text-secondary);
-  font: inherit;
-  font-size: var(--gg-text-caption);
-  font-weight: var(--gg-weight-medium);
-  white-space: nowrap;
-  cursor: pointer;
-}
 
-.chat-pending-steer:hover:not(:disabled) {
-  border-color: var(--gg-color-border-strong);
-  background: var(--gg-color-bg-hover);
-  color: var(--gg-color-text-primary);
-}
 
-.chat-pending-steer:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
 
-.chat-pending-steer svg {
-  width: 12px;
-  height: 12px;
-  flex: none;
-}
 
 .chat-pending-more,
 .chat-pending-actions button {
@@ -1977,16 +1933,11 @@ button.sent-image { cursor: zoom-in; }
 .lightbox-caption p > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gg-color-text-secondary); }
 .lightbox-error { color: var(--gg-color-negative); }
 
-/* Edit forks (X18): links to the other versions beside Edit, and a note above the composer while editing. */
-/* Under a user bubble: text controls on one right-aligned row, "Edit · Earlier version". */
+/* Historical versions remain accessible below the original sent message. */
 .message.user .message-action-bar { justify-content: flex-end; }
 .message.user .message-actions button { display: inline-flex; align-items: center; width: auto; padding: 0 var(--gg-space-1); white-space: nowrap; }
-/* Edit waits while a reply runs: a quiet label, not a broken control, so the global disabled fade stays off. */
-.message.user .message-actions button:disabled { color: var(--gg-color-text-tertiary); opacity: 1; cursor: default; background: transparent; }
 .message-actions .message-version-link { color: var(--gg-color-accent-ink); }
-.message-actions .message-version-link::before { content: "·"; margin-right: var(--gg-space-2); color: var(--gg-color-text-tertiary); }
-.chat-editing-note { display: flex; align-items: center; justify-content: space-between; gap: var(--gg-space-3); width: min(calc(100% - 2 * var(--chat-gutter, var(--gg-space-5))), var(--gg-size-chat-column)); margin: 0 auto var(--gg-space-2); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
-.chat-editing-note button { min-height: var(--gg-size-control-sm); padding: 0; border: 0; background: transparent; color: var(--gg-color-accent-ink); font: inherit; cursor: pointer; }
+.message-actions button + .message-version-link::before { content: "·"; margin-right: var(--gg-space-2); color: var(--gg-color-text-tertiary); }
 
 /* Approval card (D3): one read-only tool waits for the user's OK; it settles into one line. */
 .approval-cards { display: grid; gap: var(--gg-space-2); margin: var(--gg-space-2) 0 var(--gg-space-3); }

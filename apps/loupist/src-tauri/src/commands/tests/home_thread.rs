@@ -116,7 +116,6 @@ fn a_scheduled_answer_with_skipped_memory_is_still_delivered_to_bot() {
         &super::chat_behavior::execution_model(),
         &crate::agent_harness::snapshot("chat", &[], &[]).unwrap(),
         crate::domain::ChatPerformance::default(),
-        &Default::default(),
     );
     let receipt = state
         .store

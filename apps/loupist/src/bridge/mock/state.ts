@@ -3,7 +3,6 @@ import type {
   ChatArtifact,
   ChartDataset,
   ChatArtifactRevision,
-  ChatControlReceipt,
   ChatStreamEvent,
   StreamObserver,
   ChatThread,
@@ -24,7 +23,6 @@ export type MockBridgeState = {
   learningReviews?: Record<string, Array<import("../../contracts/knowledge").LearningReview & { finishedAtMs?: number }>>;
   chat_runs: Map<string, { controller: AbortController; answer_id: string; observer: StreamObserver<ChatStreamEvent> }>;
   chat_streams: Set<Promise<void>>;
-  chat_control_receipts: WeakMap<ChatThread, Map<string, ChatControlReceipt>>;
   artifacts: Record<
     string,
     Array<{ artifact: ChatArtifact; content: ChatArtifactRevision; dataset?: ChartDataset; history?: Array<import("../../contracts/chat").ChatArtifactView & { restored_from_revision_id?: number }> }>
@@ -52,7 +50,6 @@ export const createMockBridgeState = (delay_ms: number): MockBridgeState => ({
   threads: clone(MOCK_THREADS),
   chat_runs: new Map(),
   chat_streams: new Set(),
-  chat_control_receipts: new WeakMap(),
   artifacts: {},
   run_activities: new Map(),
   knowledgeStores: {},

@@ -356,70 +356,6 @@ async fn chat_immediate_abort_is_admitted_before_preflight_and_never_starts_pi()
     assert_eq!(stored.messages[1].status, ChatMessageStatus::Aborted);
 }
 
-#[tokio::test]
-async fn chat_steer_accepts_research_guidance_and_refuses_the_running_bot() {
-    use crate::chat::{control::chat_control_channel, home::home_thread_id};
-    use crate::commands::chat_runtime::{chat_steer, deliver_fixture_chat_control};
-
-    let temporary = tempfile::tempdir().unwrap();
-    let app = mock_app(AppState::for_test(temporary.path().join("app")));
-    let state = app.state::<AppState>();
-    let profile = profile("loupist-steer", &temporary.path().join("workspace"), 1);
-    seed_profile(&state.store, &profile);
-    let home = home_thread_id(&profile.id);
-    for thread_id in ["research-session", home.as_str()] {
-        let thread = chat(thread_id, &profile.id, 1);
-        state.store.create_chat(&thread).unwrap();
-        let (handle, mut controls) = chat_control_channel();
-        let run = state
-            .register_chat_run(
-                "active".into(),
-                profile.id.clone(),
-                thread.id.clone(),
-                handle,
-            )
-            .unwrap();
-        let request = ChatControlRequestDto {
-            loupist_id: profile.id.clone(),
-            thread_id: thread.id.clone(),
-            client_id: "client-instruction".into(),
-            expected_run_id: "active".into(),
-            prompt: "Use last quarter".into(),
-        };
-        let command = chat_steer(request, app.state());
-        tokio::pin!(command);
-        let result = tokio::select! {
-            result = &mut command => result,
-            control = controls.recv() => {
-                assert_ne!(thread_id, home, "chat_steer forwarded guidance to the running Bot");
-                deliver_fixture_chat_control(&state.store, &profile.id, thread_id, control.unwrap()).unwrap();
-                command.await
-            }
-        };
-        let stored = state.store.get_chat(thread_id).unwrap().unwrap();
-        if thread_id == home {
-            let error = result.unwrap_err();
-            assert_eq!(error.code, "invalid_request");
-            let message = error.message.to_lowercase();
-            assert!(
-                ["send", "follow-up", "queue", "research session"]
-                    .iter()
-                    .any(|hint| message.contains(hint)),
-                "{message}"
-            );
-            assert_eq!(stored, thread);
-            assert!(controls.try_recv().is_none());
-            assert!(!*run.cancel.borrow());
-        } else {
-            let receipt = result.unwrap();
-            assert_eq!(stored.messages.len(), 1);
-            assert_eq!(stored.messages[0].id, receipt.message_id);
-            assert_eq!(stored.messages[0].content, "Use last quarter");
-            assert!(stored.messages[0].steer);
-        }
-    }
-}
-
 #[test]
 fn completed_chat_performance_survives_reload_and_matches_live_completion() {
     use crate::{
@@ -508,7 +444,6 @@ fn completed_chat_performance_survives_reload_and_matches_live_completion() {
         &execution_model,
         &harness,
         performance.clone(),
-        &Default::default(),
     );
     let live_performance = events
         .lock()

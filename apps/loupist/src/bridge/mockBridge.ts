@@ -1335,20 +1335,6 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     }];
   }
 
-  async chatBranch(request: Contract.ChatBranchRequest): Promise<Contract.ChatThread> {
-
-    const thread = this.state.threads[request.loupist_id]?.find((item) => item.id === request.thread_id);
-    if (!thread) throw new Error("Chat not found.");
-    const byId = thread.messages.findIndex((message) => message.id === request.message_id);
-    const byPlace = request.position !== undefined && thread.messages[request.position]?.role === "user" && thread.messages[request.position]?.content === request.content ? request.position : -1;
-    const position = byId >= 0 ? byId : byPlace;
-    if (position < 0 || thread.messages[position]!.role !== "user") throw new Error("Only a message you sent can be edited.");
-    const tail = thread.messages.slice(position);
-    thread.messages = thread.messages.slice(0, position);
-    this.keepChatVersion(thread, position, tail);
-    return structuredClone(thread);
-  }
-
   async chatVersionSwitch(request: Contract.ChatVersionSwitchRequest): Promise<Contract.ChatThread> {
 
     const thread = this.state.threads[request.loupist_id]?.find((item) => item.id === request.thread_id);
@@ -1537,7 +1523,6 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
         request.thinking_level,
         request.run_options,
       ),
-      (thread, position, tail) => this.keepChatVersion(thread, position, tail),
     );
   }
 
@@ -1548,16 +1533,12 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     return this.chatSend(loupistChat.deepResearchContinueRequest(this.state, request), observer);
   }
 
-  chatSteer(request: Contract.ChatControlRequest) {
-    return loupistChat.chatSteer(this.state, request);
-  }
 
   chatRetryLast(request: { loupist_id: string; thread_id: string }) {
     return Promise.resolve(loupistChat.chatRetryLast(this.state, request));
   }
 
   async chatAbort(run_id: string): Promise<void> {
-    this.botInbox.pauseForStop(run_id);
     await loupistChat.chatAbort(this.state, run_id);
     this.expireRunAttention(run_id);
   }

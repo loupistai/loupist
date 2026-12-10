@@ -41,7 +41,7 @@ A verified World link opened with **Look into it** starts at ThisTurn on the
 ordinary Session surface. It keeps the same tool policy as a user-started
 Session, subject to that exposure and the host's exclusion of `ask_user`.
 Rust applies the receipt before the broker or Pi starts. No host-started
-research run can ask a question; the user can open it and steer it instead.
+research run can ask a question; the user can open it and queue a follow-up.
 
 Only the actual stored user request supplies user-typed sites. The Bot's note
 and the World link's names and relationships are context. A later interactive

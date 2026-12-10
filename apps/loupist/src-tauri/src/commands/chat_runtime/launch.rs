@@ -74,7 +74,7 @@ pub(super) struct CaptureSetupParams<'a> {
 ///
 /// Fields follow the order in which the turn task first used each value.
 /// Finalize binds them in reverse, so once the reply is terminal they drop
-/// in this order: the sink and the Stop/steer channels before the tool
+/// in this order: the sink and the Stop channel before the tool
 /// capture, and the run lease (turn resources) after it.
 pub(super) struct LaunchedChatTurn {
     pub connector_seal: String,
@@ -88,7 +88,6 @@ pub(super) struct LaunchedChatTurn {
     pub card_rx: CardReceiver,
     pub cancel: tokio::sync::watch::Receiver<bool>,
     pub runtime: ChatTurnRuntime,
-    pub chat_controls: ChatControlReceiver,
     pub activity_recorder: ActivityRecorder,
     pub capture: Arc<ToolCapture>,
     pub app_state: AppState,
@@ -163,7 +162,6 @@ pub(super) async fn launch_chat_turn(
         retained_handoff_text,
         chat_started_at,
         run_id,
-        chat_controls,
         mut cancel,
         progress_started_at_ms,
         reset_witness,
@@ -330,7 +328,6 @@ pub(super) async fn launch_chat_turn(
                     mcp_bridge: pre.mcp_bridge,
                     prompt_blocks,
                 },
-                chat_controls,
                 activity_recorder,
                 capture: pre.capture,
                 app_state: state.clone(),
@@ -723,7 +720,6 @@ pub(super) async fn launch_chat_turn(
             prompt_request_id,
             resumed,
         })),
-        chat_controls,
         activity_recorder,
         capture,
         app_state,

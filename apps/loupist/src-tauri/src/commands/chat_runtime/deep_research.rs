@@ -81,7 +81,6 @@ pub(super) fn continue_request(
     Ok(InteractiveChatSendRequest {
         turn,
         replace_last_exchange: None,
-        edit_message_id: None,
         continue_from: Some(reply.id.clone()),
     })
 }
@@ -323,7 +322,6 @@ mod tests {
                 crate::agent_harness::snapshot("chat", &[], &[]).unwrap(),
                 None,
                 status,
-                &BTreeMap::new(),
             )
             .unwrap();
             let stored = store.get_chat(id).unwrap().unwrap();

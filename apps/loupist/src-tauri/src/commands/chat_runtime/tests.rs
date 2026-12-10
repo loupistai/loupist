@@ -10,8 +10,6 @@ mod admission;
 #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 mod interruption;
 #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
-mod steering;
-
 #[test]
 fn attention_contract_as_of_bot_runtime_omits_settlement_tools() {
     let root = tempfile::tempdir().unwrap();
@@ -662,7 +660,7 @@ async fn a_stopped_reply_with_a_settle_failure_is_persisted_and_emitted_once() {
             aborted: true,
             terminal_completion_claimed: false,
             failure: Some("settle failed".into()),
-            instructions: Vec::new(),
+
             first_text_ms: None,
             answer_text_ms: None,
             generation_ms: None,
@@ -1170,13 +1168,11 @@ async fn interactive_answers_complete_directly_while_a_research_reader_stays_act
     let bot = crate::chat::home::ensure_home_thread(&state, &profile.id).unwrap();
     let session = chat("direct-session", &profile.id, 1);
     state.store.create_chat(&session).unwrap();
-    let (controls, _) = chat_control_channel();
     let _older = state
         .register_chat_run(
             "older-research".into(),
             profile.id.clone(),
             "older-chat".into(),
-            controls,
         )
         .unwrap();
 
@@ -1319,23 +1315,11 @@ async fn assert_pending_reply_is_kept(
     crate::commands::tests::seed_profile(state.store.as_ref(), &earlier);
     let chat = crate::commands::tests::chat("chat-finalization", &earlier.id, 1);
     state.store.create_chat(&chat).unwrap();
-    let (control, _) = chat_control_channel();
     let older = state
-        .register_chat_run(
-            "older".into(),
-            earlier.id.clone(),
-            "older-chat".into(),
-            control,
-        )
+        .register_chat_run("older".into(), earlier.id.clone(), "older-chat".into())
         .unwrap();
-    let (control, _) = chat_control_channel();
     let settled = state
-        .register_chat_run(
-            "settled".into(),
-            earlier.id.clone(),
-            chat.id.clone(),
-            control,
-        )
+        .register_chat_run("settled".into(), earlier.id.clone(), chat.id.clone())
         .unwrap();
     assert!(state
         .claim_run_completion("settled", RunKind::Chat)
@@ -1495,7 +1479,7 @@ async fn assert_pending_reply_is_kept(
             progress: &mut progress,
             failure: &mut failure,
             content: "The chart compares both years.".into(),
-            instructions: Vec::new(),
+
             sealed_cache: None,
             task_pins: &[],
             task_update_memory: true,
@@ -1537,14 +1521,8 @@ async fn assert_pending_reply_is_kept(
     );
     assert_eq!(pending_activity.finished_at_ms, None);
     assert_eq!(state.store.list_chat_artifacts(&chat.id).unwrap().len(), 1);
-    let (control, _) = chat_control_channel();
     let later = state
-        .register_chat_run(
-            "later".into(),
-            earlier.id.clone(),
-            "later-chat".into(),
-            control,
-        )
+        .register_chat_run("later".into(), earlier.id.clone(), "later-chat".into())
         .unwrap();
     drop(later);
     let mut older = Some(older);
@@ -1774,7 +1752,6 @@ fn terminal_replies_keep_acknowledged_records_across_reopen_without_a_renderer()
             crate::agent_harness::snapshot("chat", &[], &[]).unwrap(),
             None,
             terminal,
-            &BTreeMap::new(),
         )
         .unwrap();
     }
@@ -2393,9 +2370,8 @@ pub(in crate::commands) async fn commit_wide_evidence_reply(
     const RUN: &str = "wide-evidence";
     const OWNER: &str = "loupist-a";
     const CHAT: &str = "chat-a";
-    let (control, _) = chat_control_channel();
     let _run = state
-        .register_chat_run(RUN.into(), OWNER.into(), CHAT.into(), control)
+        .register_chat_run(RUN.into(), OWNER.into(), CHAT.into())
         .unwrap();
     assert!(state.claim_run_completion(RUN, RunKind::Chat).unwrap());
     let projected = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -2428,7 +2404,7 @@ pub(in crate::commands) async fn commit_wide_evidence_reply(
         progress: &mut ChatProgressProjection::new(now_ms()),
         failure: &mut failure,
         content,
-        instructions: Vec::new(),
+
         sealed_cache: None,
         task_pins: &[],
         task_update_memory: false,

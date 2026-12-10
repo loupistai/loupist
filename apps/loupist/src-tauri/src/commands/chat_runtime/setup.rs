@@ -324,7 +324,6 @@ pub(super) struct AdmittedChatTurn {
     pub retained_handoff_text: bool,
     pub chat_started_at: Instant,
     pub run_id: String,
-    pub chat_controls: ChatControlReceiver,
     pub cancel: tokio::sync::watch::Receiver<bool>,
     pub progress_started_at_ms: i64,
     pub reset_witness: crate::knowledge::memory_reset::ResetWitness,
@@ -570,7 +569,6 @@ struct StagedChatTurn {
     retained_handoff_text: bool,
     chat_started_at: Instant,
     run_id: String,
-    chat_controls: ChatControlReceiver,
     cancel: tokio::sync::watch::Receiver<bool>,
     progress_started_at_ms: i64,
     reset_witness: crate::knowledge::memory_reset::ResetWitness,
@@ -629,7 +627,6 @@ struct AdmittedTurnSetup {
     pi_agent_data_dir: PathBuf,
     request: ChatSendRequest,
     replace_last_exchange: Option<crate::domain::ChatRetryIntent>,
-    edit_message_id: Option<String>,
     continue_from: Option<String>,
     on_event: ChatEventSink,
     admission: ChatAdmission,
@@ -651,7 +648,6 @@ fn validate_and_admit_chat_turn(
     InteractiveChatSendRequest {
         turn: mut request,
         replace_last_exchange,
-        edit_message_id,
         continue_from,
     }: InteractiveChatSendRequest,
     mut on_event: ChatEventSink,
@@ -667,10 +663,8 @@ fn validate_and_admit_chat_turn(
     let interactive = admission
         .as_ref()
         .is_none_or(|entry| entry.bot_inbox.is_some());
-    let replace = replace_last_exchange.is_some() || edit_message_id.is_some();
-    if (replace && (!interactive || continue_from.is_some()))
-        || (replace_last_exchange.is_some() && edit_message_id.is_some())
-    {
+    let replace = replace_last_exchange.is_some();
+    if replace && (!interactive || continue_from.is_some()) {
         return Err(CommandError::invalid("Chat admission binding changed"));
     }
     let chat_started_at = Instant::now();
@@ -816,7 +810,6 @@ fn validate_and_admit_chat_turn(
         pi_agent_data_dir,
         request,
         replace_last_exchange,
-        edit_message_id,
         continue_from,
         on_event,
         admission,
@@ -844,7 +837,6 @@ fn stage_admitted_chat_turn(
         pi_agent_data_dir,
         mut request,
         replace_last_exchange,
-        edit_message_id,
         continue_from,
         on_event,
         admission,
@@ -877,7 +869,6 @@ fn stage_admitted_chat_turn(
     let mut handoff = admission.handoff;
     let host_handoff = handoff.is_some();
     let registration = admission.registration;
-    let chat_controls = admission.controls;
     let cancel = registration.cancel;
     let mut run_lease = registration.lease;
     *phase = ChatStartPhase::Scratch;
@@ -1165,7 +1156,6 @@ fn stage_admitted_chat_turn(
                 inbox.as_deref(),
                 handoff.as_ref(),
                 replace_last_exchange.as_ref(),
-                edit_message_id.as_deref(),
                 continue_from.as_deref(),
                 scheduled_followed_ids.as_deref(),
                 phase,
@@ -1334,6 +1324,8 @@ fn stage_admitted_chat_turn(
         host_composed: false,
         steer: false,
         steering: None,
+        delivered_instructions: None,
+        steering_offsets: None,
         retry_after_seconds: None,
         delivery: None,
         replaced_model: None,
@@ -1393,7 +1385,6 @@ fn stage_admitted_chat_turn(
         retained_handoff_text,
         chat_started_at,
         run_id,
-        chat_controls,
         cancel,
         progress_started_at_ms,
         reset_witness,
@@ -1486,7 +1477,6 @@ fn commit_staged_chat_turn(
         retained_handoff_text,
         chat_started_at,
         run_id,
-        chat_controls,
         cancel,
         progress_started_at_ms,
         reset_witness,
@@ -1615,7 +1605,6 @@ fn commit_staged_chat_turn(
     // request is durable so setup errors can keep the request and show recovery.
     let _ = on_event.send(ChatStreamEvent::Started {
         run_id: run_id.clone(),
-        supports_steering: Some(execution.supports_steering()),
     });
     emit_chat_progress_snapshot(
         &on_event,
@@ -1684,7 +1673,6 @@ fn commit_staged_chat_turn(
         retained_handoff_text,
         chat_started_at,
         run_id,
-        chat_controls,
         cancel,
         progress_started_at_ms,
         reset_witness,
@@ -1763,7 +1751,6 @@ fn read_turn_context(
     inbox: Option<&crate::chat::bot_inbox::Claim>,
     handoff: Option<&crate::chat::handoff::HandoffAdmission>,
     replace_last_exchange: Option<&crate::domain::ChatRetryIntent>,
-    edit_message_id: Option<&str>,
     continue_from: Option<&str>,
     scheduled_followed_ids: Option<&[String]>,
     phase: &mut ChatStartPhase,
@@ -1808,11 +1795,7 @@ fn read_turn_context(
             .map_or_else(Vec::new, |context| context.pins.clone());
         chat = replacement;
     }
-    if let Some(message_id) = edit_message_id {
-        chat =
-            super::super::records::prepare_chat_edit(&expected_chat, message_id, None, now_ms())?;
-    }
-    if replace_last_exchange.is_some() || edit_message_id.is_some() {
+    if replace_last_exchange.is_some() {
         super::saves::ensure_saves_kept(state, owner, &chat.id, Some(&chat))?;
     }
     let (continue_plan_path, continue_title) = continue_from.map_or_else(

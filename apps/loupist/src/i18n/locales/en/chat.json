@@ -18,7 +18,6 @@
     "modelSetup": "Model setup",
     "openSettings": "Open Settings",
     "reconnectTheWorkspaceFolderToSendMessages": "Reconnect the workspace folder to send messages",
-    "responseStoppedQueuedMessagesWereKept": "Response stopped. Queued messages were kept.",
     "responseFailedQueuedMessagesWereKept": "Response failed. Queued messages were kept.",
     "chartRange": "Selected chart range: {{start}} to {{end}}.",
     "withChartRange": "{{text}}\n\nSelected chart range: {{start}} to {{end}}.",
@@ -73,19 +72,13 @@
     "manageSkillsTools": "Manage skills & tools",
     "memory": "Memory",
     "sendNext": "Queue next",
-    "steerPlaceholder": "Guide this reply…",
-    "guideThisResponse": "Guide now",
-    "steerShort": "Guide now",
     "queueShort": "Queue next",
-    "queueOnlyWithContext": "Attachments and references queue for the next turn",
-    "queueOnlyUnsupportedSteer": "This model queues messages for the next turn while replying",
     "stopResponse": "Stop response",
     "send": "Send",
     "messageLoupist": "Message Loupist",
     "askLoupistToAddContextForCommands": "Message {{loupistName}}",
     "askYourLoupist": "Message your Loupist",
     "manageSkillsAndConnections": "Manage skills and connections",
-    "useSendNextToIncludeAttachedFilesOrReferences": "Use Queue next to include attachments or references.",
     "theSelectedModelDoesNotAcceptImages": "The selected model does not accept images.",
     "selectedWork": "Selected work",
     "addedToThisMessage": "Added to this message",
@@ -94,9 +87,7 @@
     "chooseAThinkingLevel": "Choose a thinking level",
     "chooseAModel": "Choose a model",
     "sendNextDetail": "Queue for the next turn",
-    "guideThisResponseDetail": "Guide the reply in progress",
-    "waitingForReplyToStart": "Waiting for the reply to start…",
-    "runHelp": "{{send}} guides now. {{guide}} queues for the next turn. {{newline}} starts a new line.",
+    "runHelp": "{{send}} queues the message for the next turn. {{newline}} starts a new line.",
     "shortcutMove": "move",
     "shortcutSelect": "select",
     "shortcutClose": "close",
@@ -140,7 +131,8 @@
     "attachmentTooLarge": "Each file must be 25 MB or smaller. Remove the larger file and send again.",
     "draftSaveFailed": "Couldn't save this draft. Keep the window open and try again.",
     "draftTooLarge": "This draft exceeds the storage limit. Shorten the message or remove large references.",
-    "draftReadFailed": "Couldn't open the saved Bot draft. Try again."
+    "draftReadFailed": "Couldn't open the saved Bot draft. Try again.",
+    "queuePlaceholder": "Queue a message for the next turn…"
   },
   "chatConversation": {
     "conversation": "Conversation",
@@ -150,6 +142,7 @@
     "addToQuestion": "Add to question"
   },
   "chatMessageCard": {
+    "edit": "Edit",
     "modelRequests_one": "{{formattedCount}} model request",
     "modelRequests_other": "{{formattedCount}} model requests",
     "tokenUsageUnavailable": "Token usage unavailable",
@@ -173,9 +166,6 @@
     "answerMenu": "More for this answer",
     "copyMarkdown": "Copy as Markdown",
     "copied": "Copied",
-    "afterCurrentReply": "Available when the current reply finishes.",
-    "editMessage": "Edit message",
-    "edit": "Edit",
     "couldNotCopySelectTheAnswerToCopyIt": "Could not copy. Select the answer to copy it.",
     "empty_reply": "The model returned no answer. Try again or rephrase your request.",
     "provider_error": "The provider could not answer. Check the provider in Settings, then try again.",
@@ -230,15 +220,6 @@
     "default": "Default",
     "noAccount": "No AI account"
   },
-  "chatSteer": {
-    "queuedMeta": "Queued · applies next step",
-    "restoredNotice": "Reply ended before this applied — restored to your draft.",
-    "unsentNotice": "Not sent before the reply ended: {{text}}",
-    "restoreAction": "Restore",
-    "dismissAction": "Dismiss",
-    "queuedAnnouncement": "Queued guidance",
-    "deliveredAnnouncement": "Guidance applied"
-  },
   "chatPendingQueue": {
     "pendingChatInstructions": "Pending chat instructions",
     "messageActions": "Queued message actions",
@@ -249,8 +230,6 @@
     "saveQueuedMessage": "Save queued message",
     "cancelEdit": "Cancel edit",
     "sendQueuedMessageNow": "Send queued message now",
-    "steerQueuedMessage": "Guide current reply",
-    "steerBlockedContext": "Attachments, references, or deep research queue for the next turn",
     "sendNextNow": "Send next now",
     "waitsUntilTheCurrentResponseFinishes": "Waits until the current response finishes",
     "waitsUntilOnline": "Waits until you're back online",
@@ -1827,9 +1806,6 @@
   "chatBranch": {
     "earlierVersion": "Earlier version",
     "laterVersion": "Later version",
-    "editing": "Editing your message. Sending keeps the earlier version.",
-    "cancel": "Cancel",
-    "couldNotEdit": "Couldn't edit this message. Try again.",
     "couldNotSwitch": "Couldn't show that version. Try again."
   },
   "skillBlurb": {

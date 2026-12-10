@@ -56,7 +56,7 @@ During a reply, the host freezes the current request and full turn envelope in t
 private Pi bootstrap. After Pi compacts in this reply's process, the extension
 restores that input just before this reply's retained prompt, or after the last
 summary if the prompt was summarized away, unless the same full input is already
-retained. Older turns stay earlier, and later user corrections and steering remain
+retained. Older turns stay earlier, and later corrections and historical instructions remain
 later. An inherited summary alone does not restore input or rewrite the retained
 prefix on subsequent warm replies.
 This model-context projection does not rewrite JSONL. Both compaction and branch

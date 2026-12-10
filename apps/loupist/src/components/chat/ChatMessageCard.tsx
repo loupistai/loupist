@@ -221,7 +221,6 @@ type Props = {
   /** Its skip was asked for and has not resolved yet. */
   skippingSave?: boolean;
   answerSlice?: AnswerSlice;
-  steerState?: "queued" | "delivered";
   /** Set on the latest finished answer: follow-up questions go into the composer. */
   onNextStep?: (question: string) => void;
   /** Puts text into this Chat's composer; never sends (Ask again on a setup card or a failed card). */
@@ -243,9 +242,6 @@ type Props = {
   mentionPlugins?: ReadonlyArray<{ id: string; name: string }>;
   /** The user prompt identifies this reply before its streamed message ID is known. */
   sourceMessageId?: string;
-  onEditUser?: (message: ChatMessage) => void;
-  /** Editing waits for the running reply; the control stays in place so the thread does not jump when it ends. */
-  editDisabled?: boolean;
   /** Edit forks (X18): show the version of the chat before or after this message's version. */
   onEarlierVersion?: () => void;
   onLaterVersion?: () => void;
@@ -336,7 +332,6 @@ function ChatMessageCardComponent({
   onSkipSave,
   skippingSave = false,
   answerSlice,
-  steerState = message.steer ? "delivered" : undefined,
   onNextStep,
   onFillComposer,
   composerText,
@@ -349,8 +344,6 @@ function ChatMessageCardComponent({
   mentionSkills = [],
   mentionPlugins = [],
   sourceMessageId,
-  onEditUser,
-  editDisabled = false,
   onEarlierVersion,
   onLaterVersion,
   onRetry,
@@ -746,7 +739,7 @@ function ChatMessageCardComponent({
 
   return <>
     <article ref={article} data-message-id={message.id} data-latest={latest || undefined} data-entering={entering || undefined} data-turn-message="" data-phase={message.role === "assistant" ? phase : undefined}
-      data-answer-id={answerSlice ? message.id : undefined} data-answer-segment={answerSlice ? "final" : undefined} data-steer-state={steerState}
+      data-answer-id={answerSlice ? message.id : undefined} data-answer-segment={answerSlice ? "final" : undefined} data-steer-state={message.steer ? "delivered" : undefined}
       className={`message ${message.role} ${message.status ?? ""}`}>
       <div className="message-meta">
         {showIdentity ? <>
@@ -777,7 +770,6 @@ function ChatMessageCardComponent({
           </MessageContent>
         </Message>
       ) : null}
-      {steerState === "queued" ? <p className="steer-meta">{t("chatSteer.queuedMeta")}</p> : null}
       {message.role === "user" && message.handoff_action && message.handoff_note ? <HandoffNote note={message.handoff_note} fromLink /> : null}
       {transcript}
       {extras}
@@ -806,8 +798,7 @@ function ChatMessageCardComponent({
       {checkLimit}
       {asOfNote}
       {nextSteps}
-      {message.role === "user" && !message.steer && (onEditUser || onEarlierVersion || onLaterVersion) ? <div className="message-actions message-action-bar" data-print="omit">
-        {onEditUser ? <button type="button" aria-label={t("chatMessageCard.editMessage")} title={editDisabled ? t("chatMessageCard.afterCurrentReply") : t("chatMessageCard.edit")} disabled={editDisabled} onClick={() => onEditUser(message)}>{t("chatMessageCard.edit")}</button> : null}
+      {message.role === "user" && !message.steer && (onEarlierVersion || onLaterVersion) ? <div className="message-actions message-action-bar" data-print="omit">
         {onEarlierVersion ? <button type="button" className="message-version-link" onClick={onEarlierVersion}>{t("chatBranch.earlierVersion")}</button> : null}
         {onLaterVersion ? <button type="button" className="message-version-link" onClick={onLaterVersion}>{t("chatBranch.laterVersion")}</button> : null}
       </div> : null}

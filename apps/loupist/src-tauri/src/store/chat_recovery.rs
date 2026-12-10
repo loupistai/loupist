@@ -3,10 +3,7 @@
 use rusqlite::{params, Connection, TransactionBehavior};
 
 use crate::{
-    chat::{
-        bot_inbox,
-        control::{ChatControlOutcome, STEERING_ENDED},
-    },
+    chat::{bot_inbox, control::ChatControlOutcome},
     commands::{new_id, now_ms},
     domain::{ChatMessage, ChatMessageStatus, ChatRole, ChatSession, STOPPED_REPLY_CONTENT},
 };
@@ -134,7 +131,10 @@ pub(super) fn stop_interrupted_turns(
             chat.messages.push(reply);
             for record in chat.control_receipts.values_mut() {
                 if matches!(record.outcome, ChatControlOutcome::Pending) {
-                    record.outcome = ChatControlOutcome::Rejected(STEERING_ENDED.into());
+                    record.outcome = ChatControlOutcome::Rejected(
+                        "The active response ended before the instruction reached its context"
+                            .into(),
+                    );
                 }
             }
             // An untitled session takes the title its reply would have given it.
@@ -291,6 +291,56 @@ mod crash_recovery_tests {
         assert!(dto.timeline.is_none());
         assert_eq!(dto.messages[1].id, "steer");
         assert_eq!(dto.messages[2].content, STOPPED_REPLY_CONTENT);
+    }
+
+    #[test]
+    fn historical_embedded_instructions_survive_restart_and_reach_the_renderer() {
+        let fixture = Fixture::new();
+        let mut chat = interrupted_request("legacy-inline");
+        let answer = chat_message("answer", ChatRole::Assistant, "한 둘");
+        let mut historical = serde_json::to_value(&answer).unwrap();
+        historical["delivered_instructions"] = serde_json::json!([{
+            "message_id": "embedded", "prompt": "Check dates.", "created_at": "2025-01-03",
+            "mode": "steer", "steering": {"clientId": "old-client", "runId": "old-run",
+                "answerId": "answer", "answerByteOffset": 3, "deliveryState": "delivered"}
+        }]);
+        historical["steering_offsets"] = serde_json::json!({"embedded": 4});
+        chat.messages.push(answer);
+        fixture.state.store.create_chat(&chat).unwrap();
+        fixture.state.store.lock_loupist(LOUPIST).unwrap().execute(
+            "UPDATE chat_sessions SET data_json = json_set(data_json, '$.messages[1]', json(?2)) WHERE id = ?1",
+            params![chat.id, historical.to_string()],
+        ).unwrap();
+
+        let fixture = fixture.restart();
+        let saved = fixture.read(&chat.id);
+        let mut continued = saved.clone();
+        continued.messages.push(chat_message(
+            "next",
+            ChatRole::User,
+            "Check the next filing.",
+        ));
+        fixture
+            .state
+            .store
+            .replace_chat(&saved, &continued)
+            .unwrap();
+        assert!(matches!(
+            fixture.state.store.replace_chat(&saved, &saved),
+            Err(StoreError::Conflict(_))
+        ));
+        let saved = fixture.read(&chat.id);
+        let dto = crate::commands::types::chat_dto(&saved).unwrap();
+        assert_eq!(dto.messages.len(), 3);
+        assert_eq!(dto.messages[1].content, "한 둘");
+        let receipt = &dto.messages[1].delivered_instructions[0];
+        assert_eq!(receipt.prompt, "Check dates.");
+        assert_eq!(receipt.message_id, "embedded");
+        assert_eq!(receipt.steering.answer_byte_offset, 3);
+        assert_eq!(
+            dto.messages[1].steering_offsets.as_ref().unwrap()["embedded"],
+            4
+        );
     }
 
     #[test]

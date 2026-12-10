@@ -86,26 +86,19 @@ async fn an_option_answer_resumes_the_waiting_call_and_settles_the_card() {
 
 #[tokio::test]
 async fn an_ask_user_card_releases_the_reader_until_the_answer_can_resume() {
-    use crate::{chat::control::chat_control_channel, runs::coordinator::RunKind};
+    use crate::runs::coordinator::RunKind;
     let temporary = tempfile::tempdir().unwrap();
     let (mut executor, mut cards) = asking_executor(&temporary, None);
     let state = executor.state.clone();
-    let (control, _) = chat_control_channel();
     let _reader = state
-        .register_chat_run(
-            "asking".into(),
-            "loupist-a".into(),
-            "chat-a".into(),
-            control,
-        )
+        .register_chat_run("asking".into(), "loupist-a".into(), "chat-a".into())
         .unwrap();
     let executor_capture = &mut Arc::get_mut(&mut executor).unwrap().capture;
     Arc::get_mut(executor_capture).unwrap().chat_run_id = Some("asking".into());
     let pending = spawn_ask(&executor, fork());
     let (_, waiting) = cards.recv().await.unwrap();
-    let (control, _) = chat_control_channel();
     let _saver = state
-        .register_chat_run("saver".into(), "loupist-a".into(), "chat-b".into(), control)
+        .register_chat_run("saver".into(), "loupist-a".into(), "chat-b".into())
         .unwrap();
     assert!(state.claim_run_completion("saver", RunKind::Chat).unwrap());
     state

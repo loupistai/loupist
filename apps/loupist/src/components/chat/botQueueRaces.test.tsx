@@ -9,7 +9,7 @@ import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { chooseLoupist } from "../../test/renderApp";
 import { createOwnedMockChatBridge } from "../../test/mockChatFixture";
 import { TauriChatTransport, type LoupistUIMessage } from "../../chat/ai-sdk";
-import { createChatDraftSession, REPLY_STOPPED } from "../../chat/draftSession";
+import { createChatDraftSession, REPLY_FAILED } from "../../chat/draftSession";
 import type { ChatAdmission } from "../../chat/submission";
 import type { ChatMessage, ChatThread } from "../../types";
 import { useChatSubmission } from "./useChatSubmission";
@@ -48,7 +48,7 @@ describe("Bot queue race and editing contracts", () => {
     const { result, rerender } = renderHook(
       ({ running, messages }) => useChatSubmission({
         bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
-        messages, isRunning: running, memorySaving: false, submit, steer: vi.fn(),
+        messages, isRunning: running, submit,
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection,
         onModelUsed: vi.fn(), onResolveModelSelection, sessionDrafts: session,
@@ -56,13 +56,13 @@ describe("Bot queue race and editing contracts", () => {
       { initialProps: { running: true, messages: [assistant("r1", "streaming")] } },
     );
 
-    // Queue U2 and U3 while turn 1 runs, then Stop so both are held under REPLY_STOPPED.
+    // Queue U2 and U3 while turn 1 runs, then fail so both are held under REPLY_FAILED.
     await act(async () => {
       await result.current.enqueueFollowUp("U2");
       await result.current.enqueueFollowUp("U3");
     });
-    rerender({ running: false, messages: [assistant("r1", "aborted")] });
-    expect(session.getSnapshot().holds[thread.id]).toBe(REPLY_STOPPED);
+    rerender({ running: false, messages: [assistant("r1", "error")] });
+    expect(session.getSnapshot().holds[thread.id]).toBe(REPLY_FAILED);
     expect(submit).not.toHaveBeenCalled();
 
     // Start a fresh Send("U4") that suspends on model configuration lookup.
@@ -78,7 +78,7 @@ describe("Bot queue race and editing contracts", () => {
     await act(async () => { result.current.sendQueuedNow(u2Id); });
     expect(submit.mock.calls.map(([, text]) => text)).toEqual(["U2"]);
     (chat as { status: string }).status = "streaming";
-    rerender({ running: true, messages: [assistant("r1", "aborted"), assistant("r2", "streaming")] });
+    rerender({ running: true, messages: [assistant("r1", "error"), assistant("r2", "streaming")] });
     await act(async () => { resolveU2({ accepted: true, runId: "U2" }); });
 
     // Resolving U4's lookup while U2 is streaming must append U4 and NEVER submit U3 concurrently.
@@ -91,15 +91,15 @@ describe("Bot queue race and editing contracts", () => {
 
     // Once U2 completes, U3 dispatches next while U4 stays queued behind it, then U4 dispatches after U3.
     (chat as { status: string }).status = "ready";
-    rerender({ running: false, messages: [assistant("r1", "aborted"), assistant("r2", "complete")] });
+    rerender({ running: false, messages: [assistant("r1", "error"), assistant("r2", "complete")] });
     await waitFor(() => expect(submit.mock.calls.map(([, text]) => text)).toEqual(["U2", "U3"]));
     (chat as { status: string }).status = "streaming";
-    rerender({ running: true, messages: [assistant("r1", "aborted"), assistant("r2", "complete"), assistant("r3", "streaming")] });
+    rerender({ running: true, messages: [assistant("r1", "error"), assistant("r2", "complete"), assistant("r3", "streaming")] });
     await act(async () => { resolveU3({ accepted: true, runId: "U3" }); });
     expect(session.getSnapshot().queued[thread.id]?.map((item) => item.text)).toEqual(["U4"]);
 
     (chat as { status: string }).status = "ready";
-    rerender({ running: false, messages: [assistant("r1", "aborted"), assistant("r2", "complete"), assistant("r3", "complete")] });
+    rerender({ running: false, messages: [assistant("r1", "error"), assistant("r2", "complete"), assistant("r3", "complete")] });
     await waitFor(() => expect(submit.mock.calls.map(([, text]) => text)).toEqual(["U2", "U3", "U4"]));
     expect(session.getSnapshot().queued[thread.id]).toEqual([]);
   });
@@ -122,11 +122,11 @@ describe("Bot queue race and editing contracts", () => {
       id, role: "assistant", content: "", created_at: thread.updated_at, status,
     });
 
-    // Visit 1: queue U2 and U3, stop turn 1, then start Send("U4") awaiting lookup.
+    // Visit 1: queue U2 and U3, fail turn 1, then start Send("U4") awaiting lookup.
     const visit1 = renderHook(
       ({ running, messages }) => useChatSubmission({
         bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
-        messages, isRunning: running, memorySaving: false, submit, steer: vi.fn(),
+        messages, isRunning: running, submit,
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection,
         onModelUsed: vi.fn(), onResolveModelSelection, sessionDrafts: session,
@@ -137,7 +137,7 @@ describe("Bot queue race and editing contracts", () => {
       await visit1.result.current.enqueueFollowUp("U2");
       await visit1.result.current.enqueueFollowUp("U3");
     });
-    visit1.rerender({ running: false, messages: [assistant("r1", "aborted")] });
+    visit1.rerender({ running: false, messages: [assistant("r1", "error")] });
     let visit1Send!: Promise<boolean>;
     await act(async () => {
       visit1Send = visit1.result.current.send("U4");
@@ -149,12 +149,12 @@ describe("Bot queue race and editing contracts", () => {
     const visit2 = renderHook(
       ({ running, messages }) => useChatSubmission({
         bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
-        messages, isRunning: running, memorySaving: false, submit, steer: vi.fn(),
+        messages, isRunning: running, submit,
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection,
         onModelUsed: vi.fn(), sessionDrafts: session,
       }),
-      { initialProps: { running: false, messages: [assistant("r1", "aborted")] } },
+      { initialProps: { running: false, messages: [assistant("r1", "error")] } },
     );
 
     // Visit 2 resumes U2 while its admission promise is still in flight.
@@ -243,7 +243,7 @@ describe("Bot queue race and editing contracts", () => {
     expect(send.mock.calls.filter(([request]) => request.prompt === "Fourth request")).toHaveLength(1);
   });
 
-  it("drains original U2 on Cancel after U1 completes, and keeps U2 held after Stop", async () => {
+  it("drains original U2 on Cancel after U1 completes, and keeps U2 held after a failure", async () => {
     const thread: ChatThread = { ...emptyChatThread(loupist.id), id: `home-${loupist.id}`, home: true };
     const session = createChatDraftSession();
     const chat = makeChat("ready");
@@ -255,7 +255,7 @@ describe("Bot queue race and editing contracts", () => {
     const { result, rerender } = renderHook(
       ({ running, messages }) => useChatSubmission({
         bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
-        messages, isRunning: running, memorySaving: false, submit, steer: vi.fn(),
+        messages, isRunning: running, submit,
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection,
         onModelUsed: vi.fn(), sessionDrafts: session,
@@ -273,16 +273,16 @@ describe("Bot queue race and editing contracts", () => {
     act(() => { result.current.endEditQueued(thread.id, u2Id); });
     await waitFor(() => expect(submit.mock.calls.map(([, text]) => text)).toEqual(["Original U2"]));
 
-    // 2. Stop while editing -> Save keeps U3 held under REPLY_STOPPED without auto-dispatching.
+    // 2. Failure while editing -> Save keeps U3 held under REPLY_FAILED without auto-dispatching.
     rerender({ running: true, messages: [assistant("r1", "complete"), assistant("r2", "streaming")] });
     await act(async () => { await result.current.enqueueFollowUp("Original U3"); });
     const u3Id = session.getSnapshot().queued[thread.id]![0]!.id;
     act(() => { expect(result.current.beginEditQueued(thread.id, u3Id)).toBe(true); });
-    rerender({ running: false, messages: [assistant("r1", "complete"), assistant("r2", "aborted")] });
-    expect(session.getSnapshot().holds[thread.id]).toBe(REPLY_STOPPED);
+    rerender({ running: false, messages: [assistant("r1", "complete"), assistant("r2", "error")] });
+    expect(session.getSnapshot().holds[thread.id]).toBe(REPLY_FAILED);
     act(() => { expect(result.current.editQueuedItem(thread.id, u3Id, "Edited U3")).toBe(true); });
     expect(submit.mock.calls.map(([, text]) => text)).toEqual(["Original U2"]);
-    expect(session.getSnapshot().holds[thread.id]).toBe(REPLY_STOPPED);
+    expect(session.getSnapshot().holds[thread.id]).toBe(REPLY_FAILED);
     expect(session.getSnapshot().queued[thread.id]?.map((item) => item.text)).toEqual(["Edited U3"]);
   });
 
@@ -290,7 +290,13 @@ describe("Bot queue race and editing contracts", () => {
     const appBridge = createOwnedMockChatBridge();
     const release = appBridge.pauseChatStreams();
     onTestFinished(release);
-    const send = vi.spyOn(appBridge, "chatSend");
+    const original = appBridge.chatSend.bind(appBridge);
+    const send = vi.spyOn(appBridge, "chatSend").mockImplementationOnce((request, observe) =>
+      original(request, (event) => {
+        if (event.type === "delta") throw new Error("Fixture stream failed");
+        observe(event);
+      }),
+    );
     const editSpy = vi.spyOn(appBridge, "botInboxEdit");
     const resumeSpy = vi.spyOn(appBridge, "botInboxResume");
 
@@ -301,13 +307,12 @@ describe("Bot queue race and editing contracts", () => {
     await screen.findByRole("button", { name: "Stop response" });
     const log = () => screen.getByRole("log", { name: "Conversation" });
 
-    // Queue U2 while U1 runs, then Stop U1 so U2 is durably held (reply_stopped).
+    // Queue U2 while U1 runs, then fail U1 so U2 is held.
     await user.type(composer, "Original second request{Enter}");
     await waitFor(() => expect(log().querySelector("[data-bot-queued]")).toHaveTextContent("Original second request"));
-    await user.click(screen.getByRole("button", { name: "Stop response" }));
     release();
     await waitFor(() => expect(screen.queryByRole("button", { name: "Stop response" })).toBeNull());
-    await waitFor(() => expect(log().querySelector("[data-bot-queued]")).toHaveTextContent("Paused · reply stopped"));
+    await waitFor(() => expect(log().querySelector("[data-bot-queued]")).toHaveTextContent("Paused · reply failed"));
 
     // Open inline Edit on held U2 and type replacement text without saving yet.
     const queuedTurn = log().querySelector<HTMLElement>("section.turn[data-bot-queued]")!;

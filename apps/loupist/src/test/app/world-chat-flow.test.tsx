@@ -135,7 +135,7 @@ describe("World and Lens in the single Chat flow", () => {
     const user = userEvent.setup();
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     await openApp(bridge);
-    const steer = vi.spyOn(bridge, "chatSteer");
+
     const chatSend = vi.spyOn(bridge, "chatSend");
     const resume = bridge.pauseChatStreams();
     try {
@@ -146,7 +146,7 @@ describe("World and Lens in the single Chat flow", () => {
       await attachSource(user);
       await user.type(composer(), "Include this source");
       await user.keyboard("{Enter}");
-      expect(steer).not.toHaveBeenCalled();
+
       expect(screen.queryByLabelText("Pending chat instructions")).toBeNull();
       const log = screen.getByRole("log", { name: "Conversation" });
       expect(log.querySelector("[data-bot-queued]")).toHaveTextContent("Include this source");

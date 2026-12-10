@@ -54,7 +54,7 @@ it("validates and canonicalizes submission UUIDs before accepting a draft", asyn
   expect(await bridge.botSubmit(draft(owner, `{${firstId}}`))).toEqual(accepted);
 });
 
-it("reserves an answer ID and pauses Home successors synchronously when Stop is requested", async () => {
+it("reserves an answer ID and admits the next Home message when Stop settles", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const owner = (await bridge.loupistList())[0]!.id;
   const resuming = bridge.pauseChatStreams();
@@ -80,13 +80,13 @@ it("reserves an answer ID and pauses Home successors synchronously when Stop is 
     });
 
     const stopping = bridge.chatAbort(admitted.run_id!);
-    expect(order).toEqual(["held"]);
+    expect(order).not.toContain("held");
     await stopping;
     await vi.waitFor(async () => {
-      const [stopped, held] = await snapshot();
+      const [stopped, successor] = await snapshot();
       expect(stopped).toMatchObject({ state: "stopped", answer_id: admitted.answer_id });
-      expect(held).toMatchObject({ state: "held", hold_reason: "reply_stopped" });
-      expect(order).toEqual(["held", "aborted"]);
+      expect(successor).toMatchObject({ state: "admitted" });
+      expect(order).toEqual(["aborted"]);
     });
   } finally {
     resuming();
@@ -94,33 +94,30 @@ it("reserves an answer ID and pauses Home successors synchronously when Stop is 
   }
 });
 
-it.each([
-  { ending: "aborted", state: "stopped", hold: "reply_stopped" },
-  { ending: "error", state: "failed", hold: "reply_failed" },
-] as const)("publishes $ending before holding queued successors", async ({ ending, state, hold }) => {
+it("publishes the failed run before holding queued successors", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const owner = (await bridge.loupistList())[0]!.id;
   const resuming = bridge.pauseChatStreams();
   const order: string[] = [];
   const unsubscribe = bridge.onBotInboxChanged(({ item }) => {
-    if (item.client_uuid === firstId && item.state === state) order.push(state);
+    if (item.client_uuid === firstId && item.state === "failed") order.push("failed");
     if (item.client_uuid === secondId && item.state === "held") order.push("held");
   });
 
   try {
-    await bridge.botSubmit(draft(owner, firstId, ending === "aborted" ? "patch timeline abort" : "patch timeline"));
+    await bridge.botSubmit(draft(owner, firstId, "patch timeline"));
     await bridge.botSubmit(draft(owner, secondId));
     const snapshot = () => bridge.botInboxSnapshot({ loupist_id: owner });
     await vi.waitFor(async () => expect((await snapshot())[0]?.state).toBe("admitted"));
     await bridge.chatWatch({ loupist_id: owner, thread_id: `home-${owner}`, subscription_id: "end-watch" }, (event) => {
-      if (event.type === ending) order.push(ending);
-      if (ending === "error" && event.type === "progress_patch") throw new Error("Fixture stream failed");
+      if (event.type === "error") order.push("error");
+      if (event.type === "progress_patch") throw new Error("Fixture stream failed");
     });
     resuming();
 
     await vi.waitFor(async () => {
-      expect((await snapshot())[1]).toMatchObject({ state: "held", hold_reason: hold });
-      expect(order).toEqual([ending, state, "held"]);
+      expect((await snapshot())[1]).toMatchObject({ state: "held", hold_reason: "reply_failed" });
+      expect(order).toEqual(["error", "failed", "held"]);
     });
   } finally {
     resuming();

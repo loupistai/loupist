@@ -557,7 +557,7 @@ seeded World link. A journey can also submit `research_handoff_start` for
 `con_fixture_hub` using that model profile and thinking level `off`. The first
 step starts immediately, subsequent steps arrive two seconds apart, and the
 reply stays open for another twelve seconds. Bot posts nothing meanwhile: open the
-session from its sidebar row to watch, send an instruction to steer, then Stop;
+session from its sidebar row to watch and stop it;
 Bot should then post one Stopped item with Open.
 Leave the slow flag unset for the normal persistence fixture.
 

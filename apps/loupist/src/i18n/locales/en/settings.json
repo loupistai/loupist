@@ -784,7 +784,7 @@
       "settings": "Settings",
       "send": "Send",
       "newLine": "New line",
-      "guide": "Queue next while replying",
+      "queue": "Queue next while replying",
       "stop": "Stop response (composer focused)",
       "close": "Close panel or sheet",
       "focusComposer": "Focus composer (when nothing is focused)"

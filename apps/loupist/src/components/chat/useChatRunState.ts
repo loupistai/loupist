@@ -57,7 +57,6 @@ export function useChatRunState({
     announcement: localStreamAnnouncement,
     error: localError,
     submit,
-    steer,
     abort,
     retryLast,
     replaceThread,
@@ -139,13 +138,12 @@ export function useChatRunState({
       )
     : undefined;
   const deepWaiting = Boolean(deepWaitingRequestId);
-  const runSupportsSteering = streamingAssistant?.supports_steering;
   // Record replaced busy responses after paint. A streaming snapshot keeps the last completion; this render only reads.
   useEffect(() => { noteRateLimitAttempt(chat, messages); }, [chat, messages]);
   return {
     messages, messageKeys, savingMessages, isRunning, localIsStopping, streamAnnouncement, error,
-    submit, steer, retryLast, replaceThread, saving, replySaving, skipSave, skippingSaves,
-    activeRecoveredRun, deepBudget, deepStep, deepPlanPath, deepWaiting, deepWaitingRequestId, runSupportsSteering, abortActiveRun,
+    submit, retryLast, replaceThread, saving, replySaving, skipSave, skippingSaves,
+    activeRecoveredRun, deepBudget, deepStep, deepPlanPath, deepWaiting, deepWaitingRequestId, abortActiveRun,
     retryAttempt: rateLimitAttempt(chat, messages),
   };
 }

@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { Chat } from "@ai-sdk/react";
 import { useChat } from "@ai-sdk/react";
 import { MockLoupistBridge } from "../bridge/mockBridge";
-import type { ChatControlReceipt, LoupistWorkspace } from "../types";
+import type { LoupistWorkspace } from "../types";
 import { toLoupistUIMessage, type LoupistUIMessage } from "./ai-sdk";
 import { useLoupistChat } from "./useLoupistChat";
 import { currentVisit, useLoupistVisit } from "../app/loupistVisit";
@@ -10,27 +10,7 @@ import type { ChatAdmission } from "./submission";
 
 vi.mock("@ai-sdk/react", () => ({ useChat: vi.fn() }));
 
-const steering = { clientId: "instruction", runId: "run", answerId: "answer", answerByteOffset: 0, deliveryState: "delivered" as const };
 const runningMessage = { parts: [{ type: "data-run", data: { run_id: "run" } }] };
-
-it("replays a lost IPC receipt with the original run and client ID", async () => {
-  const bridge = new MockLoupistBridge({ delay_ms: 0 });
-  const thread = (await bridge.loupistSelect("loupist-quality")).threads[0]!;
-  const chat = { id: "active-chat", messages: [], lastMessage: runningMessage } as unknown as Chat<LoupistUIMessage>;
-  vi.mocked(useChat).mockReturnValue({
-    messages: chat.messages, sendMessage: vi.fn(), setMessages: vi.fn(), stop: vi.fn(), status: "streaming",
-  } as unknown as ReturnType<typeof useChat>);
-  const receipt: ChatControlReceipt = { mode: "steer", message_id: "steer", prompt: "Use annual filings", created_at: "2026-11-01T00:00:00Z", steering };
-  const steer = vi.spyOn(bridge, "chatSteer").mockRejectedValueOnce(new Error("IPC receipt was lost")).mockResolvedValueOnce(receipt);
-  const { result } = renderHook(() => useLoupistChat({ bridge, chat, loupistId: "loupist-quality", activeThread: thread, setThreads: vi.fn() }));
-  await act(async () => { expect(await result.current.steer(receipt.prompt, steering.clientId, steering.runId)).toEqual(receipt); });
-  const request = { loupist_id: "loupist-quality", thread_id: thread.id, expected_run_id: steering.runId, client_id: steering.clientId, prompt: receipt.prompt };
-  expect(steer.mock.calls).toEqual([[request], [request]]);
-  const rejection = { code: "conflict", message: "The reply ended before delivery." };
-  steer.mockRejectedValueOnce(rejection);
-  await act(async () => { await expect(result.current.steer("Next", "next-id", steering.runId)).rejects.toEqual(rejection); });
-  expect(steer).toHaveBeenCalledTimes(3);
-});
 
 it.each([
   { status: "error", local: false },
@@ -149,7 +129,7 @@ it.each([
   await waitFor(() => expect(chat.messages.map(message => message.id)).toEqual(ids));
 });
 
-it("marks the Loupist's visit active on an accepted send and a steer, never on a refused send", async () => {
+it("marks the Loupist's visit active on an accepted send, never on a refused send", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const workspace = await bridge.loupistSelect("loupist-quality");
   const thread = workspace.threads[0]!;
@@ -160,7 +140,6 @@ it("marks the Loupist's visit active on an accepted send and a steer, never on a
     return new Promise<void>(() => {});
   });
   vi.mocked(useChat).mockReturnValue({ messages: [], sendMessage, setMessages: vi.fn(), stop: vi.fn(), status: "ready", error: undefined } as unknown as ReturnType<typeof useChat>);
-  vi.spyOn(bridge, "chatSteer").mockResolvedValue({ mode: "steer", message_id: "steer", prompt: "Guidance", created_at: "2026-11-01T00:00:00Z", steering });
   const visit = renderHook(() => useLoupistVisit("loupist-quality", true));
   const { result } = renderHook(() => useLoupistChat({ bridge, chat, loupistId: "loupist-quality", activeThread: thread, setThreads: vi.fn() }));
   await act(async () => { await result.current.submit(thread.id, "Request", false, "model", "medium", {}, []); });
@@ -169,11 +148,6 @@ it("marks the Loupist's visit active on an accepted send and a steer, never on a
   await act(async () => { await result.current.submit(thread.id, "Request", false, "model", "medium", {}, []); });
   expect(currentVisit("loupist-quality")?.active).toBe(true);
   visit.unmount();
-  const next = renderHook(() => useLoupistVisit("loupist-quality", true));
-  expect(currentVisit("loupist-quality")?.active).toBe(false);
-  await act(async () => { await result.current.steer("Guidance", steering.clientId, steering.runId); });
-  expect(currentVisit("loupist-quality")?.active).toBe(true);
-  next.unmount();
 });
 
 describe("Stop reconciliation", () => {

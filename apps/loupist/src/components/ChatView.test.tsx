@@ -17,7 +17,7 @@ import { renderWithOpen, destinations } from "../test/open";
 import { evidenceFixture } from "../test/evidenceFixtures";
 
 const actions = vi.hoisted(() => ({
-  submit: vi.fn(), steer: vi.fn(), abort: vi.fn(), retryLast: vi.fn(),
+  submit: vi.fn(), abort: vi.fn(), retryLast: vi.fn(),
 }));
 
 vi.mock("../chat/useLoupistChat", () => ({
@@ -203,7 +203,7 @@ it.each([false, true])("queues a retry while offline and keeps the saved exchang
   }
 });
 
-it("retries the stopped exchange without applying an open edit", async () => {
+it("retries the stopped exchange with its original request", async () => {
   const props = viewProps([
     { id: "earlier", role: "user", content: "Use annual reports", created_at: "2026-10-31T00:00:00Z" },
     { id: "earlier-reply", role: "assistant", content: "Annual reports selected", status: "complete", created_at: "2026-10-31T00:00:02Z" },
@@ -215,15 +215,10 @@ it("retries the stopped exchange without applying an open edit", async () => {
   const pair = { user_message_id: "question", assistant_message_id: "stopped" };
   actions.retryLast.mockReset().mockResolvedValue({ prompt: "Compare margins", files: [], replaceLastExchange: pair });
   actions.submit.mockResolvedValue({ accepted: true, runId: "new-run" });
-  const branch = vi.spyOn(props.bridge, "chatBranch");
   render(<TooltipProvider><ChatView {...props} /></TooltipProvider>);
-  await userEvent.click(screen.getAllByRole("button", { name: "Edit message" })[0]!);
-  expect(composer()).toHaveValue("Use annual reports");
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(actions.submit).toHaveBeenCalledOnce());
   expect(actions.submit.mock.calls[0]?.[11]).toEqual(pair);
-  expect(branch).not.toHaveBeenCalled();
-  expect(composer()).toHaveValue("Use annual reports");
 });
 
 it("does not draw a running session when the one just opened is not in the list yet", () => {
@@ -531,19 +526,11 @@ describe("a research session Bot handed off", () => {
     expect(watch).toHaveBeenCalledOnce();
   });
 
-  it("guides the run from the composer while joining, with no model chosen, and stops it by its id", async () => {
+  it("stops a joined run by its id with no model chosen", async () => {
     const user = userEvent.setup();
-    actions.steer.mockImplementation(async (prompt, clientId) => ({
-      message_id: "guide", prompt, created_at: "2026-11-18T09:02:00Z", mode: "steer",
-      steering: { clientId, runId: RUN, answerId: "result", answerByteOffset: 0, deliveryState: "delivered" },
-    }));
     const props = sessionProps("running", vi.fn(() => () => {}));
     const abort = vi.spyOn(props.bridge, "chatAbort").mockResolvedValue();
     render(<TooltipProvider><ChatView {...props} /></TooltipProvider>);
-    await user.type(composer(), "Focus on Samsung too.");
-    await user.click(screen.getByRole("button", { name: "Guide now" }));
-    await waitFor(() => expect(actions.steer).toHaveBeenCalledExactlyOnceWith("Focus on Samsung too.", expect.any(String), RUN));
-    await waitFor(() => expect(document.querySelector('[data-steer-state="delivered"]')).toHaveTextContent("Focus on Samsung too."));
     expect(actions.submit).not.toHaveBeenCalled();
     await waitFor(() => expect(composer()).toHaveValue(""));
     await user.click(screen.getByRole("button", { name: "Stop response" }));
@@ -618,7 +605,7 @@ it("uses Schedule's localized title on Bot cards and keeps a custom task with th
   }
 });
 
-it("keeps finished answers readable during a run and disables editing", async () => {
+it("keeps finished answers readable during a run without editing controls", async () => {
   const created_at = "2026-10-03T00:00:00Z";
   const source = evidenceFixture({ id: "ev_filing", title: "Annual filing", excerpt: "The closing price was $42.30." });
   const props = viewProps([
@@ -637,9 +624,7 @@ it("keeps finished answers readable during a run and disables editing", async ()
   expect(await screen.findByText("Looking at last year.")).toBeVisible();
   await user.click(earlier.getByRole("button", { name: "Copy answer" }));
   expect(await navigator.clipboard.readText()).toContain("$42.30");
-  const edit = screen.getAllByRole("button", { name: "Edit message" })[0]!;
-  expect(edit).toBeDisabled();
-  expect(edit).toHaveAttribute("title", "Available when the current reply finishes.");
+  expect(screen.queryByRole("button", { name: "Edit message" })).toBeNull();
   await user.click(earlier.getByTestId("number-chip"));
   expect(await screen.findByRole("dialog")).toHaveTextContent("Annual filing");
   await user.keyboard("{Escape}");

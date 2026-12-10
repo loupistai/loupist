@@ -16,20 +16,16 @@ async function startBot(bridge: MockLoupistBridge) {
   return { composer, user, log };
 }
 
-it("offers Stop and Send while Bot is working and Enter sends a follow-up", async () => {
+it("offers Stop and Queue while Bot is working and Enter sends a follow-up", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   onTestFinished(bridge.pauseChatStreams());
-  const steer = vi.spyOn(bridge, "chatSteer");
   const { composer, user, log } = await startBot(bridge);
   await user.type(composer, "Second request");
-  for (const name of ["Guide now", "Queue next"]) {
-    expect.soft(screen.queryByRole("button", { name })).toBeNull();
-  }
-  expect.soft(document.querySelector(".composer-run-help")).toBeNull();
-  expect.soft(screen.queryByRole("button", { name: "Send" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Guide now" })).toBeNull();
+  expect(composer).toHaveAccessibleDescription(/queue/i);
+  expect.soft(screen.queryByRole("button", { name: "Queue next" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Stop response" })).toBeEnabled();
   await user.keyboard("{Enter}");
-  expect(steer).not.toHaveBeenCalled();
   await waitFor(() => expect(log.querySelector("[data-bot-queued]")).toHaveTextContent("Second request"));
   expect(composer).toHaveValue("");
 });
@@ -75,7 +71,6 @@ it.each(["question", "approval"] as const)("keeps an ordinary Bot send separate 
   const bridge = new MockLoupistBridge({ delay_ms: 0, customConnectionsAvailable: true });
   const answer = vi.spyOn(bridge, "chatQuestionAnswer");
   const decide = vi.spyOn(bridge, "chatApprovalDecide");
-  const steer = vi.spyOn(bridge, "chatSteer");
   const send = vi.spyOn(bridge, "chatSend").mockImplementation(async (request, observe) => {
     const { run_id } = request;
     const at = Date.now();
@@ -97,7 +92,6 @@ it.each(["question", "approval"] as const)("keeps an ordinary Bot send separate 
   expect(decide).not.toHaveBeenCalled();
   expect(within(card).getByRole("button", { name: kind === "question" ? "Q2" : "Allow once" })).toBeEnabled();
   expect(send).toHaveBeenCalledOnce();
-  expect(steer).not.toHaveBeenCalled();
   const bubble = log.querySelector("[data-bot-queued]");
   expect(bubble).toHaveTextContent("Read the next report");
   if (kind === "question") expect(bubble).toHaveTextContent(/answer|question/i);

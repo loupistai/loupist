@@ -225,9 +225,7 @@ fn roots(collector: &mut Collector<'_>) {
         crate::commands::types::ChatArtifactViewDto,
         crate::commands::types::ChatAttachmentReadDto,
         crate::commands::types::ChatAttachmentReadRequest,
-        crate::commands::types::ChatBranchRequest,
         crate::commands::types::ChatControlReceiptDto,
-        crate::commands::types::ChatControlRequestDto,
         crate::commands::types::ChatCreateRequest,
         crate::commands::types::ChatDeleteRequest,
         crate::commands::types::ChatFeedbackRequest,
@@ -447,7 +445,6 @@ commands! {
         bot_inbox_resume: crate::commands::bot_inbox::BotInboxRequest => Vec<crate::chat::bot_inbox::BotInboxItem>;
         bot_inbox_connectivity: crate::commands::bot_inbox::BotInboxConnectivityRequest => ();
         chat_send: crate::commands::types::InteractiveChatSendRequest => crate::commands::types::RunStarted;
-        chat_steer: crate::commands::types::ChatControlRequestDto => crate::commands::types::ChatControlReceiptDto;
         chat_unwatch: crate::commands::types::ChatWatchRequest => ();
         chat_watch: crate::commands::types::ChatWatchRequest => Option<crate::commands::types::ChatWatchSnapshot>;
         config_read: crate::scoped_config::ConfigReadRequest => crate::scoped_config::ConfigSnapshot;
@@ -535,7 +532,6 @@ commands! {
         chat_artifact_list: crate::commands::types::ChatArtifactListRequest => Vec<crate::chat::artifacts::ChatArtifact>;
         chat_artifact_read: crate::commands::types::ChatArtifactReadRequest => crate::commands::types::ChatArtifactViewDto;
         chat_attachment_read: crate::commands::types::ChatAttachmentReadRequest => crate::commands::types::ChatAttachmentReadDto;
-        chat_branch: crate::commands::types::ChatBranchRequest => crate::commands::types::ChatThreadDto;
         chat_create: crate::commands::types::ChatCreateRequest => crate::commands::types::ChatThreadDto;
         chat_delete: crate::commands::types::ChatDeleteRequest => ();
         chat_feedback_set: crate::commands::types::ChatFeedbackRequest => crate::domain::ChatFeedback;
@@ -882,12 +878,6 @@ async fn command_signatures() {
         crate::commands::chat_runtime::deep_research::chat_deep_research_continue(
             any::<crate::commands::chat_runtime::deep_research::ChatDeepResearchContinueRequest>(),
             any(),
-            any(),
-        )
-        .await;
-    let _: Result<crate::commands::types::ChatControlReceiptDto, CommandError> =
-        crate::commands::chat_runtime::chat_steer(
-            any::<crate::commands::types::ChatControlRequestDto>(),
             any(),
         )
         .await;
@@ -1293,12 +1283,6 @@ async fn command_signatures() {
             any::<crate::commands::types::ChatAttachmentReadRequest>(),
             any(),
         );
-    let _: Result<crate::commands::types::ChatThreadDto, CommandError> =
-        crate::commands::records::chat_branch(
-            any::<crate::commands::types::ChatBranchRequest>(),
-            any(),
-        )
-        .await;
     let _: Result<crate::commands::types::ChatThreadDto, CommandError> =
         crate::commands::records::chat_create(
             any::<crate::commands::types::ChatCreateRequest>(),

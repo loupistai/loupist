@@ -255,9 +255,8 @@ export class ChatSessionRegistry {
   /**
    * Joins the run the host is doing on a Chat (a research hand-off) while its session is
    * shown. The replay and the live events stream into the same Chat as a reply sent here,
-   * so the view, guidance and Stop work as they do for one. Replayed instruction chunks
-   * live on the answer with its deltas and are rebuilt together on reset. Nothing running: the stored
-   * thread is read again, since the run may have finished meanwhile. A host reset reloads
+   * so the view and Stop work as they do for one. If the run has finished, the viewer
+   * reloads the stored thread. A host reset reloads
    * and attaches again. The returned release detaches and unsubscribes; the run goes on.
    */
   watchHosted(loupistId: string, threadId: string, onPhase: (phase: HostedWatchPhase) => void) {

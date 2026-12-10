@@ -167,7 +167,6 @@ mod tests {
         let mut replay = Replay::default();
         replay.observe(&ChatStreamEvent::Started {
             run_id: "run".into(),
-            supports_steering: None,
         });
         replay.observe(&ChatStreamEvent::Progress {
             run_id: "run".into(),

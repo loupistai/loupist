@@ -91,7 +91,6 @@ fn retry_request(
     crate::commands::types::InteractiveChatSendRequest {
         turn,
         continue_from: None,
-        edit_message_id: None,
         replace_last_exchange: Some(ChatRetryIntent {
             user_message_id: "question".into(),
             assistant_message_id: "stopped".into(),
@@ -521,41 +520,6 @@ fn interactive_send_keeps_the_flat_strict_wire_with_an_optional_retry() {
     );
     wire["unexpected"] = json!(true);
     assert!(serde_json::from_value::<InteractiveChatSendRequest>(wire).is_err());
-}
-
-#[test]
-fn wave0b_edit_archives_and_admits_in_the_same_write() {
-    let fixture = AdmissionFixture::new();
-    let stopped = stopped_exchange(&fixture);
-    let legacy =
-        crate::commands::records::prepare_chat_edit(&stopped, "question", None, 5).unwrap();
-    let legacy_dto = crate::commands::types::chat_dto(&legacy).unwrap();
-    assert!(legacy_dto.messages.is_empty());
-    assert_eq!(
-        legacy_dto.recovery_version_id.as_deref(),
-        Some(legacy.versions[0].id.as_str())
-    );
-    let edit = |model: &str| {
-        let mut request = retry_request(&fixture, &stopped, model);
-        request.replace_last_exchange = None;
-        request.edit_message_id = Some("question".into());
-        request.turn.prompt = "Compare cash flows".into();
-        request
-    };
-    let sink = || ChatEventSink::new(|_| Ok(()));
-    assert!(setup::admit_chat_turn(edit("missing"), sink(), &fixture.state, None).is_err());
-    assert_eq!(
-        fixture.state.store.get_chat(&stopped.id).unwrap().unwrap(),
-        stopped
-    );
-    fixture.connect(&[("openai-codex", Some("fixture"))]);
-    let admitted =
-        setup::admit_chat_turn(edit("openai-codex/fixture"), sink(), &fixture.state, None).unwrap();
-    assert!(matches!(admitted, ControlFlow::Continue(_)));
-    let saved = fixture.state.store.get_chat(&stopped.id).unwrap().unwrap();
-    assert_eq!(saved.messages.len(), 1);
-    assert_eq!(saved.messages[0].content, "Compare cash flows");
-    assert_eq!(saved.versions[0].messages, stopped.messages);
 }
 
 #[test]

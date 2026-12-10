@@ -118,6 +118,8 @@ pub(crate) fn chat_message(id: &str, role: ChatRole, content: &str) -> ChatMessa
         host_composed: false,
         steer: false,
         steering: None,
+        delivered_instructions: None,
+        steering_offsets: None,
         retry_after_seconds: None,
         delivery: None,
         replaced_model: None,

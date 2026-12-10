@@ -389,13 +389,8 @@ async fn google_bot_inbox_stops_before_text_delivers_one_card_and_resumes() {
         .unwrap();
     assert_eq!(home::deliver_finished_runs(&state, owner).unwrap(), 0);
     let run = active.run_id.unwrap();
-    bot_inbox::pause_for_stop(&state, owner, &run).unwrap();
     state.cancel_run(&run, RunKind::Chat).await.unwrap();
     wait(0, BotInboxState::Stopped).await;
-    assert_eq!(
-        wait(1, BotInboxState::Held).await.hold_reason,
-        Some(bot_inbox::BotInboxHold::ReplyStopped)
-    );
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let home = home::ensure_home_thread(&state, owner).unwrap();
@@ -422,8 +417,6 @@ async fn google_bot_inbox_stops_before_text_delivers_one_card_and_resumes() {
     })
     .await
     .unwrap();
-    bot_inbox::resume(&state, owner).unwrap();
-    bot_inbox::wake(&state, owner);
     wait(1, BotInboxState::Completed).await;
     let transcript = std::fs::read_to_string(prompts).unwrap();
     assert_eq!(transcript.lines().count(), 2);

@@ -15,7 +15,7 @@ const destinationKeys = (mac: boolean) => APP_DESTINATIONS.map((_, index) => tab
 export type ShortcutId =
   | "newChat" | "palette" | "tabs" | "panel" | "settings"
   | "sidebar" | "printChat" | "closeWindow" | "minimize" | "hideApp" | "quit" | "zoomIn" | "zoomOut" | "actualSize" | "fullscreen"
-  | "send" | "newLine" | "guide" | "stop" | "close" | "focusComposer";
+  | "send" | "newLine" | "queue" | "stop" | "close" | "focusComposer";
 
 export type Shortcut = { id: ShortcutId; mac: string; other: string };
 
@@ -39,7 +39,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   fromMenu("fullscreen", "fullscreen"),
   { id: "send", mac: "Enter", other: "Enter" },
   { id: "newLine", mac: "Shift+Enter", other: "Shift+Enter" },
-  { id: "guide", mac: "⌘Enter", other: "Ctrl+Enter" },
+  { id: "queue", mac: "⌘Enter", other: "Ctrl+Enter" },
   { id: "stop", mac: "Esc", other: "Esc" },
   { id: "close", mac: "Esc", other: "Esc" },
   { id: "focusComposer", mac: "/", other: "/" },

@@ -149,7 +149,7 @@ it("shows a save still waiting after the conversation is opened again, until its
   expect(card.queryByText(/Saving to Memory was interrupted/)).toBeNull();
   expect(card.getByRole("button", { name: "Skip saving" })).toBeEnabled();
   // Editing the request before it waits for the save.
-  expect(screen.getByRole("button", { name: "Edit message" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Edit message" })).toBeNull();
   // Skip meets the save already writing: no error, and the receipt follows.
   const refused = vi.spyOn(bridge, "chatAbort").mockRejectedValue({ code: "conflict", message: "run completion already owns the terminal boundary" });
   await user.click(card.getByRole("button", { name: "Skip saving" }));
@@ -161,7 +161,7 @@ it("shows a save still waiting after the conversation is opened again, until its
   act(() => bridge.emitChatSave({ loupist_id: LOUPIST, thread_id: THREAD, message_id: "answer-1", run_id: "run-1",
     message: stored("answer-1", "Margins fell on input costs.") }));
   await waitFor(() => expect(card.queryByRole("button", { name: "Skip saving" })).toBeNull());
-  expect(screen.getByRole("button", { name: "Edit message" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Edit message" })).toBeNull();
 });
 
 it("refetches the canonical receipt after Save again even when the completion event is missed", async () => {

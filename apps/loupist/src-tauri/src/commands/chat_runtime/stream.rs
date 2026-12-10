@@ -1,7 +1,6 @@
 //! Stream phase: the turn's event loop. It multiplexes Pi events, Stop,
-//! steering, approval cards, evidence/entity links, the commentary flush and
+//! approval cards, evidence/entity links, the commentary flush and
 //! the provider watchdog until the turn completes, fails or is stopped.
-use super::controls::{ControlBinding, Input, PiControls};
 use super::launch::{CardUpdate, LaunchedChatTurn};
 use super::*;
 
@@ -19,7 +18,6 @@ pub(super) struct StreamedChatTurn {
     pub aborted: bool,
     pub terminal_completion_claimed: bool,
     pub failure: Option<String>,
-    pub instructions: Vec<AcceptedChatControl>,
     pub first_text_ms: Option<u64>,
     pub answer_text_ms: Option<u64>,
     pub generation_ms: Option<u64>,
@@ -53,7 +51,6 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
                     ref mut mcp_bridge,
                     ..
                 },
-            ref mut chat_controls,
             ref mut activity_recorder,
             ref capture,
             ref app_state,
@@ -83,7 +80,6 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
                 tool_events: &mut mcp_bridge.tool_events,
                 host_notes: &mcp_bridge.host_notes,
                 prompt_blocks,
-                chat_controls,
                 activity_recorder,
                 capture: capture.as_ref(),
                 app_state,
@@ -105,12 +101,10 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
         ref mut result_links,
         ref on_event,
         run_id: ref task_run_id,
-        ref message_id,
         ref mut entity_links,
         ref mut card_rx,
         ref mut cancel,
         runtime: super::launch::ChatTurnRuntime::Pi(ref mut pi_runtime),
-        ref mut chat_controls,
         ref mut activity_recorder,
         ref capture,
         ref app_state,
@@ -143,20 +137,9 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
     let mut aborted = false;
     let mut terminal_completion_claimed = false;
     let mut failure: Option<String> = None;
-    let control_binding = ControlBinding {
-        store: &app_state.store,
-        loupist_id: profile_id,
-        thread_id,
-        run_id: task_run_id,
-        answer_id: message_id,
-        on_event,
-    };
-    let mut controls = PiControls::default();
-    let mut controls_open = true;
-    let mut instructions = Vec::new();
+    let mut prompt_started = false;
     let mut soft_budget_note = false;
     let mut budget_note = false;
-    let mut stop_drain = None;
     let mut first_text_ms: Option<u64> = None;
     let mut answer_text_ms: Option<u64> = None;
     let mut generation_ms: Option<u64> = None;
@@ -193,7 +176,7 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
     let commentary_flush = tokio::time::sleep(std::time::Duration::from_secs(24 * 60 * 60));
     tokio::pin!(commentary_flush);
     loop {
-        if let Some(budget) = budget.as_ref().filter(|_| stop_drain.is_none()) {
+        if let Some(budget) = budget.as_ref() {
             let now = Instant::now();
             let step = budget.step(now, *cancel.borrow(), || {
                 assistant_capture.finish_settled().is_err()
@@ -211,34 +194,22 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
                     .await;
                 aborted = true;
                 let _ = pi.abort().await;
-                if !controls.has_user_input() {
-                    break;
-                }
-                stop_drain = Some(Instant::now() + Duration::from_secs(2));
+                break;
             }
             budget_timer.as_mut().reset(budget.deadline());
         }
-        if budget_note && controls.can_send() && stop_drain.is_none() && !*cancel.borrow() {
+        if budget_note && prompt_started && !*cancel.borrow() {
             budget_note = false;
             soft_budget_note = false;
-            if let Some(id) = pi.steer(&crate::runs::budget::time_limit_note()).await {
-                controls.sent(id, Input::BudgetNote);
-            }
-        } else if soft_budget_note
-            && controls.can_send()
-            && stop_drain.is_none()
-            && !*cancel.borrow()
-        {
+            let _ = pi.steer(&crate::runs::budget::time_limit_note()).await;
+        } else if soft_budget_note && prompt_started && !*cancel.borrow() {
             soft_budget_note = false;
             let remaining = budget
                 .as_ref()
                 .map_or(1, |budget| budget.soft_remaining_minutes(Instant::now()));
-            if let Some(id) = pi
+            let _ = pi
                 .steer(&crate::runs::budget::soft_time_limit_note(remaining))
-                .await
-            {
-                controls.sent(id, Input::BudgetNote);
-            }
+                .await;
         }
         while let Ok((call_id, evidence_id)) = result_links.try_recv() {
             progress.attach_result(&call_id, &evidence_id);
@@ -261,7 +232,7 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
         }
         let select_mode =
             provider_wait_watchdog.select_mode(Instant::now(), watchdog_expiry_event_deferrals);
-        if stop_drain.is_none() && select_mode == FirstProviderBodyWatchdogSelectMode::Timeout {
+        if select_mode == FirstProviderBodyWatchdogSelectMode::Timeout {
             if *cancel.borrow() || cancel.has_changed().is_err() {
                 aborted = true;
                 let _ = pi.abort().await;
@@ -270,58 +241,47 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
             }
             break;
         }
-        let input = if let Some(deadline) = stop_drain {
-            match tokio::time::timeout_at(deadline, pi_events.recv()).await {
-                Ok(event) => ChatLoopInput::PiEvent(event),
-                Err(_) => break,
-            }
-        } else {
-            match select_mode {
-                FirstProviderBodyWatchdogSelectMode::Fair => {
-                    // Keep Tokio's default fair branch polling while streaming:
-                    // a busy Pi event stream must not starve a queued steer.
-                    tokio::select! {
-                        _ = &mut commentary_flush, if commentary.is_pending() => ChatLoopInput::CommentaryFlush,
-                        _ = &mut provider_wait_timer => ChatLoopInput::WatchdogElapsed,
-                        _ = &mut budget_timer, if budget.is_some() && !*cancel.borrow() => continue,
-                        changed = async {
-                            match &mut budget_changes {
-                                Some(changes) => changes.changed().await,
-                                None => std::future::pending().await,
-                            }
-                        }, if budget_changes.is_some() => {
-                            if changed.is_err() {
-                                budget_changes = None;
-                            } else if let Some(budget) = budget.as_ref() {
-                                if let Some(turn_budget) = budget.turn_budget() {
-                                    let _ = on_event.send(ChatStreamEvent::TurnBudget {
-                                        run_id: task_run_id.clone(),
-                                        budget: turn_budget,
-                                    });
-                                }
-                                budget_timer.as_mut().reset(budget.deadline());
-                            }
-                            continue;
+        let input = match select_mode {
+            FirstProviderBodyWatchdogSelectMode::Fair => {
+                tokio::select! {
+                    _ = &mut commentary_flush, if commentary.is_pending() => ChatLoopInput::CommentaryFlush,
+                    _ = &mut provider_wait_timer => ChatLoopInput::WatchdogElapsed,
+                    _ = &mut budget_timer, if budget.is_some() && !*cancel.borrow() => continue,
+                    changed = async {
+                        match &mut budget_changes {
+                            Some(changes) => changes.changed().await,
+                            None => std::future::pending().await,
                         }
-                        changed = cancel.changed() => ChatLoopInput::CancelChanged(changed),
-                        control = chat_controls.recv(), if controls_open && controls.can_send() => ChatLoopInput::Control(control),
-                        card = card_rx.recv(), if cards_open => ChatLoopInput::Card(card),
-                        event = pi_events.recv() => ChatLoopInput::PiEvent(event),
+                    }, if budget_changes.is_some() => {
+                        if changed.is_err() {
+                            budget_changes = None;
+                        } else if let Some(budget) = budget.as_ref() {
+                            if let Some(turn_budget) = budget.turn_budget() {
+                                let _ = on_event.send(ChatStreamEvent::TurnBudget {
+                                    run_id: task_run_id.clone(),
+                                    budget: turn_budget,
+                                });
+                            }
+                            budget_timer.as_mut().reset(budget.deadline());
+                        }
+                        continue;
                     }
+                    changed = cancel.changed() => ChatLoopInput::CancelChanged(changed),
+                    card = card_rx.recv(), if cards_open => ChatLoopInput::Card(card),
+                    event = pi_events.recv() => ChatLoopInput::PiEvent(event),
                 }
-                FirstProviderBodyWatchdogSelectMode::PrioritizeQueuedPiEvent => {
-                    receive_expired_watchdog_input(
-                        provider_wait_timer.as_mut(),
-                        cancel,
-                        (controls_open && controls.can_send()).then_some(&mut *chat_controls),
-                        pi_events,
-                        &mut watchdog_expiry_event_deferrals,
-                    )
-                    .await
-                }
-                FirstProviderBodyWatchdogSelectMode::Timeout => {
-                    unreachable!("handled before select")
-                }
+            }
+            FirstProviderBodyWatchdogSelectMode::PrioritizeQueuedPiEvent => {
+                receive_expired_watchdog_input(
+                    provider_wait_timer.as_mut(),
+                    cancel,
+                    pi_events,
+                    &mut watchdog_expiry_event_deferrals,
+                )
+                .await
+            }
+            FirstProviderBodyWatchdogSelectMode::Timeout => {
+                unreachable!("handled before select")
             }
         };
         let input = match input {
@@ -355,34 +315,7 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
                 if changed.is_err() || *cancel.borrow() {
                     aborted = true;
                     let _ = pi.abort().await;
-                    if !controls.has_user_input() {
-                        break;
-                    }
-                    stop_drain = Some(Instant::now() + Duration::from_secs(2));
-                    reject_queued_chat_controls(chat_controls);
-                }
-                continue;
-            }
-            ChatLoopInput::Control(control) => {
-                let Some(control) = control else {
-                    controls_open = false;
-                    continue;
-                };
-                if *cancel.borrow() {
-                    control.complete(Err(ChatControlError::Closed));
-                    continue;
-                }
-                if let Err(error) = control_binding.reserve(&control) {
-                    control.complete(Err(ChatControlError::Rejected(error.message)));
-                    continue;
-                }
-                if *cancel.borrow() {
-                    control_binding.reject(control, "The active response is stopping");
-                    continue;
-                }
-                match pi.steer(&control.prompt).await {
-                    Some(id) => controls.sent(id, Input::User(control)),
-                    None => control_binding.reject(control, "Pi did not accept the instruction"),
+                    break;
                 }
                 continue;
             }
@@ -396,6 +329,11 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
                 }
                 match event {
                     Ok(PiEvent::Rpc { payload }) => {
+                        prompt_started |= payload["type"] == "message_start"
+                            && matches!(
+                                payload["message"]["role"].as_str(),
+                                Some("user" | "assistant")
+                            );
                         if let Some((_, record)) = on_event
                             .run_log
                             .lock()
@@ -418,9 +356,6 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
                                 aborted: &mut aborted,
                                 terminal_completion_claimed: &mut terminal_completion_claimed,
                                 failure: &mut failure,
-                                controls: &mut controls,
-                                control_binding: &control_binding,
-                                instructions: &mut instructions,
                                 first_text_ms: &mut first_text_ms,
                                 answer_text_ms: &mut answer_text_ms,
                                 generation_ms: &mut generation_ms,
@@ -473,15 +408,11 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
                         if budget.as_ref().is_none_or(|budget| !budget.scheduled())
                             && token_usage.requests >= MAX_CHAT_MODEL_ROUNDS
                             && assistant_capture.finish_settled().is_err()
-                            && stop_drain.is_none()
                             && !*cancel.borrow()
                         {
                             on_event.set_failure_kind(ChatFailureKind::OutputLimit);
                             failure = Some(MODEL_ROUND_LIMIT_REACHED.into());
                             let _ = pi.abort().await;
-                            break;
-                        }
-                        if stop_drain.is_some() && !controls.has_user_input() {
                             break;
                         }
                         if matches!(step, pi_dispatch::PiRpcStep::RecoverLengthTool) {
@@ -541,10 +472,6 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
             ChatLoopInput::WatchdogElapsed => unreachable!("normalized before dispatch"),
         }
     }
-    if completed || aborted || terminal_completion_claimed {
-        reject_queued_chat_controls(chat_controls);
-    }
-    controls.reject_remaining(&control_binding);
     if let Some(limit) = budget.as_ref().and_then(|budget| budget.time_limit()) {
         let reached_limit = budget
             .as_ref()
@@ -570,7 +497,6 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
         aborted,
         terminal_completion_claimed,
         failure,
-        instructions,
         first_text_ms,
         answer_text_ms,
         generation_ms,

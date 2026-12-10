@@ -699,35 +699,6 @@ describe("Durable Bot inbox integration", () => {
     });
   });
 
-  it("never revives an archived edit-forked Home turn as a Starting queued row", async () => {
-    const bridge = createOwnedMockChatBridge();
-    const user = userEvent.setup();
-    render(<App bridge={bridge} />);
-    const composer = await screen.findByRole("textbox", { name: "Message Loupist" });
-    const log = () => screen.getByRole("log", { name: "Conversation" });
-
-    // Complete an ordinary Home turn.
-    await user.type(composer, "Original Home question{Enter}");
-    await waitFor(() => expect(within(log()).getByText("Original Home question")).toBeVisible());
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop response" })).toBeNull());
-    await waitFor(() => expect(log().querySelector("[data-bot-queued]")).toBeNull());
-
-    // Edit-fork the completed Home question into a replacement version.
-    const originalArticle = within(log()).getByText("Original Home question").closest("article")!;
-    await user.click(within(originalArticle).getByRole("button", { name: "Edit message" }));
-    const composerAfterEdit = screen.getByRole("textbox", { name: "Message Loupist" });
-    await user.clear(composerAfterEdit);
-    await user.type(composerAfterEdit, "Replacement forked question{Enter}");
-
-    await waitFor(() => expect(within(log()).getByText("Replacement forked question")).toBeVisible());
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop response" })).toBeNull());
-    await waitFor(() => expect(log().querySelector("[data-bot-queued]")).toBeNull());
-
-    // The archived original question MUST NOT reappear as a queued/Starting row.
-    expect(within(log()).queryByText("Original Home question")).toBeNull();
-    expect(within(log()).queryByText("Starting…")).toBeNull();
-  });
-
   it("renders only one assistant article when chatWatch and transcript refresh release concurrently", async () => {
     const bridge = createOwnedMockChatBridge();
     const owner = MOCK_LOUPISTS[0]!.id;
@@ -856,7 +827,7 @@ describe("Durable Bot inbox integration", () => {
     expect(within(queuedTurn).getByRole("textbox", { name: "Queued message text" })).toHaveValue("Preserve my edit after conflict");
   });
 
-  it("retires the queued projection immediately when delayed watch and transcript release before an edit-fork", async () => {
+  it("retires the queued projection immediately when delayed watch and transcript release", async () => {
     const bridge = createOwnedMockChatBridge();
     const owner = MOCK_LOUPISTS[0]!.id;
     const releaseStream = bridge.pauseChatStreams();
@@ -889,7 +860,7 @@ describe("Durable Bot inbox integration", () => {
     const log = () => screen.getByRole("log", { name: "Conversation" });
 
     // Send a Home turn while chatWatch and transcript refresh are held, letting it reach completed first.
-    await user.type(composer, "Delayed watch turn before fork{Enter}");
+    await user.type(composer, "Delayed watch turn{Enter}");
     await waitFor(() => expect(releaseWatch).toBeTypeOf("function"));
     holdSelect = true;
     releaseStream();
@@ -907,17 +878,8 @@ describe("Durable Bot inbox integration", () => {
     await waitFor(() => expect(log().querySelector("[data-bot-queued]")).toBeNull());
     await waitFor(() => expect(screen.queryByRole("button", { name: "Stop response" })).toBeNull());
 
-    // Now edit-fork the settled question: archived turn MUST NEVER reappear as Starting with Edit/Remove!
-    const settledArticle = within(log()).getByText("Delayed watch turn before fork").closest("article")!;
-    await user.click(within(settledArticle).getByRole("button", { name: "Edit message" }));
-    const composerAfterEdit = screen.getByRole("textbox", { name: "Message Loupist" });
-    await user.clear(composerAfterEdit);
-    await user.type(composerAfterEdit, "Forked replacement after delayed watch{Enter}");
-
-    await waitFor(() => expect(within(log()).getByText("Forked replacement after delayed watch")).toBeVisible());
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop response" })).toBeNull());
-    await waitFor(() => expect(log().querySelector("[data-bot-queued]")).toBeNull());
-    expect(within(log()).queryByText("Delayed watch turn before fork")).toBeNull();
+    const settledArticle = within(log()).getByText("Delayed watch turn").closest("article")!;
+    expect(within(settledArticle).queryByRole("button", { name: "Edit message" })).toBeNull();
     expect(within(log()).queryByText("Starting…")).toBeNull();
   });
 

@@ -1,6 +1,6 @@
 import { isEmptyChatThreadId } from "../app/emptyChat";
 import type { ComposerChip } from "./composerChips";
-import { OFFLINE_WAIT, REPLY_FAILED, REPLY_STOPPED, type StoredQueueHold } from "./draftSession";
+import { OFFLINE_WAIT, REPLY_FAILED, type StoredQueueHold } from "./draftSession";
 
 /** Text still in the composer after a send. An unchanged prompt clears; a longer one keeps the suffix. */
 export function remainingDraftPrompt(current: string, submitted: string): string {
@@ -9,7 +9,7 @@ export function remainingDraftPrompt(current: string, submitted: string): string
   return current;
 }
 
-export type SendAction = "noop" | "steer" | "enqueue" | "promote_bot_deep" | "dispatch_existing" | "promote_draft";
+export type SendAction = "noop" | "enqueue" | "promote_bot_deep" | "dispatch_existing" | "promote_draft";
 
 export type SendActionInput = {
   hasText: boolean;
@@ -23,10 +23,6 @@ export type SendActionInput = {
   deepSkillEnabled: boolean;
   /** The message selects deep research, either by chip or by the composer's deep-research text. */
   selectsDeep: boolean;
-  saving: boolean;
-  hasArtifact: boolean;
-  hasPins: boolean;
-  hasDeepRequest: boolean;
   hasThread: boolean;
   emptyThread: boolean;
 };
@@ -37,11 +33,7 @@ export function classifySendAction(input: SendActionInput): SendAction {
   const promoteBotDeep = input.home && !input.bare && !input.retry && input.deepSkillEnabled && input.selectsDeep;
   if ((!input.running || promoteBotDeep) && !input.modelAvailable) return "noop";
   if (input.running && (input.bare || input.retry)) return "noop";
-  if (input.running && !promoteBotDeep) {
-    if (input.home || input.saving || input.hasArtifact || input.hasPins || input.hasFiles || input.hasDeepRequest) return "enqueue";
-    if (!input.hasText || !input.hasThread || input.emptyThread) return "noop";
-    return "steer";
-  }
+  if (input.running && !promoteBotDeep) return "enqueue";
   if (promoteBotDeep) return "promote_bot_deep";
   if (input.hasThread && !input.emptyThread) return "dispatch_existing";
   return "promote_draft";
@@ -93,7 +85,6 @@ export function resolveQueueHoldOnSettle(input: {
 }): QueueSettle {
   if (input.lastStatus !== "complete" && input.lastStatus !== "aborted" && input.lastStatus !== "error") return { action: "noop" };
   if (input.hasExistingHold) return { action: "noop" };
-  if (input.lastStatus === "aborted") return { action: "hold", hold: REPLY_STOPPED };
   if (input.lastStatus === "error") return { action: "hold", hold: REPLY_FAILED };
   if (!input.online) return { action: "hold", hold: OFFLINE_WAIT };
   if (input.queuedCount > 0) return { action: "dispatch_next" };

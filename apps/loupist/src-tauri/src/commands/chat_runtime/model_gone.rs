@@ -24,14 +24,13 @@ pub(super) struct GoneRetrySeed {
 }
 
 /// Retry only a turn that failed before anything happened: no text, no tool
-/// call and no accepted steer, and only once.
+/// call, and only once.
 pub(super) fn retryable(turn: &LaunchedChatTurn, streamed: &StreamedChatTurn) -> bool {
     turn.gone_retry.is_some()
         && streamed.failure.as_deref() == Some(crate::pi::provider_failure::MODEL_GONE)
         && !streamed.completed
         && !streamed.aborted
         && streamed.content.is_empty()
-        && streamed.instructions.is_empty()
         && !streamed.progress.has_tool_activity()
 }
 

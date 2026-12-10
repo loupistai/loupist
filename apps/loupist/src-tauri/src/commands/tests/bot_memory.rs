@@ -908,47 +908,4 @@ mod turns {
             .bot_memory
             .is_empty());
     }
-
-    #[tokio::test]
-    async fn editing_a_message_takes_the_memory_it_changed_with_it() {
-        let fixture = fixture();
-        fixture.script(json!({"calls": [remember("decision", "Stop tracking TSLA")]}));
-        fixture
-            .bot("bot-1", "Stop tracking TSLA for me.", true)
-            .await;
-        let entry = bot_memory::context(&fixture.home(), None).block["entries"][0]["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        fixture.script(
-            json!({"calls": [{"method": "bot.memory", "params": {"changes": [
-                {"action": "update", "id": entry, "text": "Track TSLA again"},
-            ]}}]}),
-        );
-        fixture
-            .bot("bot-2", "Actually, track TSLA again.", true)
-            .await;
-        assert_eq!(fixture.kept(), ["Track TSLA again"]);
-
-        let home = fixture.home();
-        let edited = home.messages[2].clone();
-        crate::commands::records::branch_chat(
-            &fixture.state,
-            crate::commands::ChatBranchRequest {
-                loupist_id: fixture.loupist_id.clone(),
-                thread_id: home.id.clone(),
-                message_id: edited.id.clone(),
-                position: None,
-                content: None,
-            },
-        )
-        .unwrap();
-        assert_eq!(fixture.kept(), ["Stop tracking TSLA"]);
-        fixture.script(json!({}));
-        let turn = fixture.bot("bot-3", "Leave TSLA as it is.", true).await;
-        assert_eq!(
-            kept_texts(&envelope(turn["prompt"].as_str().unwrap())),
-            ["Stop tracking TSLA"]
-        );
-    }
 }

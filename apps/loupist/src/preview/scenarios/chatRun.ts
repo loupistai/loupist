@@ -417,9 +417,6 @@ export const chatRunScenarios: PreviewScenario[] = [
         }, { once: true });
         return { run_id };
       };
-      bridge.chatSteer = () => new Promise((_resolve, reject) => {
-        window.addEventListener("preview:reject-steer", () => reject({ code: "conflict", message: "Reply ended before delivery." }), { once: true });
-      });
       bridge.chatAbort = async () => {
         // Hold in stopping state until the rendered contract finishes probing `.composer-stopping`.
         window.addEventListener("preview:composer-finish-stop", () => {
@@ -554,15 +551,15 @@ export const chatRunScenarios: PreviewScenario[] = [
     // Narrow windows keep the sidebar behind its toggle.
     if (hasLayout() && document.documentElement.clientWidth < 768) await openNavigation(".loupist-draft-dot");
   }), setup: (bridge) => prepareFixture(bridge, "answer") },
-  // While a reply runs, typing offers its three controls.
-  { ...base("composer-run-typed", "While a reply runs, typed text offers Send next, Guide and Stop",
-    () => select("button.composer-queue-action") && select("button.composer-steer-action") && select("button.composer-stop-action"), async root => {
+  // Typing during a reply shows the queue action alongside Stop.
+  { ...base("composer-run-typed", "While a reply runs, typed text offers Queue next and Stop",
+    () => select("button.composer-queue-action") && select("button.composer-stop-action"), async root => {
       await submitPrompt(root);
       await until(runningHeader, "Run header did not appear");
       await typeInComposer(root, previewKo() ? "새 생산라인만 봐 줘" : "Focus on the new line only");
     }), setup: async (bridge) => { await prepareFixture(bridge, "streaming"); asSession(bridge); } },
-  // Right after Stop: the reply says it stopped and the message queued behind it is one press away.
-  { ...base("chat-stopped-queue", "After Stop, the kept message waits and Send next now sends it", () => select(".chat-pending-resume") && select("button.composer-tile[data-state='send']"), async root => {
+  // Stopping a reply starts the next queued message.
+  { ...base("chat-stopped-queue", "After Stop, the next queued message starts automatically", () => select(".message.assistant.aborted") && select(".message.assistant.streaming"), async root => {
     await submitPrompt(root);
     await until(runningHeader, "Run header did not appear");
     await typeInComposer(root, previewKo() ? "그다음 모로우부품과 비교해 줘" : "Then compare it with Morrow Components");
@@ -570,7 +567,7 @@ export const chatRunScenarios: PreviewScenario[] = [
     await until(() => select(".chat-pending-card"), "The queued row did not appear");
     // The host's confirmed stop, as after the Stop tile: the frozen preview clock never ends the renderer's own wait for it.
     await stopPreviewRun?.();
-    await until(() => select(".chat-pending-resume"), "The held queue did not offer the next message");
+    await until(() => !select(".chat-pending-card") && select(".message.assistant.streaming"), "The queued message did not start");
   }), setup: async (bridge) => { await prepareFixture(bridge, "streaming"); asSession(bridge); stopPreviewRun = () => bridge.chatAbort("preview"); } },
   // A queued message edited in place: Enter saves, Esc cancels, and its row keeps its place.
   { ...base("chat-queue-editing", "A queued message being edited in place", () => select(".chat-pending-editor"), async root => {

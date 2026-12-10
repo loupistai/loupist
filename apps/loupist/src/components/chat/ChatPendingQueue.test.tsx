@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
-import { REPLY_FAILED, REPLY_STOPPED } from "../../chat/draftSession";
+import { REPLY_FAILED } from "../../chat/draftSession";
 import { ChatPendingQueue } from "./ChatPendingQueue";
 
 const queued = (id: string, text: string) => ({ privateChat: false, modelProfileId: "test-model", thinkingLevel: "medium", runOptions: {}, files: [], id, text, createdAt: "2026-08-17T00:00:00Z", pins: [] });
@@ -99,10 +99,10 @@ it("says why Send now is unavailable: the running reply, or what to reconnect", 
   expect(screen.getByRole("menuitem", { name: "Send queued message now Reconnect the workspace folder to send messages" })).toBeVisible();
 });
 
-it("offers the next message after a stopped reply held the queue", async () => {
+it("offers the next message after a failed reply held the queue", async () => {
   const user = userEvent.setup();
   const props = handlers();
-  const { rerender } = render(<ChatPendingQueue models={[]} {...props} holdReason={REPLY_STOPPED} queued={[queued("q1", "First"), queued("q2", "Second")]} />);
+  const { rerender } = render(<ChatPendingQueue models={[]} {...props} holdReason={REPLY_FAILED} queued={[queued("q1", "First"), queued("q2", "Second")]} />);
   await user.click(screen.getByRole("button", { name: "Send next now" }));
   expect(props.onSendNow).toHaveBeenCalledWith("q1");
   // Nothing to offer while the message cannot go: offline, or while a reply runs.
@@ -112,22 +112,20 @@ it("offers the next message after a stopped reply held the queue", async () => {
   expect(screen.queryByRole("button", { name: "Send next now" })).toBeNull();
 });
 
-it("says queued messages were kept after a stopped or failed reply only while one is queued, in both languages", async () => {
+it("says queued messages were kept after a failed reply only while one is queued, in both languages", async () => {
   // The notice's own words, without the Send next now button beside them.
   const hold = () => screen.getByRole("status").firstElementChild?.textContent;
-  const { rerender } = render(<ChatPendingQueue models={[]} {...handlers()} holdReason={REPLY_STOPPED} queued={[queued("q1", "First")]} />);
-  expect(hold()).toBe("Response stopped. Queued messages were kept.");
+  const { rerender } = render(<ChatPendingQueue models={[]} {...handlers()} holdReason={REPLY_FAILED} queued={[queued("q1", "First")]} />);
+  expect(hold()).toBe("Response failed. Queued messages were kept.");
   // The last queued message removed: nothing is left to keep.
-  rerender(<ChatPendingQueue models={[]} {...handlers()} holdReason={REPLY_STOPPED} queued={[]} />);
-  expect(hold()).toBe("Response stopped.");
   rerender(<ChatPendingQueue models={[]} {...handlers()} holdReason={REPLY_FAILED} queued={[]} />);
   expect(hold()).toBe("Response failed.");
   await act(async () => { await i18n.changeLanguage("ko"); });
   try {
-    rerender(<ChatPendingQueue models={[]} {...handlers()} holdReason={REPLY_STOPPED} queued={[]} />);
-    expect(hold()).toBe("응답을 중지했습니다.");
-    rerender(<ChatPendingQueue models={[]} {...handlers()} holdReason={REPLY_STOPPED} queued={[queued("q1", "First")]} />);
-    expect(hold()).toBe("응답을 중지했습니다. 대기 중인 메시지는 유지되어 있습니다.");
+    rerender(<ChatPendingQueue models={[]} {...handlers()} holdReason={REPLY_FAILED} queued={[]} />);
+    expect(hold()).toBe("응답하지 못했습니다.");
+    rerender(<ChatPendingQueue models={[]} {...handlers()} holdReason={REPLY_FAILED} queued={[queued("q1", "First")]} />);
+    expect(hold()).toBe("응답하지 못했습니다. 대기 중인 메시지는 유지되어 있습니다.");
     rerender(<ChatPendingQueue models={[]} {...handlers()} holdReason={REPLY_FAILED} queued={[]} />);
     expect(hold()).toBe("응답하지 못했습니다.");
   } finally {
@@ -151,84 +149,4 @@ it("moves focus to the next row, then to the message, when a row's menu removes 
   rerender(<ChatPendingQueue models={[]} {...props} queued={[]} />);
   await waitFor(() => expect(composer).toHaveFocus());
   composer.remove();
-});
-
-it("offers one-click Steer on steerable queued items while running and guards double-clicks while in flight", async () => {
-  const user = userEvent.setup();
-  let resolveSteer!: (sent: boolean) => void;
-  const onSteer = vi.fn(() => new Promise<boolean>((resolve) => { resolveSteer = resolve; }));
-  render(
-    <ChatPendingQueue
-      models={[]}
-      {...handlers()}
-      canSendNow={false}
-      canSteerNow
-      onSteer={onSteer}
-      queued={[queued("q1", "Focus on free cash flow"), queued("q2", "Compare peers")]}
-    />,
-  );
-  const steerButtons = screen.getAllByRole("button", { name: "Guide current reply" });
-  expect(steerButtons).toHaveLength(2);
-  await user.click(steerButtons[0]!);
-  expect(onSteer).toHaveBeenCalledExactlyOnceWith("q1");
-  expect(steerButtons[0]!).toHaveAttribute("aria-busy", "true");
-  expect(steerButtons[0]!).toBeDisabled();
-  expect(steerButtons[1]!).toBeDisabled();
-  await user.click(steerButtons[0]!);
-  expect(onSteer).toHaveBeenCalledOnce();
-  await act(async () => { resolveSteer(false); });
-  await waitFor(() => expect(steerButtons[0]!).not.toBeDisabled());
-});
-
-it("blocks steering on queued items that carry files, pins, selected work, as-of date, or deep research", async () => {
-  const user = userEvent.setup();
-  const onSteer = vi.fn();
-  const blockedItems = [
-    { ...queued("q-file", "Check attachment"), files: [{ type: "file" as const, filename: "q3.pdf", mediaType: "application/pdf", url: "data:application/pdf;base64,AA==" }] },
-    { ...queued("q-pin", "Check pin"), pins: [{ kind: "lens" as const, recordId: "r1", revisionId: "v1", objectId: "o1", spanId: null, label: "Margin note" }] },
-    { ...queued("q-work", "Check chart"), selectedArtifact: { artifact_id: "a1", revision: 1 } },
-    { ...queued("q-asof", "Historical view"), asOf: "2026-01-15" },
-    { ...queued("q-deep", "Go deep"), deepResearch: { kind: "request" as const, request: { minutes: 30 as const } } },
-    { ...queued("q-private", "Memory-off note"), privateChat: true },
-  ];
-  render(
-    <ChatPendingQueue
-      models={[]}
-      {...handlers()}
-      canSendNow={false}
-      canSteerNow
-      activePrivateChat={false}
-      onSteer={onSteer}
-      queued={blockedItems}
-    />,
-  );
-  expect(screen.queryByRole("button", { name: "Guide current reply" })).toBeNull();
-  for (let index = 0; index < blockedItems.length; index += 1) {
-    await openActions(user, index);
-    const menuItem = screen.getByRole("menuitem", { name: /Guide current reply/ });
-    expect(menuItem).toHaveAttribute("aria-disabled", "true");
-    expect(menuItem).toHaveTextContent(/Attachments, references, or deep research queue for the next turn/);
-    await user.keyboard("{Escape}");
-  }
-  expect(onSteer).not.toHaveBeenCalled();
-});
-
-it("disables Edit on a queued row while its steer is in flight", async () => {
-  const user = userEvent.setup();
-  render(
-    <ChatPendingQueue
-      models={[]}
-      {...handlers()}
-      canSendNow={false}
-      canSteerNow
-      steeringId="q1"
-      onSteer={vi.fn()}
-      queued={[queued("q1", "Focus on free cash flow"), queued("q2", "Compare peers")]}
-    />,
-  );
-  await openActions(user, 0);
-  expect(screen.getByRole("menuitem", { name: "Edit queued message" })).toHaveAttribute("aria-disabled", "true");
-  await user.keyboard("{Escape}");
-  await openActions(user, 1);
-  expect(screen.getByRole("menuitem", { name: "Edit queued message" })).not.toHaveAttribute("aria-disabled", "true");
 });

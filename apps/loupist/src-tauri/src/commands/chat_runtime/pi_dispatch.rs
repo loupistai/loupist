@@ -1,7 +1,6 @@
 //! Pi RPC handling for one Chat turn. The chat loop keeps select, cancellation,
 //! and the provider watchdog; this module applies one provider payload.
 use super::answer::AnswerStream;
-use super::controls::{ControlBinding, PiControls};
 use super::progress::emit_chat_phase;
 use super::*;
 
@@ -20,9 +19,6 @@ pub(super) struct PiRpcTurn<'a> {
     pub aborted: &'a mut bool,
     pub terminal_completion_claimed: &'a mut bool,
     pub failure: &'a mut Option<String>,
-    pub controls: &'a mut PiControls,
-    pub control_binding: &'a ControlBinding<'a>,
-    pub instructions: &'a mut Vec<AcceptedChatControl>,
     pub first_text_ms: &'a mut Option<u64>,
     pub answer_text_ms: &'a mut Option<u64>,
     pub generation_ms: &'a mut Option<u64>,
@@ -54,9 +50,6 @@ pub(super) async fn apply_pi_rpc(turn: PiRpcTurn<'_>, payload: &Value) -> PiRpcS
         aborted,
         terminal_completion_claimed,
         failure,
-        controls,
-        control_binding,
-        instructions,
         first_text_ms,
         answer_text_ms,
         generation_ms,
@@ -78,17 +71,6 @@ pub(super) async fn apply_pi_rpc(turn: PiRpcTurn<'_>, payload: &Value) -> PiRpcS
         resumed,
     } = turn;
     let mut arm_commentary = false;
-    if let Some(control) = controls.observe_boundary(payload) {
-        let offset = super::answer::instruction_boundary(content);
-        match control_binding.deliver(control, offset) {
-            Ok(receipt) => instructions.push(receipt),
-            Err(error) => {
-                *failure = Some(error.message);
-                let _ = pi.abort().await;
-                return PiRpcStep::Break;
-            }
-        }
-    }
     match payload.get("type").and_then(Value::as_str) {
         Some("message_start") => {
             let mut answer = AnswerStream {
@@ -468,9 +450,6 @@ pub(super) async fn apply_pi_rpc(turn: PiRpcTurn<'_>, payload: &Value) -> PiRpcS
                         )
                         .is_none() =>
                 {
-                    // Settlement ends delivery for the old prompt. The new
-                    // host prompt must never acknowledge a pending user steer.
-                    std::mem::take(controls).reject_remaining(control_binding);
                     return PiRpcStep::RecoverLengthTool;
                 }
                 Err(message) => *failure = Some(message.into()),
@@ -479,12 +458,7 @@ pub(super) async fn apply_pi_rpc(turn: PiRpcTurn<'_>, payload: &Value) -> PiRpcS
         }
         Some("response") => {
             if let Some(request_id) = payload.get("id").and_then(Value::as_u64) {
-                if let Some(control) = controls.response(payload) {
-                    control_binding.reject(
-                        control,
-                        "Pi did not queue the instruction for model context",
-                    );
-                } else if request_id == prompt_request_id
+                if request_id == prompt_request_id
                     && payload.get("success").and_then(Value::as_bool) == Some(false)
                 {
                     // A provider-controlled error may echo request or

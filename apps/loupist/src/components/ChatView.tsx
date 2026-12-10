@@ -259,8 +259,8 @@ export function ChatView({
     return retained ? { kind: "evidence", evidence: retained } : undefined;
   }, []));
   const submission = useChatSubmission({
-    bridge, chat, loupist, threads, activeThread, activeThreadId, messages: run.messages, isRunning: run.isRunning, stopping: run.localIsStopping,
-    memorySaving: Boolean(run.saving), submit: run.submit, steer: run.steer,
+    bridge, chat, loupist, threads, activeThread, activeThreadId, messages: run.messages, isRunning: run.isRunning,
+    submit: run.submit,
     retryLast: run.retryLast, replaceThread: run.replaceThread, deepSkillEnabled: catalog.deepSkillEnabled,
     onOpenChat: (threadId) => { void open({ kind: "chat", threadId }); },
     onCreateThread, onWaitForMemory, knowledgePins, selectedArtifact, onConsumeSelectedArtifact, onConsumeKnowledgePins,
@@ -283,11 +283,6 @@ export function ChatView({
   const selectedThinkingLevel = modelSelection.thinking_level;
   const selectedRunOptions = modelSelection.run_options;
   const composerModels = useMemo(() => visibleCatalogModels(modelCatalog), [modelCatalog]);
-  const selectedModel = useMemo(
-    () => composerModels.find((model) => model.id === selectedModelProfileId),
-    [composerModels, selectedModelProfileId],
-  );
-  const supportsSteering = run.runSupportsSteering ?? selectedModel?.supports_steering ?? true;
   const composerProviders = useMemo(() => modelCatalog?.providers ?? [], [modelCatalog]);
   const accountConnected = hasAiAccount(modelCatalog);
   const runOptionsKey = JSON.stringify(selectedRunOptions);
@@ -572,7 +567,6 @@ export function ChatView({
     onConnectAccount={onOpenModelSettings ? openModelSettings : undefined}
     onOpenFollowing={onOpenFollowing}
     timeline={activeThread?.timeline}
-    pendingSteers={submission.pendingSteers}
     home={activeThread?.home}
     offerQuestions={!(draft?.asOf && knowledgePins.some((pin) => pin.kind === "journal"))}
     run={runStatus}
@@ -581,7 +575,6 @@ export function ChatView({
     mentionSkills={catalog.composerSkills}
     mentionPlugins={catalog.composerPlugins}
     bridge={bridge}
-    onEditUser={submission.editUser}
     versions={activeThreadVersions}
     recoveryVersionId={activeThread?.recovery_version_id}
     onSwitchVersion={run.isRunning || run.replySaving || !activeThread?.id ? undefined : submission.switchVersion}
@@ -655,11 +648,7 @@ export function ChatView({
               moveVisibleQueuedItem(items, id, offset, researchQueue?.starting?.id)
             ))}
             onSendNow={submission.sendQueuedNow}
-            onSteer={submission.steerQueued}
             canSendNow={!run.isRunning && workspaceAvailable && selectedModelAvailable}
-            canSteerNow={supportsSteering && run.isRunning && !submission.waitingForSteerRun && !submission.pendingSteering && !run.localIsStopping && !run.saving && online && workspaceAvailable && selectedModelAvailable}
-            activePrivateChat={!(activeThread.use_memory && activeThread.update_memory)}
-            steeringId={submission.steeringQueuedId ?? null}
             blockedReason={run.isRunning ? undefined : !workspaceAvailable ? t("chatView.reconnectTheWorkspaceFolderToSendMessages") : !selectedModelAvailable ? t("chatComposer.connectAModelProvider") : undefined}
             offline={!online}
           />
@@ -678,52 +667,37 @@ export function ChatView({
         ) : null}
 
         {modelNotice ? <ModelNoticeLine notice={modelNotice} onChange={() => { onAcknowledgeModelNotice?.(modelNotice.id); if (noAccount) connectAccount(); else setModelMenuRequest((value) => value + 1); }} onDismiss={() => { onAcknowledgeModelNotice?.(modelNotice.id); focusComposerOnceGone(); }} /> : null}
-        {submission.isEditingHere && submission.editing ? <p className="chat-editing-note" role="status">
-          <span>{t("chatBranch.editing")}</span>
-          {submission.editing.attachmentError ? <>
-            <span role="alert">{submission.editing.attachmentError}</span>
-            <button type="button" onClick={submission.retryEditAttachments}>{t("chatWorkingContext.tryAgain")}</button>
-          </> : null}
-          <button type="button" onClick={submission.cancelEditing}>{t("chatBranch.cancel")}</button>
-        </p> : null}
-        {draftSaveError && !submission.isEditingHere ? <p className="chat-draft-error" role="alert">{draftSaveError.message}</p> : null}
+        {draftSaveError ? <p className="chat-draft-error" role="alert">{draftSaveError.message}</p> : null}
         <ChatComposer
-          key={submission.isEditingHere && submission.editing ? `${viewKey}:edit:${submission.editing.editToken}` : viewKey}
-          surface={activeThread?.home ? "bot" : "session"}
-          attachmentDraft={submission.isEditingHere && submission.editing ? submission.editing.draft : draft}
+          key={viewKey}
+          attachmentDraft={draft}
           placeholder={[...loupist.name].length > 24 ? t("chatComposer.askYourLoupist") : t("chatComposer.askLoupistToAddContextForCommands", { loupistName: loupist.name })}
-          prompt={submission.isEditingHere && submission.editing ? submission.editing.prompt : submission.prompt}
+          prompt={submission.prompt}
           privateChat={submission.privateChat}
           isRunning={run.isRunning}
           isSaving={Boolean(run.saving)}
           isStopping={run.localIsStopping || Boolean(run.activeRecoveredRun?.abort_requested)}
           error={queuedErrorVisible ? null : run.error}
-          sendDisabledReason={activeThread?.research_handoff?.status === "created" ? t("link.queued") : !workspaceAvailable ? t("chatView.reconnectTheWorkspaceFolderToSendMessages") : submission.isEditingHere && submission.editing?.loadingAttachments ? t("workspaceFiles.opening") : submission.isEditingHere && run.isRunning ? t("chatMessageCard.afterCurrentReply") : undefined}
+          sendDisabledReason={activeThread?.research_handoff?.status === "created" ? t("link.queued") : !workspaceAvailable ? t("chatView.reconnectTheWorkspaceFolderToSendMessages") : undefined}
           streamAnnouncement={run.streamAnnouncement}
-          pendingSteering={submission.pendingSteering}
-          waitingForSteerRun={submission.waitingForSteerRun}
-          steerAnnouncement={submission.steerAnnouncement}
-          unsentSteer={submission.unsentSteer}
-          onRestoreSteer={submission.restoreSteer}
-          onDismissSteer={submission.dismissSteer}
           models={composerModels}
           providers={composerProviders}
           modelSelection={composerSelection}
           skills={catalog.composerSkills}
           plugins={catalog.composerPlugins}
-          selectedArtifact={submission.isEditingHere ? undefined : selectedArtifact}
-          onClearSelectedArtifact={submission.isEditingHere ? undefined : onClearSelectedArtifact}
-          knowledgePins={submission.isEditingHere ? [] : knowledgePins}
-          chips={submission.isEditingHere && submission.editing ? (submission.editing.draft.chips ?? NO_CHIPS) : (draft?.chips ?? NO_CHIPS)}
-          onChipsChange={submission.isEditingHere ? submission.setEditChips : (chips: ComposerChip[]) => onChipsChange?.(chips)}
+          selectedArtifact={selectedArtifact}
+          onClearSelectedArtifact={onClearSelectedArtifact}
+          knowledgePins={knowledgePins}
+          chips={draft?.chips ?? NO_CHIPS}
+          onChipsChange={(chips: ComposerChip[]) => onChipsChange?.(chips)}
           onSearchContext={catalog.searchContext}
-          onAddKnowledgePin={submission.isEditingHere ? undefined : onAddKnowledgePin}
+          onAddKnowledgePin={onAddKnowledgePin}
           mapScreenshot={catalog.mapScreenshot}
           readClipboardImage={() => bridge.clipboardReadImage()}
           evidenceSources={catalog.evidenceSources}
-          onSelectArtifact={submission.isEditingHere ? undefined : onSelectArtifact}
-          onRemoveKnowledgePin={submission.isEditingHere ? undefined : onRemoveKnowledgePin}
-          onPromptChange={submission.isEditingHere ? submission.setEditPrompt : submission.setPrompt}
+          onSelectArtifact={onSelectArtifact}
+          onRemoveKnowledgePin={onRemoveKnowledgePin}
+          onPromptChange={submission.setPrompt}
           onPrivateChatChange={submission.setPrivateChatChoice}
           onModelSelectionChange={onModelSelectionChange}
           modelName={modelName}
@@ -731,20 +705,19 @@ export function ChatView({
           noAccount={noAccount}
           onChooseDefault={chooseDefault}
           onSend={(next, files, draftText, deepResearch, submittedChips) => submission.send(next, files, { draftText, submittedChips, ...(deepResearch ? { deepResearch: { kind: "request", request: deepResearch } } : {}) })}
-          onFollowUp={submission.isEditingHere ? () => false : submission.enqueueFollowUp}
+          onFollowUp={submission.enqueueFollowUp}
           deepResearchDefaultMinutes={memoryDefaults?.deep_research_minutes}
           onAbort={run.abortActiveRun}
           onOpenModelSettings={onOpenModelSettings ? (noAccount ? connectAccount : openModelSettings) : undefined}
           onOpenUsage={openUsage}
           openModelMenuSignal={modelMenuRequest}
-          asOf={submission.isEditingHere && submission.editing ? submission.editing.asOf : draft?.asOf}
-          onAsOfChange={submission.isEditingHere ? submission.setEditAsOf : onAsOfChange}
+          asOf={draft?.asOf}
+          onAsOfChange={onAsOfChange}
           incomingFiles={incomingFiles?.composerKey === viewKey ? incomingFiles : undefined}
           onIncomingFilesTaken={takeIncomingFiles}
           layerOpen={activitySheet.open && activitySheet.placement === "overlay"}
           skillsLoaded={catalog.composerSkillsLoaded}
           blockedSendReason={configurationError}
-          supportsSteering={supportsSteering}
         />
         </div>
         </div>

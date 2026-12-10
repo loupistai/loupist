@@ -1,5 +1,6 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { pauseFailingChat } from "../mockChatFixture";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { newChatButton, openApp } from "../renderApp";
 
@@ -7,8 +8,8 @@ const composer = () => screen.getByRole("textbox", { name: "Message Loupist" });
 
 it("holds an explicit Send when the admitted outbox retry fails while another chat is visible", async () => {
   const user = userEvent.setup();
-  const bridge = new MockLoupistBridge({ delay_ms: 8000 });
-  const requests = vi.spyOn(bridge, "chatSend");
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const { release, requests } = pauseFailingChat(bridge);
   try {
     await openApp(bridge);
     await user.type(composer(), "First long reply");
@@ -17,8 +18,8 @@ it("holds an explicit Send when the admitted outbox retry fails while another ch
     await user.type(composer(), "Earlier queued instruction");
     await user.click(screen.getByRole("button", { name: "Queue next" }));
     await screen.findByText("Earlier queued instruction");
-    await user.click(screen.getByRole("button", { name: "Stop response" }));
-    await screen.findByText("Response stopped. Queued messages were kept.");
+    await act(async () => { release(); });
+    await screen.findByText("Response failed. Queued messages were kept.");
     expect(requests).toHaveBeenCalledOnce();
     bridge.setStreamDelay(0);
     let releaseWrite!: () => void;
@@ -28,7 +29,7 @@ it("holds an explicit Send when the admitted outbox retry fails while another ch
       await write;
       return nativeWrite(request);
     });
-    await user.type(composer(), "Explicit message after Stop");
+    await user.type(composer(), "Explicit message after failure");
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(pref).toHaveBeenCalledOnce());
     let fail!: () => void;
@@ -62,7 +63,7 @@ it("holds an explicit Send when the admitted outbox retry fails while another ch
     await waitFor(() => expect(streamingReply()?.textContent ?? "").not.toContain(partial));
     await act(async () => { fail(); });
     await user.click(screen.getByRole("button", { name: "How should we read the margin decline?" }));
-    await screen.findByText(/The response could not be completed\. Try again/);
+    await waitFor(() => expect(screen.getAllByText(/The response could not be completed\. Try again/)).toHaveLength(2));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Stop response" })).toBeNull());
     await screen.findByRole("button", { name: "Send" });
     await act(async () => { releaseWrite(); });
@@ -73,6 +74,6 @@ it("holds an explicit Send when the admitted outbox retry fails while another ch
       "Earlier queued instruction",
     ]);
   } finally {
-    bridge.setStreamDelay(0);
+    release();
   }
 });

@@ -19,7 +19,6 @@
     "modelSetup": "모델 설정",
     "openSettings": "설정 열기",
     "reconnectTheWorkspaceFolderToSendMessages": "메시지를 보내려면 작업 폴더를 다시 연결하십시오",
-    "responseStoppedQueuedMessagesWereKept": "응답을 중지했습니다. 대기 중인 메시지는 유지되어 있습니다.",
     "responseFailedQueuedMessagesWereKept": "응답하지 못했습니다. 대기 중인 메시지는 유지되어 있습니다.",
     "chartRange": "선택한 차트 범위: {{start}}~{{end}}.",
     "withChartRange": "{{text}}\n\n선택한 차트 범위: {{start}}~{{end}}.",
@@ -73,19 +72,13 @@
     "manageSkillsTools": "스킬 및 도구 관리",
     "memory": "기억",
     "sendNext": "다음 턴 대기",
-    "steerPlaceholder": "진행 중인 답변에 지시하기…",
-    "guideThisResponse": "지금 전달",
-    "steerShort": "지금 전달",
     "queueShort": "다음 턴 대기",
-    "queueOnlyWithContext": "첨부·참조가 있어 다음 답변으로 예약됩니다",
-    "queueOnlyUnsupportedSteer": "이 모델은 답변 중 보낸 메시지를 다음 턴으로 예약합니다",
     "stopResponse": "응답 중지",
     "send": "보내기",
     "messageLoupist": "Loupist에게 메시지",
     "askLoupistToAddContextForCommands": "{{loupistName}}에게 메시지",
     "askYourLoupist": "Loupist에게 메시지",
     "manageSkillsAndConnections": "스킬 및 연결 관리",
-    "useSendNextToIncludeAttachedFilesOrReferences": "첨부 파일과 참고 자료는 다음 턴에 보낼 수 있습니다.",
     "theSelectedModelDoesNotAcceptImages": "선택한 모델은 이미지를 지원하지 않습니다.",
     "selectedWork": "선택한 작업",
     "addedToThisMessage": "메시지에 추가됨",
@@ -94,9 +87,7 @@
     "chooseAThinkingLevel": "추론 수준 선택",
     "chooseAModel": "모델 선택",
     "sendNextDetail": "다음 턴에 보내도록 대기합니다",
-    "guideThisResponseDetail": "진행 중인 답변에 지금 전달합니다",
-    "waitingForReplyToStart": "답변이 시작되기를 기다리는 중…",
-    "runHelp": "{{send}}: 지금 전달합니다. {{guide}}: 다음 턴 대기합니다. {{newline}}: 줄을 바꿉니다.",
+    "runHelp": "{{send}} 키를 누르면 다음 턴 대기열에 메시지를 추가합니다. {{newline}} 키를 누르면 줄을 바꿉니다.",
     "shortcutMove": "이동",
     "shortcutSelect": "선택",
     "shortcutClose": "닫기",
@@ -137,7 +128,8 @@
     "attachmentTooLarge": "파일은 하나에 25 MB까지 보낼 수 있습니다. 큰 파일을 빼고 다시 보내십시오.",
     "draftSaveFailed": "초안을 저장하지 못했습니다. 창을 닫지 말고 다시 시도하십시오.",
     "draftTooLarge": "초안 크기가 저장 한도를 넘었습니다. 내용을 줄이거나 큰 참고 항목을 빼십시오.",
-    "draftReadFailed": "저장된 봇 초안을 열지 못했습니다. 다시 시도하십시오."
+    "draftReadFailed": "저장된 봇 초안을 열지 못했습니다. 다시 시도하십시오.",
+    "queuePlaceholder": "다음 턴에 보낼 메시지…"
   },
   "chatConversation": {
     "conversation": "대화",
@@ -147,6 +139,7 @@
     "addToQuestion": "질문에 추가"
   },
   "chatMessageCard": {
+    "edit": "편집",
     "modelRequests_other": "모델 요청 {{formattedCount}}회",
     "tokenUsageUnavailable": "토큰 사용량을 확인할 수 없습니다",
     "previewUnavailable": "미리보기를 사용할 수 없습니다",
@@ -169,9 +162,6 @@
     "answerMenu": "이 답변의 다른 작업",
     "copyMarkdown": "마크다운으로 복사",
     "copied": "복사했습니다",
-    "afterCurrentReply": "현재 답변이 끝나면 사용할 수 있습니다.",
-    "editMessage": "메시지 편집",
-    "edit": "편집",
     "couldNotCopySelectTheAnswerToCopyIt": "복사하지 못했습니다. 답변을 선택해 복사하십시오.",
     "empty_reply": "모델이 답변을 반환하지 않았습니다. 다시 시도하거나 요청을 바꾸십시오.",
     "provider_error": "AI 서비스가 답변하지 못했습니다. 설정에서 AI 서비스를 확인한 뒤 다시 시도하십시오.",
@@ -222,15 +212,6 @@
     "default": "기본값",
     "noAccount": "연결된 AI 계정 없음"
   },
-  "chatSteer": {
-    "queuedMeta": "대기 중 · 다음 단계에 반영",
-    "restoredNotice": "답변이 먼저 끝나 반영되지 않아 입력창에 되돌렸습니다.",
-    "unsentNotice": "답변이 먼저 끝나 전달되지 않음: {{text}}",
-    "restoreAction": "되돌리기",
-    "dismissAction": "닫기",
-    "queuedAnnouncement": "지시 대기 중",
-    "deliveredAnnouncement": "지시 반영됨"
-  },
   "chatPendingQueue": {
     "pendingChatInstructions": "대기 중인 대화 지침",
     "messageActions": "대기 메시지 동작",
@@ -241,8 +222,6 @@
     "saveQueuedMessage": "대기 중인 메시지 저장",
     "cancelEdit": "편집 취소",
     "sendQueuedMessageNow": "대기 중인 메시지 지금 보내기",
-    "steerQueuedMessage": "진행 중인 답변에 지금 전달",
-    "steerBlockedContext": "첨부·참조·딥 리서치는 다음 답변으로 전송됩니다",
     "sendNextNow": "다음 메시지 보내기",
     "waitsUntilTheCurrentResponseFinishes": "현재 응답이 끝날 때까지 대기",
     "waitsUntilOnline": "다시 연결될 때까지 대기",
@@ -1770,9 +1749,6 @@
   "chatBranch": {
     "earlierVersion": "이전 버전",
     "laterVersion": "이후 버전",
-    "editing": "메시지를 고치는 중입니다. 보내도 이전 버전은 남습니다.",
-    "cancel": "취소",
-    "couldNotEdit": "메시지를 고치지 못했습니다. 다시 시도하십시오.",
     "couldNotSwitch": "그 버전을 표시하지 못했습니다. 다시 시도하십시오."
   },
   "skillBlurb": {

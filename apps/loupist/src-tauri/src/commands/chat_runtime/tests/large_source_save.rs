@@ -42,14 +42,8 @@ async fn large_source_save_during_deep_turn() {
         };
         let reader_chat = crate::commands::tests::chat("research-peer", owner, now_ms());
         state.store.create_chat(&reader_chat).unwrap();
-        let (control, _) = chat_control_channel();
         let lease = state
-            .register_chat_run(
-                "deep-reader".into(),
-                owner.clone(),
-                reader_chat.id.clone(),
-                control,
-            )
+            .register_chat_run("deep-reader".into(), owner.clone(), reader_chat.id.clone())
             .unwrap();
         let mut capture = ToolCapture::for_chat("peer-answer".into());
         capture.chat_run_id = Some("deep-reader".into());

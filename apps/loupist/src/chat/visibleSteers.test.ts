@@ -21,19 +21,14 @@ it("slices Hangul and emoji at UTF-8 byte boundaries", () => {
 });
 
 it("uses the finalized message-ID offsets and preserves the bubble key from waiting to saved", () => {
-  const queued = { clientId: "client", runId: "run", text: instruction.prompt, createdAt: at };
   const live = { ...answer, id: "local-answer", run_id: "run", status: "streaming" as const };
   const expected = [
     ["answer-key/before/steer:client", before],
     ["steer:client", instruction.prompt],
     ["answer-key", after],
   ];
-  const waiting = buildDisplayTimeline([{ ...live, content: before }], ["answer-key"], undefined, [queued]);
-  expect(read(waiting)).toEqual([expected[0], expected[1], ["answer-key", ""]]);
-  expect(waiting[1]?.kind).toBe("pending_steer");
-  expect(waiting[2]).toMatchObject({ kind: "answer_segment", slice: { isFinalSegment: true } });
   const delivered = { ...live, delivered_instructions: [instruction] };
-  expect(read(buildDisplayTimeline([delivered], ["answer-key"], undefined, [queued]))).toEqual(expected);
+  expect(read(buildDisplayTimeline([delivered], ["answer-key"]))).toEqual(expected);
 
   const draft = { ...instruction, steering: { ...instruction.steering, answerByteOffset: offset + 1 } };
   const complete = { ...answer, delivered_instructions: [draft], steering_offsets: { [instruction.message_id]: offset } };
@@ -49,9 +44,8 @@ it("uses the finalized message-ID offsets and preserves the bubble key from wait
 it("keeps delivery order at a shared byte boundary and draws no empty prose before a zero-offset steer", () => {
   const first = { ...instruction, steering: { ...instruction.steering, answerByteOffset: 0 } };
   const second = { ...first, message_id: "second", steering: { ...first.steering, clientId: "second-client" } };
-  const live = { ...answer, id: "live", run_id: "run", delivered_instructions: [first] };
-  const pending = { clientId: "second-client", runId: "run", text: second.prompt, createdAt: at, receipt: second };
-  const entries = buildDisplayTimeline([live], ["answer-key"], undefined, [pending]);
+  const live = { ...answer, id: "live", run_id: "run", delivered_instructions: [first, second] };
+  const entries = buildDisplayTimeline([live], ["answer-key"]);
   expect(entries.map(entry => entry.key)).toEqual(["steer:client", "steer:second-client", "answer-key"]);
   const [prefix, bubble] = buildDisplayTimeline([{ ...live, progress: { startedAtMs: 1, finishedAtMs: null, items: [] } }], ["answer-key"]);
   expect(prefix).toMatchObject({ kind: "answer_segment", slice: { text: "", isFinalSegment: false, first: true } });
@@ -62,4 +56,15 @@ it("keeps a legacy steer in saved message order", () => {
   const legacy: ChatMessage = { role: "user", id: "legacy", content: instruction.prompt, created_at: at, steer: true };
   const entries = buildDisplayTimeline([legacy, answer], ["legacy", "answer"]);
   expect(entries.map(entry => [entry.kind, entry.key])).toEqual([["message", "legacy"], ["message", "answer"]]);
+});
+
+it("keeps the whole recovered placeholder or Unicode answer when a historical offset is stale", () => {
+  const receipt = { ...instruction, steering: { ...instruction.steering, answerByteOffset: 1 } };
+  const user = deliveredSteerMessage(receipt);
+  for (const recovered of [answer, { ...answer, status: "aborted" as const, content: "Response stopped." }]) {
+    const entries = buildDisplayTimeline([user, recovered], [user.id, answer.id]);
+    expect(entries.map(entry => [entry.kind, entry.message.content])).toEqual([
+      ["message", receipt.prompt], ["message", recovered.content],
+    ]);
+  }
 });

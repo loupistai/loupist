@@ -1,10 +1,9 @@
 /** Preview scenarios, in the capture order `src/preview/scenarios.ts` assembles. */
 import { prepareFixture, previewKo } from "../fixtures";
 import { prepareMorningFixture, writtenEarlier } from "../fixtures/morning";
-import { asSession, base, click, hasLayout, messagesRendered, select, submitPrompt, until, type PreviewScenario } from "./kit";
+import { asSession, base, hasLayout, messagesRendered, select, submitPrompt, until, type PreviewScenario } from "./kit";
 
-import type { ChatControlReceipt, ChatStreamEvent, StreamObserver } from "../../types";
-import { executionModelLock } from "../../bridge/mock/models";
+import type { ChatControlReceipt } from "../../types";
 
 const steerText = () => previewKo() ? "새 생산라인만 봐 줘." : "Focus on the new line only.";
 const preSteer = () => previewKo() ? "한울정밀 영업이익률은 14.8%입니다." : "Hanul Precision’s operating margin was 14.8%.";
@@ -156,53 +155,6 @@ export const chatScenarios: PreviewScenario[] = [
     await prepareFixture(bridge, "answer");
     asSession(bridge);
     Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => false });
-  } },
-  { ...base("chat-steer-queued", "Guidance waits in the timeline while a follow-up is queued", () =>
-    select('[data-steer-state="queued"] .steer-meta') && select('.chat-pending-card'), async (root) => {
-    await submitPrompt(root);
-    const composer = await until(() => root.querySelector<HTMLTextAreaElement>("textarea[data-chat-composer]"), "Composer did not appear");
-    const type = (text: string) => {
-      composer.focus();
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(composer, text);
-      composer.dispatchEvent(new Event("input", { bubbles: true }));
-    };
-    await until(() => select(".message.assistant.streaming .message-content"), "The streamed answer did not appear");
-    type(steerText());
-    await click("[data-composer-steer]", root);
-    await until(() => select('[data-steer-state="queued"]'), "The pending steer did not appear");
-    type(previewKo() ? "다음에는 경쟁사와 비교해 줘." : "Then compare it with Morrow Components.");
-    await click(".composer-queue-action", root);
-    await until(() => select(".chat-pending-card"), "The follow-up did not queue");
-  }), setup: async (bridge) => {
-    await prepareFixture(bridge, "streaming");
-    asSession(bridge);
-    let observer: StreamObserver<ChatStreamEvent> | undefined;
-    bridge.chatSend = async (request, onEvent) => {
-      if (observer) throw { code: "conflict", message: "Fixture keeps the queued follow-up." };
-      observer = onEvent;
-      observer({ type: "started", run_id: request.run_id });
-      observer({ type: "delta", run_id: request.run_id, text: preSteer() });
-      return { run_id: request.run_id };
-    };
-    bridge.chatSteer = (request) => new Promise((resolve) => {
-      const run_id = request.expected_run_id;
-      const receipt = steerReceipt(request.client_id, run_id, request.prompt);
-      window.addEventListener("preview:deliver-steer", () => {
-        observer?.({ type: "instruction", run_id, receipt });
-        observer?.({ type: "delta", run_id, text: "\n\n" + postSteer() });
-        resolve(receipt);
-      }, { once: true });
-      window.addEventListener("preview:complete-steer", async () => {
-        observer?.({
-          type: "completed", run_id, message_id: steerAnswerId, created_at: receipt.created_at,
-          final_text: preSteer() + "\n\n" + postSteer(), steering_offsets: { [steerMessageId]: byteOffset() },
-          execution_model: executionModelLock(await bridge.modelCatalogGet(), "", "medium", {}),
-          agent_harness: { schema: "loupist-harness/1", mode: "chat", skill_ids: [], capability_ids: [], digest: "a".repeat(64) },
-          lens_receipts: [], tool_refusals: [], host_composed: false,
-          performance: { totalMs: 500, setupMs: 100, generationMs: 400, sessionCache: "warm", inputTokens: 100, outputTokens: 50, cacheReadTokens: 0, cacheWriteTokens: 0 },
-        });
-      }, { once: true });
-    });
   } },
   { ...base("chat-steer-ordered", "A saved instruction sits between the answer segments", () =>
     select('[data-answer-segment="prefix"] .message-content') && select('[data-steer-state="delivered"]') && select('[data-answer-segment="final"] .message-content'),

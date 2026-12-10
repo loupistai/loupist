@@ -639,7 +639,7 @@ it.each([false, true])("shows a save failure without promising retention (placeh
 
 it("uses the regular user bubble for a legacy instruction and omits editing", () => {
   const steer: ChatMessage = { id: "steer", role: "user", status: "complete", content: "Focus on margins", created_at: "2026-10-10T00:00:00Z", steer: true };
-  const { view } = renderAnswer(steer, { onEditUser: vi.fn() });
+  const { view } = renderAnswer(steer, {});
   const bubble = view.container.querySelector("article.message.user");
   expect(bubble).toHaveAttribute("data-steer-state", "delivered");
   expect(bubble).toHaveTextContent(steer.content);

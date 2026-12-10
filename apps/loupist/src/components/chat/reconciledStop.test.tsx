@@ -32,7 +32,7 @@ function thread(id: string): ChatThread {
 
 describe("reconciled Stop", () => {
   it.each(["native event", "Stop button with one unavailable reconciliation read"])(
-    "counts one abort after stored ID reconciliation via %s",
+    "dispatches a late queued follow-up once after stored ID reconciliation via %s",
     async (entry) => {
       const threadA = thread("a");
       const threadB = thread("b");
@@ -63,7 +63,7 @@ describe("reconciled Stop", () => {
         });
         const submission = useChatSubmission({
           bridge, chat: activeChat, loupist, threads: [threadA, threadB], activeThread, activeThreadId: activeThread.id,
-          messages: run.messages, isRunning: run.isRunning, memorySaving: false, submit, steer: vi.fn(),
+          messages: run.messages, isRunning: run.isRunning, submit,
           retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false,
           onOpenChat: vi.fn(), onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog,
           modelSelection, onModelUsed: vi.fn(), onStoreComposerModel, sessionDrafts: session,
@@ -89,7 +89,7 @@ describe("reconciled Stop", () => {
           vi.spyOn(bridge, "chatAbort").mockResolvedValue(undefined);
           await act(async () => { view.result.current.run.abortActiveRun(); await stream; });
         }
-        await waitFor(() => expect(session.getSnapshot().terminalGeneration[threadA.id]).toBe(1));
+        await waitFor(() => expect(view.result.current.run.messages.at(-1)?.status).toBe("aborted"));
         const before = view.result.current.run.messages.at(-1);
         expect(before?.status).toBe("aborted");
         const store = chat.messages.map((ui, index) => ({ ...fromLoupistUIMessage(ui), id: index === 0 ? "stored-question" : "stored-answer" }));
@@ -101,12 +101,10 @@ describe("reconciled Stop", () => {
         act(() => { fresh = view.result.current.submission.send("Explicit instruction after Stop"); });
         expect(onStoreComposerModel).toHaveBeenCalledTimes(2);
         await act(async () => { oldWrite.open(); await follow; });
-        expect(session.getSnapshot().terminalGeneration[threadA.id]).toBe(1);
-        expect(session.getSnapshot().queued[threadA.id]?.map((item) => item.text)).toContain("Old follow-up");
+        await waitFor(() => expect(submit.mock.calls.map((call) => call[1])).toEqual(["Old follow-up"]));
         await act(async () => { freshWrite.open(); await fresh; });
-        expect(session.getSnapshot().terminalGeneration[threadA.id]).toBe(1);
-        expect(submit.mock.calls.map((call) => call[1])).toEqual(["Explicit instruction after Stop"]);
-        expect(session.getSnapshot().queued[threadA.id]?.map((item) => item.text)).toEqual(["Old follow-up"]);
+        expect(submit.mock.calls.map((call) => call[1])).toEqual(["Old follow-up", "Explicit instruction after Stop"]);
+        expect(session.getSnapshot().queued[threadA.id]).toEqual([]);
       } finally {
         view.unmount();
         registry.dispose();

@@ -108,7 +108,6 @@ pub(super) struct AcpStreamTurn<'a> {
     pub tool_events: &'a mut tokio::sync::mpsc::Receiver<McpToolEvent>,
     pub host_notes: &'a HostNoteQueue,
     pub prompt_blocks: &'a [AcpPromptBlock],
-    pub chat_controls: &'a mut ChatControlReceiver,
     pub activity_recorder: &'a mut ActivityRecorder,
     pub capture: &'a ToolCapture,
     pub app_state: &'a AppState,
@@ -135,7 +134,6 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
         prompt_blocks,
         tool_events,
         host_notes,
-        chat_controls,
         activity_recorder,
         capture,
         app_state,
@@ -159,7 +157,6 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
     let mut aborted = false;
     let mut terminal_completion_claimed = false;
     let mut failure: Option<String> = None;
-    let mut controls_open = true;
     let mut first_text_ms: Option<u64> = None;
     let mut answer_text_ms: Option<u64> = None;
     let mut generation_ms: Option<u64> = None;
@@ -208,7 +205,6 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
             aborted: true,
             terminal_completion_claimed: false,
             failure: None,
-            instructions: Vec::new(),
             first_text_ms,
             answer_text_ms,
             generation_ms,
@@ -234,7 +230,6 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
                 aborted: false,
                 terminal_completion_claimed: false,
                 failure,
-                instructions: Vec::new(),
                 first_text_ms,
                 answer_text_ms,
                 generation_ms,
@@ -351,16 +346,6 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
                     aborted = true;
                     let _ = client.cancel_session().await;
                     break;
-                }
-            }
-            control = chat_controls.recv(), if controls_open => {
-                match control {
-                    Some(control) => {
-                        control.complete(Err(ChatControlError::Rejected(
-                            "Mid-turn steering is not available on Google Antigravity yet".into(),
-                        )));
-                    }
-                    None => controls_open = false,
                 }
             }
             card = card_rx.recv(), if cards_open => match card {
@@ -730,9 +715,6 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
         }
     }
 
-    if completed || aborted || terminal_completion_claimed {
-        reject_queued_chat_controls(chat_controls);
-    }
     if let Some(limit) = budget.as_ref().and_then(|budget| budget.time_limit()) {
         let reached_limit = budget
             .as_ref()
@@ -759,7 +741,6 @@ pub(super) async fn stream_acp_turn(turn: AcpStreamTurn<'_>) -> StreamedChatTurn
         aborted,
         terminal_completion_claimed,
         failure,
-        instructions: Vec::new(),
         first_text_ms,
         answer_text_ms,
         generation_ms,

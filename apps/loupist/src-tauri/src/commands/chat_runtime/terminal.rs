@@ -49,7 +49,6 @@ pub(in crate::commands) fn emit_completed_chat(
     execution_model: &ExecutionModelLock,
     agent_harness: &AgentHarnessSnapshot,
     performance: ChatPerformanceDto,
-    steering_offsets: &BTreeMap<String, u32>,
 ) {
     if !message.memory_refs.is_empty() {
         let _ = on_event.send(ChatStreamEvent::Memory {
@@ -111,7 +110,7 @@ pub(in crate::commands) fn emit_completed_chat(
         run_id: run_id.to_owned(),
         message_id: message.id.clone(),
         final_text: message.content.clone(),
-        steering_offsets: (!steering_offsets.is_empty()).then(|| steering_offsets.clone()),
+        steering_offsets: None,
         created_at: iso_time(message.created_at_ms).unwrap_or_default(),
         execution_model: Box::new(execution_model.clone()),
         agent_harness: Box::new(agent_harness.clone()),
@@ -210,7 +209,6 @@ pub(super) fn persist_and_emit_terminal_chat(
     agent_harness: AgentHarnessSnapshot,
     progress: Option<ChatProgress>,
     terminal_status: ChatTerminalStatus,
-    steering_offsets: &BTreeMap<String, u32>,
 ) -> Result<RunStarted, CommandError> {
     persist_terminal_with_drafts(
         store,
@@ -225,7 +223,6 @@ pub(super) fn persist_and_emit_terminal_chat(
         agent_harness,
         progress,
         terminal_status,
-        steering_offsets,
         None,
     )
 }
@@ -244,7 +241,6 @@ pub(super) fn persist_terminal_with_drafts(
     agent_harness: AgentHarnessSnapshot,
     progress: Option<ChatProgress>,
     terminal_status: ChatTerminalStatus,
-    steering_offsets: &BTreeMap<String, u32>,
     drafts: Option<(
         &[crate::chat::artifacts::ArtifactCommit],
         &crate::knowledge::memory_reset::ResetWitness,
@@ -357,7 +353,7 @@ pub(super) fn persist_terminal_with_drafts(
             message_id: message_id.to_owned(),
             placeholder: !store_failed && content == FAILED_CHAT_CONTENT,
             final_text: content,
-            steering_offsets: (!steering_offsets.is_empty()).then(|| steering_offsets.clone()),
+            steering_offsets: None,
             created_at: iso_time(created_at_ms).unwrap_or_default(),
             execution_model: Box::new(execution_model),
             agent_harness: Box::new(agent_harness),
@@ -396,7 +392,6 @@ pub(super) fn persist_and_emit_aborted_chat(
         agent_harness,
         progress,
         ChatTerminalStatus::Aborted,
-        &BTreeMap::new(),
     )
 }
 
@@ -426,7 +421,6 @@ pub(super) fn persist_and_emit_failed_chat(
         agent_harness,
         progress,
         ChatTerminalStatus::Error,
-        &BTreeMap::new(),
     )
 }
 
@@ -566,7 +560,6 @@ impl TerminalReply<'_> {
         content: String,
         execution_model: ExecutionModelLock,
         progress: Option<ChatProgress>,
-        steering_offsets: &BTreeMap<String, u32>,
     ) {
         self.on_event.set_failure_kind(ChatFailureKind::StoreFailed);
         if crate::store::bounded_chat_save(|| {
@@ -583,7 +576,6 @@ impl TerminalReply<'_> {
                 self.harness.clone(),
                 progress.clone(),
                 ChatTerminalStatus::StoreFailed,
-                steering_offsets,
             )
         })
         .is_ok()
@@ -597,7 +589,7 @@ impl TerminalReply<'_> {
             message: FAILED_CHAT_CONTENT.into(),
             message_id: self.message_id.to_owned(),
             final_text: content,
-            steering_offsets: (!steering_offsets.is_empty()).then(|| steering_offsets.clone()),
+            steering_offsets: None,
             placeholder: false,
             created_at: iso_time(now_ms()).unwrap_or_default(),
             execution_model: Box::new(execution_model),

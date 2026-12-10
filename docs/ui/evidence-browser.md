@@ -49,11 +49,7 @@ Reading: links open in the panel's browser. ⌘-click on macOS, Ctrl-click elsew
 dividers separate messages from different days, and "New since you left" marks the
 first answer that finished while the chat was out of view (window hidden, or another chat or page showing; a visible window behind another app still shows the chat; per device), clearing on
 scroll past or send. Answers over 600 words or with three headings get a collapsed
-Outline of up to eight H2/H3 links. Editing any sent message while no reply runs
-calls Rust `chat_branch`: the tail from that message becomes a stored version of the
-same chat (at most 16) before the edited text is sent, and Earlier/Later version
-switches through `chat_version_switch`; the Pi session cache is cleared so the next
-turn starts cold from SQLite. Sent images show as thumbnails that open one lightbox for the chat (`ChatLightboxProvider` in `ChatView`): previous and next step through every image sent in the chat, its loaded images are released when switching chats, the activity sheet's image rows open it too, and "Add to question" attaches the shown image to the composer tray through the tray's own checks, without sending.
+Outline of up to eight H2/H3 links. Sent messages retain their original content. Earlier/Later version switches between previously archived versions through `chat_version_switch` and clears the Pi session cache for the next turn. Sent images show as thumbnails that open one lightbox for the chat (`ChatLightboxProvider` in `ChatView`): previous and next step through every image sent in the chat, its loaded images are released when switching chats, the activity sheet's image rows open it too, and "Add to question" attaches the shown image to the composer tray through the tray's own checks, without sending.
 
 ### Chat reading column and in-app browser
 

@@ -8,8 +8,7 @@ use super::stream::StreamedChatTurn;
 use super::*;
 use crate::chat::activity::ActivityRecorder;
 
-pub(super) async fn finalize_chat_turn(mut turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
-    reject_queued_chat_controls(&mut turn.chat_controls);
+pub(super) async fn finalize_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
     let notification = turn
         .capture
         .surface
@@ -65,7 +64,7 @@ fn research_notification_text(
 
 async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
     // Bound in reverse of the field order. Locals drop in reverse, so once the
-    // reply is terminal the link receivers, sink and Stop/steer channels drop
+    // reply is terminal the link receivers, sink and Stop channel drop
     // before the tool capture, and the run lease (turn resources) after it.
     let LaunchedChatTurn {
         connector_seal,
@@ -89,7 +88,6 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
         app_state,
         capture,
         activity_recorder,
-        chat_controls: _chat_controls,
         runtime,
         cancel: _cancel,
         card_rx: _card_rx,
@@ -108,7 +106,6 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
         aborted,
         terminal_completion_claimed,
         mut failure,
-        instructions,
         first_text_ms,
         answer_text_ms,
         generation_ms,
@@ -245,7 +242,6 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
             harness.clone(),
             progress,
             status,
-            &BTreeMap::new(),
             draft_save.filter(|_| allowed),
         )
     };
@@ -289,7 +285,6 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
             progress: &mut progress,
             failure: &mut failure,
             content: std::mem::take(&mut content),
-            instructions,
             sealed_cache: sealed_cache.as_ref().map(|(cache, _)| cache.clone()),
             task_pins: &task_pins,
             task_update_memory,

@@ -22,7 +22,7 @@ import { completedRun } from "../../test/streamFixtures";
 // with the reply's run stubbed at `useLoupistChat`'s boundary: what reaches `submit` is
 // what the transport sends (checked against the bridge below).
 const actions = vi.hoisted(() => ({
-  submit: vi.fn(), steer: vi.fn(), abort: vi.fn(), retryLast: vi.fn(),
+  submit: vi.fn(), abort: vi.fn(), retryLast: vi.fn(),
   boundChat: null as { id?: string } | null,
 }));
 vi.mock("../../chat/useLoupistChat", () => ({
@@ -30,7 +30,7 @@ vi.mock("../../chat/useLoupistChat", () => ({
     messages: activeThread?.messages ?? [],
     messageKeys: activeThread?.messages.map((message) => message.id) ?? [],
     isRunning: activeThread?.messages.at(-1)?.status === "streaming", isStopping: false, announcement: "", error: null,
-    steer: actions.steer, abort: actions.abort, retryLast: actions.retryLast,
+    abort: actions.abort, retryLast: actions.retryLast,
     submit: (...args: unknown[]) => {
       actions.boundChat = chat ?? null;
       return actions.submit(...args);
@@ -444,7 +444,6 @@ describe("the composer", () => {
     renderView(props);
     await addFromPlusMenu();
     await user().type(composer(), "Next: Nordlys{Enter}");
-    expect(actions.steer).not.toHaveBeenCalled();
     expect(actions.submit).not.toHaveBeenCalled();
     expect(screen.getAllByText("Next: Nordlys", { exact: false }).length).toBeGreaterThan(0);
   });

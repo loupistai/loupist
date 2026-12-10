@@ -36,8 +36,6 @@ import type {
   ChatArtifactVersion,
   ChatArtifactRestoreRequest,
   LoupistArtifactItem,
-  ChatControlReceipt,
-  ChatControlRequest,
   ChatCreateRequest,
   ChatDeleteRequest,
   ChatRenameRequest,
@@ -357,8 +355,6 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   chatRename(request: ChatRenameRequest): Promise<ChatThread>;
   /** "Not this time": the host leaves the record out of this chat's context until it is brought back. */
   chatMemorySetAside(request: import("./chat").ChatMemorySetAsideRequest): Promise<ChatThread>;
-  /** Edit forks (X18): sets the tail from this user message aside as an earlier version, before the edited text is sent. */
-  chatBranch(request: import("./chat").ChatBranchRequest): Promise<ChatThread>;
   /** Shows another version of the chat's tail; the shown one becomes a version. */
   chatVersionSwitch(request: import("./chat").ChatVersionSwitchRequest): Promise<ChatThread>;
   /** The user's answer to an approval card; the waiting tool call resumes or is skipped. */
@@ -400,7 +396,6 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
     request: ChatDeepResearchContinueRequest,
     observer: StreamObserver<ChatStreamEvent>,
   ): Promise<{ run_id: string }>;
-  chatSteer(request: ChatControlRequest): Promise<ChatControlReceipt>;
   chatWatch(request: ChatWatchRequest, observer: StreamObserver<ChatStreamEvent>): Promise<ChatWatchSnapshot | null>;
   chatUnwatch(request: ChatWatchRequest): Promise<void>;
   /** `as_of` is the date the failed request was sent with; Retry repeats it. */

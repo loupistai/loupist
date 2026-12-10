@@ -9,7 +9,6 @@ import { useEffect, useId, useRef, useState } from "react";
 import {
   CheckIcon,
   ChevronDownIcon,
-  CornerDownRightIcon,
   EllipsisIcon,
   XIcon,
 } from "lucide-react";
@@ -20,8 +19,7 @@ import {
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 
-import { MEMORY_BUSY, REPLY_FAILED, REPLY_STOPPED, type QueueHold } from "../../chat/draftSession";
-import { canSteerQueuedItem } from "./steerability";
+import { MEMORY_BUSY, REPLY_FAILED, type QueueHold } from "../../chat/draftSession";
 
 const t = i18n.getFixedT(null, "chat");
 
@@ -35,14 +33,7 @@ type Props = {
   onEdit: (id: string, text: string) => void;
   onMove: (id: string, offset: -1 | 1) => void;
   onSendNow: (id: string) => void;
-  onSteer?: (id: string) => void | Promise<boolean>;
   canSendNow?: boolean;
-  /** Whether a running response can accept live steering from queued rows right now. */
-  canSteerNow?: boolean;
-  /** Whether the active running thread has Memory off (private); mismatches block steering. */
-  activePrivateChat?: boolean;
-  /** Queued item currently in flight to steer the running response. */
-  steeringId?: string | null;
   /** Why Send now is unavailable when it is not the running reply (a folder or an account to reconnect). */
   blockedReason?: string;
   /** While offline nothing can be guided or sent now; queued messages wait for the connection. */
@@ -57,11 +48,7 @@ export function ChatPendingQueue({
   onEdit,
   onMove,
   onSendNow,
-  onSteer,
   canSendNow = true,
-  canSteerNow = false,
-  activePrivateChat,
-  steeringId = null,
   blockedReason,
   offline = false,
 }: Props) {
@@ -69,14 +56,7 @@ export function ChatPendingQueue({
   const modality = useInputModality();
   const listId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
-  const mountedRef = useRef(true);
-  const localSteeringRef = useRef<string | null>(null);
-  const [localSteeringId, setLocalSteeringId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
   // A row whose menu removed or sent it takes its menu button with it: focus moves to the row now in
   // its place, or to the message when none is left, never to the page.
   const leaving = useRef<{ id: string; index: number } | null>(null);
@@ -96,25 +76,13 @@ export function ChatPendingQueue({
   }, [queued]);
   if (queued.length === 0 && !holdReason) return null;
   const sendable = canSendNow && !offline;
-  const steerableNow = Boolean(onSteer) && canSteerNow && !offline;
-  const activeSteeringId = steeringId ?? localSteeringId;
   const leave = (id: string, index: number) => { leaving.current = { id, index }; };
-  const handleSteer = (id: string, index: number) => {
-    if (!onSteer || !steerableNow || activeSteeringId || localSteeringRef.current) return;
-    leave(id, index);
-    localSteeringRef.current = id;
-    setLocalSteeringId(id);
-    void Promise.resolve(onSteer(id)).catch(() => false).finally(() => {
-      if (localSteeringRef.current === id) localSteeringRef.current = null;
-      if (mountedRef.current) setLocalSteeringId((current) => current === id ? null : current);
-    });
-  };
   const unavailable = offline ? t("chatPendingQueue.waitsUntilOnline") : blockedReason ?? t("chatPendingQueue.waitsUntilTheCurrentResponseFinishes");
 
   const notice = holdReason && (
     <p className="chat-pending-hold" role="status">
       <span>{holdReason === MEMORY_BUSY ? t("chatView.waitingForMemory")
-        : holdReason === REPLY_STOPPED ? t(queued.length ? "chatView.responseStoppedQueuedMessagesWereKept" : "useLoupistChat.responseStopped")
+
         : holdReason === REPLY_FAILED ? t(queued.length ? "chatView.responseFailedQueuedMessagesWereKept" : "useLoupistChat.responseFailed")
         : holdReason}</span>
       {queued[0] && sendable ? <button type="button" className="chat-pending-resume" onClick={() => { leave(queued[0]!.id, 0); onSendNow(queued[0]!.id); }}>
@@ -153,10 +121,6 @@ export function ChatPendingQueue({
                 onMoveUp={() => onMove(item.id, -1)}
                 onMoveDown={() => onMove(item.id, 1)}
                 onSendNow={() => { leave(item.id, index); onSendNow(item.id); }}
-                onSteer={steerableNow ? () => handleSteer(item.id, index) : undefined}
-                steering={activeSteeringId === item.id}
-                steerBusy={Boolean(activeSteeringId)}
-                activePrivateChat={activePrivateChat}
                 canSendNow={sendable}
                 unavailable={unavailable}
               />
@@ -179,10 +143,6 @@ function QueuedCard({
   onMoveUp,
   onMoveDown,
   onSendNow,
-  onSteer,
-  steering,
-  steerBusy,
-  activePrivateChat,
   canSendNow,
   unavailable,
 }: {
@@ -196,10 +156,6 @@ function QueuedCard({
   onMoveUp: () => void;
   onMoveDown: () => void;
   onSendNow: () => void;
-  onSteer?: () => void;
-  steering: boolean;
-  steerBusy: boolean;
-  activePrivateChat?: boolean;
   canSendNow: boolean;
   /** Why Send now is unavailable, said under it. */
   unavailable: string;
@@ -211,7 +167,6 @@ function QueuedCard({
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const actionsRef = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
-  const itemSteerable = canSteerQueuedItem(item, activePrivateChat);
   useEffect(() => {
     if (editing) {
       editorRef.current?.focus();
@@ -229,7 +184,6 @@ function QueuedCard({
   };
 
   const commit = () => {
-    if (steering) return;
     const next = draft.trim();
     if (!next) return;
     onEdit(next);
@@ -237,7 +191,6 @@ function QueuedCard({
   };
 
   const beginEdit = () => {
-    if (steering) return;
     setDraft(item.text);
     setEditing(true);
   };
@@ -293,19 +246,6 @@ function QueuedCard({
           </div>
         ) : (
           <div className="chat-pending-row-controls">
-            {onSteer && itemSteerable ? (
-              <button
-                type="button"
-                className="chat-pending-steer"
-                aria-label={t("chatPendingQueue.steerQueuedMessage")}
-                aria-busy={steering || undefined}
-                disabled={steerBusy}
-                onClick={onSteer}
-              >
-                <CornerDownRightIcon aria-hidden="true" />
-                <span>{t("chatComposer.steerShort")}</span>
-              </button>
-            ) : null}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
@@ -319,13 +259,7 @@ function QueuedCard({
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="chat-pending-menu" data-input={modality}>
-                {onSteer ? (
-                  <DropdownMenuItem disabled={!itemSteerable || steerBusy} className="chat-pending-send-now" onSelect={onSteer}>
-                    <span>{t("chatPendingQueue.steerQueuedMessage")}</span>
-                    {itemSteerable ? null : <small>{t("chatPendingQueue.steerBlockedContext")}</small>}
-                  </DropdownMenuItem>
-                ) : null}
-                <DropdownMenuItem disabled={steering} onSelect={beginEdit}>{t("chatPendingQueue.editQueuedMessage")}</DropdownMenuItem>
+                <DropdownMenuItem onSelect={beginEdit}>{t("chatPendingQueue.editQueuedMessage")}</DropdownMenuItem>
                 <DropdownMenuItem disabled={!canMoveUp} onSelect={onMoveUp}>{t("chatPendingQueue.moveQueuedMessageUp")}</DropdownMenuItem>
                 <DropdownMenuItem disabled={!canMoveDown} onSelect={onMoveDown}>{t("chatPendingQueue.moveQueuedMessageDown")}</DropdownMenuItem>
                 {/* A disabled item takes no pointer, so its reason is a line of its own rather than a tooltip. */}

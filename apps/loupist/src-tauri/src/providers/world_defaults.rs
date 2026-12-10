@@ -604,7 +604,6 @@ mod tests {
             thinking_levels: vec!["off".into(), "high".into(), "low".into(), "medium".into()],
             thinking_level_map: BTreeMap::new(),
             credential_source: CredentialSource::Saved,
-            supports_steering: None,
             run_controls: vec![ModelRunControl {
                 id: "performance".into(),
                 label: "Performance".into(),

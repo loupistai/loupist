@@ -200,33 +200,6 @@ describe("Chat submission ownership", () => {
     await act(async () => b.open());
   });
 
-  it("refuses duplicate guidance and reconciles a late steering receipt into its original Chat", async () => {
-    const user = userEvent.setup();
-    const bridge = new MockLoupistBridge({ delay_ms: 2_000 });
-    const native = bridge.chatSteer.bind(bridge);
-    const receipt = gate();
-    const steer = vi.spyOn(bridge, "chatSteer").mockImplementationOnce(async (request) => { await receipt.promise; return native(request); });
-    try {
-      await openApp(bridge);
-      await send(user, "Long analysis");
-      await screen.findByRole("button", { name: "Stop response" });
-      await user.type(composer(), "Guidance for original Chat");
-      await user.click(screen.getByRole("button", { name: "Guide now" }));
-      await user.click(screen.getByRole("button", { name: "Guide now" }));
-      expect(steer).toHaveBeenCalledOnce();
-      await user.click(newChatButton());
-      await user.type(composer(), "Another Chat's unsent draft");
-      await act(async () => receipt.open());
-      expect(composer()).toHaveValue("Another Chat's unsent draft");
-      expect(within(screen.getByLabelText("Conversation")).queryByText("Guidance for original Chat")).toBeNull();
-      await user.click(screen.getByRole("button", { name: "How should we read the margin decline?" }));
-      expect(composer()).toHaveValue("");
-      const delivered = await within(screen.getByLabelText("Conversation")).findByText("Guidance for original Chat");
-      expect(delivered.closest("article")).toHaveAttribute("data-steer-state", "delivered");
-    } finally {
-      bridge.setStreamDelay(0);
-    }
-  });
   it("keeps the composer focused and mounted when the first message creates the research session", async () => {
     const user = userEvent.setup();
     const bridge = new MockLoupistBridge({ delay_ms: 0 });

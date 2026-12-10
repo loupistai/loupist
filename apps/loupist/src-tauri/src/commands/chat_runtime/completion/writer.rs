@@ -15,7 +15,6 @@ pub(super) struct Target<'a> {
     pub checkpointed: Option<i64>,
     pub artifacts: &'a [ArtifactCommit],
     pub cache: Option<&'a PiSessionCache>,
-    pub steering: &'a BTreeMap<String, u32>,
     pub quiet: Option<&'a str>,
     pub live_handoffs: &'a [crate::chat::handoff::StagedHandoff],
     pub live_read_only_deliveries: &'a [crate::domain::LensReceipt],
@@ -95,7 +94,6 @@ pub(super) fn commit_staged(
         checkpointed,
         artifacts,
         cache,
-        steering,
         quiet,
         live_handoffs,
         live_read_only_deliveries,
@@ -177,7 +175,6 @@ pub(super) fn commit_staged(
         } else if checkpointed.is_some() {
             return Err(StoreError::Conflict("Memory checkpoint no longer exists"));
         } else {
-            remap_steering_offsets(&mut provisional, steering);
             provisional.messages.push(answer.clone());
         }
         let group = items::GroupContext {

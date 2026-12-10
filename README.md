@@ -99,7 +99,7 @@ Every figure in a Loupist answer links to the source passage it came from or the
 
 Loupist works across multiple threads and keeps monitoring even when you step away:
 
-- **Non-blocking Bot + parallel Research Sessions** — Keep talking to **Bot** while handing deeper questions to dedicated **Research Sessions** (including plan-approved Deep Research). Steer an active session mid-run; completed results report back to Bot automatically.
+- **Non-blocking Bot + parallel Research Sessions** — Keep talking to **Bot** while handing deeper questions to dedicated **Research Sessions** (including plan-approved Deep Research). Queue follow-ups while a session runs; completed results report back to Bot automatically.
 - **Scheduled briefings, checks, and learning programs** — Set up morning or evening briefings, ongoing learning programs that build on prior runs, and zero-AI threshold or fact-change checks that run locally and invoke a model only when a condition actually fires. Keep Loupist in the menu bar / system tray so scheduled runs continue after a restart.
 - **Asset monitoring** — Follow any company or asset to get automatic price and chart context, report-over-report diffs, and Bot alerts whenever tracked **World** facts end, update, or conflict across dated sources.
 

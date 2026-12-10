@@ -11,11 +11,9 @@ const notification = '[data-testid="update-notification-card"]';
 const update = ".update-card";
 const pause = () => new Promise(resolve => setTimeout(resolve, 35));
 
-const queuedSteer = '.message.user[data-steer-state="queued"]';
 const deliveredSteer = '.message.user[data-steer-state="delivered"]';
 const steerPrefix = '[data-answer-segment="prefix"]';
 const steerFinal = '[data-answer-segment="final"]';
-const composerSteer = "[data-composer-steer]";
 
 async function inspectSteerBubble({ probe, js }, selector, border) {
   await probe({ kind: "container", root: selector });
@@ -382,36 +380,6 @@ export const renderedScenarios = new Map([
     await scroll(disputed);
     await probe({ kind: "hit", root: disputed });
   }],
-  ["chat-steer-queued", async (ui) => {
-    const { js, cell, probe, wait } = ui;
-    await inspectSteerBubble(ui, queuedSteer, "dashed");
-    await probe({ kind: "copy", root: `${queuedSteer} .steer-meta`, includes: cell.locale === "ko" ? "대기 중 · 다음 단계에 반영" : "Queued · applies next step" });
-    await probe({ kind: "container", root: ".chat-pending-card" });
-    assert.ok(await js((steer, composer, queued) => {
-      const guide = document.querySelector(steer);
-      const field = document.querySelector(composer);
-      window.previewSteerBubble = document.querySelector(queued);
-      return guide.disabled && guide.getAttribute("aria-busy") === "true" && field.value === "" && document.activeElement === field;
-    }, composerSteer, composer, queuedSteer));
-    const position = (selector) => js((selector) => {
-      const bubble = document.querySelector(selector);
-      const bounds = bubble.getBoundingClientRect();
-      return { viewport: bounds.top, turn: bounds.top - bubble.closest(".turn").getBoundingClientRect().top };
-    }, selector);
-    const before = await position(queuedSteer);
-    await js(() => window.dispatchEvent(new Event("preview:deliver-steer")));
-    await wait(deliveredSteer);
-    const live = await inspectOrderedSteer(ui, "live");
-    const after = await position(deliveredSteer);
-    assert.ok(Math.abs(after.turn - before.turn) <= 1 && Math.abs(after.viewport - before.viewport) <= 1,
-      `Delivery moved the steer bubble: ${JSON.stringify({ before, after })}`);
-    assert.ok(await js((selector) => document.querySelector(selector) === window.previewSteerBubble, deliveredSteer), "Delivery replaced the queued bubble node");
-    await js(() => window.dispatchEvent(new Event("preview:complete-steer")));
-    const complete = await inspectOrderedSteer(ui, "settled");
-    assert.ok(await js((selector) => document.querySelector(selector) === window.previewSteerBubble, deliveredSteer), "Completion replaced the delivered bubble node");
-    assert.equal(complete.top, live.top);
-    assert.equal(complete.nextTop, live.nextTop);
-  }],
   ["chat-steer-ordered", async (ui) => {
     await inspectOrderedSteer(ui, "settled");
   }],
@@ -633,25 +601,6 @@ export const renderedScenarios = new Map([
     const submitBtn = ".composer .composer-submit";
     const stopBtn = ".composer .composer-stop-action";
     const queueBtn = ".composer .composer-queue-action";
-    const steerBtn = composerSteer;
-    const runHelp = ".composer-run-help";
-    const recovery = ".composer-unsent-steer";
-    const assertRecovery = async () => {
-      await wait(runHelp, false);
-      await click(steerBtn);
-      await wait(queuedSteer);
-      await type(composer, cell.locale === "ko" ? "새 초안" : "New draft");
-      await js(() => window.dispatchEvent(new Event("preview:reject-steer")));
-      await wait(recovery);
-      await wait(queuedSteer, false);
-      assert.equal(await bodyBorder(), "1px");
-      assert.equal(await js(sel => getComputedStyle(document.querySelector(sel)).borderLeftWidth, recovery), "0px");
-      await probe({ kind: "container", root: recovery });
-      await probe({ kind: "hit", root: `${recovery} > button:first-of-type` });
-      await click(`${recovery} > button:last-of-type`);
-      await wait(recovery, false);
-      assert.ok(await js(sel => document.querySelector(sel) === document.activeElement, composer));
-    };
 
     const turnDeepOn = async () => {
       await click(addBtn);
@@ -674,13 +623,6 @@ export const renderedScenarios = new Map([
       }
       if (running) {
         if (draftSendable) {
-          if (!saving && !deepOn) {
-            enabled.push(steerBtn);
-            const { bounds } = await probe({ kind: "hit", root: steerBtn });
-            await wait(runHelp, false);
-            const compact = await js(sel => getComputedStyle(document.querySelector(`${sel} .composer-run-label`)).display === "none", steerBtn);
-            if (compact) assert.deepEqual([Math.round(bounds.width), Math.round(bounds.height)], [32, 32]);
-          }
           enabled.push(queueBtn);
         }
         if (!stopping) enabled.push(stopBtn);
@@ -691,7 +633,6 @@ export const renderedScenarios = new Map([
 
       const expectedDisabled = [];
       if (!running && !noAccount && !draftSendable) expectedDisabled.push({ sel: submitBtn, attr: "disabled" });
-      if (running && !saving && draftSendable && deepOn) expectedDisabled.push({ sel: steerBtn, attr: "disabled" });
       if (running && stopping) expectedDisabled.push({ sel: stopBtn, attr: "aria-disabled" });
 
       const metrics = await js((opts) => {
@@ -795,7 +736,7 @@ export const renderedScenarios = new Map([
         assert.ok(metrics.chipCheck.disjointBoundary, `Minutes and remove hit boundaries collided: ${JSON.stringify(metrics.chipCheck)}`);
       }
       if (running && saving) {
-        assert.equal(metrics.steerPresent, false, "Guide must be omitted while saving to Memory");
+        assert.equal(metrics.steerPresent, false, "Only queued follow-ups are available during a reply");
       }
       return metrics;
     };
@@ -895,12 +836,10 @@ export const renderedScenarios = new Map([
       await wait(queueBtn);
       const runOff700 = await assertToolbarRow({ deepOn: false, running: true, draftSendable: true });
       assert.ok(Math.abs(runOff700.footerBottom - runEmptyBottom700) <= 2, `700x560 running draft shifted footer bottom: ${runEmptyBottom700} -> ${runOff700.footerBottom}`);
-      await assertRecovery();
       await turnDeepOn();
       const runOn700 = await assertToolbarRow({ deepOn: true, running: true, draftSendable: true });
       assert.ok(Math.abs(runOn700.footerBottom - runEmptyBottom700) <= 2, `700x560 running Deep ON shifted footer bottom: ${runEmptyBottom700} -> ${runOn700.footerBottom}`);
       await js(() => window.dispatchEvent(new Event("preview:composer-saving")));
-      await wait(steerBtn, false);
       const saving700 = await assertToolbarRow({ deepOn: true, running: true, saving: true, draftSendable: true });
       assert.ok(Math.abs(saving700.footerBottom - runEmptyBottom700) <= 2, `700x560 saving shifted footer bottom: ${runEmptyBottom700} -> ${saving700.footerBottom}`);
       await click(stopBtn);
@@ -961,7 +900,6 @@ export const renderedScenarios = new Map([
     await wait(queueBtn);
     const runOff420 = await assertToolbarRow({ deepOn: false, running: true, draftSendable: true });
     assert.ok(Math.abs(runOff420.footerBottom - runEmptyBottom) <= 2, `Running draft shifted footer bottom: ${runEmptyBottom} -> ${runOff420.footerBottom}`);
-    await assertRecovery();
     await turnDeepOn();
     const runOn420 = await assertToolbarRow({ deepOn: true, running: true, draftSendable: true });
     assert.ok(Math.abs(runOn420.footerBottom - runEmptyBottom) <= 2, `Running Deep ON shifted footer bottom: ${runEmptyBottom} -> ${runOn420.footerBottom}`);
@@ -985,7 +923,6 @@ export const renderedScenarios = new Map([
 
     // Real 420px docked pane: Saving and Stopping states before resizing to 380px.
     await js(() => window.dispatchEvent(new Event("preview:composer-saving")));
-    await wait(steerBtn, false);
     const saving420 = await assertToolbarRow({ deepOn: true, running: true, saving: true, draftSendable: true });
     assert.ok(Math.abs(saving420.footerBottom - runEmptyBottom) <= 2, `420px saving shifted footer bottom: ${runEmptyBottom} -> ${saving420.footerBottom}`);
     await click(stopBtn);
@@ -1022,12 +959,10 @@ export const renderedScenarios = new Map([
     await wait(chip, false);
     await assertToolbarRow({ deepOn: false, running: true, draftSendable: true });
 
-    await assertRecovery();
 
     // 380px Saving state (Guide hidden, Queue + Skip/Stop enabled and hit-tested).
     await turnDeepOn();
     await js(() => window.dispatchEvent(new Event("preview:composer-saving")));
-    await wait(steerBtn, false);
     const saving380 = await assertToolbarRow({ deepOn: true, running: true, saving: true, draftSendable: true });
     assert.ok(Math.abs(saving380.footerBottom - runEmptyBottom380) <= 2, `380px saving shifted footer bottom: ${runEmptyBottom380} -> ${saving380.footerBottom}`);
 

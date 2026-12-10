@@ -6,13 +6,8 @@
 //! progress note and never enters the stored, exported or copied answer.
 //!
 //! The legacy plain-text answer joins its settled messages for Copy and export.
-//! Instruction events mark boundaries in that text for the ordered timeline.
 use super::progress::{emit_chat_phase, publish_progress, publish_settled_answer};
 use super::*;
-
-pub(super) fn instruction_boundary(answer: &str) -> u32 {
-    u32::try_from(answer.len()).expect("streamed Chat answer fits in a u32")
-}
 
 /// The parts of the turn that one assistant message's text reaches.
 pub(super) struct AnswerStream<'a> {
@@ -118,8 +113,6 @@ mod tests {
         Say(&'a str, &'a [&'a str], &'a str),
         /// A message that streams `text` and is stopped before it ends.
         Cut(&'a str),
-        /// An accepted steer, which Pi delivers as a user message.
-        Steer(&'a str),
     }
     use Step::*;
 
@@ -129,7 +122,6 @@ mod tests {
         deltas: Vec<String>,
         /// The commentary left in the stored progress: the notes.
         notes: Vec<String>,
-        steer_boundaries: Vec<u32>,
     }
 
     fn replay(script: &[Step<'_>]) -> Replayed {
@@ -146,7 +138,6 @@ mod tests {
         let mut announced_phase = None;
         let mut calls = 0;
         let mut stopped = false;
-        let mut steer_boundaries = Vec::new();
         for step in script {
             let mut answer = AnswerStream {
                 content: &mut content,
@@ -201,12 +192,6 @@ mod tests {
                     answer.text_delta(text).unwrap();
                     stopped = true;
                 }
-                Steer(text) => {
-                    let message = json!({"message": {"role": "user", "content": [{"type": "text", "text": text}]}});
-                    assert!(!answer.message_started(&message).unwrap());
-                    assert!(answer.message_ended(&message).unwrap().is_none());
-                    steer_boundaries.push(instruction_boundary(answer.content));
-                }
             }
         }
         let snapshot = super::super::progress::finish_chat_progress(
@@ -237,7 +222,6 @@ mod tests {
             content,
             deltas,
             notes,
-            steer_boundaries,
         }
     }
 
@@ -345,35 +329,6 @@ mod tests {
             "Operating cash flow confirms the margin gain."
         );
         assert_eq!(replayed.notes, [first]);
-    }
-
-    /// A steer after a finished answer runs the model again. The first answer
-    /// was shown as settled answer text, so it stays; the new one follows it.
-    #[test]
-    fn under_steering_each_shown_answer_is_kept_in_order() {
-        let replayed = replay(&[
-            Say("Les ventes ont progressé de 4 %.", &[], "stop"),
-            Steer("Compare with the prior quarter."),
-            Say("", &["financial_statements"], "toolUse"),
-            Say("Le trimestre précédent affichait 3 %.", &[], "stop"),
-        ]);
-        assert_eq!(
-            replayed.content,
-            "Les ventes ont progressé de 4 %.\n\nLe trimestre précédent affichait 3 %."
-        );
-        assert_eq!(
-            replayed.deltas,
-            [
-                "Les ventes ont progressé de 4 %.",
-                "\n\nLe trimestre précédent affichait 3 %."
-            ]
-        );
-        let [seam] = replayed.steer_boundaries.as_slice() else {
-            panic!("expected one steer boundary")
-        };
-        let (before, after) = replayed.content.split_at(*seam as usize);
-        assert_eq!(before, "Les ventes ont progressé de 4 %.");
-        assert_eq!(after.trim_start(), "Le trimestre précédent affichait 3 %.");
     }
 
     /// A stopped reply keeps what was written of its answer: the text it was

@@ -51,7 +51,7 @@ import type { QuestionAnswerRequest } from "./commands/questions";
 import type { DeliveryRequest, LearningProgramUndoAllRequest, LearningProgramUpdateRequest, PresetCommand, ProposalDeclineRequest, ProposalVisitRequest, RevisionRequest, RunNowRequest, RunRequest, ScheduledTasksLoupistRequest, StatusRequest, TaskRequest, TriggerGetRequest, TriggerRevertRequest, TriggerReviewRequest, TriggerView } from "./commands/scheduled_tasks";
 import type { PythonReplay, PythonStepReplayRequest, ScriptGetRequest, ScriptSaveRequest, ScriptTestRequest, ScriptsListRequest } from "./commands/scripts";
 import type { SkillCreateRequest, SkillDeleteRequest, SkillImportRequest, SkillReadRequest, SkillSaveRequest } from "./commands/skills";
-import type { ChatArtifactListRequest, ChatArtifactReadRequest, ChatArtifactRestoreRequest, ChatArtifactViewDto, ChatAttachmentReadDto, ChatAttachmentReadRequest, ChatBranchRequest, ChatControlReceiptDto, ChatControlRequestDto, ChatCreateRequest, ChatDeleteRequest, ChatFeedbackRequest, ChatMemorySetAsideRequest, ChatRenameRequest, ChatSaveRequest, ChatSaveState, ChatSavesRequest, ChatThreadDto, ChatVersionSwitchRequest, ChatWatchRequest, ChatWatchSnapshot, InteractiveChatSendRequest, LoupistArtifactItemDto, LoupistArtifactListRequest, LoupistCreateRequest, LoupistDeleteRequest, LoupistImportRequest, LoupistProfileUpdateRequest, LoupistReconnectRequest, LoupistSummary, LoupistWorkspace, RunStarted } from "./commands/types";
+import type { ChatArtifactListRequest, ChatArtifactReadRequest, ChatArtifactRestoreRequest, ChatArtifactViewDto, ChatAttachmentReadDto, ChatAttachmentReadRequest, ChatCreateRequest, ChatDeleteRequest, ChatFeedbackRequest, ChatMemorySetAsideRequest, ChatRenameRequest, ChatSaveRequest, ChatSaveState, ChatSavesRequest, ChatThreadDto, ChatVersionSwitchRequest, ChatWatchRequest, ChatWatchSnapshot, InteractiveChatSendRequest, LoupistArtifactItemDto, LoupistArtifactListRequest, LoupistCreateRequest, LoupistDeleteRequest, LoupistImportRequest, LoupistProfileUpdateRequest, LoupistReconnectRequest, LoupistSummary, LoupistWorkspace, RunStarted } from "./commands/types";
 import type { UsageSummary, UsageSummaryRequest } from "./commands/usage";
 import type { ChatActivityRequest, WorkspacePathRequest } from "./commands/workspace";
 import type { DraftAttachment, DraftIdentity, StoredChatDraft, WorkspaceUiState, WorkspaceUiWriteRequest } from "./commands/workspace_ui";
@@ -168,7 +168,6 @@ export type BridgeCommands = {
   bot_inbox_resume: { request: BotInboxRequest, response: Array<BotInboxItem> },
   bot_inbox_connectivity: { request: BotInboxConnectivityRequest, response: null },
   chat_send: { request: InteractiveChatSendRequest, response: RunStarted },
-  chat_steer: { request: ChatControlRequestDto, response: ChatControlReceiptDto },
   chat_unwatch: { request: ChatWatchRequest, response: null },
   chat_watch: { request: ChatWatchRequest, response: ChatWatchSnapshot | null },
   config_read: { request: ConfigReadRequest, response: ConfigSnapshot },
@@ -286,7 +285,6 @@ export type BridgeCommands = {
   chat_artifact_list: { request: ChatArtifactListRequest, response: Array<ChatArtifact> },
   chat_artifact_read: { request: ChatArtifactReadRequest, response: ChatArtifactViewDto },
   chat_attachment_read: { request: ChatAttachmentReadRequest, response: ChatAttachmentReadDto },
-  chat_branch: { request: ChatBranchRequest, response: ChatThreadDto },
   chat_create: { request: ChatCreateRequest, response: ChatThreadDto },
   chat_delete: { request: ChatDeleteRequest, response: null },
   chat_feedback_set: { request: ChatFeedbackRequest, response: ChatFeedback },

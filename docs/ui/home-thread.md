@@ -49,7 +49,7 @@ The row can use the title stored with the reply while the session loads. It show
 whether the session is waiting to start, researching, complete, failed or stopped.
 Opening a row looks up a missing session and leaves the current chat selected
 if the session is unavailable.
-The session’s Chat holds its guidance and Stop controls. When the session ends, the host posts one message with a `handoff`
+The session’s Chat holds its follow-up queue and Stop controls. When the session ends, the host posts one message with a `handoff`
 record (`handoffId`, `chatId`, `title`, `status`, optional `connectionId`, `stopReason` and
 `learned`), timed when it ended (`ThreadHandoff.tsx`). A finished session's post leads with
 its answer's preview above "Session ended: {title} · Learned n things · Open"; one that failed
@@ -98,12 +98,8 @@ session is joined while it is shown: the renderer subscribes
 with `chat_watch` under a fresh `subscription_id`, and the host replays the run's ordinary
 Chat events before the live ones into that session's Chat (`watchHosted` in
 `src/chat/sessionRegistry.ts`, `src/chat/useHostedRun.ts`). The work so far and then the
-work as it happens read exactly as a reply sent there. Enter sends plain-text
-guidance through `chat_steer`. ⌘Enter or Ctrl+Enter queues the next turn.
-Guidance uses the running reply's model, and Stop aborts the run by its id. A host-started run never asks the
-user a question; guidance is the way in. Showing another chat detaches with `chat_unwatch`
-and drops the half-drawn reply, and the run goes on; coming back joins again. Bot has no
-Stop and no guidance for a hand-off: its composer always talks to Bot. A `stream_reset`
+work as it happens read exactly as a reply sent there. Enter queues the next turn. Stop aborts the active session run by its ID. A host-started run does not ask the user a question. Showing another chat detaches with `chat_unwatch`
+and drops the half-drawn reply, and the run goes on; coming back joins again. Bot’s composer addresses Bot. A hand-off has its own composer and Stop control. A `stream_reset`
 from the host detaches, reads the snapshot again and rejoins. A watch that finds nothing
 running reads the stored thread, since the run finished meanwhile. A session the host
 stops reporting as running while it is open keeps the join until the stream's own last
@@ -200,7 +196,7 @@ A Thread with history ends with Bot's news (`MorningMessage.tsx`, `src/chat/morn
 only after a real absence, never while the person is using the app: the later of the last counted
 visit's end and their last message in Bot must be at least four hours before the current visit
 began, or at least an hour before it on an earlier local day (the first open of a new day). A visit
-in which the person has sent a message in any Chat of the Loupist (a send, a steer or a retry the
+in which the person has sent a message in any Chat of the Loupist (a send or a retry the
 host accepted) is a working visit and shows no news, including news still loading when the message
 was sent; news already on screen stays. It also needs something to say and goes away once the
 person writes. It shows pending dated Journal checks under a lead sentence that counts the lines on the card ("2 things since Thursday."). Scheduled results arrive separately in the Thread. Prices are on the tiles and asset pages. World's

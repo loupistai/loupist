@@ -72,7 +72,6 @@ const begin = (
   createdAt: string | undefined,
   now: () => string,
   runId?: string,
-  supportsSteering?: boolean,
 ): { state: ChatStreamState; chunks: Chunk[] } => {
   if (state.started) return { state, chunks: [] };
   return {
@@ -84,7 +83,6 @@ const begin = (
         created_at: createdAt ?? now(),
         status: "streaming",
         liveRunId: runId,
-        ...(supportsSteering !== undefined ? { supports_steering: supportsSteering } : {}),
       },
     }],
   };
@@ -212,7 +210,7 @@ export function reduceChatStreamEvent(
   if (event.run_id !== options.runId) return idle(state);
   const effects: ChatStreamEffect[] = [{ type: "admit" }];
   if (event.type === "started") {
-    const opened = begin(state, undefined, now, event.run_id, event.supports_steering);
+    const opened = begin(state, undefined, now, event.run_id);
     return {
       state: opened.state,
       chunks: [...opened.chunks, { type: "data-run", data: { run_id: event.run_id } }],
@@ -230,10 +228,6 @@ export function reduceChatStreamEvent(
   const opened = begin(state, event.type === "completed" ? event.created_at : undefined, now, event.run_id);
   let next = opened.state;
   const chunks = [...opened.chunks];
-  if (event.type === "instruction") {
-    chunks.push({ type: "data-instruction", id: event.receipt.steering.clientId, data: event.receipt });
-    return { state: next, chunks, effects };
-  }
   if (event.type === "schedule") {
     let receipt = event.receipt;
     if (!("question" in receipt)) {

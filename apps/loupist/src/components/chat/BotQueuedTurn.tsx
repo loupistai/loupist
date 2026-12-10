@@ -6,7 +6,7 @@ import { Message, MessageContent } from "@/components/ai-elements/message";
 import { Textarea } from "@/components/ui/textarea";
 import type { BotInboxHold, BotInboxState, ModelCatalog } from "../../types";
 import type { ChatSubmission } from "../../chat/submission";
-import { MEMORY_BUSY, REPLY_FAILED, REPLY_STOPPED, type QueueHold } from "../../chat/draftSession";
+import { MEMORY_BUSY, REPLY_FAILED, type QueueHold } from "../../chat/draftSession";
 import { AsOfTag } from "./ComposerAsOf";
 
 const t = i18n.getFixedT(null, "chat");
@@ -152,7 +152,7 @@ export function BotQueuedTurn({
       : isHeld
         ? effectiveHold === "offline"
           ? t("botQueued.waitingOffline")
-          : effectiveHold === "reply_stopped" || effectiveHold === REPLY_STOPPED
+          : effectiveHold === "reply_stopped"
             ? t("botQueued.pausedStopped")
             : effectiveHold === "reply_failed" || effectiveHold === REPLY_FAILED
               ? t("botQueued.pausedFailed")

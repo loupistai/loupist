@@ -218,6 +218,8 @@ pub(crate) fn seed_e2e_knowledge_fixture(state: &AppState) -> Result<(), Command
                 host_composed: false,
                 steer: false,
                 steering: None,
+                delivered_instructions: None,
+                steering_offsets: None,
                 retry_after_seconds: None,
                 id: id.into(),
                 role,

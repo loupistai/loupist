@@ -670,6 +670,20 @@ pub struct ChatMessage {
     pub steer: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steering: Option<ChatSteer>,
+    #[serde(
+        default,
+        rename = "delivered_instructions",
+        alias = "deliveredInstructions",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub delivered_instructions: Option<Vec<crate::commands::types::ChatControlReceiptDto>>,
+    #[serde(
+        default,
+        rename = "steering_offsets",
+        alias = "steeringOffsets",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub steering_offsets: Option<BTreeMap<String, u32>>,
     /// For a busy (`rate_limited`) answer: how long the provider asked to
     /// wait, read from its retry hints and bounded by Rust.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1299,6 +1313,7 @@ impl ChatMessage {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn delivered_steer(
         id: String,
         content: String,
@@ -1359,6 +1374,8 @@ impl ChatMessage {
             host_composed: false,
             steer: false,
             steering: None,
+            delivered_instructions: None,
+            steering_offsets: None,
             retry_after_seconds: None,
             delivery: None,
             replaced_model: None,

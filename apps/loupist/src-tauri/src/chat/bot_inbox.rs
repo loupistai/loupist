@@ -750,7 +750,7 @@ pub(crate) fn terminal(
         ChatStreamEvent::Completed { message_id, .. } => {
             ("completed", Some(message_id.as_str()), None)
         }
-        ChatStreamEvent::Aborted { .. } => ("stopped", None, Some(BotInboxHold::ReplyStopped)),
+        ChatStreamEvent::Aborted { .. } => ("stopped", None, None),
         ChatStreamEvent::Error { message_id, .. } => (
             "failed",
             Some(message_id.as_str()),
@@ -780,28 +780,6 @@ pub(crate) fn terminal(
         Ok(items) => changed(state, owner, items),
         Err(_) => eprintln!("Bot inbox could not record a terminal receipt"),
     }
-}
-
-pub(crate) fn pause_for_stop(
-    state: &AppState,
-    owner: &str,
-    run_id: &str,
-) -> Result<(), CommandError> {
-    let mut db = state.store.lock().map_err(map_store)?;
-    if !exists(&db).map_err(map_store)?
-        || state.run_coordinator.active_home_owner(run_id)?.as_deref() != Some(owner)
-    {
-        return Ok(());
-    }
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(StoreError::from)
-        .map_err(map_store)?;
-    let items = hold(&tx, owner, BotInboxHold::ReplyStopped).map_err(map_store)?;
-    tx.commit().map_err(StoreError::from).map_err(map_store)?;
-    drop(db);
-    changed(state, owner, items);
-    Ok(())
 }
 
 fn setup_refused(

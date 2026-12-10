@@ -143,7 +143,6 @@ const BOT_ROW = "[data-testid=loupist-chat-row][data-home] [data-testid=loupist-
 // Bot posts a hand-off only once its session ends; nothing while it works.
 /** Bot's post for the hand-off titled `title`; the fixture also holds an older stopped hand-off. */
 const handoffPost = (title) => `#main-panel-chat article[aria-label=${JSON.stringify(`Research: ${title}`)}]`;
-const GUIDE = "Put the delivery dates first.";
 const composerField = "textarea[data-chat-composer]";
 const stopResponse = '#main-panel-chat button[aria-label="Stop response"]';
 let clipboard;
@@ -213,27 +212,17 @@ async function runSlowHandoffJourney() {
     await assertFieldClipboard(browser, clipboard, composerField, "Running composer");
     await displayed(stopResponse);
   }
+  const runningComposer = await displayed(composerField);
+  await runningComposer.setValue("Compare the next filing");
+  await displayed(".composer-queue-action");
+  assert.equal(await browser.$(".composer-steer-action").isExisting(), false);
+  await runningComposer.setValue("");
   // Leaving does not stop it; coming back joins it again.
   await openBot();
   assert.equal(await (await displayed("[data-chat-composer]")).getValue(), draft, "Opening the session changed Bot's draft");
   await waitForText(await displayed(link), "Researching it. The result will arrive here.");
   assert.equal(await browser.$(handoffPost(title)).isExisting(), false, "Bot posted the hand-off while its session worked");
   await openRunningSession(row);
-
-  // Guidance reaches the run from the session's composer.
-  const composer = await displayed("[data-chat-composer]");
-  await browser.execute((element) => element.scrollIntoView({ block: "nearest" }), composer);
-  await composer.setValue(GUIDE);
-  const guide = '#main-panel-chat [data-composer-steer]';
-  await browser.waitUntil(() => browser.execute((selector) => {
-    const button = document.querySelector(selector);
-    if (!(button instanceof HTMLButtonElement) || button.disabled) return false;
-    button.scrollIntoView({ block: "nearest" });
-    return true;
-  }, guide), { timeout: 15_000, timeoutMsg: "The running reply never offered guidance for the draft" });
-  await clickControl(browser, guide);
-  await browser.waitUntil(async () => (await composer.getValue()) === "", { timeout: 10_000, timeoutMsg: "The composer did not clear the submitted guidance" });
-  await waitForText(await displayed('#main-panel-chat [data-turn-latest] [data-steer-state="delivered"]'), GUIDE, 10_000);
   await capture("handoff-running-session");
 
   // Stop ends the run in its session; Bot then posts it once, Stopped with Open, and the link
@@ -342,8 +331,8 @@ try {
 
   // The knowledge fixture's Loupist holds the Map link; the next step removes it.
   if (slowHandoff) await step(
-    clipboard ? "a Bot hand-off streams into its session, supports clipboard shortcuts while running, takes guidance, stops and is posted once"
-      : "a Bot hand-off runs on its own with nothing in Bot, streams into its session, takes guidance, stops and is posted once",
+    clipboard ? "a Bot hand-off streams into its session, supports clipboard shortcuts while running, stops and is posted once"
+      : "a Bot hand-off runs on its own with nothing in Bot, streams into its session, stops and is posted once",
     runSlowHandoffJourney,
   );
   if (slowHandoff) await step("Usage counts the completed scripted hand-off", verifyScriptedUsage);
