@@ -375,6 +375,10 @@
               ],
               "properties": {
                 "default": {},
+                "label": { "type": "string", "maxLength": 160 },
+                "format": { "enum": ["number", "currency", "percent", "date", "datetime", "duration_days", "asset_ids", "text"] },
+                "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+                "unit": { "type": "string", "maxLength": 160 },
                 "description": {
                   "type": "string"
                 }
@@ -5617,6 +5621,8 @@
             "description": "The template's parameters. price-band: band_percent (default 5), asset_ids (default every followed asset). level-cross: levels, {assetId: level} for each asset to check. volume-spike: tool, calls ({assetId: that asset's arguments} for a read that returns daily rows with a volume), rows, date_field, volume_field, multiple (default 3), window (default 20 days). new-item: tool, call (its arguments), rows, id_field, date_field, title_field. rows is the dotted path to the list in the read's result; the field names are those of its rows, so make the read yourself first and take them from what it returns. world-change: asset_ids or asset_names (default every followed asset), kinds (default ended, reopened, conflict and lens), contains, words of which one must appear in the changed fact's text, and direction (lower or higher). It reads world_changes and is met when a fact this Loupist holds about those assets ended, is current again after a later Source withdrew its ending, or is contradicted, or a Lens section about them went out of date. A fact that a later Source does not repeat does not meet it. For a request about one kind of change, such as lowered guidance, filter with contains and pass direction: an ended fact whose figure and the figure that replaced it compare then meets the check only when it moved that way, and one whose figures do not compare still meets it, marked direction_unknown. Describe the check by what starts it, and have prompt tell the run to say from the evidence whether the change is the one the user asked about and, for direction_unknown, that the figures did not show the direction."
           },
           "args": { "type": "object" },
+          "fire_once": { "type": "boolean", "description": "Complete after the first met check." },
+          "expires_at": { "type": "string", "format": "date-time", "description": "Stop checking at this RFC 3339 instant, including its time-zone offset." },
           "schedule": { "type": "object" },
           "active_hours": { "type": "object" },
           "notify": { "type": "string" },

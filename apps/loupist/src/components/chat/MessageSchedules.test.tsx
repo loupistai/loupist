@@ -229,6 +229,9 @@ it.each([
   const card = await screen.findByRole("article", { name: "Scheduled task: Harbor each weekday" });
   expect(within(card).getByText("Learning program")).toBeVisible();
   expect(within(card).getByText("Waiting for your OK")).toBeVisible();
+  const turnOn = await within(card).findByRole("button", { name: "Turn on" });
+  const later = within(card).getByRole("button", { name: "Not now" });
+  expect(turnOn.parentElement).toContainElement(later);
   // Pending approval shows a compact 2-line preview, with full instructions & technical settings tucked inside collapsed Details.
   expect(await within(card).findByText(/One/, { selector: ".learning-program-brief-preview" })).toBeVisible();
   const details = card.querySelector<HTMLDetailsElement>(".learning-program-details")!;
@@ -250,6 +253,35 @@ it.each([
   expect(within(card).queryByText("On · first run started")).toBeNull();
   // Once active, the brief preview leaves the primary summary surface so the card stays compact.
   expect(card.querySelector(".learning-program-brief-preview")).toBeNull();
+});
+
+it("discloses the full prompt and all subjects independently before approval", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const prompt = "Read each issuer filing. ".repeat(10) + "\nCheck the last issuer's cash flow.";
+  const saved = learningTask({ prompt, subjects: ["First", "Second", "Third", "Fourth", "Fifth"].map(name => ({ name })) });
+  bridge.installScheduledTask(saved as never);
+  render(<ChatExecutionProvider value={{ bridge, loupistId, threadId: "chat", surface: "session", theme: "light", active: true }}>
+    <MessageSchedules receipts={[learningReceipt(saved)]} />
+  </ChatExecutionProvider>);
+  const more = await screen.findByRole("button", { name: "Show more" });
+  const preview = document.getElementById(more.getAttribute("aria-controls")!)!;
+  expect(preview.textContent).toMatch(/…$/u);
+  expect(preview).not.toHaveTextContent("cash flow");
+  await userEvent.click(more);
+  expect(more).toHaveAccessibleName("Show less");
+  expect(more).toHaveAttribute("aria-expanded", "true");
+  expect(preview.textContent).toBe(prompt);
+  const chips = screen.getByRole("button", { name: "Show 2 more subjects" });
+  expect(chips).toHaveTextContent("+2");
+  expect(screen.queryByText("Fifth")).toBeNull();
+  await userEvent.click(chips);
+  expect(screen.getByText("Fifth")).toBeVisible();
+  expect(chips).toHaveAttribute("aria-expanded", "true");
+  await userEvent.click(chips);
+  await userEvent.click(more);
+  expect(screen.queryByText("Fifth")).toBeNull();
+  expect(preview).not.toHaveTextContent("cash flow");
+  expect(screen.getByRole("button", { name: "Turn on" })).toBeEnabled();
 });
 
 it("declines a learning program and says to turn it on in Schedule", async () => {
@@ -347,7 +379,7 @@ async function proposedTrigger() {
     target: { kind: "new_chat" }, model_profile_id: "model", thinking_level: "medium", run_options: {}, use_memory: true, update_memory: false, status: "active",
   });
   const trigger: TaskTrigger = {
-    script: { name: "price-band", version: 1, sha256: "ab".repeat(32) },
+    fire_once: false, script: { name: "price-band", version: 1, sha256: "ab".repeat(32) },
     summary: "Prices outside 5% band", tools: [], args: {}, state: "proposed", script_state: {},
     evaluations: [], counters: { today: { day: "2026-11-24", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false },
     approved_versions: [], stale_after_days: 5, reads_per_check: 0,

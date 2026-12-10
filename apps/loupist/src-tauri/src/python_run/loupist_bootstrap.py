@@ -1,6 +1,6 @@
 """Read the data sealed for this worker start. Requests are served after exit."""
 import collections.abc
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import json
 import random
 import sys
@@ -87,6 +87,15 @@ def fresh_pair(before, last, asset, market=None):
     latest, previous, prior = bar_dates(asset, market=market)
     return (before, last) in ((prior, previous), (previous, latest)) and before != last
 
+
+def fresh_instant(ts, max_age_minutes=5):
+    """Whether an offset-aware observation is within the check's freshness window."""
+    try:
+        observed = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        now = datetime.fromisoformat(_ledger["now"].replace("Z", "+00:00"))
+        return timedelta(0) <= now - observed <= timedelta(minutes=max_age_minutes)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return False
 
 def fresh_bar(day, asset, tool=None):
     latest, previous, _ = bar_dates(asset, tool)
@@ -185,7 +194,7 @@ class _Inputs(collections.abc.Mapping):
 _state = _ledger.get("state")
 _module = types.ModuleType("loupist")
 for _member in (Pending, Refused, Unavailable, call, dataset, followed, price, sources, source, gather, result,
-                observation_day, fresh_pair, fresh_bar, accept_bar, fresh_item):
+                observation_day, fresh_pair, fresh_bar, fresh_instant, accept_bar, fresh_item):
     setattr(_module, _member.__name__, _member)
 _module.inputs = _Inputs()
 _module.args = _ledger["args"]

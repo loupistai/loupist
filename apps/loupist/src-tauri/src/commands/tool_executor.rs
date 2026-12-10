@@ -57,7 +57,7 @@ pub(super) use setup::watchlist_label;
 pub(crate) use setup::{commit_turn as commit_setup, commit_watch_item};
 mod python_reads;
 pub(in crate::commands) use python_reads::CheckRun;
-pub(in crate::commands) use schedules::spawn_dry_run;
+pub(in crate::commands) use schedules::{spawn_dry_run, ReviewTiming};
 mod scripts;
 mod workspace;
 pub(in crate::commands) use workspace::NativeGate;

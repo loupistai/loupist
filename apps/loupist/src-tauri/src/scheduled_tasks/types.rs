@@ -502,6 +502,15 @@ pub struct TriggerToolGrant {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct TriggerConfiguration {
+    #[serde(default)]
+    pub fire_once: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub expires_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub arg_schema:
+        Option<std::collections::BTreeMap<String, crate::store::scripts::ScriptArgDisplay>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub summary: Option<String>,
@@ -523,7 +532,27 @@ pub struct TriggerConfiguration {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(
+    tag = "reading_key",
+    content = "reading_params",
+    rename_all = "camelCase"
+)]
+pub enum TriggerReading {
+    NoAssetBeyondBand,
+    NoLevelCrossed,
+    NoVolumeSpike,
+    NoNewItem,
+    NoNewFact,
+    RecordedStartingPoint,
+    RecordedListedItems { count: u64 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct TriggerDryDay {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub display: Option<TriggerReading>,
     pub date: String,
     pub outcome: TriggerOutcome,
     pub reading: String,
@@ -549,10 +578,51 @@ pub struct TriggerScores {
     pub days: Vec<TriggerScoreDay>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TriggerErrorCode {
+    RefusedTool { tool: String },
+    Timeout,
+    EvaluationTimeout,
+    OutputTooLarge,
+    Incomplete,
+    NoResult,
+    InvalidResult,
+    StateTooLarge,
+    UnsourcedFigure,
+    RateLimited,
+    Unavailable,
+    Stale,
+    ScriptError,
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum TriggerReplayMode {
+    #[default]
+    Replayed,
+    LiveOnly,
+    SingleDay,
+    Skipped,
+}
+
 /// What `trigger_save` shows on the proposal or update card.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct TriggerDryRun {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(skip))]
+    pub(crate) custom_trust: Option<Box<crate::chat::handoff::HandoffTrust>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub today_display: Option<TriggerReading>,
+    #[serde(default)]
+    pub replay_mode: TriggerReplayMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub error_code: Option<TriggerErrorCode>,
     pub today_met: bool,
     pub today_reading: String,
     pub today_outcome: TriggerOutcome,
@@ -630,6 +700,12 @@ pub(crate) struct ReplayFreshness {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct TriggerEvaluation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(skip))]
+    pub(crate) custom_trust: Option<Box<crate::chat::handoff::HandoffTrust>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub error_code: Option<TriggerErrorCode>,
     pub at_ms: i64,
     pub scheduled_for_ms: i64,
     pub outcome: TriggerOutcome,
@@ -717,6 +793,15 @@ impl Default for TriggerCounters {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct TaskTrigger {
+    #[serde(default)]
+    pub fire_once: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub expires_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub arg_schema:
+        Option<std::collections::BTreeMap<String, crate::store::scripts::ScriptArgDisplay>>,
     pub script: TriggerScriptRef,
     pub summary: String,
     /// One line the card shows for "When it is met". Missing on a trigger saved
@@ -1393,7 +1478,15 @@ impl Task {
             || self.last_run_at_ms.is_some_and(|at| at < 0)
             || (self.status == TaskStatus::Active) != self.next_run_at_ms.is_some()
             || (self.status == TaskStatus::Completed
-                && !matches!(self.schedule, Schedule::Once { .. }))
+                && !matches!(self.schedule, Schedule::Once { .. })
+                && !self.trigger.as_ref().is_some_and(|t| {
+                    t.fire_once
+                        && t.last
+                            .as_ref()
+                            .is_some_and(|e| e.outcome == TriggerOutcome::Met)
+                        || t.expires_at_ms
+                            .is_some_and(|expiry| expiry <= self.updated_at_ms)
+                }))
         {
             return Err(invalid("stored scheduled task state is invalid"));
         }

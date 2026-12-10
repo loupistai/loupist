@@ -6,6 +6,7 @@ import type { ChatCostEstimate, DiscardedMemoryItem, MemorySaveSkipReason } from
 import type { MessageUndo } from "../knowledge/lens";
 import type { ResolvedModelSelection } from "../providers/selection";
 import type { Hold } from "../scheduled_tasks/allowance";
+import type { ScriptArgDisplay } from "../store/scripts";
 
 export type AllLearningConnections = "all_enabled";
 
@@ -345,6 +346,9 @@ export type TaskTarget =
  * the approval, and the last evaluations.
  */
 export type TaskTrigger = {
+  fire_once: boolean,
+  expires_at_ms?: number,
+  arg_schema?: { [key in string]: ScriptArgDisplay },
   script: TriggerScriptRef,
   summary: string,
   /**
@@ -397,6 +401,9 @@ export type TriggerApproval = {
 };
 
 export type TriggerConfiguration = {
+  fire_once: boolean,
+  expires_at_ms?: number,
+  arg_schema?: { [key in string]: ScriptArgDisplay },
   summary?: string,
   /** What the user is told when the check is met. A preset stores a locale key. */
   when_met_summary?: string,
@@ -420,10 +427,18 @@ export type TriggerCounters = {
 
 export type TriggerDayCount = { day: string, evaluations: number, reads: number, met: number };
 
-export type TriggerDryDay = { date: string, outcome: TriggerOutcome, reading: string };
+export type TriggerDryDay = {
+  display?: TriggerReading,
+  date: string,
+  outcome: TriggerOutcome,
+  reading: string,
+};
 
 /** What `trigger_save` shows on the proposal or update card. */
 export type TriggerDryRun = {
+  today_display?: TriggerReading,
+  replay_mode: TriggerReplayMode,
+  error_code?: TriggerErrorCode,
   today_met: boolean,
   today_reading: string,
   today_outcome: TriggerOutcome,
@@ -436,7 +451,23 @@ export type TriggerDryRun = {
   scores?: TriggerScores,
 };
 
+export type TriggerErrorCode =
+  | { "kind": "refused_tool", tool: string }
+  | { "kind": "timeout" }
+  | { "kind": "evaluation_timeout" }
+  | { "kind": "output_too_large" }
+  | { "kind": "incomplete" }
+  | { "kind": "no_result" }
+  | { "kind": "invalid_result" }
+  | { "kind": "state_too_large" }
+  | { "kind": "unsourced_figure" }
+  | { "kind": "rate_limited" }
+  | { "kind": "unavailable" }
+  | { "kind": "stale" }
+  | { "kind": "script_error" };
+
 export type TriggerEvaluation = {
+  error_code?: TriggerErrorCode,
   at_ms: number,
   scheduled_for_ms: number,
   outcome: TriggerOutcome,
@@ -476,6 +507,17 @@ export type TriggerPending = {
  * stopped after three code errors.
  */
 export type TriggerPhase = "proposed" | "on" | "update_proposed" | "failing";
+
+export type TriggerReading =
+  | { "reading_key": "noAssetBeyondBand" }
+  | { "reading_key": "noLevelCrossed" }
+  | { "reading_key": "noVolumeSpike" }
+  | { "reading_key": "noNewItem" }
+  | { "reading_key": "noNewFact" }
+  | { "reading_key": "recordedStartingPoint" }
+  | { "reading_key": "recordedListedItems", "reading_params": { count: number } };
+
+export type TriggerReplayMode = "replayed" | "live_only" | "single_day" | "skipped";
 
 export type TriggerScoreDay = { date: string, previous: TriggerOutcome, next: TriggerOutcome };
 

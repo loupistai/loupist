@@ -2854,6 +2854,12 @@
     "bareAll_other": "No detail was recorded for these {{formattedCount}} steps."
   },
   "triggerArgs": {
+    "baseline": "Baseline price",
+    "date": "Date",
+    "changePercent": "Change threshold",
+    "targetPrice": "Target price",
+    "stopPrice": "Stop price",
+    "interval": "Interval",
     "bandPercent": "Band percent",
     "thresholdPct": "Threshold (%)",
     "threshold": "Threshold",

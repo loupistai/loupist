@@ -3,18 +3,35 @@
 
 import type { ReadSummary } from "../python_run/ledger";
 
+export type ScriptArgDisplay = {
+  label?: string,
+  format?: ScriptArgFormat,
+  currency?: string,
+  unit?: string,
+};
+
+export type ScriptArgFormat =
+  | "number"
+  | "currency"
+  | "percent"
+  | "date"
+  | "datetime"
+  | "duration_days"
+  | "asset_ids"
+  | "text";
+
 export type ScriptDraft = {
   name: string,
   title?: string,
   summary: string,
-  args?: Record<string, { default: unknown; description: string }>,
+  args?: Record<string, ScriptArgDisplay & { default: unknown; description: string }>,
   code: string,
 };
 
 export type ScriptMetadata = {
   title: string,
   summary: string,
-  args: Record<string, { default: unknown; description: string }>,
+  args: Record<string, ScriptArgDisplay & { default: unknown; description: string }>,
   origin: ScriptOrigin,
   afterOutsideText: boolean,
   reads: Array<ReadSummary>,

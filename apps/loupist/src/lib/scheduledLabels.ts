@@ -108,7 +108,20 @@ function localizeTriggerClause(clause: string): string {
  * scripts so status lines never leak raw English phrases (e.g. "No asset beyond the band")
  * into Korean UI. Unrecognized or custom readings pass through unchanged.
  */
-export function localizeTriggerReading(reading: string | null | undefined): string {
+export function localizeTriggerReading(reading: string | null | undefined, evidence?: unknown): string {
+  if (evidence && typeof evidence === "object" && "reading_key" in evidence) {
+    const key = evidence.reading_key;
+    if (key === "noAssetBeyondBand" || key === "noLevelCrossed" || key === "noVolumeSpike"
+      || key === "noNewItem" || key === "noNewFact" || key === "recordedStartingPoint") {
+      return i18n.t(`briefings:schedule.checkReading.${key}`);
+    }
+    if (key === "recordedListedItems" && "reading_params" in evidence) {
+      const params = evidence.reading_params;
+      if (params && typeof params === "object" && "count" in params && typeof params.count === "number") {
+        return i18n.t("briefings:schedule.checkReading.recordedListedItems", { count: params.count, formattedCount: formatNumber(params.count) });
+      }
+    }
+  }
   const text = reading?.trim() ?? "";
   if (!text) return "";
   const split = /^(.*?)\s*·\s*Unavailable:\s*(.+)$/u.exec(text);

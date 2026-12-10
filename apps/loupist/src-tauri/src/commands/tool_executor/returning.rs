@@ -61,6 +61,14 @@ impl AppToolExecutor {
                 };
                 for prefix in ["/trigger/last", "/dry_run"] {
                     for field in ["reading", "today_reading", "error", "as_of"] {
+                        if method == ToolMethod::TriggerSave
+                            && prefix == "/dry_run"
+                            && field == "error"
+                            && result.pointer("/dry_run/host_diagnostic")
+                                == Some(&Value::Bool(true))
+                        {
+                            continue;
+                        }
                         check(format!("{prefix}/{field}"));
                     }
                 }

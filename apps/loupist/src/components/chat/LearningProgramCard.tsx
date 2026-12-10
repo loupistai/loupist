@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { CalendarClockIcon, ChevronDownIcon } from "lucide-react";
 import { useTranslation } from "@/i18n";
 import { formatDateTime, formatNumber } from "@/i18n/format";
@@ -14,7 +14,7 @@ import { useAttentionRecord } from "./attentionRecord";
 import { submitAttention } from "../../app/useAttention";
 import { useChatAction } from "./useChatAction";
 import { proposalWasReplaced, useScheduledTaskSnapshot } from "./useScheduledTaskSnapshot";
-import { cleanExcerpt } from "../../chat/handoffPreview";
+import { ProposalPrompt } from "./ProposalPrompt";
 import { useChatExecution } from "./ChatExecutionContext";
 import {
   learningBudgetText, learningCapReached, learningPresetText, learningDeliveryText, learningDepthText,
@@ -55,6 +55,8 @@ function LearningProgramReview({ receipt, task: knownTask, onOpen, onChanged, on
   const { task: fetchedTask, readFailed, reload } = useScheduledTaskSnapshot(bridge, owner, receipt.task_id);
   const { item, resolved, busy: submitting } = useAttentionRecord(bridge, owner, "proposal", receipt.task_id, { revision: receipt.revision });
   const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
+  const [allSubjects, setAllSubjects] = useState(false);
+  const chipsId = useId();
   const [pausing, setPausing] = useState(false);
   const [notice, setNotice] = useState<"cap" | null>(null);
   const [cap, setCap] = useState(0);
@@ -80,8 +82,8 @@ function LearningProgramReview({ receipt, task: knownTask, onOpen, onChanged, on
   const subjects = task?.subjects ?? receipt.subjects;
   const preset = learningPresetText(program?.preset);
   const brief = task?.prompt?.trim() ?? "";
-  const briefPreview = brief ? cleanExcerpt(brief, 155) : "";
-  const chips = subjectChipModel(subjects, names, 3);
+  const chips = subjectChipModel(subjects, names, Infinity).shown;
+  const visibleChips = allSubjects ? chips : chips.slice(0, 3);
   const gone = task === null;
   const loading = Boolean(scope) && task === undefined;
   const replaced = task != null && proposalWasReplaced(receipt, task);
@@ -185,20 +187,24 @@ function LearningProgramReview({ receipt, task: knownTask, onOpen, onChanged, on
         </span>
       </div>
       <div className="learning-program-meta">
-        {chips.shown.length ? <ul className="learning-program-chips" aria-label={schedule("schedule.learning.about")}>
-          {chips.shown.map(chip => <li key={chip.key}><span className="learning-program-chip">{chip.label}</span></li>)}
-          {chips.extra > 0 ? <li><span className="learning-program-chip">{schedule("schedule.learning.moreSubjects", { formattedCount: formatNumber(chips.extra) })}</span></li> : null}
+        {chips.length ? <ul id={chipsId} className="learning-program-chips" aria-label={schedule("schedule.learning.about")}>
+          {visibleChips.map(chip => <li key={chip.key}><span className="learning-program-chip">{chip.label}</span></li>)}
+          {chips.length > 3 && <li><button type="button" className="learning-program-chip" aria-controls={chipsId} aria-expanded={allSubjects}
+            aria-label={allSubjects ? schedule("schedule.learning.fewerSubjects") : schedule("schedule.learning.showSubjects", { count: chips.length - 3, formattedCount: formatNumber(chips.length - 3) })}
+            onClick={() => setAllSubjects(open => !open)}>
+            {allSubjects ? schedule("schedule.showLess") : schedule("schedule.learning.moreSubjects", { formattedCount: formatNumber(chips.length - 3) })}
+          </button></li>}
         </ul> : null}
         <span className="learning-program-fact">{reportText} · {deliveryText}</span>
       </div>
-      {awaiting && briefPreview ? <p className="learning-program-brief-preview">{briefPreview}</p> : null}
+      {awaiting && brief ? <ProposalPrompt prompt={brief} /> : null}
       {hasDetails ? <details className="learning-program-details">
         <summary className="learning-program-details-summary">
           <span>{t("messageSchedules.learningProgram.details")}</span>
           <ChevronDownIcon aria-hidden="true" />
         </summary>
         <div className="learning-program-details-body">
-          {brief ? <section className="learning-program-details-brief" aria-label={t("messageSchedules.learningProgram.what")}>
+          {brief && !awaiting ? <section className="learning-program-details-brief" aria-label={t("messageSchedules.learningProgram.what")}>
             <h3 className="schedule-section-label">{t("messageSchedules.learningProgram.what")}</h3>
             <p className="learning-program-details-prompt">{brief}</p>
           </section> : null}

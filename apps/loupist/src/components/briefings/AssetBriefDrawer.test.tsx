@@ -702,7 +702,7 @@ describe("AssetBriefDrawer", () => {
       status: "active",
       subjects: [{ asset: asset.assetId }],
       trigger: {
-        script: { name: "price-band", version: 1, sha256: "aa" },
+        fire_once: false, script: { name: "price-band", version: 1, sha256: "aa" },
         summary: "Band",
         tools: [],
         args: { asset_ids: [asset.assetId] },

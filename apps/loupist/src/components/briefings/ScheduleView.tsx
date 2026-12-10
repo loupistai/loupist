@@ -634,7 +634,7 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
                     <time dateTime={new Date(evaluation.at_ms).toISOString()}>{formatDate(evaluation.at_ms)} · {formatTime(evaluation.at_ms)}</time>
                   </span>
                   {(() => {
-                    const readingText = localizeTriggerReading(evaluation.reading) || (evaluation.outcome === "error" ? localizeTriggerError(evaluation.error) : "");
+                    const readingText = (evaluation.error_code || evaluation.outcome === "error" ? localizeTriggerError(evaluation.error, evaluation.error_code) : "") || localizeTriggerReading(evaluation.reading, evaluation.evidence);
                     return readingText ? <span className="briefings-summary">{readingText}</span> : null;
                   })()}
                 </li>)}
@@ -976,7 +976,7 @@ function ScheduleCheckDetail({
       <TriggerSummaryContent review={triggerReview} prompt={focusTask.prompt} showDailyLimit={false} compactCodeHeader />
     </section>
   );
-  const subtitleParts = [kindLabel, cadenceText, nextRunText, t("schedule.check.dailyRunLimit")].filter(Boolean);
+  const subtitleParts = [kindLabel, cadenceText, nextRunText, triggerReview.runLimit].filter(Boolean);
 
   return <article className="briefings-reader schedule-task-detail" aria-label={title}>
     {isNarrow ? <Button variant="ghost" className="briefings-back" onClick={() => closeTask(focusTask.id)}>{t("schedule.back")}</Button> : null}

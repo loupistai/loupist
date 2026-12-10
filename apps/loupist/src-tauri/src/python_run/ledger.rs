@@ -243,9 +243,11 @@ pub struct PythonStep {
 }
 
 pub(crate) fn replay_bootstrap_matches(digest: &Value) -> bool {
-    digest
-        .as_str()
-        .is_some_and(|digest| digest == LEGACY_BOOTSTRAP_DIGEST || digest == bootstrap_digest())
+    digest.as_str().is_some_and(|digest| {
+        digest == LEGACY_BOOTSTRAP_DIGEST
+            || digest == "4fa6407575bd74ba64b889b2ce132a11d624a71b162fd9e83d7469d35176b2b5"
+            || digest == bootstrap_digest()
+    })
 }
 
 pub(crate) fn bootstrap_digest() -> String {

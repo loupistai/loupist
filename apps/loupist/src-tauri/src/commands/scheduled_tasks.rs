@@ -137,7 +137,7 @@ pub(crate) async fn open_preset(
         request.slots,
         state,
     )?;
-    finish_preset(state, task).await
+    Box::pin(finish_preset(state, task)).await
 }
 
 fn preset_subjects(request: &PresetCommand) -> Result<Option<Vec<TaskSubject>>, CommandError> {
@@ -448,6 +448,9 @@ pub(crate) fn preset_trigger(
 ) -> Result<crate::scheduled_tasks::types::TaskTrigger, CommandError> {
     let saved = crate::commands::triggers::install_template(state, loupist_id, template, title)?;
     let mut trigger = crate::scheduled_tasks::types::TaskTrigger {
+        fire_once: false,
+        expires_at_ms: None,
+        arg_schema: None,
         script: crate::commands::triggers::script_ref(&saved),
         summary: watch.terms.clone().unwrap_or_else(|| title.to_owned()),
         when_met_summary: watch

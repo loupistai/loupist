@@ -146,7 +146,7 @@ it("shows check evaluations when no model run has started", async () => {
   } as TriggerEvaluation;
   const previous = { ...evaluation, at_ms: evaluation.at_ms - 60000, outcome: "stale", reading: "" } satisfies TriggerEvaluation;
   const trigger = {
-    script: { name: "price-band", version: 1, sha256: "fixture" },
+    fire_once: false, script: { name: "price-band", version: 1, sha256: "fixture" },
     state: "on", summary: "Price band", tools: [], args: {}, reads_per_check: 0, approved_versions: [],
     last: evaluation, evaluations: [],
   } as unknown as TaskTrigger;
@@ -489,7 +489,7 @@ it("keeps checks and scheduled research in that order", async () => {
   const research = task(finished);
   const check = {
     ...task(finished), id: "check-1", title: "Price check", prompt: "Explain the move in full.",
-    trigger: { script: { name: "price-band", version: 1, sha256: "ab" }, state: "on", summary: "Price band", tools: [], args: {}, reads_per_check: 0, approved_versions: [], when_met_summary: "Tell me the move." },
+    trigger: { fire_once: false, script: { name: "price-band", version: 1, sha256: "ab" }, state: "on", summary: "Price band", tools: [], args: {}, reads_per_check: 0, approved_versions: [], when_met_summary: "Tell me the move." },
   } as unknown as ScheduledTaskListItem;
   installTasks(bridge, [research, check]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([]);
@@ -567,7 +567,7 @@ it("lists a learning program after scheduled research and reads its run", async 
   const heldCheck = {
     ...task({ ...running, status: "succeeded", run_id: "check-run" }), id: "held-check", title: "Price check",
     hold: { reason: "plan_limit", local_day: "2026-11-25", provider: "openai" },
-    trigger: { script: { name: "price", version: 1, sha256: "ab" }, state: "on", summary: "Price", tools: [], args: {}, reads_per_check: 0, approved_versions: [] },
+    trigger: { fire_once: false, script: { name: "price", version: 1, sha256: "ab" }, state: "on", summary: "Price", tools: [], args: {}, reads_per_check: 0, approved_versions: [] },
   } as unknown as ScheduledTaskListItem;
   installTasks(bridge, [program, heldCheck]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([older, finished]);
@@ -687,7 +687,7 @@ it("confirms awaiting proposals inline in one click and routes untested checks t
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const dry = {
-    today_met: false, today_reading: "Northwind −1.2%", today_outcome: "not_met" as const,
+    replay_mode: "replayed" as const, today_met: false, today_reading: "Northwind −1.2%", today_outcome: "not_met" as const,
     fired_on: [], replayed: 10, unreplayed: 0, days: [], reads: 2,
     scores: { previous_met: 0, next_met: 0, compared: 0, days: [] },
   };
@@ -700,11 +700,11 @@ it("confirms awaiting proposals inline in one click and routes untested checks t
   } as unknown as ScheduledTaskListItem;
   const testedCheck = {
     ...proposal, id: "check-tested", title: "Tested check", revision: 4,
-    trigger: { script: { name: "price-band", version: 2, sha256: "aa" }, state: "proposed", summary: "5% band", tools: [], args: {}, reads_per_check: 1, approved_versions: [], proposal_test: dry },
+    trigger: { fire_once: false, script: { name: "price-band", version: 2, sha256: "aa" }, state: "proposed", summary: "5% band", tools: [], args: {}, reads_per_check: 1, approved_versions: [], proposal_test: dry },
   } as unknown as ScheduledTaskListItem;
   const untestedCheck = {
     ...proposal, id: "check-untested", title: "Untested check", revision: 5,
-    trigger: { script: { name: "fact-changes", version: 1, sha256: "bb" }, state: "proposed", summary: "Fact changes", tools: [], args: {}, reads_per_check: 0, approved_versions: [] },
+    trigger: { fire_once: false, script: { name: "fact-changes", version: 1, sha256: "bb" }, state: "proposed", summary: "Fact changes", tools: [], args: {}, reads_per_check: 0, approved_versions: [] },
   } as unknown as ScheduledTaskListItem;
   installTasks(bridge, [proposal, updateProposal, testedCheck, untestedCheck]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([]);
@@ -739,7 +739,7 @@ it("shows row outcomes and subject chips on checks and scheduled research", asyn
     ...task(quietRun), id: "check-row", title: "Band watch", latest_run: null,
     subjects: [{ asset: "asset-1" }],
     trigger: {
-      script: { name: "price-band", version: 1, sha256: "aa" }, state: "on", summary: "Band", tools: [], args: {}, reads_per_check: 1, approved_versions: [],
+      fire_once: false, script: { name: "price-band", version: 1, sha256: "aa" }, state: "on", summary: "Band", tools: [], args: {}, reads_per_check: 1, approved_versions: [],
       last: { at_ms: Date.now(), scheduled_for_ms: Date.now(), outcome: "not_met", reading: "No asset beyond the band", evidence: {}, version: 1, sha256: "aa", reads: 1, coalesced: false, ledger: [] },
     },
   } as unknown as ScheduledTaskListItem;
@@ -775,7 +775,7 @@ it("localizes check outcome readings in Korean without exposing raw English temp
     latest_run: null,
     subjects: [{ asset: "kr-005930" }],
     trigger: {
-      script: { name: "price-band", version: 1, sha256: "aa" },
+      fire_once: false, script: { name: "price-band", version: 1, sha256: "aa" },
       state: "on",
       summary: "변동폭 확인",
       tools: [],
@@ -1108,7 +1108,7 @@ it.each([
     latest_run: null,
     schedule: { kind: "interval", every_minutes: 60 },
     trigger: {
-      script: { name: "world-change", version: approved.version, sha256: approved.sha256 },
+      fire_once: false, script: { name: "world-change", version: approved.version, sha256: approved.sha256 },
       summary: "Fact changes",
       tools: [],
       args: {},
@@ -1182,7 +1182,7 @@ it("renders a single state-aware action bar, omits irrelevant args/Reads: —, a
     prompt: "Check facts that ended or restarted.",
     schedule: { kind: "interval", every_minutes: 60 },
     trigger: {
-      script: { name: "world-change", version: 1, sha256: "ff" },
+      fire_once: false, script: { name: "world-change", version: 1, sha256: "ff" },
       summary: "Fact changes",
       when_met_summary: "schedule.preset.factChanges.whenMet",
       tools: [],

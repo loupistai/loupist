@@ -249,7 +249,7 @@ pub(crate) struct HandoffTrust {
 }
 
 impl HandoffTrust {
-    fn from_source(taint: &TurnTaint) -> Self {
+    pub(crate) fn from_source(taint: &TurnTaint) -> Self {
         use crate::agent_harness::native_policy::Exposure as TurnExposure;
         Self {
             exposure: match taint.exposure() {

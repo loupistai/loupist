@@ -811,6 +811,13 @@ pub(super) fn build_turn_capture(params: CaptureSetupParams<'_>) -> CaptureBundl
                 .as_ref()
                 .is_some_and(|run| run.untrusted),
     );
+    if let Some(trust) = envelope
+        .trigger
+        .as_ref()
+        .and_then(|check| check.custom_trust.as_ref())
+    {
+        trust.restore_custom(&capture.turn_taint);
+    }
     if let Some(trust) = handoff_trust {
         trust.restore_custom(&capture.turn_taint);
     }

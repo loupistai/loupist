@@ -162,21 +162,61 @@ export const botScenarios: PreviewScenario[] = [
         nextCursor: null,
       });
     } },
-  { ...base("chat-learning-program-card", "Active learning program card in Bot uses compact editorial layout with collapsed details", () => select(".learning-program-card .message-schedule-status")),
+  { ...base("bot-intraday-check", "Review a one-shot intraday price alert in Bot", () => select(".message-schedule .trigger-review .message-schedule-actions button:not(:disabled)")),
+    setup: async bridge => {
+      await prepareGreeting(bridge, false);
+      const ko = previewKo();
+      const title = ko ? "삼성전자 주가 변동" : "Samsung Electronics price move";
+      const terms = ko ? "기준가에서 2% 이상 움직이면 알림" : "Alert on a move of 2% from the baseline";
+      const schedule = { kind: "interval" as const, every_minutes: 5 };
+      const created = await bridge.scheduledTaskFromPreset({ loupistId: LOUPIST, preset: "price-move" });
+      const task = { ...created, title, terms, prompt: terms, schedule, trigger: {
+        ...created.trigger!, summary: terms, fire_once: true, args: { baseline: 187000, pct: 2, day: "2026-12-10" },
+        arg_schema: { baseline: { format: "currency" as const, currency: "KRW" } },
+        tools: [{ name: "kis_read", provider: "koreainvestment.market-data" }], reads_per_check: 1,
+        expires_at_ms: Date.now() + 3_600_000,
+        proposal_test: { today_met: false, today_outcome: "not_met" as const, today_reading: "", replay_mode: "single_day" as const,
+          replayed: 0, unreplayed: 0, days: [], fired_on: [], reads: 1, scores: { previous_met: 0, next_met: 0, compared: 0, days: [] } },
+      } };
+      bridge.installScheduledTask(task);
+      const original = bridge.loupistSelect.bind(bridge);
+      bridge.loupistSelect = async id => {
+        const workspace = await original(id);
+        const home = workspace.threads.find(thread => thread.home);
+        if (home) {
+          const messages = shortAnswer();
+          messages[0]!.content = terms;
+          messages[1]!.content = title;
+          messages[1]!.number_checks = undefined;
+          messages[1]!.evidence_refs = [];
+          messages[1]!.memory_update = undefined;
+          messages[1]!.schedule_receipts = [{ task_id: task.id, title, revision: task.revision, action: "created", status: "paused",
+            schedule, target: task.target, next_run_at_ms: null, use_memory: true, update_memory: false, awaiting_confirmation: true }];
+          home.messages = messages;
+        }
+        return workspace;
+      };
+    } },
+  ...[false, true].map((proposal): PreviewScenario => ({
+    ...base(proposal ? "chat-learning-proposal" : "chat-learning-program-card",
+      proposal ? "Expand a learning proposal and its subjects in Bot" : "Active learning program card in Bot with collapsed details",
+      () => select(proposal ? ".learning-program-card .schedule-prompt button" : ".learning-program-card .message-schedule-status")),
     setup: async bridge => {
       await prepareGreeting(bridge, false);
       const ko = previewKo();
       const schedule = { kind: "weekly" as const, days: [2, 5], hour: 7, minute: 30, timezone: "Asia/Seoul" };
       const program = { depth: "standard" as const, scope: { connections: ["web"] as string[], web: true }, keeps: { sources: true, lens: true, asset_reads: false } };
       const budget = { soft: 38, hard: 50 };
-      const subjects = [{ name: ko ? "렌즈" : "Lens" }];
+      const subjects = proposal
+        ? ["NVIDIA", "TSMC", "SK hynix", "Samsung Electronics", "ASML"].map(name => ({ name }))
+        : [{ name: ko ? "렌즈" : "Lens" }];
       const task = {
         id: "preview-learning-nvidia",
         revision: 1,
         loupist_id: LOUPIST,
         kind: "learning" as const,
         title: ko ? "NVIDIA 렌즈 업데이트 · 주 2회" : "NVIDIA Lens Update · Twice Weekly",
-        prompt: ko
+        prompt: proposal ? (ko ? "각 기업의 실적 발표를 공시와 대조한 뒤 수익성 변화를 확인합니다. " : "Compare each issuer’s earnings release with its filings. ").repeat(6).trim() : ko
           ? "이 학습 프로그램에 연결된 기존 Lens 주제 페이지 「NVIDIA」를 최신 상태로 유지합니다. 공시, 공급망 동향, 분기 실적 자료를 점검한 뒤 기존 페이지와 대조해 새 증거와 날짜 기준으로 업데이트를 제안합니다."
           : "Track NVIDIA Lens changes across filings, supply chain updates, and quarterly disclosures. Compare new evidence against the existing page before proposing updates.",
         schedule,
@@ -186,14 +226,14 @@ export const botScenarios: PreviewScenario[] = [
         run_options: {},
         use_memory: true,
         update_memory: true,
-        status: "active" as const,
+        status: proposal ? "paused" as const : "active" as const,
         created_at_ms: FIXTURE_TIME,
         updated_at_ms: FIXTURE_TIME,
-        next_run_at_ms: FIXTURE_TIME + 86_400_000 * 3,
+        next_run_at_ms: proposal ? null : FIXTURE_TIME + 86_400_000 * 3,
         last_run_at_ms: null,
         last_error: null,
         session_thread_id: null,
-        awaiting_confirmation: false,
+        awaiting_confirmation: proposal,
         program,
         budget,
         subjects,
@@ -221,13 +261,14 @@ export const botScenarios: PreviewScenario[] = [
           answer.number_checks = undefined;
           answer.memory_update = undefined;
           answer.schedule_receipts = [{
-            task_id: task.id, title: task.title, revision: task.revision, action: "created", status: "active",
+            task_id: task.id, title: task.title, revision: task.revision, action: "created", status: task.status,
             schedule, target: { kind: "new_chat" }, next_run_at_ms: task.next_run_at_ms, use_memory: true, update_memory: true,
-            awaiting_confirmation: false, program, budget, subjects, report: "when_new", delivery: { to: "bot" },
+            awaiting_confirmation: proposal, program, budget, subjects, report: "when_new", delivery: { to: "bot" },
           }];
           home.messages = messages;
         }
         return workspace;
       };
-    } },
+    },
+  })),
 ];

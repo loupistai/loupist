@@ -289,13 +289,13 @@ export class MockScheduledTasks {
       Object.assign(saved, {
         preset: request.preset, subjects, report: "every_run", terms: summary, awaiting_confirmation: true,
         trigger: {
-          script: { name: check ? "world-change" : "price-band", version: 1, sha256: "ab".repeat(32) }, summary,
+          fire_once: false, script: { name: check ? "world-change" : "price-band", version: 1, sha256: "ab".repeat(32) }, summary,
           when_met_summary: check ? "schedule.preset.factChanges.whenMet" : "schedule.preset.priceMove.whenMet",
           tools: check ? [{ name: "world_changes" }, { name: "followed" }] : [{ name: "price" }, { name: "followed" }],
           args: check ? {} : { band_percent: 5 }, state: "proposed", script_state: {},
           evaluations: [], counters: { today: { day: "", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false },
           approved_versions: [], stale_after_days: 5, reads_per_check: 1,
-          proposal_test: { today_met: false, today_reading: check ? "No new fact" : "No asset beyond the band", today_outcome: "not_met", fired_on: ["2026-11-12"], replayed: 18, unreplayed: 2, days: [{ date: "2026-11-12", outcome: "met", reading: "Northwind +6.1%" }], reads: 4 },
+          proposal_test: { replay_mode: "replayed" as const, today_met: false, today_reading: check ? "No new fact" : "No asset beyond the band", today_outcome: "not_met", fired_on: ["2026-11-12"], replayed: 18, unreplayed: 2, days: [{ date: "2026-11-12", outcome: "met", reading: "Northwind +6.1%" }], reads: 4 },
         },
       });
       this.changed(task.loupist_id);
@@ -381,6 +381,7 @@ export class MockScheduledTasks {
     }
     const test = trigger.pending ? trigger.pending.test : trigger.proposal_test;
     const configuration = trigger.pending ? trigger.pending.configuration : {
+      fire_once: trigger.fire_once, expires_at_ms: trigger.expires_at_ms, arg_schema: trigger.arg_schema,
       args: trigger.args, tools: trigger.tools, reads_per_check: trigger.reads_per_check, active_hours: trigger.active_hours,
     };
     if (!test?.scores || !configuration) throw new Error("Test this version before turning it on.");
@@ -423,7 +424,7 @@ export class MockScheduledTasks {
     const reading = "No asset beyond the band";
     if (task.awaiting_confirmation || trigger.pending) {
       const test: TriggerDryRun = {
-        today_met: false, today_reading: reading, today_outcome: "not_met", reads: 1,
+        replay_mode: "replayed" as const, today_met: false, today_reading: reading, today_outcome: "not_met", reads: 1,
         fired_on: [], replayed: 0, unreplayed: 0, days: [],
         scores: { previous_met: 0, next_met: 0, compared: 0, days: [] },
       };

@@ -2135,6 +2135,10 @@ fn generate() -> Result<BTreeMap<PathBuf, String>, String> {
         ));
         files.insert(file, text);
     }
+    index.push_str(&format!(
+        "\nexport const MAX_TRIGGER_AGENT_RUNS_PER_DAY = {};\n",
+        crate::scheduled_tasks::types::MAX_TRIGGER_AGENT_RUNS_PER_DAY
+    ));
     files.insert(PathBuf::from("index.ts"), index);
     Ok(files)
 }

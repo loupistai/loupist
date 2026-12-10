@@ -1638,7 +1638,10 @@ impl SqliteStore {
                 let counters = &mut task.trigger.as_mut().expect("evaluated trigger").counters;
                 counters.agent_runs_today = counters.agent_runs_today.saturating_sub(1);
             }
-            if empty_scope {
+            if task.trigger.as_ref().is_some_and(|t| t.fire_once) {
+                task.status = TaskStatus::Completed;
+                task.next_run_at_ms = None;
+            } else if empty_scope {
                 task.status = TaskStatus::Paused;
                 task.next_run_at_ms = None;
                 task.last_error = Some(super::EMPTY_WATCH.into());
@@ -2008,7 +2011,9 @@ fn claim_in<T>(
     }
     task.last_run_at_ms = Some(now);
     task.last_error = None;
-    if matches!(task.schedule, Schedule::Once { .. }) {
+    if matches!(task.schedule, Schedule::Once { .. })
+        || (run.trigger.is_some() && task.trigger.as_ref().is_some_and(|t| t.fire_once))
+    {
         task.status = TaskStatus::Completed;
         task.next_run_at_ms = None;
     } else if !manual {
@@ -2545,6 +2550,17 @@ fn update_task(
     task: &mut Task,
     expected_revision: u64,
 ) -> StoreResult<()> {
+    if task.status == TaskStatus::Active {
+        if let Some(expiry) = task.trigger.as_ref().and_then(|check| check.expires_at_ms) {
+            if expiry <= task.updated_at_ms {
+                task.status = TaskStatus::Completed;
+                task.next_run_at_ms = None;
+            } else {
+                task.next_run_at_ms =
+                    Some(task.next_run_at_ms.map_or(expiry, |next| next.min(expiry)));
+            }
+        }
+    }
     task.validate()?;
     require_learning_capacity(connection, task)?;
     let json = bounded_task_json(task)?;

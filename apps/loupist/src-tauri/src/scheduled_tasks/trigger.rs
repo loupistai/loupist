@@ -9,12 +9,12 @@ use super::{
     types::{
         invalid, validate_when_met_summary, ReplayBoundary, ReplayBoundaryKind, ReplayFreshness,
         RunTrigger, Schedule, Task, TaskTrigger, TriggerActiveHours, TriggerApproval,
-        TriggerCounters, TriggerDayCount, TriggerDryDay, TriggerDryRun, TriggerEvaluation,
-        TriggerOutcome, TriggerPhase, TriggerScoreDay, TriggerScores, TriggerScriptRef,
-        TriggerToolGrant, MAX_STORED_EVALUATIONS, MAX_TRIGGERED_RUNS_PER_LOUPIST_DAY,
-        MAX_TRIGGER_AGENT_RUNS_PER_DAY, MAX_TRIGGER_ARGS_BYTES, MAX_TRIGGER_EVIDENCE_BYTES,
-        MAX_TRIGGER_READING_CHARS, MAX_TRIGGER_READS_PER_DAY, MAX_TRIGGER_STATE_BYTES,
-        TRIGGER_FAILURE_STREAK,
+        TriggerCounters, TriggerDayCount, TriggerDryDay, TriggerDryRun, TriggerErrorCode,
+        TriggerEvaluation, TriggerOutcome, TriggerPhase, TriggerScoreDay, TriggerScores,
+        TriggerScriptRef, TriggerToolGrant, MAX_STORED_EVALUATIONS,
+        MAX_TRIGGERED_RUNS_PER_LOUPIST_DAY, MAX_TRIGGER_AGENT_RUNS_PER_DAY, MAX_TRIGGER_ARGS_BYTES,
+        MAX_TRIGGER_EVIDENCE_BYTES, MAX_TRIGGER_READING_CHARS, MAX_TRIGGER_READS_PER_DAY,
+        MAX_TRIGGER_STATE_BYTES, TRIGGER_FAILURE_STREAK,
     },
 };
 use crate::store::StoreResult;
@@ -35,7 +35,59 @@ pub(crate) struct CheckOutput {
     pub tools: Vec<TriggerToolGrant>,
     pub ledger: Vec<Value>,
     pub retry_after_seconds: Option<u64>,
-    pub refused_tool: Option<String>,
+    pub error_code: Option<TriggerErrorCode>,
+    pub custom_trust: Option<crate::chat::handoff::HandoffTrust>,
+}
+
+impl CheckOutput {
+    /// Tag the bundled templates' host-known summaries while keeping source-authored
+    /// readings (filing titles, statements, partial coverage) verbatim.
+    pub(crate) fn describe_bundled_reading(&mut self, id: &str, initial: &Value) {
+        use super::types::TriggerReading::*;
+        if self.outcome != TriggerOutcome::NotMet
+            || self.evidence["unread"]
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty())
+        {
+            return;
+        }
+        let display = match id {
+            "price-band" => NoAssetBeyondBand,
+            "level-cross" => NoLevelCrossed,
+            "volume-spike" => NoVolumeSpike,
+            "new-item" if initial.get("seen").is_none() => RecordedListedItems {
+                count: self.evidence["listed"].as_u64().unwrap_or_default(),
+            },
+            "new-item" => NoNewItem,
+            "world-change"
+                if self.evidence["rows"]
+                    .as_array()
+                    .is_some_and(|rows| !rows.is_empty()) =>
+            {
+                return
+            }
+            "world-change" if initial["started"] != true => RecordedStartingPoint,
+            "world-change" => NoNewFact,
+            _ => return,
+        };
+        let Value::Object(metadata) = serde_json::json!(display) else {
+            return;
+        };
+        // Keep the evidence size contract when a template already used its budget.
+        if self.evidence.to_string().len() + serde_json::json!(&metadata).to_string().len()
+            > MAX_TRIGGER_EVIDENCE_BYTES
+        {
+            return;
+        }
+        if let Some(fields) = self.evidence.as_object_mut() {
+            fields.extend(metadata);
+        }
+    }
+
+    pub(crate) fn display_reading(&self) -> Option<super::types::TriggerReading> {
+        self.evidence.get("reading_key")?;
+        serde_json::from_value(self.evidence.clone()).ok()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,6 +223,9 @@ impl TaskTrigger {
 
     pub(crate) fn configuration(&self) -> super::types::TriggerConfiguration {
         super::types::TriggerConfiguration {
+            fire_once: self.fire_once,
+            expires_at_ms: self.expires_at_ms,
+            arg_schema: self.arg_schema.clone(),
             summary: Some(self.summary.clone()),
             when_met_summary: self.when_met_summary.clone(),
             args: self.args.clone(),
@@ -186,6 +241,9 @@ impl TaskTrigger {
             self.summary = summary;
         }
         self.when_met_summary = change.when_met_summary;
+        self.fire_once = change.fire_once;
+        self.expires_at_ms = change.expires_at_ms;
+        self.arg_schema = change.arg_schema;
         self.args = change.args;
         self.tools = change.tools;
         self.reads_per_check = change.reads_per_check;
@@ -352,7 +410,7 @@ fn clock_ok(value: &str) -> bool {
         && minute.parse::<u8>().ok().is_some_and(|minute| minute < 60)
 }
 
-fn tool_name_ok(name: &str) -> bool {
+pub(crate) fn tool_name_ok(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 128
         && name
@@ -369,13 +427,21 @@ pub(crate) fn admit_call(allowed: &[TriggerToolGrant], tool: &str) -> Result<(),
     }
 }
 
+pub(crate) fn max_agent_runs_per_day(fire_once: bool) -> u32 {
+    if fire_once {
+        1
+    } else {
+        MAX_TRIGGER_AGENT_RUNS_PER_DAY
+    }
+}
+
 pub(crate) fn admit_grant(
     allowed: &[TriggerToolGrant],
     observed: &TriggerToolGrant,
     discover_providers: bool,
 ) -> bool {
     if discover_providers {
-        admit_call(allowed, &observed.name).is_ok()
+        tool_name_ok(&observed.name) && !WEB_TOOLS.contains(&observed.name.as_str())
     } else {
         allowed.contains(observed)
     }
@@ -556,20 +622,15 @@ pub(crate) fn apply_output(
         &output.evidence,
         &output.ledger,
     ) {
-        errored(FIGURE_WITHOUT_SOURCE, output.ledger, output.reads)
+        TriggerErrorCode::UnsourcedFigure.failed(output.ledger, output.reads)
     } else {
         output
     };
     roll_day(&mut trigger.counters, now_ms);
     let replay_freshness = trigger.replay_freshness();
     let mut outcome = output.outcome;
-    let mut error = output.error;
-    if let Some(tool) = &output.refused_tool {
-        outcome = TriggerOutcome::Error;
-        error = Some(format!(
-            "it tried to read {tool}, which you did not approve"
-        ));
-    }
+    let error_code = output.error_code();
+    let error = output.error;
     if outcome.updates_state()
         && !output.per_item_dates
         && stale_or_advance(
@@ -583,6 +644,12 @@ pub(crate) fn apply_output(
         outcome = TriggerOutcome::Stale;
     }
     let evaluation = TriggerEvaluation {
+        custom_trust: output.custom_trust.map(Box::new),
+        error_code: if outcome == TriggerOutcome::Stale {
+            Some(TriggerErrorCode::Stale)
+        } else {
+            error_code
+        },
         at_ms: now_ms,
         scheduled_for_ms,
         outcome,
@@ -650,7 +717,8 @@ pub(crate) fn apply_output(
     if stop {
         trigger.state = TriggerPhase::Failing;
     }
-    let ceiling = trigger.counters.agent_runs_today >= MAX_TRIGGER_AGENT_RUNS_PER_DAY
+    let limit = max_agent_runs_per_day(trigger.fire_once);
+    let ceiling = trigger.counters.agent_runs_today >= limit
         || loupist_agent_runs_today >= MAX_TRIGGERED_RUNS_PER_LOUPIST_DAY;
     let start = outcome == TriggerOutcome::Met && !ceiling && !stop;
     if start {
@@ -826,6 +894,8 @@ pub(crate) fn note_skipped(
     push_evaluation(
         trigger,
         TriggerEvaluation {
+            custom_trust: None,
+            error_code: None,
             at_ms: now_ms,
             scheduled_for_ms,
             outcome,
@@ -860,30 +930,33 @@ pub(crate) fn output_from_worker(result: &Value, ledger: Vec<Value>, reads: u32)
     let failure = result.get("check_failure");
     let refused_tool = failure
         .and_then(|failure| {
-            (failure["kind"] == "refused" && failure["code"] == "not_approved").then_some(())
+            (failure["kind"] == "refused"
+                && matches!(
+                    failure["code"].as_str(),
+                    Some("not_approved" | "needs_approval")
+                ))
+            .then_some(&failure["code"])
         })
-        .and_then(|_| {
+        .and_then(|code| {
             ledger.iter().rev().find_map(|entry| {
-                (entry["response"]["status"] == "refused"
-                    && entry["response"]["code"] == "not_approved")
+                (entry["response"]["status"] == "refused" && &entry["response"]["code"] == code)
                     .then(|| {
                         entry["call"]["tool"]
                             .as_str()
+                            .filter(|tool| tool_name_ok(tool))
                             .unwrap_or("a tool")
                             .to_owned()
                     })
             })
         });
     if status == "timed_out" {
-        return errored("The check took more than 20 seconds.", ledger, reads);
+        return TriggerErrorCode::Timeout.failed(ledger, reads);
     }
     if result.get("stdout_truncated") == Some(&Value::Bool(true)) {
-        return errored("The check exceeded its output size.", ledger, reads);
+        return TriggerErrorCode::OutputTooLarge.failed(ledger, reads);
     }
     if let Some(tool) = refused_tool {
-        let mut output = errored("", ledger, reads);
-        output.refused_tool = Some(tool);
-        return output;
+        return TriggerErrorCode::RefusedTool { tool }.failed(ledger, reads);
     }
     let rate_limits = || {
         ledger
@@ -899,7 +972,11 @@ pub(crate) fn output_from_worker(result: &Value, ledger: Vec<Value>, reads: u32)
     if let Some(failure) = failure {
         let kind = failure["kind"].as_str().unwrap_or("error");
         let code = failure["code"].as_str().unwrap_or("error");
-        let line = failure["line"].as_str().unwrap_or(code).to_owned();
+        let line = failure["line"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("The script failed.")
+            .to_owned();
         if kind == "unavailable"
             && (code == "rate_limited" || (code == "no_data" && rate_limits().next().is_some()))
         {
@@ -916,7 +993,8 @@ pub(crate) fn output_from_worker(result: &Value, ledger: Vec<Value>, reads: u32)
                 tools: Vec::new(),
                 ledger,
                 retry_after_seconds,
-                refused_tool: None,
+                error_code: None,
+                custom_trust: None,
             };
         }
         if kind == "unavailable" {
@@ -936,16 +1014,17 @@ pub(crate) fn output_from_worker(result: &Value, ledger: Vec<Value>, reads: u32)
                 tools: Vec::new(),
                 ledger,
                 retry_after_seconds: retry_hint,
-                refused_tool: None,
+                error_code: None,
+                custom_trust: None,
             };
         }
         return errored(&line, ledger, reads);
     }
     if status != "completed" {
-        return errored("The check did not complete.", ledger, reads);
+        return TriggerErrorCode::Incomplete.failed(ledger, reads);
     }
     let Some(verdict) = result.get("check_verdict") else {
-        return errored("The check did not return a result.", ledger, reads);
+        return TriggerErrorCode::NoResult.failed(ledger, reads);
     };
     let met = verdict.get("met").and_then(Value::as_bool);
     let reading = verdict.get("reading").and_then(Value::as_str).unwrap_or("");
@@ -959,21 +1038,17 @@ pub(crate) fn output_from_worker(result: &Value, ledger: Vec<Value>, reads: u32)
         .map(|bytes| bytes.len())
         .unwrap_or(usize::MAX);
     if met.is_none()
-        || reading.is_empty()
+        || reading.trim().is_empty()
         || reading.chars().count() > MAX_TRIGGER_READING_CHARS
         || as_of.len() > 32
         || data_timestamp(as_of).is_none()
         || evidence_bytes > MAX_TRIGGER_EVIDENCE_BYTES
         || !state.is_object()
     {
-        return errored(
-            "The check returned a result of the wrong shape.",
-            ledger,
-            reads,
-        );
+        return TriggerErrorCode::InvalidResult.failed(ledger, reads);
     }
     if serde_json::to_vec(&state).map_or(true, |bytes| bytes.len() > MAX_TRIGGER_STATE_BYTES) {
-        return errored("The check state exceeded 8 KiB.", ledger, reads);
+        return TriggerErrorCode::StateTooLarge.failed(ledger, reads);
     }
     let outcome = if met.unwrap() {
         TriggerOutcome::Met
@@ -981,7 +1056,7 @@ pub(crate) fn output_from_worker(result: &Value, ledger: Vec<Value>, reads: u32)
         TriggerOutcome::NotMet
     };
     if unsourced_figure(outcome, reading, &evidence, &ledger) {
-        return errored(FIGURE_WITHOUT_SOURCE, ledger, reads);
+        return TriggerErrorCode::UnsourcedFigure.failed(ledger, reads);
     }
     CheckOutput {
         outcome,
@@ -995,7 +1070,8 @@ pub(crate) fn output_from_worker(result: &Value, ledger: Vec<Value>, reads: u32)
         tools: Vec::new(),
         ledger,
         retry_after_seconds: retry_hint,
-        refused_tool: None,
+        error_code: None,
+        custom_trust: None,
     }
 }
 
@@ -1011,12 +1087,60 @@ pub(crate) fn errored(line: &str, ledger: Vec<Value>, reads: u32) -> CheckOutput
         per_item_dates: false,
         evidence: Value::Null,
         state: Value::Object(Map::new()),
-        error: Some(line.to_owned()),
+        error: Some(if line.trim().is_empty() {
+            "The check did not complete.".into()
+        } else {
+            line.to_owned()
+        }),
         reads,
         tools: Vec::new(),
         ledger,
         retry_after_seconds: None,
-        refused_tool: None,
+        error_code: None,
+        custom_trust: None,
+    }
+}
+
+impl TriggerErrorCode {
+    pub(crate) fn message(&self) -> String {
+        use TriggerErrorCode::*;
+        match self {
+            RefusedTool { tool } => return format!("Tool {tool} is not approved for this check."),
+            Timeout => "The check took more than 20 seconds.",
+            EvaluationTimeout => "The check exceeded its evaluation time limit.",
+            OutputTooLarge => "The check exceeded its output size.",
+            Incomplete => "The check did not complete.",
+            NoResult => "The check did not return a result.",
+            InvalidResult => "The check returned a result of the wrong shape.",
+            StateTooLarge => "The check state exceeded 8 KiB.",
+            UnsourcedFigure => FIGURE_WITHOUT_SOURCE,
+            RateLimited => "The provider rate limit was reached.",
+            Unavailable => "The check could not read the data.",
+            Stale => "The check received stale data.",
+            ScriptError => "The check script failed.",
+        }
+        .into()
+    }
+
+    pub(crate) fn failed(self, ledger: Vec<Value>, reads: u32) -> CheckOutput {
+        let mut output = errored(&self.message(), ledger, reads);
+        output.error_code = Some(self);
+        output
+    }
+}
+
+impl CheckOutput {
+    pub(crate) fn error_code(&self) -> Option<TriggerErrorCode> {
+        match self.outcome {
+            TriggerOutcome::RateLimited => Some(TriggerErrorCode::RateLimited),
+            TriggerOutcome::NoData => Some(TriggerErrorCode::Unavailable),
+            TriggerOutcome::Stale => Some(TriggerErrorCode::Stale),
+            TriggerOutcome::Error => self
+                .error_code
+                .clone()
+                .or(Some(TriggerErrorCode::ScriptError)),
+            _ => None,
+        }
     }
 }
 
@@ -1025,13 +1149,20 @@ pub(crate) fn dry_run_from_days(
     days: &[TriggerDryDay],
     unreplayed: u32,
 ) -> TriggerDryRun {
+    let code = today.error_code();
+    let error = today
+        .error
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| code.as_ref().map(TriggerErrorCode::message));
     TriggerDryRun {
+        custom_trust: today.custom_trust.clone().map(Box::new),
+        today_display: today.display_reading(),
+        error_code: code,
+        replay_mode: Default::default(),
         today_met: today.outcome == TriggerOutcome::Met,
-        today_reading: if today.reading.is_empty() {
-            today
-                .error
-                .clone()
-                .unwrap_or_else(|| "The check did not finish.".into())
+        today_reading: if today.reading.trim().is_empty() {
+            error.clone().unwrap_or_default()
         } else {
             today.reading.clone()
         },
@@ -1045,7 +1176,7 @@ pub(crate) fn dry_run_from_days(
         unreplayed,
         days: days.to_vec(),
         reads: today.reads.saturating_add(days.len() as u32),
-        error: today.error.clone(),
+        error,
         scores: None,
     }
 }
@@ -1054,7 +1185,11 @@ pub(crate) fn tested(dry: &TriggerDryRun) -> bool {
     matches!(
         dry.today_outcome,
         TriggerOutcome::Met | TriggerOutcome::NotMet
-    ) && dry.error.is_none()
+    ) && dry
+        .error
+        .as_deref()
+        .is_none_or(|message| message.trim().is_empty())
+        && dry.error_code.is_none()
         && dry.scores.is_some()
 }
 
@@ -1130,6 +1265,10 @@ pub(crate) fn remember_approval(trigger: &mut TaskTrigger, approval: TriggerAppr
 #[cfg(test)]
 pub(crate) fn reviewed_fixture() -> TriggerDryRun {
     TriggerDryRun {
+        custom_trust: None,
+        today_display: None,
+        error_code: None,
+        replay_mode: Default::default(),
         today_met: false,
         today_reading: "No match".into(),
         today_outcome: TriggerOutcome::NotMet,
@@ -1150,6 +1289,9 @@ mod tests {
 
     fn trigger() -> TaskTrigger {
         TaskTrigger {
+            fire_once: false,
+            expires_at_ms: None,
+            arg_schema: None,
             script: TriggerScriptRef {
                 name: "price-band".into(),
                 version: 1,
@@ -1234,7 +1376,8 @@ mod tests {
             tools: Vec::new(),
             ledger: vec![json!({"call":{"tool":"price"},"response":{"status":"ok"}})],
             retry_after_seconds: None,
-            refused_tool: None,
+            error_code: None,
+            custom_trust: None,
         }
     }
 
@@ -1370,6 +1513,40 @@ mod tests {
             output_from_worker(&result, vec![], 0).outcome,
             TriggerOutcome::Error
         );
+    }
+
+    #[test]
+    fn bundled_summaries_keep_typed_readings_and_partial_coverage_remains_visible() {
+        let mut output = output_from_worker(
+            &json!({"status":"completed","check_verdict":{
+                "met":false,"reading":"No volume spike","as_of":"2026-12-10","evidence":{"unread":[]}
+            }}),
+            vec![],
+            0,
+        );
+        output.describe_bundled_reading("volume-spike", &json!({}));
+        assert_eq!(
+            serde_json::json!(dry_run_from_days(&output, &[], 0))
+                .pointer("/today_display/reading_key"),
+            Some(&json!("noVolumeSpike"))
+        );
+        output.evidence = json!({"unread":[{"name":"Unknown"}]});
+        output.describe_bundled_reading("volume-spike", &json!({}));
+        assert!(output.display_reading().is_none());
+    }
+
+    #[test]
+    fn whitespace_only_reading_is_a_structured_error() {
+        let output = output_from_worker(
+            &serde_json::json!({"status":"completed","check_verdict":{
+                "met":false,"reading":"  ","as_of":"2026-12-10"
+            }}),
+            vec![],
+            0,
+        );
+        let dry = dry_run_from_days(&output, &[], 0);
+        assert_eq!(dry.error_code, Some(TriggerErrorCode::InvalidResult));
+        assert!(!dry.error.unwrap().trim().is_empty() && !dry.today_reading.trim().is_empty());
     }
 
     #[test]
@@ -1566,6 +1743,8 @@ mod tests {
     #[test]
     fn stored_ledger_replays_score_the_previous_and_candidate_verdicts() {
         let stored = TriggerEvaluation {
+            custom_trust: None,
+            error_code: None,
             at_ms: 1,
             scheduled_for_ms: 1,
             outcome: TriggerOutcome::Met,

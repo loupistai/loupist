@@ -59,6 +59,20 @@ them what it will check and that you can propose it when they ask in their next 
 write the script from this conversation without reopening files or reads that bring outside text, then
 save and propose it.
 
+## Intraday checks
+
+For a move from the current quote, save the observed baseline and threshold as arguments.
+Use a live quote read available to this Loupist, such as kis_read, the OpenBB equity quote,
+or a custom connection with a read-only tool already set to Always allow. Check the
+observation timestamp with loupist.fresh_instant(ts, max_age_minutes=5).
+For one alert today, set fire_once to true and expires_at to the requested close as an
+RFC 3339 instant with its exchange offset. A successful live or single-day test is
+enough to review. Historical replay applies only to checks with dated inputs.
+Give script arguments short labels in the user's language. Use format currency with
+an ISO currency, percent for percentage points, and date or datetime for time values.
+On a failed dry run, inspect error_code. If the host reports a diagnostic before any
+outside text reaches the reply, correct the script and retest the proposal in this turn.
+
 ## A fact that changed
 
 "Tell me when a fact about this asset changes" is the world-change template. It reads world_changes for the

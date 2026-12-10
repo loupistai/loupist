@@ -2761,6 +2761,12 @@
     "bareAll_other": "이 {{formattedCount}}개 단계는 세부 내용이 기록되지 않았습니다."
   },
   "triggerArgs": {
+    "baseline": "기준가",
+    "date": "적용일",
+    "changePercent": "기준 변동률",
+    "targetPrice": "목표가",
+    "stopPrice": "손절가",
+    "interval": "확인 간격",
     "bandPercent": "변동 폭 기준",
     "thresholdPct": "기준 변동률(%)",
     "threshold": "기준값",

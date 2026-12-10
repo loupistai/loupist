@@ -28,6 +28,9 @@ fn check(state: &AppState, owner: &str, created: i64) -> Task {
         .scheduled_task_create(owner, draft(), created)
         .unwrap();
     task.trigger = Some(TaskTrigger {
+        fire_once: false,
+        expires_at_ms: None,
+        arg_schema: None,
         script: triggers::script_ref(&script),
         summary: "Watch price".into(),
         when_met_summary: None,

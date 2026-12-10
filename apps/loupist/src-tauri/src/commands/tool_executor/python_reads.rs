@@ -15,10 +15,15 @@ use crate::{
 tokio::task_local! {
     static PYTHON_READ: bool;
     static HOST_PYTHON_READ: ();
+    static SEALED_CHECK_READ: ();
 }
 
 pub(super) fn nested() -> bool {
     PYTHON_READ.try_with(|nested| *nested).unwrap_or(false)
+}
+
+pub(super) fn sealed_check_read() -> bool {
+    SEALED_CHECK_READ.try_with(|()| ()).is_ok()
 }
 
 pub(super) fn host_python_read() -> bool {
@@ -93,17 +98,51 @@ pub(in crate::commands) struct CheckRun<'a> {
     pub max_calls: usize,
 }
 
-pub(super) const CHECK_READ_TOOLS: &[&str] = &[
-    "followed",
-    "price",
-    "world_changes",
-    "krx_daily_quote",
-    "dart_filing_search",
-    "mcp__openbb__equity_price_historical",
-    "mcp__openbb__equity_fundamental_filings",
-    "mcp__openbb__news_company",
-    "mcp__openbb__news_world",
-];
+fn check_read_tool(call: &ReadCall) -> bool {
+    use crate::broker::tool_class::{PersistentWrite, Unattended};
+    if !call.valid() {
+        return false;
+    }
+    if let Some((server, tool)) = call
+        .tool
+        .strip_prefix("mcp__")
+        .and_then(|route| route.split_once("__"))
+    {
+        // The MCP host checks the active inventory and rejects control/local routes.
+        return !tool.is_empty()
+            && (server == "openbb" || crate::custom_connections::service::valid_id(server));
+    }
+    check_memory_tool(call)
+        || ToolMethod::from_tool_name(&call.tool).is_some_and(|method| {
+            let safety = method.safety();
+            (crate::finance_data::serving_vendor(method).is_some() || method == ToolMethod::FxRate)
+                && safety.python == PythonExposure::DataRead
+                && safety.write == PersistentWrite::NoWrite
+                && safety.unattended == Unattended::Allowed
+        })
+}
+
+pub(super) fn supports_check_replay(name: &str) -> bool {
+    if let Some(tool) = name.strip_prefix("mcp__openbb__") {
+        return super::mcp_host::supports_dated_read(tool);
+    }
+    matches!(name, "price" | "followed" | "world_changes")
+        || matches!(
+            ToolMethod::from_tool_name(name),
+            Some(
+                ToolMethod::KrxDailyQuote
+                    | ToolMethod::WorldbankSeries
+                    | ToolMethod::DefillamaRead
+                    | ToolMethod::DartFilingSearch
+                    | ToolMethod::DartFilingRead
+                    | ToolMethod::DartFinancials
+                    | ToolMethod::DartMajorReport
+                    | ToolMethod::DartOwnership
+                    | ToolMethod::DartDividends
+                    | ToolMethod::DartReportItems
+            )
+        )
+}
 
 fn check_memory_tool(call: &ReadCall) -> bool {
     matches!(call.tool.as_str(), "followed" | "price" | "world_changes")
@@ -164,16 +203,22 @@ fn observed_check_grant(
     call: &ReadCall,
     value: &Value,
 ) -> crate::scheduled_tasks::types::TriggerToolGrant {
-    use crate::finance_data::{KRX_SOURCE_ID, OPENDART_SOURCE_ID};
+    let native =
+        ToolMethod::from_tool_name(&call.tool).and_then(crate::finance_data::serving_vendor);
     let provider = match call.tool.as_str() {
-        "krx_daily_quote" => Some(KRX_SOURCE_ID),
-        "dart_filing_search" => Some(OPENDART_SOURCE_ID),
+        _ if native.is_some() => native.map(|vendor| vendor.source_id),
+        "fx_rate" => Some(crate::finance_data::fx::RATE_PROVIDER),
+        name if name.starts_with("mcp__custom-") => name
+            .strip_prefix("mcp__")
+            .and_then(|s| s.split_once("__"))
+            .map(|(server, _)| server),
         name if name.starts_with("mcp__openbb__") => value
             .pointer("/structuredContent/provider")
             .or_else(|| value.get("provider"))
             .or_else(|| call.arguments.get("provider"))
             .and_then(Value::as_str),
-        _ => value.get("provider").and_then(Value::as_str),
+        "price" => value.get("provider").and_then(Value::as_str),
+        _ => None,
     };
     crate::scheduled_tasks::types::TriggerToolGrant {
         name: call.tool.clone(),
@@ -349,7 +394,23 @@ impl AppToolExecutor {
         let capture = Arc::get_mut(&mut reads.capture).expect("new check capture");
         capture.saved_keys_needing_permission = self.capture.saved_keys_needing_permission.clone();
         capture.search_cancel = self.capture.search_cancel.clone();
-        let output = Box::pin(self.execute_check(check, &reads)).await;
+        let mut output = Box::pin(self.execute_check(check, &reads)).await;
+        let taint = &reads.capture.turn_taint;
+        if taint.origin().is_some() {
+            let trust = crate::chat::handoff::HandoffTrust::from_source(taint);
+            trust.restore_custom(&self.capture.turn_taint);
+            if let Ok(output) = &mut output {
+                if trust.dont_save() {
+                    // Retain the source receipt for the verdict, never raw custom
+                    // response bytes. These receipts cannot deserialize as replay inputs.
+                    output.ledger = trigger::successful_read_sources(&output.ledger)
+                        .into_iter()
+                        .map(|tool| json!({"call":{"tool":tool},"response":{"status":"ok"}}))
+                        .collect();
+                }
+                output.custom_trust = Some(trust);
+            }
+        }
         reads.host_shutdown().await;
         output
     }
@@ -375,14 +436,18 @@ impl AppToolExecutor {
             display_currency: None,
         };
         let approved = |call: &ReadCall| {
-            CHECK_READ_TOOLS.contains(&call.tool.as_str())
-                && trigger::admit_call(check.allowed, &call.tool).is_ok()
+            check_read_tool(call)
+                && (check.discover_providers
+                    || trigger::admit_call(check.allowed, &call.tool).is_ok())
         };
         let mut entries = Vec::new();
         for value in replay {
             let entry: LedgerEntry =
                 serde_json::from_value(value.clone()).map_err(|_| BrokerError::Malformed)?;
+            // A custom read requires a fresh unattended approval check. Stored
+            // response bodies cannot re-establish its current permission or trust.
             let permitted = approved(&entry.call)
+                && !entry.call.tool.starts_with("mcp__custom-")
                 && (!check_memory_tool(&entry.call) || policy.use_memory)
                 && policy.as_of.is_none();
             let same_grant = match &entry.response {
@@ -435,7 +500,9 @@ impl AppToolExecutor {
             {
                 Ok(result) => result,
                 Err(error) if reads != 0 => {
-                    return Ok(trigger::errored(&error.to_string(), Vec::new(), reads));
+                    let mut output = trigger::errored(&error.to_string(), Vec::new(), reads);
+                    output.tools = tools;
+                    return Ok(output);
                 }
                 Err(error) => return Err(error),
             };
@@ -463,8 +530,11 @@ impl AppToolExecutor {
                 }
                 let mut output = self.screen_check_output(check.code, &run, &result, reads);
                 output.tools = tools;
-                output.per_item_dates =
-                    crate::commands::triggers::template_has_item_dates(check.code);
+                let template = crate::commands::triggers::bundled_template_id(check.code);
+                output.per_item_dates = template.is_some();
+                if let Some(id) = template {
+                    output.describe_bundled_reading(id, &run.state);
+                }
                 if !output.per_item_dates {
                     if let Some(id) = crate::commands::triggers::legacy_template(check.code) {
                         guard_legacy_verdict(id, &run, &mut output, now, check.stale_after_days);
@@ -577,7 +647,7 @@ impl AppToolExecutor {
         let output = trigger::output_from_worker(result, ledger, reads);
         if contains_credential_json(&json!({
             "reading": output.reading, "as_of": output.as_of, "evidence": output.evidence,
-            "state": output.state, "error": output.error, "refused_tool": output.refused_tool,
+            "state": output.state, "error": output.error, "error_code": output.error_code,
         })) {
             return trigger::errored("sensitive_text", Vec::new(), reads);
         }
@@ -609,19 +679,11 @@ impl AppToolExecutor {
         {
             self.capture.turn_taint.mark_untrusted_text();
         }
-        let mut args = script
-            .as_ref()
-            .map(|script| {
-                script
-                    .summary
-                    .metadata
-                    .args
-                    .iter()
-                    .map(|(name, spec)| (name.clone(), spec["default"].clone()))
-                    .collect::<serde_json::Map<_, _>>()
-            })
-            .unwrap_or_default();
-        args.extend(request.args);
+        let overrides = request.args;
+        let args = match &script {
+            Some(script) => script.summary.metadata.arguments(overrides),
+            None => overrides,
+        };
         let code = script
             .as_ref()
             .map(|saved| saved.code.as_str())
@@ -965,7 +1027,9 @@ impl AppToolExecutor {
                     if self.capture.turn_taint.has_untrusted_content() {
                         return Err(refused("untrusted_text_paused"));
                     }
-                    if self.capture.unattended_run_id.is_some() || host_python_read() {
+                    if (self.capture.unattended_run_id.is_some() || host_python_read())
+                        && !sealed_check_read()
+                    {
                         return Err(refused("not_approved"));
                     }
                 } else if server != "openbb" {
@@ -1034,6 +1098,7 @@ impl AppToolExecutor {
         }
         if method == ToolMethod::McpCall
             && (value["ok"] == false
+                || value["call_error"] == true
                 || value["is_error"] == true
                 || value["result"]["isError"] == true
                 || value["error"].is_object())
@@ -1062,28 +1127,26 @@ impl AppToolExecutor {
 
     /// Resolve an allowlisted read between worker starts. The guest has no live connection.
     async fn sealed_read(&self, policy: &ToolPolicy, call: &ReadCall) -> Response {
-        if policy.as_of.is_some()
-            && matches!(
-                call.tool.as_str(),
-                "mcp__openbb__news_company" | "mcp__openbb__news_world"
-            )
-        {
-            return Response::unavailable("no_data");
-        }
         let call = match prepare_check_read(policy, call) {
             Ok(call) => call,
             Err(response) => return response,
         };
         let arguments = Value::Object(call.arguments.clone());
-        if !CHECK_READ_TOOLS.contains(&call.tool.as_str()) {
+        if !check_read_tool(&call) {
             return Response::refused("not_approved");
+        }
+        if policy.as_of.is_some() && !supports_check_replay(&call.tool) {
+            return Response::unavailable("no_data");
         }
         if !check_memory_tool(&call) && contains_credential_json(&arguments) {
             return Response::refused("sensitive_text");
         }
         let delivery = new_id("check-read");
         let (response, _, _) = HOST_PYTHON_READ
-            .scope((), self.python_read(policy, &call, &delivery))
+            .scope(
+                (),
+                SEALED_CHECK_READ.scope((), self.python_read(policy, &call, &delivery)),
+            )
             .await;
         self.capture.discard_delivery(&delivery).await;
         response
@@ -1207,13 +1270,17 @@ impl AppToolExecutor {
             Some(&recipe),
         );
         let latest = saved_read::point(&price, Some(market)).ok_or_else(no_data)?;
-        if !dates[..2]
-            .iter()
-            .any(|date| date.to_string() == latest.date)
+        if recipe.fields.rows.is_some()
+            && !dates[..2]
+                .iter()
+                .any(|date| date.to_string() == latest.date)
         {
             return Err(Response::unavailable("stale"));
         }
         if recipe.fields.rows.is_none() {
+            if trigger::outside_data_age(Some(&latest.date), now, check.stale_after_days) {
+                return Err(Response::unavailable("stale"));
+            }
             // A quote-only provider cannot return yesterday's observation.
             // Keep today's in the existing asset cache for the next check.
             if with_assets(&self.state, &self.loupist_id, true, |tx| {
@@ -1247,6 +1314,7 @@ impl AppToolExecutor {
         }
         points.drain(..points.len().saturating_sub(days));
         let mut response = json!(price);
+        response["live_quote"] = json!(recipe.fields.rows.is_none());
         response["points"] = json!(points);
         response["market"] = json!(market);
         Ok(response)
@@ -1710,6 +1778,52 @@ mod tests {
         );
         assert_eq!(output.outcome, TriggerOutcome::RateLimited);
         assert_eq!(output.retry_after_seconds, Some(1_337));
+    }
+
+    #[test]
+    fn sealed_checks_admit_registered_read_only_connectors_and_distinguish_live_routes() {
+        let call = |name: &str| ReadCall {
+            tool: name.to_owned(),
+            arguments: Default::default(),
+        };
+        for spec in &crate::broker::tools::TOOL_CATALOG.tools {
+            let Some(method) = ToolMethod::from_tool_name(&spec.name) else {
+                continue;
+            };
+            if let Some(vendor) = crate::finance_data::serving_vendor(method) {
+                if method.safety().python == PythonExposure::DataRead {
+                    let read = call(&spec.name);
+                    assert!(check_read_tool(&read), "{}", spec.name);
+                    assert_eq!(
+                        observed_check_grant(&read, &Value::Null)
+                            .provider
+                            .as_deref(),
+                        Some(vendor.source_id)
+                    );
+                }
+            }
+        }
+        for route in [
+            "mcp__openbb__etf_historical",
+            "mcp__openbb__equity_price_quote",
+            "fx_rate",
+            "kis_read",
+        ] {
+            assert!(check_read_tool(&call(route)), "{route}");
+        }
+        for route in [
+            "web_search",
+            "web_fetch",
+            "mcp_call",
+            "script_save",
+            "schedule_create",
+            "asset_lookup",
+        ] {
+            assert!(!check_read_tool(&call(route)), "{route}");
+        }
+        assert!(supports_check_replay("mcp__openbb__etf_historical"));
+        assert!(!supports_check_replay("mcp__openbb__equity_price_quote"));
+        assert!(!supports_check_replay("fx_rate"));
     }
 
     #[test]

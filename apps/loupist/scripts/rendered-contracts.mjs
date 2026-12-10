@@ -450,6 +450,32 @@ export const renderedScenarios = new Map([
     const title = await js(() => document.querySelector(".schedule-task-detail h2").textContent);
     assert.ok(title.trim(), "The saved legacy task should have a title");
   }],
+  ["bot-intraday-check", async ({ cell, js, scroll, wait }) => {
+    const card = ".message-schedule .trigger-review";
+    await wait(`${card} .message-schedule-actions button:not(:disabled)`);
+    await scroll(`${card} .message-schedule-actions`);
+    const result = await js(selector => {
+      const root = document.querySelector(selector);
+      const buttons = [...root.querySelectorAll(".message-schedule-actions button")];
+      return {
+        bars: root.closest("article").querySelectorAll(".message-schedule-actions").length,
+        labels: buttons.map(button => button.textContent.trim()),
+        reachable: buttons.every(button => {
+          const r = button.getBoundingClientRect();
+          return button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        }),
+        paired: [...root.querySelectorAll(".schedule-check-args dt")].every(label => {
+          const value = label.nextElementSibling.getBoundingClientRect();
+          return value.left >= label.getBoundingClientRect().right - 1;
+        }),
+        text: root.textContent,
+      };
+    }, card);
+    assert.equal(result.bars, 1);
+    assert.ok(result.reachable && result.paired, JSON.stringify(result));
+    assert.ok(result.labels.includes(cell.locale === "ko" ? "나중에" : "Not now"), JSON.stringify(result.labels));
+    assert.doesNotMatch(result.text, /\(\)/u);
+  }],
   ["schedule-check-awaiting", async ({ cell, click, escape, js, probe, wait }) => {
     await assertPlainSides(js, ".schedule-task");
     await assertPlainSides(js, '.schedule-task[data-current="true"]');
@@ -1481,6 +1507,26 @@ export const renderedScenarios = new Map([
       if (row.iconMid !== null) assert.ok(Math.abs(row.iconMid - row.buttonMid) <= 1, `Sidebar row icon off-center: ${JSON.stringify(row)}`);
       if (row.dotMid !== null) assert.ok(Math.abs(row.dotMid - row.buttonMid) <= 1, `Sidebar row status dot off-center: ${JSON.stringify(row)}`);
       if (row.menuMid !== null) assert.ok(Math.abs(row.menuMid - row.buttonMid) <= 1, `Sidebar row menu button off-center: ${JSON.stringify(row)}`);
+    }
+  }],
+  ["chat-learning-proposal", async ({ click, js, probe, scroll, wait }) => {
+    const card = ".learning-program-card";
+    const prompt = card + " .schedule-prompt button";
+    const subjects = card + " button.learning-program-chip";
+    await wait(prompt);
+    assert.ok(await js(s => document.querySelector(s).textContent.endsWith("…"), card + " .learning-program-brief-preview"));
+    for (const control of [prompt, subjects]) {
+      await scroll(control);
+      await probe({ kind: "hit", root: control });
+      await click(control);
+      assert.equal(await js(s => document.querySelector(s).getAttribute("aria-expanded"), control), "true");
+    }
+    assert.equal(await js(s => document.querySelectorAll(s).length, card + " span.learning-program-chip"), 5);
+    assert.ok(await js(s => document.querySelector(s).scrollWidth <= document.querySelector(s).clientWidth + 1, card));
+    for (const control of [subjects, prompt]) {
+      await scroll(control);
+      await click(control);
+      assert.equal(await js(s => document.querySelector(s).getAttribute("aria-expanded"), control), "false");
     }
   }],
   ["chat-learning-program-card", async ({ probe, wait, click, js }) => {
