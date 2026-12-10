@@ -145,7 +145,9 @@ pub struct ProviderStatusRow {
 
 impl ProviderStatusRow {
     pub(super) fn reconnecting_plan(&self) -> bool {
-        self.state == ProviderState::NeedsReconnect && self.credential_kind == CredentialKind::Plan
+        self.state == ProviderState::NeedsReconnect
+            && (self.credential_kind == CredentialKind::Plan
+                || self.provider == crate::commands::provider_runtimes::google::PROVIDER)
     }
 
     /// A connected account with no stored history yet.
@@ -277,6 +279,14 @@ pub fn view(row: Option<&ProviderStatusRow>, live: CredentialKind) -> ProviderSt
                 used_by: row.used_by,
             }
         }
+        (Some(row), CredentialKind::None) if row.reconnecting_plan() => ProviderStatusView {
+            state: ProviderState::NeedsReconnect,
+            credential_kind: CredentialKind::Plan,
+            notice: None,
+            last_limit_at_ms: row.last_limit_at_ms,
+            connected_at_ms: row.connected_at_ms,
+            used_by: row.used_by,
+        },
         (_, CredentialKind::None) => ProviderStatusView::DISCONNECTED,
         (None, kind) => ProviderStatusView::from_credential(kind),
         (Some(row), kind) => ProviderStatusView {
@@ -642,16 +652,20 @@ pub fn decorate(
     catalog: &mut crate::providers::catalog::ModelCatalogView,
 ) -> Result<BTreeMap<String, ProviderStatusRow>, CommandError> {
     let mut rows = load_all(state)?;
-    // Personal-client models disappear on disconnect. Keep the account card
-    // while the disconnected status names a chosen World, schedule or Chat default.
+    // Personal-client models disappear on disconnect and when a reconnect attempt
+    // invalidates `connected-models.json` before login finishes. Keep the account
+    // card while the stored status is Disconnected or NeedsReconnect so Settings
+    // and Needs you can still recover or remove it.
     let google = crate::commands::provider_runtimes::google::PROVIDER;
-    if rows
-        .get(google)
-        .is_some_and(|row| row.state == ProviderState::Disconnected)
-        && !catalog
-            .providers
-            .iter()
-            .any(|provider| provider.id == google)
+    if rows.get(google).is_some_and(|row| {
+        matches!(
+            row.state,
+            ProviderState::Disconnected | ProviderState::NeedsReconnect
+        )
+    }) && !catalog
+        .providers
+        .iter()
+        .any(|provider| provider.id == google)
     {
         catalog
             .providers
@@ -1346,5 +1360,41 @@ mod tests {
             .unwrap();
         assert!(anthropic_after.world_fallback_for.is_some());
         state.graph.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn reconnecting_google_antigravity_preserves_plan_status_after_model_snapshot_is_cleared() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(root.path().join("app"));
+        let google = crate::commands::provider_runtimes::google::PROVIDER;
+        record(&state, google, Trigger::Connected(CredentialKind::Plan)).unwrap();
+        record(
+            &state,
+            google,
+            Trigger::Failure(ChatFailureKind::NeedsReconnect),
+        )
+        .unwrap();
+
+        // No connected-models.json exists (as after `google::connect` calls `invalidate_models`).
+        let row = load(&state, google).unwrap().unwrap();
+        assert!(row.reconnecting_plan());
+        let status_view = view(Some(&row), CredentialKind::None);
+        assert_eq!(status_view.state, ProviderState::NeedsReconnect);
+        assert_eq!(status_view.credential_kind, CredentialKind::Plan);
+        assert_eq!(status_view.connected_at_ms, row.connected_at_ms);
+
+        let catalog = state.model_catalog_view().unwrap();
+        let option = catalog
+            .providers
+            .iter()
+            .find(|option| option.id == google)
+            .expect("Google Antigravity stays in catalog.providers while NeedsReconnect");
+        assert_eq!(option.label, "Google Antigravity");
+        assert_eq!(
+            option.credential_source,
+            crate::providers::catalog::CredentialSource::Missing
+        );
+        assert_eq!(option.status.state, ProviderState::NeedsReconnect);
+        assert_eq!(option.status.credential_kind, CredentialKind::Plan);
     }
 }

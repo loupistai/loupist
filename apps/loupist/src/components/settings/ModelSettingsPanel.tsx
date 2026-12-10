@@ -279,7 +279,8 @@ export function ModelSettingsPanel({
 
   const disconnect = async (option: ModelProviderOption, migrateWorld = false) => {
     const dismissing = option.status.state === "disconnected";
-    if ((!dismissing && option.credential_source !== "saved") || busy || operationActiveRef.current) return;
+    const removable = dismissing || option.credential_source === "saved" || (option.credential_source === "missing" && option.status.state === "needs_reconnect");
+    if (!removable || busy || operationActiveRef.current) return;
     operationActiveRef.current = true;
     const operation = ++operationRef.current;
     const label = providerCardTitle(option);

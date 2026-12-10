@@ -158,7 +158,11 @@ impl Offered {
                 .view
                 .providers
                 .iter()
-                .any(|p| p.id == provider && p.credential_source == CredentialSource::Missing)
+                .find(|p| p.id == provider)
+                .map_or(
+                    provider == crate::commands::provider_runtimes::google::PROVIDER,
+                    |p| p.credential_source == CredentialSource::Missing,
+                )
     }
 
     fn provider_label(&self, provider: &str) -> Option<String> {
@@ -173,6 +177,13 @@ impl Offered {
                     .iter()
                     .find(|p| p.id == provider)
                     .map(|p| p.name.clone())
+            })
+            .or_else(|| {
+                (provider == crate::commands::provider_runtimes::google::PROVIDER).then(|| {
+                    crate::providers::catalog::google_antigravity_provider_option(false)
+                        .label
+                        .to_owned()
+                })
             })
             .or_else(|| crate::providers::manifest::spec(provider).map(|spec| spec.label.clone()))
     }
@@ -448,8 +459,19 @@ impl WorldModels {
             .collect(),
         };
         crate::commands::provider_runtimes::google::include_models(&mut catalog, app_data_dir);
-        let view = catalog_view(&catalog, agent_data_dir, &visibility)?;
+        let mut view = catalog_view(&catalog, agent_data_dir, &visibility)?;
         let statuses = crate::providers::status::rows(&store);
+        let google = crate::commands::provider_runtimes::google::PROVIDER;
+        if statuses.get(google).is_some_and(|row| {
+            matches!(
+                row.state,
+                ProviderState::Disconnected | ProviderState::NeedsReconnect
+            )
+        }) && !view.providers.iter().any(|provider| provider.id == google)
+        {
+            view.providers
+                .push(crate::providers::catalog::google_antigravity_provider_option(false));
+        }
         let world_config =
             crate::scoped_config::read_world_config(app_data_dir).unwrap_or_default();
         let chat_auto_provider = crate::providers::auto::world_anchor(&view, &catalog, &statuses);
@@ -497,15 +519,19 @@ impl WorldModels {
             .filter(|id| !crate::providers::auto::uses_default(id))
             .and_then(|id| {
                 let view = &self.offered.view;
-                view.models
-                    .iter()
-                    .find(|model| {
-                        model.id == id
-                            && (model.credential_source != CredentialSource::Missing
-                                || self.offered.missing_plan(&model.provider))
-                            && !self.offered.hidden(model)
-                    })
-                    .map(|model| model.provider.clone())
+                if let Some(model) = view.models.iter().find(|model| model.id == id) {
+                    return ((model.credential_source != CredentialSource::Missing
+                        || self.offered.missing_plan(&model.provider))
+                        && !self.offered.hidden(model))
+                    .then(|| model.provider.clone());
+                }
+                let provider = crate::providers::unknown::profile_provider(&id);
+                (self.offered.missing_plan(provider)
+                    && !view
+                        .hidden_model_profile_ids
+                        .iter()
+                        .any(|hidden| hidden == &id))
+                .then(|| provider.to_owned())
             })
             .or_else(|| self.chat_auto_provider.clone())
     }

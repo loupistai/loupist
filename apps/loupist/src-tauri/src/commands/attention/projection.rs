@@ -435,13 +435,16 @@ fn collect_stalled_accounts(
     }
 
     let mut stalled_counts: BTreeMap<String, u64> = BTreeMap::new();
-    let catalog = state.model_catalog().ok();
-    let chat_auto = world_models
-        .as_ref()
-        .zip(catalog.as_ref())
-        .and_then(|(models, catalog)| {
-            crate::providers::auto::resolve(models.view(), catalog, &rows)
-        });
+    let catalog = state.full_model_catalog().ok();
+    let chat_auto_provider =
+        world_models
+            .as_ref()
+            .zip(catalog.as_ref())
+            .and_then(|(models, catalog)| {
+                crate::providers::auto::resolve(models.view(), catalog, &rows)
+                    .map(|choice| choice.model.provider)
+                    .or_else(|| crate::providers::auto::world_anchor(models.view(), catalog, &rows))
+            });
 
     // 1. Active or held schedules blocked on an unhealthy account.
     for item in &data.tasks {
@@ -458,11 +461,9 @@ fn collect_stalled_accounts(
             continue;
         }
         if crate::providers::auto::uses_default(&task.model_profile_id) {
-            if let Some(choice) = chat_auto.as_ref() {
-                if unhealthy.contains_key(&choice.model.provider) {
-                    *stalled_counts
-                        .entry(choice.model.provider.clone())
-                        .or_default() += 1;
+            if let Some(provider) = chat_auto_provider.as_ref() {
+                if unhealthy.contains_key(provider) {
+                    *stalled_counts.entry(provider.clone()).or_default() += 1;
                 }
             }
         } else if let Some((provider, _)) = task.model_profile_id.split_once('/') {
@@ -531,6 +532,13 @@ fn collect_stalled_accounts(
         let label = world_models
             .as_ref()
             .and_then(|models| models.provider_label(&provider))
+            .or_else(|| {
+                (provider == crate::commands::provider_runtimes::google::PROVIDER).then(|| {
+                    crate::providers::catalog::google_antigravity_provider_option(false)
+                        .label
+                        .to_owned()
+                })
+            })
             .or_else(|| crate::providers::manifest::spec(&provider).map(|spec| spec.label.clone()))
             .unwrap_or_else(|| provider.clone());
         let mut item = AttentionItem::new(

@@ -179,7 +179,7 @@ export function ProviderCard({ canReload = true, searchControls = false, option,
               <DropdownMenuTrigger asChild><Button type="button" size="icon-sm" variant="ghost" aria-label={t("providers.moreActions", { label: title })} disabled={locked}>{removing ? <LoaderCircleIcon className="animate-spin" /> : <MoreHorizontalIcon />}</Button></DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 {canReconnect && !reconnect ? <DropdownMenuItem onSelect={() => onConnect(reconnectTarget(option))}>{reconnectText}</DropdownMenuItem> : null}
-                <DropdownMenuItem aria-label={removeLabel} disabled={option.credential_source !== "saved"} title={option.credential_source === "environment" ? t("modelSettingsPanel.thisProviderIsConnectedFromTheEnvironment") : undefined} onSelect={onRemove}>{removeText}</DropdownMenuItem>
+                <DropdownMenuItem aria-label={removeLabel} disabled={option.credential_source !== "saved" && !(option.credential_source === "missing" && reconnect)} title={option.credential_source === "environment" ? t("modelSettingsPanel.thisProviderIsConnectedFromTheEnvironment") : undefined} onSelect={onRemove}>{removeText}</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </span>

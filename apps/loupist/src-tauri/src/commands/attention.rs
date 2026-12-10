@@ -1764,4 +1764,107 @@ mod tests {
             .iter()
             .all(|i| i.kind != AttentionKind::AccountAttention));
     }
+
+    #[tokio::test]
+    async fn stalled_auto_schedule_on_google_antigravity_surfaces_in_needs_you() {
+        use crate::providers::status::{record, CredentialKind, Trigger};
+        use crate::scheduled_tasks::types::{Schedule, TaskDraft, TaskStatus, TaskTarget};
+
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(temp.path().join("app"));
+        state.graph.shutdown().await.unwrap();
+        let google = crate::commands::provider_runtimes::google::PROVIDER;
+        let runtime = state
+            .artifacts
+            .app_data_dir
+            .join("official-clients/google-personal");
+        std::fs::create_dir_all(&runtime).unwrap();
+        let snapshot = runtime.join("connected-models.json");
+        crate::fs::artifact_trust::ensure_private_regular_file(&snapshot).unwrap();
+        std::fs::write(
+            &snapshot,
+            r#"[{"id":"gemini-4-hydrogen","name":"Gemini 4 Hydrogen","thinking_level_map":{"low":"low","medium":"medium","high":"high"}}]"#,
+        )
+        .unwrap();
+        record(&state, google, Trigger::Connected(CredentialKind::Plan)).unwrap();
+
+        let folder = temp.path().join("alpha");
+        std::fs::create_dir_all(&folder).unwrap();
+        let summary = crate::commands::loupist::create_folder_loupist(&state, &folder)
+            .await
+            .unwrap();
+        state
+            .store
+            .scheduled_task_create(
+                &summary.id,
+                TaskDraft {
+                    title: "Daily Antigravity scan".into(),
+                    prompt: "Check".into(),
+                    schedule: Schedule::Interval { every_minutes: 15 },
+                    target: TaskTarget::NewChat,
+                    model_profile_id: String::new(),
+                    thinking_level: String::new(),
+                    run_options: Default::default(),
+                    use_memory: false,
+                    update_memory: false,
+                    status: TaskStatus::Active,
+                },
+                105,
+            )
+            .unwrap();
+
+        // PlanLimit while connected-models.json is present surfaces the stalled Auto schedule.
+        record(
+            &state,
+            google,
+            Trigger::Failure(crate::domain::ChatFailureKind::PlanLimit),
+        )
+        .unwrap();
+        let limit_snap = current(&state).unwrap();
+        let limit_items: Vec<_> = limit_snap
+            .items
+            .iter()
+            .filter(|i| i.kind == AttentionKind::AccountAttention)
+            .collect();
+        assert_eq!(limit_items.len(), 1);
+        assert_eq!(limit_items[0].provider_id.as_deref(), Some(google));
+        assert_eq!(limit_items[0].title, "Google Antigravity");
+        assert_eq!(
+            limit_items[0].account_issue,
+            Some(AccountAttentionIssue::PlanLimit)
+        );
+        assert_eq!(limit_items[0].count, Some(1));
+
+        // NeedsReconnect stays surfaced both before and after `invalidate_models` removes
+        // `connected-models.json`.
+        record(
+            &state,
+            google,
+            Trigger::Failure(crate::domain::ChatFailureKind::NeedsReconnect),
+        )
+        .unwrap();
+        std::fs::remove_file(&snapshot).unwrap();
+        let reconnect_snap = current(&state).unwrap();
+        let reconnect_items: Vec<_> = reconnect_snap
+            .items
+            .iter()
+            .filter(|i| i.kind == AttentionKind::AccountAttention)
+            .collect();
+        assert_eq!(reconnect_items.len(), 1);
+        assert_eq!(reconnect_items[0].provider_id.as_deref(), Some(google));
+        assert_eq!(reconnect_items[0].title, "Google Antigravity");
+        assert_eq!(
+            reconnect_items[0].account_issue,
+            Some(AccountAttentionIssue::NeedsReconnect)
+        );
+        assert_eq!(reconnect_items[0].count, Some(1));
+
+        // Reconnecting clears Needs you.
+        record(&state, google, Trigger::Connected(CredentialKind::Plan)).unwrap();
+        assert!(current(&state)
+            .unwrap()
+            .items
+            .iter()
+            .all(|i| i.kind != AttentionKind::AccountAttention));
+    }
 }

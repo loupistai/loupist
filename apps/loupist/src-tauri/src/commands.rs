@@ -147,23 +147,33 @@ pub struct ProviderModelsVisibilityRequest {
     pub visible_in_chat: bool,
 }
 
-#[tauri::command(async, rename_all = "snake_case")]
-pub fn set_provider_models_visibility(
-    request: ProviderModelsVisibilityRequest,
-    state: State<'_, AppState>,
-) -> Result<ModelCatalogView, CommandError> {
+pub(crate) fn set_provider_models_visibility_in(
+    state: &AppState,
+    request: &ProviderModelsVisibilityRequest,
+) -> Result<bool, CommandError> {
     if !crate::providers::catalog::known_provider(&request.provider) {
         return Err(CommandError::not_found("Model provider"));
     }
     let ids: Vec<String> = state
-        .model_catalog()?
+        .full_model_catalog()?
         .models
         .into_iter()
         .filter(|model| model.provider == request.provider)
         .map(|model| model.id)
         .collect();
-    if !ids.is_empty() {
-        state.set_models_visible(&ids, request.visible_in_chat)?;
+    if ids.is_empty() {
+        return Ok(false);
+    }
+    state.set_models_visible(&ids, request.visible_in_chat)?;
+    Ok(true)
+}
+
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn set_provider_models_visibility(
+    request: ProviderModelsVisibilityRequest,
+    state: State<'_, AppState>,
+) -> Result<ModelCatalogView, CommandError> {
+    if set_provider_models_visibility_in(&state, &request)? {
         let world_state = state.inner().clone();
         tauri::async_runtime::spawn_blocking(move || {
             crate::commands::knowledge::follow_recommended_world_models_quietly(&world_state);

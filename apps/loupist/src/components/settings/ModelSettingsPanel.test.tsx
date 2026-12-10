@@ -544,3 +544,126 @@ it("updates individual and bulk model visibility against the bridge contract on 
     "google-antigravity/gemini-2.5-pro",
   ]);
 });
+
+it("routes Google Antigravity Hide all / Show all through setProviderModelsVisibility and keeps a reconnecting card actionable", async () => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const initialCatalog = await bridge.modelCatalogGet();
+  const pro = {
+    ...initialCatalog.models[0]!,
+    id: "google-antigravity/gemini-2.5-pro",
+    provider: "google-antigravity",
+    model: "gemini-2.5-pro",
+    name: "Gemini 2.5 Pro",
+  };
+  const flash = {
+    ...initialCatalog.models[0]!,
+    id: "google-antigravity/gemini-2.5-flash",
+    provider: "google-antigravity",
+    model: "gemini-2.5-flash",
+    name: "Gemini 2.5 Flash",
+  };
+  const googleCatalog: ModelCatalog = {
+    ...initialCatalog,
+    providers: [],
+    custom_providers: [],
+    models: [pro, flash],
+    hidden_model_profile_ids: [],
+  };
+  Object.assign(bridge, { modelCatalog: structuredClone(googleCatalog) });
+  const batchSpy = vi.spyOn(bridge, "setProviderModelsVisibility");
+  const baseProps = panelProps();
+  let latestCatalog = googleCatalog;
+  const { rerender } = render(
+    <ModelSettingsPanel
+      {...baseProps}
+      bridge={bridge}
+      catalog={latestCatalog}
+      onSetProviderModelsVisibility={async (request) => {
+        latestCatalog = await bridge.setProviderModelsVisibility(request);
+        return latestCatalog;
+      }}
+    />,
+  );
+
+  const card = screen.getByRole("article", { name: "Google Antigravity" });
+  await user.click(within(card).getByRole("button", { name: /Models \(2\)/u }));
+  await user.click(within(card).getByRole("button", { name: "Hide all" }));
+  expect(batchSpy).toHaveBeenCalledWith({ provider: "google-antigravity", visible_in_chat: false });
+  expect(latestCatalog.hidden_model_profile_ids).toEqual([
+    "google-antigravity/gemini-2.5-flash",
+    "google-antigravity/gemini-2.5-pro",
+  ]);
+
+  rerender(
+    <ModelSettingsPanel
+      {...baseProps}
+      bridge={bridge}
+      catalog={latestCatalog}
+      onSetProviderModelsVisibility={async (request) => {
+        latestCatalog = await bridge.setProviderModelsVisibility(request);
+        return latestCatalog;
+      }}
+    />,
+  );
+  await user.click(within(card).getByRole("button", { name: "Show all" }));
+  expect(batchSpy).toHaveBeenCalledWith({ provider: "google-antigravity", visible_in_chat: true });
+  expect(latestCatalog.hidden_model_profile_ids).toEqual([]);
+
+  // After `invalidate_models` clears models during an incomplete reconnect, the card stays
+  // visible, Needs-you Reconnect opens its sheet, and Disconnect stays available in More actions.
+  const onReconnectProviderConsumed = vi.fn();
+  const onDisconnect = vi.fn(async () => latestCatalog);
+  const reconnectingCatalog: ModelCatalog = {
+    ...initialCatalog,
+    providers: [{
+      id: "google-antigravity",
+      label: "Google Antigravity",
+      credential_label: "Google account",
+      description: "Connect your personal Google subscription through the official Antigravity client.",
+      api_key: false,
+      oauth: null,
+      credential_source: "missing",
+      supports_isolated_inference: true,
+      recommended: false,
+      group: "sign_in",
+      console_url: null,
+      sign_in_flow: null,
+      billing_note: null,
+      status: {
+        state: "needs_reconnect",
+        credential_kind: "plan",
+        connected_at_ms: Date.UTC(2026, 9, 31, 9, 0),
+        notice: null,
+        last_limit_at_ms: null,
+        used_by: { chat_default: false, world_models: 0, schedules: 0 },
+      },
+    }],
+    custom_providers: [],
+    models: [],
+    hidden_model_profile_ids: [],
+  };
+  rerender(
+    <ModelSettingsPanel
+      {...baseProps}
+      bridge={bridge}
+      catalog={reconnectingCatalog}
+      reconnectProvider="google-antigravity"
+      onReconnectProviderConsumed={onReconnectProviderConsumed}
+      onDisconnect={onDisconnect}
+    />,
+  );
+  expect(onReconnectProviderConsumed).toHaveBeenCalledOnce();
+  const connectSheet = await screen.findByRole("dialog", { name: "Google Antigravity" });
+  expect(connectSheet).toHaveAttribute("data-connect-sheet", "google-antigravity");
+  await user.click(within(connectSheet).getByRole("button", { name: "Close" }));
+  const recoveryCard = screen.getByRole("article", { name: "Google Antigravity" });
+  expect(recoveryCard).toHaveAttribute("data-state", "needs_reconnect");
+  await user.click(within(recoveryCard).getByRole("button", { name: "More actions for Google Antigravity" }));
+  const disconnectItem = await screen.findByRole("menuitem", { name: "Disconnect Google Antigravity" });
+  expect(disconnectItem).not.toHaveAttribute("aria-disabled", "true");
+  await user.click(disconnectItem);
+  const dialog = await screen.findByRole("dialog", { name: "Disconnect Google Antigravity?" });
+  await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+  expect(onDisconnect).toHaveBeenCalledWith("google-antigravity");
+});

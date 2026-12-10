@@ -748,7 +748,7 @@ impl AppState {
         model_profile_ids: &[String],
         visible: bool,
     ) -> Result<(), CommandError> {
-        let catalog = self.model_catalog()?;
+        let catalog = self.full_model_catalog()?;
         for model_profile_id in model_profile_ids {
             catalog.resolve(model_profile_id)?;
         }

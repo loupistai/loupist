@@ -570,3 +570,70 @@ fn google_antigravity_offered_models_persist_visibility_through_catalog_view() {
         .chat_execution(profile, "off", &std::collections::BTreeMap::new())
         .is_ok());
 }
+
+#[test]
+fn google_antigravity_batch_visibility_hides_and_shows_all_models() {
+    let temporary = tempfile::tempdir().unwrap();
+    let app_data = temporary.path().join("app-data");
+    let state = AppState::for_test(app_data.clone());
+    let runtime = app_data.join("official-clients/google-personal");
+    crate::fs::artifact_trust::ensure_private_directory(&runtime).unwrap();
+    let models_path = runtime.join("connected-models.json");
+    std::fs::write(
+        &models_path,
+        r#"[{"id":"gemini-2.5-pro","name":"Gemini 2.5 Pro"},{"id":"gemini-2.5-flash","name":"Gemini 2.5 Flash"}]"#,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&models_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    let pro = "google-antigravity/gemini-2.5-pro".to_string();
+    let flash = "google-antigravity/gemini-2.5-flash".to_string();
+    let hide_all = crate::commands::ProviderModelsVisibilityRequest {
+        provider: crate::commands::provider_runtimes::google::PROVIDER.into(),
+        visible_in_chat: false,
+    };
+    assert!(crate::commands::set_provider_models_visibility_in(&state, &hide_all).unwrap());
+    let hidden = state.model_catalog_view().unwrap().hidden_model_profile_ids;
+    assert!(hidden.contains(&pro), "{hidden:?}");
+    assert!(hidden.contains(&flash), "{hidden:?}");
+
+    let show_all = crate::commands::ProviderModelsVisibilityRequest {
+        provider: crate::commands::provider_runtimes::google::PROVIDER.into(),
+        visible_in_chat: true,
+    };
+    assert!(crate::commands::set_provider_models_visibility_in(&state, &show_all).unwrap());
+    let restored = state.model_catalog_view().unwrap().hidden_model_profile_ids;
+    assert!(!restored.contains(&pro), "{restored:?}");
+    assert!(!restored.contains(&flash), "{restored:?}");
+
+    // Direct batch call succeeds for offered Google profiles and rejects unknown ones.
+    state
+        .set_models_visible(&[pro.clone(), flash.clone()], false)
+        .unwrap();
+    let direct_hidden = state.model_catalog_view().unwrap().hidden_model_profile_ids;
+    assert!(direct_hidden.contains(&pro), "{direct_hidden:?}");
+    assert!(direct_hidden.contains(&flash), "{direct_hidden:?}");
+    assert_eq!(
+        state
+            .set_models_visible(&["google-antigravity/unknown".into()], false)
+            .unwrap_err()
+            .code,
+        "not_found"
+    );
+    assert_eq!(
+        crate::commands::set_provider_models_visibility_in(
+            &state,
+            &crate::commands::ProviderModelsVisibilityRequest {
+                provider: "not-a-provider".into(),
+                visible_in_chat: false,
+            },
+        )
+        .unwrap_err()
+        .code,
+        "not_found"
+    );
+}
