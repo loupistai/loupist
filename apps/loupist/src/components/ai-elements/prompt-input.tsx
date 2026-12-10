@@ -623,6 +623,8 @@ export type PromptInputButtonTooltip =
 
 export type PromptInputButtonProps = ComponentProps<typeof InputGroupButton> & {
   tooltip?: PromptInputButtonTooltip;
+  /** `pointer` opens after the pointer moves, or on keyboard :focus-visible. */
+  tooltipIntent?: "pointer";
 };
 
 export const PromptInputButton = ({
@@ -630,6 +632,12 @@ export const PromptInputButton = ({
   className,
   size,
   tooltip,
+  tooltipIntent,
+  onPointerEnter,
+  onPointerMove,
+  onPointerLeave,
+  onFocus,
+  onBlur,
   ...props
 }: PromptInputButtonProps) => {
   useTranslation("chat");
@@ -638,6 +646,8 @@ export const PromptInputButton = ({
 
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [intentOpen, setIntentOpen] = useState(false);
+  const intentional = tooltipIntent === "pointer";
   useEffect(() => {
     const node = buttonRef.current;
     if (!node) return undefined;
@@ -655,6 +665,26 @@ export const PromptInputButton = ({
       size={newSize}
       type="button"
       variant={variant}
+      onPointerEnter={(event) => {
+        onPointerEnter?.(event);
+      }}
+      onPointerMove={(event) => {
+        onPointerMove?.(event);
+        // Hover sends pointermove. A layout shift under a stationary pointer only enters.
+        if (intentional) setIntentOpen(true);
+      }}
+      onPointerLeave={(event) => {
+        onPointerLeave?.(event);
+        if (intentional) setIntentOpen(false);
+      }}
+      onFocus={(event) => {
+        onFocus?.(event);
+        if (intentional && event.currentTarget.matches(":focus-visible")) setIntentOpen(true);
+      }}
+      onBlur={(event) => {
+        onBlur?.(event);
+        if (intentional) setIntentOpen(false);
+      }}
       {...props}
     />
   );
@@ -669,7 +699,7 @@ export const PromptInputButton = ({
   const side = typeof tooltip === "string" ? "top" : (tooltip.side ?? "top");
 
   return (
-    <Tooltip open={menuOpen ? false : undefined}>
+    <Tooltip open={menuOpen ? false : intentional ? intentOpen : undefined}>
       <TooltipTrigger asChild>{button}</TooltipTrigger>
       <TooltipContent side={side}>
         {tooltipContent}

@@ -31,7 +31,7 @@ export const ChatModelMenu = memo(function ChatModelMenu({ noAccount, onOpenUsag
     props.selection.thinking_level && model.thinking_levels.includes(props.selection.thinking_level) ? props.selection.thinking_level : defaultThinkingLevel(model.thinking_levels);
   return <ModelSelectionMenu levelOnModelPick={keepLevel} contextLabel={t("chatModelMenu.modelForThisMessage")} searchFrom={8} {...props} planLine={planLine} renderTrigger={(label) => (
     <PromptInputButton size="sm" className="composer-model-menu" data-testid="composer-model-menu" aria-label={`${name} · ${t("chatModelMenu.modelSettingsForThisMessage")}${level ? ` · ${level}` : ""}`} aria-description={label}
-      disabled={props.disabled || (!props.models.length && !props.onManageModels)} tooltip={label}>
+      disabled={props.disabled || (!props.models.length && !props.onManageModels)} tooltip={label} tooltipIntent="pointer">
       <span className="composer-model-chip">{name}</span>
       {level && <span className="composer-thinking-level">{level}</span>}
       <ChevronDownIcon aria-hidden="true" />

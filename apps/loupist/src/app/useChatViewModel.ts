@@ -1,4 +1,4 @@
-import { useCallback, useEffect, type ComponentProps, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useState, type ComponentProps, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import type { Chat } from "@ai-sdk/react";
 import i18n from "@/i18n";
 import type { ChatView } from "../components/ChatView";
@@ -85,6 +85,8 @@ export function useChatViewModel({
   const chosen = choice === undefined ? carriedChoice : choice ?? undefined;
   const modelSelection = chosen ? resolveExplicitSelection(model.catalog, chosen) : modelRunSelection(resolved);
   const { createThreadForLoupist } = threadActions;
+  // A Research Session created from the empty draft has no model of its own yet.
+  const [sessionsBornHere, setSessionsBornHere] = useState<ReadonlySet<string>>(() => new Set());
   const { adopt, get: getDraft, refresh: refreshDraft } = drafts;
   const { moveSelection } = model;
   // The new chat's choice as shown: what was picked in it, its Default row, or what it started from.
@@ -94,6 +96,12 @@ export function useChatViewModel({
       if (!selectedLoupist) return null;
       const created = await createThreadForLoupist(selectedLoupist.id);
       if (created) {
+        setSessionsBornHere((current) => {
+          if (current.has(created.id)) return current;
+          const next = new Set(current);
+          next.add(created.id);
+          return next;
+        });
         const loupistId = selectedLoupist.id;
         const savedId = { loupist_id: loupistId, thread_id: created.id };
         const emptyId = { loupist_id: loupistId, thread_id: EMPTY_CHAT_THREAD_ID };
@@ -318,7 +326,15 @@ export function useChatViewModel({
     onTurnComplete: refreshKnowledge,
     modelSetupMessage: model.needsVisibleModels ? i18n.t("app:app.showOrLoadAModelInSettings") : undefined,
     onOpenModelSettings,
-    modelNotice: chosen ? null : snapshot?.defaultModelChange,
+    modelNotice: (() => {
+      // The host line is for a conversation that already had a model. A new
+      // session, a selection still loading, and the send that creates the thread
+      // must not paint it. A real fallback in this conversation still may.
+      const fellBack = activeChat.messages?.some((message) => Boolean(message.metadata?.replaced_model)) ?? false;
+      const bornHere = Boolean(effectiveThreadId && sessionsBornHere.has(effectiveThreadId));
+      if (!selectionReady || !snapshot || isEmptyChatThreadId(effectiveThreadId) || (bornHere && !fellBack) || chosen) return null;
+      return snapshot.defaultModelChange ?? null;
+    })(),
     onAcknowledgeModelNotice: model.acknowledgeModelNotice,
     hostAuto: !chosen && Boolean(resolved?.is_default),
     onOpenChatPreferences: () => onOpenChatPreferences(loupistId),

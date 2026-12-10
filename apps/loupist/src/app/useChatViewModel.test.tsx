@@ -70,6 +70,28 @@ it("retains a saved plan for busy input and control edits after its key replaces
   }
 });
 
+it("shows a settled default change and hides it for a new session, a loading selection, and an explicit pick", () => {
+  const change = { id: "notice-1", previous: { id: "old", name: "Grok", provider: "xai", model: "grok" }, current: { id: "new", name: "Deep Research", provider: "openai", model: "deep" } };
+  const withNotice = (props: Input): Input => ({
+    ...props,
+    configuration: { ...props.configuration, snapshot: { ...props.configuration.snapshot, defaultModelChange: change } as Input["configuration"]["snapshot"] },
+  });
+  const freshProps = withNotice(input(false));
+  freshProps.effectiveThreadId = EMPTY_CHAT_THREAD_ID;
+  freshProps.model = { ...freshProps.model, lastSentLoaded: true };
+  expect(renderHook(() => useChatViewModel(freshProps)).result.current!.modelNotice).toBeNull();
+
+  const hydrating = withNotice({ ...input(false), persistedThreadId: "thread-a" });
+  expect(renderHook(() => useChatViewModel(hydrating)).result.current!.modelNotice).toBeNull();
+
+  const settled = withNotice({ ...input(false), persistedThreadId: "thread-a" });
+  settled.model = { ...settled.model, selections: { [CHAT]: null } };
+  expect(renderHook(() => useChatViewModel(settled)).result.current!.modelNotice).toEqual(change);
+
+  const picked = withNotice(input(false, "xai/grok-4.7", { model_profile_id: "xai/grok-4.7", thinking_level: "medium", run_options: {} }));
+  expect(renderHook(() => useChatViewModel(picked)).result.current!.modelNotice).toBeNull();
+});
+
 it("names the host-selected model and submits the saved controls without pinning it", async () => {
   const { result } = renderHook(() => useChatViewModel(input(true, null)));
   expect(result.current!.modelSelection.thinking_level).toBe("high");

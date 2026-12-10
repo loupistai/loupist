@@ -1577,7 +1577,7 @@ div.message-footer-bar { min-height: var(--gg-size-control-md); height: auto; fl
 article[data-turn-message] > .turn-footer .message-action-bar > .message-actions { margin-inline-start: auto; align-self: flex-start; }
 .message-action-bar > details > summary { width: auto; padding: 0 2px; }
 .chat-draft-error, .chat-fork-recovery { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gg-space-2); margin: var(--gg-space-2) 0; padding: var(--gg-space-2) var(--gg-space-3); border: 1px solid var(--gg-color-border-default); border-radius: var(--gg-radius-sm); background: var(--gg-color-bg-raised); font-size: var(--gg-text-meta); color: var(--gg-color-text-secondary); }
-.chat-draft-error { border-color: color-mix(in srgb, var(--gg-color-warning) 45%, var(--gg-color-border-subtle)); color: var(--gg-color-text-primary); }
+.chat-draft-error { box-sizing: border-box; width: min(calc(100% - 2 * var(--chat-gutter, var(--gg-space-5))), var(--gg-size-chat-column)); margin-inline: auto; border-color: color-mix(in srgb, var(--gg-color-warning) 45%, var(--gg-color-border-subtle)); color: var(--gg-color-text-primary); }
 .message-outputs { display: flex; flex-wrap: wrap; gap: var(--gg-space-2); margin-top: var(--gg-space-3); }
 .message-output-card { display: flex; align-items: center; gap: var(--gg-space-2); min-width: 140px; max-width: 100%; padding: var(--gg-space-2) 10px; border: 1px solid var(--gg-color-border-subtle); border-radius: 10px; background: transparent; text-align: left; }
 .message-output-card span { min-width: 0; display: grid; }
@@ -2103,10 +2103,12 @@ button.sent-image { cursor: zoom-in; }
 .message-run-state button { display: inline-flex; align-items: center; gap: var(--gg-space-1); }
 .message-run-state button svg { width: 14px; height: 14px; }
 .message-model-note { flex: 1 0 100%; margin: var(--gg-space-2) 0 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
-.model-notice-line { display: flex; align-items: center; gap: var(--gg-space-2); min-height: 28px; margin: 0 0 var(--gg-space-1); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
-.model-notice-line p { flex: 1 1 auto; min-width: 0; margin: 0; }
-.model-notice-change { padding: 0; border: 0; background: none; color: var(--gg-color-accent-ink); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+/* Same centered column as `.composer-shell`: the reading pane stretches its children, so a bare line sits flush on the sidebar. */
+.model-notice-line { display: flex; align-items: flex-start; gap: var(--gg-space-2); box-sizing: border-box; flex: 0 0 auto; width: min(calc(100% - 2 * var(--chat-gutter, var(--gg-space-5))), var(--gg-size-chat-column)); margin: 0 auto var(--gg-space-1); min-height: var(--gg-size-control-sm); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
+.model-notice-line p { flex: 1 1 auto; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.model-notice-change { padding: 0; border: 0; background: none; color: var(--gg-color-accent-ink); font: inherit; line-height: inherit; white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .model-notice-change:focus-visible { outline: 2px solid var(--gg-color-focus); outline-offset: 2px; border-radius: var(--gg-radius-xs); }
+.model-notice-line [data-slot="button"] { flex: none; }
 .model-notice-line [data-slot="button"] svg { width: 16px; height: 16px; }
 .model-menu-plan { flex: none; padding: var(--gg-space-1) var(--gg-space-3) var(--gg-space-2); }
 .provider-plan-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-1); margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }

@@ -1,5 +1,5 @@
 import { TooltipProvider } from "../ui/tooltip";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ChatModelMenu } from "./ChatModelMenu";
 import type { ModelProviderOption, ModelRunSelection, ProviderStatusView } from "../../types";
@@ -36,6 +36,24 @@ it("keeps reasoning under Advanced, recovers an empty thinking selection, and re
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: /Model settings for this message/ }));
   expect(screen.getByRole("dialog")).toBeInTheDocument();
+});
+
+it("opens the model tooltip after the pointer moves or the keyboard focuses it", async () => {
+  render(<TooltipProvider><ChatModelMenu models={[{ id: "openai/gpt-6.2-sol", name: "Deep Research Max Preview (Apr-21-2026)", provider: "openai", model: "gpt-6.2-sol", input: ["text"], reasoning: true, context_window: 272_000, max_tokens: 128_000, thinking_levels: ["medium"], thinking_level_map: {}, run_controls: [], credential_source: "saved" }]} providers={[chatgpt()]} selection={{ model_profile_id: "openai/gpt-6.2-sol", thinking_level: "medium", run_options: {} }} onSelectionChange={vi.fn()} /></TooltipProvider>);
+  const trigger = screen.getByTestId("composer-model-menu");
+  trigger.focus();
+  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  fireEvent.pointerEnter(trigger);
+  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  fireEvent.pointerMove(trigger);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("Deep Research Max Preview (Apr-21-2026) · Medium");
+  fireEvent.blur(trigger);
+  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  vi.spyOn(trigger, "matches").mockImplementation((selector) => selector === ":focus-visible");
+  fireEvent.focus(trigger);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("Deep Research Max Preview (Apr-21-2026) · Medium");
+  fireEvent.blur(trigger);
+  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 });
 
 it("names the effective model and checks its real row with a Default tag only while inherited", async () => {
