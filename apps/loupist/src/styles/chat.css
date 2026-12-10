@@ -814,6 +814,9 @@ svg foreignObject .katex:has(> math) {
 }
 
 .chat-progress-action {
+  margin: 0;
+  padding: 0;
+  border: 0;
   color: var(--gg-color-text-secondary);
 }
 
@@ -1393,7 +1396,8 @@ button.chat-progress-names:hover { text-decoration: underline; }
 
 .workspace-chat-title { display: flex; align-items: center; gap: var(--gg-space-2); min-width: 0; width: min(100%, calc(var(--gg-size-chat-column) + 2 * var(--chat-gutter, var(--gg-space-5)))); padding-inline: var(--chat-gutter, var(--gg-space-5)); box-sizing: border-box; }
 
-.chat-progress-inspect { display: inline-flex; align-items: center; gap: 6px; text-align: left; text-decoration: none; }
+/* WebKit keeps a native inline padding while appearance is `button`, so an inspectable verb sat ~6px right of a plain one. */
+.chat-progress-inspect { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 0; border: 0; background: none; font: inherit; line-height: inherit; text-align: left; text-decoration: none; appearance: none; -webkit-appearance: none; cursor: pointer; }
 .chat-progress-inspect:hover { text-decoration: underline; }
 .chat-progress-inspect svg { width: var(--gg-space-3); height: var(--gg-space-3); flex: none; }
 .chat-execution-detail { grid-column: 2 / -1; min-width: 0; margin: 2px 0 var(--gg-space-2); padding: 0 0 0 2px; border: 0; background: transparent; }
@@ -1503,12 +1507,15 @@ div.message-action-bar > .message-actions { margin-top: 0; }
 .trail-fold-now::before { content: "· "; color: var(--gg-color-text-tertiary); }
 .trail-group[data-running] > .trail-fold .trail-fold-label { color: var(--gg-color-text-primary); }
 .trail-run > .trail-fold .trail-fold-label { color: var(--gg-color-text-primary); }
-.trail-group-items, .trail-run-items { min-width: 0; display: grid; gap: 2px; margin: 2px 0 var(--gg-space-1) 7px; padding-left: var(--gg-space-4); }
+/* A lone step and an opened group's rows share one glyph column. The disclosure glyph sits after its chevron (space-3 + space-2); the rows under it use that same inset. */
+.trail-group-items, .trail-run-items { min-width: 0; display: grid; gap: 2px; margin: 2px 0 var(--gg-space-1) 0; margin-left: calc(var(--gg-space-3) + var(--gg-space-2) - var(--gg-space-4)); padding-left: var(--gg-space-4); }
 .trail-group-items[hidden], .trail-run-items[hidden], .trail-row[hidden] { display: none; }
 .trail-group[data-single] { padding-left: calc(var(--gg-space-3) + var(--gg-space-2)); }
 .trail-group[data-single] > .trail-row { min-height: var(--gg-size-control-sm); padding: 3px 0; }
 /* One anatomy for every kind: glyph, verb, object, quiet detail, state. A row wraps; nothing is cut. */
-.trail-row { align-items: start; }
+.trail-row { align-items: start; row-gap: 2px; }
+.trail-row > .chat-progress-failed-detail,
+.trail-row > .chat-progress-skipped-detail { grid-column: 2 / -1; margin: 0; padding: 0; }
 .trail-row .chat-progress-node { margin-top: 2px; }
 .trail-row .chat-progress-node .source-favicon { width: 13px; height: 13px; }
 .trail-row .chat-progress-target { overflow: visible; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; color: var(--gg-color-text-primary); }
