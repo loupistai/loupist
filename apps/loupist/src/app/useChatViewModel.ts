@@ -1,4 +1,4 @@
-import { useCallback, useEffect, type ComponentProps, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useState, type ComponentProps, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import type { Chat } from "@ai-sdk/react";
 import i18n from "@/i18n";
 import type { ChatView } from "../components/ChatView";
@@ -85,6 +85,9 @@ export function useChatViewModel({
   const chosen = choice === undefined ? carriedChoice : choice ?? undefined;
   const modelSelection = chosen ? resolveExplicitSelection(model.catalog, chosen) : modelRunSelection(resolved);
   const { createThreadForLoupist } = threadActions;
+  // A Research Session created from the empty draft has no model of its own yet.
+  // Keep the host notice id from that moment so only that one line stays hidden.
+  const [birthNoticeByThread, setBirthNoticeByThread] = useState<ReadonlyMap<string, string | null>>(() => new Map());
   const { adopt, get: getDraft, refresh: refreshDraft } = drafts;
   const { moveSelection } = model;
   // The new chat's choice as shown: what was picked in it, its Default row, or what it started from.
@@ -94,6 +97,13 @@ export function useChatViewModel({
       if (!selectedLoupist) return null;
       const created = await createThreadForLoupist(selectedLoupist.id);
       if (created) {
+        const birthNoticeId = configuration.snapshot?.defaultModelChange?.id ?? null;
+        setBirthNoticeByThread((current) => {
+          if (current.has(created.id)) return current;
+          const next = new Map(current);
+          next.set(created.id, birthNoticeId);
+          return next;
+        });
         const loupistId = selectedLoupist.id;
         const savedId = { loupist_id: loupistId, thread_id: created.id };
         const emptyId = { loupist_id: loupistId, thread_id: EMPTY_CHAT_THREAD_ID };
@@ -154,7 +164,7 @@ export function useChatViewModel({
       }
       return created;
     },
-    [createThreadForLoupist, selectedLoupist, adopt, getDraft, refreshDraft, bridge, draftWrites, fileWrites, moveSelection, draftChoice],
+    [createThreadForLoupist, selectedLoupist, adopt, getDraft, refreshDraft, bridge, draftWrites, fileWrites, moveSelection, draftChoice, configuration],
   );
   const { changeSelection } = model;
   const changeSelectedModel = useCallback(
@@ -318,7 +328,17 @@ export function useChatViewModel({
     onTurnComplete: refreshKnowledge,
     modelSetupMessage: model.needsVisibleModels ? i18n.t("app:app.showOrLoadAModelInSettings") : undefined,
     onOpenModelSettings,
-    modelNotice: chosen ? null : snapshot?.defaultModelChange,
+    modelNotice: (() => {
+      // The host line is for a conversation that already had a model. Hide the
+      // notice that was already current when this session was created, the empty
+      // draft, a selection that is still loading, and an explicit pick. A later
+      // notice id in that same session still shows.
+      const notice = snapshot?.defaultModelChange ?? null;
+      const birthNoticeId = effectiveThreadId ? birthNoticeByThread.get(effectiveThreadId) : undefined;
+      const suppressedBirth = birthNoticeId !== undefined && notice?.id === birthNoticeId;
+      if (!selectionReady || !snapshot || isEmptyChatThreadId(effectiveThreadId) || suppressedBirth || chosen) return null;
+      return notice;
+    })(),
     onAcknowledgeModelNotice: model.acknowledgeModelNotice,
     hostAuto: !chosen && Boolean(resolved?.is_default),
     onOpenChatPreferences: () => onOpenChatPreferences(loupistId),

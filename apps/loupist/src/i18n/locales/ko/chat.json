@@ -1780,7 +1780,7 @@
   "modelNotice": {
     "change": "바꾸기",
     "dismiss": "닫기",
-    "changed": "이제 {{current}} 모델로 답변합니다(이전: {{previous}})",
+    "changed": "이제 {{current}} 모델로 답변합니다 (이전: {{previous}})",
     "available": "이제 {{current}} 모델로 답변합니다"
   },
   "vocabulary": {

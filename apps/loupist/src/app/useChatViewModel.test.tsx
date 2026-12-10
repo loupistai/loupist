@@ -70,6 +70,76 @@ it("retains a saved plan for busy input and control edits after its key replaces
   }
 });
 
+it("shows a settled default change and hides it for a new session, a loading selection, and an explicit pick", () => {
+  const change = { id: "notice-1", previous: { id: "old", name: "Grok", provider: "xai", model: "grok" }, current: { id: "new", name: "Deep Research", provider: "openai", model: "deep" } };
+  const withNotice = (props: Input): Input => ({
+    ...props,
+    configuration: { ...props.configuration, snapshot: { ...props.configuration.snapshot, defaultModelChange: change } as Input["configuration"]["snapshot"] },
+  });
+  const freshProps = withNotice(input(false));
+  freshProps.effectiveThreadId = EMPTY_CHAT_THREAD_ID;
+  freshProps.model = { ...freshProps.model, lastSentLoaded: true };
+  expect(renderHook(() => useChatViewModel(freshProps)).result.current!.modelNotice).toBeNull();
+
+  const hydrating = withNotice({ ...input(false), persistedThreadId: "thread-a" });
+  expect(renderHook(() => useChatViewModel(hydrating)).result.current!.modelNotice).toBeNull();
+
+  const settled = withNotice({ ...input(false), persistedThreadId: "thread-a" });
+  settled.model = { ...settled.model, selections: { [CHAT]: null } };
+  expect(renderHook(() => useChatViewModel(settled)).result.current!.modelNotice).toEqual(change);
+
+  const picked = withNotice(input(false, "xai/grok-4.7", { model_profile_id: "xai/grok-4.7", thinking_level: "medium", run_options: {} }));
+  expect(renderHook(() => useChatViewModel(picked)).result.current!.modelNotice).toBeNull();
+});
+
+it("hides the notice a new session is born with and shows a later change on that same session", async () => {
+  const birth = { id: "notice-birth", previous: { id: "old", name: "Grok", provider: "xai", model: "grok" }, current: { id: "new", name: "Deep Research", provider: "openai", model: "deep" } };
+  const later = { ...birth, id: "notice-later" };
+  const createThreadForLoupist = vi.fn(async () => ({ ...emptyChatThread("loupist-a"), id: "thread-born", title: "Born" }));
+  const bridge = {
+    chatDraftFilesRead: vi.fn(async () => []),
+    chatDraftFilesWrite: vi.fn(async () => undefined),
+    chatDraftWrite: vi.fn(async () => undefined),
+  } as unknown as LoupistBridge;
+  const { result, rerender } = renderHook(({ notice, threadId }: { notice: typeof birth; threadId: string }) => {
+    const drafts = useChatDrafts();
+    const fileWrites = useRef(Promise.resolve());
+    const draftWrites = useRef(Promise.resolve());
+    const props = input(false);
+    const threadKey = chatSessionKey("loupist-a", threadId);
+    const settled = threadId !== EMPTY_CHAT_THREAD_ID;
+    const snapshot = { ...props.configuration.snapshot!, defaultModelChange: notice } as Input["configuration"]["snapshot"];
+    return useChatViewModel({
+      ...props,
+      bridge,
+      drafts,
+      fileWrites,
+      draftWrites,
+      effectiveThreadId: threadId,
+      effectiveChatKey: threadKey,
+      persistedThreadId: settled ? threadId : null,
+      threadActions: { createThreadForLoupist, renameThread: vi.fn() },
+      model: {
+        ...props.model,
+        lastSentLoaded: true,
+        selections: settled ? { [threadKey]: null } : {},
+        moveSelection: vi.fn(),
+        saveSent: vi.fn(async () => undefined),
+      },
+      configuration: { ...props.configuration, snapshot },
+      active: true,
+      selectedLoupist: { ...props.selectedLoupist!, availability: { status: "available" } },
+    });
+  }, { initialProps: { notice: birth, threadId: EMPTY_CHAT_THREAD_ID } });
+
+  expect(result.current!.modelNotice).toBeNull();
+  await act(async () => { await result.current!.onCreateThread(); });
+  rerender({ notice: birth, threadId: "thread-born" });
+  expect(result.current!.modelNotice).toBeNull();
+  rerender({ notice: later, threadId: "thread-born" });
+  expect(result.current!.modelNotice).toEqual(later);
+});
+
 it("names the host-selected model and submits the saved controls without pinning it", async () => {
   const { result } = renderHook(() => useChatViewModel(input(true, null)));
   expect(result.current!.modelSelection.thinking_level).toBe("high");
