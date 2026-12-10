@@ -11,7 +11,7 @@ const planStatus = (notice: ProviderStatusView["notice"] = null): ProviderStatus
 });
 const chatgpt = (status = planStatus()): ModelProviderOption => ({
   id: "openai", label: "ChatGPT", description: "OpenAI models", api_key: true, oauth: { label: "Continue with ChatGPT" }, credential_label: "OpenAI API key",
-  credential_source: "saved", recommended: true, group: "sign_in", console_url: null, sign_in_flow: "browser", billing_note: "chatgpt_plan", status,
+  credential_source: "saved", recommended: true, group: "sign_in", console_url: null, sign_in_flow: "browser", billing_note: "chatgpt_plan", supports_isolated_inference: true, status,
 });
 
 it("keeps reasoning under Advanced, recovers an empty thinking selection, and reopens", async () => {

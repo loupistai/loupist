@@ -76,7 +76,7 @@ function DailyRequests({ days }: { days: UsageSummary["days"] }) {
   const { t } = useTranslation("settings");
   const categories = ["you", "background", "world"] as const;
   const maximum = Math.max(1, ...days.map(day => day.you + day.background + day.world));
-  return <table className="usage-days">
+  return <div className="usage-days-scroll"><table className="usage-days">
     <thead><tr>
       <th scope="col">{t("usage.date")}</th>
       <td aria-hidden="true" />
@@ -93,7 +93,7 @@ function DailyRequests({ days }: { days: UsageSummary["days"] }) {
       </div></td>
       {categories.map(category => <td key={category}>{formatNumber(day[category])}</td>)}
     </tr>)}</tbody>
-  </table>;
+  </table></div>;
 }
 
 type Props = {

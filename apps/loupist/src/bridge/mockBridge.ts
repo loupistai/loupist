@@ -620,6 +620,22 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     return structuredClone(this.modelCatalog);
   }
 
+  async setProviderModelsVisibility(
+    request: Contract.ProviderModelsVisibilityRequest,
+  ): Promise<Contract.ModelCatalog> {
+    const providerIds = this.modelCatalog.models
+      .filter((model) => model.provider === request.provider)
+      .map((model) => model.id);
+    const hidden = new Set(this.modelCatalog.hidden_model_profile_ids);
+    for (const id of providerIds) {
+      if (request.visible_in_chat) hidden.delete(id);
+      else hidden.add(id);
+    }
+    const current = await this.configRead({ scope: { kind: "global" } });
+    await this.configUpdate({ scope: current.scope, expectedRevision: current.revision, set: { models: { hidden_model_profile_ids: [...hidden].sort() } }, unset: [] });
+    return structuredClone(this.modelCatalog);
+  }
+
   private executionModelLock(model_profile_id: string, thinking_level: string, run_options: Record<string, string>) {
     return executionModelLock(this.modelCatalog, model_profile_id, thinking_level, run_options);
   }
@@ -1841,6 +1857,47 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   }) {
     const settings = knowledge.followRecommended(request.settings, await this.recommendedWorldModel());
     return this.worldView(request.loupistId, await knowledge.knowledgeGraphSettingsSet(this.state, { ...request, settings }));
+  }
+
+  async worldDefaultsGet(): Promise<Contract.GlobalWorldDefaultsView> {
+    const config = await this.configRead({ scope: { kind: "global" } });
+    const world = config.effective.world;
+    return {
+      primaryProvider: (await this.modelCatalogGet()).models.find(model => model.id === world.model_profile_id)?.provider
+        ?? world.model_profile_id?.split("/")[0],
+      modelProfileId: world.model_profile_id,
+      thinkingLevel: world.thinking_level,
+      runOptions: { ...world.run_options },
+      fallbackProviders: [...world.fallback_providers],
+      resolved: await this.recommendedWorldModel(),
+    };
+  }
+
+  async worldDefaultsSet(request: Contract.GlobalWorldDefaultsSetRequest): Promise<Contract.GlobalWorldDefaultsView> {
+    const current = await this.configRead({ scope: { kind: "global" } });
+    const unset: string[][] = [];
+    const modelId = request.modelProfileId?.trim() || null;
+    const thinking = request.thinkingLevel?.trim() || null;
+    const updatesModel = request.modelProfileId !== undefined || request.thinkingLevel !== undefined || request.runOptions !== undefined;
+    if (updatesModel) {
+      if (!modelId) unset.push(["world", "model_profile_id"]);
+      if (!thinking) unset.push(["world", "thinking_level"]);
+      unset.push(["world", "run_options"]);
+    }
+    await this.configUpdate({
+      scope: current.scope,
+      expectedRevision: current.revision,
+      set: {
+        world: {
+          ...(modelId ? { model_profile_id: modelId } : {}),
+          ...(thinking ? { thinking_level: thinking } : {}),
+          ...(updatesModel ? { run_options: request.runOptions ?? {} } : {}),
+          ...(request.fallbackProviders ? { fallback_providers: request.fallbackProviders } : {}),
+        },
+      },
+      unset,
+    });
+    return this.worldDefaultsGet();
   }
 
   worldKeepAwakeGet() {

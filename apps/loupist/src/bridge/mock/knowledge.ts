@@ -1121,7 +1121,7 @@ export const graphProcessingView = (settings: GraphProcessingSettings, catalog: 
   const status = jobs.some((job) => job.status === "reconcile_required") ? "reconciliation_required" : !settings.enrichmentEnabled ? "disabled" : settings.paused ? "paused" : !settings.helperModelProfileId ? "model_required" : !model ? "model_unavailable" : model.credential_source === "missing" || provider?.credential_source === "missing" ? "provider_disconnected" : "ready";
   // Like the host, a Recommended model waiting for an account says it waits for one.
   const note = status === "model_required" ? settings.worldModelChoice === "recommended" ? "awaiting_provider" : "choose_model" : status === "model_unavailable" ? "model_unavailable" : null;
-  return { settings, readiness: { status, providerName: provider?.label ?? null, modelName: model?.name ?? null, authKind: provider?.api_key === false && provider?.oauth ? "oauth" : model ? "api_key" : null, note }, recommended };
+  return { helperProvider: model?.provider, settings, readiness: { status, providerName: provider?.label ?? null, modelName: model?.name ?? null, authKind: provider?.api_key === false && provider?.oauth ? "oauth" : model ? "api_key" : null, note }, recommended };
 };
 
 /** A Recommended Loupist names what the list recommends now, as the host saves it. */

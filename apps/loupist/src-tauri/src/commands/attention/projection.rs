@@ -228,6 +228,7 @@ pub(super) fn sample_locked(state: &AppState) -> Result<AttentionSnapshot, Comma
                 }
             }
         }
+        collect_stalled_accounts(state, &profiles, &mut next);
         next.items.extend(
             last.items
                 .iter()
@@ -395,6 +396,155 @@ fn filter_observations(
                 })
     });
     Ok(())
+}
+
+fn collect_stalled_accounts(
+    state: &AppState,
+    profiles: &[LoupistProfile],
+    data: &mut AttentionSnapshot,
+) {
+    use crate::providers::status::{NoticeKind, ProviderState};
+    if data.unavailable_scopes.contains(&AttentionScope::Global) {
+        return;
+    }
+    let rows = crate::providers::status::rows(&state.store);
+    let world_models = crate::providers::world_defaults::WorldModels::load(state).ok();
+
+    let mut unhealthy: BTreeMap<String, (AccountAttentionIssue, i64)> = BTreeMap::new();
+    for (id, row) in &rows {
+        let issue = if row.state == ProviderState::NeedsReconnect {
+            Some((AccountAttentionIssue::NeedsReconnect, row.updated_at_ms))
+        } else if row.state == ProviderState::Connected {
+            row.notice.and_then(|notice| {
+                let kind = match notice.kind {
+                    NoticeKind::PlanLimit => AccountAttentionIssue::PlanLimit,
+                    NoticeKind::OutOfCredit => AccountAttentionIssue::OutOfCredit,
+                    NoticeKind::PlanNotEligible => return None,
+                };
+                Some((kind, notice.at_ms))
+            })
+        } else {
+            None
+        };
+        if let Some(entry) = issue {
+            unhealthy.insert(id.clone(), entry);
+        }
+    }
+    if unhealthy.is_empty() {
+        return;
+    }
+
+    let mut stalled_counts: BTreeMap<String, u64> = BTreeMap::new();
+    let catalog = state.model_catalog().ok();
+    let chat_auto = world_models
+        .as_ref()
+        .zip(catalog.as_ref())
+        .and_then(|(models, catalog)| {
+            crate::providers::auto::resolve(models.view(), catalog, &rows)
+        });
+
+    // 1. Active or held schedules blocked on an unhealthy account.
+    for item in &data.tasks {
+        let task = &item.task;
+        let is_active = task.status == crate::scheduled_tasks::types::TaskStatus::Active;
+        let is_account_held = task.hold.as_ref().is_some_and(|hold| {
+            matches!(
+                hold.reason,
+                crate::scheduled_tasks::allowance::HoldReason::PlanLimit
+                    | crate::scheduled_tasks::allowance::HoldReason::OutOfCredit
+            )
+        });
+        if !is_active && !is_account_held {
+            continue;
+        }
+        if crate::providers::auto::uses_default(&task.model_profile_id) {
+            if let Some(choice) = chat_auto.as_ref() {
+                if unhealthy.contains_key(&choice.model.provider) {
+                    *stalled_counts
+                        .entry(choice.model.provider.clone())
+                        .or_default() += 1;
+                }
+            }
+        } else if let Some((provider, _)) = task.model_profile_id.split_once('/') {
+            if unhealthy.contains_key(provider) {
+                *stalled_counts.entry(provider.to_owned()).or_default() += 1;
+            }
+        }
+    }
+
+    // 2. Queued World sources stalled on an unhealthy account with no fallback.
+    for owner in profiles {
+        if data
+            .unavailable_scopes
+            .contains(&AttentionScope::Loupist(owner.id.clone()))
+        {
+            continue;
+        }
+        let Ok(connection) = state.store.lock_loupist(&owner.id) else {
+            continue;
+        };
+        let Ok(settings) = crate::knowledge::load_settings(&connection, &owner.id) else {
+            continue;
+        };
+        if !settings.enrichment_enabled || settings.paused {
+            continue;
+        }
+        let Ok(backlog) = crate::knowledge::backlog_in_connection(&connection) else {
+            continue;
+        };
+        if backlog == 0 {
+            continue;
+        }
+        drop(connection);
+        let stalled_provider: Option<String> =
+            if settings.world_model_choice == crate::knowledge::WorldModelChoice::Recommended {
+                if let Some(models) = world_models.as_ref() {
+                    let res = models.resolve_recommended(Some(&owner.id));
+                    if res.fallback_from_provider.is_some() {
+                        None
+                    } else {
+                        res.model
+                            .map(|m| m.provider)
+                            .or(res.primary_provider)
+                            .or_else(|| settings.helper_provider.clone())
+                    }
+                } else {
+                    settings.helper_provider.clone()
+                }
+            } else {
+                settings.helper_provider.clone()
+            };
+        if let Some(provider) = stalled_provider {
+            if unhealthy.contains_key(&provider) {
+                *stalled_counts.entry(provider).or_default() += 1;
+            }
+        }
+    }
+
+    for (provider, count) in stalled_counts {
+        if count == 0 {
+            continue;
+        }
+        let Some((issue, at_ms)) = unhealthy.get(&provider).copied() else {
+            continue;
+        };
+        let label = world_models
+            .as_ref()
+            .and_then(|models| models.provider_label(&provider))
+            .or_else(|| crate::providers::manifest::spec(&provider).map(|spec| spec.label.clone()))
+            .unwrap_or_else(|| provider.clone());
+        let mut item = AttentionItem::new(
+            AttentionKind::AccountAttention,
+            None,
+            &provider,
+            label,
+            at_ms,
+        );
+        item.provider_id = Some(provider);
+        item.account_issue = Some(issue);
+        item.count = Some(count);
+        data.items.push(item);
+    }
 }
 
 fn collect_live(state: &AppState, p: &LoupistProfile, data: &mut AttentionSnapshot) {

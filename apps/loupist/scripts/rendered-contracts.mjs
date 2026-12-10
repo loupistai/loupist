@@ -1445,6 +1445,40 @@ export const renderedScenarios = new Map([
     assert.strictEqual(after.open, true, `Details disclosure did not expand on click: ${JSON.stringify(after)}`);
     assert.strictEqual(after.overflow, false, `Expanded learning program card overflowed horizontally: ${JSON.stringify(after)}`);
   }],
+  ["settings-world", async ({ click, scroll, wait, js, probe }) => {
+    const guidance = "[data-world-maintenance] summary";
+    await scroll(guidance);
+    await click(guidance);
+    const name = "서울중구로".repeat(40);
+    const input = ".anchor-entities input";
+    await wait(input);
+    await js((selector, name) => {
+      const field = document.querySelector(selector);
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, name);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }, input, name);
+    for (const choice of [".anchor-entities > div .anchor-choice", ".anchor-entities li .anchor-choice"]) {
+      await wait(choice);
+      await scroll(choice);
+      await probe({ kind: "hit", root: choice });
+      const contained = await js((selector, name) => {
+        const action = document.querySelector(selector);
+        const button = action.getBoundingClientRect();
+        const form = action.closest("form").getBoundingClientRect();
+        return button.left >= form.left && button.right <= form.right && action.title.includes(name);
+      }, choice, name);
+      assert.ok(contained, `Anchor action extends beyond the form or loses the full name: ${choice}`);
+    }
+    for (const panel of ["workspace", "world"]) {
+      const tab = `[data-loupist-nav="${panel}"]`;
+      await scroll(tab);
+      await click(tab);
+      await wait(`[data-loupist-section="${panel}"]`);
+      assert.equal(await js(() => document.activeElement.dataset.loupistSection), panel);
+      await wait('[data-loupist-section="profile"]', false);
+    }
+    assert.equal(await js(selector => document.querySelector(selector).value, input), name);
+  }],
   ["settings-world-storage", async ({ probe, scroll, wait, click, escape, js, cell }) => {
     const storage = '[data-testid="world-storage-row"]';
     const row = '[data-testid="world-restore-row-1"]';

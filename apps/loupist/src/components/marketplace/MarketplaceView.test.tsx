@@ -176,7 +176,29 @@ describe("connection states", () => {
     }
   });
 
-  it("shows no Needs attention count when nothing is wrong", async () => {
+  it("filters connections by market and keeps the Needs attention label", async () => {
+  const { user } = await renderView((snapshot) => {
+    for (const entry of snapshot.catalog.entries) {
+      entry.markets = entry.id === "krx.market-data" ? ["South Korea"]
+        : entry.id === "fred.macro" ? ["United States"]
+          : entry.id === "defillama.tvl" ? ["Crypto"]
+            : ["Global"];
+    }
+  });
+  expect(screen.getByRole("radio", { name: "Needs attention" })).toBeVisible();
+  const market = screen.getByRole("radiogroup", { name: "Market" });
+  await user.click(within(market).getByRole("radio", { name: "Korea" }));
+  expect(screen.getByRole("heading", { name: "KRX Open API", level: 4 })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "FRED", level: 4 })).toBeNull();
+  await user.click(within(market).getByRole("radio", { name: "US" }));
+  expect(screen.getByRole("heading", { name: "FRED", level: 4 })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "KRX Open API", level: 4 })).toBeNull();
+  await user.click(within(market).getByRole("radio", { name: "Crypto" }));
+  expect(screen.getByRole("heading", { name: "DefiLlama", level: 4 })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "FRED", level: 4 })).toBeNull();
+});
+
+it("shows no Needs attention count when nothing is wrong", async () => {
     await renderView();
     expect(screen.getByRole("radio", { name: "Needs attention" })).toBeVisible();
   });

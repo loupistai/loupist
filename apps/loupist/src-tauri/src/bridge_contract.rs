@@ -410,6 +410,7 @@ commands! {
         login_item_open_settings: () => ();
         model_catalog_get: () => crate::providers::catalog::ModelCatalogView;
         model_visibility_update: crate::commands::ModelVisibilityUpdateRequest => crate::providers::catalog::ModelCatalogView;
+        set_provider_models_visibility: crate::commands::ProviderModelsVisibilityRequest => crate::providers::catalog::ModelCatalogView;
         open_external_url: () => ();
         run_activity_list: () => Vec<crate::runs::coordinator::RunActivity>;
         notice_acknowledge: () => crate::store::app_settings::AppSettings;
@@ -471,6 +472,8 @@ commands! {
         knowledge_graph_recover: crate::commands::knowledge::KnowledgeGraphLoupistRequest => crate::knowledge::GraphProcessingView;
         knowledge_graph_settings_get: crate::commands::knowledge::KnowledgeGraphLoupistRequest => crate::knowledge::GraphProcessingView;
         knowledge_graph_settings_set: crate::commands::knowledge::KnowledgeGraphSettingsRequest => crate::knowledge::GraphProcessingView;
+        world_defaults_get: () => crate::commands::knowledge::world_setup::GlobalWorldDefaultsView;
+        world_defaults_set: crate::commands::knowledge::world_setup::GlobalWorldDefaultsSetRequest => crate::commands::knowledge::world_setup::GlobalWorldDefaultsView;
         knowledge_growth_events: crate::knowledge::GrowthEventsQuery => crate::knowledge::GrowthEventsPage;
         knowledge_learning_state: crate::commands::knowledge::KnowledgeCatalogRequest => crate::knowledge::learning::LearningState;
         knowledge_learning_publication: crate::commands::knowledge::LearningPublicationRequest => Option<crate::knowledge::learning::LearningPublication>;
@@ -780,6 +783,11 @@ async fn command_signatures() {
         crate::commands::provider_runtimes::provider_runtime_files(any()).await;
     let _: Result<crate::commands::provider_runtimes::control::ClientCheck, CommandError> =
         crate::commands::provider_runtimes::control::provider_check_client(any(), any()).await;
+    let _: Result<crate::providers::catalog::ModelCatalogView, CommandError> =
+        crate::commands::set_provider_models_visibility(
+            any::<crate::commands::ProviderModelsVisibilityRequest>(),
+            any(),
+        );
     let _: Result<(), CommandError> = crate::commands::open_external_url(any());
     let _: Result<(), CommandError> = crate::app_menu::app_menu_update(any(), any(), any());
     let _: Result<Vec<crate::runs::coordinator::RunActivity>, CommandError> =
@@ -990,6 +998,13 @@ async fn command_signatures() {
     let _: Result<crate::knowledge::GraphProcessingView, CommandError> =
         crate::commands::knowledge::knowledge_graph_settings_set(
             any::<crate::commands::knowledge::KnowledgeGraphSettingsRequest>(),
+            any(),
+        );
+    let _: Result<crate::commands::knowledge::world_setup::GlobalWorldDefaultsView, CommandError> =
+        crate::commands::knowledge::world_setup::world_defaults_get(any());
+    let _: Result<crate::commands::knowledge::world_setup::GlobalWorldDefaultsView, CommandError> =
+        crate::commands::knowledge::world_setup::world_defaults_set(
+            any::<crate::commands::knowledge::world_setup::GlobalWorldDefaultsSetRequest>(),
             any(),
         );
     let _: Result<crate::knowledge::GrowthEventsPage, CommandError> =

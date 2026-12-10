@@ -5,6 +5,8 @@ import type { AttentionItem } from "../../contracts/attention";
 import type { LoupistBridge } from "../../types";
 import { attentionKey, useAttentionState } from "../../app/useAttention";
 import { attentionTransport, requestRow } from "../../test/attention";
+import { MockLoupistBridge } from "../../bridge/mockBridge";
+import { openApp } from "../../test/renderApp";
 import { AttentionWorklist, NeedsAttention } from "./NeedsAttention";
 
 function Shell({ bridge, navigate }: { bridge: LoupistBridge; navigate: (item: AttentionItem) => void }) {
@@ -96,6 +98,37 @@ it("updates an open Journal row when the host crosses midnight without adding an
   expect(button).toHaveTextContent(/Overdue since/);
   expect(button).toHaveFocus();
   expect(entry).toHaveAccessibleName("Needs you · 1");
+});
+
+it("offers one recovery action for a stalled account and no dismiss", async () => {
+  const navigate = vi.fn();
+  const reconnect = {
+    kind: "accountAttention" as const, scope: "global" as const, loupistId: "", loupistName: "", recordId: "openai:needs_reconnect",
+    title: "ChatGPT", atMs: 10, providerId: "openai", accountIssue: "needs_reconnect" as const,
+  };
+  const limited = { ...reconnect, recordId: "xai:plan_limit", title: "xAI", providerId: "xai", accountIssue: "plan_limit" as const };
+  const { transport } = attentionTransport([reconnect, limited]);
+  render(<Shell bridge={transport as LoupistBridge} navigate={navigate} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Needs you · 2" }));
+  const dialog = screen.getByRole("dialog", { name: "Needs you" });
+  expect(within(dialog).queryByRole("button", { name: "Dismiss" })).toBeNull();
+  const named = (label: string) => (accessibleName: string) => accessibleName === label;
+  expect(within(dialog).getByRole("button", { name: named("Reconnect xAI") })).toBeVisible();
+  await userEvent.click(within(dialog).getByRole("button", { name: named("Reconnect ChatGPT") }));
+  expect(navigate).toHaveBeenCalledWith(reconnect);
+});
+
+it.each(["needs_reconnect", "plan_limit", "out_of_credit"] as const)("opens the affected account directly for a single %s row", async accountIssue => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const { transport } = attentionTransport([{ kind: "accountAttention", scope: "global", loupistId: "", loupistName: "",
+    providerId: "xai", recordId: "xai", title: "xAI", atMs: 1, accountIssue }]);
+  Object.assign(bridge, transport);
+  bridge.setProviderStatus("xai", { credential_kind: "api_key", state: "needs_reconnect" });
+  await openApp(bridge);
+  await userEvent.click(await screen.findByRole("button", { name: "Needs you · 1" }));
+  const worklist = await screen.findByRole("dialog", { name: "Needs you" });
+  await userEvent.click(within(worklist).getByRole("button", { name: "Reconnect xAI" }));
+  expect(await screen.findByRole("dialog", { name: /xAI/ })).toBeVisible();
 });
 
 it("gives quiet and loud watches their actual actions", async () => {

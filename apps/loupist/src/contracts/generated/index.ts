@@ -56,6 +56,7 @@ export type * from "./commands/knowledge/world_corrections";
 export type * from "./commands/knowledge/world_entity_corrections";
 export type * from "./commands/knowledge/world_restore";
 export type * from "./commands/knowledge/world_schema";
+export type * from "./commands/knowledge/world_setup";
 export type * from "./commands/knowledge/world_storage";
 export type * from "./commands/legacy_holdings";
 export type * from "./commands/power";

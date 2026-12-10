@@ -6,6 +6,13 @@ import type { ChatQuestion } from "../chat/questions";
 import type { HomeAsk, HomeOffer } from "../domain/chat";
 import type { QuestionKind } from "../scheduled_tasks/types";
 
+export type AccountAttentionIssue =
+  | "needs_reconnect"
+  | "plan_limit"
+  | "plan_not_eligible"
+  | "out_of_credit"
+  | "disconnected";
+
 export type AttentionDismissRequest = {
   loupist_id: string,
   kind: AttentionKind,
@@ -46,6 +53,8 @@ export type AttentionItem = {
   daysUntilDue?: number,
   atMs: number,
   expectedRevision?: number,
+  providerId?: string,
+  accountIssue?: AccountAttentionIssue,
 };
 
 export type AttentionKind =
@@ -64,7 +73,8 @@ export type AttentionKind =
   | "offer"
   | "ask"
   | "watchQuiet"
-  | "watchLoud";
+  | "watchLoud"
+  | "accountAttention";
 
 export type AttentionScope = "global" | { "loupist": string };
 

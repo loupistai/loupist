@@ -134,6 +134,9 @@ pub(crate) use graph_jobs::pause_copied_processing;
 pub(crate) use graph_jobs::AddToWorld;
 #[cfg(any(test, feature = "eval-harness"))]
 pub use graph_jobs::SealedWorldIndex;
+pub(crate) use graph_jobs::{
+    backlog_in_connection, queued_holds, JobHold, JobOrigin, SourceEnqueueContext, JOB_QUEUED,
+};
 #[cfg(feature = "e2e")]
 pub(crate) use graph_jobs::{e2e_finished_with_dropped_figures, DroppedFigure};
 pub use graph_jobs::{
@@ -143,7 +146,6 @@ pub use graph_jobs::{
     GraphPublicSettings, GraphReadiness, ReadinessNote, RecommendedWorldModel, SourcesRetried,
     WorldModel, WorldModelChoice,
 };
-pub(crate) use graph_jobs::{queued_holds, JobHold, JobOrigin, SourceEnqueueContext, JOB_QUEUED};
 pub use graph_service::GraphSupervisor;
 pub(crate) use graph_service::MAX_WORLD_CALLS;
 pub use model::*;

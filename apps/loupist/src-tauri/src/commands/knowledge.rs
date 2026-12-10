@@ -15,7 +15,7 @@ pub(crate) mod method_learning;
 pub(crate) mod principles;
 pub(crate) mod world_restore;
 pub(crate) mod world_schema;
-mod world_setup;
+pub(crate) mod world_setup;
 pub(crate) mod world_storage;
 pub(crate) use followed::{sync_followed_assets, FollowedSync};
 pub(crate) use world_setup::{
@@ -959,9 +959,12 @@ fn graph_settings_view(
         .helper_model_profile_id
         .as_deref()
         .and_then(|id| state.full_model_catalog().ok()?.resolve(id).ok());
-    let recommended = crate::providers::world_defaults::WorldModels::load(state)
+    let resolved_recommended = crate::providers::world_defaults::WorldModels::load(state)
         .ok()
-        .and_then(|models| models.recommend(Some(loupist_id)));
+        .map(|models| models.resolve_recommended(Some(loupist_id)));
+    let recommended = resolved_recommended
+        .as_ref()
+        .and_then(|res| res.model.clone());
     let follows_list =
         settings.world_model_choice == crate::knowledge::WorldModelChoice::Recommended;
     let unsupported_isolation = model.as_ref().is_some_and(|model| {
@@ -973,6 +976,46 @@ fn graph_settings_view(
             .readiness(&model.provider, &model.model)
             .ok()
     });
+    let (fast_model_status, fast_model_note) = if let Some((fast_provider, fast_model)) =
+        settings.fast_model_route()
+    {
+        let fast_catalog = state
+            .full_model_catalog()
+            .ok()
+            .and_then(|c| c.resolve(&format!("{fast_provider}/{fast_model}")).ok());
+        let fast_ready = crate::providers::inference::ProviderInferenceService::from_state(state)
+            .ok()
+            .and_then(|svc| svc.readiness(fast_provider, fast_model).ok());
+        let hold = crate::providers::status::background_hold(
+            &state.store,
+            fast_provider,
+            crate::commands::now_ms(),
+        );
+        if fast_catalog.is_some()
+            && crate::providers::inference::supports_isolated_inference(fast_provider)
+            && fast_ready.as_ref().is_some_and(|r| r.available)
+            && hold == crate::providers::status::BackgroundHold::Clear
+        {
+            (Some("ready".into()), None)
+        } else {
+            let note = if fast_catalog.is_none()
+                || !crate::providers::inference::supports_isolated_inference(fast_provider)
+            {
+                Some(ReadinessNote::ModelUnavailable)
+            } else {
+                fast_ready
+                    .as_ref()
+                    .and_then(|r| r.reason)
+                    .map(ReadinessNote::Provider)
+                    .or(Some(ReadinessNote::Provider(
+                        crate::providers::inference::UnreadyReason::AccountWaiting,
+                    )))
+            };
+            (Some("falling_back_to_main".into()), note)
+        }
+    } else {
+        (None, None)
+    };
     let recovery = read_loupist_knowledge(state, loupist_id, |tx, _| {
         crate::knowledge::recovery_status(tx, loupist_id)
     })?;
@@ -1003,6 +1046,7 @@ fn graph_settings_view(
             .selection_catalog()
             .is_ok_and(|snapshot| !snapshot.any_account_connected());
     Ok(crate::knowledge::GraphProcessingView {
+        helper_provider: settings.helper_provider.clone(),
         settings: settings.public_settings(),
         readiness: crate::knowledge::GraphReadiness {
             status: status.into(),
@@ -1030,6 +1074,22 @@ fn graph_settings_view(
                 .and_then(|ready| ready.provider_label.clone()),
             model_name: model.as_ref().map(|model| model.name.clone()),
             auth_kind: ready.and_then(|ready| ready.auth_kind),
+            fallback_from_provider: follows_list
+                .then(|| {
+                    resolved_recommended
+                        .as_ref()
+                        .and_then(|r| r.fallback_from_provider.clone())
+                })
+                .flatten(),
+            fallback_from_label: follows_list
+                .then(|| {
+                    resolved_recommended
+                        .as_ref()
+                        .and_then(|r| r.fallback_from_label.clone())
+                })
+                .flatten(),
+            fast_model_status,
+            fast_model_note,
         },
         recommended: recommended.map(|model| crate::knowledge::RecommendedWorldModel {
             model_profile_id: model.profile_id,

@@ -1,6 +1,6 @@
 use super::{
-    open_private_file_for_write, read_reply, write_request, ProviderInferenceDisposition,
-    ProviderInferenceRequest, ReadReply,
+    open_private_file_for_write, read_reply, write_request, ParsedReply,
+    ProviderInferenceDisposition, ProviderInferenceRequest,
 };
 use crate::{
     app::{AppArtifacts, CommandError},
@@ -207,7 +207,7 @@ impl InferencePool {
         command: &str,
         budget: Duration,
         spawn: impl FnOnce(PiSupportLaunchConfig) -> F,
-    ) -> Result<(SupportOutcome<()>, Result<ReadReply, ()>), CommandError> {
+    ) -> Result<(SupportOutcome<()>, Result<ParsedReply, ()>), CommandError> {
         let cancelled = || no_reply(SupportFailure::CancelledBeforeDispatch);
         let mut close = self.closed.subscribe();
         let credential = provider_credential_from_environment(&request.provider);
@@ -309,8 +309,8 @@ impl InferencePool {
             .as_ref()
             .map_err(|_| ())
             .and_then(|()| read_reply(&worker.files.result));
-        let retain = reply.as_ref().is_ok_and(|(reply, _, _)| {
-            reply.disposition == ProviderInferenceDisposition::Completed
+        let retain = reply.as_ref().is_ok_and(|parsed| {
+            parsed.reply.disposition == ProviderInferenceDisposition::Completed
         }) && !*close.borrow()
             && !worker.process.rpc_closed()
             && key_is_current()
@@ -354,7 +354,7 @@ impl InferencePool {
     }
 }
 
-fn no_reply(failure: SupportFailure<()>) -> (SupportOutcome<()>, Result<ReadReply, ()>) {
+fn no_reply(failure: SupportFailure<()>) -> (SupportOutcome<()>, Result<ParsedReply, ()>) {
     (
         SupportOutcome {
             result: Err(failure),
@@ -448,7 +448,7 @@ done
             &self,
             value: &str,
             budget: Duration,
-        ) -> (SupportOutcome<()>, Result<ReadReply, ()>) {
+        ) -> (SupportOutcome<()>, Result<ParsedReply, ()>) {
             let request = ProviderInferenceRequest {
                 provider: "pool-fixture".into(),
                 model: if value == "new model" {
@@ -487,7 +487,7 @@ done
             let (outcome, reply) = self.request(value, Duration::from_secs(2)).await;
             outcome.result.unwrap();
             outcome.shutdown.unwrap();
-            assert_eq!(reply.unwrap().0.body, json!({"value": value}));
+            assert_eq!(reply.unwrap().reply.body, json!({"value": value}));
             let guard = self.pool().slots[0].lock().await;
             let worker = guard.as_ref().unwrap();
             for file in [worker.files.request.as_ref().unwrap(), &worker.files.result] {
@@ -582,7 +582,7 @@ done
         outcome.result.unwrap();
         outcome.shutdown.unwrap();
         assert_eq!(
-            reply.unwrap().0.disposition,
+            reply.unwrap().reply.disposition,
             ProviderInferenceDisposition::Uncertain
         );
         fixture.assert_stopped(first).await;

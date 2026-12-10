@@ -37,7 +37,7 @@ export const memoryScenarios: PreviewScenario[] = [
         await until(() => root.querySelector("textarea[data-chat-composer]"), "Chat did not initialize");
         if (id === "memory-reset-dialog") {
           await openLoupistSettings();
-          await click('[data-loupist-section="learning"] > summary');
+          await click('[data-loupist-nav="learning"]');
           await click('[data-memory-maintenance] > summary');
           await click("[data-memory-reset]");
         } else {

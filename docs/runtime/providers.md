@@ -67,6 +67,8 @@ row; its isolated ACP session already supports World building
 ## Shared providers and World processing
 
 Settings › AI accounts owns shared sign-ins, keys and the model catalog. It is the first Settings destination, followed by Usage, Loupists, Data connections, Chat defaults and Skills, then General (menu-bar residence, the AI notice and a privacy summary), Appearance, Keyboard and Updates. An unset Chat model follows the host’s recommended model. The catalog and scoped Settings snapshots identify the concrete choice before a turn starts. Response speed (Standard or Fast) sits under Advanced, where Fast selects the provider’s priority service tier.
+The same page holds the app-wide World processing default and its opt-in fallback order ([World building model](../knowledge/world-search.md#world-building-model)). Show all and Hide all change every model of one account in one call. A card that schedules, the Chat default or World models still use says so, and offers Switch World when that account needs reconnect, hit a plan limit, ran out of credit, or is disconnected.
+Needs you shows one row per account when reconnect, a plan limit or exhausted credit stalls scheduled or queued World work. Its action opens that account’s reconnect flow.
 Its Add a provider sheet and onboarding share one list of ways to connect
 (`components/settings/ProviderWays.tsx`, with Google Antigravity alongside featured
 rows from the provider manifest); the sheet adds Pi's other key providers
@@ -223,6 +225,13 @@ recovered on its own clear; a reconnect or an ineligible plan waits for the user
 An in-process permit excludes concurrent probes. Preparation, runtime launch failure, cancellation before
 dispatch and a confirmed `not_sent` result leave the window available; a completed or uncertain dispatch
 spends it when its outcome is consumed.
+
+The World queue admits one job on the main provider when its probe is due,
+subject to the remaining daily allowance. A successful probe releases the
+provider hold that day. After checking ready work, the scheduler waits for
+the next future probe or cooldown across accounts. A partial HTTP 200 stream
+that ends in an account error keeps its reserved call, even when Pi reports
+zero output tokens.
 
 The catalog exposes its current recommended model in `default_selection`. Global and project configuration snapshots carry the effective `modelSelection`, including a model identity, default flag, supported thinking levels and run controls, and the chosen settings. An unavailable selection has a null model and a typed reason; it occurs only when no account can run a model, or the configuration or catalog cannot be read. The host keeps a composer override for each saved chat in this app profile. When the composer sees that the selected model is hidden, removed or disconnected, it clears the override and uses the Loupist's default. Choosing the Default row also clears the override. [Chat composer](../ui/chat-composer.md#chat-composer).
 

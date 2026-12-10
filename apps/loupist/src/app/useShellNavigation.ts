@@ -92,6 +92,7 @@ export function useShellNavigation({
   const [marketplaceEntryId, setMarketplaceEntryId] = useState<string | null>(null);
   /** A connect sheet a Chat error asked for; Settings › Models opens it once. */
   const [modelConnectTarget, setModelConnectTarget] = useState<ConnectSheetTarget | null>(null);
+  const [modelReconnectProvider, setModelReconnectProvider] = useState<string | null>(null);
   const settingsSection = availableSettingsSection(selectedSettingsSection, userSkills);
   useEffect(() => {
     if (settingsSection !== selectedSettingsSection) setSettingsSection(settingsSection);
@@ -126,6 +127,7 @@ export function useShellNavigation({
     openSettings("model");
   }), [guardProfileLeave, openSettings]);
   const consumeModelConnectTarget = useCallback(() => setModelConnectTarget(null), []);
+  const consumeModelReconnectProvider = useCallback(() => setModelReconnectProvider(null), []);
   const [inboxFocus, setInboxFocus] = useState<{ loupistId: string; runId: string | null; run?: ScheduledRun } | null>(null);
   const selectedLoupistIdRef = useRef(selectedLoupist?.id);
   selectedLoupistIdRef.current = selectedLoupist?.id;
@@ -338,6 +340,11 @@ export function useShellNavigation({
     setTab("chat");
   };
   const openAttention = async (item: AttentionItem) => {
+    if (item.kind === "accountAttention") {
+      setModelReconnectProvider(item.providerId ?? item.recordId);
+      openSettings("model");
+      return;
+    }
     if (item.kind === "savedKeyPermission") {
       setPermissionNoticeRequest((value) => value + 1);
       openSettings("connections", { entryId: null });
@@ -391,10 +398,14 @@ export function useShellNavigation({
   };
   const changeSettingsSection = useCallback((section: SettingsSection, target?: SettingResult) => guardProfileLeave(() => {
     setSettingTarget(target);
-    dispatchSurface({ type: "closeLoupistSettings" });
+    if (target?.subsection && selectedLoupistId) {
+      dispatchSurface({ type: "openLoupistSettings", loupistId: selectedLoupistId, section: target.subsection, remove: false });
+    } else {
+      dispatchSurface({ type: "closeLoupistSettings" });
+    }
     setMarketplaceEntryId(null);
     setSettingsSection(availableSettingsSection(section, userSkills));
-  }), [guardProfileLeave, dispatchSurface, userSkills]);
+  }), [guardProfileLeave, dispatchSurface, selectedLoupistId, userSkills]);
   const exitSettings = useCallback(() => guardProfileLeave(() => {
     if (settingsReturnLoupistRef.current) selectLoupistFromNavigation(settingsReturnLoupistRef.current);
     setTab(settingsReturnTabRef.current);
@@ -406,6 +417,7 @@ export function useShellNavigation({
     noteTrail, setNoteTrail, noteReaderOpen, setNoteReaderOpen, noteLocation,
     settingsQuery, setSettingsQuery, settingTarget, setSettingTarget, indexedSettings, setIndexedSettings, settingsSection, indexSettings, setSettingsSection,
     marketplaceEntryId, setMarketplaceEntryId, permissionNoticeRequest, modelConnectTarget, consumeModelConnectTarget,
+    modelReconnectProvider, consumeModelReconnectProvider,
     openSettings, openModelSettings, loupistSettingsReturnFocus, memoryPage, setMemoryPage,
     inboxFocus, setInboxFocus, scheduledFocus, setScheduledFocus, showChat, mapVisit, memory, lens,
     navigate, pageFromChat, followingAsset, selectFollowingAsset, closeFollowingAsset, openAssetPage, openPackReview, landSharedLoupist,

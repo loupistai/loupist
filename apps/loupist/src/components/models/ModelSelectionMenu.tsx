@@ -38,6 +38,8 @@ export type ModelSelectionMenuProps = {
   isDefault?: boolean;
   onChooseDefault?: () => void;
   triggerId?: string;
+  /** Chat stays above the composer. Settings and World open downward. */
+  side?: "top" | "bottom";
   /** A billing line under the model list ("Using your ChatGPT plan · Manage usage"). */
   planLine?: ReactNode;
   /**
@@ -104,6 +106,7 @@ export function ModelSelectionMenu({
   onChooseDefault,
   triggerId,
   planLine,
+  side = "top",
   levelOnModelPick = (model) => defaultThinkingLevel(model.thinking_levels),
   recommended,
 }: ModelSelectionMenuProps) {
@@ -157,7 +160,7 @@ export function ModelSelectionMenu({
     <DropdownMenu modal open={open} onOpenChange={(next) => { setOpen(next); if (!next) { setQuery(""); setAdvanced(false); } }}>
       <DropdownMenuTrigger asChild aria-haspopup="dialog">
         {renderTrigger ? renderTrigger(triggerLabel) : (
-          <Button id={triggerId} type="button" variant="outline" aria-label={ariaLabel ? `${triggerLabel} · ${ariaLabel}` : undefined} aria-description={triggerLabel} disabled={disabled || (!models.length && !onManageModels)} className="world-model-menu">
+          <Button id={triggerId} type="button" variant="outline" aria-label={ariaLabel ? `${triggerLabel} · ${ariaLabel}` : undefined} aria-description={triggerLabel} disabled={disabled || (!models.length && !onManageModels && !recommended)} className="world-model-menu">
             <span>{triggerLabel}</span>
             <ChevronDownIcon aria-hidden="true" />
           </Button>
@@ -170,7 +173,7 @@ export function ModelSelectionMenu({
           aria-orientation={undefined}
           aria-labelledby={undefined}
           className="composer-model-menu-panel"
-          side="top"
+          side={side}
           align="start"
           sideOffset={8}
           // Near the window's right edge the panel shifts in, and keeps a margin from it.

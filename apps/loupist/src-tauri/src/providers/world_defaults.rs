@@ -24,6 +24,8 @@ use crate::{
     },
     providers::inference::supports_isolated_inference,
     providers::manifest::development_alias,
+    providers::status::{BillingClass, CredentialKind, ProviderState, ProviderStatusRow},
+    scoped_config::ResolvedWorldConfig,
     store::SqliteStore,
 };
 
@@ -90,9 +92,19 @@ pub struct NewLoupistWorldSettings {
     pub model: Option<WorldModelSelection>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RecommendedResolution {
+    pub model: Option<WorldModel>,
+    pub fallback_from_provider: Option<String>,
+    pub fallback_from_label: Option<String>,
+    pub primary_provider: Option<String>,
+}
+
 /// The models the connected accounts offer World building.
 struct Offered {
     view: ModelCatalogView,
+    statuses: BTreeMap<String, ProviderStatusRow>,
+    world_config: ResolvedWorldConfig,
 }
 
 impl Offered {
@@ -115,20 +127,251 @@ impl Offered {
             .any(|hidden| hidden == &model.id)
     }
 
-    /// `chat_provider` is the provider of the Chat default, the account the
-    /// user evidently uses; the list's own order decides among the rest.
-    fn recommend(&self, chat_provider: Option<&str>) -> Option<WorldModel> {
+    fn unhealthy(&self, provider: &str) -> bool {
+        self.statuses
+            .get(provider)
+            .is_some_and(|row| row.state == ProviderState::NeedsReconnect || row.notice.is_some())
+    }
+
+    fn billing_class(&self, provider: &str) -> BillingClass {
+        self.view
+            .providers
+            .iter()
+            .find(|p| p.id == provider)
+            .map(|p| p.status.credential_kind)
+            .or_else(|| {
+                self.view
+                    .custom_providers
+                    .iter()
+                    .find(|p| p.id == provider)
+                    .map(|p| p.status.credential_kind)
+            })
+            .unwrap_or(CredentialKind::None)
+            .billing_class()
+    }
+
+    fn missing_plan(&self, provider: &str) -> bool {
+        self.statuses
+            .get(provider)
+            .is_some_and(ProviderStatusRow::reconnecting_plan)
+            && self
+                .view
+                .providers
+                .iter()
+                .any(|p| p.id == provider && p.credential_source == CredentialSource::Missing)
+    }
+
+    fn provider_label(&self, provider: &str) -> Option<String> {
+        self.view
+            .providers
+            .iter()
+            .find(|p| p.id == provider)
+            .map(|p| p.label.to_owned())
+            .or_else(|| {
+                self.view
+                    .custom_providers
+                    .iter()
+                    .find(|p| p.id == provider)
+                    .map(|p| p.name.clone())
+            })
+            .or_else(|| crate::providers::manifest::spec(provider).map(|spec| spec.label.clone()))
+    }
+
+    fn first_offered_for_provider(&self, provider: &str) -> Option<WorldModel> {
+        if let Some(listed) = DEFAULTS.iter().find(|listed| {
+            listed.provider == provider || development_alias(&listed.provider) == Some(provider)
+        }) {
+            return self.first_offered_from(listed, Some(provider));
+        }
+        None
+    }
+
+    fn build_from_global(&self, profile_id: &str) -> Option<WorldModel> {
+        let model = self
+            .view
+            .models
+            .iter()
+            .find(|model| model.id == profile_id && self.usable(model))?;
+        let mut thinking_level = self
+            .world_config
+            .thinking_level
+            .clone()
+            .filter(|lvl| model.thinking_levels.contains(lvl))
+            .unwrap_or_else(|| {
+                DEFAULTS
+                    .iter()
+                    .flat_map(|p| p.models.iter())
+                    .find(|c| {
+                        c.id == model.model && model.thinking_levels.contains(&c.thinking_level)
+                    })
+                    .map(|c| c.thinking_level.clone())
+                    .or_else(|| model.thinking_levels.first().cloned())
+                    .unwrap_or_else(|| "medium".into())
+            });
+        if !model.thinking_levels.contains(&thinking_level) && !model.thinking_levels.is_empty() {
+            thinking_level = model.thinking_levels[0].clone();
+        }
+        let mut run_options: BTreeMap<String, String> = model
+            .run_controls
+            .iter()
+            .map(|control| (control.id.clone(), control.default_choice.clone()))
+            .collect();
+        for (key, value) in &self.world_config.run_options {
+            if model
+                .run_controls
+                .iter()
+                .any(|c| c.id == *key && c.choices.iter().any(|choice| choice.id == *value))
+            {
+                run_options.insert(key.clone(), value.clone());
+            }
+        }
+        Some(WorldModel {
+            profile_id: model.id.clone(),
+            provider: model.provider.clone(),
+            model: model.model.clone(),
+            thinking_level,
+            run_options,
+        })
+    }
+
+    fn pick_fallback(
+        &self,
+        primary_provider: &str,
+        chat_provider: Option<&str>,
+    ) -> Option<WorldModel> {
+        // 1. Explicit opt-in fallback chain (user consented to failover order).
+        for provider in &self.world_config.fallback_providers {
+            if provider == primary_provider || self.unhealthy(provider) {
+                continue;
+            }
+            if let Some(model) = self.first_offered_for_provider(provider) {
+                if model.provider != primary_provider && !self.unhealthy(&model.provider) {
+                    return Some(model);
+                }
+            }
+        }
+        // 2. Billing-safe automatic failover among connected healthy providers.
         let preferred = DEFAULTS.iter().filter(|listed| {
             chat_provider.is_some_and(|chat| {
                 listed.provider == chat || development_alias(&listed.provider) == Some(chat)
             })
         });
-        preferred
-            .chain(DEFAULTS.iter())
-            .find_map(|listed| self.first_offered(listed))
+        preferred.chain(DEFAULTS.iter()).find_map(|listed| {
+            let model = self.first_offered(listed)?;
+            if model.provider == primary_provider || self.unhealthy(&model.provider) {
+                return None;
+            }
+            (self.billing_class(&model.provider) == BillingClass::IncludedPlan).then_some(model)
+        })
+    }
+
+    fn resolve_primary(
+        &self,
+        provider: &str,
+        primary: Option<WorldModel>,
+        chat_provider: Option<&str>,
+    ) -> RecommendedResolution {
+        if self.unhealthy(provider) {
+            if let Some(fallback) = self.pick_fallback(provider, chat_provider) {
+                return RecommendedResolution {
+                    model: Some(fallback),
+                    fallback_from_provider: Some(provider.into()),
+                    fallback_from_label: self.provider_label(provider),
+                    primary_provider: Some(provider.into()),
+                };
+            }
+        }
+        RecommendedResolution {
+            model: primary,
+            primary_provider: Some(provider.into()),
+            ..Default::default()
+        }
+    }
+
+    /// `chat_provider` is the provider of the Chat default, the account the
+    /// user evidently uses; the list's own order decides among the rest.
+    fn resolve_recommended(&self, chat_provider: Option<&str>) -> RecommendedResolution {
+        if let Some(pinned) = self
+            .world_config
+            .model_profile_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+        {
+            if let Some(primary) = self.build_from_global(pinned) {
+                let primary_provider = primary.provider.clone();
+                return self.resolve_primary(&primary_provider, Some(primary), chat_provider);
+            }
+            // Pinned global model is disconnected / unavailable: check opt-in fallback chain first.
+            let pinned_provider = pinned
+                .split_once('/')
+                .map(|(provider, _)| provider)
+                .unwrap_or("")
+                .to_owned();
+            if self.missing_plan(&pinned_provider) {
+                return self.resolve_primary(&pinned_provider, None, chat_provider);
+            }
+            if !pinned_provider.is_empty() {
+                for provider in &self.world_config.fallback_providers {
+                    if provider == &pinned_provider || self.unhealthy(provider) {
+                        continue;
+                    }
+                    if let Some(fallback) = self.first_offered_for_provider(provider) {
+                        if !self.unhealthy(&fallback.provider) {
+                            let label = self.provider_label(&pinned_provider);
+                            return RecommendedResolution {
+                                model: Some(fallback),
+                                fallback_from_provider: Some(pinned_provider.clone()),
+                                fallback_from_label: label,
+                                primary_provider: Some(pinned_provider),
+                            };
+                        }
+                    }
+                }
+            }
+            return RecommendedResolution {
+                model: None,
+                fallback_from_provider: None,
+                fallback_from_label: None,
+                primary_provider: (!pinned_provider.is_empty()).then_some(pinned_provider),
+            };
+        }
+
+        let preferred = DEFAULTS.iter().filter(|listed| {
+            chat_provider.is_some_and(|chat| {
+                listed.provider == chat || development_alias(&listed.provider) == Some(chat)
+            })
+        });
+        for listed in preferred.chain(DEFAULTS.iter()) {
+            if self.missing_plan(&listed.provider) {
+                return self.resolve_primary(&listed.provider, None, chat_provider);
+            }
+            if let Some(primary) = self.first_offered(listed) {
+                let provider = primary.provider.clone();
+                return self.resolve_primary(&provider, Some(primary), chat_provider);
+            }
+            if let Some(alias) =
+                development_alias(&listed.provider).filter(|alias| self.missing_plan(alias))
+            {
+                return self.resolve_primary(alias, None, chat_provider);
+            }
+        }
+        RecommendedResolution::default()
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn recommend(&self, chat_provider: Option<&str>) -> Option<WorldModel> {
+        self.resolve_recommended(chat_provider).model
     }
 
     fn first_offered(&self, listed: &ProviderDefault) -> Option<WorldModel> {
+        self.first_offered_from(listed, None)
+    }
+
+    fn first_offered_from(
+        &self,
+        listed: &ProviderDefault,
+        exact_provider: Option<&str>,
+    ) -> Option<WorldModel> {
         listed.models.iter().find_map(|candidate| {
             let offered = |provider: &str| {
                 self.view.models.iter().find(|model| {
@@ -145,25 +388,28 @@ impl Offered {
             // Debug builds keep the legacy Codex client for harnesses; it serves
             // the same reviewed OpenAI models, used only when no `openai`
             // sign-in or key matches.
-            offered(&listed.provider)
-                .or_else(|| development_alias(&listed.provider).and_then(offered))
-                .map(|model| WorldModel {
-                    profile_id: model.id.clone(),
-                    provider: model.provider.clone(),
-                    model: model.model.clone(),
-                    // Personal catalogs can offer fixed tiers or a narrower effort picker.
-                    thinking_level: model
-                        .thinking_levels
-                        .iter()
-                        .find(|level| **level == candidate.thinking_level)
-                        .unwrap_or(&model.thinking_levels[0])
-                        .clone(),
-                    run_options: model
-                        .run_controls
-                        .iter()
-                        .map(|control| (control.id.clone(), control.default_choice.clone()))
-                        .collect(),
-                })
+            let model = match exact_provider {
+                Some(provider) => offered(provider),
+                None => offered(&listed.provider)
+                    .or_else(|| development_alias(&listed.provider).and_then(offered)),
+            };
+            model.map(|model| WorldModel {
+                profile_id: model.id.clone(),
+                provider: model.provider.clone(),
+                model: model.model.clone(),
+                // Personal catalogs can offer fixed tiers or a narrower effort picker.
+                thinking_level: model
+                    .thinking_levels
+                    .iter()
+                    .find(|level| **level == candidate.thinking_level)
+                    .unwrap_or(&model.thinking_levels[0])
+                    .clone(),
+                run_options: model
+                    .run_controls
+                    .iter()
+                    .map(|control| (control.id.clone(), control.default_choice.clone()))
+                    .collect(),
+            })
         })
     }
 }
@@ -204,11 +450,16 @@ impl WorldModels {
         crate::commands::provider_runtimes::google::include_models(&mut catalog, app_data_dir);
         let view = catalog_view(&catalog, agent_data_dir, &visibility)?;
         let statuses = crate::providers::status::rows(&store);
-        let chat_auto_provider = crate::providers::auto::resolve(&view, &catalog, &statuses)
-            .map(|choice| choice.model.provider);
+        let world_config =
+            crate::scoped_config::read_world_config(app_data_dir).unwrap_or_default();
+        let chat_auto_provider = crate::providers::auto::world_anchor(&view, &catalog, &statuses);
         Ok(Self {
             catalog,
-            offered: Offered { view },
+            offered: Offered {
+                view,
+                statuses,
+                world_config,
+            },
             chat_auto_provider,
             app_data_dir: app_data_dir.to_owned(),
             store,
@@ -216,9 +467,21 @@ impl WorldModels {
     }
 
     /// What the list recommends now for a Loupist, or for a new one (None).
-    pub(crate) fn recommend(&self, loupist_id: Option<&str>) -> Option<WorldModel> {
+    pub(crate) fn resolve_recommended(&self, loupist_id: Option<&str>) -> RecommendedResolution {
         self.offered
-            .recommend(self.chat_provider(loupist_id).as_deref())
+            .resolve_recommended(self.chat_provider(loupist_id).as_deref())
+    }
+
+    pub(crate) fn view(&self) -> &ModelCatalogView {
+        &self.offered.view
+    }
+
+    pub(crate) fn provider_label(&self, provider: &str) -> Option<String> {
+        self.offered.provider_label(provider)
+    }
+
+    pub(crate) fn recommend(&self, loupist_id: Option<&str>) -> Option<WorldModel> {
+        self.resolve_recommended(loupist_id).model
     }
 
     /// The provider of the model this Loupist's new chats use.
@@ -238,7 +501,8 @@ impl WorldModels {
                     .iter()
                     .find(|model| {
                         model.id == id
-                            && model.credential_source != CredentialSource::Missing
+                            && (model.credential_source != CredentialSource::Missing
+                                || self.offered.missing_plan(&model.provider))
                             && !self.offered.hidden(model)
                     })
                     .map(|model| model.provider.clone())
@@ -346,6 +610,8 @@ mod tests {
     fn offered(models: Vec<ConfiguredModelView>) -> Offered {
         Offered {
             view: catalog(models),
+            statuses: BTreeMap::new(),
+            world_config: ResolvedWorldConfig::default(),
         }
     }
 
@@ -646,5 +912,166 @@ mod tests {
             an_earlier_list_chose("openai-codex", "gpt-6-luna", "high"),
             cfg!(debug_assertions)
         );
+    }
+
+    #[test]
+    fn a_stale_plan_row_does_not_make_a_live_openai_key_an_included_fallback() {
+        let mut offered = offered(vec![
+            model("xai", "grok-4.7"),
+            model("openai", "gpt-6-luna"),
+        ]);
+        for provider in &mut offered.view.providers {
+            match provider.id {
+                "openai" => provider.status.credential_kind = CredentialKind::ApiKey,
+                "xai" => provider.status.credential_kind = CredentialKind::Plan,
+                _ => {}
+            }
+        }
+        let limited = crate::providers::status::transition(
+            Some(ProviderStatusRow::fresh("xai", CredentialKind::Plan, 1)),
+            "xai",
+            crate::providers::status::Trigger::Failure(crate::domain::ChatFailureKind::PlanLimit),
+            2,
+        )
+        .unwrap();
+        offered.statuses.insert("xai".into(), limited);
+        offered.statuses.insert(
+            "openai".into(),
+            ProviderStatusRow::fresh("openai", CredentialKind::Plan, 1),
+        );
+
+        let resolution = offered.resolve_recommended(Some("xai"));
+        assert_eq!(resolution.model.unwrap().provider, "xai");
+        assert!(resolution.fallback_from_provider.is_none());
+    }
+
+    #[test]
+    fn fallback_between_two_keys_requires_explicit_consent() {
+        use crate::providers::status::{transition, ProviderStatusRow, Trigger};
+        let mut view = catalog(vec![
+            model("openai", "gpt-6-luna"),
+            model("anthropic", "claude-haiku-5-5"),
+        ]);
+        for provider in &mut view.providers {
+            provider.status.credential_kind = CredentialKind::ApiKey;
+        }
+        let reconnect = transition(
+            Some(ProviderStatusRow::fresh(
+                "openai",
+                CredentialKind::ApiKey,
+                1,
+            )),
+            "openai",
+            Trigger::Failure(crate::domain::ChatFailureKind::NeedsReconnect),
+            2,
+        )
+        .unwrap();
+        let mut offered = Offered {
+            view,
+            statuses: BTreeMap::from([("openai".into(), reconnect)]),
+            world_config: Default::default(),
+        };
+        assert_eq!(
+            offered
+                .resolve_recommended(Some("openai"))
+                .model
+                .unwrap()
+                .provider,
+            "openai"
+        );
+        offered
+            .world_config
+            .fallback_providers
+            .push("anthropic".into());
+        assert_eq!(
+            offered
+                .resolve_recommended(Some("openai"))
+                .model
+                .unwrap()
+                .provider,
+            "anthropic"
+        );
+    }
+
+    #[test]
+    fn billing_safe_failover_protects_metered_credits_unless_opted_in() {
+        use crate::providers::status::{transition, ProviderStatusRow, Trigger};
+
+        let mut view = catalog(vec![
+            model("openai", "gpt-6-luna"),
+            model("anthropic", "claude-haiku-5-5"),
+        ]);
+        for opt in &mut view.providers {
+            if opt.id == "openai" {
+                opt.status.credential_kind = CredentialKind::Plan;
+            } else if opt.id == "anthropic" {
+                opt.status.credential_kind = CredentialKind::ApiKey;
+            }
+        }
+        let limited_openai = transition(
+            Some(ProviderStatusRow::fresh("openai", CredentialKind::Plan, 1)),
+            "openai",
+            Trigger::Failure(crate::domain::ChatFailureKind::PlanLimit),
+            10,
+        )
+        .unwrap();
+        let healthy_anthropic = ProviderStatusRow::fresh("anthropic", CredentialKind::ApiKey, 1);
+
+        // Case 1: IncludedPlan -> Metered API key must NOT auto-failover without opt-in.
+        let safe_only = Offered {
+            view: view.clone(),
+            statuses: BTreeMap::from([
+                ("openai".into(), limited_openai.clone()),
+                ("anthropic".into(), healthy_anthropic),
+            ]),
+            world_config: ResolvedWorldConfig::default(),
+        };
+        let paused = safe_only.resolve_recommended(None);
+        assert_eq!(
+            paused.model.as_ref().map(|m| m.provider.as_str()),
+            Some("openai")
+        );
+        assert_eq!(paused.fallback_from_provider, None);
+
+        // Case 2: IncludedPlan -> IncludedPlan DOES auto-failover safely.
+        let mut two_plans_view = view.clone();
+        for opt in &mut two_plans_view.providers {
+            if opt.id == "anthropic" {
+                opt.status.credential_kind = CredentialKind::Plan;
+            }
+        }
+        let plan_to_plan = Offered {
+            view: two_plans_view,
+            statuses: BTreeMap::from([
+                ("openai".into(), limited_openai.clone()),
+                (
+                    "anthropic".into(),
+                    ProviderStatusRow::fresh("anthropic", CredentialKind::Plan, 1),
+                ),
+            ]),
+            world_config: ResolvedWorldConfig::default(),
+        };
+        let switched = plan_to_plan.resolve_recommended(None);
+        assert_eq!(
+            switched.model.as_ref().map(|m| m.provider.as_str()),
+            Some("anthropic")
+        );
+        assert_eq!(switched.fallback_from_provider.as_deref(), Some("openai"));
+
+        // Case 3: Explicit opt-in fallback_providers allows failover to metered API key.
+        let opt_in = Offered {
+            view,
+            statuses: BTreeMap::from([("openai".into(), limited_openai)]),
+            world_config: ResolvedWorldConfig {
+                fallback_providers: vec!["anthropic".into()],
+                ..Default::default()
+            },
+        };
+        let opted = opt_in.resolve_recommended(None);
+        assert_eq!(
+            opted.model.as_ref().map(|m| m.provider.as_str()),
+            Some("anthropic")
+        );
+        assert_eq!(opted.fallback_from_provider.as_deref(), Some("openai"));
     }
 }

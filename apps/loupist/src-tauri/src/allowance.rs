@@ -1,6 +1,6 @@
 //! One local-day calculation for scheduled Chat, World claims and Usage.
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Mutex, MutexGuard},
 };
 
@@ -170,6 +170,10 @@ pub(crate) struct AllowanceState {
     #[cfg_attr(test, ts(skip))]
     learning_limit: u32,
     pub provider_holds: BTreeMap<String, Hold>,
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    // A due and unreserved probe has an entry with no hold.
+    world_probe_holds: BTreeMap<String, Option<Hold>>,
 }
 
 impl AllowanceState {
@@ -228,17 +232,22 @@ pub(crate) fn world_remaining(
     origin: WorldOrigin,
     provider: Option<&str>,
 ) -> Result<u32, Hold> {
-    match origin {
-        WorldOrigin::Background => {
-            if let Some(hold) = provider.and_then(|id| state.provider_holds.get(id)) {
-                return Err(hold.clone());
-            }
-            Ok(state
-                .background_remaining()
-                .min(state.world_share.remaining()))
+    if let Some(provider) = provider {
+        let hold = match state.world_probe_holds.get(provider) {
+            Some(probe_hold) => probe_hold.as_ref(),
+            None if origin == WorldOrigin::Background => state.provider_holds.get(provider),
+            None => None,
+        };
+        if let Some(hold) = hold {
+            return Err(hold.clone());
         }
-        WorldOrigin::Chat => Ok(state.world_chat.remaining()),
     }
+    Ok(match origin {
+        WorldOrigin::Background => state
+            .background_remaining()
+            .min(state.world_share.remaining()),
+        WorldOrigin::Chat => state.world_chat.remaining(),
+    })
 }
 
 #[derive(Clone)]
@@ -258,6 +267,7 @@ struct Reserved {
     /// it can have spent, and keeps the provider hold its failure recorded.
     ended_runs: Vec<EndedRun>,
     learning_running: bool,
+    running_world_providers: BTreeSet<String>,
     world_background: u64,
     world_chat: u64,
 }
@@ -311,13 +321,21 @@ impl Reserved {
         let mut attempts = connection.prepare(
             "SELECT json_extract(payload_json, '$.origin'),
                     coalesce(json_extract(payload_json, '$.dailyLlmCalls'),
-                             json_extract(payload_json, '$.extraction.maxLlmCalls'), 0)
+                             json_extract(payload_json, '$.extraction.maxLlmCalls'), 0),
+                    json_extract(payload_json, '$.extraction.modelProfile')
              FROM knowledge_graph_outbox WHERE status = 'running' AND json_valid(payload_json)",
         )?;
         for row in attempts.query_map([], |row| {
-            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, u32>(1)?))
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, u32>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
         })? {
-            let (origin, calls) = row?;
+            let (origin, calls, profile) = row?;
+            if let Some((provider, _)) = profile.as_deref().and_then(|p| p.split_once('/')) {
+                self.running_world_providers.insert(provider.to_owned());
+            }
             let calls = u64::from(calls);
             if origin.as_deref() == Some("chat") {
                 self.world_chat = self.world_chat.saturating_add(calls);
@@ -335,6 +353,7 @@ impl Reserved {
 pub(crate) struct Admission<'a> {
     store: &'a SqliteStore,
     reserved: Reserved,
+    probe_windows: BTreeMap<String, (crate::providers::status::NoticeKind, i64)>,
     _claims: MutexGuard<'static, ()>,
 }
 
@@ -355,6 +374,7 @@ impl<'a> Admission<'a> {
         Ok(Self {
             store,
             reserved,
+            probe_windows: crate::providers::status::probe_windows(store)?,
             _claims: claims,
         })
     }
@@ -430,6 +450,7 @@ impl<'a> Admission<'a> {
                     .saturating_add(current.world_background),
             },
             provider_holds: BTreeMap::new(),
+            world_probe_holds: BTreeMap::new(),
         };
         let recorded: std::collections::BTreeSet<String> =
             rows.iter().map(|row| row.data.run_id.clone()).collect();
@@ -502,8 +523,29 @@ impl<'a> Admission<'a> {
                 holds.push((lost.at_ms, lost.provider, reason));
             }
         }
+        let recoveries = match target {
+            Some(connection) if !self.store.is_folder_catalog() => {
+                crate::store::provider_status::provider_recoveries_in(connection)
+                    .unwrap_or_default()
+            }
+            Some(_) => self
+                .store
+                .lock()
+                .ok()
+                .and_then(|connection| {
+                    crate::store::provider_status::provider_recoveries_in(&connection).ok()
+                })
+                .unwrap_or_default(),
+            None => self.store.provider_recoveries().unwrap_or_default(),
+        };
         holds.sort_by_key(|(at_ms, ..)| *at_ms);
-        for (_, provider, reason) in holds {
+        for (at_ms, provider, reason) in holds {
+            if recoveries
+                .get(&provider)
+                .is_some_and(|recovered_at| *recovered_at >= at_ms)
+            {
+                continue;
+            }
             state.provider_holds.insert(
                 provider.clone(),
                 Hold {
@@ -512,6 +554,28 @@ impl<'a> Admission<'a> {
                     provider: Some(provider),
                 },
             );
+        }
+        // A running World job owns the opportunity until it releases its
+        // reservation. Inference spends the window only after actual dispatch.
+        for (provider, &(notice, due)) in &self.probe_windows {
+            let hold = if due <= now_ms
+                && !self.reserved.running_world_providers.contains(provider)
+                && !current.running_world_providers.contains(provider)
+            {
+                None
+            } else {
+                let reason = match notice {
+                    crate::providers::status::NoticeKind::PlanLimit => HoldReason::PlanLimit,
+                    crate::providers::status::NoticeKind::OutOfCredit => HoldReason::OutOfCredit,
+                    crate::providers::status::NoticeKind::PlanNotEligible => continue,
+                };
+                Some(Hold {
+                    reason,
+                    local_day: day.to_string(),
+                    provider: Some(provider.clone()),
+                })
+            };
+            state.world_probe_holds.insert(provider.clone(), hold);
         }
         state.background.reserved = running
             .into_values()
@@ -630,5 +694,73 @@ mod tests {
         assert!(admit_world_attempt(&state, WorldOrigin::Background, 3, None).is_ok());
         assert!(admit_world_attempt(&state, WorldOrigin::Chat, 5, None).is_err());
         assert!(admit_run(&state, None, 4).is_err());
+    }
+
+    #[test]
+    fn success_clears_same_day_plan_limit_hold_without_waiting_for_midnight() {
+        use crate::providers::status::{record_in, CredentialKind, Trigger};
+        let store = SqliteStore::open_in_memory().unwrap();
+        let agent = tempfile::tempdir().unwrap();
+        let at = crate::commands::now_ms();
+        let mut row = fixture_row(at);
+        row.data.provider = "openai".into();
+        row.data.model = "openai/gpt-6-luna".into();
+        row.data.surface = UsageSurface::Scheduled;
+        row.data.measures.requests = Some(1);
+        row.data.failure_kind = Some(ModelUsageFailure::Chat(ChatFailureKind::PlanLimit));
+        store.put_model_usage("limit-1", &row).unwrap();
+
+        let limits = Limits {
+            background: 40,
+            world_chat: 40,
+        };
+        let admission = Admission::prepare(&store, None).unwrap();
+        let before = admission.state(None, limits, at + 10).unwrap();
+        assert_eq!(
+            admit_run(&before, Some("openai"), 5).unwrap_err().reason,
+            HoldReason::PlanLimit
+        );
+
+        record_in(
+            &store,
+            agent.path(),
+            "openai",
+            Trigger::Connected(CredentialKind::Plan),
+        )
+        .unwrap();
+        record_in(
+            &store,
+            agent.path(),
+            "openai",
+            Trigger::Failure(ChatFailureKind::PlanLimit),
+        )
+        .unwrap();
+        record_in(&store, agent.path(), "openai", Trigger::Success).unwrap();
+
+        let recovered = admission.state(None, limits, at + 20).unwrap();
+        assert!(recovered.provider_holds.is_empty());
+        assert!(admit_run(&recovered, Some("openai"), 5).is_ok());
+
+        // A later PlanLimit on the same day clears the prior recovery mark and re-holds.
+        record_in(
+            &store,
+            agent.path(),
+            "openai",
+            Trigger::Failure(ChatFailureKind::PlanLimit),
+        )
+        .unwrap();
+        let mut second = fixture_row(at + 30);
+        second.data.run_id = "limit-2".into();
+        second.data.provider = "openai".into();
+        second.data.model = "openai/gpt-6-luna".into();
+        second.data.surface = UsageSurface::Scheduled;
+        second.data.measures.requests = Some(1);
+        second.data.failure_kind = Some(ModelUsageFailure::Chat(ChatFailureKind::PlanLimit));
+        store.put_model_usage("limit-2", &second).unwrap();
+        let reheld = admission.state(None, limits, at + 40).unwrap();
+        assert_eq!(
+            admit_run(&reheld, Some("openai"), 5).unwrap_err().reason,
+            HoldReason::PlanLimit
+        );
     }
 }

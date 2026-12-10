@@ -4,6 +4,7 @@
  */
 import type * as Contract from "../../types";
 import { defaultRunOptions, defaultThinkingLevel, visibleCatalogModels } from "../../lib/modelSelection";
+import { supportsIsolatedInference } from "../../chat/providerManifest";
 import chatDefaults from "../../../chat-model-defaults.json";
 
 /** Oct 31 2026, 09:00 UTC: a fixed "connected since" date keeps previews stable. */
@@ -36,6 +37,7 @@ const mockProvider = (
     console_url?: string | null;
     sign_in_flow?: Contract.ModelProviderOption["sign_in_flow"];
     billing_note?: Contract.ModelProviderOption["billing_note"];
+    supports_isolated_inference?: boolean;
     credential_kind?: Contract.ProviderCredentialKind;
   },
 ): Contract.ModelProviderOption => {
@@ -53,6 +55,7 @@ const mockProvider = (
     console_url: options.console_url ?? null,
     sign_in_flow: options.sign_in_flow ?? null,
     billing_note: options.billing_note ?? null,
+    supports_isolated_inference: options.supports_isolated_inference ?? supportsIsolatedInference(id),
     status: mockProviderStatus(credential_source === "missing" ? "none" : options.credential_kind ?? "api_key"),
   };
 };

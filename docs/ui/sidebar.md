@@ -10,7 +10,7 @@ Each page starts with one 56px header (`AppHeader`) that identifies the current 
 The application sidebar's Settings action and the Settings sidebar's Back action share one footer style:
 a 34px row with the same icon and label alignment, text color, corner radius and hover state. The footer does not shrink when the navigation scrolls. Both footers stay at the foot of the window: on a short window the Settings section list scrolls inside the sidebar above Back, and scrolls as far as it takes to keep the open section's row in view there (Updates at 700 x 560).
 
-Settings search finds the controls and help text shown by each settings page. A label matches in English or Korean. Choosing a result keeps the search in place until the user clears it or leaves Settings. A result names its section and opens it at the matching control, expanding its disclosure when needed. The index reads the labels presented by the available settings and excludes input values.
+Settings search finds the controls and help text shown by each settings page. A label matches in English or Korean. Choosing a result keeps the search in place until the user clears it or leaves Settings. A result names its section and opens it at the matching control, expanding its disclosure when needed. A Loupist subsection result opens the current Loupist and focuses that panel. The index reads the labels presented by the available settings and excludes input values.
 
 ## Chat selection
 
@@ -61,6 +61,10 @@ header. Settings and the ⌘K palette open the same list. There is one row per
 waiting identity, with the owner's name and the question or action. Saved-key
 permission belongs to the workspace. Opening a row focuses its exact decision
 or opens the same review directly when the chat card is still arriving.
+An account that has stalled World or scheduled work, with no eligible fallback,
+is one global row and cannot be dismissed. Reconnect opens that account's card
+in Settings › AI accounts. Review account opens the same page for a plan limit,
+an ineligible plan or a spent key.
 
 Rust publishes an attention snapshot with a host epoch and monotone revision.
 A live connection approval carries the request and its options. A refusal from
