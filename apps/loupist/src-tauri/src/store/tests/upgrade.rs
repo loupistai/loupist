@@ -150,6 +150,18 @@ fn backups(directory: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+fn assert_error_names_backup(error: &StoreError, backup: &Path) {
+    // The store canonicalizes the directory, which can expand Windows short paths.
+    let canonical = backup.canonicalize().unwrap();
+    let message = error.to_string();
+    assert!(
+        message.ends_with(&format!("a copy is at {}", backup.display()))
+            || message.ends_with(&format!("a copy is at {}", canonical.display())),
+        "expected backup path {}, got {message}",
+        canonical.display()
+    );
+}
+
 /// A backup an earlier upgrade left, named for `suffix` (its stamp and any
 /// same-second attempt).
 fn prior_backup(directory: &Path, suffix: &str) -> PathBuf {
@@ -734,7 +746,7 @@ fn a_failed_step_leaves_the_database_unchanged_beside_its_backup() {
     assert_eq!(rows(&unchanged), before_rows);
     assert_eq!(shape(&unchanged), before_shape);
     let [backup] = backups(&directory).try_into().unwrap();
-    assert!(error.to_string().contains(backup.to_str().unwrap()));
+    assert_error_names_backup(&error, &backup);
     assert_eq!(rows(&Connection::open(&backup).unwrap()), before_rows);
 }
 
@@ -1285,7 +1297,7 @@ fn a_failed_card_removal_leaves_store_ten_and_the_original_answer_in_the_backup(
     assert_eq!(versions(&db), (10, KNOWLEDGE_SCHEMA_VERSION));
     assert_eq!(chat_card_rows(&db), original);
     let backup_path = &backups(root.path())[0];
-    assert!(error.to_string().contains(backup_path.to_str().unwrap()));
+    assert_error_names_backup(&error, backup_path);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

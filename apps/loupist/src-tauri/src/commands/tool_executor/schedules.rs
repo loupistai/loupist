@@ -3784,8 +3784,10 @@ pub(super) mod tests {
             .pi
             .as_mut()
             .unwrap()
-            .system_prompt =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent/SYSTEM.md");
+            .system_prompt = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("agent/SYSTEM.md");
         let program = |key: &str| {
             let mut body = learning_program(true);
             body["request_key"] = json!(key);
