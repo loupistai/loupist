@@ -128,9 +128,10 @@ impl Offered {
     }
 
     fn unhealthy(&self, provider: &str) -> bool {
-        self.statuses
-            .get(provider)
-            .is_some_and(|row| row.state == ProviderState::NeedsReconnect || row.notice.is_some())
+        self.missing_plan(provider)
+            || self.statuses.get(provider).is_some_and(|row| {
+                row.state == ProviderState::NeedsReconnect || row.notice.is_some()
+            })
     }
 
     fn billing_class(&self, provider: &str) -> BillingClass {
@@ -462,12 +463,10 @@ impl WorldModels {
         let mut view = catalog_view(&catalog, agent_data_dir, &visibility)?;
         let statuses = crate::providers::status::rows(&store);
         let google = crate::commands::provider_runtimes::google::PROVIDER;
-        if statuses.get(google).is_some_and(|row| {
-            matches!(
-                row.state,
-                ProviderState::Disconnected | ProviderState::NeedsReconnect
-            )
-        }) && !view.providers.iter().any(|provider| provider.id == google)
+        if statuses
+            .get(google)
+            .is_some_and(|row| row.state == ProviderState::Disconnected || row.reconnecting_plan())
+            && !view.providers.iter().any(|provider| provider.id == google)
         {
             view.providers
                 .push(crate::providers::catalog::google_antigravity_provider_option(false));

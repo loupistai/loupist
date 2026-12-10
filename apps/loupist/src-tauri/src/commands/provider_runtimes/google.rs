@@ -790,7 +790,7 @@ pub(crate) async fn connect(
         .await?;
         // Connect is an explicit account choice, even if another installed
         // Google client left an authenticated session in the system keyring.
-        invalidate_models(state)?;
+        invalidate_models_for_connect(state)?;
         connection_stage(state, &lease, true, Duration::from_secs(600), async |p| {
             terminal_login(p, &lease, channel).await
         })
@@ -960,6 +960,36 @@ fn invalidate_models(state: &AppState) -> io::Result<()> {
     }
 }
 
+/// Clears any prior local model snapshot before explicit personal sign-in.
+/// When Google Antigravity was previously connected (healthy or carrying a
+/// notice such as `PlanLimit`), records `NeedsReconnect` at invalidation so a
+/// cancelled or failed replacement sign-in keeps its billing-safe plan hold
+/// across cancellation, failure, and restart.
+fn invalidate_models_for_connect(state: &AppState) -> io::Result<()> {
+    let prior = crate::providers::status::load(state, PROVIDER)
+        .map_err(|error| io::Error::other(error.message))?;
+    let was_connected = is_connected(state)
+        || prior.as_ref().is_some_and(|row| {
+            matches!(
+                row.state,
+                crate::providers::status::ProviderState::Connected
+                    | crate::providers::status::ProviderState::NeedsReconnect
+            )
+        });
+    invalidate_models(state)?;
+    if was_connected {
+        crate::providers::status::record(
+            state,
+            PROVIDER,
+            crate::providers::status::Trigger::Failure(
+                crate::domain::ChatFailureKind::NeedsReconnect,
+            ),
+        )
+        .map_err(|error| io::Error::other(error.message))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1039,5 +1069,311 @@ mod tests {
             None
         );
         assert!(validate_thinking_level(&state, &model.model, "high").is_err());
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+    async fn cancel_google_connect_fixture(state: &AppState) -> CommandError {
+        let attempt = uuid::Uuid::new_v4().to_string();
+        let attempt_for_cancel = attempt.clone();
+        let support = state.provider_support.clone();
+        let channel = tauri::ipc::Channel::new(move |event| {
+            let message = event.deserialize::<serde_json::Value>()?;
+            if message["type"] == "manual_entry" {
+                support.cancel_oauth(Some(&attempt_for_cancel));
+            }
+            Ok(())
+        });
+        connect(state, &channel, Some(&attempt)).await.unwrap_err()
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+    #[tokio::test]
+    async fn cancelled_or_failed_google_replacement_connect_holds_plan_across_restart() {
+        use crate::commands::tests::chat_behavior::{install_google_fixture, link_google_fixture};
+        use crate::providers::{
+            catalog::{ConfiguredModel, ModelCatalog},
+            status::{
+                background_hold, load, next_background_wake_at, record, BackgroundHold,
+                CredentialKind, ProviderState, Trigger,
+            },
+            world_defaults::WorldModels,
+        };
+
+        // First-time connect cancelled before ever linking must NOT fabricate NeedsReconnect.
+        {
+            let temp = tempfile::tempdir().unwrap();
+            let state = AppState::for_persistent_test(temp.path().join("app"));
+            install_google_fixture(&state);
+            let err = cancel_google_connect_fixture(&state).await;
+            assert_eq!(err.code, "cancelled");
+            assert!(!is_connected(&state));
+            assert!(load(&state, PROVIDER).unwrap().is_none());
+        }
+
+        for (label, with_plan_limit, fail_instead_of_cancel) in [
+            ("connected_cancelled", false, false),
+            ("plan_limit_cancelled", true, false),
+            ("plan_limit_failed", true, true),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let app_dir = temp.path().join("app");
+            let state = AppState::for_persistent_test(app_dir.clone());
+            let fixture = install_google_fixture(&state);
+
+            // Connect Google Antigravity first (included plan), then Anthropic API key
+            // outside fallback_providers.
+            link_google_fixture(&state).await.unwrap();
+            assert!(is_connected(&state), "{label}");
+            state
+                .store
+                .provider_status_transition(PROVIDER, |row| {
+                    row.map(|mut r| {
+                        r.connected_at_ms = Some(1_000);
+                        r
+                    })
+                })
+                .unwrap();
+            let auth_path = state.pi_agent_data_dir().unwrap().join("auth.json");
+            crate::fs::artifact_trust::ensure_private_regular_file(&auth_path).unwrap();
+            std::fs::write(
+                &auth_path,
+                serde_json::to_vec(&serde_json::json!({
+                    "anthropic": {"type": "api_key", "key": "fixture-not-a-real-key"}
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+            state
+                .set_model_catalog(ModelCatalog {
+                    models: vec![ConfiguredModel {
+                        id: "anthropic/claude-haiku-4-5".into(),
+                        name: "Claude Haiku 4.5".into(),
+                        provider: "anthropic".into(),
+                        model: "claude-haiku-4-5".into(),
+                        input: vec!["text".into()],
+                        reasoning: true,
+                        context_window: 128_000,
+                        max_tokens: 16_000,
+                        thinking_levels: vec!["low".into(), "medium".into()],
+                        thinking_level_map: std::collections::BTreeMap::new(),
+                        run_controls: vec![],
+                    }],
+                })
+                .unwrap();
+            record(
+                &state,
+                "anthropic",
+                Trigger::Connected(CredentialKind::ApiKey),
+            )
+            .unwrap();
+            state
+                .store
+                .provider_status_transition("anthropic", |row| {
+                    row.map(|mut r| {
+                        r.connected_at_ms = Some(2_000);
+                        r
+                    })
+                })
+                .unwrap();
+
+            let folder = temp.path().join("rec");
+            std::fs::create_dir(&folder).unwrap();
+            let rec = crate::commands::loupist::create_folder_loupist(&state, &folder)
+                .await
+                .unwrap()
+                .id;
+
+            if with_plan_limit {
+                record(
+                    &state,
+                    PROVIDER,
+                    Trigger::Failure(crate::domain::ChatFailureKind::PlanLimit),
+                )
+                .unwrap();
+            }
+
+            // Begin replacement sign-in and cancel or fail after snapshot invalidation.
+            if fail_instead_of_cancel {
+                std::fs::write(fixture.join("session-refused"), []).unwrap();
+                let err = link_google_fixture(&state).await.unwrap_err();
+                assert_eq!(err.code, "provider_unavailable", "{label}");
+                std::fs::remove_file(fixture.join("session-refused")).unwrap();
+            } else {
+                let err = cancel_google_connect_fixture(&state).await;
+                assert_eq!(err.code, "cancelled", "{label}");
+            }
+            assert!(!is_connected(&state), "{label}");
+
+            // Emulate `provider_connect`'s post-connect World model update.
+            crate::commands::knowledge::follow_recommended_world_models(&state).unwrap();
+
+            let row = load(&state, PROVIDER).unwrap().expect(label);
+            assert_eq!(row.state, ProviderState::NeedsReconnect, "{label}");
+            assert_eq!(row.credential_kind, CredentialKind::Plan, "{label}");
+            assert_eq!(row.connected_at_ms, Some(1_000), "{label}");
+            assert_eq!(row.last_limit_at_ms.is_some(), with_plan_limit, "{label}");
+            assert_eq!(
+                background_hold(
+                    &state.store,
+                    PROVIDER,
+                    crate::commands::now_ms() + 10 * crate::providers::status::PROBE_WINDOW_MS
+                ),
+                BackgroundHold::Held,
+                "{label}"
+            );
+            assert_eq!(
+                next_background_wake_at(&state.store, crate::commands::now_ms()),
+                None,
+                "{label}"
+            );
+
+            let resolution = WorldModels::load(&state).unwrap().resolve_recommended(None);
+            assert_eq!(
+                resolution.primary_provider.as_deref(),
+                Some(PROVIDER),
+                "{label}"
+            );
+            assert!(resolution.model.is_none(), "{label}");
+            assert!(resolution.fallback_from_provider.is_none(), "{label}");
+            let persisted =
+                crate::knowledge::load_settings(&state.store.lock_loupist(&rec).unwrap(), &rec)
+                    .unwrap();
+            assert_eq!(
+                persisted.world_model_choice,
+                crate::knowledge::WorldModelChoice::Recommended,
+                "{label}"
+            );
+            assert_eq!(persisted.helper_provider, None, "{label}");
+            assert_eq!(persisted.helper_model_profile_id, None, "{label}");
+
+            // Restart persistence: reopening AppState keeps NeedsReconnect, hold, and card.
+            state.graph.shutdown().await.unwrap();
+            drop(state);
+            let reopened = AppState::for_persistent_test(app_dir);
+            crate::commands::knowledge::follow_recommended_world_models(&reopened).unwrap();
+            let reopened_row = load(&reopened, PROVIDER).unwrap().expect(label);
+            assert_eq!(reopened_row.state, ProviderState::NeedsReconnect, "{label}");
+            assert_eq!(
+                reopened_row.credential_kind,
+                CredentialKind::Plan,
+                "{label}"
+            );
+            let reopened_res = WorldModels::load(&reopened)
+                .unwrap()
+                .resolve_recommended(None);
+            assert_eq!(
+                reopened_res.primary_provider.as_deref(),
+                Some(PROVIDER),
+                "{label}"
+            );
+            assert!(reopened_res.model.is_none(), "{label}");
+            let reopened_persisted =
+                crate::knowledge::load_settings(&reopened.store.lock_loupist(&rec).unwrap(), &rec)
+                    .unwrap();
+            assert_eq!(reopened_persisted.helper_provider, None, "{label}");
+            assert_eq!(reopened_persisted.helper_model_profile_id, None, "{label}");
+            let card = reopened
+                .model_catalog_view()
+                .unwrap()
+                .providers
+                .into_iter()
+                .find(|p| p.id == PROVIDER)
+                .expect(label);
+            assert_eq!(card.status.state, ProviderState::NeedsReconnect, "{label}");
+            assert_eq!(card.status.credential_kind, CredentialKind::Plan, "{label}");
+            reopened.graph.shutdown().await.unwrap();
+        }
+    }
+
+    #[test]
+    fn invalidate_models_for_connect_records_needs_reconnect_only_for_previously_connected_plans() {
+        use crate::providers::status::{
+            load, record, CredentialKind, ProviderState, Trigger, UsedBy,
+        };
+
+        let write_snapshot = |state: &AppState| {
+            let root = runtime_dir(state);
+            std::fs::create_dir_all(&root).unwrap();
+            let path = root.join("connected-models.json");
+            crate::fs::artifact_trust::ensure_private_regular_file(&path).unwrap();
+            std::fs::write(
+                &path,
+                r#"[{"id":"gemini-4-hydrogen","name":"Gemini 4 Hydrogen"}]"#,
+            )
+            .unwrap();
+        };
+
+        // 1. Never connected: stays absent.
+        let temp = tempfile::tempdir().unwrap();
+        let fresh = AppState::for_test(temp.path().join("fresh"));
+        invalidate_models_for_connect(&fresh).unwrap();
+        assert!(load(&fresh, PROVIDER).unwrap().is_none());
+
+        // 2. Explicitly disconnected with used_by: stays Disconnected.
+        let disconnected = AppState::for_test(temp.path().join("disconnected"));
+        record(
+            &disconnected,
+            PROVIDER,
+            Trigger::Connected(CredentialKind::Plan),
+        )
+        .unwrap();
+        let used = UsedBy {
+            schedules: 1,
+            chat_default: false,
+            world_models: 0,
+        };
+        record(&disconnected, PROVIDER, Trigger::Disconnected(used)).unwrap();
+        invalidate_models_for_connect(&disconnected).unwrap();
+        let row = load(&disconnected, PROVIDER).unwrap().unwrap();
+        assert_eq!(row.state, ProviderState::Disconnected);
+        assert_eq!(row.used_by, used);
+
+        // 3. Connected (healthy): removes snapshot and persists NeedsReconnect with Plan identity.
+        let connected = AppState::for_test(temp.path().join("connected"));
+        write_snapshot(&connected);
+        record(
+            &connected,
+            PROVIDER,
+            Trigger::Connected(CredentialKind::Plan),
+        )
+        .unwrap();
+        let connected_at = load(&connected, PROVIDER).unwrap().unwrap().connected_at_ms;
+        invalidate_models_for_connect(&connected).unwrap();
+        assert!(!is_connected(&connected));
+        let row = load(&connected, PROVIDER).unwrap().unwrap();
+        assert_eq!(row.state, ProviderState::NeedsReconnect);
+        assert_eq!(row.credential_kind, CredentialKind::Plan);
+        assert_eq!(row.notice, None);
+        assert_eq!(row.connected_at_ms, connected_at);
+
+        // 4. Connected with PlanLimit: removes snapshot, persists NeedsReconnect, keeps last_limit_at_ms.
+        let limited = AppState::for_test(temp.path().join("limited"));
+        write_snapshot(&limited);
+        record(&limited, PROVIDER, Trigger::Connected(CredentialKind::Plan)).unwrap();
+        record(
+            &limited,
+            PROVIDER,
+            Trigger::Failure(crate::domain::ChatFailureKind::PlanLimit),
+        )
+        .unwrap();
+        let limit_at = load(&limited, PROVIDER).unwrap().unwrap().last_limit_at_ms;
+        assert!(limit_at.is_some());
+        invalidate_models_for_connect(&limited).unwrap();
+        assert!(!is_connected(&limited));
+        let row = load(&limited, PROVIDER).unwrap().unwrap();
+        assert_eq!(row.state, ProviderState::NeedsReconnect);
+        assert_eq!(row.credential_kind, CredentialKind::Plan);
+        assert_eq!(row.notice, None);
+        assert_eq!(row.last_limit_at_ms, limit_at);
+
+        // 5. Legacy connected snapshot without a prior status row: records NeedsReconnect + Plan.
+        let legacy = AppState::for_test(temp.path().join("legacy"));
+        write_snapshot(&legacy);
+        assert!(load(&legacy, PROVIDER).unwrap().is_none());
+        invalidate_models_for_connect(&legacy).unwrap();
+        assert!(!is_connected(&legacy));
+        let row = load(&legacy, PROVIDER).unwrap().unwrap();
+        assert_eq!(row.state, ProviderState::NeedsReconnect);
+        assert_eq!(row.credential_kind, CredentialKind::Plan);
     }
 }

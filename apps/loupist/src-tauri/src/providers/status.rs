@@ -144,10 +144,16 @@ pub struct ProviderStatusRow {
 }
 
 impl ProviderStatusRow {
+    /// Whether a missing live credential or local model snapshot still holds
+    /// this plan for reconnect instead of dropping it as disconnected.
     pub(super) fn reconnecting_plan(&self) -> bool {
-        self.state == ProviderState::NeedsReconnect
-            && (self.credential_kind == CredentialKind::Plan
-                || self.provider == crate::commands::provider_runtimes::google::PROVIDER)
+        (self.state == ProviderState::NeedsReconnect
+            && self.credential_kind == CredentialKind::Plan)
+            || (self.provider == crate::commands::provider_runtimes::google::PROVIDER
+                && matches!(
+                    self.state,
+                    ProviderState::Connected | ProviderState::NeedsReconnect
+                ))
     }
 
     /// A connected account with no stored history yet.
@@ -232,8 +238,18 @@ pub fn transition(
         }
         Trigger::Failure(ChatFailureKind::OutOfCredit) => with_notice(row, NoticeKind::OutOfCredit),
         Trigger::Failure(ChatFailureKind::NeedsReconnect) => {
+            let default_kind = if provider == crate::commands::provider_runtimes::google::PROVIDER {
+                CredentialKind::Plan
+            } else {
+                CredentialKind::None
+            };
             let mut next =
-                row.unwrap_or_else(|| ProviderStatusRow::new(provider, CredentialKind::None, now));
+                row.unwrap_or_else(|| ProviderStatusRow::new(provider, default_kind, now));
+            if provider == crate::commands::provider_runtimes::google::PROVIDER
+                && next.credential_kind == CredentialKind::None
+            {
+                next.credential_kind = CredentialKind::Plan;
+            }
             next.state = ProviderState::NeedsReconnect;
             next.notice = None;
             next.updated_at_ms = now;
@@ -654,18 +670,16 @@ pub fn decorate(
     let mut rows = load_all(state)?;
     // Personal-client models disappear on disconnect and when a reconnect attempt
     // invalidates `connected-models.json` before login finishes. Keep the account
-    // card while the stored status is Disconnected or NeedsReconnect so Settings
-    // and Needs you can still recover or remove it.
+    // card while the stored status is Disconnected or a reconnecting plan so
+    // Settings and Needs you can still recover or remove it.
     let google = crate::commands::provider_runtimes::google::PROVIDER;
-    if rows.get(google).is_some_and(|row| {
-        matches!(
-            row.state,
-            ProviderState::Disconnected | ProviderState::NeedsReconnect
-        )
-    }) && !catalog
-        .providers
-        .iter()
-        .any(|provider| provider.id == google)
+    if rows
+        .get(google)
+        .is_some_and(|row| row.state == ProviderState::Disconnected || row.reconnecting_plan())
+        && !catalog
+            .providers
+            .iter()
+            .any(|provider| provider.id == google)
     {
         catalog
             .providers
@@ -1396,5 +1410,59 @@ mod tests {
         );
         assert_eq!(option.status.state, ProviderState::NeedsReconnect);
         assert_eq!(option.status.credential_kind, CredentialKind::Plan);
+    }
+
+    #[test]
+    fn connected_or_plan_limit_google_without_snapshot_holds_as_needs_reconnect() {
+        let google = crate::commands::provider_runtimes::google::PROVIDER;
+        for with_plan_limit in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let state = AppState::for_test(root.path().join("app"));
+            record(&state, google, Trigger::Connected(CredentialKind::Plan)).unwrap();
+            if with_plan_limit {
+                record(&state, google, Trigger::Failure(ChatFailureKind::PlanLimit)).unwrap();
+            }
+
+            let row = load(&state, google).unwrap().unwrap();
+            assert_eq!(row.state, ProviderState::Connected);
+            assert!(row.reconnecting_plan());
+            let status_view = view(Some(&row), CredentialKind::None);
+            assert_eq!(status_view.state, ProviderState::NeedsReconnect);
+            assert_eq!(status_view.credential_kind, CredentialKind::Plan);
+            assert_eq!(status_view.notice, None);
+            assert_eq!(status_view.connected_at_ms, row.connected_at_ms);
+            assert_eq!(status_view.last_limit_at_ms, row.last_limit_at_ms);
+
+            let catalog = state.model_catalog_view().unwrap();
+            let option = catalog
+                .providers
+                .iter()
+                .find(|option| option.id == google)
+                .expect("Google Antigravity stays in catalog.providers when snapshot is missing");
+            assert_eq!(
+                option.credential_source,
+                crate::providers::catalog::CredentialSource::Missing
+            );
+            assert_eq!(option.status.state, ProviderState::NeedsReconnect);
+            assert_eq!(option.status.credential_kind, CredentialKind::Plan);
+        }
+
+        // Explicitly disconnected Google row does not hold as a reconnecting plan.
+        let disconnected = transition(
+            transition(None, google, Trigger::Connected(CredentialKind::Plan), 1),
+            google,
+            Trigger::Disconnected(UsedBy {
+                schedules: 1,
+                chat_default: false,
+                world_models: 0,
+            }),
+            2,
+        )
+        .unwrap();
+        assert!(!disconnected.reconnecting_plan());
+        assert_eq!(
+            view(Some(&disconnected), CredentialKind::None).state,
+            ProviderState::Disconnected
+        );
     }
 }

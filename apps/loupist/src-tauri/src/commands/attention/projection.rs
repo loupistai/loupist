@@ -410,9 +410,13 @@ fn collect_stalled_accounts(
     let rows = crate::providers::status::rows(&state.store);
     let world_models = crate::providers::world_defaults::WorldModels::load(state).ok();
 
+    let google = crate::commands::provider_runtimes::google::PROVIDER;
+    let google_connected = crate::commands::provider_runtimes::google::is_connected(state);
     let mut unhealthy: BTreeMap<String, (AccountAttentionIssue, i64)> = BTreeMap::new();
     for (id, row) in &rows {
-        let issue = if row.state == ProviderState::NeedsReconnect {
+        let issue = if row.state == ProviderState::NeedsReconnect
+            || (id == google && row.state == ProviderState::Connected && !google_connected)
+        {
             Some((AccountAttentionIssue::NeedsReconnect, row.updated_at_ms))
         } else if row.state == ProviderState::Connected {
             row.notice.and_then(|notice| {

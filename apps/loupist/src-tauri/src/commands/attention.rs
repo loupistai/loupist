@@ -1835,7 +1835,25 @@ mod tests {
         );
         assert_eq!(limit_items[0].count, Some(1));
 
-        // NeedsReconnect stays surfaced both before and after `invalidate_models` removes
+        // Removing `connected-models.json` while stored state is still Connected/PlanLimit
+        // also surfaces NeedsReconnect in Needs you.
+        std::fs::remove_file(&snapshot).unwrap();
+        let invalidated_snap = current(&state).unwrap();
+        let invalidated_items: Vec<_> = invalidated_snap
+            .items
+            .iter()
+            .filter(|i| i.kind == AttentionKind::AccountAttention)
+            .collect();
+        assert_eq!(invalidated_items.len(), 1);
+        assert_eq!(invalidated_items[0].provider_id.as_deref(), Some(google));
+        assert_eq!(invalidated_items[0].title, "Google Antigravity");
+        assert_eq!(
+            invalidated_items[0].account_issue,
+            Some(AccountAttentionIssue::NeedsReconnect)
+        );
+        assert_eq!(invalidated_items[0].count, Some(1));
+
+        // NeedsReconnect stays surfaced after `invalidate_models` removes
         // `connected-models.json`.
         record(
             &state,
@@ -1843,7 +1861,6 @@ mod tests {
             Trigger::Failure(crate::domain::ChatFailureKind::NeedsReconnect),
         )
         .unwrap();
-        std::fs::remove_file(&snapshot).unwrap();
         let reconnect_snap = current(&state).unwrap();
         let reconnect_items: Vec<_> = reconnect_snap
             .items
@@ -1859,7 +1876,13 @@ mod tests {
         );
         assert_eq!(reconnect_items[0].count, Some(1));
 
-        // Reconnecting clears Needs you.
+        // Reconnecting restores `connected-models.json` and clears Needs you.
+        crate::fs::artifact_trust::ensure_private_regular_file(&snapshot).unwrap();
+        std::fs::write(
+            &snapshot,
+            r#"[{"id":"gemini-4-hydrogen","name":"Gemini 4 Hydrogen","thinking_level_map":{"low":"low","medium":"medium","high":"high"}}]"#,
+        )
+        .unwrap();
         record(&state, google, Trigger::Connected(CredentialKind::Plan)).unwrap();
         assert!(current(&state)
             .unwrap()

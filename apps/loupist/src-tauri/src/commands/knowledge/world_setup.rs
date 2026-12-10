@@ -1444,4 +1444,150 @@ pub(super) mod tests {
         assert_eq!(after_disconnect.model.unwrap().provider, "anthropic");
         state.graph.shutdown().await.unwrap();
     }
+
+    async fn assert_invalidated_google_plan_holds_without_metered_fallback(
+        plan_limit_notice: bool,
+    ) {
+        use crate::providers::{
+            catalog::CredentialSource,
+            status::{record, CredentialKind, ProviderState, Trigger},
+        };
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(root.path().join("app"));
+        let google = crate::commands::provider_runtimes::google::PROVIDER;
+        let snapshot = write_google_antigravity_models(
+            &state,
+            r#"[{"id":"gemini-4-hydrogen","name":"Gemini 4 Hydrogen","thinking_level_map":{"low":"low","medium":"medium","high":"high"}}]"#,
+        );
+        sign_in(&state, &["anthropic"]);
+        offer(&state, &[("anthropic", "claude-haiku-4-5")]);
+
+        // Connect Google Antigravity first (included plan), then Anthropic via API key
+        // (metered, outside fallback_providers).
+        record(&state, google, Trigger::Connected(CredentialKind::Plan)).unwrap();
+        state
+            .store
+            .provider_status_transition(google, |row| {
+                row.map(|mut r| {
+                    r.connected_at_ms = Some(1_000);
+                    r
+                })
+            })
+            .unwrap();
+        record(
+            &state,
+            "anthropic",
+            Trigger::Connected(CredentialKind::ApiKey),
+        )
+        .unwrap();
+        state
+            .store
+            .provider_status_transition("anthropic", |row| {
+                row.map(|mut r| {
+                    r.connected_at_ms = Some(2_000);
+                    r
+                })
+            })
+            .unwrap();
+
+        let rec = create(&state, root.path(), "rec").await;
+        let resolve = || WorldModels::load(&state).unwrap().resolve_recommended(None);
+        assert_eq!(resolve().model.unwrap().provider, google);
+        assert_eq!(
+            world_model(&state, &rec),
+            (
+                Recommended,
+                Some("google-antigravity/gemini-4-hydrogen".into())
+            )
+        );
+
+        if plan_limit_notice {
+            record(
+                &state,
+                google,
+                Trigger::Failure(crate::domain::ChatFailureKind::PlanLimit),
+            )
+            .unwrap();
+            assert_eq!(resolve().model.unwrap().provider, google);
+            assert_eq!(resolve().fallback_from_provider, None);
+        }
+
+        // Invalidate connected-models.json while stored state is still Connected
+        // (healthy or PlanLimit), then update Recommended World models as on
+        // cancelled/failed replacement sign-in.
+        fs::remove_file(&snapshot).unwrap();
+        follow_recommended_world_models(&state).unwrap();
+
+        let held = resolve();
+        assert_eq!(held.primary_provider.as_deref(), Some(google));
+        assert!(held.model.is_none());
+        assert!(held.fallback_from_provider.is_none());
+        assert_eq!(world_model(&state, &rec), (Recommended, None));
+        let persisted = settings(&state, &rec);
+        assert_eq!(persisted.helper_provider, None);
+        assert_eq!(persisted.helper_model_profile_id, None);
+
+        // Settings recovery card remains visible with NeedsReconnect + Plan identity.
+        let catalog = state.model_catalog_view().unwrap();
+        let card = catalog
+            .providers
+            .iter()
+            .find(|option| option.id == google)
+            .expect("Google Antigravity card must stay present after snapshot invalidation");
+        assert_eq!(card.label, "Google Antigravity");
+        assert_eq!(card.credential_source, CredentialSource::Missing);
+        assert_eq!(card.status.state, ProviderState::NeedsReconnect);
+        assert_eq!(card.status.credential_kind, CredentialKind::Plan);
+        assert_eq!(card.status.connected_at_ms, Some(1_000));
+        assert_eq!(card.status.last_limit_at_ms.is_some(), plan_limit_notice);
+
+        // Opt-in fallback explicitly enables metered Anthropic with human label.
+        set_world_defaults(
+            &state,
+            GlobalWorldDefaultsSetRequest {
+                model_profile_id: None,
+                thinking_level: None,
+                run_options: None,
+                fallback_providers: Some(vec!["anthropic".into()]),
+            },
+        )
+        .unwrap();
+        let fallback = resolve();
+        assert_eq!(fallback.model.unwrap().provider, "anthropic");
+        assert_eq!(fallback.fallback_from_provider.as_deref(), Some(google));
+        assert_eq!(
+            fallback.fallback_from_label.as_deref(),
+            Some("Google Antigravity")
+        );
+
+        // Removing opt-in fallback restores the hold; explicit forget releases it.
+        set_world_defaults(
+            &state,
+            GlobalWorldDefaultsSetRequest {
+                model_profile_id: None,
+                thinking_level: None,
+                run_options: None,
+                fallback_providers: Some(vec![]),
+            },
+        )
+        .unwrap();
+        let held_again = resolve();
+        assert_eq!(held_again.primary_provider.as_deref(), Some(google));
+        assert!(held_again.model.is_none());
+
+        crate::commands::provider_runtimes::google::forget(&state).unwrap();
+        let after_disconnect = resolve();
+        assert_eq!(after_disconnect.model.unwrap().provider, "anthropic");
+        state.graph.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelled_connected_google_reconnect_keeps_recommended_on_billing_policy() {
+        assert_invalidated_google_plan_holds_without_metered_fallback(false).await;
+    }
+
+    #[tokio::test]
+    async fn cancelled_plan_limit_google_reconnect_keeps_recommended_on_billing_policy() {
+        assert_invalidated_google_plan_holds_without_metered_fallback(true).await;
+    }
 }
