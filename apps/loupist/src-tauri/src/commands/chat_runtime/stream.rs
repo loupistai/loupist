@@ -9,6 +9,7 @@ use super::*;
 // but repeated model calls must still terminate when every call looks healthy.
 const MAX_CHAT_MODEL_ROUNDS: u32 = 256;
 const MODEL_ROUND_LIMIT_REACHED: &str = "This reply reached its model round limit.";
+const LENGTH_TOOL_CONTINUATION: &str = "A tool call was cut short by the response length limit. Continue the original request using smaller steps and shorter tool calls. If using run_python, split the script. If you can already answer, give a concise summary of the results so far.";
 
 /// Stream → finalize: what the event loop observed about the reply.
 pub(super) struct StreamedChatTurn {
@@ -116,6 +117,7 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
         ref thread_id,
         chat_started_at,
         setup_ms,
+        ref mut gone_retry,
         ref mut carried_progress,
         ref continue_plan_path,
         ..
@@ -126,7 +128,7 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
     let super::launch::PiTurnRuntime {
         ref mut pi,
         ref mut pi_events,
-        prompt_request_id,
+        mut prompt_request_id,
         resumed,
         ..
     } = **pi_runtime;
@@ -134,6 +136,7 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
     let mut content = String::new();
     let mut pending_tool_calls = std::collections::BTreeSet::new();
     let mut successful_tool_calls = 0usize;
+    let mut length_tool_recovery_attempted = false;
     let mut assistant_capture = AssistantTurnCapture::default();
     let mut completed = false;
     let mut aborted = false;
@@ -388,6 +391,7 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
                                 pi,
                                 app_state,
                                 prompt_request_id,
+                                length_tool_recovery_attempted,
                                 chat_started_at,
                                 setup_ms,
                                 resumed,
@@ -433,6 +437,26 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
                         }
                         if stop_drain.is_some() && !controls.has_user_input() {
                             break;
+                        }
+                        if matches!(step, pi_dispatch::PiRpcStep::RecoverLengthTool) {
+                            if aborted || *cancel.borrow() || cancel.has_changed().is_err() {
+                                aborted = true;
+                                break;
+                            }
+                            if budget.as_ref().is_some_and(|b| b.exhausted(Instant::now())) {
+                                continue; // Let the turn's budget cancel it.
+                            }
+                            length_tool_recovery_attempted = true;
+                            // The model already processed this turn. Even a 404 on
+                            // the continuation cannot restart it on another model.
+                            *gone_retry = None;
+                            match pi.prompt(LENGTH_TOOL_CONTINUATION).await {
+                                Ok(id) => prompt_request_id = id,
+                                Err(error) => {
+                                    failure = Some(error.to_string());
+                                    break;
+                                }
+                            }
                         }
                         if matches!(
                             step,

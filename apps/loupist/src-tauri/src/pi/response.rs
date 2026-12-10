@@ -1,5 +1,7 @@
 use serde_json::Value;
 
+pub(crate) const LENGTH_LIMIT: &str = "Pi assistant response reached its length limit";
+
 /// Validates Pi's streamed assistant text against the authoritative
 /// `message_end.message`. A turn is durable only when the last assistant
 /// message ended with `stop` and Pi subsequently emits `agent_settled`.
@@ -9,6 +11,7 @@ use serde_json::Value;
 pub struct AssistantTurnCapture {
     active: bool,
     has_tool_call: bool,
+    pub(crate) saw_truncated_tool: bool,
     streamed_text: String,
     completed_text: Option<String>,
     last_stop_reason: Option<String>,
@@ -163,7 +166,10 @@ impl AssistantTurnCapture {
                 AssistantTurnEnd::Stop(authoritative)
             }
             "toolUse" => AssistantTurnEnd::ToolUse(authoritative),
-            "length" => AssistantTurnEnd::Length,
+            "length" => {
+                self.saw_truncated_tool |= self.has_tool_call;
+                AssistantTurnEnd::Length
+            }
             "error" => AssistantTurnEnd::Error,
             "aborted" => AssistantTurnEnd::Aborted,
             _ => return Err("Pi assistant message used an unknown stop reason"),
@@ -177,7 +183,7 @@ impl AssistantTurnCapture {
         }
         match self.last_stop_reason.as_deref() {
             Some("stop") => {}
-            Some("length") => return Err("Pi assistant response reached its length limit"),
+            Some("length") => return Err(LENGTH_LIMIT),
             Some("toolUse") => return Err("Pi settled with an incomplete tool request"),
             Some("error") => {
                 return Err(self

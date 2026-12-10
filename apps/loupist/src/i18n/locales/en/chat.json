@@ -181,7 +181,7 @@
     "provider_timeout": "The model or a tool stopped responding; try again or run a long job outside Chat.",
     "pi_exited": "The response stopped unexpectedly. Try again.",
     "protocol_error": "The response could not be received correctly. Try again; if it repeats, restart the app.",
-    "output_limit": "The answer exceeded the response limit. Shorten your request or split it into smaller questions.",
+    "output_limit": "The model reached its response length limit. Try splitting your request into smaller questions.",
     "memory_commit_failed": "Your Memory changes could not be saved. Try the request again.",
     "store_failed": "The response could not be saved. Check that your Loupist folder is available and has free space, then try again.",
     "cancelled_by_conflict": "The conversation changed before this response was saved. Review the latest messages, then try again.",
@@ -218,7 +218,9 @@
     "plan_not_eligible": "This ChatGPT plan can't be used in other apps.",
     "out_of_credit": "Your AI account is out of credit.",
     "model_gone": "This model isn't offered anymore.",
-    "failedKept": "The steps and the text so far were kept."
+    "failedKept": "The steps and the text so far were kept.",
+    "failedKeptSteps": "Your steps so far were kept.",
+    "failedKeptText": "The text so far was kept."
   },
   "chatModelMenu": {
     "modelSettingsForThisMessage": "Model settings for this message",

@@ -25,6 +25,7 @@ root = pathlib.Path(__file__).parent
 with (root / "launches.txt").open("a") as launches:
     launches.write(model + "\n")
 entries = []
+prompt_count = 0
 
 for line in sys.stdin:
     request = json.loads(line)
@@ -59,6 +60,11 @@ for line in sys.stdin:
         respond(request, {})
         scripted = root / "prompt-events.json"
         if scripted.exists():
+            prompt_count += 1
+            if prompt_count > 1:
+                assert prompt_count == 2, "unexpected extra continuation"
+                scripted = root / "continuation-events.json"
+                (root / "continuation.txt").write_text(request["message"])
             for event in json.loads(scripted.read_text()):
                 emit(event)
             continue

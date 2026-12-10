@@ -402,9 +402,16 @@ describe("endings", () => {
     for (const failure of ["output_limit", "offline", "provider_timeout"] as const) {
       const partial = view(message({ status: "error", content: "The observed revenue increased.", failure_kind: failure }));
       expect(prose(partial)).toMatchObject([{ text: "The observed revenue increased.", tone: "answer", streaming: false }]);
-      expect(partial.footer).toMatchObject({ copyText: "The observed revenue increased.", runState: { kind: "failed", failure, kept: true } });
+      expect(partial.footer).toMatchObject({ copyText: "The observed revenue increased.", runState: { kind: "failed", failure, keptLabel: "The text so far was kept." } });
     }
-    expect(view(message({ status: "error", content: "x", placeholder: true, failure_kind: "other" })).footer).toMatchObject({ runState: { kept: false } });
+  });
+
+  it.each([["en", "Your steps so far were kept."], ["ko", "지금까지의 단계는 남겨 두었습니다."]])("describes only saved steps for an empty failed reply in %s", async (language, label) => {
+    await i18n.changeLanguage(language);
+    const empty = message({ status: "error", content: "x", placeholder: true, failure_kind: "output_limit" });
+    expect(view(empty).footer).toMatchObject({ runState: { keptLabel: null } });
+    expect(view({ ...empty, progress: { startedAtMs: start, items: [read], finishedAtMs: null } }).footer)
+      .toMatchObject({ runState: { keptLabel: label } });
   });
 });
 

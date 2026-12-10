@@ -7,6 +7,7 @@ use super::*;
 
 pub(super) enum PiRpcStep {
     Continue { arm_commentary: bool },
+    RecoverLengthTool,
     Break,
 }
 
@@ -37,6 +38,7 @@ pub(super) struct PiRpcTurn<'a> {
     pub pi: &'a mut PiProcess,
     pub app_state: &'a AppState,
     pub prompt_request_id: u64,
+    pub length_tool_recovery_attempted: bool,
     pub chat_started_at: Instant,
     pub setup_ms: u64,
     pub resumed: bool,
@@ -70,6 +72,7 @@ pub(super) async fn apply_pi_rpc(turn: PiRpcTurn<'_>, payload: &Value) -> PiRpcS
         pi,
         app_state,
         prompt_request_id,
+        length_tool_recovery_attempted,
         chat_started_at,
         setup_ms,
         resumed,
@@ -454,6 +457,21 @@ pub(super) async fn apply_pi_rpc(turn: PiRpcTurn<'_>, payload: &Value) -> PiRpcS
                         Ok(false) => *aborted = true,
                         Err(error) => *failure = Some(error.message),
                     }
+                }
+                Err(crate::pi::response::LENGTH_LIMIT)
+                    if !length_tool_recovery_attempted
+                        && assistant_capture.saw_truncated_tool
+                        && content.trim().is_empty()
+                        && finalize::interrupted_answer_text(
+                            assistant_capture.has_interrupted_draft(),
+                            progress,
+                        )
+                        .is_none() =>
+                {
+                    // Settlement ends delivery for the old prompt. The new
+                    // host prompt must never acknowledge a pending user steer.
+                    std::mem::take(controls).reject_remaining(control_binding);
+                    return PiRpcStep::RecoverLengthTool;
                 }
                 Err(message) => *failure = Some(message.into()),
             }
