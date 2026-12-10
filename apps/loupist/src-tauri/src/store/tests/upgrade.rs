@@ -1596,3 +1596,217 @@ fn knowledge_eleven_to_twelve_keeps_the_baseline_profile_and_a_mixed_profile() {
         .unwrap();
     assert_eq!(snapshot, old_claim);
 }
+
+#[test]
+fn knowledge_seventeen_to_eighteen_backfills_world_indexes_and_preserves_v17_data() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("v17-world");
+    std::fs::create_dir(&dir).unwrap();
+    let path = baseline_database(&dir, BASELINE_FIXTURE);
+    let world_id = format!("rec_{}", "w".repeat(32));
+    let rev_id = format!("rev_{}", "r".repeat(32));
+    let body = serde_json::json!({
+        "nodes": [
+            {
+                "id": "n-hanul",
+                "name": "Hanul Precision",
+                "aliases": ["한울정밀", "412340"],
+                "description": "Precision semiconductor equipment",
+                "kind": "Organization",
+                "sourceRole": "entity",
+                "properties": {"ticker": "HNL"}
+            },
+            {
+                "id": "n-tsmc",
+                "name": "TSMC",
+                "aliases": ["Taiwan Semiconductor"],
+                "description": "Foundry",
+                "kind": "Organization",
+                "sourceRole": "entity",
+                "properties": {"ticker": "TSM"}
+            },
+            {
+                "id": "n-asml",
+                "name": "ASML",
+                "aliases": [],
+                "description": "Lithography",
+                "kind": "Organization",
+                "sourceRole": "entity",
+                "properties": {}
+            }
+        ],
+        "claims": [
+            {
+                "id": "c-supply",
+                "proposition": "Hanul Precision supplies TSMC",
+                "attribution": "Q1 filing",
+                "relation": "SUPPLIES",
+                "endpoints": [
+                    {"nodeId": "n-hanul", "role": "subject"},
+                    {"nodeId": "n-tsmc", "role": "object"}
+                ],
+                "qualifiers": [],
+                "evidence": [],
+                "status": "active",
+                "recordedAtMs": 1_700_000_000_000_i64,
+                "publicationTime": null,
+                "effectiveTime": null,
+                "validAt": null,
+                "invalidAt": null,
+                "expiredAt": null
+            },
+            {
+                "id": "c-hyper",
+                "proposition": "Three-way wafer partnership",
+                "attribution": "Press release",
+                "relation": "PARTNERS_WITH",
+                "endpoints": [
+                    {"nodeId": "n-hanul", "role": "subject"},
+                    {"nodeId": "n-tsmc", "role": "object"},
+                    {"nodeId": "n-asml", "role": "context"}
+                ],
+                "qualifiers": [],
+                "evidence": [],
+                "status": "active",
+                "recordedAtMs": 1_700_000_001_000_i64,
+                "publicationTime": null,
+                "effectiveTime": null,
+                "validAt": null,
+                "invalidAt": null,
+                "expiredAt": null
+            },
+            {
+                "id": "c-fact",
+                "proposition": "Hanul Precision margin was 24%",
+                "attribution": "Q1 filing",
+                "relation": "REPORTS",
+                "endpoints": [{"nodeId": "n-hanul", "role": "subject"}],
+                "qualifiers": [],
+                "evidence": [],
+                "status": "active",
+                "recordedAtMs": 1_700_000_002_000_i64,
+                "publicationTime": null,
+                "effectiveTime": null,
+                "validAt": null,
+                "invalidAt": null,
+                "expiredAt": null
+            }
+        ],
+        "annotations": []
+    });
+    let snapshot_json = crate::knowledge::canonicalize_json_text(&body.to_string()).unwrap();
+    let payload_json = snapshot_json.clone();
+    let revision_doc = serde_json::json!({
+        "formatVersion": 1,
+        "kind": "world",
+        "payload": body,
+        "dependencies": []
+    });
+    let revision_digest = crate::util::sha256(
+        crate::knowledge::canonicalize_json_text(&revision_doc.to_string())
+            .unwrap()
+            .as_bytes(),
+    );
+    {
+        let mut old = Connection::open(&path).unwrap();
+        // Seed a realistic World at Knowledge 13, then upgrade cleanly to Knowledge 17 (v0.2.3).
+        crate::store::upgrade::upgrade_ladders_for_test(&mut old, STORE_SCHEMA_VERSION, 13);
+        old.execute(
+            "INSERT INTO knowledge_records (record_id, kind, owner_loupist_id, title, created_at_ms)
+             VALUES (?1, 'world', 'loupist-a', 'World', 100)",
+            [&world_id],
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO knowledge_record_revisions
+             (revision_id, record_id, revision_digest, payload_json, dependency_json, created_at_ms)
+             VALUES (?1, ?2, ?3, ?4, '[]', 100)",
+            rusqlite::params![rev_id, world_id, revision_digest, payload_json],
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO knowledge_record_heads (record_id, revision_id) VALUES (?1, ?2)",
+            rusqlite::params![world_id, rev_id],
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO knowledge_world_snapshots
+             (snapshot_id, record_id, revision_id, revision_digest, snapshot_json, created_at_ms)
+             VALUES ('snp-v17', ?1, ?2, ?3, ?4, 100)",
+            rusqlite::params![world_id, rev_id, revision_digest, snapshot_json],
+        )
+        .unwrap();
+        crate::store::upgrade::upgrade_ladders_for_test(&mut old, STORE_SCHEMA_VERSION, 17);
+        assert_eq!(versions(&old), (STORE_SCHEMA_VERSION, 17));
+        assert!(old
+            .prepare("SELECT degree FROM knowledge_world_nodes LIMIT 0")
+            .is_err());
+    }
+
+    let store = SqliteStore::open(&path).unwrap();
+    let db = store.lock().unwrap();
+    assert_eq!(
+        versions(&db),
+        (STORE_SCHEMA_VERSION, KNOWLEDGE_SCHEMA_VERSION)
+    );
+
+    // Verify backfilled node degree, identity_keys, and search_text.
+    let (hanul_deg, hanul_keys, hanul_search): (i64, String, String) = db
+        .query_row(
+            "SELECT degree, identity_keys, search_text FROM knowledge_world_nodes
+             WHERE world_record_id = ?1 AND node_id = 'n-hanul'",
+            [&world_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    // 2 multi-endpoint claims (c-supply + c-hyper); 1-endpoint fact does not add to degree.
+    assert_eq!(hanul_deg, 2);
+    assert!(hanul_keys.contains("hnl"));
+    assert!(hanul_keys.contains("한울정밀"));
+    assert!(hanul_search.contains("semiconductor"));
+    assert!(hanul_search.contains("한울정밀"));
+
+    // Verify backfilled claim endpoint summary and search_text.
+    let (s_src, s_dst, s_cnt, s_txt): (Option<String>, Option<String>, i64, String) = db
+        .query_row(
+            "SELECT source_node_id, target_node_id, endpoint_count, search_text
+             FROM knowledge_world_claims WHERE world_record_id = ?1 AND claim_id = 'c-supply'",
+            [&world_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(s_src.as_deref(), Some("n-hanul"));
+    assert_eq!(s_dst.as_deref(), Some("n-tsmc"));
+    assert_eq!(s_cnt, 2);
+    assert!(s_txt.contains("hanul precision supplies tsmc"));
+
+    let (h_src, h_dst, h_cnt): (Option<String>, Option<String>, i64) = db
+        .query_row(
+            "SELECT source_node_id, target_node_id, endpoint_count
+             FROM knowledge_world_claims WHERE world_record_id = ?1 AND claim_id = 'c-hyper'",
+            [&world_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(h_src.as_deref(), Some("n-hanul"));
+    assert_eq!(h_dst, None);
+    assert_eq!(h_cnt, 3);
+
+    let (f_src, f_dst, f_cnt): (Option<String>, Option<String>, i64) = db
+        .query_row(
+            "SELECT source_node_id, target_node_id, endpoint_count
+             FROM knowledge_world_claims WHERE world_record_id = ?1 AND claim_id = 'c-fact'",
+            [&world_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(f_src.as_deref(), Some("n-hanul"));
+    assert_eq!(f_dst, None);
+    assert_eq!(f_cnt, 1);
+
+    // Verify upgraded tables equal a fresh rebuild from the head snapshot byte-for-byte.
+    assert_eq!(
+        crate::knowledge::world_tables::verify(&db, &world_id),
+        crate::knowledge::world_tables::Verdict::Equal
+    );
+}

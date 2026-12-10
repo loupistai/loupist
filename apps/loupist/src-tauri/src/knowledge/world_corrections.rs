@@ -1041,6 +1041,31 @@ pub(crate) fn standing(made: &[Made], mut known: impl FnMut(i64) -> bool) -> Sta
 /// dispute wrote is that dispute, not a reading. A legacy import withdrawn
 /// without any witness to its earlier disposition has no assertable status
 /// before the withdrawal.
+/// Claim IDs that have at least one status-changing or user-correction growth event.
+/// Returns `None` when no World exists at the current read position (matching `status_known_by`).
+pub(crate) fn status_event_claim_ids(
+    tx: &Transaction<'_>,
+    loupist_id: &str,
+) -> KnowledgeResult<Option<BTreeSet<String>>> {
+    if world_at_position(tx, loupist_id)?.is_none() {
+        return Ok(None);
+    }
+    let mut statement = tx.prepare(&crate::knowledge::world_store::read_position::sql(
+        tx,
+        "SELECT DISTINCT subject_id FROM knowledge_growth_events
+         WHERE loupist_id = ?1
+           AND kind IN ('claim_disputed', 'claim_withdrawn', 'claim_corrected')
+           AND subject_id IS NOT NULL",
+    ))?;
+    let ids = statement
+        .query_map([loupist_id], |row| row.get::<_, String>(0))?
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    Ok(Some(ids))
+}
+
+/// [`status_known_by`] when the user's own disputes are not counted: the claim's
+/// status as Sources alone left it, for `claim_disputed` / `claim_withdrawn`
+/// reads before the cutoff.
 pub(crate) fn status_known_by(
     tx: &Transaction<'_>,
     loupist_id: &str,

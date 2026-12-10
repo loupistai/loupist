@@ -463,6 +463,7 @@ fn renderer_world_detail_across_a_publication() {
         world_revision_id: Some(revision_id),
         limit: Some(5),
         cursor: None,
+        newest_first: None,
     };
     let growth = |request| {
         with_loupist_knowledge(&state, loupist, |tx, blobs| {

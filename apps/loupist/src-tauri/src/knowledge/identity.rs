@@ -630,7 +630,7 @@ const SYMBOL_KEYS: [&str; 9] = [
 ];
 const MARKET_KEYS: [&str; 4] = ["exchange", "exchanges", "market", "markets"];
 
-fn normalized(value: &str) -> String {
+pub(crate) fn normalized(value: &str) -> String {
     value
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -647,6 +647,10 @@ fn strings(value: &Value, output: &mut BTreeSet<String>) {
         Value::Object(values) => values.values().for_each(|value| strings(value, output)),
         _ => {}
     }
+}
+
+pub(crate) fn symbol_property_values(node: &GraphNode) -> BTreeSet<String> {
+    property_values(node, &SYMBOL_KEYS)
 }
 
 fn property_values(node: &GraphNode, keys: &[&str]) -> BTreeSet<String> {

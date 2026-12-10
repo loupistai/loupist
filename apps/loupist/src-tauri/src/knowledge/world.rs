@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rusqlite::{params, OptionalExtension, Transaction};
 
@@ -8,7 +8,7 @@ use super::error::{KnowledgeError, KnowledgeResult};
 use super::growth::{WorldGrowthPublication, WorldGrowthSource};
 use super::model::{
     mint_id, validate_knowledge_id, validate_loupist_id, validate_text, validate_time,
-    validate_time_point, validate_token, DependencyRole, EvidenceRevision, GraphClaim,
+    validate_time_point, validate_token, ClaimStatus, DependencyRole, EvidenceRevision, GraphClaim,
     GraphCoverage, GraphEdge, GraphNode, IndexingState, Qualifier, QueryScan, RecordKind,
     SealWorld, WorldGraphQuery, WorldGraphView, WorldRevision, WorldSnapshotBody, WorldTemporal,
     CONFLICTS_WITH_CLAIM, END_BASIS, MAX_WORLD_CLAIMS, MAX_WORLD_NODES, REOPENED_BY_SPAN,
@@ -484,6 +484,11 @@ pub(super) fn query_world(
         &query.record_id,
         &query.revision_id,
     )?;
+    if query.center_node_id.is_some() && query.center_claim_id.is_some() {
+        return Err(KnowledgeError::Invalid(
+            "choose a node or a relationship focus",
+        ));
+    }
     let (digest, mut body, scanned) = match (&query.center_node_id, &query.center_claim_id) {
         (Some(center), None)
             if query.as_of.is_none()
@@ -496,26 +501,47 @@ pub(super) fn query_world(
         {
             centre_neighbourhood(tx, &query.record_id, &query.revision_id, center)?
         }
+        (None, Some(center_claim))
+            if query.as_of.is_none()
+                && reads::mirrors(
+                    tx,
+                    reads::Reader::WorldQuery,
+                    &query.record_id,
+                    &query.revision_id,
+                )? =>
+        {
+            centre_claim_from_tables(tx, &query.record_id, &query.revision_id, center_claim)?
+        }
+        (None, None)
+            if query.as_of.is_none()
+                && reads::mirrors(
+                    tx,
+                    reads::Reader::WorldQuery,
+                    &query.record_id,
+                    &query.revision_id,
+                )? =>
+        {
+            return query_world_tables(tx, &query, node_limit, edge_limit, byte_limit);
+        }
         _ => {
             let digest = pin.validate(tx, &query.loupist_id)?.revision_digest;
-            let mut body = if super::revision::current_head(tx, &query.record_id)?.as_deref()
+            let body = if let Some(cutoff) =
+                crate::commands::knowledge::as_of::Cutoff::parse(query.as_of.as_deref())
+            {
+                crate::commands::knowledge::as_of::world_as_of(
+                    write,
+                    &query.loupist_id,
+                    &query.revision_id,
+                    cutoff,
+                )?
+                .body
+            } else if super::revision::current_head(tx, &query.record_id)?.as_deref()
                 == Some(&pin.revision_id)
             {
                 world_store::load_body(tx, &query.record_id, Tier::All)?.1
             } else {
                 pin.document(tx, &query.loupist_id)?.0
             };
-            if let Some(cutoff) =
-                crate::commands::knowledge::as_of::Cutoff::parse(query.as_of.as_deref())
-            {
-                crate::commands::knowledge::as_of::project_snapshot(
-                    write,
-                    &query.loupist_id,
-                    &query.revision_id,
-                    cutoff,
-                    &mut body,
-                )?;
-            }
             let scanned = (body.nodes.len(), body.claims.len());
             (digest, body, scanned)
         }
@@ -531,11 +557,6 @@ pub(super) fn query_world(
             &mut body.nodes,
         )?;
     }
-    if query.center_node_id.is_some() && query.center_claim_id.is_some() {
-        return Err(KnowledgeError::Invalid(
-            "choose a node or a relationship focus",
-        ));
-    }
     let mode = if query.center_claim_id.is_some() {
         "claim"
     } else if query.center_node_id.is_some() {
@@ -543,19 +564,7 @@ pub(super) fn query_world(
     } else {
         "browse"
     };
-    let filter = serde_json::json!({
-        "bindingRoles": query.binding_roles,
-        "centerNodeId": query.center_node_id,
-        "centerClaimId": query.center_claim_id,
-        "kinds": query.kinds,
-        "mode": mode,
-        "relations": query.relations,
-        "search": query.search,
-        "statuses": query.statuses,
-        "publicationTimes": query.publication_times,
-        "asOf": query.as_of,
-    });
-    let filter_hash = digest_json(&filter)?;
+    let filter_hash = query_filter_hash(&query, mode)?;
     let after = match &query.cursor {
         None => None,
         Some(cursor) => Some(decode_cursor(
@@ -580,6 +589,36 @@ pub(super) fn query_world(
     )
 }
 
+fn query_filter_hash(query: &WorldGraphQuery, mode: &str) -> KnowledgeResult<String> {
+    let filter = serde_json::json!({
+        "bindingRoles": query.binding_roles,
+        "centerNodeId": query.center_node_id,
+        "centerClaimId": query.center_claim_id,
+        "kinds": query.kinds,
+        "mode": mode,
+        "relations": query.relations,
+        "search": query.search,
+        "statuses": query.statuses,
+        "publicationTimes": query.publication_times,
+        "asOf": query.as_of,
+    });
+    digest_json(&filter)
+}
+
+fn revision_digest_for_query(
+    tx: &Transaction<'_>,
+    record_id: &str,
+    revision_id: &str,
+) -> KnowledgeResult<String> {
+    tx.query_row(
+        "SELECT revision_digest FROM knowledge_record_revisions WHERE revision_id = ?1 AND record_id = ?2",
+        params![revision_id, record_id],
+        |row| row.get(0),
+    )
+    .optional()?
+    .ok_or(KnowledgeError::NotFound)
+}
+
 /// What a centre-node query reads of World, from the tables: the centre, the
 /// claims with an endpoint at it and their endpoints. Every claim the query
 /// can return touches the centre, and every filter decides a claim from it
@@ -591,14 +630,7 @@ fn centre_neighbourhood(
     revision_id: &str,
     center: &str,
 ) -> KnowledgeResult<(String, WorldSnapshotBody, (usize, usize))> {
-    let digest: String = tx
-        .query_row(
-            "SELECT revision_digest FROM knowledge_record_revisions WHERE revision_id = ?1 AND record_id = ?2",
-            params![revision_id, record_id],
-            |row| row.get(0),
-        )
-        .optional()?
-        .ok_or(KnowledgeError::NotFound)?;
+    let digest = revision_digest_for_query(tx, record_id, revision_id)?;
     let claims = world_store::claims_of_node(tx, record_id, center)?;
     let ids: BTreeSet<&str> = std::iter::once(center)
         .chain(
@@ -619,6 +651,729 @@ fn centre_neighbourhood(
         temporal: WorldTemporal::default(),
     };
     Ok((digest, body, scanned))
+}
+
+/// Single-claim focus read from the tables: loads only that claim and its endpoints.
+fn centre_claim_from_tables(
+    tx: &Transaction<'_>,
+    record_id: &str,
+    revision_id: &str,
+    center_claim: &str,
+) -> KnowledgeResult<(String, WorldSnapshotBody, (usize, usize))> {
+    validate_token(center_claim, 128, "claim id is invalid")?;
+    let digest = revision_digest_for_query(tx, record_id, revision_id)?;
+    let claims: Vec<GraphClaim> = world_store::claims(tx, record_id, [center_claim])?
+        .into_values()
+        .collect();
+    let ids: BTreeSet<&str> = claims
+        .iter()
+        .flat_map(|claim| claim.endpoints.iter().map(|end| end.node_id.as_str()))
+        .collect();
+    let nodes = world_store::nodes(tx, record_id, ids)?
+        .into_values()
+        .collect();
+    let scanned = reads::counts(tx, record_id)?;
+    let body = WorldSnapshotBody {
+        nodes,
+        claims,
+        annotations: Vec::new(),
+        relation_vocabulary: Vec::new(),
+        temporal: WorldTemporal::default(),
+    };
+    Ok((digest, body, scanned))
+}
+
+/// Exact incremental canonical-JSON byte length tracker for [`WorldGraphView`].
+/// Avoids O(E²) full-view serialization on every candidate edge or node while
+/// remaining byte-for-byte identical to `canonical_string(&to_value(&view)?).len()`.
+struct ViewByteCounter {
+    base_bytes: usize,
+    node_count: usize,
+    nodes_bytes: usize,
+    edge_count: usize,
+    edges_bytes: usize,
+}
+
+impl ViewByteCounter {
+    fn new(query: &WorldGraphQuery, digest: &str, scan: &QueryScan) -> KnowledgeResult<Self> {
+        let empty = assemble_view(query, digest, &BTreeMap::new(), &[], None, false, scan);
+        Ok(Self {
+            base_bytes: canonical_string(&to_value(&empty)?).len(),
+            node_count: 0,
+            nodes_bytes: 0,
+            edge_count: 0,
+            edges_bytes: 0,
+        })
+    }
+
+    fn node_bytes(node: &GraphNode) -> KnowledgeResult<usize> {
+        Ok(canonical_string(&to_value(
+            &super::world_entity_corrections::GraphNodeView::from(node),
+        )?)
+        .len())
+    }
+
+    fn edge_bytes(edge: &GraphEdge) -> KnowledgeResult<usize> {
+        Ok(canonical_string(&to_value(edge)?).len())
+    }
+
+    fn projected_bytes(
+        &self,
+        extra_nodes: usize,
+        extra_nodes_bytes: usize,
+        extra_edges: usize,
+        extra_edges_bytes: usize,
+        cursor: Option<&str>,
+        truncated: bool,
+    ) -> KnowledgeResult<usize> {
+        let nc = self.node_count + extra_nodes;
+        let ec = self.edge_count + extra_edges;
+        let node_commas = nc.saturating_sub(1);
+        let edge_commas = ec.saturating_sub(1);
+        let cursor_delta: isize = match cursor {
+            None => 0,
+            Some(c) => {
+                canonical_string(&serde_json::Value::String(c.to_owned())).len() as isize - 4
+            }
+        };
+        let truncated_delta: isize = if truncated { -1 } else { 0 };
+        let total = (self.base_bytes
+            + self.nodes_bytes
+            + extra_nodes_bytes
+            + node_commas
+            + self.edges_bytes
+            + extra_edges_bytes
+            + edge_commas) as isize
+            + cursor_delta
+            + truncated_delta;
+        Ok(total.max(0) as usize)
+    }
+
+    fn commit(
+        &mut self,
+        extra_nodes: usize,
+        extra_nodes_bytes: usize,
+        extra_edges: usize,
+        extra_edges_bytes: usize,
+    ) {
+        self.node_count += extra_nodes;
+        self.nodes_bytes += extra_nodes_bytes;
+        self.edge_count += extra_edges;
+        self.edges_bytes += extra_edges_bytes;
+    }
+}
+
+const QUERY_SQL_IN_CHUNK: usize = 400;
+
+fn sql_placeholders(start: usize, count: usize) -> String {
+    (start..start + count)
+        .map(|index| format!("?{index}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Bounded SQL search and browse for live (`as_of.is_none()`) `knowledge_world_query`
+/// without loading or deserializing the full World snapshot.
+fn query_world_tables(
+    tx: &Transaction<'_>,
+    query: &WorldGraphQuery,
+    node_limit: u32,
+    edge_limit: u32,
+    byte_limit: u32,
+) -> KnowledgeResult<WorldGraphView> {
+    let mode = "browse";
+    let digest = revision_digest_for_query(tx, &query.record_id, &query.revision_id)?;
+    let filter_hash = query_filter_hash(query, mode)?;
+    let after = match &query.cursor {
+        None => None,
+        Some(cursor) => Some(decode_cursor(
+            cursor,
+            &query.record_id,
+            &query.revision_id,
+            &filter_hash,
+            mode,
+        )?),
+    };
+    let (nodes_scanned, claims_scanned) = reads::counts(tx, &query.record_id)?;
+    let scan = QueryScan {
+        strategy: "sealed_snapshot_json".to_string(),
+        nodes_scanned: u32::try_from(nodes_scanned).unwrap_or(u32::MAX),
+        claims_scanned: u32::try_from(claims_scanned).unwrap_or(u32::MAX),
+    };
+    let filters = world_filters(query);
+    let search = filters.search.trim().to_lowercase();
+    let record_id = query.record_id.as_str();
+    let revision_id = query.revision_id.as_str();
+
+    // Cache hydrated + authenticated + prepared nodes so each referenced node is read at most once.
+    let mut node_cache: HashMap<String, Option<GraphNode>> = HashMap::new();
+    let mut node_bytes_cache: HashMap<String, usize> = HashMap::new();
+    let hydrate_node = |id: &str,
+                        cache: &mut HashMap<String, Option<GraphNode>>|
+     -> KnowledgeResult<bool> {
+        if cache.contains_key(id) {
+            return Ok(cache.get(id).and_then(|o| o.as_ref()).is_some());
+        }
+        let mut stmt = tx.prepare_cached(
+            "SELECT body_json FROM knowledge_world_nodes WHERE world_record_id = ?1 AND node_id = ?2",
+        )?;
+        let raw: Option<String> = stmt
+            .query_row(params![record_id, id], |r| r.get(0))
+            .optional()?;
+        let loaded = match raw {
+            None => None,
+            Some(json) => {
+                let mut node: GraphNode = from_json(&json)?;
+                super::world_entity_corrections::authenticate_world(
+                    tx,
+                    record_id,
+                    std::slice::from_mut(&mut node),
+                )?;
+                super::world_entity_corrections::prepare_view(
+                    tx,
+                    record_id,
+                    revision_id,
+                    std::slice::from_mut(&mut node),
+                )?;
+                Some(node)
+            }
+        };
+        let found = loaded.is_some();
+        cache.insert(id.to_owned(), loaded);
+        Ok(found)
+    };
+
+    // 1. Collect candidate matching node IDs from covering `knowledge_world_nodes_search` index.
+    let search_node_ids: Vec<String> = if search.is_empty() {
+        Vec::new()
+    } else if filters.kinds.is_empty() {
+        let mut stmt = tx.prepare_cached(
+            "SELECT node_id FROM knowledge_world_nodes
+             WHERE world_record_id = ?1 AND instr(search_text, ?2) > 0
+             ORDER BY node_id",
+        )?;
+        let ids = stmt
+            .query_map(params![record_id, &search], |r| r.get::<_, String>(0))?
+            .collect::<Result<_, _>>()?;
+        ids
+    } else {
+        let sql = format!(
+            "SELECT node_id FROM knowledge_world_nodes
+             WHERE world_record_id = ?1 AND instr(search_text, ?2) > 0 AND kind IN ({})
+             ORDER BY node_id",
+            sql_placeholders(3, filters.kinds.len())
+        );
+        let mut stmt = tx.prepare(&sql)?;
+        let mut p: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(filters.kinds.len() + 2);
+        p.push(&record_id);
+        p.push(&search);
+        for kind in filters.kinds {
+            p.push(kind);
+        }
+        let ids = stmt
+            .query_map(rusqlite::params_from_iter(p), |r| r.get::<_, String>(0))?
+            .collect::<Result<_, _>>()?;
+        ids
+    };
+
+    // 2. One-item lookahead pager matching `page_claims` byte-for-byte.
+    let mut counter = ViewByteCounter::new(query, &digest, &scan)?;
+    let mut chosen_node_ids = BTreeSet::<String>::new();
+    let mut chosen_edges = Vec::<GraphEdge>::new();
+    let mut pending: Option<GraphClaim> = None;
+    let mut has_more_claims = false;
+
+    let try_commit_claim = |claim: GraphClaim,
+                            would_truncate: bool,
+                            chosen_node_ids: &mut BTreeSet<String>,
+                            chosen_edges: &mut Vec<GraphEdge>,
+                            counter: &mut ViewByteCounter,
+                            node_cache: &HashMap<String, Option<GraphNode>>,
+                            node_bytes_cache: &mut HashMap<String, usize>|
+     -> KnowledgeResult<bool> {
+        if chosen_edges.len() as u32 >= edge_limit {
+            return Ok(false);
+        }
+        let mut new_nodes = BTreeSet::<&str>::new();
+        for endpoint in &claim.endpoints {
+            if !chosen_node_ids.contains(endpoint.node_id.as_str()) {
+                new_nodes.insert(endpoint.node_id.as_str());
+            }
+        }
+        if (chosen_node_ids.len() + new_nodes.len()) as u32 > node_limit {
+            if chosen_edges.is_empty() {
+                return Err(KnowledgeError::ItemTooLarge);
+            }
+            return Ok(false);
+        }
+        let mut extra_nodes_bytes = 0usize;
+        for id in &new_nodes {
+            let len = if let Some(&cached) = node_bytes_cache.get(*id) {
+                cached
+            } else {
+                let node = node_cache[*id].as_ref().expect("verified endpoint node");
+                let len = ViewByteCounter::node_bytes(node)?;
+                node_bytes_cache.insert((*id).to_owned(), len);
+                len
+            };
+            extra_nodes_bytes += len;
+        }
+        let edge = edge_from_claim(&claim, false);
+        let edge_bytes = ViewByteCounter::edge_bytes(&edge)?;
+        let cursor = would_truncate.then(|| {
+            encode_cursor(
+                &query.record_id,
+                &query.revision_id,
+                &filter_hash,
+                mode,
+                &claim.id,
+            )
+        });
+        let total_bytes = counter.projected_bytes(
+            new_nodes.len(),
+            extra_nodes_bytes,
+            1,
+            edge_bytes,
+            cursor.as_deref(),
+            would_truncate,
+        )?;
+        if total_bytes as u32 > byte_limit {
+            if chosen_edges.is_empty() {
+                return Err(KnowledgeError::ItemTooLarge);
+            }
+            return Ok(false);
+        }
+        for id in &new_nodes {
+            chosen_node_ids.insert((*id).to_owned());
+        }
+        chosen_edges.push(edge);
+        counter.commit(new_nodes.len(), extra_nodes_bytes, 1, edge_bytes);
+        Ok(true)
+    };
+
+    let verify_and_feed = |body_json: &str,
+                           node_cache: &mut HashMap<String, Option<GraphNode>>,
+                           node_bytes_cache: &mut HashMap<String, usize>,
+                           chosen_node_ids: &mut BTreeSet<String>,
+                           chosen_edges: &mut Vec<GraphEdge>,
+                           counter: &mut ViewByteCounter,
+                           pending: &mut Option<GraphClaim>,
+                           has_more_claims: &mut bool|
+     -> KnowledgeResult<bool> {
+        let mut claim: GraphClaim = from_json(body_json)?;
+        super::world_corrections::authenticate(
+            tx,
+            &query.loupist_id,
+            std::slice::from_mut(&mut claim),
+        )?;
+        if !super::world_filter::claim_matches(&claim, &filters) {
+            return Ok(false);
+        }
+        for endpoint in &claim.endpoints {
+            if !hydrate_node(&endpoint.node_id, node_cache)? {
+                return Ok(false);
+            }
+            let node = node_cache[&endpoint.node_id].as_ref().expect("hydrated");
+            if !filters.kinds.is_empty() && !filters.kinds.contains(&node.kind) {
+                return Ok(false);
+            }
+        }
+        if !search.is_empty()
+            && !super::world_filter::claim_matches_search(&claim, &search)
+            && !claim.endpoints.iter().any(|endpoint| {
+                node_cache[&endpoint.node_id]
+                    .as_ref()
+                    .is_some_and(|node| super::world_filter::node_matches(node, &search))
+            })
+        {
+            return Ok(false);
+        }
+        // `claim` passed all filters! Feed into 1-item lookahead pager.
+        if let Some(prev) = pending.take() {
+            if !try_commit_claim(
+                prev,
+                true,
+                chosen_node_ids,
+                chosen_edges,
+                counter,
+                node_cache,
+                node_bytes_cache,
+            )? {
+                *has_more_claims = true;
+                return Ok(true);
+            }
+            if chosen_edges.len() as u32 >= edge_limit {
+                *has_more_claims = true;
+                return Ok(true);
+            }
+        }
+        *pending = Some(claim);
+        Ok(false)
+    };
+
+    if !search.is_empty() && search_node_ids.len() <= 200 {
+        // Targeted index path: touching claims of matched nodes + search-text matching claims.
+        let mut candidate_claim_ids = BTreeSet::<String>::new();
+        for chunk in search_node_ids.chunks(QUERY_SQL_IN_CHUNK) {
+            let (sql, has_after) = if after.is_some() {
+                (
+                    format!(
+                        "SELECT DISTINCT claim_id
+                         FROM knowledge_world_claim_endpoints INDEXED BY knowledge_world_claim_endpoints_by_node
+                         WHERE world_record_id = ?1 AND claim_id > ?2 AND node_id IN ({})",
+                        sql_placeholders(3, chunk.len())
+                    ),
+                    true,
+                )
+            } else {
+                (
+                    format!(
+                        "SELECT DISTINCT claim_id
+                         FROM knowledge_world_claim_endpoints INDEXED BY knowledge_world_claim_endpoints_by_node
+                         WHERE world_record_id = ?1 AND node_id IN ({})",
+                        sql_placeholders(2, chunk.len())
+                    ),
+                    false,
+                )
+            };
+            let mut stmt = tx.prepare(&sql)?;
+            let mut p: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() + 2);
+            p.push(&record_id);
+            let after_str = after.as_deref().unwrap_or("");
+            if has_after {
+                p.push(&after_str);
+            }
+            for id in chunk {
+                p.push(id);
+            }
+            let rows = stmt.query_map(rusqlite::params_from_iter(p), |r| r.get::<_, String>(0))?;
+            for row in rows {
+                candidate_claim_ids.insert(row?);
+            }
+        }
+        {
+            // Covering index scan on `knowledge_world_claims_search` (no `body_json` read).
+            if let Some(last) = after.as_deref() {
+                let mut stmt = tx.prepare_cached(
+                    "SELECT claim_id FROM knowledge_world_claims
+                     WHERE world_record_id = ?1 AND claim_id > ?2 AND instr(search_text, ?3) > 0",
+                )?;
+                let rows =
+                    stmt.query_map(params![record_id, last, &search], |r| r.get::<_, String>(0))?;
+                for row in rows {
+                    candidate_claim_ids.insert(row?);
+                }
+            } else {
+                let mut stmt = tx.prepare_cached(
+                    "SELECT claim_id FROM knowledge_world_claims
+                     WHERE world_record_id = ?1 AND instr(search_text, ?2) > 0",
+                )?;
+                let rows =
+                    stmt.query_map(params![record_id, &search], |r| r.get::<_, String>(0))?;
+                for row in rows {
+                    candidate_claim_ids.insert(row?);
+                }
+            }
+        }
+        let mut claim_stmt = tx.prepare_cached(
+            "SELECT relation, status, body_json FROM knowledge_world_claims
+             WHERE world_record_id = ?1 AND claim_id = ?2",
+        )?;
+        for claim_id in &candidate_claim_ids {
+            let Some((relation, status_str, body_json)) = claim_stmt
+                .query_row(params![record_id, claim_id], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })
+                .optional()?
+            else {
+                continue;
+            };
+            if !filters.relations.is_empty() && !filters.relations.contains(&relation) {
+                continue;
+            }
+            if !filters.statuses.is_empty()
+                && !filters.statuses.contains(&ClaimStatus::parse(&status_str)?)
+            {
+                continue;
+            }
+            if verify_and_feed(
+                &body_json,
+                &mut node_cache,
+                &mut node_bytes_cache,
+                &mut chosen_node_ids,
+                &mut chosen_edges,
+                &mut counter,
+                &mut pending,
+                &mut has_more_claims,
+            )? {
+                break;
+            }
+        }
+    } else {
+        // Streaming PK-ordered path: browse (`search.is_empty()`) or broad search (> 200 node hits).
+        let search_node_set: HashSet<&str> = search_node_ids.iter().map(String::as_str).collect();
+        let (sql, has_after) = if after.is_some() {
+            (
+                "SELECT relation, status, source_node_id, target_node_id, endpoint_count, search_text, body_json
+                 FROM knowledge_world_claims
+                 WHERE world_record_id = ?1 AND claim_id > ?2
+                 ORDER BY claim_id ASC",
+                true,
+            )
+        } else {
+            (
+                "SELECT relation, status, source_node_id, target_node_id, endpoint_count, search_text, body_json
+                 FROM knowledge_world_claims
+                 WHERE world_record_id = ?1
+                 ORDER BY claim_id ASC",
+                false,
+            )
+        };
+        let mut stmt = tx.prepare_cached(sql)?;
+        let mut rows = if has_after {
+            stmt.query(params![record_id, after.as_deref().unwrap_or("")])?
+        } else {
+            stmt.query([record_id])?
+        };
+        while let Some(row) = rows.next()? {
+            let relation: String = row.get(0)?;
+            if !filters.relations.is_empty() && !filters.relations.contains(&relation) {
+                continue;
+            }
+            let status_str: String = row.get(1)?;
+            if !filters.statuses.is_empty()
+                && !filters.statuses.contains(&ClaimStatus::parse(&status_str)?)
+            {
+                continue;
+            }
+            if !search.is_empty() {
+                let endpoint_count: i64 = row.get(4)?;
+                let search_text: String = row.get(5)?;
+                if endpoint_count <= 2 && !search_text.contains(&search) {
+                    let src: Option<String> = row.get(2)?;
+                    let dst: Option<String> = row.get(3)?;
+                    let touches = src
+                        .as_deref()
+                        .is_some_and(|id| search_node_set.contains(id))
+                        || dst
+                            .as_deref()
+                            .is_some_and(|id| search_node_set.contains(id));
+                    if !touches {
+                        continue;
+                    }
+                }
+            }
+            let body_json: String = row.get(6)?;
+            if verify_and_feed(
+                &body_json,
+                &mut node_cache,
+                &mut node_bytes_cache,
+                &mut chosen_node_ids,
+                &mut chosen_edges,
+                &mut counter,
+                &mut pending,
+                &mut has_more_claims,
+            )? {
+                break;
+            }
+        }
+    }
+
+    if !has_more_claims {
+        if let Some(last) = pending.take() {
+            if !try_commit_claim(
+                last,
+                false,
+                &mut chosen_node_ids,
+                &mut chosen_edges,
+                &mut counter,
+                &node_cache,
+                &mut node_bytes_cache,
+            )? {
+                has_more_claims = true;
+            }
+        }
+    }
+
+    // 3. Node fallback when 0 claims matched and search or kinds filter is present without claim filters.
+    let mut node_cursor = None;
+    let claim_filter = !filters.relations.is_empty()
+        || !filters.binding_roles.is_empty()
+        || !filters.statuses.is_empty()
+        || !filters.publication_times.is_empty()
+        || filters.published_by.is_some();
+    if chosen_edges.is_empty() && !claim_filter && (!search.is_empty() || !query.kinds.is_empty()) {
+        let candidate_node_ids: Vec<String> = if !search.is_empty() {
+            search_node_ids
+                .into_iter()
+                .filter(|id| after.as_deref().is_none_or(|last| id.as_str() > last))
+                .collect()
+        } else if filters.kinds.is_empty() {
+            Vec::new()
+        } else {
+            let (sql, has_after) = if after.is_some() {
+                (
+                    format!(
+                        "SELECT node_id FROM knowledge_world_nodes
+                         WHERE world_record_id = ?1 AND node_id > ?2 AND kind IN ({})
+                         ORDER BY node_id",
+                        sql_placeholders(3, filters.kinds.len())
+                    ),
+                    true,
+                )
+            } else {
+                (
+                    format!(
+                        "SELECT node_id FROM knowledge_world_nodes
+                         WHERE world_record_id = ?1 AND kind IN ({})
+                         ORDER BY node_id",
+                        sql_placeholders(2, filters.kinds.len())
+                    ),
+                    false,
+                )
+            };
+            let mut stmt = tx.prepare(&sql)?;
+            let mut p: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(filters.kinds.len() + 2);
+            p.push(&record_id);
+            let after_str = after.as_deref().unwrap_or("");
+            if has_after {
+                p.push(&after_str);
+            }
+            for kind in filters.kinds {
+                p.push(kind);
+            }
+            let ids = stmt
+                .query_map(rusqlite::params_from_iter(p), |r| r.get::<_, String>(0))?
+                .collect::<Result<_, _>>()?;
+            ids
+        };
+        let mut pending_node: Option<String> = None;
+        let mut has_more_nodes = false;
+        let try_commit_node = |id: String,
+                               would_truncate: bool,
+                               chosen_node_ids: &mut BTreeSet<String>,
+                               counter: &mut ViewByteCounter,
+                               node_cache: &HashMap<String, Option<GraphNode>>,
+                               node_bytes_cache: &mut HashMap<String, usize>|
+         -> KnowledgeResult<bool> {
+            if chosen_node_ids.len() as u32 >= node_limit {
+                return Ok(false);
+            }
+            let len = if let Some(&cached) = node_bytes_cache.get(&id) {
+                cached
+            } else {
+                let node = node_cache[&id].as_ref().expect("verified node");
+                let len = ViewByteCounter::node_bytes(node)?;
+                node_bytes_cache.insert(id.clone(), len);
+                len
+            };
+            let cursor = would_truncate.then(|| {
+                encode_cursor(
+                    &query.record_id,
+                    &query.revision_id,
+                    &filter_hash,
+                    mode,
+                    &id,
+                )
+            });
+            let total = counter.projected_bytes(1, len, 0, 0, cursor.as_deref(), would_truncate)?;
+            if total as u32 > byte_limit {
+                if chosen_node_ids.is_empty() {
+                    return Err(KnowledgeError::ItemTooLarge);
+                }
+                return Ok(false);
+            }
+            chosen_node_ids.insert(id);
+            counter.commit(1, len, 0, 0);
+            Ok(true)
+        };
+        for id in candidate_node_ids {
+            if !hydrate_node(&id, &mut node_cache)? {
+                continue;
+            }
+            let node = node_cache[&id].as_ref().expect("hydrated");
+            if (!filters.kinds.is_empty() && !filters.kinds.contains(&node.kind))
+                || (!search.is_empty() && !super::world_filter::node_matches(node, &search))
+            {
+                continue;
+            }
+            if let Some(prev) = pending_node.take() {
+                if !try_commit_node(
+                    prev,
+                    true,
+                    &mut chosen_node_ids,
+                    &mut counter,
+                    &node_cache,
+                    &mut node_bytes_cache,
+                )? {
+                    has_more_nodes = true;
+                    break;
+                }
+                if chosen_node_ids.len() as u32 >= node_limit {
+                    has_more_nodes = true;
+                    break;
+                }
+            }
+            pending_node = Some(id);
+        }
+        if !has_more_nodes {
+            if let Some(last) = pending_node.take() {
+                if !try_commit_node(
+                    last,
+                    false,
+                    &mut chosen_node_ids,
+                    &mut counter,
+                    &node_cache,
+                    &mut node_bytes_cache,
+                )? {
+                    has_more_nodes = true;
+                }
+            }
+        }
+        if has_more_nodes {
+            node_cursor = chosen_node_ids.iter().next_back().cloned();
+        }
+    }
+
+    let truncated = has_more_claims || node_cursor.is_some();
+    let next_cursor = if let Some(node_id) = node_cursor {
+        Some(encode_cursor(
+            &query.record_id,
+            &query.revision_id,
+            &filter_hash,
+            mode,
+            &node_id,
+        ))
+    } else if truncated {
+        chosen_edges.last().map(|edge| {
+            encode_cursor(
+                &query.record_id,
+                &query.revision_id,
+                &filter_hash,
+                mode,
+                &edge.id,
+            )
+        })
+    } else {
+        None
+    };
+    let chosen_nodes: BTreeMap<&str, &GraphNode> = chosen_node_ids
+        .iter()
+        .filter_map(|id| Some((id.as_str(), node_cache.get(id)?.as_ref()?)))
+        .collect();
+    Ok(assemble_view(
+        query,
+        &digest,
+        &chosen_nodes,
+        &chosen_edges,
+        next_cursor,
+        truncated,
+        &scan,
+    ))
 }
 
 // The sealed query binds its cursor digest and independent node, edge, and byte limits.
@@ -681,68 +1436,79 @@ fn page_claims(
     if let Some(last) = after {
         claims.retain(|claim| claim.id.as_str() > last);
     }
-    let mut chosen_nodes = std::collections::BTreeMap::new();
+    let mut counter = ViewByteCounter::new(query, digest, &scan)?;
+    let mut chosen_nodes = BTreeMap::new();
     if let Some(node) = query
         .center_node_id
         .as_deref()
         .and_then(|id| nodes_by_id.get(id))
     {
         chosen_nodes.insert(node.id.as_str(), *node);
+        let len = ViewByteCounter::node_bytes(node)?;
+        counter.commit(1, len, 0, 0);
     }
     let mut chosen_edges = Vec::new();
     for claim in &claims {
         if chosen_edges.len() as u32 >= edge_limit {
             break;
         }
-        let mut trial_nodes = chosen_nodes.clone();
+        let mut new_nodes = BTreeMap::new();
         for endpoint in &claim.endpoints {
-            trial_nodes
-                .entry(endpoint.node_id.as_str())
-                .or_insert(nodes_by_id[endpoint.node_id.as_str()]);
+            let id = endpoint.node_id.as_str();
+            if !chosen_nodes.contains_key(id) {
+                new_nodes.entry(id).or_insert(nodes_by_id[id]);
+            }
         }
-        if trial_nodes.len() as u32 > node_limit {
+        if (chosen_nodes.len() + new_nodes.len()) as u32 > node_limit {
             if chosen_edges.is_empty() && query.center_node_id.is_none() {
                 return Err(KnowledgeError::ItemTooLarge);
             }
             break;
         }
-        let mut trial_edges = chosen_edges.clone();
-        trial_edges.push(edge_from_claim(claim, query.as_of.is_some()));
+        let mut extra_nodes_bytes = 0usize;
+        for node in new_nodes.values() {
+            extra_nodes_bytes += ViewByteCounter::node_bytes(node)?;
+        }
+        let edge = edge_from_claim(claim, query.as_of.is_some());
+        let edge_bytes = ViewByteCounter::edge_bytes(&edge)?;
         let would_truncate = claims.len() > chosen_edges.len() + 1;
-        let cursor = if would_truncate {
-            Some(encode_cursor(
+        let cursor = would_truncate.then(|| {
+            encode_cursor(
                 &query.record_id,
                 &query.revision_id,
                 filter_hash,
                 mode,
                 &claim.id,
-            ))
-        } else {
-            None
-        };
-        let view = assemble_view(
-            query,
-            digest,
-            &trial_nodes,
-            &trial_edges,
-            cursor,
+            )
+        });
+        let total_bytes = counter.projected_bytes(
+            new_nodes.len(),
+            extra_nodes_bytes,
+            1,
+            edge_bytes,
+            cursor.as_deref(),
             would_truncate,
-            &scan,
-        );
-        if canonical_string(&to_value(&view)?).len() as u32 > byte_limit {
+        )?;
+        if total_bytes as u32 > byte_limit {
             if chosen_edges.is_empty() {
                 return Err(KnowledgeError::ItemTooLarge);
             }
             break;
         }
-        chosen_nodes = trial_nodes;
-        chosen_edges = trial_edges;
+        chosen_nodes.extend(new_nodes);
+        chosen_edges.push(edge);
+        counter.commit(
+            chosen_nodes.len() - counter.node_count,
+            extra_nodes_bytes,
+            1,
+            edge_bytes,
+        );
     }
     let mut node_cursor = None;
     if chosen_edges.is_empty()
         && query.center_node_id.is_none()
         && query.center_claim_id.is_none()
-        && (!query.search.is_empty() || !query.kinds.is_empty())
+        && (!query.search.trim().is_empty() || !query.kinds.is_empty())
     {
         let mut ids: Vec<_> = nodes_by_id.keys().copied().collect();
         if let Some(last) = after {
@@ -753,43 +1519,30 @@ fn page_claims(
             if chosen_nodes.len() as u32 >= node_limit {
                 break;
             }
-            chosen_nodes.insert(id, nodes_by_id[id]);
-            let would_truncate = chosen_nodes.len() < available;
+            let node = nodes_by_id[id];
+            let node_bytes = ViewByteCounter::node_bytes(node)?;
+            let would_truncate = chosen_nodes.len() + 1 < available;
             let cursor = would_truncate.then(|| {
                 encode_cursor(&query.record_id, &query.revision_id, filter_hash, mode, id)
             });
-            let view = assemble_view(
-                query,
-                digest,
-                &chosen_nodes,
-                &chosen_edges,
-                cursor,
-                would_truncate,
-                &scan,
-            );
-            if canonical_string(&to_value(&view)?).len() as u32 > byte_limit {
-                chosen_nodes.remove(id);
+            let total_bytes =
+                counter.projected_bytes(1, node_bytes, 0, 0, cursor.as_deref(), would_truncate)?;
+            if total_bytes as u32 > byte_limit {
                 if chosen_nodes.is_empty() {
                     return Err(KnowledgeError::ItemTooLarge);
                 }
                 break;
             }
+            chosen_nodes.insert(id, node);
+            counter.commit(1, node_bytes, 0, 0);
         }
         if chosen_nodes.len() < available {
             node_cursor = chosen_nodes.keys().next_back().map(|id| id.to_string());
         }
     }
     if chosen_edges.is_empty() && query.center_node_id.is_some() {
-        let view = assemble_view(
-            query,
-            digest,
-            &chosen_nodes,
-            &chosen_edges,
-            None,
-            false,
-            &scan,
-        );
-        if canonical_string(&to_value(&view)?).len() as u32 > byte_limit {
+        let total_bytes = counter.projected_bytes(0, 0, 0, 0, None, false)?;
+        if total_bytes as u32 > byte_limit {
             return Err(KnowledgeError::ItemTooLarge);
         }
     }
@@ -1407,5 +2160,266 @@ mod span_qualifier_tests {
             .unwrap();
         let span = source.span_id.unwrap();
         seal(&store, &record.record_id, &span).expect("a visible span is kept");
+    }
+
+    #[test]
+    fn view_byte_counter_matches_full_canonical_serialization_and_pages_100_edges_fast() {
+        use super::{
+            assemble_view, canonical_string, edge_from_claim, encode_cursor, page_claims, to_value,
+            ViewByteCounter,
+        };
+        use crate::knowledge::ClaimEndpoint;
+        use std::collections::BTreeMap;
+
+        let nodes: Vec<GraphNode> = (0..120)
+            .map(|i| GraphNode {
+                id: format!("n-{i:04}"),
+                name: format!("Company \"{i}\" 한울"),
+                aliases: vec![format!("T{i}"), format!("별칭-{i}")],
+                description: format!("Supplier description {i} with \"quotes\" and unicode"),
+                kind: "Organization".into(),
+                source_role: "entity".into(),
+                properties: Default::default(),
+            })
+            .collect();
+        let claims: Vec<GraphClaim> = (0..120)
+            .map(|i| GraphClaim {
+                id: format!("c-{i:04}"),
+                proposition: format!("Company {i} supplies Company {} in Q4", (i + 1) % 120),
+                attribution: "Annual filing".into(),
+                relation: "SUPPLIES".into(),
+                endpoints: vec![
+                    ClaimEndpoint {
+                        node_id: format!("n-{:04}", i % 120),
+                        role: "subject".into(),
+                    },
+                    ClaimEndpoint {
+                        node_id: format!("n-{:04}", (i + 1) % 120),
+                        role: "object".into(),
+                    },
+                ],
+                qualifiers: Vec::new(),
+                evidence: Vec::new(),
+                status: ClaimStatus::Active,
+                recorded_at_ms: Some(1_700_000_000_000 + i as i64),
+                publication_time: None,
+                effective_time: None,
+                valid_at: None,
+                invalid_at: None,
+                expired_at: None,
+            })
+            .collect();
+        let body = WorldSnapshotBody {
+            nodes,
+            claims,
+            annotations: Vec::new(),
+            relation_vocabulary: Vec::new(),
+            temporal: WorldTemporal::default(),
+        };
+        let query = WorldGraphQuery {
+            loupist_id: "loupist-a".into(),
+            record_id: "rec_world".into(),
+            revision_id: "rev_head".into(),
+            center_node_id: None,
+            center_claim_id: None,
+            search: String::new(),
+            kinds: Vec::new(),
+            relations: Vec::new(),
+            binding_roles: Vec::new(),
+            statuses: Vec::new(),
+            publication_times: Vec::new(),
+            as_of: None,
+            cursor: None,
+            node_limit: Some(250),
+            edge_limit: Some(100),
+            byte_limit: Some(500_000),
+        };
+        let scan = QueryScan {
+            strategy: "sealed_snapshot_json".into(),
+            nodes_scanned: body.nodes.len() as u32,
+            claims_scanned: body.claims.len() as u32,
+        };
+        let mut counter = ViewByteCounter::new(&query, "digest", &scan).unwrap();
+        let mut chosen_nodes = BTreeMap::new();
+        let mut chosen_edges = Vec::new();
+        for (idx, claim) in body.claims.iter().take(15).enumerate() {
+            let mut new_nodes = BTreeMap::new();
+            for ep in &claim.endpoints {
+                if !chosen_nodes.contains_key(ep.node_id.as_str()) {
+                    let node = body.nodes.iter().find(|n| n.id == ep.node_id).unwrap();
+                    new_nodes.entry(ep.node_id.as_str()).or_insert(node);
+                }
+            }
+            let extra_nb: usize = new_nodes
+                .values()
+                .map(|n| ViewByteCounter::node_bytes(n).unwrap())
+                .sum();
+            let edge = edge_from_claim(claim, false);
+            let eb = ViewByteCounter::edge_bytes(&edge).unwrap();
+            for truncated in [false, true] {
+                let cursor = truncated
+                    .then(|| encode_cursor("rec_world", "rev_head", "hash", "browse", &claim.id));
+                let predicted = counter
+                    .projected_bytes(
+                        new_nodes.len(),
+                        extra_nb,
+                        1,
+                        eb,
+                        cursor.as_deref(),
+                        truncated,
+                    )
+                    .unwrap();
+                let mut trial_nodes = chosen_nodes.clone();
+                trial_nodes.extend(new_nodes.iter().map(|(k, v)| (*k, *v)));
+                let mut trial_edges = chosen_edges.clone();
+                trial_edges.push(edge.clone());
+                let view = assemble_view(
+                    &query,
+                    "digest",
+                    &trial_nodes,
+                    &trial_edges,
+                    cursor,
+                    truncated,
+                    &scan,
+                );
+                let actual = canonical_string(&to_value(&view).unwrap()).len();
+                assert_eq!(
+                    predicted, actual,
+                    "mismatch at step {idx}, truncated={truncated}"
+                );
+            }
+            chosen_nodes.extend(new_nodes);
+            chosen_edges.push(edge);
+            counter.commit(chosen_nodes.len() - counter.node_count, extra_nb, 1, eb);
+        }
+
+        // Measure 100-edge page latency (target < 20 ms).
+        let started = std::time::Instant::now();
+        let view = page_claims(
+            &query,
+            &body,
+            (body.nodes.len(), body.claims.len()),
+            "digest",
+            "filter-hash",
+            "browse",
+            None,
+            250,
+            100,
+            500_000,
+        )
+        .unwrap();
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(view.edges.len(), 100);
+        assert!(view.truncated);
+        assert!(view.next_cursor.is_some());
+        let cap_ms = if cfg!(debug_assertions) { 200.0 } else { 20.0 };
+        assert!(
+            elapsed_ms < cap_ms,
+            "page_claims(100 edges) took {elapsed_ms:.2} ms (budget < {cap_ms} ms)"
+        );
+    }
+
+    #[test]
+    fn whitespace_only_search_matches_snapshot_and_tables_on_claimless_world() {
+        use crate::knowledge::world::reads::{test_switch, Reader};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store =
+            crate::knowledge::KnowledgeStore::open(dir.path().join("knowledge.sqlite")).unwrap();
+        let created = store
+            .create_record(crate::knowledge::CreateRecord {
+                loupist_id: "loupist-a".into(),
+                kind: crate::knowledge::RecordKind::World,
+                title: "Claimless World".into(),
+                at_ms: 1_000,
+            })
+            .unwrap();
+        let body: WorldSnapshotBody = serde_json::from_value(serde_json::json!({
+            "nodes": [
+                {
+                    "id": "n-alpha",
+                    "name": "Alpha Corp",
+                    "aliases": [],
+                    "description": "",
+                    "kind": "company",
+                    "sourceRole": "entity",
+                    "properties": {}
+                },
+                {
+                    "id": "n-beta",
+                    "name": "Beta Person",
+                    "aliases": [],
+                    "description": "",
+                    "kind": "person",
+                    "sourceRole": "entity",
+                    "properties": {}
+                }
+            ],
+            "claims": [],
+            "annotations": []
+        }))
+        .unwrap();
+        let sealed = store
+            .seal_world(crate::knowledge::SealWorld {
+                loupist_id: "loupist-a".into(),
+                record_id: created.record_id.clone(),
+                expected_revision_id: None,
+                nodes: body.nodes,
+                claims: body.claims,
+                annotations: body.annotations,
+                dependencies: Vec::new(),
+                at_ms: 1_000,
+            })
+            .unwrap();
+
+        store
+            .read(|read| {
+                for (search, kinds, expected_ids) in [
+                    ("", vec![], vec![]),
+                    (" ", vec![], vec![]),
+                    (" \t\n ", vec![], vec![]),
+                    (" ", vec!["company".to_string()], vec!["n-alpha"]),
+                    (" alpha ", vec![], vec!["n-alpha"]),
+                ] {
+                    let q = WorldGraphQuery {
+                        loupist_id: "loupist-a".into(),
+                        record_id: created.record_id.clone(),
+                        revision_id: sealed.revision_id.clone(),
+                        center_node_id: None,
+                        center_claim_id: None,
+                        search: search.into(),
+                        kinds,
+                        relations: Vec::new(),
+                        binding_roles: Vec::new(),
+                        statuses: Vec::new(),
+                        publication_times: Vec::new(),
+                        as_of: None,
+                        cursor: None,
+                        node_limit: Some(50),
+                        edge_limit: Some(50),
+                        byte_limit: Some(256_000),
+                    };
+                    let (snap_view, snap_decisions) =
+                        test_switch::decisions(&created.record_id, || {
+                            test_switch::on_snapshot(&created.record_id, || {
+                                read.query_world(q.clone()).unwrap()
+                            })
+                        });
+                    let (sql_view, sql_decisions) =
+                        test_switch::decisions(&created.record_id, || read.query_world(q).unwrap());
+                    assert_eq!(snap_decisions, vec![(Reader::WorldQuery, false)]);
+                    assert_eq!(sql_decisions, vec![(Reader::WorldQuery, true)]);
+                    assert_eq!(
+                        serde_json::to_vec(&sql_view).unwrap(),
+                        serde_json::to_vec(&snap_view).unwrap(),
+                        "parity mismatch for search={search:?}"
+                    );
+                    let actual_ids: Vec<&str> =
+                        sql_view.nodes.iter().map(|n| n.id.as_str()).collect();
+                    assert_eq!(actual_ids, expected_ids, "search={search:?}");
+                }
+                Ok(())
+            })
+            .unwrap();
     }
 }

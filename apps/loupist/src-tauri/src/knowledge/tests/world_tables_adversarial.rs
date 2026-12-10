@@ -866,7 +866,7 @@ fn owner_erasure_leaves_no_row_of_a_world_whose_record_went_first() {
                 "CREATE TABLE IF NOT EXISTS app_settings(id TEXT PRIMARY KEY, data_json TEXT NOT NULL)",
             )?;
             write.tx.execute_batch(
-                "INSERT INTO knowledge_world_nodes VALUES ('rec_gone', 'n1', 'loupist-a', 'N', 'Organization', '{}');
+                "INSERT INTO knowledge_world_nodes (world_record_id, node_id, loupist_id, name, kind, body_json) VALUES ('rec_gone', 'n1', 'loupist-a', 'N', 'Organization', '{}');
                  INSERT INTO knowledge_world_claims (world_record_id, claim_id, loupist_id, relation, status, valid_at, invalid_at, publication_time, recorded_at_ms, body_json) VALUES ('rec_gone', 'c1', 'loupist-a', 'SUPPLIES', 'active', NULL, NULL, NULL, NULL, '{}');
                  INSERT INTO knowledge_world_tables_state (world_record_id, revision_id, built_at_ms, counts_json) VALUES ('rec_empty_gone', 'rev_previous', 1, '{}');",
             )?;

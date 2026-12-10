@@ -21,8 +21,8 @@ pub(in crate::knowledge) const DEPENDENCIES: &str = "knowledge_world_dependencie
 pub(in crate::knowledge) const STATE: &str = "knowledge_world_tables_state";
 
 const TABLES: [Table; 8] = [
-    Table { name: NODES, key: "node_id", columns: "loupist_id, name, kind, body_json" },
-    Table { name: CLAIMS, key: "claim_id", columns: "loupist_id, relation, status, valid_at, invalid_at, publication_time, recorded_at_ms, body_json, assertion_json" },
+    Table { name: NODES, key: "node_id", columns: "loupist_id, name, kind, body_json, degree, identity_keys, search_text" },
+    Table { name: CLAIMS, key: "claim_id", columns: "loupist_id, relation, status, valid_at, invalid_at, publication_time, recorded_at_ms, body_json, assertion_json, source_node_id, target_node_id, endpoint_count, search_text" },
     Table { name: ENDPOINTS, key: "claim_id, node_id, role", columns: "" },
     Table { name: EVIDENCE, key: "claim_id, span_id", columns: "source_record_id, publication_time" },
     Table { name: ANNOTATIONS, key: "topic_id", columns: "body_json" },
@@ -67,7 +67,7 @@ impl<'a> From<&'a str> for Key<'a> {
 }
 
 enum Cell<'a> {
-    Text(&'a str),
+    Text(Cow<'a, str>),
     Integer(i64),
     Json(&'a Value),
     Null,
@@ -76,7 +76,7 @@ enum Cell<'a> {
 impl PartialEq for Cell<'_> {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Text(a), Self::Text(b)) => a == b,
+            (Self::Text(a), Self::Text(b)) => a.as_ref() == b.as_ref(),
             (Self::Integer(a), Self::Integer(b)) => a == b,
             (Self::Json(a), Self::Json(b)) => super::same_json(a, b),
             (Self::Null, Self::Null) => true,
@@ -88,7 +88,7 @@ impl PartialEq for Cell<'_> {
 impl Cell<'_> {
     fn sql(&self) -> Sql {
         match self {
-            Self::Text(text) => Sql::Text((*text).into()),
+            Self::Text(text) => Sql::Text(text.as_ref().into()),
             Self::Integer(value) => Sql::Integer(*value),
             Self::Json(value) => Sql::Text(canonical_string(value)),
             Self::Null => Sql::Null,
@@ -140,14 +140,33 @@ pub(in crate::knowledge) fn project<'a>(
     dependencies: &'a [EvidenceRevision],
 ) -> KnowledgeResult<Projection<'a>> {
     let mut projection = Projection::default();
+    let mut degrees = BTreeMap::<&str, i64>::new();
+    for claim in &body.claims {
+        let distinct: BTreeSet<&str> = claim
+            .endpoints
+            .iter()
+            .map(|end| end.node_id.as_str())
+            .collect();
+        if distinct.len() > 1 {
+            for id in distinct {
+                *degrees.entry(id).or_default() += 1;
+            }
+        }
+    }
     for (node, item) in body.nodes.iter().zip(items(snapshot, "nodes")?) {
+        let degree = degrees.get(node.id.as_str()).copied().unwrap_or(0);
+        let identity_keys = crate::store::upgrade::knowledge_17_to_18::node_identity_keys(node);
+        let search_text = crate::store::upgrade::knowledge_17_to_18::node_search_text(node);
         let old = projection.rows(NODES).insert(
             vec![node.id.as_str().into()],
             vec![
-                Cell::Text(owner),
-                Cell::Text(&node.name),
-                Cell::Text(&node.kind),
+                Cell::Text(Cow::Borrowed(owner)),
+                Cell::Text(Cow::Borrowed(&node.name)),
+                Cell::Text(Cow::Borrowed(&node.kind)),
                 Cell::Json(item),
+                Cell::Integer(degree),
+                Cell::Text(Cow::Owned(identity_keys)),
+                Cell::Text(Cow::Owned(search_text)),
             ],
         );
         if old.is_some() {
@@ -163,18 +182,25 @@ pub(in crate::knowledge) fn project<'a>(
                 .filter(|v| !v.is_null())
                 .map_or(Cell::Null, Cell::Json)
         };
+        let (source_node_id, target_node_id, endpoint_count) =
+            crate::store::upgrade::knowledge_17_to_18::claim_endpoint_summary(claim);
+        let search_text = crate::store::upgrade::knowledge_17_to_18::claim_search_text(claim);
         let old = projection.rows(CLAIMS).insert(
             vec![id.into()],
             vec![
-                Cell::Text(owner),
-                Cell::Text(&claim.relation),
-                Cell::Text(claim.status.as_str()),
+                Cell::Text(Cow::Borrowed(owner)),
+                Cell::Text(Cow::Borrowed(&claim.relation)),
+                Cell::Text(Cow::Borrowed(claim.status.as_str())),
                 time("validAt"),
                 time("invalidAt"),
                 time("publicationTime"),
                 claim.recorded_at_ms.map_or(Cell::Null, Cell::Integer),
                 Cell::Json(item),
                 assertion.map_or(Cell::Null, Cell::Json),
+                source_node_id.map_or(Cell::Null, |id| Cell::Text(Cow::Borrowed(id))),
+                target_node_id.map_or(Cell::Null, |id| Cell::Text(Cow::Borrowed(id))),
+                Cell::Integer(endpoint_count),
+                Cell::Text(Cow::Owned(search_text)),
             ],
         );
         if old.is_some() {
@@ -245,8 +271,8 @@ pub(in crate::knowledge) fn project<'a>(
             projection.rows(LINKS).insert(
                 vec![Key::Integer(ordinal as i64)],
                 vec![
-                    Cell::Text(&link.left),
-                    Cell::Text(&link.right),
+                    Cell::Text(Cow::Borrowed(&link.left)),
+                    Cell::Text(Cow::Borrowed(&link.right)),
                     Cell::Json(item),
                 ],
             );
@@ -258,7 +284,7 @@ pub(in crate::knowledge) fn project<'a>(
     for dep in dependencies {
         let role = dep.role.as_str();
         let key = vec![dep.record_id.as_str().into(), role.into()];
-        let row = vec![Cell::Text(&dep.revision_digest)];
+        let row = vec![Cell::Text(Cow::Borrowed(&dep.revision_digest))];
         if projection.rows(DEPENDENCIES).insert(key, row).is_some() {
             return Err(KnowledgeError::Invalid("world dependency is duplicated"));
         }

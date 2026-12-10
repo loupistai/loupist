@@ -132,3 +132,53 @@ it("surfaces a real read failure after one attempt", async () => {
   await waitFor(() => expect(result.current.error).toBe(true));
   expect(query).toHaveBeenCalledOnce();
 });
+
+it("rereads watchlist changes across repeated unstamped catalog polls while keeping unchanged overviews stable", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const owner = (await bridge.loupistList())[0]!.id;
+  const request = { loupistId: owner };
+  const [catalog, settings, map] = await Promise.all([
+    bridge.knowledgeCatalog(request),
+    bridge.knowledgeGraphSettingsGet(request),
+    bridge.knowledgeMap(request),
+  ]);
+  let watched = false;
+  const catalogRead = vi.spyOn(bridge, "knowledgeCatalog").mockImplementation(async () => structuredClone({
+    ...catalog,
+    mapContentVersion: undefined,
+  }));
+  vi.spyOn(bridge, "knowledgeGraphSettingsGet").mockResolvedValue({
+    ...settings,
+    readiness: { ...settings.readiness, status: "recovering" },
+  });
+  const overview = vi.spyOn(bridge, "knowledgeMap").mockImplementation(async () => ({
+    ...map,
+    nodes: map.nodes.map((node, index) => (index === 0 ? { ...node, watched } : node)),
+  }));
+  vi.useFakeTimers();
+  try {
+    const { result } = renderHook(() => {
+      const catalogState = useMapCatalog(bridge, owner);
+      return useMapData(bridge, owner, catalogState.refreshKey, !!catalogState.catalog, catalogState.catalog ?? undefined);
+    });
+    await act(async () => {});
+    const initialMap = result.current.map;
+    expect(initialMap?.nodes[0]?.watched).toBe(false);
+    expect(overview).toHaveBeenCalledTimes(1);
+
+    // Unchanged unstamped poll still checks the host but keeps the exact same map object reference.
+    await act(async () => vi.advanceTimersByTimeAsync(2_500));
+    expect(catalogRead).toHaveBeenCalledTimes(2);
+    expect(overview).toHaveBeenCalledTimes(2);
+    expect(result.current.map).toBe(initialMap);
+
+    // A watchlist change at the same World head is picked up on the next unstamped poll without waiting for a stamp.
+    watched = true;
+    await act(async () => vi.advanceTimersByTimeAsync(2_500));
+    expect(catalogRead).toHaveBeenCalledTimes(3);
+    expect(overview).toHaveBeenCalledTimes(3);
+    expect(result.current.map?.nodes[0]?.watched).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});

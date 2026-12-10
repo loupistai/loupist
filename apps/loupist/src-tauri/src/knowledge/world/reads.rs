@@ -25,6 +25,8 @@ pub(crate) enum Reader {
     ChangeFeed,
     /// The neighbourhood of `knowledge_world_query` around a centre node.
     CentreNode,
+    /// Bounded search, browse, and single-claim reads of `knowledge_world_query`.
+    WorldQuery,
     /// The nodes and claims the knowledge map counts.
     Map,
     /// The claims a World search hit is hydrated with.
@@ -262,8 +264,8 @@ pub(crate) mod test_switch {
 }
 
 #[cfg(not(test))]
-mod test_switch {
-    pub(super) fn snapshot_forced(_: &str) -> bool {
+pub(crate) mod test_switch {
+    pub(crate) fn snapshot_forced(_: &str) -> bool {
         false
     }
 
