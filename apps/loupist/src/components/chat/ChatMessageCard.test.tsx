@@ -1260,3 +1260,22 @@ it("marks Bot turns with attached offer or ask cards as data-has-card for border
   view.rerender(wrap(withAsk));
   expect(document.querySelector('article[data-message-id="bot-ask"]')).toHaveAttribute("data-has-card", "true");
 });
+
+it.each([
+  ["en", "Copy", "Copied", "Edit"],
+  ["ko", "복사", "복사했습니다", "편집"],
+])("copies a sent user message without offering an edit in %s", async (locale, label, copied, edit) => {
+  await i18n.changeLanguage(locale);
+  try {
+    const reader = user();
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    const content = "Compare the two filings.\nKeep the original dates.";
+    renderAnswer(answer({ role: "user", content }));
+    expect(screen.queryByRole("button", { name: edit })).toBeNull();
+    await reader.click(screen.getByRole("button", { name: label }));
+    expect(write).toHaveBeenCalledExactlyOnceWith(content);
+    expect(await screen.findByRole("button", { name: copied })).toBeVisible();
+  } finally {
+    await i18n.changeLanguage("en");
+  }
+});

@@ -641,6 +641,10 @@ export function ChatView({
           <ChatPendingQueue
             models={modelCatalog?.models ?? []}
             queued={researchQueue?.pending ?? []}
+            editingDrafts={submission.editingQueuedByThread[activeThread.id]}
+            onBeginEdit={(id) => beginEditQueued(activeThread.id, id)}
+            onEditDraftChange={(id, text) => setEditQueuedDraft(activeThread.id, id, text)}
+            onCancelEdit={(id) => endEditQueued(activeThread.id, id)}
             holdReason={holdReason}
             onRemove={(id) => { submission.removeQueuedItem(activeThread.id, id); }}
             onEdit={(id, text) => { submission.editQueuedItem(activeThread.id, id, text); }}

@@ -893,7 +893,7 @@ export const renderedScenarios = new Map([
     await click(submitBtn);
     await wait(stopBtn);
 
-    // 420px dock: Running empty -> Running OFF (3 circles) -> Running ON (3 circles).
+    // Check the running toolbar with an empty draft, then with Deep Research off and on.
     await assertToolbarRow({ deepOn: false, running: true, draftSendable: false });
     const runEmptyBottom = await js(sel => document.querySelector(sel).getBoundingClientRect().bottom, footer);
     await type(composer, cell.locale === "ko" ? "재고일수도 같이 확인해 줘" : "Also check inventory days");

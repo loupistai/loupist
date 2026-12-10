@@ -237,7 +237,6 @@ export function useChatSubmission({
   activeThreadId: string | null;
   messages: ChatMessage[];
   isRunning: boolean;
-  /** The user pressed Stop. Admission that has not produced a new assistant still counts. */
   submit: SubmitChat;
   retryLast: () => Promise<RetryReplay | null>;
   replaceThread: (thread: ChatThread) => void;
@@ -950,10 +949,10 @@ export function useChatSubmission({
     draftSession.update((current) => ({
       ...current,
       queued: { ...current.queued, [threadId]: [...(current.queued[threadId] ?? []), item] },
-      holds: { ...current.holds, [threadId]: null },
+      holds: current.holds[threadId] === MEMORY_BUSY ? current.holds : { ...current.holds, [threadId]: null },
       consumeThreads: { ...current.consumeThreads, [threadId]: true },
     }));
-    applyCleanup(draft, draftText ?? submittedText, threadId, false, []);
+    applyCleanup(draft, draftText ?? submittedText, threadId, false, submittedChips ?? []);
     if (mountedRef.current) bumpLocalSendToken(threadId);
     return true;
   };

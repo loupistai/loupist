@@ -166,6 +166,8 @@
     "answerMenu": "More for this answer",
     "copyMarkdown": "Copy as Markdown",
     "copied": "Copied",
+    "copy": "Copy",
+    "copyMessageFailed": "Could not copy. Select the message to copy it.",
     "couldNotCopySelectTheAnswerToCopyIt": "Could not copy. Select the answer to copy it.",
     "empty_reply": "The model returned no answer. Try again or rephrase your request.",
     "provider_error": "The provider could not answer. Check the provider in Settings, then try again.",

@@ -27,6 +27,10 @@ export type QueuedChatMessage = ChatSubmission;
 
 type Props = {
   queued: QueuedChatMessage[];
+  editingDrafts?: Readonly<Record<string, string>>;
+  onBeginEdit: (id: string) => void;
+  onEditDraftChange: (id: string, text: string) => void;
+  onCancelEdit: (id: string) => void;
   models: ModelCatalog["models"];
   holdReason?: QueueHold;
   onRemove: (id: string) => void;
@@ -36,12 +40,16 @@ type Props = {
   canSendNow?: boolean;
   /** Why Send now is unavailable when it is not the running reply (a folder or an account to reconnect). */
   blockedReason?: string;
-  /** While offline nothing can be guided or sent now; queued messages wait for the connection. */
+  /** Queued messages wait for the connection while offline. */
   offline?: boolean;
 };
 
 export function ChatPendingQueue({
   queued,
+  editingDrafts,
+  onBeginEdit,
+  onEditDraftChange,
+  onCancelEdit,
   models,
   holdReason,
   onRemove,
@@ -85,7 +93,7 @@ export function ChatPendingQueue({
 
         : holdReason === REPLY_FAILED ? t(queued.length ? "chatView.responseFailedQueuedMessagesWereKept" : "useLoupistChat.responseFailed")
         : holdReason}</span>
-      {queued[0] && sendable ? <button type="button" className="chat-pending-resume" onClick={() => { leave(queued[0]!.id, 0); onSendNow(queued[0]!.id); }}>
+      {queued[0] && sendable && editingDrafts?.[queued[0].id] === undefined ? <button type="button" className="chat-pending-resume" onClick={() => { leave(queued[0]!.id, 0); onSendNow(queued[0]!.id); }}>
         {t("chatPendingQueue.sendNextNow")}
       </button> : null}
     </p>
@@ -113,6 +121,10 @@ export function ChatPendingQueue({
             <li key={item.id}>
               <QueuedCard
                 item={item}
+                draft={editingDrafts?.[item.id]}
+                onBeginEdit={() => onBeginEdit(item.id)}
+                onDraftChange={(text) => onEditDraftChange(item.id, text)}
+                onCancelEdit={() => onCancelEdit(item.id)}
                 modelName={item.modelProfileId ? models.find((model) => model.id === item.modelProfileId)?.name ?? null : ""}
                 canMoveUp={index > 0}
                 canMoveDown={index < queued.length - 1}
@@ -135,6 +147,10 @@ export function ChatPendingQueue({
 
 function QueuedCard({
   item,
+  draft,
+  onBeginEdit,
+  onDraftChange,
+  onCancelEdit,
   modelName,
   canMoveUp,
   canMoveDown,
@@ -147,6 +163,10 @@ function QueuedCard({
   unavailable,
 }: {
   item: QueuedChatMessage;
+  draft?: string;
+  onBeginEdit: () => void;
+  onDraftChange: (text: string) => void;
+  onCancelEdit: () => void;
   /** Null when the queued turn's model is no longer available. */
   modelName: string | null;
   canMoveUp: boolean;
@@ -162,8 +182,7 @@ function QueuedCard({
 }) {
   useTranslation("chat");
   const modality = useInputModality();
-  const [draft, setDraft] = useState(item.text);
-  const [editing, setEditing] = useState(false);
+  const editing = draft !== undefined;
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const actionsRef = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
@@ -178,21 +197,16 @@ function QueuedCard({
   // eslint-disable-next-line react-hooks/exhaustive-deps -- places the caret when editing starts, not while typing.
   }, [editing]);
 
-  const finishEdit = () => {
+  const cancelEdit = () => {
     returnFocus.current = true;
-    setEditing(false);
+    onCancelEdit();
   };
 
   const commit = () => {
-    const next = draft.trim();
+    const next = draft?.trim();
     if (!next) return;
+    returnFocus.current = true;
     onEdit(next);
-    finishEdit();
-  };
-
-  const beginEdit = () => {
-    setDraft(item.text);
-    setEditing(true);
   };
 
   return (
@@ -205,7 +219,7 @@ function QueuedCard({
             className="chat-pending-editor"
             aria-label={t("chatPendingQueue.queuedMessageText")}
             value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => onDraftChange(event.target.value)}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === "Enter" && !event.shiftKey) {
@@ -215,8 +229,7 @@ function QueuedCard({
               if (event.key === "Escape") {
                 event.preventDefault();
                 event.stopPropagation();
-                setDraft(item.text);
-                finishEdit();
+                cancelEdit();
               }
             }}
           />
@@ -236,10 +249,7 @@ function QueuedCard({
             <button
               type="button"
               aria-label={t("chatPendingQueue.cancelEdit")}
-              onClick={() => {
-                setDraft(item.text);
-                finishEdit();
-              }}
+              onClick={cancelEdit}
             >
               <XIcon aria-hidden="true" />
             </button>
@@ -259,7 +269,7 @@ function QueuedCard({
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="chat-pending-menu" data-input={modality}>
-                <DropdownMenuItem onSelect={beginEdit}>{t("chatPendingQueue.editQueuedMessage")}</DropdownMenuItem>
+                <DropdownMenuItem onSelect={onBeginEdit}>{t("chatPendingQueue.editQueuedMessage")}</DropdownMenuItem>
                 <DropdownMenuItem disabled={!canMoveUp} onSelect={onMoveUp}>{t("chatPendingQueue.moveQueuedMessageUp")}</DropdownMenuItem>
                 <DropdownMenuItem disabled={!canMoveDown} onSelect={onMoveDown}>{t("chatPendingQueue.moveQueuedMessageDown")}</DropdownMenuItem>
                 {/* A disabled item takes no pointer, so its reason is a line of its own rather than a tooltip. */}

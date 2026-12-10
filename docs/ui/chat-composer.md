@@ -47,7 +47,7 @@ boundaries, catching up within a 160 ms window. Reduced motion, corrections,
 and terminal replies display directly. A progress resync preserves the boundary
 between the live draft and text already in the answer. Copy uses the settled answer.
 
-In Bot and Research Sessions, Enter, ⌘Enter or Ctrl+Enter queues the draft while a reply runs. **Queue next** accepts text, files, references and selected work. **Stop** ends the current reply. Shift+Enter starts a new line. The next queued message starts when the reply completes or stops and the connection is available. Sent user messages retain their original text and attachments.
+In Bot and Research Sessions, Enter, ⌘Enter or Ctrl+Enter queues the draft while a reply runs. **Queue next** accepts text, files, references and selected work. **Stop** ends the current reply. Shift+Enter starts a new line. The next queued message starts when the reply completes or stops and the connection is available. Sent user messages retain their original text and attachments. Copy copies the sent text or, for an attachment-only message, the filenames. Editing a queued message pauses its dispatch until the edit is saved or canceled.
 
 Queued messages sit in a compact list above the
 composer: a count, one short row each, and Edit, reorder, Remove, and Send now in that

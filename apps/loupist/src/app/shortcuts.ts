@@ -39,7 +39,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   fromMenu("fullscreen", "fullscreen"),
   { id: "send", mac: "Enter", other: "Enter" },
   { id: "newLine", mac: "Shift+Enter", other: "Shift+Enter" },
-  { id: "queue", mac: "⌘Enter", other: "Ctrl+Enter" },
+  { id: "queue", mac: "Enter", other: "Enter" },
   { id: "stop", mac: "Esc", other: "Esc" },
   { id: "close", mac: "Esc", other: "Esc" },
   { id: "focusComposer", mac: "/", other: "/" },

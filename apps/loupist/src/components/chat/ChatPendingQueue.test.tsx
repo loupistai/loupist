@@ -2,7 +2,18 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
 import { REPLY_FAILED } from "../../chat/draftSession";
-import { ChatPendingQueue } from "./ChatPendingQueue";
+import { useState, type ComponentProps } from "react";
+import { ChatPendingQueue as Queue } from "./ChatPendingQueue";
+
+function ChatPendingQueue(props: Omit<ComponentProps<typeof Queue>, "onBeginEdit" | "onEditDraftChange" | "onCancelEdit">) {
+  const [editing, setEditing] = useState<Record<string, string>>({});
+  return <Queue {...props} editingDrafts={editing}
+    onBeginEdit={(id) => setEditing({ [id]: props.queued.find((item) => item.id === id)!.text })}
+    onEditDraftChange={(id, text) => setEditing({ [id]: text })}
+    onCancelEdit={() => setEditing({})}
+    onEdit={(id, text) => { props.onEdit(id, text); setEditing({}); }}
+  />;
+}
 
 const queued = (id: string, text: string) => ({ privateChat: false, modelProfileId: "test-model", thinkingLevel: "medium", runOptions: {}, files: [], id, text, createdAt: "2026-08-17T00:00:00Z", pins: [] });
 const handlers = () => ({ onRemove: vi.fn(), onEdit: vi.fn(), onMove: vi.fn(), onSendNow: vi.fn() });

@@ -519,20 +519,22 @@ impl SqliteStore {
         if write(&to_json(expected)?)? == 0 {
             // Historical steering records may use a different key order or supported spelling.
             // Compare the decoded row and still guard the write with its exact stored bytes.
-            if !expected
-                .messages
-                .iter()
-                .chain(
-                    expected
-                        .versions
-                        .iter()
-                        .flat_map(|version| &version.messages),
-                )
-                .any(|message| {
-                    message.steer
-                        || message.steering.is_some()
-                        || message.delivered_instructions.is_some()
-                })
+            if expected.control_receipts.is_empty()
+                && !expected
+                    .messages
+                    .iter()
+                    .chain(
+                        expected
+                            .versions
+                            .iter()
+                            .flat_map(|version| &version.messages),
+                    )
+                    .any(|message| {
+                        message.steer
+                            || message.steering.is_some()
+                            || message.delivered_instructions.is_some()
+                            || message.steering_offsets.is_some()
+                    })
             {
                 return Err(StoreError::Conflict("Chat compare-and-swap"));
             }

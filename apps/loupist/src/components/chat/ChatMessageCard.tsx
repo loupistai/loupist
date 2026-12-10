@@ -444,6 +444,9 @@ function ChatMessageCardComponent({
       },
     }
     : undefined;
+  const userCopyText = message.role === "user"
+    ? (message.handoff_action ? t("handoff.choseLink") : message.content) || message.attachments?.map((file) => file.filename).join("\n")
+    : undefined;
   const copyText = settled
     ? (isLearningHandoff ? (publicMessageText(message, handoffExportContext) || null) : settled.copyText)
     : null;
@@ -626,12 +629,15 @@ function ChatMessageCardComponent({
     />
   </ReplySaveSlot> : null;
   const showActionMenu = Boolean(settled && (copyText !== null || (!bot && hasDetails)));
+  const copyButton = (text: string, label: string, copiedLabel: string) => (
+    <AnswerActionTooltip label={copyState === "copied" ? t("chatMessageCard.copied") : label}>
+      <button type="button" aria-label={copyState === "copied" ? copiedLabel : label} onClick={() => { void copy(text); }}>
+        {copyState === "copied" ? <CheckIcon /> : <CopyIcon />}
+      </button>
+    </AnswerActionTooltip>
+  );
   const copyAction = copyText !== null || showActionMenu ? <div className="message-actions" data-print="omit">
-    {copyText !== null ? <AnswerActionTooltip label={copyState === "copied" ? t("chatMessageCard.copied") : t("chatMessageCard.copyAnswer")}>
-      <button type="button" aria-label={copyState === "copied" ? t("chatMessageCard.answerCopied") : t("chatMessageCard.copyAnswer")} onClick={() => {
-        void copy(copyText);
-      }}>{copyState === "copied" ? <CheckIcon /> : <CopyIcon />}</button>
-    </AnswerActionTooltip> : null}
+    {copyText !== null ? copyButton(copyText, t("chatMessageCard.copyAnswer"), t("chatMessageCard.answerCopied")) : null}
     {showActionMenu ? <DropdownMenu>
       <AnswerActionTooltip label={t("chatMessageCard.answerMenu")}>
         <DropdownMenuTrigger asChild><button type="button" data-answer-menu aria-label={t("chatMessageCard.answerMenu")}><MoreHorizontalIcon /></button></DropdownMenuTrigger>
@@ -798,7 +804,9 @@ function ChatMessageCardComponent({
       {checkLimit}
       {asOfNote}
       {nextSteps}
-      {message.role === "user" && !message.steer && (onEarlierVersion || onLaterVersion) ? <div className="message-actions message-action-bar" data-print="omit">
+      {message.role === "user" && !message.steer && (userCopyText || onEarlierVersion || onLaterVersion) ? <div className="message-actions message-action-bar" data-print="omit">
+        {userCopyText ? copyButton(userCopyText, t("chatMessageCard.copy"), t("chatMessageCard.copied")) : null}
+        {copyState === "failed" ? <span role="alert">{t("chatMessageCard.copyMessageFailed")}</span> : null}
         {onEarlierVersion ? <button type="button" className="message-version-link" onClick={onEarlierVersion}>{t("chatBranch.earlierVersion")}</button> : null}
         {onLaterVersion ? <button type="button" className="message-version-link" onClick={onLaterVersion}>{t("chatBranch.laterVersion")}</button> : null}
       </div> : null}
