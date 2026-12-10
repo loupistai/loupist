@@ -236,7 +236,7 @@ the ordinary recovery requirements.
 
 What's new lists growth events since the last visit (the same per-device value as
 the morning message), 7 or 30 days, or a date, grouped by day with one row per
-subject: names, relationships, reported values, conflicts, methods and principles. Relationship and
+subject: names, relationships, reported values, conflicts, methods and principles. When the Loupist follows assets, What's new and its toolbar badge open on a followed-first digest (followed assets, their 1-hop neighborhood, high-signal truth updates and Lens changes) with a `Following` / `All` switch and an explicit button to inspect remaining unfollowed World changes; initial event loading caps at 20,000 events with an explicit Load older control, and large feeds render inside a 40-row virtual window. Relationship and
 conflict rows are built from local names and the translated relation. A claim whose two ends are
 one name (the same node, or names that share a spelling, `oneName` in `knowledge/mapItems.ts`) is
 a value reported about it, never "A → A": it reads "6 new facts about KRW-BTC" and opens that name,

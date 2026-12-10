@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import i18n from "@/i18n";
 import userEvent from "@testing-library/user-event";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
@@ -252,8 +252,11 @@ it("carries a Source across five pages, keeps disclosure open after refresh and 
   const onOpenSource = vi.fn(), onOpenRow = vi.fn(), onReplay = vi.fn();
   const props = { bridge, loupistId: "loupist", lastSeenAtMs: at - 1, nowMs: NOW, onOpenSource, onOpenRow, onReplay, onClose: vi.fn() };
   const view = render(<MapWhatsNew {...props} map={newsMap} />);
-  const show = await screen.findByRole("button", { name: "Show the 5 changes from this source" });
+  // Followed-first default keeps the 6 unfollowed names folded behind an explicit control.
+  await screen.findByText("New fact about Hanul Precision");
   expect(read).toHaveBeenCalledTimes(5);
+  await user.click(screen.getByRole("button", { name: "Show 6 other changes in World" }));
+  const show = await screen.findByRole("button", { name: "Show the 5 changes from this source" });
   expect(view.container.querySelectorAll('[data-kind="source"]')).toHaveLength(1);
   expect(screen.getByText("4 new names · 3 new facts")).toBeVisible();
   expect(view.container.querySelector(".map-whats-new-summary")).toHaveTextContent("+6 in World");
@@ -401,10 +404,80 @@ it("totals the whole range whichever page an event arrived on", async () => {
     const page = cursor ? Number(cursor) : 0;
     return { events: pages[page]!, nextCursor: page < pages.length - 1 ? String(page + 1) : null };
   });
+  const user = userEvent.setup();
   const view = render(<MapWhatsNew bridge={bridge} loupistId="loupist" map={map} lastSeenAtMs={since} nowMs={NOW} onOpenRow={vi.fn()} onReplay={vi.fn()} onClose={vi.fn()} />);
+  // Unfollowed-only range opens cleanly on the followed digest with an explicit button to inspect all 10 other changes.
+  await user.click(await screen.findByRole("button", { name: "Show 10 other changes in World" }));
   await screen.findByRole("button", { name: new RegExp(a.title) });
   expect(read).toHaveBeenCalledTimes(4);
   expect(view.container.querySelector(".map-whats-new-summary")).toHaveTextContent("+6 in World");
   expect(within(screen.getByRole("button", { name: new RegExp(a.title) })).getByText("5 new names")).toBeVisible();
   expect(within(screen.getByRole("button", { name: new RegExp(b.title) })).getByText("1 new name · 4 new facts")).toBeVisible();
+});
+
+it("opens on the followed digest with <= 30 DOM rows when 851 unfollowed names arrive, and virtualizes All", async () => {
+  const user = userEvent.setup();
+  const nodes: KnowledgeMap["nodes"] = [];
+  const edges: KnowledgeMap["edges"] = [];
+  const events: GrowthEvent[] = [];
+  for (let i = 0; i < 40; i++) {
+    nodes.push({ id: `f-${i}`, label: `Followed ${i}`, kind: "entity", entityKind: "Organization", degree: 1, watched: true, firstSeenAtMs: NOW - 30 * DAY_MS });
+  }
+  for (let i = 0; i < 15; i++) {
+    const id = `claim-f-${i}`;
+    edges.push({ id, kind: "fact", source: `f-${i}`, target: `f-${i}`, relation: "REPORTS", status: "active", firstSeenAtMs: NOW - i * 60_000 });
+    events.push(event("claim_added", id, NOW - i * 60_000, { summary: `Followed ${i} reported margin` }));
+  }
+  for (let i = 0; i < 851; i++) {
+    const id = `u-${i}`;
+    nodes.push({ id, label: `Unfollowed ${i}`, kind: "entity", entityKind: "Organization", degree: 0, watched: false, firstSeenAtMs: NOW - (i + 1) * 1000 });
+    events.push(event("entity_added", id, NOW - (i + 1) * 1000, { summary: `Unfollowed ${i}` }));
+  }
+  const bigMap: KnowledgeMap = {
+    nodes,
+    edges,
+    counts: { ...map.counts, entity: { total: nodes.length, shown: nodes.length, truncated: false }, claim: { total: edges.length, shown: edges.length, truncated: false } },
+    unmatchedWatchlist: [],
+    worldRevisionId: "rev-big",
+    generatedAtMs: NOW,
+  };
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  vi.spyOn(bridge, "knowledgeGrowthEvents").mockResolvedValue({ events, nextCursor: null });
+  const view = render(<MapWhatsNew bridge={bridge} loupistId="loupist" map={bigMap} lastSeenAtMs={NOW - 7 * DAY_MS} nowMs={NOW} onOpenRow={vi.fn()} onReplay={vi.fn()} onClose={vi.fn()} />);
+  const showOther = await screen.findByRole("button", { name: "Show 851 other changes in World" });
+  expect(showOther).toBeVisible();
+  // Only the 15 followed changes enter the DOM on open (well under the <= 30 budget).
+  const initialRows = view.container.querySelectorAll("[data-growth-row]");
+  expect(initialRows.length).toBe(15);
+  expect(screen.queryByText("Unfollowed 0")).toBeNull();
+  // Switching to All reveals unfollowed changes inside a virtualized window (<= 45 DOM rows for 866 items).
+  await user.click(showOther);
+  const virtualContainer = view.container.querySelector('[data-virtualized="true"]');
+  expect(virtualContainer).not.toBeNull();
+  expect(view.container.querySelectorAll("[data-growth-row]").length).toBeLessThanOrEqual(45);
+  expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("caps the initial growth batch at 4 full pages and loads older changes on demand", async () => {
+  const user = userEvent.setup();
+  const makeEvent = (index: number, atMs: number) => event("entity_added", `n-${index}`, atMs, { eventId: `e-${index}`, summary: `Name ${index}` });
+  // Simulate 5 pages of 5,000 events each using a small batch stub: 5 full-size pages on page 0..4.
+  const fullPage = (page: number) => Array.from({ length: 5000 }, (_, i) => makeEvent(page * 5000 + i, NOW - (page * 5000 + i) * 100));
+  const read = vi.fn().mockImplementation(async ({ cursor }: { cursor?: string }) => {
+    const page = cursor ? Number(cursor) : 0;
+    return {
+      events: page < 4 ? fullPage(page) : [makeEvent(20000, NOW - 2_500_000)],
+      nextCursor: page < 4 ? String(page + 1) : null,
+    };
+  });
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  vi.spyOn(bridge, "knowledgeGrowthEvents").mockImplementation(read);
+  // No followed nodes so we inspect directly.
+  const unwatchedMap: KnowledgeMap = { ...map, nodes: map.nodes.map(n => ({ ...n, watched: false })) };
+  render(<MapWhatsNew bridge={bridge} loupistId="loupist" map={unwatchedMap} lastSeenAtMs={NOW - 7 * DAY_MS} nowMs={NOW} onOpenRow={vi.fn()} onReplay={vi.fn()} onClose={vi.fn()} />);
+  const loadOlder = await screen.findByRole("button", { name: "Load older" });
+  expect(read).toHaveBeenCalledTimes(4);
+  await user.click(loadOlder);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(5));
+  expect(screen.queryByRole("button", { name: "Load older" })).toBeNull();
 });

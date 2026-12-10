@@ -1,17 +1,21 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { TFunction } from "i18next";
 import type { GrowthEvent, KnowledgeMap, KnowledgeMapEdge, KnowledgeMapNode, WorldGrowthSource } from "../../contracts/knowledge";
 import type { LoupistBridge } from "../../types";
 import { readWithWorldRetry } from "../../knowledge/readWithWorldRetry";
 import { commandErrorCode } from "../../lib/errors";
 import { relevantEvents } from "../../chat/morningMessage";
-import { claimIdForEdge, entityLabel, oneName } from "../../knowledge/mapItems";
+import { claimIdForEdge, entityLabel, isDrawnRelation, oneName } from "../../knowledge/mapItems";
 import { nodeCategory } from "../../knowledge/mapKinds";
 import { relationName } from "./relations";
 
 const DAY_MS = 86_400_000;
 /** A Source with more rows than this in the range shown is one expandable group. */
 const SOURCE_GROUP_THRESHOLD = 3;
+/** Page size for growth reads; capped at 4 full pages (20,000 events) per batch. */
+export const GROWTH_PAGE_LIMIT = 5000;
+export const MAX_GROWTH_BATCH_EVENTS = 20_000;
+const MAX_GROWTH_BATCH_PAGES = 20;
 
 /** What changed in the Loupist's knowledge, in the rows the What's new drawer lists. A `fact` is a value reported about one name. */
 export type WhatsNewKind = "name" | "relationship" | "fact" | "conflict" | "ended" | "reopened" | "disagree" | "superseded" | "method" | "principle" | "subject" | "idea";
@@ -255,41 +259,213 @@ export function groupByDay<T extends { atMs: number }>(rows: readonly T[], nowMs
   return groups;
 }
 
-export type GrowthLoad = { status: "loading" | "done" | "failed"; events: GrowthEvent[] };
+export type WhatsNewScope = "followed" | "all";
 
-/** Growth events since `since` (all of them when undefined); `enabled` false skips the read. */
-export function useGrowthSince(bridge: LoupistBridge, loupistId: string, since: number | undefined, enabled: boolean, untilMs?: number, revisionId?: string | null, advance?: () => void): GrowthLoad & { retry: () => void } {
+export type FollowedNeighborhood = {
+  watchedIds: Set<string>;
+  neighborIds: Set<string>;
+  followedLensIds: Set<string>;
+};
+
+/**
+ * Followed entities, their 1-hop relationship neighbors, and the Lens pages
+ * anchored to any followed entity. Built in one linear pass over the projection.
+ */
+export function followedNeighborhood(map: KnowledgeMap | null | undefined): FollowedNeighborhood {
+  const watchedIds = new Set<string>();
+  const lensRecordByNode = new Map<string, string>();
+  for (const node of map?.nodes ?? []) {
+    if (node.kind === "entity") {
+      if (!node.archived && node.watched) watchedIds.add(node.id);
+    } else if (node.recordId) {
+      lensRecordByNode.set(node.id, node.recordId);
+    }
+  }
+  const neighborIds = new Set<string>();
+  const followedLensIds = new Set<string>();
+  if (!watchedIds.size) return { watchedIds, neighborIds, followedLensIds };
+  for (const edge of map?.edges ?? []) {
+    if (edge.kind === "claim" && isDrawnRelation(edge)) {
+      if (watchedIds.has(edge.source)) neighborIds.add(edge.target);
+      if (watchedIds.has(edge.target)) neighborIds.add(edge.source);
+    } else if (edge.kind === "applies_to") {
+      if (watchedIds.has(edge.target)) {
+        followedLensIds.add(edge.source);
+        const recordId = lensRecordByNode.get(edge.source);
+        if (recordId) followedLensIds.add(recordId);
+      } else if (watchedIds.has(edge.source)) {
+        followedLensIds.add(edge.target);
+        const recordId = lensRecordByNode.get(edge.target);
+        if (recordId) followedLensIds.add(recordId);
+      }
+    }
+  }
+  return { watchedIds, neighborIds, followedLensIds };
+}
+
+/** Whether a change row belongs in the followed-asset digest. */
+export function isFollowedWhatsNewRow(row: WhatsNewRow, neighborhood: FollowedNeighborhood): boolean {
+  if (!neighborhood.watchedIds.size) return true;
+  if (row.kind === "name") {
+    const id = row.nameId ?? row.node?.id;
+    return !!id && (neighborhood.watchedIds.has(id) || neighborhood.neighborIds.has(id));
+  }
+  if (row.kind === "fact") {
+    if (row.node?.id && neighborhood.watchedIds.has(row.node.id)) return true;
+    if (row.factSubjectIds?.some((id) => neighborhood.watchedIds.has(id))) return true;
+    if (row.edge && (neighborhood.watchedIds.has(row.edge.source) || neighborhood.watchedIds.has(row.edge.target))) return true;
+    return false;
+  }
+  if (row.kind === "relationship" || row.kind === "conflict") {
+    if (row.edge && (neighborhood.watchedIds.has(row.edge.source) || neighborhood.watchedIds.has(row.edge.target))) return true;
+    if (row.node?.id && neighborhood.watchedIds.has(row.node.id)) return true;
+    return false;
+  }
+  if (row.kind === "ended" || row.kind === "reopened" || row.kind === "disagree") {
+    if (row.edge) return neighborhood.watchedIds.has(row.edge.source) || neighborhood.watchedIds.has(row.edge.target);
+    if (row.node?.id) return neighborhood.watchedIds.has(row.node.id);
+    // Ended/disputed claims that are absent from the live overview cannot be proven unfollowed; keep high-signal truth updates visible.
+    return true;
+  }
+  if (row.kind === "superseded" || row.kind === "method" || row.kind === "principle") return true;
+  if (row.recordId && neighborhood.followedLensIds.has(row.recordId)) return true;
+  if (row.node?.id && neighborhood.followedLensIds.has(row.node.id)) return true;
+  return false;
+}
+
+/**
+ * Partition What's new rows into followed-asset digest rows vs remaining World rows.
+ * When no entity is followed, every row stays in `followed` so the drawer never opens empty.
+ */
+export function partitionWhatsNew(rows: readonly WhatsNewRow[], map: KnowledgeMap | null | undefined) {
+  const neighborhood = followedNeighborhood(map);
+  if (!neighborhood.watchedIds.size) {
+    return { hasFollowed: false, followed: [...rows], other: [] as WhatsNewRow[] };
+  }
+  const followed: WhatsNewRow[] = [];
+  const other: WhatsNewRow[] = [];
+  for (const row of rows) {
+    if (isFollowedWhatsNewRow(row, neighborhood)) followed.push(row);
+    else other.push(row);
+  }
+  return { hasFollowed: true, followed, other };
+}
+
+export type GrowthLoad = {
+  status: "loading" | "done" | "failed";
+  events: GrowthEvent[];
+  hasMore: boolean;
+  loadingMore: boolean;
+};
+
+async function fetchGrowthBatch(
+  bridge: LoupistBridge,
+  loupistId: string,
+  sinceMs: number | undefined,
+  untilMs: number | undefined,
+  revisionId: string | null | undefined,
+  startCursor: string | undefined,
+  isCurrent: () => boolean,
+  maxEvents = MAX_GROWTH_BATCH_EVENTS,
+) {
+  const batch: GrowthEvent[] = [];
+  let cursor = startCursor;
+  let pages = 0;
+  do {
+    const result = await bridge.knowledgeGrowthEvents({
+      loupistId,
+      sinceMs,
+      untilMs,
+      worldRevisionId: revisionId ?? undefined,
+      limit: GROWTH_PAGE_LIMIT,
+      cursor,
+    });
+    if (!isCurrent()) return { events: [] as GrowthEvent[], nextCursor: undefined as string | undefined };
+    batch.push(...result.events);
+    pages += 1;
+    const next = result.nextCursor ?? undefined;
+    if (next !== undefined && next === cursor) throw new Error("Growth event cursor did not advance");
+    cursor = next;
+  } while (cursor && batch.length < maxEvents && pages < MAX_GROWTH_BATCH_PAGES);
+  return { events: batch, nextCursor: cursor };
+}
+
+/**
+ * Growth events since `since` (all of them when undefined); `enabled` false skips the read.
+ * Bounds each fetch batch at 20,000 events (4 full pages) and exposes `loadMore` when more exist.
+ */
+export function useGrowthSince(
+  bridge: LoupistBridge,
+  loupistId: string,
+  since: number | undefined,
+  enabled: boolean,
+  untilMs?: number,
+  revisionId?: string | null,
+  advance?: () => void,
+  maxBatchEvents = MAX_GROWTH_BATCH_EVENTS,
+): GrowthLoad & { retry: () => void; loadMore: () => void } {
   const key = `${loupistId}:${since ?? "all"}`;
   const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<GrowthLoad & { key: string }>({ key, status: "loading", events: [] });
+  const [state, setState] = useState<GrowthLoad & { key: string; nextCursor?: string }>({
+    key,
+    status: "loading",
+    events: [],
+    hasMore: false,
+    loadingMore: false,
+  });
   useEffect(() => {
     if (!enabled) return;
     let current = true;
-    setState(previous => previous.key === key && previous.status === "done" ? previous : { key, status: "loading", events: [] });
+    setState(previous => previous.key === key && previous.status === "done"
+      ? previous
+      : { key, status: "loading", events: [], hasMore: false, loadingMore: false });
     void readWithWorldRetry(async () => {
-      const sinceMs = since === undefined ? undefined : Math.max(0, Math.floor(since)) + 1;
-      if (sinceMs !== undefined && untilMs !== undefined && sinceMs > untilMs) return [];
-      const all: GrowthEvent[] = [];
-      let cursor: string | undefined;
-      // A publication can start on one page and end on another. Publish the
-      // list once all pages for this pinned revision have been collected.
-      do {
-        const result = await bridge.knowledgeGrowthEvents({ loupistId, sinceMs, untilMs, worldRevisionId: revisionId ?? undefined, limit: 5000, cursor });
-        if (!current) return [];
-        all.push(...result.events);
-        const next = result.nextCursor ?? undefined;
-        if (next !== undefined && next === cursor) throw new Error("Growth event cursor did not advance");
-        cursor = next;
-      } while (cursor);
-      return all;
-    }, () => current).then((events) => { if (current) setState({ key, status: "done", events }); })
-      .catch(cause => {
-        if (!current) return;
-        if (advance && commandErrorCode(cause) === "conflict") advance();
-        else setState({ key, status: "failed", events: [] });
-      });
+      const startMs = since === undefined ? undefined : Math.max(0, Math.floor(since)) + 1;
+      if (startMs !== undefined && untilMs !== undefined && startMs > untilMs) {
+        return { events: [] as GrowthEvent[], nextCursor: undefined as string | undefined };
+      }
+      return fetchGrowthBatch(bridge, loupistId, startMs, untilMs, revisionId, undefined, () => current, maxBatchEvents);
+    }, () => current).then(({ events, nextCursor }) => {
+      if (current) setState({ key, status: "done", events, hasMore: !!nextCursor, loadingMore: false, nextCursor });
+    }).catch(cause => {
+      if (!current) return;
+      if (advance && commandErrorCode(cause) === "conflict") advance();
+      else setState({ key, status: "failed", events: [], hasMore: false, loadingMore: false });
+    });
     return () => { current = false; };
-  }, [bridge, loupistId, key, since, enabled, attempt, untilMs, revisionId, advance]);
-  const load = state.key === key ? state : { status: "loading" as const, events: [] };
-  return { status: load.status, events: load.events, retry: () => setAttempt((value) => value + 1) };
+  }, [bridge, loupistId, key, since, enabled, attempt, untilMs, revisionId, advance, maxBatchEvents]);
+
+  const loadMore = useCallback(() => {
+    if (state.key !== key || state.status !== "done" || !state.nextCursor || state.loadingMore) return;
+    const startCursor = state.nextCursor;
+    const startMs = since === undefined ? undefined : Math.max(0, Math.floor(since)) + 1;
+    setState(previous => previous.key === key ? { ...previous, loadingMore: true } : previous);
+    void readWithWorldRetry(
+      () => fetchGrowthBatch(bridge, loupistId, startMs, untilMs, revisionId, startCursor, () => true, maxBatchEvents),
+      () => true,
+    ).then(({ events, nextCursor }) => {
+      setState(previous => previous.key !== key ? previous : {
+        ...previous,
+        events: [...previous.events, ...events],
+        hasMore: !!nextCursor,
+        loadingMore: false,
+        nextCursor,
+      });
+    }).catch(cause => {
+      if (advance && commandErrorCode(cause) === "conflict") advance();
+      else setState(previous => previous.key === key ? { ...previous, loadingMore: false } : previous);
+    });
+  }, [advance, bridge, key, loupistId, maxBatchEvents, revisionId, since, state.key, state.loadingMore, state.nextCursor, state.status, untilMs]);
+
+  const load = state.key === key
+    ? state
+    : { status: "loading" as const, events: [], hasMore: false, loadingMore: false };
+  return {
+    status: load.status,
+    events: load.events,
+    hasMore: load.hasMore,
+    loadingMore: load.loadingMore,
+    loadMore,
+    retry: () => setAttempt((value) => value + 1),
+  };
 }

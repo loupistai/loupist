@@ -52,6 +52,7 @@ fn every_reader() -> Vec<WorldReader> {
         WorldReader::LensPage,
         WorldReader::ChangeFeed,
         WorldReader::CentreNode,
+        WorldReader::WorldQuery,
         WorldReader::Map,
         WorldReader::SearchHits,
     ];
@@ -60,6 +61,7 @@ fn every_reader() -> Vec<WorldReader> {
             WorldReader::LensPage
             | WorldReader::ChangeFeed
             | WorldReader::CentreNode
+            | WorldReader::WorldQuery
             | WorldReader::Map
             | WorldReader::SearchHits => {}
         }
@@ -178,6 +180,28 @@ fn rows() -> Vec<Row> {
             built,
             ToolMethod::WorldRead,
             json!({"scope": "world", "recordId": built.world, "centerNodeId": "node-c0"}),
+        ))
+    }));
+    rows.push(row("knowledge_world_query.search", WorldReader::WorldQuery, |built| {
+        let mut pages = Vec::new();
+        for query in [
+            json!({"loupistId": LOUPIST, "recordId": built.world, "revisionId": "", "search": SEARCH_WORD, "nodeLimit": 8, "edgeLimit": 8}),
+            json!({"loupistId": LOUPIST, "recordId": built.world, "revisionId": "", "search": "node-missing-xyz", "nodeLimit": 8}),
+            json!({"loupistId": LOUPIST, "recordId": built.world, "revisionId": "", "kinds": ["person"], "nodeLimit": 8, "edgeLimit": 2}),
+            json!({"loupistId": LOUPIST, "recordId": built.world, "revisionId": "", "edgeLimit": 2}),
+        ] {
+            pages.push(serialized(super::world_query(
+                &built.state,
+                serde_json::from_value(query).unwrap(),
+            )));
+        }
+        Some(pages.join("\n"))
+    }));
+    rows.push(row("world_read.search", WorldReader::WorldQuery, |built| {
+        Some(tool(
+            built,
+            ToolMethod::WorldRead,
+            json!({"scope": "world", "recordId": built.world, "search": SEARCH_WORD, "nodeLimit": 8}),
         ))
     }));
     rows

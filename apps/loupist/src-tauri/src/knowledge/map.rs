@@ -1,12 +1,14 @@
 //! A deterministic, read-only projection of World, Lens and factual user context.
-use std::collections::{BTreeMap, BTreeSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 
-use rusqlite::{OptionalExtension, Transaction};
+use rusqlite::{params, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
 use super::identity::match_items;
 use super::{
-    model::validate_loupist_id, ClaimStatus, KnowledgeError, KnowledgeResult, WorldSnapshotBody,
+    model::validate_loupist_id, ClaimStatus, GraphClaim, GraphNode, KnowledgeError,
+    KnowledgeResult, WorldSnapshotBody,
 };
 use crate::store::user_context::{MapContext, MapContextItem};
 
@@ -181,25 +183,6 @@ fn query(
     query_as_of(tx, request, context, None)
 }
 
-/// The nodes and claims of the head World, which is all the map reads of it:
-/// from the World tables when they mirror the head, else from the snapshot.
-fn head_nodes_and_claims(
-    tx: &Transaction<'_>,
-    record_id: &str,
-    revision_id: &str,
-) -> KnowledgeResult<WorldSnapshotBody> {
-    if super::world::reads::mirrors(tx, super::world::reads::Reader::Map, record_id, revision_id)? {
-        return Ok(WorldSnapshotBody {
-            nodes: super::world::reads::nodes(tx, record_id)?,
-            claims: super::world::reads::claims(tx, record_id)?,
-            annotations: Vec::new(),
-            relation_vocabulary: Vec::new(),
-            temporal: Default::default(),
-        });
-    }
-    Ok(super::world_store::load_body(tx, record_id, super::world_store::Tier::All)?.1)
-}
-
 pub(super) fn query_as_of(
     tx: &Transaction<'_>,
     request: &KnowledgeMapQuery,
@@ -207,7 +190,6 @@ pub(super) fn query_as_of(
     as_of: Option<MapAsOf<'_>>,
 ) -> KnowledgeResult<KnowledgeMap> {
     validate_loupist_id(&request.loupist_id)?;
-    let recorded = |at: i64| as_of.as_ref().is_none_or(|as_of| (as_of.recorded)(at));
     let limit = request.max_nodes.unwrap_or(1000);
     if !(1..=1500).contains(&limit) {
         return Err(KnowledgeError::Invalid(
@@ -223,34 +205,82 @@ pub(super) fn query_as_of(
          WHERE record.owner_loupist_id=?1 AND record.kind='world' ORDER BY record.record_id LIMIT 1",
         [loupist], |row| Ok((row.get::<_,String>(0)?, row.get::<_,String>(1)?, row.get::<_,i64>(2)?)),
     ).optional()?;
-    let body: Option<WorldSnapshotBody> = match (&as_of, &world) {
-        (Some(as_of), _) => Some(as_of.world.clone()),
+    if as_of.is_none() {
+        if let Some((revision, record, created_at_ms)) = &world {
+            if super::world::reads::mirrors(tx, super::world::reads::Reader::Map, record, revision)?
+            {
+                return query_overview_from_tables(
+                    tx,
+                    loupist,
+                    limit as usize,
+                    context,
+                    &extension,
+                    record,
+                    revision,
+                    *created_at_ms,
+                );
+            }
+        }
+    }
+    let (as_of_world, as_of_recorded, recorded_through_ms) = match as_of {
+        Some(as_of) => (
+            Some(as_of.world),
+            Some(as_of.recorded),
+            Some(as_of.recorded_through_ms),
+        ),
+        None => (None, None, None),
+    };
+    let is_as_of = as_of_recorded.is_some();
+    let recorded = |at: i64| as_of_recorded.is_none_or(|check| check(at));
+    let body: Option<WorldSnapshotBody> = match (as_of_world, &world) {
+        (Some(world_body), _) => Some(world_body),
         (None, None) => None,
-        (None, Some((revision, record, _))) => Some(head_nodes_and_claims(tx, record, revision)?),
+        (None, Some((_, record, _))) => {
+            Some(super::world_store::load_body(tx, record, super::world_store::Tier::All)?.1)
+        }
     };
     let mut generated = context
         .updated_at_ms
         .max(world.as_ref().map_or(0, |row| row.2));
     let mut first = BTreeMap::<(String, String), i64>::new();
-    let mut statement = tx.prepare("SELECT kind, CASE WHEN kind='lens_created' THEN record_id ELSE subject_id END, MIN(at_ms), MAX(at_ms) FROM knowledge_growth_events WHERE loupist_id=?1 GROUP BY kind, CASE WHEN kind='lens_created' THEN record_id ELSE subject_id END")?;
-    for row in statement.query_map([loupist], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, Option<String>>(1)?,
-            row.get::<_, i64>(2)?,
-            row.get::<_, i64>(3)?,
-        ))
-    })? {
-        let (kind, id, at, last) = row?;
-        // Under an as-of date a name or relationship was first seen when the
-        // projection says (its first reading of a Source known then), not
-        // when a Source published later first added it.
-        if !recorded(at) || (as_of.is_some() && kind != "lens_created") {
-            continue;
+    if is_as_of {
+        let mut statement = tx.prepare_cached(
+            "SELECT record_id, MIN(at_ms), MAX(at_ms)
+             FROM knowledge_growth_events
+             WHERE loupist_id=?1 AND kind='lens_created'
+             GROUP BY record_id",
+        )?;
+        for row in statement.query_map([loupist], |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })? {
+            let (id, at, last) = row?;
+            if !recorded(at) {
+                continue;
+            }
+            generated = generated.max(if recorded(last) { last } else { at });
+            if let Some(id) = id {
+                first.insert(("lens_created".into(), id), at);
+            }
         }
-        generated = generated.max(if recorded(last) { last } else { at });
-        if let Some(id) = id {
-            first.insert((kind, id), at);
+    } else {
+        let mut statement = tx.prepare("SELECT kind, CASE WHEN kind='lens_created' THEN record_id ELSE subject_id END, MIN(at_ms), MAX(at_ms) FROM knowledge_growth_events WHERE loupist_id=?1 GROUP BY kind, CASE WHEN kind='lens_created' THEN record_id ELSE subject_id END")?;
+        for row in statement.query_map([loupist], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })? {
+            let (kind, id, at, last) = row?;
+            generated = generated.max(last);
+            if let Some(id) = id {
+                first.insert((kind, id), at);
+            }
         }
     }
     let mut nodes = BTreeMap::<String, KnowledgeMapNode>::new();
@@ -382,12 +412,7 @@ pub(super) fn query_as_of(
         }
         generated = generated.max(updated).max(created);
         let learned = if kind == "method" {
-            super::learning::publication_for_visible_method(
-                tx,
-                loupist,
-                &id,
-                as_of.as_ref().map(|cutoff| cutoff.recorded_through_ms),
-            )?
+            super::learning::publication_for_visible_method(tx, loupist, &id, recorded_through_ms)?
         } else {
             None
         };
@@ -615,6 +640,18 @@ fn applications(
     nodes: &BTreeMap<String, KnowledgeMapNode>,
     generated: &mut i64,
 ) -> KnowledgeResult<(Vec<KnowledgeMapEdge>, u32)> {
+    applications_with_entity_check(tx, loupist, nodes, generated, |entity| {
+        nodes.get(entity).is_some_and(|n| n.kind == "entity")
+    })
+}
+
+fn applications_with_entity_check(
+    tx: &Transaction<'_>,
+    loupist: &str,
+    nodes: &BTreeMap<String, KnowledgeMapNode>,
+    generated: &mut i64,
+    is_entity: impl Fn(&str) -> bool,
+) -> KnowledgeResult<(Vec<KnowledgeMapEdge>, u32)> {
     let mut pairs = BTreeMap::<(String, String), BTreeMap<String, i64>>::new();
     let mut cited = tx.prepare("SELECT record_id,node_id,COALESCE(turn_id,''),created_at_ms FROM knowledge_lens_anchors WHERE loupist_id=?1 AND node_id IS NOT NULL AND role IN ('applied','subject') ORDER BY record_id,node_id,turn_id")?;
     for row in cited.query_map([loupist], |r| {
@@ -629,7 +666,7 @@ fn applications(
         if nodes
             .get(&lens)
             .is_some_and(|n| n.kind.starts_with("lens_") && n.kind != "lens_perspective")
-            && nodes.get(&entity).is_some_and(|n| n.kind == "entity")
+            && is_entity(&entity)
         {
             *generated = (*generated).max(at);
             pairs
@@ -660,6 +697,901 @@ fn applications(
         result.extend(edges);
     }
     Ok((result, total))
+}
+
+const SQL_IN_CHUNK: usize = 400;
+
+#[derive(Clone, Eq, PartialEq)]
+struct ClaimEdgeCandidate {
+    r_lo: usize,
+    r_hi: usize,
+    edge_id: String,
+    claim_id: String,
+    source: String,
+    target: String,
+    relation: String,
+    status: ClaimStatus,
+    recorded_at_ms: Option<i64>,
+}
+
+impl Ord for ClaimEdgeCandidate {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.r_lo, self.r_hi, self.edge_id.as_str()).cmp(&(
+            other.r_lo,
+            other.r_hi,
+            other.edge_id.as_str(),
+        ))
+    }
+}
+
+impl PartialOrd for ClaimEdgeCandidate {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn placeholders(start: usize, count: usize) -> String {
+    (start..start + count)
+        .map(|index| format!("?{index}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn load_world_nodes_by_ids(
+    tx: &Transaction<'_>,
+    record_id: &str,
+    ids: &[String],
+) -> KnowledgeResult<Vec<GraphNode>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut unique: Vec<&str> = ids.iter().map(String::as_str).collect();
+    unique.sort_unstable();
+    unique.dedup();
+    let mut nodes = Vec::with_capacity(unique.len());
+    for chunk in unique.chunks(SQL_IN_CHUNK) {
+        let sql = format!(
+            "SELECT body_json FROM knowledge_world_nodes
+             WHERE world_record_id = ?1 AND node_id IN ({})
+             ORDER BY node_id",
+            placeholders(2, chunk.len())
+        );
+        let mut stmt = tx.prepare(&sql)?;
+        let mut params_vec: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() + 1);
+        params_vec.push(&record_id);
+        for id in chunk {
+            params_vec.push(id);
+        }
+        let rows = stmt.query_map(rusqlite::params_from_iter(params_vec), |row| {
+            row.get::<_, String>(0)
+        })?;
+        for row in rows {
+            nodes.push(super::canonical::from_json(&row?)?);
+        }
+    }
+    Ok(nodes)
+}
+
+fn batch_first_seen(
+    tx: &Transaction<'_>,
+    loupist: &str,
+    kind: &str,
+    ids: &[&str],
+) -> KnowledgeResult<HashMap<String, i64>> {
+    let mut out = HashMap::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    for chunk in ids.chunks(SQL_IN_CHUNK) {
+        let sql = format!(
+            "SELECT subject_id, MIN(at_ms)
+             FROM knowledge_growth_events
+             WHERE loupist_id = ?1 AND kind = ?2 AND subject_id IN ({})
+             GROUP BY subject_id",
+            placeholders(3, chunk.len())
+        );
+        let mut stmt = tx.prepare(&sql)?;
+        let mut params_vec: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() + 2);
+        params_vec.push(&loupist);
+        params_vec.push(&kind);
+        for id in chunk {
+            params_vec.push(id);
+        }
+        let rows = stmt.query_map(rusqlite::params_from_iter(params_vec), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        for row in rows {
+            let (id, at) = row?;
+            out.insert(id, at);
+        }
+    }
+    Ok(out)
+}
+
+fn expand_incident_claims(
+    tx: &Transaction<'_>,
+    record_id: &str,
+    node_id: &str,
+    rank_of: &HashMap<&str, usize>,
+    seen_claims: &mut HashSet<String>,
+) -> KnowledgeResult<Vec<ClaimEdgeCandidate>> {
+    let mut stmt = tx.prepare_cached(
+        "SELECT c.claim_id, c.relation, c.status, c.recorded_at_ms,
+                c.source_node_id, c.target_node_id, c.endpoint_count
+         FROM (
+             SELECT DISTINCT claim_id
+             FROM knowledge_world_claim_endpoints INDEXED BY knowledge_world_claim_endpoints_by_node
+             WHERE world_record_id = ?1 AND node_id = ?2
+         ) ep
+         CROSS JOIN knowledge_world_claims c
+         WHERE c.world_record_id = ?1 AND c.claim_id = ep.claim_id AND c.endpoint_count > 1",
+    )?;
+    let mut body_stmt = tx.prepare_cached(
+        "SELECT body_json FROM knowledge_world_claims WHERE world_record_id = ?1 AND claim_id = ?2",
+    )?;
+    let mut out = Vec::new();
+    let mut rows = stmt.query(params![record_id, node_id])?;
+    while let Some(row) = rows.next()? {
+        let claim_id: String = row.get(0)?;
+        if !seen_claims.insert(claim_id.clone()) {
+            continue;
+        }
+        let relation: String = row.get(1)?;
+        let status = ClaimStatus::parse(&row.get::<_, String>(2)?)?;
+        let recorded_at_ms: Option<i64> = row.get(3)?;
+        let source_node_id: Option<String> = row.get(4)?;
+        let target_node_id: Option<String> = row.get(5)?;
+        let endpoint_count: i64 = row.get(6)?;
+        if endpoint_count == 2 {
+            if let (Some(source), Some(target)) = (source_node_id, target_node_id) {
+                let mut r = [
+                    rank_of.get(source.as_str()).copied().unwrap_or(usize::MAX),
+                    rank_of.get(target.as_str()).copied().unwrap_or(usize::MAX),
+                ];
+                r.sort_unstable();
+                out.push(ClaimEdgeCandidate {
+                    r_lo: r[0],
+                    r_hi: r[1],
+                    edge_id: claim_id.clone(),
+                    claim_id,
+                    source,
+                    target,
+                    relation,
+                    status,
+                    recorded_at_ms,
+                });
+            }
+        } else {
+            let body_json: String =
+                body_stmt.query_row(params![record_id, &claim_id], |r| r.get(0))?;
+            let claim: GraphClaim = super::canonical::from_json(&body_json)?;
+            let endpoints: BTreeSet<&str> = claim
+                .endpoints
+                .iter()
+                .map(|end| end.node_id.as_str())
+                .collect();
+            if let Some(first) = claim.endpoints.first() {
+                let targets: Vec<&str> = endpoints
+                    .into_iter()
+                    .filter(|id| *id != first.node_id.as_str())
+                    .collect();
+                for target in &targets {
+                    let edge_id = if targets.len() == 1 {
+                        claim.id.clone()
+                    } else {
+                        format!("{}:{}", claim.id, serde_json::to_string(target)?)
+                    };
+                    let mut r = [
+                        rank_of
+                            .get(first.node_id.as_str())
+                            .copied()
+                            .unwrap_or(usize::MAX),
+                        rank_of.get(*target).copied().unwrap_or(usize::MAX),
+                    ];
+                    r.sort_unstable();
+                    out.push(ClaimEdgeCandidate {
+                        r_lo: r[0],
+                        r_hi: r[1],
+                        edge_id,
+                        claim_id: claim.id.clone(),
+                        source: first.node_id.clone(),
+                        target: (*target).to_owned(),
+                        relation: claim.relation.clone(),
+                        status: claim.status,
+                        recorded_at_ms: claim.recorded_at_ms,
+                    });
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn query_overview_from_tables(
+    tx: &Transaction<'_>,
+    loupist: &str,
+    limit: usize,
+    context: &MapContext,
+    extension: &super::world_schema::WorldExtension,
+    record_id: &str,
+    revision_id: &str,
+    world_created_at_ms: i64,
+) -> KnowledgeResult<KnowledgeMap> {
+    let mut generated = context.updated_at_ms.max(world_created_at_ms);
+    if let Some(max_growth) = tx.query_row(
+        "SELECT MAX(at_ms) FROM knowledge_growth_events WHERE loupist_id = ?1",
+        [loupist],
+        |row| row.get::<_, Option<i64>>(0),
+    )? {
+        generated = generated.max(max_growth);
+    }
+    {
+        let mut newer_claims = tx.prepare_cached(
+            "SELECT claim_id, recorded_at_ms
+             FROM knowledge_world_claims
+             WHERE world_record_id = ?1 AND recorded_at_ms > ?2
+             ORDER BY recorded_at_ms DESC",
+        )?;
+        let mut has_event = tx.prepare_cached(
+            "SELECT EXISTS(
+                 SELECT 1 FROM knowledge_growth_events
+                 WHERE loupist_id = ?1 AND kind = 'claim_added' AND subject_id = ?2
+             )",
+        )?;
+        let mut rows = newer_claims.query(params![record_id, generated])?;
+        while let Some(row) = rows.next()? {
+            let claim_id: String = row.get(0)?;
+            let recorded_at: i64 = row.get(1)?;
+            let exists: bool = has_event.query_row(params![loupist, &claim_id], |r| r.get(0))?;
+            if !exists {
+                generated = generated.max(recorded_at);
+                break;
+            }
+        }
+    }
+
+    // 1. Load entity ranking from covering degree index (no body_json read).
+    let ranked: Vec<(String, u32)> = {
+        let mut stmt = tx.prepare_cached(
+            "SELECT node_id, degree
+             FROM knowledge_world_nodes
+             WHERE world_record_id = ?1
+             ORDER BY degree DESC, node_id ASC",
+        )?;
+        let rows = stmt
+            .query_map([record_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        rows
+    };
+    let entity_total = ranked.len() as u32;
+    let rank_of: HashMap<&str, usize> = ranked
+        .iter()
+        .enumerate()
+        .map(|(index, (id, _))| (id.as_str(), index))
+        .collect();
+    let claim_total: u32 = tx.query_row(
+        "SELECT COALESCE(SUM(endpoint_count - 1), 0)
+         FROM knowledge_world_claims
+         WHERE world_record_id = ?1 AND endpoint_count > 1",
+        [record_id],
+        |row| row.get(0),
+    )?;
+    let fact_total: u32 = tx.query_row(
+        "SELECT COUNT(*)
+         FROM knowledge_world_claims
+         WHERE world_record_id = ?1 AND endpoint_count = 1",
+        [record_id],
+        |row| row.get(0),
+    )?;
+
+    // 2. Match watchlist using covering identity_keys index and hydrate only candidates.
+    let (watched, unmatched_watchlist) = if context.watchlist.is_empty() {
+        (BTreeSet::new(), Vec::new())
+    } else {
+        let mut needles = HashSet::<String>::new();
+        for item in &context.watchlist {
+            let sym = super::identity::normalized(&item.symbol);
+            if !sym.is_empty() {
+                needles.insert(sym);
+            }
+            if let Some(name) = item.display_name.as_deref() {
+                let norm = super::identity::normalized(name);
+                if !norm.is_empty() {
+                    needles.insert(norm);
+                }
+            }
+        }
+        let mut candidate_ids = Vec::new();
+        if !needles.is_empty() {
+            let mut stmt = tx.prepare_cached(
+                "SELECT node_id, identity_keys
+                 FROM knowledge_world_nodes
+                 WHERE world_record_id = ?1",
+            )?;
+            let mut rows = stmt.query([record_id])?;
+            while let Some(row) = rows.next()? {
+                let keys: String = row.get(1)?;
+                if keys
+                    .split(crate::store::upgrade::knowledge_17_to_18::FIELD_SEP)
+                    .any(|token| needles.contains(token))
+                {
+                    candidate_ids.push(row.get::<_, String>(0)?);
+                }
+            }
+        }
+        let mut candidates = load_world_nodes_by_ids(tx, record_id, &candidate_ids)?;
+        super::world_entity_corrections::authenticate_world(tx, record_id, &mut candidates)?;
+        match_items(&context.watchlist, &candidates)
+    };
+
+    // 3. Load Lens & Journal nodes and non-claim edges (lens_link, about, applies_to).
+    let mut lens_first = BTreeMap::<String, i64>::new();
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT record_id, MIN(at_ms)
+             FROM knowledge_growth_events
+             WHERE loupist_id = ?1 AND kind = 'lens_created' AND record_id IS NOT NULL
+             GROUP BY record_id",
+        )?;
+        for row in stmt.query_map([loupist], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })? {
+            let (id, at) = row?;
+            lens_first.insert(id, at);
+        }
+    }
+    let mut non_entity_nodes = BTreeMap::<String, KnowledgeMapNode>::new();
+    let mut non_claim_edges = Vec::new();
+    let removed = super::memory_controls::load(tx, loupist)?.removed;
+    {
+        let mut statement = tx.prepare("SELECT m.record_id,m.title,m.archived_at_ms,r.created_at_ms,m.updated_at_ms,m.kind FROM knowledge_lens_metadata m JOIN knowledge_records r ON r.record_id=m.record_id WHERE m.loupist_id=?1 AND r.owner_loupist_id=?1 ORDER BY m.record_id")?;
+        for row in statement.query_map([loupist], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, String>(5)?,
+            ))
+        })? {
+            let (id, label, archived, created, updated, kind) = row?;
+            if removed.contains(&id) {
+                continue;
+            }
+            generated = generated.max(updated).max(created);
+            let learned = if kind == "method" {
+                super::learning::publication_for_visible_method(tx, loupist, &id, None)?
+            } else {
+                None
+            };
+            non_entity_nodes.insert(
+                id.clone(),
+                KnowledgeMapNode {
+                    origin: None,
+                    id: id.clone(),
+                    kind: format!("lens_{kind}"),
+                    label,
+                    local_names: Vec::new(),
+                    entity_kind: None,
+                    category_override: None,
+                    kind_labels: None,
+                    degree: 0,
+                    first_seen_at_ms: Some(lens_first.get(&id).copied().unwrap_or(created)),
+                    record_id: Some(id),
+                    archived: Some(archived.is_some()),
+                    watched: false,
+                    learned_at_ms: learned.as_ref().map(|v| v.finished_at_ms),
+                    learned_rationale: learned.as_ref().map(|v| v.rationale.clone()),
+                    learning_publication: learned,
+                },
+            );
+        }
+    }
+    {
+        let mut statement = tx.prepare("SELECT source_record_id,target_record_id FROM knowledge_lens_links WHERE loupist_id=?1 ORDER BY source_record_id,target_record_id")?;
+        for row in statement.query_map([loupist], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })? {
+            let (source, target) = row?;
+            if non_entity_nodes.contains_key(&source) && non_entity_nodes.contains_key(&target) {
+                non_claim_edges.push(edge("lens_link", &source, &target));
+            }
+        }
+    }
+    for journal in super::journal::list(tx, loupist)?
+        .into_iter()
+        .filter(|j| !j.archived)
+    {
+        generated = generated.max(journal.updated_at_ms);
+        for entity in &journal.entities {
+            if rank_of.contains_key(entity.as_str()) && !non_entity_nodes.contains_key(entity) {
+                let mut about = edge("about", &journal.journal_id, entity);
+                about.first_seen_at_ms = Some(journal.created_at_ms);
+                non_claim_edges.push(about);
+            }
+        }
+        non_entity_nodes.insert(
+            journal.journal_id.clone(),
+            KnowledgeMapNode {
+                id: journal.journal_id.clone(),
+                kind: "journal".into(),
+                label: journal.judgment,
+                local_names: Vec::new(),
+                origin: None,
+                entity_kind: None,
+                category_override: None,
+                kind_labels: None,
+                degree: 0,
+                first_seen_at_ms: Some(journal.created_at_ms),
+                record_id: Some(journal.journal_id),
+                archived: Some(false),
+                watched: false,
+                learned_at_ms: None,
+                learned_rationale: None,
+                learning_publication: None,
+            },
+        );
+    }
+    let (applications, application_total) =
+        applications_with_entity_check(tx, loupist, &non_entity_nodes, &mut generated, |entity| {
+            rank_of.contains_key(entity) && !non_entity_nodes.contains_key(entity)
+        })?;
+    non_claim_edges.extend(applications);
+    let mut extra_entity_degree = HashMap::<String, u32>::new();
+    for e in &non_claim_edges {
+        for id in BTreeSet::from([e.source.as_str(), e.target.as_str()]) {
+            if let Some(node) = non_entity_nodes.get_mut(id) {
+                node.degree += 1;
+            } else if rank_of.contains_key(id) {
+                *extra_entity_degree.entry(id.to_owned()).or_default() += 1;
+            }
+        }
+    }
+
+    // 4. Compute exact per-kind totals without materializing all World nodes/claims.
+    let mut counts = BTreeMap::new();
+    for kind in [
+        "entity",
+        "lens_perspective",
+        "lens_method",
+        "lens_principle",
+        "lens_subject",
+        "lens_idea",
+        "claim",
+        "fact",
+        "lens_link",
+        "applies_to",
+        "journal",
+        "about",
+    ] {
+        let total = match kind {
+            "entity" => entity_total,
+            "claim" => claim_total,
+            "fact" => fact_total,
+            "applies_to" => application_total,
+            _ => {
+                (non_entity_nodes.values().filter(|n| n.kind == kind).count()
+                    + non_claim_edges.iter().filter(|e| e.kind == kind).count())
+                    as u32
+            }
+        };
+        counts.insert(
+            kind.into(),
+            KnowledgeMapCount {
+                total,
+                shown: 0,
+                truncated: false,
+            },
+        );
+    }
+
+    // 5. Select up to `limit` nodes and up to 2,000 claims in exact `(rank(e), e.id)` order.
+    let mut chosen = BTreeSet::new();
+    for id in &watched {
+        if chosen.len() < limit {
+            chosen.insert(id.clone());
+        }
+    }
+    for kind in [
+        "lens_perspective",
+        "lens_principle",
+        "lens_method",
+        "lens_subject",
+        "lens_idea",
+        "journal",
+    ] {
+        for node in non_entity_nodes.values().filter(|n| n.kind == kind) {
+            if chosen.len() < limit {
+                chosen.insert(node.id.clone());
+            }
+        }
+    }
+
+    let mut seen_claims = HashSet::<String>::new();
+    let mut deferred = BTreeMap::<usize, Vec<ClaimEdgeCandidate>>::new();
+    let mut selected_claims = Vec::<ClaimEdgeCandidate>::new();
+    let mut r_done: Option<usize> = None;
+
+    // Phase A: sweep hubs in degree rank order while at least 2 slots remain.
+    for (r, (node_id, _)) in ranked.iter().enumerate() {
+        if selected_claims.len() == 2000 || chosen.len() + 2 > limit {
+            break;
+        }
+        let mut batch = deferred.remove(&r).unwrap_or_default();
+        for cand in expand_incident_claims(tx, record_id, node_id, &rank_of, &mut seen_claims)? {
+            if cand.r_lo == r {
+                batch.push(cand);
+            } else if cand.r_lo > r {
+                deferred.entry(cand.r_lo).or_default().push(cand);
+            }
+        }
+        batch.sort();
+        for cand in batch {
+            if selected_claims.len() == 2000 {
+                break;
+            }
+            let added: BTreeSet<&str> = [cand.source.as_str(), cand.target.as_str()]
+                .into_iter()
+                .filter(|id| {
+                    !chosen.contains(*id)
+                        && (rank_of.contains_key(*id) || non_entity_nodes.contains_key(*id))
+                })
+                .collect();
+            if chosen.len() + added.len() <= limit {
+                for id in added {
+                    chosen.insert(id.to_owned());
+                }
+                selected_claims.push(cand);
+            }
+        }
+        r_done = Some(r);
+    }
+
+    // Phase B: when <= 1 node slot remains, every acceptable remaining edge must touch `chosen`.
+    if selected_claims.len() < 2000 && chosen.len() + 2 > limit {
+        let mut heap = BinaryHeap::<Reverse<ClaimEdgeCandidate>>::new();
+        let after_r = |r_lo: usize| r_done.is_none_or(|rd| r_lo > rd);
+        let touches_chosen = |cand: &ClaimEdgeCandidate, chosen: &BTreeSet<String>| {
+            if chosen.len() >= limit {
+                chosen.contains(&cand.source) && chosen.contains(&cand.target)
+            } else {
+                chosen.contains(&cand.source) || chosen.contains(&cand.target)
+            }
+        };
+        for (_, items) in deferred {
+            for cand in items {
+                if after_r(cand.r_lo) && touches_chosen(&cand, &chosen) {
+                    heap.push(Reverse(cand));
+                }
+            }
+        }
+        let unvisited_chosen: Vec<String> = chosen
+            .iter()
+            .filter(|id| rank_of.get(id.as_str()).is_some_and(|rank| after_r(*rank)))
+            .cloned()
+            .collect();
+        for node_id in &unvisited_chosen {
+            for cand in expand_incident_claims(tx, record_id, node_id, &rank_of, &mut seen_claims)?
+            {
+                if after_r(cand.r_lo) && touches_chosen(&cand, &chosen) {
+                    heap.push(Reverse(cand));
+                }
+            }
+        }
+        while selected_claims.len() < 2000 {
+            let Some(Reverse(cand)) = heap.pop() else {
+                break;
+            };
+            let added: Vec<String> = [cand.source.as_str(), cand.target.as_str()]
+                .into_iter()
+                .filter(|id| {
+                    !chosen.contains(*id)
+                        && (rank_of.contains_key(*id) || non_entity_nodes.contains_key(*id))
+                })
+                .map(str::to_owned)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            if chosen.len() + added.len() <= limit {
+                let mut newly_added = None;
+                for id in added {
+                    if chosen.insert(id.clone()) && rank_of.contains_key(id.as_str()) {
+                        newly_added = Some(id);
+                    }
+                }
+                let accepted_key = (cand.r_lo, cand.r_hi, cand.edge_id.clone());
+                selected_claims.push(cand);
+                if let Some(new_node) = newly_added {
+                    // `chosen` just filled the final slot: any new edge through `new_node`
+                    // must have both endpoints in `chosen` and sort strictly after `accepted_key`.
+                    for extra in expand_incident_claims(
+                        tx,
+                        record_id,
+                        &new_node,
+                        &rank_of,
+                        &mut seen_claims,
+                    )? {
+                        if after_r(extra.r_lo)
+                            && chosen.contains(&extra.source)
+                            && chosen.contains(&extra.target)
+                            && (extra.r_lo, extra.r_hi, extra.edge_id.as_str())
+                                > (accepted_key.0, accepted_key.1, accepted_key.2.as_str())
+                        {
+                            heap.push(Reverse(extra));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for (id, _) in &ranked {
+        if chosen.len() >= limit {
+            break;
+        }
+        chosen.insert(id.clone());
+    }
+
+    // 6. Query facts for chosen entities only (partial covering index, zero body_json parse).
+    let chosen_entity_ids: Vec<String> = chosen
+        .iter()
+        .filter(|id| rank_of.contains_key(id.as_str()) && !non_entity_nodes.contains_key(*id))
+        .cloned()
+        .collect();
+    let mut fact_candidates = Vec::<(String, String, String, ClaimStatus, Option<i64>)>::new();
+    for chunk in chosen_entity_ids.chunks(SQL_IN_CHUNK) {
+        let sql = format!(
+            "SELECT claim_id, source_node_id, relation, status, recorded_at_ms
+             FROM knowledge_world_claims
+             WHERE world_record_id = ?1 AND endpoint_count = 1 AND source_node_id IN ({})",
+            placeholders(2, chunk.len())
+        );
+        let mut stmt = tx.prepare(&sql)?;
+        let mut params_vec: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() + 1);
+        params_vec.push(&record_id);
+        for id in chunk {
+            params_vec.push(id);
+        }
+        let rows = stmt.query_map(rusqlite::params_from_iter(params_vec), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<i64>>(4)?,
+            ))
+        })?;
+        for row in rows {
+            let (claim_id, source, relation, status_str, recorded_at_ms) = row?;
+            fact_candidates.push((
+                claim_id,
+                source,
+                relation,
+                ClaimStatus::parse(&status_str)?,
+                recorded_at_ms,
+            ));
+        }
+    }
+
+    // 7. Batch-lookup claim_added first-seen times for selected claims and candidate facts.
+    let mut claim_ids_for_first: Vec<&str> = selected_claims
+        .iter()
+        .map(|c| c.claim_id.as_str())
+        .chain(fact_candidates.iter().map(|f| f.0.as_str()))
+        .collect();
+    claim_ids_for_first.sort_unstable();
+    claim_ids_for_first.dedup();
+    let claim_first = batch_first_seen(tx, loupist, "claim_added", &claim_ids_for_first)?;
+
+    let mut fact_edges: Vec<KnowledgeMapEdge> = fact_candidates
+        .into_iter()
+        .map(|(claim_id, source, relation, status, recorded_at_ms)| {
+            let at = claim_first.get(&claim_id).copied().or(recorded_at_ms);
+            let mut e = edge("fact", &source, &source);
+            e.id = claim_id;
+            e.relation = Some(relation);
+            e.status = Some(status);
+            e.first_seen_at_ms = at;
+            e
+        })
+        .collect();
+    fact_edges.sort_by(|a, b| {
+        Reverse(a.first_seen_at_ms)
+            .cmp(&Reverse(b.first_seen_at_ms))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    fact_edges.truncate(2000);
+
+    // 8. Hydrate only the <= `limit` chosen entities, their first-seen times, and custom origins.
+    let mut chosen_graph_nodes = load_world_nodes_by_ids(tx, record_id, &chosen_entity_ids)?;
+    super::world_entity_corrections::authenticate_world(tx, record_id, &mut chosen_graph_nodes)?;
+    let chosen_entity_refs: Vec<&str> = chosen_entity_ids.iter().map(String::as_str).collect();
+    let entity_first = batch_first_seen(tx, loupist, "entity_added", &chosen_entity_refs)?;
+    let missing_entity_first: Vec<&str> = chosen_entity_refs
+        .iter()
+        .copied()
+        .filter(|id| !entity_first.contains_key(*id))
+        .collect();
+    let mut incident_first = HashMap::<String, i64>::new();
+    for chunk in missing_entity_first.chunks(SQL_IN_CHUNK) {
+        let sql = format!(
+            "SELECT ep.node_id, MIN(c.recorded_at_ms)
+             FROM knowledge_world_claim_endpoints ep INDEXED BY knowledge_world_claim_endpoints_by_node
+             JOIN knowledge_world_claims c
+               ON c.world_record_id = ep.world_record_id AND c.claim_id = ep.claim_id
+             WHERE ep.world_record_id = ?1 AND ep.node_id IN ({}) AND c.recorded_at_ms IS NOT NULL
+             GROUP BY ep.node_id",
+            placeholders(2, chunk.len())
+        );
+        let mut stmt = tx.prepare(&sql)?;
+        let mut params_vec: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() + 1);
+        params_vec.push(&record_id);
+        for id in chunk {
+            params_vec.push(id);
+        }
+        let rows = stmt.query_map(rusqlite::params_from_iter(params_vec), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        for row in rows {
+            let (id, at) = row?;
+            incident_first.insert(id, at);
+        }
+    }
+
+    let mut custom_origins =
+        BTreeMap::<String, crate::custom_connections::taint::CustomOrigin>::new();
+    let mut origin_stmt = tx.prepare("SELECT p.span_id,s.origin_json FROM knowledge_source_spans p JOIN knowledge_sources s ON s.record_id=p.record_id JOIN knowledge_records r ON r.record_id=s.record_id WHERE r.owner_loupist_id=?1 AND s.origin_json IS NOT NULL ORDER BY p.span_id")?;
+    let origins = origin_stmt
+        .query_map([loupist], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .map(|row| {
+            let (span, json) = row?;
+            Ok((
+                span,
+                serde_json::from_str::<crate::custom_connections::taint::CustomOrigin>(&json)?,
+            ))
+        })
+        .collect::<KnowledgeResult<BTreeMap<_, _>>>()?;
+    if !origins.is_empty() && !chosen_entity_ids.is_empty() {
+        let span_keys: Vec<&str> = origins.keys().map(String::as_str).collect();
+        let chosen_set: HashSet<&str> = chosen_entity_ids.iter().map(String::as_str).collect();
+        let mut per_node_claim =
+            BTreeMap::<String, (String, crate::custom_connections::taint::CustomOrigin)>::new();
+        for chunk in span_keys.chunks(SQL_IN_CHUNK) {
+            let sql = format!(
+                "SELECT ep.node_id, ev.claim_id, ev.span_id
+                 FROM knowledge_world_claim_evidence ev
+                 JOIN knowledge_world_claim_endpoints ep
+                   ON ep.world_record_id = ev.world_record_id AND ep.claim_id = ev.claim_id
+                 WHERE ev.world_record_id = ?1 AND ev.span_id IN ({})
+                 ORDER BY ev.claim_id ASC",
+                placeholders(2, chunk.len())
+            );
+            let mut stmt = tx.prepare(&sql)?;
+            let mut params_vec: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() + 1);
+            params_vec.push(&record_id);
+            for span in chunk {
+                params_vec.push(span);
+            }
+            let rows = stmt.query_map(rusqlite::params_from_iter(params_vec), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (node_id, claim_id, span_id) = row?;
+                if !chosen_set.contains(node_id.as_str()) {
+                    continue;
+                }
+                let Some(origin) = origins.get(&span_id) else {
+                    continue;
+                };
+                match per_node_claim.get_mut(&node_id) {
+                    None => {
+                        per_node_claim.insert(node_id, (claim_id, origin.clone()));
+                    }
+                    Some((best_claim, best_origin)) => {
+                        if claim_id < *best_claim
+                            || (claim_id == *best_claim
+                                && origin.connection_id < best_origin.connection_id)
+                        {
+                            *best_claim = claim_id;
+                            *best_origin = origin.clone();
+                        }
+                    }
+                }
+            }
+        }
+        for (node_id, (_, origin)) in per_node_claim {
+            custom_origins.insert(node_id, origin);
+        }
+    }
+
+    // 9. Assemble final nodes & edges in exact deterministic order.
+    let mut final_nodes = BTreeMap::<String, KnowledgeMapNode>::new();
+    for node in chosen_graph_nodes {
+        let (category_override, kind_labels) = extension_marks(extension, &node.kind);
+        let claim_degree = rank_of
+            .get(node.id.as_str())
+            .map(|&index| ranked[index].1)
+            .unwrap_or(0);
+        let extra = extra_entity_degree.get(&node.id).copied().unwrap_or(0);
+        final_nodes.insert(
+            node.id.clone(),
+            KnowledgeMapNode {
+                origin: custom_origins.get(&node.id).cloned(),
+                id: node.id.clone(),
+                kind: "entity".into(),
+                label: node.name.clone(),
+                local_names: local_names(super::identity::spellings(&node).skip(1)),
+                entity_kind: Some(node.kind.clone()),
+                category_override,
+                kind_labels,
+                degree: claim_degree + extra,
+                first_seen_at_ms: entity_first
+                    .get(&node.id)
+                    .copied()
+                    .or_else(|| incident_first.get(&node.id).copied()),
+                record_id: None,
+                archived: None,
+                watched: watched.contains(&node.id),
+                learned_at_ms: None,
+                learned_rationale: None,
+                learning_publication: None,
+            },
+        );
+    }
+    for (id, node) in non_entity_nodes {
+        if chosen.contains(&id) {
+            final_nodes.insert(id, node);
+        }
+    }
+    let nodes: Vec<KnowledgeMapNode> = final_nodes.into_values().collect();
+    let mut edges: Vec<KnowledgeMapEdge> = non_claim_edges
+        .into_iter()
+        .filter(|e| chosen.contains(&e.source) && chosen.contains(&e.target))
+        .collect();
+    for cand in selected_claims {
+        if chosen.contains(&cand.source) && chosen.contains(&cand.target) {
+            let at = claim_first
+                .get(&cand.claim_id)
+                .copied()
+                .or(cand.recorded_at_ms);
+            let mut e = edge("claim", &cand.source, &cand.target);
+            e.id = cand.edge_id;
+            e.relation = Some(cand.relation);
+            e.status = Some(cand.status);
+            e.first_seen_at_ms = at;
+            edges.push(e);
+        }
+    }
+    edges.extend(fact_edges);
+    edges.sort_by(|a, b| (&a.kind, &a.id).cmp(&(&b.kind, &b.id)));
+    for node in &nodes {
+        counts.get_mut(&node.kind).expect("node kind").shown += 1;
+    }
+    for e in &edges {
+        counts.get_mut(&e.kind).expect("edge kind").shown += 1;
+    }
+    for count in counts.values_mut() {
+        count.truncated = count.shown < count.total;
+    }
+    Ok(KnowledgeMap {
+        nodes,
+        edges,
+        unmatched_watchlist,
+        counts,
+        world_revision_id: Some(revision_id.to_owned()),
+        generated_at_ms: generated,
+        as_of_report: None,
+    })
 }
 
 #[cfg(test)]
@@ -1071,5 +2003,597 @@ mod tests {
             .iter()
             .all(|name| name != "Hanbit" && name == name.trim()));
         assert!(names("method").is_empty());
+    }
+
+    /// Build a synthetic mirrored World matching the Item 131 audit fixture:
+    /// `node_count` entities, `claim_count` claims (80% relationships + 20% facts),
+    /// `followed_count` watched assets, and growth events (including `recent_names`
+    /// added within the past 7 days).
+    fn scale_fixture(
+        node_count: usize,
+        claim_count: usize,
+        followed_count: usize,
+        recent_names: usize,
+        recent_followed_claims: usize,
+    ) -> (Connection, String, String, MapContext, i64) {
+        let now_ms: i64 = 1_790_000_000_000;
+        let old_ms: i64 = now_ms - 30 * 86_400_000;
+        let recent_ms: i64 = now_ms - 2 * 86_400_000;
+        let world_id = format!("rec_{}", "a".repeat(32));
+        let rev_id = format!("rev_{}", "b".repeat(32));
+        let src_id = format!("rec_{}", "f".repeat(32));
+        let src_rev_id = format!("rev_{}", "e".repeat(32));
+        let cap_id = format!("cap_{}", "c".repeat(31));
+        let rep_id = format!("rep_{}", "d".repeat(31));
+        let span_old = format!("spn_{}", "1".repeat(32));
+        let span_new = format!("spn_{}", "2".repeat(32));
+
+        let mut nodes = Vec::with_capacity(node_count);
+        let mut watchlist = Vec::with_capacity(followed_count);
+        for i in 0..node_count {
+            let mut properties = BTreeMap::new();
+            let ticker = format!("SYM{i:04}");
+            if i < followed_count {
+                properties.insert("ticker".into(), json!(ticker));
+                watchlist.push(item(&ticker, Some(&format!("Followed Asset {i}"))));
+            }
+            nodes.push(GraphNode {
+                id: format!("n{i:05}"),
+                name: if i < followed_count {
+                    format!("Followed Asset {i}")
+                } else {
+                    format!("Entity {i} Holdings")
+                },
+                aliases: if i % 5 == 0 {
+                    vec![format!("자산{i}"), ticker]
+                } else {
+                    vec![ticker]
+                },
+                description: format!("Research entity profile {i}"),
+                kind: if i % 10 == 0 {
+                    "Person".into()
+                } else {
+                    "Organization".into()
+                },
+                source_role: "entity".into(),
+                properties,
+            });
+        }
+
+        let mut claims = Vec::with_capacity(claim_count);
+        for i in 0..claim_count {
+            let is_fact = i % 5 == 4;
+            let is_recent_followed = i < recent_followed_claims;
+            let src_idx = if is_recent_followed {
+                i % followed_count
+            } else if i < claim_count / 2 {
+                // Hub-heavy core so ranking exercises top-degree selection.
+                i % (node_count / 5).max(1)
+            } else {
+                i % node_count
+            };
+            let dst_idx = (src_idx + 1 + (i * 13) % (node_count - 1).max(1)) % node_count;
+            let span = if is_recent_followed || i >= claim_count * 4 / 5 {
+                &span_new
+            } else {
+                &span_old
+            };
+            let recorded_at = if span == &span_new {
+                recent_ms + i as i64
+            } else {
+                old_ms + i as i64
+            };
+            let endpoints = if is_fact {
+                vec![crate::knowledge::ClaimEndpoint {
+                    node_id: format!("n{src_idx:05}"),
+                    role: "subject".into(),
+                }]
+            } else {
+                vec![
+                    crate::knowledge::ClaimEndpoint {
+                        node_id: format!("n{src_idx:05}"),
+                        role: "subject".into(),
+                    },
+                    crate::knowledge::ClaimEndpoint {
+                        node_id: format!("n{dst_idx:05}"),
+                        role: "object".into(),
+                    },
+                ]
+            };
+            claims.push(GraphClaim {
+                id: format!("c{i:05}"),
+                proposition: if is_fact {
+                    format!("Entity {src_idx} reported margin {}%", 10 + (i % 40))
+                } else {
+                    format!("Entity {src_idx} supplies Entity {dst_idx}")
+                },
+                attribution: "Synthetic filing".into(),
+                relation: if is_fact {
+                    "REPORTS".into()
+                } else {
+                    "SUPPLIES".into()
+                },
+                endpoints,
+                qualifiers: Vec::new(),
+                evidence: vec![crate::knowledge::EvidenceBinding {
+                    span_id: span.clone(),
+                    role: crate::knowledge::BindingRole::Supports,
+                    attribution: "Synthetic filing".into(),
+                    figure_check: None,
+                    passage: None,
+                }],
+                status: ClaimStatus::Active,
+                recorded_at_ms: Some(recorded_at),
+                publication_time: Some(crate::knowledge::TimePoint {
+                    value: Some(if span == &span_new {
+                        "2026-06-10".into()
+                    } else {
+                        "2026-01-15".into()
+                    }),
+                    precision: crate::knowledge::TimePrecision::Date,
+                    approximate: false,
+                }),
+                effective_time: None,
+                valid_at: None,
+                invalid_at: None,
+                expired_at: None,
+            });
+        }
+
+        let body = WorldSnapshotBody {
+            nodes,
+            claims,
+            annotations: Vec::new(),
+            relation_vocabulary: Vec::new(),
+            temporal: Default::default(),
+        };
+        let snapshot_val = serde_json::to_value(&body).unwrap();
+        let snapshot_json =
+            crate::knowledge::canonicalize_json_text(&snapshot_val.to_string()).unwrap();
+        let deps = vec![crate::knowledge::EvidenceRevision {
+            record_id: src_id.clone(),
+            revision_digest: "src-digest".into(),
+            role: crate::knowledge::DependencyRole::WorldSource,
+        }];
+        let dep_json = serde_json::to_string(&deps).unwrap();
+        let rev_doc = json!({
+            "formatVersion": 1,
+            "kind": "world",
+            "payload": snapshot_val,
+            "dependencies": deps,
+        });
+        let world_digest = crate::util::sha256(
+            crate::knowledge::canonicalize_json_text(&rev_doc.to_string())
+                .unwrap()
+                .as_bytes(),
+        );
+
+        let mut db = database();
+        {
+            let tx = db.transaction().unwrap();
+            // Seed retained Source with 2 spans (one old, one recent) for As of projection tests.
+            tx.execute(
+                "INSERT INTO knowledge_records VALUES (?1,'source','loupist-a','Filing',?2)",
+                params![src_id, old_ms],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO knowledge_record_revisions VALUES (?1,?2,'src-digest','{}','[]',?3)",
+                params![src_rev_id, src_id, old_ms],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO knowledge_record_heads VALUES (?1,?2)",
+                params![src_id, src_rev_id],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO knowledge_sources(record_id,source_id,title,source_class,origin_locator,provider_identity,origin_json,updated_at_ms)
+                 VALUES (?1,'src-filing','Synthetic Filing','publisher_document','https://example.test/filing','fixture',NULL,?2)",
+                params![src_id, old_ms],
+            )
+            .unwrap();
+            for (idx, pub_date, rcv, spn) in [
+                (
+                    "1",
+                    r#"{"value":"2026-01-15","precision":"date"}"#,
+                    old_ms,
+                    &span_old,
+                ),
+                (
+                    "2",
+                    r#"{"value":"2026-06-10","precision":"date"}"#,
+                    recent_ms,
+                    &span_new,
+                ),
+            ] {
+                let cid = format!("{cap_id}{idx}");
+                let rid = format!("{rep_id}{idx}");
+                tx.execute(
+                    "INSERT INTO knowledge_source_captures(record_id,capture_id,source_id,received_at_ms,coverage,declared_digest,material_digest,authorship,created_at_ms,publication_time_json,acquisition_identity,origin_locator,provider_identity,provided_json)
+                     VALUES (?1,?2,'src-filing',?3,'included_full','digest','mat-digest','publisher',?3,?4,NULL,'https://example.test/filing','fixture',NULL)",
+                    params![src_id, cid, rcv, pub_date],
+                )
+                .unwrap();
+                tx.execute(
+                    "INSERT INTO knowledge_source_representations(record_id,representation_id,capture_id,parent_representation_id,document_id,digest,media_type,byte_length,role,parser_version,input_spans_json,created_at_ms)
+                     VALUES (?1,?2,?3,NULL,'doc-1','rep-digest','text/plain',10,'original',NULL,'[]',?4)",
+                    params![src_id, rid, cid, rcv],
+                )
+                .unwrap();
+                tx.execute(
+                    "INSERT INTO knowledge_source_spans(record_id,span_id,capture_id,representation_id,selector_json,selected_digest,context_note,created_at_ms)
+                     VALUES (?1,?2,?3,?4,'{}','sel-digest','note',?5)",
+                    params![src_id, spn, cid, rid, rcv],
+                )
+                .unwrap();
+            }
+
+            // Seed World head & mirrored tables (Knowledge 18 projection).
+            tx.execute(
+                "INSERT INTO knowledge_records VALUES (?1,'world','loupist-a','World',?2)",
+                params![world_id, now_ms],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO knowledge_record_revisions VALUES (?1,?2,?3,?4,?5,?6)",
+                params![
+                    rev_id,
+                    world_id,
+                    world_digest,
+                    snapshot_json,
+                    dep_json,
+                    now_ms
+                ],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO knowledge_record_heads VALUES (?1,?2)",
+                params![world_id, rev_id],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO knowledge_world_snapshots VALUES ('snp-scale',?1,?2,?3,?4,?5)",
+                params![world_id, rev_id, world_digest, snapshot_json, now_ms],
+            )
+            .unwrap();
+            crate::knowledge::world_tables::rebuild(
+                &tx,
+                &world_id,
+                "loupist-a",
+                &rev_id,
+                &snapshot_val,
+                now_ms,
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO knowledge_world_checkpoints
+                 (world_record_id, seq, revision_id, revision_digest, taken_at_ms, reason, counts_json, dependency_json, snapshot_json)
+                 SELECT world_record_id, seq, revision_id, ?2, ?3, 'first', counts_json, ?4, ?5
+                 FROM knowledge_world_tables_state WHERE world_record_id = ?1",
+                params![world_id, world_digest, now_ms, dep_json, snapshot_json],
+            )
+            .unwrap();
+
+            // Seed growth events for recent names and followed claims.
+            {
+                let mut ins = tx
+                    .prepare(
+                        "INSERT INTO knowledge_growth_events(event_id,loupist_id,at_ms,kind,record_id,subject_id,actor,summary)
+                         VALUES (?1,'loupist-a',?2,?3,?4,?5,'processing','added')",
+                    )
+                    .unwrap();
+                for i in 0..recent_names.min(node_count) {
+                    let idx = node_count - 1 - i;
+                    ins.execute(params![
+                        format!("gev-n-{idx}"),
+                        recent_ms + i as i64,
+                        "entity_added",
+                        world_id,
+                        format!("n{idx:05}")
+                    ])
+                    .unwrap();
+                }
+                for i in 0..recent_followed_claims.min(claim_count) {
+                    ins.execute(params![
+                        format!("gev-c-{i}"),
+                        recent_ms + i as i64,
+                        "claim_added",
+                        world_id,
+                        format!("c{i:05}")
+                    ])
+                    .unwrap();
+                }
+            }
+            tx.commit().unwrap();
+        }
+        (
+            db,
+            world_id,
+            rev_id,
+            MapContext {
+                watchlist,
+                updated_at_ms: now_ms,
+            },
+            now_ms,
+        )
+    }
+
+    #[test]
+    fn bounded_sql_overview_search_and_as_of_parity_and_scale_benchmark() {
+        use crate::knowledge::world::reads::{test_switch, Reader};
+
+        let p95 = |samples: &mut [f64]| {
+            samples.sort_by(|a, b| a.total_cmp(b));
+            let idx = ((samples.len() as f64 * 0.95).ceil() as usize)
+                .saturating_sub(1)
+                .min(samples.len() - 1);
+            samples[idx]
+        };
+
+        for (label, node_count, claim_count, recent_names) in [
+            ("1k", 1_000usize, 4_000usize, 200usize),
+            ("5k", 5_000usize, 20_000usize, 851usize),
+        ] {
+            let (mut db, world_id, rev_id, context, _now_ms) =
+                scale_fixture(node_count, claim_count, 40, recent_names, 25);
+            let blobs_dir = tempfile::tempdir().unwrap();
+            let blobs = crate::knowledge::BlobStore::open(blobs_dir.path()).unwrap();
+
+            // 1. Byte-for-byte parity: bounded SQL `knowledge_map` vs snapshot path.
+            let tx = db.transaction().unwrap();
+            let (snap_map, snap_decisions) = test_switch::decisions(&world_id, || {
+                test_switch::on_snapshot(&world_id, || {
+                    query(&tx, &request(Some(1000)), &context).unwrap()
+                })
+            });
+            let (sql_map, sql_decisions) = test_switch::decisions(&world_id, || {
+                query(&tx, &request(Some(1000)), &context).unwrap()
+            });
+            assert_eq!(snap_decisions, vec![(Reader::Map, false)]);
+            assert_eq!(sql_decisions, vec![(Reader::Map, true)]);
+            let snap_bytes = serde_json::to_vec(&snap_map).unwrap();
+            let sql_bytes = serde_json::to_vec(&sql_map).unwrap();
+            assert_eq!(
+                sql_bytes, snap_bytes,
+                "{label}: knowledge_map SQL != snapshot"
+            );
+            assert!(
+                sql_bytes.len() < 1_500_000,
+                "{label}: knowledge_map payload {} bytes >= 1.5 MB",
+                sql_bytes.len()
+            );
+
+            // 2. Byte-for-byte parity: bounded SQL `knowledge_world_query` (toolbar search, browse, centerClaimId).
+            let write = crate::knowledge::KnowledgeWrite::bind(&tx, &blobs);
+            for (qlabel, q) in [
+                (
+                    "toolbar-search",
+                    crate::knowledge::WorldGraphQuery {
+                        loupist_id: "loupist-a".into(),
+                        record_id: world_id.clone(),
+                        revision_id: rev_id.clone(),
+                        center_node_id: None,
+                        center_claim_id: None,
+                        search: "Followed Asset 17".into(),
+                        kinds: Vec::new(),
+                        relations: Vec::new(),
+                        binding_roles: Vec::new(),
+                        statuses: Vec::new(),
+                        publication_times: Vec::new(),
+                        as_of: None,
+                        cursor: None,
+                        node_limit: Some(8),
+                        edge_limit: Some(8),
+                        byte_limit: Some(256_000),
+                    },
+                ),
+                (
+                    "korean-alias-search",
+                    crate::knowledge::WorldGraphQuery {
+                        loupist_id: "loupist-a".into(),
+                        record_id: world_id.clone(),
+                        revision_id: rev_id.clone(),
+                        center_node_id: None,
+                        center_claim_id: None,
+                        search: "자산15".into(),
+                        kinds: Vec::new(),
+                        relations: Vec::new(),
+                        binding_roles: Vec::new(),
+                        statuses: Vec::new(),
+                        publication_times: Vec::new(),
+                        as_of: None,
+                        cursor: None,
+                        node_limit: Some(8),
+                        edge_limit: Some(8),
+                        byte_limit: Some(256_000),
+                    },
+                ),
+                (
+                    "browse-page",
+                    crate::knowledge::WorldGraphQuery {
+                        loupist_id: "loupist-a".into(),
+                        record_id: world_id.clone(),
+                        revision_id: rev_id.clone(),
+                        center_node_id: None,
+                        center_claim_id: None,
+                        search: String::new(),
+                        kinds: Vec::new(),
+                        relations: Vec::new(),
+                        binding_roles: Vec::new(),
+                        statuses: Vec::new(),
+                        publication_times: Vec::new(),
+                        as_of: None,
+                        cursor: None,
+                        node_limit: Some(50),
+                        edge_limit: Some(25),
+                        byte_limit: Some(256_000),
+                    },
+                ),
+                (
+                    "center-claim",
+                    crate::knowledge::WorldGraphQuery {
+                        loupist_id: "loupist-a".into(),
+                        record_id: world_id.clone(),
+                        revision_id: rev_id.clone(),
+                        center_node_id: None,
+                        center_claim_id: Some("c00010".into()),
+                        search: String::new(),
+                        kinds: Vec::new(),
+                        relations: Vec::new(),
+                        binding_roles: Vec::new(),
+                        statuses: Vec::new(),
+                        publication_times: Vec::new(),
+                        as_of: None,
+                        cursor: None,
+                        node_limit: Some(25),
+                        edge_limit: Some(25),
+                        byte_limit: Some(256_000),
+                    },
+                ),
+            ] {
+                let (snap_q, _) = test_switch::decisions(&world_id, || {
+                    test_switch::on_snapshot(&world_id, || write.query_world(q.clone()).unwrap())
+                });
+                let (sql_q, q_decisions) =
+                    test_switch::decisions(&world_id, || write.query_world(q.clone()).unwrap());
+                assert_eq!(
+                    q_decisions,
+                    vec![(Reader::WorldQuery, true)],
+                    "{label}/{qlabel}"
+                );
+                assert_eq!(
+                    serde_json::to_vec(&sql_q).unwrap(),
+                    serde_json::to_vec(&snap_q).unwrap(),
+                    "{label}/{qlabel}: query_world SQL != snapshot"
+                );
+            }
+
+            // 3. Measure before (snapshot-forced) vs after (bounded SQL) timings.
+            let iters = 5;
+            let mut map_before = Vec::with_capacity(iters);
+            let mut map_after = Vec::with_capacity(iters);
+            let mut search_before = Vec::with_capacity(iters);
+            let mut search_after = Vec::with_capacity(iters);
+            let toolbar_q = crate::knowledge::WorldGraphQuery {
+                loupist_id: "loupist-a".into(),
+                record_id: world_id.clone(),
+                revision_id: rev_id.clone(),
+                center_node_id: None,
+                center_claim_id: None,
+                search: "Followed Asset 17".into(),
+                kinds: Vec::new(),
+                relations: Vec::new(),
+                binding_roles: Vec::new(),
+                statuses: Vec::new(),
+                publication_times: Vec::new(),
+                as_of: None,
+                cursor: None,
+                node_limit: Some(8),
+                edge_limit: Some(8),
+                byte_limit: Some(256_000),
+            };
+            for _ in 0..iters {
+                let t0 = std::time::Instant::now();
+                test_switch::on_snapshot(&world_id, || {
+                    query(&tx, &request(Some(1000)), &context).unwrap()
+                });
+                map_before.push(t0.elapsed().as_secs_f64() * 1000.0);
+
+                let t1 = std::time::Instant::now();
+                query(&tx, &request(Some(1000)), &context).unwrap();
+                map_after.push(t1.elapsed().as_secs_f64() * 1000.0);
+
+                let t2 = std::time::Instant::now();
+                test_switch::on_snapshot(&world_id, || {
+                    write.query_world(toolbar_q.clone()).unwrap()
+                });
+                search_before.push(t2.elapsed().as_secs_f64() * 1000.0);
+
+                let t3 = std::time::Instant::now();
+                write.query_world(toolbar_q.clone()).unwrap();
+                search_after.push(t3.elapsed().as_secs_f64() * 1000.0);
+            }
+
+            // 4. Measure As of projection parity & timing (cold table path vs snapshot-forced).
+            let cutoff = crate::commands::knowledge::as_of::Cutoff(
+                chrono::NaiveDate::from_ymd_opt(2026, 3, 1).unwrap(),
+            );
+            crate::knowledge::world_store::clear_memo();
+            let t_asof_before = std::time::Instant::now();
+            let asof_snap = test_switch::on_snapshot(&world_id, || {
+                crate::commands::knowledge::as_of::world_as_of(&write, "loupist-a", &rev_id, cutoff)
+                    .unwrap()
+            });
+            let asof_before_ms = t_asof_before.elapsed().as_secs_f64() * 1000.0;
+
+            crate::knowledge::world_store::clear_memo();
+            let t_asof_after = std::time::Instant::now();
+            let asof_sql = crate::commands::knowledge::as_of::world_as_of(
+                &write,
+                "loupist-a",
+                &rev_id,
+                cutoff,
+            )
+            .unwrap();
+            let asof_after_ms = t_asof_after.elapsed().as_secs_f64() * 1000.0;
+            assert_eq!(
+                asof_sql.report, asof_snap.report,
+                "{label}: as_of report mismatch"
+            );
+            assert_eq!(
+                serde_json::to_vec(&asof_sql.body).unwrap(),
+                serde_json::to_vec(&asof_snap.body).unwrap(),
+                "{label}: as_of body mismatch"
+            );
+
+            // 5. Prove ZERO snapshot reads: corrupt snapshot_json and verify overview + search still succeed
+            // while forcing snapshot fails on the unreadable JSON.
+            tx.execute_batch("DROP TRIGGER IF EXISTS knowledge_world_snapshots_no_update;")
+                .unwrap();
+            tx.execute(
+                "UPDATE knowledge_world_snapshots SET snapshot_json = '{unreadable-sentinel' WHERE record_id = ?1",
+                [&world_id],
+            )
+            .unwrap();
+            assert!(
+                test_switch::on_snapshot(&world_id, || query(&tx, &request(Some(1000)), &context))
+                    .is_err(),
+                "{label}: snapshot-forced path must fail on unreadable snapshot_json"
+            );
+            let sql_map_no_snap = query(&tx, &request(Some(1000)), &context).unwrap();
+            assert_eq!(serde_json::to_vec(&sql_map_no_snap).unwrap(), sql_bytes);
+            let sql_search_no_snap = write.query_world(toolbar_q.clone()).unwrap();
+            assert!(!sql_search_no_snap.nodes.is_empty());
+
+            let map_b = p95(&mut map_before);
+            let map_a = p95(&mut map_after);
+            let search_b = p95(&mut search_before);
+            let search_a = p95(&mut search_after);
+            eprintln!(
+                "[ITEM131_BENCH:{label}] nodes={node_count} claims={claim_count} payload_bytes={} \
+                 map_p95_before={map_b:.2}ms map_p95_after={map_a:.2}ms \
+                 search_p95_before={search_b:.2}ms search_p95_after={search_a:.2}ms \
+                 asof_cold_before={asof_before_ms:.2}ms asof_cold_after={asof_after_ms:.2}ms",
+                sql_bytes.len()
+            );
+
+            if !cfg!(debug_assertions) {
+                let map_budget = if node_count <= 1_000 { 80.0 } else { 150.0 };
+                assert!(
+                    map_a < map_budget,
+                    "{label}: knowledge_map p95 {map_a:.2}ms >= {map_budget}ms"
+                );
+                assert!(
+                    search_a < 50.0,
+                    "{label}: toolbar search p95 {search_a:.2}ms >= 50ms"
+                );
+                assert!(
+                    asof_after_ms < 200.0,
+                    "{label}: as_of cold {asof_after_ms:.2}ms >= 200ms"
+                );
+            }
+            drop(tx);
+        }
     }
 }

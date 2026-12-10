@@ -224,11 +224,13 @@ it("moves between neighbors, re-centers and steps back with the keyboard", async
 it("lists what changed since the last visit by day and focuses a name from its row", async () => {
   const lastSeenAtMs = NOW - 3 * 86_400_000;
   const { user, growthRead } = await setup({ lastSeenAtMs, events: [
-    growth("entity_added", "zeiss", NOW - 60_000, "Zeiss"),
-    growth("claim_added", "claim-zeiss-asml", NOW - 60_000, "Zeiss supplies ASML"),
-    growth("entity_added", "lonely", NOW - 86_400_000 - 60_000, "Lonely Corp"),
+    growth("entity_added", "asml", NOW - 60_000, "ASML"),
+    growth("claim_added", "claim-asml-tsmc", NOW - 60_000, "ASML supplies TSMC"),
+    growth("entity_added", "amat", NOW - 86_400_000 - 60_000, "Applied Materials"),
+    growth("entity_added", "lonely", NOW - 86_400_000 - 120_000, "Lonely Corp"),
     growth("schema_extended", "kinds", NOW - 60_000),
   ] });
+  // Followed digest badge counts only changes around followed assets (TSMC + 1-hop neighbors ASML & Applied Materials), ignoring unfollowed Lonely Corp.
   const toggle = await screen.findByRole("button", { name: "What's new: 3 changes since your last visit" });
   expect(growthRead).toHaveBeenCalledWith(expect.objectContaining({ sinceMs: lastSeenAtMs + 1 }));
   await user.click(toggle);
@@ -236,9 +238,11 @@ it("lists what changed since the last visit by day and focuses a name from its r
   expect(within(drawer).getByRole("button", { name: "Since last visit" })).toHaveAttribute("aria-pressed", "true");
   expect(await within(drawer).findByText(/→ now · \+2 in World · 1 relationship$/)).toBeVisible();
   expect(within(drawer).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Today", "Yesterday"]);
-  await user.click(within(drawer).getByText("Zeiss").closest("button")!);
-  expect(await screen.findByRole("heading", { name: "Zeiss", level: 2 })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Around Zeiss" })).toBeVisible();
+  expect(within(drawer).queryByText("Lonely Corp")).toBeNull();
+  expect(within(drawer).getByRole("button", { name: "Show 1 other change in World" })).toBeVisible();
+  await user.click(within(drawer).getByText("ASML").closest("button")!);
+  expect(await screen.findByRole("heading", { name: "ASML", level: 2 })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Around ASML" })).toBeVisible();
 });
 
 it("says nothing is new and still lets the user widen the range", async () => {
@@ -248,6 +252,7 @@ it("says nothing is new and still lets the user widen the range", async () => {
   const drawer = await screen.findByRole("dialog", { name: "What's new" });
   expect(await within(drawer).findByText(/^Nothing new since /)).toBeVisible();
   await user.click(within(drawer).getByRole("button", { name: "30 days" }));
+  await user.click(await within(drawer).findByRole("button", { name: "Show 1 other change in World" }));
   expect((await within(drawer).findByText("Zeiss")).closest("button")).toBeVisible();
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog", { name: "What's new" })).toBeNull();
@@ -300,6 +305,7 @@ it("keeps the selected name, scope and What's new rows when the World advances d
   expect(screen.getByTestId("map-stats")).toHaveTextContent("79 names · 75 relationships");
   await user.click(screen.getByRole("button", { name: "What's new" }));
   const drawer = await screen.findByRole("dialog", { name: "What's new" });
+  await user.click(await within(drawer).findByRole("button", { name: "Show 1 other change in World" }));
   const subaruRow = await within(drawer).findByRole("button", { name: /Subaru.*Company · 2 new facts/ });
   expect(within(drawer).getAllByRole("listitem")).toHaveLength(1);
   expect(within(drawer).queryByText("ASML")).toBeNull();

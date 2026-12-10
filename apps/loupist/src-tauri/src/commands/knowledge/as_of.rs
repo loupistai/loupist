@@ -455,9 +455,8 @@ pub(crate) fn world_as_of(
     cutoff: Cutoff,
 ) -> crate::knowledge::KnowledgeResult<WorldAsOf> {
     let known = world_known(write, loupist_id, revision_id, cutoff)?;
-    let mut body = known.input.body.clone();
     let report = world_left_out(&known, cutoff);
-    project_body(&mut body, &known.world);
+    let body = projected_body_from_known(&known.input.body, &known.world);
     Ok(WorldAsOf { body, report })
 }
 
@@ -470,8 +469,7 @@ pub(crate) fn search_body(
     day: NaiveDate,
 ) -> crate::knowledge::KnowledgeResult<WorldSnapshotBody> {
     let known = world_known(write, owner, revision, Cutoff(day))?;
-    let mut body = known.input.body.clone();
-    project_body(&mut body, &known.world);
+    let mut body = projected_body_from_known(&known.input.body, &known.world);
     body.claims.extend(
         known
             .input
@@ -493,23 +491,37 @@ pub(crate) fn project_snapshot(
     body: &mut WorldSnapshotBody,
 ) -> crate::knowledge::KnowledgeResult<()> {
     let known = world_known(write, loupist_id, revision_id, cutoff)?;
-    body.nodes.clone_from(&known.input.body.nodes);
-    project_body(body, &known.world);
+    *body = projected_body_from_known(&known.input.body, &known.world);
     Ok(())
 }
 
-fn project_body(body: &mut WorldSnapshotBody, known: &WorldKnown) {
-    body.claims = known.claims.values().cloned().collect();
-    body.nodes.retain_mut(|node| {
-        node.description.clear();
-        node.properties
-            .retain(|key, _| crate::knowledge::world_entity_corrections::is_reserved(key));
-        known.nodes.contains(&node.id)
-    });
-    body.annotations
-        .retain(|a| known.annotations.get(&a.topic_id) == Some(&true));
-    body.relation_vocabulary.clear();
-    body.temporal = Default::default();
+fn projected_body_from_known(source: &WorldSnapshotBody, known: &WorldKnown) -> WorldSnapshotBody {
+    let nodes = source
+        .nodes
+        .iter()
+        .filter(|node| known.nodes.contains(&node.id))
+        .map(|node| {
+            let mut projected = node.clone();
+            projected.description.clear();
+            projected
+                .properties
+                .retain(|key, _| crate::knowledge::world_entity_corrections::is_reserved(key));
+            projected
+        })
+        .collect();
+    let annotations = source
+        .annotations
+        .iter()
+        .filter(|a| known.annotations.get(&a.topic_id) == Some(&true))
+        .cloned()
+        .collect();
+    WorldSnapshotBody {
+        nodes,
+        claims: known.claims.values().cloned().collect(),
+        annotations,
+        relation_vocabulary: Vec::new(),
+        temporal: Default::default(),
+    }
 }
 
 /// What a World read under the cutoff leaves out: the relationships with no
@@ -2520,10 +2532,18 @@ fn world_known(
         || {
             storage::memoized(write, loupist_id, revision_id, cutoff, |world| {
                 let input = storage::input_at(write, loupist_id, world, revision_id, Some(cutoff))?;
-                let world = project_known(&input, cutoff, &mut |claim| {
-                    write.corrected_status_known_by(loupist_id, claim, &mut |publication, at_ms| {
-                        transition_known(write, loupist_id, publication, at_ms, cutoff)
-                    })
+                let status_events =
+                    world_corrections::status_event_claim_ids(write.transaction(), loupist_id)?;
+                let world = project_known(&input, cutoff, &mut |claim| match &status_events {
+                    None => Ok(None),
+                    Some(ids) if !ids.contains(&claim.id) => Ok(Some(claim.status)),
+                    Some(_) => write.corrected_status_known_by(
+                        loupist_id,
+                        claim,
+                        &mut |publication, at_ms| {
+                            transition_known(write, loupist_id, publication, at_ms, cutoff)
+                        },
+                    ),
                 })?;
                 Ok(KnownWorld { input, world })
             })
