@@ -1007,11 +1007,11 @@ describe("Astra review regressions (P0, all 10 P1s, all 11 P2s)", () => {
     // Failed asset lookup transitions out of loading to Korean unavailable label.
     await waitFor(() => expect(screen.getByText("종목 2개(이름을 불러올 수 없음)")).toBeVisible());
     expect(screen.queryByText(/불러오는 중/)).toBeNull();
-    // Primary <dl> grid contains NO raw JSON braces.
-    const grid = document.querySelector("dl.schedule-delivery")!;
-    expect(grid.textContent).not.toContain("{");
-    expect(grid.textContent).not.toContain("}");
-    expect(grid.textContent).toContain("설정 2개");
+    const summary = screen.getByText("Region: KR · Nested: 설정 2개");
+    expect(summary).toBeVisible();
+    const args = summary.closest("dl")!;
+    expect(args).toContainElement(screen.getByText("종목 2개(이름을 불러올 수 없음)"));
+    expect(args).not.toHaveTextContent(/[{}]|min_cap|KRW/);
   });
 
   // ---------------------------------------------------------------------------

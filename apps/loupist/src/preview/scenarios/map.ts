@@ -277,10 +277,12 @@ export const mapScenarios: PreviewScenario[] = [
   { ...base("map-whats-new-reported", "Values one Source reported about one name: one row, never a name related to itself", () => mapCanvas() ? select('.map-whats-new .map-whats-new-row[data-kind="fact"]') : null, async root => {
     const map = await enterMap(root);
     await click("[data-map-whats-new]", map);
+    await click('[data-whats-new-scope="all"]', map);
   }), setup: async bridge => { await prepareFixture(bridge); reportedValuesFixture(bridge); } },
   { ...base("map-whats-new-sources", "One valuation table group and a two-name report", () => select('.map-whats-new-row[data-kind="source"]'), async root => {
     const map = await enterMap(root);
     await click("[data-map-whats-new]", map);
+    await click('[data-whats-new-scope="all"]', map);
   }), setup: groupedSourcesFixture },
   { ...base("map-legend-compact", "Legend with at most six rows", () => mapCanvas() ? select("details.map-legend[open] .map-legend-more") : null, async root => { await enterMap(root); }),
     setup: async bridge => {
