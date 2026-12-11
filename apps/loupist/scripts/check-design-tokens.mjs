@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 // PB-W10.4 acceptance item 2; exact CSS identifiers avoid matching successors
 // such as --gg-shadow-sm or unrelated names such as --paperwork.
+// `--muted` stays forbidden. The installed shadcn surface token is `--shadcn-muted`.
 const legacy = /--(?:ink|ink-soft|muted|muted-strong|line|line-strong|app-bg|navigation-bg|paper|paper-soft|surface-[a-z]+|user-bubble|overlay|primary-bg|primary-ink|danger|danger-soft|warning-soft|code-bg|focus-ring|accent-soft|shadow)(?![\w-])/g;
 const largeIconSize = /\b(?:width|height|inline-size|block-size)\s*:\s*(?:(?:[2-9]\d|\d{3,})(?:\.\d+)?px|var\(--gg-(?:size-control-(?:sm|md|lg)|size-field|space-(?:[5-9]|10))\))/gi;
 const colors = /#[\da-f]{8}\b|#[\da-f]{6}\b|#[\da-f]{4}\b|#[\da-f]{3}\b|\b(?:rgba?|hsla?|oklch)\s*\(/gi;
@@ -83,6 +84,109 @@ export function inspectDesignTokens(file, text) {
   return findings.sort((a, b) => a.line - b.line || a.rule.localeCompare(b.rule));
 }
 
+const LEGACY_CSS_EXEMPT = new Set([
+  "src/styles/tokens.css",
+  "src/styles/charts.css",
+  "src/styles/print.css",
+  "src/styles/reply-motion.css",
+  "src/styles/prose.css",
+  "src/styles/map-canvas.css",
+]);
+
+// Line counts of non-exempt stylesheets on main at v0.2.4 (273c4b4fa).
+// Shrinking or deleting a file passes. Growing it, or adding a non-exempt
+// stylesheet, fails. Exempt files have no ceiling.
+export const LEGACY_CSS_CEILINGS = {
+  "src/components/chat/deepResearch.css": 120,
+  "src/components/chat/memoryRow.css": 223,
+  "src/components/map/figures.css": 23,
+  "src/components/onboarding/notice.css": 5,
+  "src/components/ui/panel-resize-handle.css": 28,
+  "src/styles.css": 89,
+  "src/styles/activity-sheet.css": 137,
+  "src/styles/agents.css": 139,
+  "src/styles/answer-checks.css": 175,
+  "src/styles/artifacts.css": 1172,
+  "src/styles/asset-rows.css": 21,
+  "src/styles/bot-cards.css": 534,
+  "src/styles/bot-thread.css": 350,
+  "src/styles/briefings.css": 498,
+  "src/styles/chat.css": 2135,
+  "src/styles/composer.css": 316,
+  "src/styles/connect.css": 156,
+  "src/styles/connections.css": 64,
+  "src/styles/context-title.css": 3,
+  "src/styles/evidence.css": 76,
+  "src/styles/following.css": 767,
+  "src/styles/grid.css": 226,
+  "src/styles/knowledge.css": 411,
+  "src/styles/lens-link.css": 5,
+  "src/styles/loupist-face.css": 29,
+  "src/styles/map.css": 499,
+  "src/styles/market.css": 30,
+  "src/styles/marketplace.css": 128,
+  "src/styles/memory-page.css": 144,
+  "src/styles/memory-shell.css": 77,
+  "src/styles/memory.css": 221,
+  "src/styles/navigation.css": 173,
+  "src/styles/onboarding.css": 128,
+  "src/styles/page-reader.css": 78,
+  "src/styles/page.css": 44,
+  "src/styles/responsive.css": 57,
+  "src/styles/settings.css": 289,
+  "src/styles/sharing.css": 299,
+  "src/styles/shell.css": 368,
+  "src/styles/skills.css": 25,
+  "src/styles/standing-sheet.css": 42,
+  "src/styles/surfaces.css": 72,
+  "src/styles/updates.css": 456,
+  "src/styles/workspace-readers.css": 140,
+};
+
+export function isExemptLegacyCss(file) {
+  file = file.replaceAll("\\", "/");
+  if (file.startsWith("src/styles/vendor/")) return true;
+  if (LEGACY_CSS_EXEMPT.has(file)) return true;
+  const base = file.split("/").pop();
+  return base === "prose.css" || base === "map-canvas.css";
+}
+
+export function cssLineCount(text) {
+  if (text.length === 0) return 0;
+  let count = 0;
+  for (let i = 0; i < text.length; i++) if (text[i] === "\n") count++;
+  if (!text.endsWith("\n")) count++;
+  return count;
+}
+
+export function inspectLegacyCssRatchet(files) {
+  const findings = [];
+  for (const entry of files) {
+    const file = entry.file.replaceAll("\\", "/");
+    if (!file.endsWith(".css") || isExemptLegacyCss(file)) continue;
+    const ceiling = LEGACY_CSS_CEILINGS[file];
+    if (ceiling === undefined) findings.push({ file, line: 1, rule: "design-tokens/new-css", value: file });
+    else if (entry.lines > ceiling) findings.push({ file, line: 1, rule: "design-tokens/css-growth", value: `${entry.lines} > ${ceiling}` });
+  }
+  return findings.sort((a, b) => a.file.localeCompare(b.file) || a.rule.localeCompare(b.rule));
+}
+
+export async function checkLegacyCssRatchet(root) {
+  const files = [];
+  async function scan(directory) {
+    let entries;
+    try { entries = await readdir(join(root, directory), { withFileTypes: true }); }
+    catch (error) { if (error.code === "ENOENT") return; throw error; }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      const file = `${directory}/${entry.name}`;
+      if (entry.isDirectory()) await scan(file);
+      else if (entry.name.endsWith(".css")) files.push({ file, lines: cssLineCount(await readFile(join(root, file), "utf8")) });
+    }
+  }
+  await scan("src");
+  return inspectLegacyCssRatchet(files);
+}
+
 export async function checkDesignTokens(root) {
   const findings = [];
   async function scan(directory) {
@@ -103,7 +207,9 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     console.error("Usage: check-design-tokens.mjs [--report|--enforce]");
     process.exitCode = 2;
   } else {
-    const findings = await checkDesignTokens(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
+    const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    const findings = [...await checkDesignTokens(appRoot), ...await checkLegacyCssRatchet(appRoot)];
+    findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.rule.localeCompare(b.rule));
     for (const hit of findings) console.log(`${hit.file}:${hit.line}: ${hit.rule}: ${hit.value}`);
     console.log(`Design tokens (${mode.slice(2)}): ${findings.length} violation(s)`);
     if (mode === "--enforce" && findings.length) process.exitCode = 1;

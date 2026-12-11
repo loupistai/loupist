@@ -21,7 +21,7 @@ Markdown previews the same editorial Markdown and ruled tables fill the reader. 
 adjacent numbered citations stay attached to up to two trailing graphemes of the word they
 follow (including punctuation) using inline non-wrapping clusters, with wrap opportunities
 after every third citation and inside narrow table cells.
-Closing brackets and adjacent Korean particles stay with the citation, including
+Closing brackets and adjacent CJK particles stay with the citation, including
 when the answer inserts a space before the closing bracket.
 
 Post-answer surfaces use a two-tier layout below the answer body: Tier 1 (`.message-deliverable-shelf`)
@@ -114,7 +114,7 @@ sweep, then a 1 s rest), the target, "+N" other running steps and the clock. The
 is, first match: Stopping; Waiting for you (an amber dot, the only amber in a running
 turn); the newest running step in the catalog's localized words, whatever the host
 wrote, or for a bundled market-data read, "Reading {what it reads}" in the interface
-language ("Reading income statements" / "손익계산서 읽는 중") (its target reads "Still working" after 15 s without host activity); Writing;
+language (its target reads "Still working" after 15 s without host activity); Writing;
 between steps, the reply's last action, whichever came last: the latest note's last
 sentence (identifiers removed, split by `Intl.Segmenter` in the interface language, one
 line cut with an ellipsis, the whole sentence in the text; only what a reader of the
@@ -123,8 +123,7 @@ shows its text, other tags go, and an autolink or bare URL shows only its host, 
 link's target is never shown or announced) with the phase glyph, or the
 last finished batch with its step glyph. A batch is the trailing run of steps that
 finished well and called the same tool since the last note or the last step of another
-tool, in the step's own words, counted when there are several ("Read a web source ×10" /
-"웹 자료 읽음 ×10"); a failed or stopped step names nothing done and is passed over
+tool, in the step's own localized words, counted when there are several; a failed or stopped step names nothing done and is passed over
 without ending the run. That line promises an accurate last action and
 the clock: it never turns into Still working, and a long model round leaves it as it
 is. A note is not said twice: in a reply that shows its notes on the page (a research
@@ -180,7 +179,8 @@ The trail answers, in this order, what an investor asks of a reply: what was rea
 from where; what was computed; what was kept in Memory; what did not work and whether
 it mattered for the answer; how long it took. It is one disclosure under the reply
 (`TurnLedger.tsx`), built from one model (`src/chat/stepTrail.ts`) that the session's
-ledger and Bot's sheet both draw (`TrailGroups.tsx`).
+ledger and Bot's sheet both draw (`TrailGroups.tsx`). A fixed glyph column
+keeps the icons clear of the label, which can wrap with its object and state.
 
 **One function names a step.** `describeStep` maps a step to its kind, glyph, verb,
 object and quiet detail. A catalog tool takes the catalog's localized words; a bundled
@@ -325,7 +325,7 @@ Prose runs through the reveal governor (`usePacedText`), then `stableMarkdown`, 
 Streamdown with a word fade. The governor keeps the reader about half a second behind
 the provider: each frame its rate eases (250 ms) toward the rate that drains the
 backlog in 0.5 s (40 to 900 characters a second, faster once the host has finished) and
-it releases whole words (one eojeol in Korean) from a budget, so a short stall is
+it releases whole words (one word, or one CJK spacing unit) from a budget, so a short stall is
 invisible and a burst is spread out. A segment that mounts with text already received
 (a resumed run, another chat) shows it at once; a hidden window, a stop or a failure
 shows everything received at once with no fade; a stop request freezes the reveal; a

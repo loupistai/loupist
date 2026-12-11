@@ -15,11 +15,13 @@
 /docs/*
 !/docs/*.md
 !/docs/agent/
+!/docs/agents-md-refs/
 !/docs/analysis/
 !/docs/capabilities/
 !/docs/dev/
 !/docs/knowledge/
 !/docs/runtime/
+!/docs/styleguide/
 !/docs/ui/
 /docs/*/*
 !/docs/*/*.md

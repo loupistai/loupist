@@ -39,6 +39,15 @@ class ChangeScopeTests(unittest.TestCase):
     def test_change_scope_matrix(self) -> None:
         cases = (
             (["README.md", "docs/ci-cd.md", "CHANGELOG.md"], set()),
+            (
+                [
+                    "docs/STYLEGUIDE.md",
+                    "docs/styleguide/ux-review-rubric.md",
+                    "docs/agents-md-refs/test-antipatterns.md",
+                ],
+                set(),
+            ),
+            (["apps/loupist/src/components/map/MapCanvas.tsx"], {"web", "native"}),
             (["apps/loupist/e2e/README.md"], set()),
             (
                 [

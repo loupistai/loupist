@@ -7,6 +7,8 @@ implementation term, use `rg -n '<term>' docs apps/loupist/src apps/loupist/src-
 | Work | Start here |
 | --- | --- |
 | Sidebar, panels, composer, citations, map, schedule | [UI pages](ui/) |
+| Tokens, primitives, and layout rules | [Style guide](STYLEGUIDE.md), [UX review](styleguide/ux-review-rubric.md) |
+| Tests, platforms, and trust boundaries | [Agent references](agents-md-refs/) |
 | Storage, turns, providers, scheduling, untrusted input | [Architecture](architecture.md), [Runtime](runtime/) |
 | World storage, release soak, checkpoints and diagnostics | [World storage guide](index.md#world-storage) |
 | Sources, World, Lens, Journal, sharing | [Knowledge and Memory](knowledge-model.md), [Knowledge](knowledge/) |

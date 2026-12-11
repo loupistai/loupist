@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inspectDesignTokens, checkDesignTokens } from "./check-design-tokens.mjs";
+import { inspectDesignTokens, checkDesignTokens, checkLegacyCssRatchet, LEGACY_CSS_CEILINGS } from "./check-design-tokens.mjs";
 
 test("hex and color functions are found in CSS, TypeScript strings and JSX", () => {
   for (const value of ["#abc", "#abcd", "#abcdef", "#abcdef12", "rgb(0, 0, 0)", "rgba(0,0,0,.5)", "hsl(0 0% 0%)", "hsla(0,0%,0%,.5)", "oklch(.5 .1 30)"]) {
@@ -57,8 +57,11 @@ test("CLI report succeeds with findings, enforce fails, and malformed arguments 
     assert.equal(run("--enforce").status, 1);
     assert.equal(run("--unknown").status, 2);
     assert.equal(run("--report", "extra").status, 2);
-    await writeFile(join(root, "src/a.css"), "a { color: #fff; } /* token-exception: fixture */");
-    assert.equal(run("--enforce").status, 0);
+    await rm(join(root, "src/a.css"));
+    await mkdir(join(root, "src/styles/vendor"), { recursive: true });
+    await writeFile(join(root, "src/styles/vendor/fixture.css"), "a { color: #fff; } /* token-exception: fixture */");
+    const clean = run("--enforce");
+    assert.equal(clean.status, 0, clean.stderr + clean.stdout);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -85,4 +88,34 @@ test("filesystem scan includes CSS, TS and TSX but excludes tests and unrelated 
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("legacy css ratchet rejects a new stylesheet and growth, and allows shrink, delete and exempt files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "design-token-ratchet-"));
+  const settings = "src/styles/settings.css";
+  const ceiling = LEGACY_CSS_CEILINGS[settings];
+  try {
+    await mkdir(join(root, "src/styles/vendor"), { recursive: true });
+    await mkdir(join(root, "src/components/map"), { recursive: true });
+    await writeFile(join(root, settings), "a{}\n".repeat(ceiling + 1));
+    assert.equal((await checkLegacyCssRatchet(root))[0].rule, "design-tokens/css-growth");
+    await writeFile(join(root, "src/extra.css"), "a{}\n");
+    const grown = await checkLegacyCssRatchet(root);
+    assert.ok(grown.some((hit) => hit.rule === "design-tokens/new-css" && hit.file === "src/extra.css"));
+    await writeFile(join(root, settings), "a{}\n");
+    await rm(join(root, "src/extra.css"));
+    await writeFile(join(root, "src/styles/vendor/extra.css"), "a{}\n".repeat(ceiling + 5));
+    await writeFile(join(root, "src/styles/prose.css"), "a{}\n".repeat(40));
+    await writeFile(join(root, "src/components/map/map-canvas.css"), "a{}\n".repeat(40));
+    assert.deepEqual(await checkLegacyCssRatchet(root), []);
+    await rm(join(root, settings));
+    assert.deepEqual(await checkLegacyCssRatchet(root), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the app stylesheet tree is inside the recorded legacy css ceiling", async () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  assert.deepEqual(await checkLegacyCssRatchet(root), []);
 });

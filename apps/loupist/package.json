@@ -23,6 +23,7 @@
     "check:web": "sh ./scripts/check.sh web",
     "check:unused": "knip --config knip.jsonc",
     "lint:hooks": "eslint --max-warnings=0 src",
+    "check:changed": "node ./scripts/check-changed.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "verify": "sh ./scripts/verify.sh"

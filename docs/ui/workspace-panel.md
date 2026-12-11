@@ -1,6 +1,8 @@
 # Workspace panel
 
-The panel holds a conversation’s **Chat materials** (대화 자료), under three fixed tabs, **Sources**, **Charts & files** and **Learned** ([Panel design](#panel-design)), with browser and workspace-file readers as added tabs. This page calls the Sources tab's reader the Evidence reader and the Charts & files tab Work. It opens from "Open chat materials" on the activity sheet's In use tab ([activity sheet](chat-composer.md#activity-sheet)), from ⌘\, and from answer links, beside the current chat without changing chats or the composer's draft, files, pins, as-of date or selected artifact. **World** (월드) and **Lens** (렌즈) open as full pages in the main area from their sidebar rows, ⌘3/⌘4, the command palette and knowledge deep links ([sidebar](sidebar.md), [World and Lens](map-lens.md)). Explicit answer links, citations, artifacts and workspace files open in the panel. A Lens page opened from chat (a `lens:` link, a learned page's title, a saved Lens change) always opens in the Evidence reader; only that reader's Open in Lens goes to the Lens page. A principle has no page to read there, so its View opens on {Loupist}’s Lens. The Learned tab's "Open in World" and Expand open the selected name in World. "Back to chat" returns to the panel as it was. A tab opened from chat leaves focus where it was, and one polite live region in the app shell says "Opened {title} in the panel" in the interface language, a Lens record's title included.
+The panel holds a conversation’s **Chat materials**, under three fixed tabs, **Sources**, **Charts & files** and **Learned** ([Panel design](#panel-design)), with browser and workspace-file readers as added tabs. This page calls the Sources tab's reader the Evidence reader and the Charts & files tab Work. It opens from "Open chat materials" on the activity sheet's In use tab ([activity sheet](chat-composer.md#activity-sheet)), from ⌘\, and from answer links, beside the current chat without changing chats or the composer's draft, files, pins, as-of date or selected artifact. **World** and **Lens** open as full pages in the main area from their sidebar rows, ⌘3/⌘4, the command palette and knowledge deep links ([sidebar](sidebar.md), [World and Lens](map-lens.md)). Explicit answer links, citations, artifacts and workspace files open in the panel. A Lens page opened from chat (a `lens:` link, a learned page's title, a saved Lens change) always opens in the Evidence reader; only that reader's Open in Lens goes to the Lens page. A principle has no page to read there, so its View opens on {Loupist}’s Lens. The Learned tab's "Open in World" and Expand open the selected name in World. "Back to chat" returns to the panel as it was. A tab opened from chat leaves focus where it was, and one polite live region in the app shell says "Opened {title} in the panel" in the interface language, a Lens record's title included.
+
+The app stage fills the column under the page header. Docked materials share that space with Chat in the chosen direction. A narrow sheet stays inside the stage, and reader tabs reserve space for their close controls. A chart gives the plot the available height below its controls and above its note. A short dock scrolls so the plot keeps a readable minimum height. Narrow and short charts show the candle legend on hover to keep it clear of the price labels.
 
 A new profile starts with the panel closed. A saved layout restores through Rust's bounded workspace UI state. A dock choice is stored there with the panel dimensions. Narrow windows retain the existing focus-trapped sheet instead of forcing a split that cannot fit. The retained readers stay per-chat bounded typed references.
 
@@ -8,7 +10,7 @@ Startup calls `browserTabsReset` before reading that saved layout. `BrowserManag
 
 The panel lists work created in the open conversation and restores only bounded references. It does not open itself for an empty state or by moving keyboard focus. The first names a chat saves open the Learned tab beside that chat when the window is at least 1280px wide and the panel is not the narrow sheet. If the user closed the panel in that chat, it stays closed. If they are already reading another tab, the Learned tab is marked instead of taking over.
 
-The Evidence reader explains extraction warnings in the interface language on a soft warning background, including when page navigation surrounds the saved passage. Unrecognized warning codes show a general source limitation. An accent tint follows the cited words across line breaks. Markdown blockquotes use a neutral background in chat and saved readers.
+The Evidence reader explains extraction warnings in the interface language on a soft warning background, including when page navigation surrounds the saved passage. Unrecognized warning codes show a general source limitation. The cited words keep the reader’s font size and foreground color against an accent tint in both themes. Markdown blockquotes use a neutral background in chat and saved readers.
 
 Readers preserve selection, focus and scroll through navigation. Workspace panel
 preferences store bounded references, not reader bodies; restoration repeats
@@ -48,15 +50,15 @@ This section is the design of the whole panel and the guide for later changes.
 
 An investor opens the panel beside a conversation with three questions: what does this answer rest on, what was produced, and what does my Loupist now know that it did not before. The panel has one fixed tab per question, in that order, and every tab is an index that opens a reader in place.
 
-| Tab | en | ko | Index | Reader |
+| Tab | Label | Index | Reader |
 | --- | --- | --- | --- | --- |
-| What the answers rest on | Sources | 출처 | Sources grouped by answer | The saved passage, or the live page |
-| What was produced | Charts & files | 차트와 파일 | Charts, tables, documents and written files | The item, with its versions |
-| What this conversation taught World | Learned | 배운 것 | Names and links from this conversation, as a map or a list | World, on the selected name |
+| What the answers rest on | Sources | Sources grouped by answer | The saved passage, or the live page |
+| What was produced | Charts & files | Charts, tables, documents and written files | The item, with its versions |
+| What this conversation taught World | Learned | Names and links from this conversation, as a map or a list | World, on the selected name |
 
 **Why tabs.** Each part needs the panel's full height for its reader: a passage, a chart, a graph. One scrolling panel with three sections lost because it stacks three long lists (60 sources, 12 outputs, 200 claims) and leaves a reader nowhere to open. Two tabs lost because every pairing merges two different questions under one name. A panel that only follows the selection in the answer lost because it shows nothing until something is selected and cannot answer "what was produced". Following the selection is kept as behavior: a citation selects Sources and marks its row.
 
-**Names.** A tab name says what is behind it. "Evidence" became "Sources", "Work" (결과물) became "Charts & files", and "World for this chat" became "Learned". The reader tabs a user adds (Files, a browser page) keep their own titles. The Sources tab is selected when nothing else is, because it answers the first question. The pseudo-locale and a long-word locale wrap inside rows; the tab strip scrolls sideways and never truncates a fixed tab.
+**Names.** A tab name says what is behind it. "Evidence" became "Sources", "Work" became "Charts & files", and "World for this chat" became "Learned". The reader tabs a user adds (Files, a browser page) keep their own titles. The Sources tab is selected when nothing else is, because it answers the first question. The pseudo-locale and a long-word locale wrap inside rows; the tab strip scrolls sideways and never truncates a fixed tab.
 
 **The summary row.** Every index starts with one row: the count on the left, the tab's own actions on the right. No row holds only an action. "Open in World" is an action of the Learned summary row, next to the Map and List switch. In an empty tab there is no summary row, and "Open World" sits under the empty text as that state's one action.
 
@@ -94,7 +96,7 @@ The panel is the same in both: same tabs, names and order, so a user learns it o
 
 ### Pictures
 
-`workspace-panel/before/` holds the panel as `origin/claude/v019-integration` drew it and `workspace-panel/after/` the rebuilt panel, in both themes at 1280×820, with one narrow, one Korean and one pseudo-locale cell. They come from the mock-bridge preview: `npm --prefix apps/loupist run preview:capture -- --scenarios side-panel-empty,side-panel-sources-running,side-panel-sources-full,side-panel-sources-marked,side-panel-made-full,side-panel-learned-full --themes light,dark --locales en,ko,en-XA`. The fixtures are an empty conversation (`side-panel-empty`), a running reply (`side-panel-sources-running`) and a full one (the three `-full` scenarios). A preview picture is headless Chrome and is not evidence for WKWebView.
+`workspace-panel/before/` holds the panel as `origin/claude/v019-integration` drew it and `workspace-panel/after/` the rebuilt panel, in both themes at 1280×820, with one narrow, one ko-locale and one pseudo-locale cell. They come from the mock-bridge preview: `npm --prefix apps/loupist run preview:capture -- --scenarios side-panel-empty,side-panel-sources-running,side-panel-sources-full,side-panel-sources-marked,side-panel-made-full,side-panel-learned-full --themes light,dark --locales en,ko,en-XA`. The fixtures are an empty conversation (`side-panel-empty`), a running reply (`side-panel-sources-running`) and a full one (the three `-full` scenarios). A preview picture is headless Chrome and is not evidence for WKWebView.
 
 ### What the shell and the host do not supply yet
 
@@ -106,7 +108,7 @@ The panel is the same in both: same tabs, names and order, so a user learns it o
 
 `design-notes/audit-A.md` (on `origin/claude/loupist-codebase-audit-b0r43w`) appeared after this design was fixed. Of its 60 findings, one is about this panel.
 
-- **A-34, the same documents are "Sources" under an answer and "Evidence" in the panel.** Answered: the tab is "Sources" (출처), the word the answer's own footer uses in both locales, so the click on "Sources" lands on a tab with that name. The audit proposes 자료 for the Korean tab; the tab takes 출처 instead, because that is what the answer's footer already says and the finding is that the two must match. Three strings outside the panel still say Evidence and belong to their owners: `chat:numberChip.openEvidence` ("Open in Evidence"), the composer's `fromEvidence` ("Add from Evidence") and `app:…chatMaterialsHint`, which lists the old tab names.
+- **A-34, the same documents are "Sources" under an answer and "Evidence" in the panel.** Answered: the tab is "Sources", the localized label the answer's own footer uses, so the click on that footer lands on a tab with the same label. A different localized word was proposed for the tab. The tab uses the footer's label instead, because the two must match. Three strings outside the panel still say Evidence and belong to their owners: `chat:numberChip.openEvidence` ("Open in Evidence"), the composer's `fromEvidence` ("Add from Evidence") and `app:…chatMaterialsHint`, which lists the old tab names.
 
 ### Reading a workbook
 
