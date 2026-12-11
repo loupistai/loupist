@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inspectDesignTokens, checkDesignTokens, checkLegacyCssRatchet, LEGACY_CSS_CEILINGS } from "./check-design-tokens.mjs";
+import { inspectDesignTokens, checkDesignTokens, LEGACY_CSS_CEILINGS } from "./check-design-tokens.mjs";
 
 test("hex and color functions are found in CSS, TypeScript strings and JSX", () => {
   for (const value of ["#abc", "#abcd", "#abcdef", "#abcdef12", "rgb(0, 0, 0)", "rgba(0,0,0,.5)", "hsl(0 0% 0%)", "hsla(0,0%,0%,.5)", "oklch(.5 .1 30)"]) {
@@ -60,6 +60,11 @@ test("CLI report succeeds with findings, enforce fails, and malformed arguments 
     await rm(join(root, "src/a.css"));
     await mkdir(join(root, "src/styles/vendor"), { recursive: true });
     await writeFile(join(root, "src/styles/vendor/fixture.css"), "a { color: #fff; } /* token-exception: fixture */");
+    await writeFile(join(root, "src/new.CSS"), "a {}");
+    const extra = run("--enforce");
+    assert.equal(extra.status, 1);
+    assert.match(extra.stdout, /design-tokens\/new-css/);
+    await rm(join(root, "src/new.CSS"));
     const clean = run("--enforce");
     assert.equal(clean.status, 0, clean.stderr + clean.stdout);
   } finally {
@@ -84,7 +89,7 @@ test("filesystem scan includes CSS, TS and TSX but excludes tests and unrelated 
     await writeFile(join(root, "src/a.test.ts"), 'const color = "#fff";');
     await writeFile(join(root, "src/a.tsx"), '<div color="#fff" />');
     await writeFile(join(root, "src/a.json"), '{"color":"#fff"}');
-    assert.deepEqual((await checkDesignTokens(root)).map((hit) => hit.file), ["src/a.css", "src/a.tsx"]);
+    assert.deepEqual((await checkDesignTokens(root)).filter((hit) => hit.rule === "design-tokens/raw-color").map((hit) => hit.file), ["src/a.css", "src/a.tsx"]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -97,25 +102,25 @@ test("legacy css ratchet rejects a new stylesheet and growth, and allows shrink,
   try {
     await mkdir(join(root, "src/styles/vendor"), { recursive: true });
     await mkdir(join(root, "src/components/map"), { recursive: true });
-    await writeFile(join(root, settings), "a{}\n".repeat(ceiling + 1));
-    assert.equal((await checkLegacyCssRatchet(root))[0].rule, "design-tokens/css-growth");
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      const atLimit = ("a{}" + ending).repeat(ceiling);
+      await writeFile(join(root, settings), atLimit);
+      assert.deepEqual(await checkDesignTokens(root), []);
+      await writeFile(join(root, settings), atLimit + "a{}");
+      assert.equal((await checkDesignTokens(root))[0].rule, "design-tokens/css-growth");
+    }
     await writeFile(join(root, "src/extra.css"), "a{}\n");
-    const grown = await checkLegacyCssRatchet(root);
+    const grown = await checkDesignTokens(root);
     assert.ok(grown.some((hit) => hit.rule === "design-tokens/new-css" && hit.file === "src/extra.css"));
     await writeFile(join(root, settings), "a{}\n");
     await rm(join(root, "src/extra.css"));
     await writeFile(join(root, "src/styles/vendor/extra.css"), "a{}\n".repeat(ceiling + 5));
     await writeFile(join(root, "src/styles/prose.css"), "a{}\n".repeat(40));
     await writeFile(join(root, "src/components/map/map-canvas.css"), "a{}\n".repeat(40));
-    assert.deepEqual(await checkLegacyCssRatchet(root), []);
+    assert.deepEqual(await checkDesignTokens(root), []);
     await rm(join(root, settings));
-    assert.deepEqual(await checkLegacyCssRatchet(root), []);
+    assert.deepEqual(await checkDesignTokens(root), []);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-});
-
-test("the app stylesheet tree is inside the recorded legacy css ceiling", async () => {
-  const root = fileURLToPath(new URL("..", import.meta.url));
-  assert.deepEqual(await checkLegacyCssRatchet(root), []);
 });

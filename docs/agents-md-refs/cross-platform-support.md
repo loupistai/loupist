@@ -1,6 +1,6 @@
 # Cross-platform support
 
-Loupist ships on three desktops. A change that works on one host is not done.
+Loupist ships on macOS and Windows. Linux is also a development and test host.
 
 | Host | What to verify |
 | --- | --- |

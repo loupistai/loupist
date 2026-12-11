@@ -14,7 +14,7 @@ Loupist runs on your machine, researches global markets, checks every figure aga
 <p>
   <a href="https://github.com/loupistai/loupist/releases/latest/download/Loupist-macOS-arm64.dmg"><img src="https://img.shields.io/badge/Download_for_macOS-Apple_Silicon-5b45e0?style=for-the-badge&logo=apple&logoColor=white" alt="Download Loupist for macOS (Apple Silicon)" /></a>
   &nbsp;
-  <a href="https://github.com/loupistai/loupist/releases/latest/download/Loupist-Windows-x64-setup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-x64_%28Beta%29-2b2d36?style=for-the-badge" alt="Download Loupist for Windows x64 (Beta)" /></a>
+  <a href="https://github.com/loupistai/loupist/releases/latest/download/Loupist-Windows-x64-setup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-x64-2b2d36?style=for-the-badge" alt="Download Loupist for Windows x64" /></a>
 </p>
 
 macOS 13+ (Apple Silicon) · [Windows x64 (Microsoft Store & Installer)](https://apps.microsoft.com/detail/9PNDL3CWJSB4) · Multilingual UI · [Install guide](installation.md) · [Changelog](CHANGELOG.md)
@@ -214,7 +214,7 @@ Development builds store state in `~/.loupist/development/` and never touch an i
 - [Repository guide](docs/README.md) — architecture, runtime, knowledge model, and checks
 - [Release acceptance](LOUPIST.md) — end-to-end journeys a release must pass
 
-Run `scripts/verify.sh --affected` before opening a pull request (matching CI's scope selector), or `npm run check --prefix apps/loupist` for fast app checks with dependencies already installed.
+From the repository root, run `npm --prefix apps/loupist run check:changed` for [quick checks](docs/dev/checks.md#quick-checks-for-a-diff). Run `scripts/verify.sh --affected` before opening a pull request.
 
 ## Contribute
 

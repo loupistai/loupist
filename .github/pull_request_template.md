@@ -4,11 +4,11 @@ Describe the change and why it belongs in Loupist.
 
 ## Checks
 
-- [ ] `npm --prefix apps/loupist run check:changed` passed. I did not claim a check I did not run.
+- [ ] I listed outcomes for `npm --prefix apps/loupist run check:changed`, `scripts/verify.sh --affected`, and the affected behavior checks, including anything skipped.
 - [ ] Any UI change follows [the style guide](../docs/STYLEGUIDE.md): shadcn/ui and Tailwind v4. Legacy `src/styles/*.css` stay frozen by the design-token ratchet, and the change adds no non-exempt CSS file.
 - [ ] Tests follow [AGENTS.md](../AGENTS.md#tests) and [what not to test](../docs/agents-md-refs/test-antipatterns.md). A UI change was proven by running or capturing the app. Any new unit test covers only security, storage, parsers, calculations, state machines, or cross-platform paths.
-- [ ] The change holds on macOS Apple Silicon, Windows x64 / Microsoft Store, and Linux, and stays global for markets and languages.
-- [ ] Every commit is signed with `git commit -s` (Developer Certificate of Origin).
+- [ ] I listed the hosts and locales I verified and any remaining platform gaps.
+- [ ] Every commit is signed off with `git commit -s` (Developer Certificate of Origin).
 
 ## Contribution terms
 

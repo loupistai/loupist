@@ -1,6 +1,35 @@
 # Checks and setup
 
-The repository gate installs locked dependencies and compares the source tree before and after the checks.
+The check runner compares the source tree before and after each run.
+`scripts/verify.sh` also installs locked dependencies for selected product scopes.
+
+## Quick checks for a diff
+
+From the repository root on macOS or Linux, use the Node version in `.nvmrc`
+and Python 3.12. For a guide-only change, the repository checks need no app
+install. For product changes, follow [desktop setup](../../apps/loupist/README.md#development).
+
+```sh
+npm --prefix apps/loupist run check:changed -- --list
+npm --prefix apps/loupist run check:changed
+# Use a known integration revision when your remote tracking branch is stale.
+npm --prefix apps/loupist run check:changed -- --base main
+```
+
+The runner compares the merge base with `origin/main` to the working tree,
+including commits, staged edits, unstaged edits, untracked files and both
+sides of renames. If that remote ref is absent, the quick check tries
+`main`. An unresolved comparison fails with instructions to supply a base.
+Use `--base HEAD` to check only local edits during iteration.
+
+The runner prints the full CI scope selection for context. Every quick run
+includes the repository checks. Renderer changes select
+token and localization checks, related Vitest tests, and the applicable
+TypeScript and ESLint checks. Changed Node contracts and matching sibling
+`.test.mjs` files in the web plan run directly. App Python edits select
+Ruff and host Rust edits select formatting. Run the owning behavior tests separately. The quick
+run skips installs, builds and native suites. Its receipt covers only the
+listed steps. Run the affected gate on the final tree using the same base.
 
 ## Broader checks
 
@@ -28,7 +57,7 @@ credential-free Pi/eval contracts also included in web. `npm run check` runs all
 three scopes one after another (web → python → rust). Rust includes feature-gated
 headless contracts without paid calls. The Rust check has separate all-target
 build and test steps, `tests-build` and `tests`. The local and Linux test command
-runs as one partition. macOS CI alone splits execution into two shards.
+runs as one partition. macOS CI splits the heavy partition into three shards alongside the complement.
 Each macOS partition's build receipt includes Cargo unit start and finish times
 and a separate log sampled every 30 seconds. The samples record compiler and
 linker processes, memory, swap and target-volume free space. The timing stream
@@ -77,7 +106,7 @@ and external script import graph. See [Code cleanup](repository-guidance.md#code
 The `release-policy` step (`npm run preview:policy`, about 25 seconds) builds the renderer, serves it
 with the shipped Content-Security-Policy and opens a core set of preview scenarios in Chrome; any
 violation fails it ([Release renderer](../../apps/loupist/e2e/README.md#release-renderer)). It runs in
-the CI web job's second shard beside `chat-layout`, and needs the same browser.
+the CI web job's layout leg beside `chat-layout`, and needs the same browser.
 
 ```sh
 scripts/verify.sh --affected

@@ -4,7 +4,7 @@ Loupist is licensed under AGPL-3.0-only. See [Licensing](LICENSING.md). By contr
 
 ## Setup
 
-Install the desktop app with [desktop development](apps/loupist/README.md#development). From the repository root, the fast gate is:
+Follow [desktop development](apps/loupist/README.md#development) for local setup. On macOS or Linux, run [quick checks for your diff](docs/dev/checks.md#quick-checks-for-a-diff) from the repository root. Guide-only changes need just Git, Node from `.nvmrc` and Python 3.12.
 
 ```sh
 npm --prefix apps/loupist run check:changed
@@ -22,8 +22,8 @@ Tests follow [AGENTS.md](AGENTS.md#tests) and [what not to test](docs/agents-md-
 
 ## Platforms
 
-Ship for macOS Apple Silicon, Windows x64 and the Microsoft Store, and Linux. Keep markets and copy global. Do not hardcode one country or one script. See [cross-platform support](docs/agents-md-refs/cross-platform-support.md).
+Support macOS Apple Silicon, Windows x64 (installer and Microsoft Store), and Linux development hosts. Keep markets and copy global. Do not hardcode one country or one script. See [cross-platform support](docs/agents-md-refs/cross-platform-support.md).
 
 ## Pull requests
 
-Branch from `main`. Sign every commit with `git commit -s`. Write commits, the pull request, and review comments in English. List the checks you ran. Do not claim a check you did not run.
+Branch from `main` using `<tool>/<topic>`. Run `scripts/verify.sh --affected` on the final tree. Sign off every commit with `git commit -s`. Write commits, the pull request, and review comments in English. List the checks you ran. Do not claim a check you did not run.

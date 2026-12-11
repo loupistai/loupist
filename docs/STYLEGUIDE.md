@@ -6,7 +6,7 @@ New or updated interface work uses standard shadcn/ui in
 `apps/loupist/scripts/check-design-tokens.mjs` freezes every non-exempt
 stylesheet at the line count recorded for untouched `main` (v0.2.4). A
 ceilinged file may shrink or be deleted. Growing it, or adding a non-exempt
-`.css` file, fails the check.
+`.css` file, fails the check. The scan treats the extension case-insensitively and counts a final line even without a trailing newline.
 
 ## Stack
 

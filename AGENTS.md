@@ -16,8 +16,8 @@ or the pointer.
 Iterate with the narrowest check that can fail: `tsc`, `eslint`,
 `node apps/loupist/scripts/check-design-tokens.mjs --enforce`, and the test that owns
 the behavior. Run `npm --prefix apps/loupist run check:changed` for the
-checks the current diff affects. Run `scripts/verify.sh --affected` once on
-the final tree. Never pass `--no-verify`.
+[quick checks for the diff](docs/dev/checks.md#quick-checks-for-a-diff).
+Run `scripts/verify.sh --affected` once on the final tree. Never pass `--no-verify`.
 
 # Repo Rules
 

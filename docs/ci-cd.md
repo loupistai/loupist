@@ -1,6 +1,6 @@
 # CI and releases
 
-First-release target: macOS 13+ on Apple Silicon only. Windows, Intel Macs and Linux are not supported in this release. Repository identity is `loupistai/loupist`.
+Release targets are macOS 13+ on Apple Silicon and Windows x64. Linux runs development and diagnostic checks. Repository identity is `loupistai/loupist`.
 
 This page owns GitHub settings, CI and release gates. Version tags and the manual update qualification are in [Releases](release.md). Workflows and scripts in the repo are the source of truth for smoke details.
 

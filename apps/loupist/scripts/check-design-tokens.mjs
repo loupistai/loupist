@@ -14,7 +14,7 @@ const colors = /#[\da-f]{8}\b|#[\da-f]{6}\b|#[\da-f]{4}\b|#[\da-f]{3}\b|\b(?:rgb
 
 export function inspectDesignTokens(file, text) {
   file = file.replaceAll("\\", "/");
-  const css = file.endsWith(".css");
+  const css = /\.css$/i.test(file);
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const exceptions = new Set();
   const comments = [];
@@ -89,8 +89,6 @@ const LEGACY_CSS_EXEMPT = new Set([
   "src/styles/charts.css",
   "src/styles/print.css",
   "src/styles/reply-motion.css",
-  "src/styles/prose.css",
-  "src/styles/map-canvas.css",
 ]);
 
 // Line counts of non-exempt stylesheets on main at v0.2.4 (273c4b4fa).
@@ -151,40 +149,13 @@ export function isExemptLegacyCss(file) {
   return base === "prose.css" || base === "map-canvas.css";
 }
 
-export function cssLineCount(text) {
-  if (text.length === 0) return 0;
-  let count = 0;
-  for (let i = 0; i < text.length; i++) if (text[i] === "\n") count++;
-  if (!text.endsWith("\n")) count++;
-  return count;
-}
-
-export function inspectLegacyCssRatchet(files) {
-  const findings = [];
-  for (const entry of files) {
-    const file = entry.file.replaceAll("\\", "/");
-    if (!file.endsWith(".css") || isExemptLegacyCss(file)) continue;
-    const ceiling = LEGACY_CSS_CEILINGS[file];
-    if (ceiling === undefined) findings.push({ file, line: 1, rule: "design-tokens/new-css", value: file });
-    else if (entry.lines > ceiling) findings.push({ file, line: 1, rule: "design-tokens/css-growth", value: `${entry.lines} > ${ceiling}` });
-  }
-  return findings.sort((a, b) => a.file.localeCompare(b.file) || a.rule.localeCompare(b.rule));
-}
-
-export async function checkLegacyCssRatchet(root) {
-  const files = [];
-  async function scan(directory) {
-    let entries;
-    try { entries = await readdir(join(root, directory), { withFileTypes: true }); }
-    catch (error) { if (error.code === "ENOENT") return; throw error; }
-    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      const file = `${directory}/${entry.name}`;
-      if (entry.isDirectory()) await scan(file);
-      else if (entry.name.endsWith(".css")) files.push({ file, lines: cssLineCount(await readFile(join(root, file), "utf8")) });
-    }
-  }
-  await scan("src");
-  return inspectLegacyCssRatchet(files);
+function checkStylesheet(file, text) {
+  if (isExemptLegacyCss(file)) return [];
+  const ceiling = LEGACY_CSS_CEILINGS[file];
+  if (ceiling === undefined) return [{ file, line: 1, rule: "design-tokens/new-css", value: file }];
+  const lines = text.split(/\r\n?|\n/).length - (text === "" || /[\r\n]$/.test(text) ? 1 : 0);
+  if (lines <= ceiling) return [];
+  return [{ file, line: 1, rule: "design-tokens/css-growth", value: `${lines} > ${ceiling}` }];
 }
 
 export async function checkDesignTokens(root) {
@@ -194,7 +165,11 @@ export async function checkDesignTokens(root) {
       const file = `${directory}/${entry.name}`;
       if (entry.isDirectory()) await scan(file);
       // Tests assert concrete computed values, so they may contain raw colors and sizes.
-      else if (/\.(?:css|tsx?)$/.test(file) && !/\.test\.tsx?$/.test(file)) findings.push(...inspectDesignTokens(file, await readFile(join(root, file), "utf8")));
+      else if (/\.(?:css|tsx?)$/i.test(file) && !/\.test\.tsx?$/.test(file)) {
+        const text = await readFile(join(root, file), "utf8");
+        findings.push(...inspectDesignTokens(file, text));
+        if (/\.css$/i.test(file)) findings.push(...checkStylesheet(file, text));
+      }
     }
   }
   await scan("src");
@@ -208,7 +183,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     process.exitCode = 2;
   } else {
     const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-    const findings = [...await checkDesignTokens(appRoot), ...await checkLegacyCssRatchet(appRoot)];
+    const findings = await checkDesignTokens(appRoot);
     findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.rule.localeCompare(b.rule));
     for (const hit of findings) console.log(`${hit.file}:${hit.line}: ${hit.rule}: ${hit.value}`);
     console.log(`Design tokens (${mode.slice(2)}): ${findings.length} violation(s)`);
