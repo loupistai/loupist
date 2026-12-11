@@ -22,11 +22,14 @@ sides of renames. If that remote ref is absent, the quick check tries
 `main`. An unresolved comparison fails with instructions to supply a base.
 Use `--base HEAD` to check only local edits during iteration.
 
-The runner prints the full CI scope selection for context. Every quick run
-includes the repository checks. Renderer changes select
+The runner prints the full CI scope selection for context. Quick runs include
+the repository checks by default. `--only` narrows both the run and its receipt
+to the named steps. Renderer changes select
 token and localization checks, related Vitest tests, and the applicable
 TypeScript and ESLint checks. Changed Node contracts and matching sibling
-`.test.mjs` files in the web plan run directly. App Python edits select
+`.test.mjs` files in the web plan run directly. Different Unicode spellings
+match only when they refer to the same file. If a required Node test group
+is empty, the runner reports its pattern and stops. App Python edits select
 Ruff and host Rust edits select formatting. Run the owning behavior tests separately. The quick
 run skips installs, builds and native suites. Its receipt covers only the
 listed steps. Run the affected gate on the final tree using the same base.

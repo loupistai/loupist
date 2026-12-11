@@ -21,7 +21,7 @@ Markdown previews the same editorial Markdown and ruled tables fill the reader. 
 adjacent numbered citations stay attached to up to two trailing graphemes of the word they
 follow (including punctuation) using inline non-wrapping clusters, with wrap opportunities
 after every third citation and inside narrow table cells.
-Closing brackets and adjacent CJK particles stay with the citation, including
+Closing brackets and adjacent Korean particles stay with the citation, including
 when the answer inserts a space before the closing bracket.
 
 Post-answer surfaces use a two-tier layout below the answer body: Tier 1 (`.message-deliverable-shelf`)

@@ -51,7 +51,7 @@ This section is the design of the whole panel and the guide for later changes.
 An investor opens the panel beside a conversation with three questions: what does this answer rest on, what was produced, and what does my Loupist now know that it did not before. The panel has one fixed tab per question, in that order, and every tab is an index that opens a reader in place.
 
 | Tab | Label | Index | Reader |
-| --- | --- | --- | --- | --- |
+| --- | --- | --- | --- |
 | What the answers rest on | Sources | Sources grouped by answer | The saved passage, or the live page |
 | What was produced | Charts & files | Charts, tables, documents and written files | The item, with its versions |
 | What this conversation taught World | Learned | Names and links from this conversation, as a map or a list | World, on the selected name |

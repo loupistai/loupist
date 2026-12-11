@@ -18,7 +18,7 @@ A UI change follows [the style guide](docs/STYLEGUIDE.md). Existing legacy `src/
 
 ## Tests
 
-Tests follow [AGENTS.md](AGENTS.md#tests) and [what not to test](docs/agents-md-refs/test-antipatterns.md). Tests are the exception. Prove a UI change by running or capturing the app. Add a unit test only for a high-cost invariant: security, storage, parsers, calculations, state machines, or cross-platform paths.
+Tests follow [AGENTS.md](AGENTS.md#tests) and [what not to test](docs/agents-md-refs/test-antipatterns.md). Tests are the exception. Prove a UI change by running or capturing the app. Add a unit test only for a high-cost invariant: security, storage, parsers, state machines, or cross-platform paths.
 
 ## Platforms
 

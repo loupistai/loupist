@@ -28,6 +28,7 @@ import tempfile
 import threading
 import time
 import traceback
+import unicodedata
 import uuid
 
 APP = Path(__file__).resolve().parent.parent
@@ -515,6 +516,24 @@ def fast_plan():
     ]
 
 
+def changed_contracts(candidates):
+    contracts = {Path(os.path.normpath(p)) for p in contract_tests()}
+    selected = candidates & contracts
+    # Git can precompose a filename that the macOS directory listing decomposes.
+    for candidate in candidates - contracts:
+        if not candidate.is_file():
+            continue
+        name = unicodedata.normalize("NFC", str(candidate))
+        selected.update(
+            contract
+            for contract in contracts
+            if unicodedata.normalize("NFC", str(contract)) == name
+            and candidate.samefile(contract)
+        )
+    selected.discard(APP / "scripts/node-toolchain.test.mjs")
+    return sorted(selected)
+
+
 def changed_plans(paths):
     """Reuse gate steps, but keep full suites and installs out of the edit loop."""
     root = APP.parent.parent
@@ -550,16 +569,14 @@ def changed_plans(paths):
     )
     if src or any(p.startswith(i18n) for p in app):
         web.extend(i18n_steps())
-    tests = {
+    candidates = {
         root / (path.removesuffix(".mjs").removesuffix(".test") + ".test.mjs")
         for path in paths
         if path.endswith(".mjs")
     }
+    tests = changed_contracts(candidates) if candidates else []
     if tests:
-        tests.intersection_update(Path(os.path.normpath(p)) for p in contract_tests())
-        tests.discard(APP / "scripts/node-toolchain.test.mjs")
-    if tests:
-        web.append(step("node-contracts", ["node", "--test", *sorted(tests)]))
+        web.append(step("node-contracts", ["node", "--test", *tests]))
     if src:
         related = [
             "./node_modules/.bin/vitest",
@@ -1158,7 +1175,10 @@ def main(argv=None):
                 f"cannot compare with {base} ({error}). Fetch history or pass --base <revision>"
             )
         report_scopes(paths)
-        plans = changed_plans(paths)
+        try:
+            plans = changed_plans(paths)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
         scopes = list(plans)
         print("Quick checks only. Run the affected gate on the final tree.")
     else:

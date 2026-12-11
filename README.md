@@ -140,8 +140,10 @@ Every Loupist has a multilingual UI, supports light and dark themes, and stores 
 
 ### Windows x64 (Microsoft Store and installer)
 
-1. Install from the [Microsoft Store](https://apps.microsoft.com/detail/9PNDL3CWJSB4), or download [Loupist-Windows-x64-setup.exe](https://github.com/loupistai/loupist/releases/latest/download/Loupist-Windows-x64-setup.exe) (uses Microsoft Edge WebView2 Runtime).
-2. Run the installer to install Loupist for your Windows account. *(The Windows installer is currently unsigned, so Windows may display an unknown-publisher warning. From v0.2.1 onward, **Settings → Updates** verifies the installer's Tauri signature before updating.)*
+Loupist uses Microsoft Edge WebView2 Runtime. Choose one installation method.
+
+- **[Microsoft Store](https://apps.microsoft.com/detail/9PNDL3CWJSB4)** manages installation and updates.
+- **Standalone installer** — Download and run [Loupist-Windows-x64-setup.exe](https://github.com/loupistai/loupist/releases/latest/download/Loupist-Windows-x64-setup.exe) for your Windows account. The installer is unsigned, so Windows may display an unknown-publisher warning. From v0.2.1 onward, **Settings → Updates** verifies the installer's Tauri signature before updating.
 
 See the [installation guide](installation.md) for SHA-256 verification, GitHub build attestations, macOS signature checks, and upgrade details.
 

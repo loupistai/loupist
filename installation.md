@@ -43,13 +43,64 @@ xcrun stapler validate /Applications/Loupist.app
 
 ## Windows x64
 
+The [Microsoft Store](https://apps.microsoft.com/detail/9PNDL3CWJSB4) manages installation and updates for Store copies. For a standalone installation, follow these steps.
+
 Download [Loupist-Windows-x64-setup.exe](https://github.com/loupistai/loupist/releases/latest/download/Loupist-Windows-x64-setup.exe) and compare its SHA-256 with the entry in the same release’s `SHA256SUMS`. Run this command in the download folder:
 
 ```powershell
 Get-FileHash .\Loupist-Windows-x64-setup.exe -Algorithm SHA256
 ```
 
-You can install the same release from the [Microsoft Store](https://apps.microsoft.com/detail/9PNDL3CWJSB4). Otherwise open the installer to install Loupist for your Windows account. The app uses Microsoft Edge WebView2 Runtime. The installer is unsigned, so Windows may display an unknown-publisher warning or block installation under your device policy. To upgrade from v0.2.0, download the v0.2.1 installer from the release page. From v0.2.1 onward, Settings → Updates checks for updates and verifies the installer’s Tauri signature.
+Open the installer to install Loupist for your Windows account. The app uses Microsoft Edge WebView2 Runtime. The installer is unsigned, so Windows may display an unknown-publisher warning or block installation under your device policy. To upgrade from v0.2.0, download the v0.2.1 installer from the release page. From v0.2.1 onward, Settings → Updates checks for updates and verifies the installer’s Tauri signature.
+
+## 한국어 설치 안내
+
+**Apple Silicon Mac · macOS 13 이상**
+
+1. [Loupist-macOS-arm64.dmg](https://github.com/loupistai/loupist/releases/latest/download/Loupist-macOS-arm64.dmg)를 내려받습니다.
+2. 파일을 열고 Loupist를 응용 프로그램 폴더로 끌어다 놓습니다.
+3. 응용 프로그램 폴더에서 Loupist를 엽니다. 0.1.3부터 배포판은 Developer ID로 서명되며 Apple 공증을 받습니다. 처음 실행하면 인터넷에서 내려받은 앱을 열지 묻는 macOS 확인 창이 나타날 수 있습니다. 창이 나타나면 **열기**를 누르십시오.
+
+**0.1.2를 내려받은 경우**
+
+0.1.2는 Loupist 자체 인증서로 서명되었습니다. macOS가 첫 실행을 차단하면 macOS 13·14에서는 **확인**, macOS 15 이상에서는 **완료**를 누르십시오. **시스템 설정 → 개인정보 보호 및 보안**의 **보안** 항목에서 Loupist 옆의 **그래도 열기**를 누르십시오. 요청 시 Mac 로그인 암호를 입력하십시오. 버튼이 사라졌다면 앱을 다시 열어 경고를 표시하십시오.
+
+macOS가 Loupist가 "손상되었기 때문에 열 수 없습니다"라고 하면 다운로드가 불완전하거나 파일이 바뀌었을 수 있습니다. 파일을 지우고 다시 내려받은 뒤 아래 방법으로 확인하십시오. 이 메시지는 우회하지 마십시오.
+
+**다운로드 확인**
+
+체크섬. 같은 릴리스의 `SHA256SUMS`를 내려받아 값을 비교합니다.
+
+```sh
+shasum -a 256 ~/Downloads/Loupist-macOS-arm64.dmg
+```
+
+빌드 출처. [GitHub CLI](https://cli.github.com)로, GitHub가 이 저장소의 릴리스 워크플로에서 바로 이 파일을 빌드했는지 확인합니다.
+
+```sh
+gh attestation verify ~/Downloads/Loupist-macOS-arm64.dmg --repo loupistai/loupist \
+  --signer-workflow loupistai/loupist/.github/workflows/release.yml
+```
+
+배포자. Developer ID로 서명된 0.1.3 이상 배포판은 앱의 서명 정보에서 `TeamIdentifier=FX2J28HNK6`을 확인하십시오. 이 값은 해당 릴리스의 `RELEASE-METADATA.json`에 기록된 `macos_signing.team_id`와 일치합니다. 다음 명령으로 서명과 앱에 첨부된 공증 티켓을 확인할 수 있습니다.
+
+```sh
+codesign --verify --deep --strict -R '=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' /Applications/Loupist.app
+codesign -dvv /Applications/Loupist.app
+xcrun stapler validate /Applications/Loupist.app
+```
+
+**작업 폴더와 계정 업데이트**
+
+- 데이터는 각 Loupist 폴더에 남고, 이후 버전이 데이터베이스 옆에 백업을 만든 뒤 그 자리에서 업그레이드합니다. 다운그레이드는 지원하지 않습니다.
+- 0.1.2에서 업데이트하면 앱의 서명 정보가 바뀌기 때문에 macOS가 저장된 데이터 연결 키마다 한 번씩 접근 권한을 묻습니다. Mac 로그인 암호를 입력하고 **항상 허용**을 누르십시오. 이후 같은 Developer ID 팀이 서명한 업데이트에서는 다시 묻지 않고 키를 사용할 수 있을 것으로 예상합니다. **거부**해도 키는 저장된 상태로 남습니다. 나중에 **설정 → 데이터 연결 → 다시 시도**에서 접근을 허용할 수 있습니다. 저장된 GitHub 공유 토큰에도 같은 요청이 나타날 수 있습니다. AI 로그인에는 영향이 없습니다.
+- Loupist는 리서치 도구입니다. 주문을 내지 않으며 인가받은 투자자문업자가 아닙니다. 사용하기 전에 [면책 조항](README.md#disclaimer)을 읽으십시오.
+
+**Windows x64**
+
+[Microsoft Store](https://apps.microsoft.com/detail/9PNDL3CWJSB4)에서 설치하면 스토어가 업데이트를 관리합니다. 별도 설치 파일을 사용하려면 아래 안내를 따르세요.
+
+[Loupist-Windows-x64-setup.exe](https://github.com/loupistai/loupist/releases/latest/download/Loupist-Windows-x64-setup.exe)를 내려받습니다. 다운로드 폴더에서 PowerShell로 `Get-FileHash .\Loupist-Windows-x64-setup.exe -Algorithm SHA256`을 실행하고 같은 릴리스의 `SHA256SUMS`와 대조한 뒤 설치 파일을 여십시오. 현재 Windows 계정에 설치되며 Microsoft Edge WebView2 런타임을 사용합니다. 설치 파일에 서명이 없어 Windows에서 게시자 경고를 표시하거나 기기 정책에 따라 설치를 차단할 수 있습니다. v0.2.0에서 업데이트하려면 릴리스 페이지에서 v0.2.1 설치 파일을 내려받으십시오. v0.2.1부터는 설정 → 업데이트에서 새 버전을 확인할 수 있으며, 앱이 설치 파일의 Tauri 서명을 검증합니다.
 
 ## macOS updates
 

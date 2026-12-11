@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import unittest
 from unittest.mock import patch
 
@@ -340,6 +341,23 @@ class CheckRunnerTests(unittest.TestCase):
         (self.source / "unclassified.txt").write_text("")
         self.assertEqual(affected(), list(checks.SCOPES))
         self.assertEqual(affected("no-such-revision"), list(checks.SCOPES))
+
+    def test_changed_node_contract_respects_filesystem_unicode_identity(self):
+        scripts = self.app / "scripts"
+        scripts.mkdir()
+        name = "변경.test.mjs"
+        decomposed = scripts / unicodedata.normalize("NFD", name)
+        composed = scripts / name
+        decomposed.touch()
+        composed.touch()
+        contracts = list(scripts.glob("*.test.mjs"))
+        with patch.object(checks, "contract_tests", return_value=contracts):
+            plans = checks.changed_plans([f"apps/loupist/scripts/{name}"])
+        command = next(
+            s["command"] for s in plans["web"] if s["name"] == "node-contracts"
+        )
+        (selected,) = command[2:]
+        self.assertTrue(composed.samefile(selected))
 
     def test_affected_always_checks_the_repository_and_installs_what_rust_needs(self):
         from contextlib import redirect_stderr, redirect_stdout
