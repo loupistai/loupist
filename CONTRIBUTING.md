@@ -26,4 +26,6 @@ Support macOS Apple Silicon, Windows x64 (installer and Microsoft Store), and Li
 
 ## Pull requests
 
-Branch from `main` using `<tool>/<topic>`. Run `scripts/verify.sh --affected` on the final tree. Sign off every commit with `git commit -s`. Write commits, the pull request, and review comments in English. List the checks you ran. Do not claim a check you did not run.
+Branch from `main`. Use short, descriptive kebab-case names for public branches, such as `dev-harness-efficiency`. Omit agent, tool, and username prefixes.
+
+Run `scripts/verify.sh --affected` on the final tree. Sign off every commit with `git commit -s`. Write commits, the pull request, and review comments in English. List the checks you ran. Do not claim a check you did not run.

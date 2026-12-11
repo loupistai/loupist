@@ -12,7 +12,7 @@ are `none`; grant access explicitly per repository or team. Organization owners
 control repository visibility changes, deletion, transfer and GitHub App installation.
 
 `main` is the integration and release base. Work arrives through short-lived
-branches named `<tool>/<topic>` (for example `codex/`, `cursor/` or `claude/`) and
+branches named per the [contributor guide](../CONTRIBUTING.md#pull-requests) and
 pull requests. Use squash merges, delete merged branches, require resolved
 conversations, and apply the same `main` rules to administrators. A pull request
 needs only the `Source and product contracts` check and does not have to be current

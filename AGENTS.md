@@ -63,7 +63,10 @@ change, the ticket, or the control flow.
 
 # Pull Requests & Footguns
 
-Branch `<tool>/<topic>`. Sign off with `git commit -s`. Never push to `main`
+Use short, descriptive kebab-case names for public branches, such as
+`dev-harness-efficiency`. Omit agent, tool, and username prefixes.
+
+Sign off with `git commit -s`. Never push to `main`
 or create a release tag unless the task asks. A task that asks for a pull
 request may push its own branch. Look up the owning section with
 `python3 scripts/guide.py <topic>` before searching the tree.
