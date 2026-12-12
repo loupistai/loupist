@@ -28,6 +28,7 @@ import tempfile
 import threading
 import time
 import traceback
+import unicodedata
 import uuid
 
 APP = Path(__file__).resolve().parent.parent
@@ -78,6 +79,14 @@ def contract_tests(harness_only=False):
 
 def node(name, arguments):
     return step(name, ["node", *arguments.split()])
+
+
+def i18n_steps():
+    return [
+        node("i18n-literals", "scripts/check-i18n.mjs --enforce"),
+        node("i18n-parity", "scripts/check-i18n-parity.mjs"),
+        node("ui-copy", "scripts/check-ui-copy.mjs"),
+    ]
 
 
 def web_plan(harness, install, *, repository_checks=True):
@@ -137,9 +146,7 @@ def web_plan(harness, install, *, repository_checks=True):
         step("module-syntax", ["sh", "-c", MODULE_SYNTAX, "sh", *modules]),
         step("node-contracts", ["node", "--test", *tests]),
         step("e2e-security", ["npm", "run", "verify-security"], APP / "e2e"),
-        node("i18n-literals", "scripts/check-i18n.mjs --enforce"),
-        node("i18n-parity", "scripts/check-i18n-parity.mjs"),
-        node("ui-copy", "scripts/check-ui-copy.mjs"),
+        *i18n_steps(),
         node("design-tokens", "scripts/check-design-tokens.mjs --enforce"),
         node("boundaries", "scripts/check-boundaries.mjs --enforce"),
         step("hooks-lint", ["npm", "run", "lint:hooks"]),
@@ -435,6 +442,18 @@ def repository_plan():
     ]
 
 
+def changed_paths(base):
+    root = APP.parent.parent
+    merge_base = git("merge-base", "--", base, "HEAD", cwd=root)
+    tracked = git(
+        "diff", "--name-only", "-z", "--no-renames", merge_base, "--", cwd=root
+    )
+    untracked = git("ls-files", "-oz", "--exclude-standard", cwd=root)
+    paths = sorted(set((tracked + untracked).split("\0")) - {""})
+    print(f"{len(paths)} path(s) changed since {base} ({merge_base[:9]})")
+    return paths
+
+
 def affected_scopes(base):
     """Scopes CI's path classifier selects for this checkout's changes since `base`.
 
@@ -442,24 +461,23 @@ def affected_scopes(base):
     unstaged and untracked files all count. As in CI, an unclassified path or a
     failed comparison selects every scope.
     """
-    root = APP.parent.parent
-    classify = runpy.run_path(str(Path(__file__).with_name("ci_change_scope.py")))[
-        "classify"
-    ]
     try:
-        merge_base = git("merge-base", base, "HEAD", cwd=root)
-        listed = git("diff", "--name-only", "-z", "--no-renames", merge_base, cwd=root)
-        listed += "\0" + git("ls-files", "-oz", "--exclude-standard", cwd=root)
-        paths = [path for path in listed.split("\0") if path]
-        selected = classify(paths)
-        print(f"{len(paths)} path(s) changed since {base} ({merge_base[:9]})")
+        paths = changed_paths(base)
     except (OSError, subprocess.SubprocessError) as error:
         print(
             f"cannot compare with {base} ({str(error) or type(error).__name__}); "
             "selecting every scope",
             file=sys.stderr,
         )
-        selected = classify([], force_full=True)
+        return report_scopes([], force_full=True)
+    return report_scopes(paths)
+
+
+def report_scopes(paths, *, force_full=False):
+    classify = runpy.run_path(str(Path(__file__).with_name("ci_change_scope.py")))[
+        "classify"
+    ]
+    selected = classify(paths, force_full=force_full)
     scopes = [scope for scope in SCOPES if selected[scope]]
     print(f"Affected scopes: {', '.join(scopes) or 'none'}")
     after_merge = [name for name in ("native", "packaging") if selected[name]]
@@ -496,6 +514,86 @@ def fast_plan():
         step("ruff-check", [*ruff, "check", ".", scripts, e2e], openbb),
         step("ruff-format", [*ruff, "format", "--check", ".", scripts, e2e], openbb),
     ]
+
+
+def changed_contracts(candidates):
+    contracts = {Path(os.path.normpath(p)) for p in contract_tests()}
+    selected = candidates & contracts
+    # Git can precompose a filename that the macOS directory listing decomposes.
+    for candidate in candidates - contracts:
+        if not candidate.is_file():
+            continue
+        name = unicodedata.normalize("NFC", str(candidate))
+        selected.update(
+            contract
+            for contract in contracts
+            if unicodedata.normalize("NFC", str(contract)) == name
+            and candidate.samefile(contract)
+        )
+    selected.discard(APP / "scripts/node-toolchain.test.mjs")
+    return sorted(selected)
+
+
+def changed_plans(paths):
+    """Reuse gate steps, but keep full suites and installs out of the edit loop."""
+    root = APP.parent.parent
+    app = {
+        p.removeprefix("apps/loupist/") for p in paths if p.startswith("apps/loupist/")
+    }
+    src = sorted(p for p in app if p.startswith("src/"))
+    ts = [p for p in src if p.endswith((".ts", ".tsx"))]
+    fast = {item["name"]: item for item in fast_plan()}
+    plans = {REPOSITORY: repository_plan()}
+    web = []
+    if ts or {"tsconfig.json", "tsconfig.app.json"} & app:
+        web.append(fast["typecheck"])
+    # Vite imports renderer code under the Node project's compiler options.
+    if ts or {"vite.config.ts", "tsconfig.json", "tsconfig.node.json"} & app:
+        web.append(fast["typecheck-node"])
+    lint = [p for p in ts if (APP / p).is_file()]
+    if "eslint.config.mjs" in app:
+        web.append(fast["hooks-lint"])
+    elif lint:
+        web.append(
+            step(
+                "hooks-lint", ["./node_modules/.bin/eslint", "--max-warnings=0", *lint]
+            )
+        )
+    if src or any(p.startswith("scripts/check-design-tokens.") for p in app):
+        web.append(fast["design-tokens"])
+    i18n = (
+        "scripts/check-i18n",
+        "scripts/i18n-",
+        "scripts/check-ui-copy",
+        "scripts/ui-copy",
+    )
+    if src or any(p.startswith(i18n) for p in app):
+        web.extend(i18n_steps())
+    candidates = {
+        root / (path.removesuffix(".mjs").removesuffix(".test") + ".test.mjs")
+        for path in paths
+        if path.endswith(".mjs")
+    }
+    tests = changed_contracts(candidates) if candidates else []
+    if tests:
+        web.append(step("node-contracts", ["node", "--test", *tests]))
+    if src:
+        related = [
+            "./node_modules/.bin/vitest",
+            "related",
+            "--run",
+            "--passWithNoTests",
+        ]
+        web.append(step("related-tests", [*related, *src]))
+    if web:
+        plans["web"] = web
+    if any(
+        p.endswith(".py") and p.startswith(("scripts/", "openbb/", "e2e/")) for p in app
+    ):
+        plans["python"] = [fast["ruff-check"], fast["ruff-format"]]
+    if any(p.startswith("src-tauri/") and p.endswith(".rs") for p in app):
+        plans["rust"] = [fast["format"]]
+    return plans
 
 
 def plan(scope, install=False):
@@ -725,14 +823,10 @@ def execute(item, directory, timeout, cancelled, lock_fds=()):
 
 
 def git(*args, cwd, env=None, timeout=60):
-    return subprocess.check_output(
-        ["git", *args],
-        cwd=cwd,
-        env=env,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        timeout=timeout,
-    ).strip()
+    result = subprocess.check_output(
+        ["git", *args], cwd=cwd, env=env, stderr=subprocess.DEVNULL, timeout=timeout
+    )
+    return os.fsdecode(result).rstrip("\n")
 
 
 def revision():
@@ -995,7 +1089,16 @@ def main(argv=None):
     parser.add_argument(
         "scope",
         nargs="?",
-        choices=("all", "web", "rust", "python", "harness", "fast", REPOSITORY),
+        choices=(
+            "all",
+            "web",
+            "rust",
+            "python",
+            "harness",
+            "fast",
+            "changed",
+            REPOSITORY,
+        ),
         default="all",
     )
     parser.add_argument(
@@ -1006,8 +1109,7 @@ def main(argv=None):
     )
     parser.add_argument(
         "--base",
-        default="origin/main",
-        help="revision --affected compares with (default: origin/main)",
+        help="revision for changed or --affected (default: origin/main)",
     )
     parser.add_argument(
         "--timeout",
@@ -1042,9 +1144,7 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, default=APP / "output/checks")
     args = parser.parse_args(argv)
     if os.name != "posix":
-        parser.error(
-            "use this check gate on macOS/Linux; Windows is not supported in this release"
-        )
+        parser.error("run the POSIX check gate on macOS or Linux")
     if not shutil.which("git"):
         parser.error("git is required for source evidence")
     if args.affected and args.scope != "all":
@@ -1059,16 +1159,39 @@ def main(argv=None):
             "--rust-test-partition requires the macOS GitHub Actions Rust scope"
         )
     install = args.install or args.setup_only
-    if args.affected:
-        scopes = [REPOSITORY, *affected_scopes(args.base)]
+    if args.scope == "changed":
+        if install:
+            parser.error("changed uses existing dependencies")
+        base = args.base or "origin/main"
+        if args.base is None:
+            try:
+                git("rev-parse", "--verify", base, cwd=APP)
+            except subprocess.CalledProcessError:
+                base = "main"
+        try:
+            paths = changed_paths(base)
+        except (OSError, subprocess.SubprocessError) as error:
+            parser.error(
+                f"cannot compare with {base} ({error}). Fetch history or pass --base <revision>"
+            )
+        report_scopes(paths)
+        try:
+            plans = changed_plans(paths)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        scopes = list(plans)
+        print("Quick checks only. Run the affected gate on the final tree.")
     else:
-        scopes = list(SCOPES) if args.scope == "all" else [args.scope]
-    plans = {
-        scope: web_plan(False, install, repository_checks=False)
-        if scope == "web" and args.affected and args.only is None
-        else plan(scope, install)
-        for scope in scopes
-    }
+        if args.affected:
+            scopes = [REPOSITORY, *affected_scopes(args.base or "origin/main")]
+        else:
+            scopes = list(SCOPES) if args.scope == "all" else [args.scope]
+        plans = {
+            scope: web_plan(False, install, repository_checks=False)
+            if scope == "web" and args.affected and args.only is None
+            else plan(scope, install)
+            for scope in scopes
+        }
     if args.rust_test_partition:
         plans["rust"] = rust_plan(install, args.rust_test_partition)
     if args.affected and install and "rust" in scopes:

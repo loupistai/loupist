@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import unittest
 from unittest.mock import patch
 
@@ -303,13 +304,15 @@ class CheckRunnerTests(unittest.TestCase):
                 return checks.affected_scopes(base)
 
         (self.source / "README.md").write_text("one\n")
+        (self.app / "src").mkdir()
+        old = self.app / "src/old.test.ts"
+        old.write_text("moved")
         git("add", "-A")
         git("commit", "-qm", "base")
         git("branch", "base")
         self.assertEqual(affected(), [])
         (self.source / "README.md").write_text("two\n")
         self.assertEqual(affected(), [], "a guide edit selects no scope")
-        (self.app / "src").mkdir()
         (self.app / "src/App.test.tsx").write_text("")
         self.assertEqual(affected(), ["web"], "an untracked file counts")
         git("add", "-A")
@@ -318,9 +321,43 @@ class CheckRunnerTests(unittest.TestCase):
         (self.app / "src-tauri/tests/store.rs").write_text("")
         git("add", "-A")
         self.assertEqual(affected(), ["web", "rust"], "commits and the index add up")
+        old.rename(self.source / "retired.md")
+        git("add", "-A")
+        (self.source / "README.md").write_text("unstaged")
+        name = "src/변경\nfile.test.ts"
+        (self.app / name).write_text("untracked")
+        with redirect_stdout(StringIO()):
+            paths = checks.changed_paths("base")
+        self.assertIn("retired.md", paths)
+        self.assertIn("apps/loupist/src/old.test.ts", paths)
+        web = {
+            item["name"]: item["command"] for item in checks.changed_plans(paths)["web"]
+        }
+        for path in (name, "src/App.test.tsx"):
+            self.assertIn(path, web["hooks-lint"])
+            self.assertIn(path, web["related-tests"])
+        self.assertNotIn("src/old.test.ts", web["hooks-lint"])
+        self.assertIn("src/old.test.ts", web["related-tests"])
         (self.source / "unclassified.txt").write_text("")
         self.assertEqual(affected(), list(checks.SCOPES))
         self.assertEqual(affected("no-such-revision"), list(checks.SCOPES))
+
+    def test_changed_node_contract_respects_filesystem_unicode_identity(self):
+        scripts = self.app / "scripts"
+        scripts.mkdir()
+        name = "변경.test.mjs"
+        decomposed = scripts / unicodedata.normalize("NFD", name)
+        composed = scripts / name
+        decomposed.touch()
+        composed.touch()
+        contracts = list(scripts.glob("*.test.mjs"))
+        with patch.object(checks, "contract_tests", return_value=contracts):
+            plans = checks.changed_plans([f"apps/loupist/scripts/{name}"])
+        command = next(
+            s["command"] for s in plans["web"] if s["name"] == "node-contracts"
+        )
+        (selected,) = command[2:]
+        self.assertTrue(composed.samefile(selected))
 
     def test_affected_always_checks_the_repository_and_installs_what_rust_needs(self):
         from contextlib import redirect_stderr, redirect_stdout

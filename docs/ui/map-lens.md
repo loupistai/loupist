@@ -38,19 +38,18 @@ list, the page reader, Lens History and a chat's filed-in-this-answer card, a se
 name the app generates shows in the interface language (`knowledge/hostDefaults.ts`):
 the English default heading of a suggested section key (Beliefs, Focus, ...; method
 learning writes Use when, Steps, Checks and Limits) and the Statement a principle save
-records (원칙, as the Lens page labels it). A heading the user or the model chose is kept. The seeded placeholder sentence is not
+records (the localized principle label on the Lens page). A heading the user or the model chose is kept. The seeded placeholder sentence is not
 presented as something the Loupist learned.
 
 Entities draw in eight categories, in legend and filter order: Company (World kind
 Organization), Person, Product (Product), Technology (Technology), Industry
 (Segment), Market & asset (Asset), Event & metric (Event, Metric) and Other (Place,
-Policy, Entity and any other kind). Korean labels are 기업, 인물, 제품, 기술, 산업, 시장·자산,
-사건·지표 and 기타. A Metric
+Policy, Entity and any other kind). Each locale supplies its own category labels. A Metric
 stays in Event & metric, draws as a small faded dot, takes a canvas label only
 when selected or hovered, and does not hide a neighbour's name; name chips outside World (the activity sheet, the palette) use the same faded color; the number itself
 stays in the subject's Key facts. Rust adds up to four non-Latin aliases to each
-entity as `localNames`. When the UI language is Korean,
-World shows the first Hangul one on the canvas, the tooltip, search, the list and the
+entity as `localNames`. When the interface language prefers a CJK local name,
+World shows the first matching one on the canvas, the tooltip, search, the list and the
 inspector, with the English canonical name under the inspector heading. Search
 matches the canonical name and every local name; "Ask about this" pins the canonical
 name. Every surface that prints a relation (the inspector's connections and
@@ -59,9 +58,9 @@ link and hand-off paths, answer receipts, the Source reader and pack review) nam
 with `relationName` (`components/map/relations.ts`): the reviewed types in
 `knowledge.relations` first, then the bundled table of common open relations in
 `knowledge.customRelations`, both keyed by the stored SCREAMING_SNAKE name. Any other
-name reads as lowercase English ("raised prices for") in every language. Korean
+name reads as lowercase English ("raised prices for") in every language. Localized
 labels for ownership and other directed links identify the target's role. For
-example, a subsidiary points to its 모회사 (parent company). No
+example, a subsidiary points to its parent company. No
 model is called, and the stored name stays the relation's identity, so `world_read`
 and other model-facing reads keep the canonical English. The inspector groups
 connections by the label shown, so two stored names with one label share a heading.
@@ -176,7 +175,7 @@ Lens was applied to and names them. It does not draw the Lens, and it does not
 treat a claim line as an application. When every applied name is outside the
 current scope, World says so and can show the whole World, instead of dimming
 every visible name.
-Library is a toolbar button. **More actions** contains Replay and List view, followed by **Export image (PNG)** and **Export replay video** under the Export label. Fit sits on the canvas beside the legend. List view is a checked item that keeps its name. The conversation’s List view button keeps its name when pressed. Escape in search closes an open result list first; with none open it reaches World. Closing an inspector returns focus to where the name was chosen (the canvas, a list row, search); a name opened from elsewhere returns focus to search. When the row leaves too little room (or World is 900px or narrower), the Scope segment folds into the Around menu, whose first section holds the three scope choices, and the Around button reads just the focal name ("TSMC ▾"). With no names yet, What's new, Filter and More are disabled and the empty World offers Ask in Chat and Add source.
+Library is a toolbar button. Saved sources, Journal entries, notes and scripts use rows that grow with their text. **More actions** contains Replay and List view, followed by **Export image (PNG)** and **Export replay video** under the Export label. Fit sits on the canvas beside the legend. List view is a checked item that keeps its name. The conversation’s List view button keeps its name when pressed. Escape in search closes an open result list first; with none open it reaches World. Closing an inspector returns focus to where the name was chosen (the canvas, a list row, search); a name opened from elsewhere returns focus to search. When the row leaves too little room (or World is 900px or narrower), the Scope segment folds into the Around menu, whose first section holds the three scope choices, and the Around button reads just the focal name ("TSMC ▾"). With no names yet, What's new, Filter and More are disabled and the empty World offers Ask in Chat and Add source.
 Search, filters, a list fallback and Fit support navigation; camera/selection and
 Library state are retained per Loupist. Opening World, or drawing its first names,
 frames every shown name in the area the inspector, status pill and legend leave free,
@@ -219,6 +218,8 @@ the drawing and shortens before it is dropped (`components/map/labels.ts`).
 For the 1,000-name All view, keep relationship lookup for label placement indexed
 by endpoint and reuse selection and learned-neighbor sets until their inputs change.
 The native frame probe targets p95 at or below 33 ms without dropping those labels.
+
+The World stage fills the space below its toolbar. The preview geometry check measures the page against the bottom of the app frame and checks that the legend and Fit stay inside the uncovered stage.
 
 The canvas reads like a graph view. Each name is a round dot in its kind's colour (the
 legend's tokens), sized by how many relationships it has; zooming in spreads the drawing

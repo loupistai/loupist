@@ -9,15 +9,15 @@
 
 **An autonomous, local-first AI investing agent that continuously learns on its own.**
 
-Loupist runs on your machine, researches US, Korean, and global markets, checks every figure against its source, and compounds what it learns into persistent **World** and **Lens** memory. Bring your own AI account or local model — your research history, files, and keys never touch a Loupist server.
+Loupist runs on your machine, researches global markets, checks every figure against its source, and compounds what it learns into persistent **World** and **Lens** memory. Bring your own AI account or local model — your research history, files, and keys never touch a Loupist server.
 
 <p>
   <a href="https://github.com/loupistai/loupist/releases/latest/download/Loupist-macOS-arm64.dmg"><img src="https://img.shields.io/badge/Download_for_macOS-Apple_Silicon-5b45e0?style=for-the-badge&logo=apple&logoColor=white" alt="Download Loupist for macOS (Apple Silicon)" /></a>
   &nbsp;
-  <a href="https://github.com/loupistai/loupist/releases/latest/download/Loupist-Windows-x64-setup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-x64_%28Beta%29-2b2d36?style=for-the-badge" alt="Download Loupist for Windows x64 (Beta)" /></a>
+  <a href="https://github.com/loupistai/loupist/releases/latest/download/Loupist-Windows-x64-setup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-x64-2b2d36?style=for-the-badge" alt="Download Loupist for Windows x64" /></a>
 </p>
 
-macOS 13+ (Apple Silicon) · Windows x64 (Beta) · English & 한국어 · [Install guide](installation.md) · [Changelog](CHANGELOG.md)
+macOS 13+ (Apple Silicon) · [Windows x64 (Microsoft Store & Installer)](https://apps.microsoft.com/detail/9PNDL3CWJSB4) · Multilingual UI · [Install guide](installation.md) · [Changelog](CHANGELOG.md)
 
 [![CI](https://github.com/loupistai/loupist/actions/workflows/ci.yml/badge.svg)](https://github.com/loupistai/loupist/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/loupistai/loupist?label=release)](https://github.com/loupistai/loupist/releases/latest)
@@ -112,14 +112,11 @@ Loupist works across multiple threads and keeps monitoring even when you step aw
 
 ## Global markets, bring your own AI
 
-### Ready for US, Korean, and global markets out of the box
+### Ready for global markets out of the box
 
-**No SEC connector is required.** Loupist researches US, Korean, and global stocks immediately using public web sources, independent blogs, company reports, and built-in keyless market data.
+**No market-data connector is required.** Loupist researches stocks on global markets immediately using public web sources, independent blogs, company reports, and built-in keyless market data.
 
-When you want deeper structured filings or market series, enable optional read-only data connections per Loupist:
-- **Global & US**: OpenBB market data (SEC EDGAR with your contact email, FRED with a free key), World Bank, DefiLlama, OpenFIGI asset lookup
-- **Korea**: OpenDART filings and financial statements, KRX, Korea Investment
-- **Web & custom tools**: Native provider web search, Exa, and custom MCP servers
+When you want deeper structured filings or market series, enable optional read-only packs per Loupist. Regional packs sit side by side: SEC EDGAR, FRED, World Bank, OpenDART, KRX, OpenBB, DefiLlama, OpenFIGI, and Korea Investment & Securities. Web search, Exa, and any custom MCP server are optional tools on the same list.
 
 ### Bring your own AI — zero lock-in
 
@@ -131,7 +128,7 @@ Connect what you already use and pick the model per conversation:
 | **API keys & custom endpoints** | **Anthropic**, **OpenAI**, **Google Gemini**, **xAI**, **Upstage Solar**, **OpenRouter**, DeepSeek, Groq, Mistral, and 20+ more providers, plus any OpenAI-compatible endpoint |
 | **Local models** | **Ollama**, **LM Studio**, **llama.cpp** *(loopback auto-detection)* |
 
-Every Loupist is also natively bilingual (**English** and **Korean** UI), supports light and dark themes, and stores each research profile in its own isolated folder — so you can keep separate Loupists for different markets or styles without mixing their memories.
+Every Loupist has a multilingual UI, supports light and dark themes, and stores each research profile in its own isolated folder — so you can keep separate Loupists for different markets or styles without mixing their memories.
 
 ## Install
 
@@ -141,12 +138,14 @@ Every Loupist is also natively bilingual (**English** and **Korean** UI), suppor
 2. Open the disk image, drag **Loupist** to **Applications**, and launch it. Releases are signed with Developer ID and notarized by Apple.
 3. Connect an AI account — or look around first without one.
 
-### Windows x64 (Beta)
+### Windows x64 (Microsoft Store and installer)
 
-1. Download [Loupist-Windows-x64-setup.exe](https://github.com/loupistai/loupist/releases/latest/download/Loupist-Windows-x64-setup.exe) (uses Microsoft Edge WebView2 Runtime).
-2. Run the installer to install Loupist for your Windows account. *(The Windows installer is currently unsigned, so Windows may display an unknown-publisher warning. From v0.2.1 onward, **Settings → Updates** verifies the installer's Tauri signature before updating.)*
+Loupist uses Microsoft Edge WebView2 Runtime. Choose one installation method.
 
-See the [installation guide](installation.md) for SHA-256 verification, GitHub build attestations, macOS signature checks, and upgrade details (English & 한국어).
+- **[Microsoft Store](https://apps.microsoft.com/detail/9PNDL3CWJSB4)** manages installation and updates.
+- **Standalone installer** — Download and run [Loupist-Windows-x64-setup.exe](https://github.com/loupistai/loupist/releases/latest/download/Loupist-Windows-x64-setup.exe) for your Windows account. The installer is unsigned, so Windows may display an unknown-publisher warning. From v0.2.1 onward, **Settings → Updates** verifies the installer's Tauri signature before updating.
+
+See the [installation guide](installation.md) for SHA-256 verification, GitHub build attestations, macOS signature checks, and upgrade details.
 
 ## Security model
 
@@ -217,7 +216,7 @@ Development builds store state in `~/.loupist/development/` and never touch an i
 - [Repository guide](docs/README.md) — architecture, runtime, knowledge model, and checks
 - [Release acceptance](LOUPIST.md) — end-to-end journeys a release must pass
 
-Run `scripts/verify.sh --affected` before opening a pull request (matching CI's scope selector), or `npm run check --prefix apps/loupist` for fast app checks with dependencies already installed.
+From the repository root, run `npm --prefix apps/loupist run check:changed` for [quick checks](docs/dev/checks.md#quick-checks-for-a-diff). Run `scripts/verify.sh --affected` before opening a pull request.
 
 ## Contribute
 

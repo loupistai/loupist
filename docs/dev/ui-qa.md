@@ -85,7 +85,9 @@ state, including while the camera moves.
 
 `src/styles/tokens.css` owns the semantic token set: surfaces, text, borders,
 accents, status/World colors, typography, spacing, radii and motion. Primitive palette
-values stay private to that file; feature styles use semantic tokens. Do not add
+values stay private to that file; feature styles use semantic tokens. New or updated UI uses
+the [style guide](../STYLEGUIDE.md) and the [design system](../../AGENTS.md#design-system): shadcn/ui and Tailwind v4 utilities such as
+`bg-background` and `text-foreground`. Existing legacy `src/styles/*.css` stay frozen by `scripts/check-design-tokens.mjs`. Do not add
 decorative icons above headings/empty states, in feature lists, as card avatars or
 as icon tiles. Icons belong in controls and inline status at 16 px. Two identity
 marks are not icons and are the only exceptions: the Loupist's face

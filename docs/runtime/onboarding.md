@@ -45,6 +45,7 @@ chips; Real assets is absent. A tapped chip is picked and a second tap drops it;
 template drops the picks. The picks are followed in the Loupist once it is created, here
 and in New Loupist, never in the Loupist that is open. The selected template, starter
 and tone wear the accent.
+At window heights up to 620 px, template descriptions remain in their accessible names while the visible cards use just their titles. The Name step wraps the focus beneath the name, beside the face.
 Name follows (`LoupistIdentityFields`): the face at 64 px beside the name, the Name
 field filled with the template's suggestion ("Chip Loupist"; Custom suggests none) and
 editable, the ten face colours, and Create Loupist. Onboarding and New Loupist

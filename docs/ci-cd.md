@@ -1,6 +1,6 @@
 # CI and releases
 
-First-release target: macOS 13+ on Apple Silicon only. Windows, Intel Macs and Linux are not supported in this release. Repository identity is `loupistai/loupist`.
+Release targets are macOS 13+ on Apple Silicon and Windows x64. Linux runs development and diagnostic checks. Repository identity is `loupistai/loupist`.
 
 This page owns GitHub settings, CI and release gates. Version tags and the manual update qualification are in [Releases](release.md). Workflows and scripts in the repo are the source of truth for smoke details.
 
@@ -12,7 +12,7 @@ are `none`; grant access explicitly per repository or team. Organization owners
 control repository visibility changes, deletion, transfer and GitHub App installation.
 
 `main` is the integration and release base. Work arrives through short-lived
-branches named `<tool>/<topic>` (for example `codex/`, `cursor/` or `claude/`) and
+branches named per the [contributor guide](../CONTRIBUTING.md#pull-requests) and
 pull requests. Use squash merges, delete merged branches, require resolved
 conversations, and apply the same `main` rules to administrators. A pull request
 needs only the `Source and product contracts` check and does not have to be current

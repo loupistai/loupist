@@ -3,7 +3,7 @@
 When a check is met, Rust posts a card at once with the reading, its as-of date and "from your check". The agent run fills that same card using its typed trigger delivery state (`running`, `succeeded`, `failed`, `no_explanation`) and localized `reason_code`; when no explanation run was created (`has_explanation_run: false`), Open navigates to the check in Schedule instead of a missing run. A streamed proposal receipt can appear while Bot is still writing. Its controls become available when the host commits the proposal. The greeting appears only on an empty Bot conversation. Sending from the bottom of Bot follows the new turn cleanly without false Jump-to-latest indicators.
 An accepted edit in Bot also scrolls to the bottom and follows the new reply.
 
-The persistent home Thread appears as Bot (봇). Each Loupist has one Bot. Research sessions have separate titles and drafts. The app restores the selected conversation and its unsent draft on restart, including attached files, the exact inline references, the selected work, Skills and the as-of date. Scheduled results, crossed lines and the morning message are host posts, not model calls.
+The persistent home Thread appears as Bot. Each Loupist has one Bot. Research sessions have separate titles and drafts. The app restores the selected conversation and its unsent draft on restart, including attached files, the exact inline references, the selected work, Skills and the as-of date. Scheduled results, crossed lines and the morning message are host posts, not model calls.
 
 On launch the app reads the Loupist list, then checks for live Chat runs for
 those Loupists. It restores the remembered conversation after run discovery
@@ -67,7 +67,7 @@ paragraph follows it. When the preview is empty the host stores "Session ended: 
 When a referenced answer or its Memory summary cannot be read, the card identifies the missing material. A later delivery pass can fill it in on the same post.
 The `done` status records that the child turn ended with an answer. A child may answer
 only part of the request. "Learned n things" counts changed sections, not pages, in the
-answer receipt's own words ("새로 배운 것 n개" in Korean). A post the host stopped
+answer receipt's own localized words. A post the host stopped
 without running carries `stopReason` and says why above its status, ending "Ask again
 to run it." (`before_update`: "Opened before an update."; also `origin_unavailable` and
 `invalid_authority`); it keeps Open and is never retried. No post offers Retry: the user
@@ -178,7 +178,7 @@ four cards and up to four of this Loupist's followed assets (`assets_list`) that
 the name, the price and "As of {date} · {provider}", each opening its asset page by id (named
 "Open {name}", with the price and its date read as the tile's description). Tiles and cards name
 an asset and write its price as its asset page does (`useAssetNames`; a price stated without a
-currency keeps every digit it was stated with), so a Korean listing reads "한울정밀" in Korean on both. No
+currency keeps every digit it was stated with), so a CJK listing keeps its original name on both. No
 sentence is built from prices, and there is no day change or price line, because the stored price
 carries none. `assets-changed` reads the list and its prices again. A card names its question
 ("Where NVIDIA stands") and fills the composer, without sending, with the user's own request

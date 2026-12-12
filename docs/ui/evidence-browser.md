@@ -1,6 +1,6 @@
 # Evidence and the browser
 
-Evidence and Source readers localize coverage, source class, and material labels. A value the renderer does not recognize reads “Unspecified” (미지정). Saved excerpts retain the source text.
+Evidence and Source readers localize coverage, source class, and material labels. A value the renderer does not recognize reads the localized “Unspecified” label. Saved excerpts retain the source text.
 
 The native browser reports Back and Forward availability for each tab. Each history button becomes available when that tab has a page in its direction. Native events that arrive while the tab opens take precedence over the opening snapshot for the fields they update.
 
@@ -59,7 +59,7 @@ When switching chats, the departing panel queues its hide before a remounted pan
 
 The chat title and reading pane receive the same responsive gutter. Their container query targets these descendants of `chat-workspace`, so a narrow chat beside a docked panel adapts even in a wide window. The resumed/stopping status stays in its own header row. Context belongs to the chat body below that row, so it cannot straddle the header boundary.
 
-Korean Markdown tables wrap body cells and headers between words. A token wider than its column can still wrap within that cell.
+CJK and other multilingual Markdown tables wrap body cells and headers between words. A token wider than its column can still wrap within that cell.
 
 Failed replies show their localized `ChatErrorState` once. `ChatMessageCard` omits the host's generic terminal placeholder from the body and copy action; an actual partial answer stays visible and copyable. Rust marks the placeholder with `placeholder` on the terminal `error` event and on the stored message's DTO; stored replies keep only the placeholder text (Pi transcripts and exports read it), so Rust recognizes that text when projecting a thread and the renderer never matches it.
 
@@ -77,6 +77,8 @@ npx tsc --noEmit -p tsconfig.app.json
 Those commands check the renderer. The native step is `verifyNativeBrowserNavigation` inside `npm run test:native` ([suite table](../../apps/loupist/e2e/README.md#deterministic-native-suites)). A finished run of that step is the WebKit evidence. Preview capture is a separate Chrome matrix.
 
 A retrieved website citation (`web_fetch`, or another `web_*` page tool other than search) opens that credential-free page in a browser tab first and reuses one tab in that chat for the same address. The saved passage is not written into the workspace layout. View saved passage opens it in the Evidence reader when the open fails and after the page has loaded. The browser tab keeps the citation that opened it, including after a redirect and beside another page. Finance, files and other non-web citations still open the Evidence reader. An equity price-quote basket stays a compact receipt anchored to the control that opened it: provider, retrieval time, the quotes `JSON.parse` could read, coverage, and the technical original on demand. A number or grid cell uses the exact pointer, or the exact ticker only when no pointer was supplied; a pointer and a different ticker are not merged. A truncated or invalid quote-tool excerpt stays that receipt with no rows taken from the broken text. A value the host already checked can be shown as a checked value. It does not open the raw reader. Retrieval time is not the quote time. `quote-evidence` in `src/preview/quoteEvidenceScenarios.ts` is that receipt.
+
+The Evidence reader preserves the source’s line breaks and wraps long lines inside the reading pane.
 
 In Chat, the price-quote receipt fits inside the thread, below the page header and above the composer. A short window scrolls the receipt's content without covering the input. A remounted citation is found by its evidence id, so the receipt stays beside that chip.
 
@@ -110,7 +112,7 @@ for (a symbol or query), else by its host and path, else by the tool's name
 (`project` in `commands/tool_executor/evidence.rs`); a provider's placeholder such
 as `N/A` never titles it.
 
-Text the user pasted into a Chat (evidence kind `user_provided`, or a saved read marked `user_provided`) is labelled "User-provided" ("사용자 제공") in its chip, card and number popover, and a capture with no saved title reads "Pasted text"; each capture is its own numbered source. Citation links preserve the answer’s visible text, including bare integers such as 100 and 79. A numeric label may be a value rather than a footnote, so it is never replaced with the retained source ordinal. The accessible name includes the visible label and the retained source title/ordinal. Host-matched number chips keep their value and verification status. A link written as `citation_url=#evidence-…` (the tool result's field name kept in the target) is read as that `#evidence-…` link. A checked number link whose evidence is unavailable or did not confirm the number reads as plain text. A calculation that differs remains inspectable from the receipt detail ([number checks](../analysis/number-checks.md#number-checks)). Any other link whose evidence has not arrived, or never will, is plain text, and a link the renderer refuses (such as `javascript:` or `data:`) keeps only its text, never a "[blocked]" marker. A citation or number link keeps what touches it on its line: the punctuation or Korean particle after it ("8.4%였고,", "[source].") and an opening bracket before it, so a period never starts a line alone.
+Text the user pasted into a Chat (evidence kind `user_provided`, or a saved read marked `user_provided`) is labelled with the localized "User-provided" label in its chip, card and number popover, and a capture with no saved title reads "Pasted text"; each capture is its own numbered source. Citation links preserve the answer’s visible text, including bare integers such as 100 and 79. A numeric label may be a value rather than a footnote, so it is never replaced with the retained source ordinal. The accessible name includes the visible label and the retained source title/ordinal. Host-matched number chips keep their value and verification status. A link written as `citation_url=#evidence-…` (the tool result's field name kept in the target) is read as that `#evidence-…` link. A checked number link whose evidence is unavailable or did not confirm the number reads as plain text. A calculation that differs remains inspectable from the receipt detail ([number checks](../analysis/number-checks.md#number-checks)). Any other link whose evidence has not arrived, or never will, is plain text, and a link the renderer refuses (such as `javascript:` or `data:`) keeps only its text, never a "[blocked]" marker. A citation or number link keeps what touches it on its line: the punctuation or a CJK particle after it, and an opening bracket before it, so a period never starts a line alone.
 
 Citation chips open a card (title,
 domain and date, and either a short quote line or the passage) after 150 ms of hover or on keyboard focus; Esc closes it and
@@ -142,7 +144,7 @@ the matched row. It uses the series or field name, any entity and period, and
 the value and unit stated there. The context's UTF-8 offsets mark the value.
 When opening an older answer, the host resolves its exact Source revision and
 span and rebuilds the context when it can identify one matching cell. This
-also covers exact population counts in answer links with “people” or “명”.
+also covers exact population counts in answer links with the localized word for people.
 Provider and storage metadata stay outside that preview. The original evidence
 still opens through the evidence action. Unstructured sources keep their passage
 excerpt, and data without an identifiable row keeps its existing cell fields.
@@ -185,8 +187,8 @@ Rust projects these fields from retained revisions for the renderer. The stored
 Chat snapshot and as-of admission rules keep their existing shape.
 The renderer keeps publisher attribution and its qualified date together. A
 separate line names the route through Memory and the saved date, when known.
-For World evidence it reads “from your World · saved Nov 21, 2026” in English,
-with “월드에서 가져옴” and the localized saved date in Korean.
+For World evidence it reads the localized Memory-route label and the localized saved date,
+for example “from your World · saved Nov 21, 2026” in English.
 Direct reads label fallback retrieval dates as fetched. The grid CSV's
 source-date column records the original publisher date for Memory evidence.
 Copied formulas and calculation footnotes use the name of a local-file input.

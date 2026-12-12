@@ -43,6 +43,8 @@ xcrun stapler validate /Applications/Loupist.app
 
 ## Windows x64
 
+The [Microsoft Store](https://apps.microsoft.com/detail/9PNDL3CWJSB4) manages installation and updates for Store copies. For a standalone installation, follow these steps.
+
 Download [Loupist-Windows-x64-setup.exe](https://github.com/loupistai/loupist/releases/latest/download/Loupist-Windows-x64-setup.exe) and compare its SHA-256 with the entry in the same release’s `SHA256SUMS`. Run this command in the download folder:
 
 ```powershell
@@ -95,6 +97,8 @@ xcrun stapler validate /Applications/Loupist.app
 - Loupist는 리서치 도구입니다. 주문을 내지 않으며 인가받은 투자자문업자가 아닙니다. 사용하기 전에 [면책 조항](README.md#disclaimer)을 읽으십시오.
 
 **Windows x64**
+
+[Microsoft Store](https://apps.microsoft.com/detail/9PNDL3CWJSB4)에서 설치하면 스토어가 업데이트를 관리합니다. 별도 설치 파일을 사용하려면 아래 안내를 따르세요.
 
 [Loupist-Windows-x64-setup.exe](https://github.com/loupistai/loupist/releases/latest/download/Loupist-Windows-x64-setup.exe)를 내려받습니다. 다운로드 폴더에서 PowerShell로 `Get-FileHash .\Loupist-Windows-x64-setup.exe -Algorithm SHA256`을 실행하고 같은 릴리스의 `SHA256SUMS`와 대조한 뒤 설치 파일을 여십시오. 현재 Windows 계정에 설치되며 Microsoft Edge WebView2 런타임을 사용합니다. 설치 파일에 서명이 없어 Windows에서 게시자 경고를 표시하거나 기기 정책에 따라 설치를 차단할 수 있습니다. v0.2.0에서 업데이트하려면 릴리스 페이지에서 v0.2.1 설치 파일을 내려받으십시오. v0.2.1부터는 설정 → 업데이트에서 새 버전을 확인할 수 있으며, 앱이 설치 파일의 Tauri 서명을 검증합니다.
 

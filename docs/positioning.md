@@ -10,7 +10,7 @@ think, and explains what changed, with the evidence attached.
 
 A loupe is the small lens an appraiser holds to examine something closely; a Loupist
 is the one who examines. The name is the agent noun ("a Loupist", "my semiconductor
-Loupist"; ko 루피스트). It claims care, not authority: an examiner, not an adviser.
+Loupist"). It claims care, not authority: an examiner, not an adviser.
 
 Loupist is for individual investors investigating companies, industries and
 markets. It combines provider-backed Chat, read-only data connections, local
@@ -32,15 +32,15 @@ or saved method proof of better analysis; evaluation must test subsequent work.
 Keep incidental product explanations in the relevant guide. Show the actual hold when an allowance stops work. Explain where data goes and
 confirm purchases, permissions and permanent changes at the relevant action.
 
-Korean copy is formal (…습니다, …하십시오, never 해요체); the rules are in
+Each locale uses its formal register. The rules are in
 [Interface localization](../apps/loupist/src/i18n/README.md#interface-localization).
-Call the agent "your Loupist" or its name, a research companion (ko 리서치 동료).
-Bot is a place. The sidebar shows Bot · Following · World · Lens · Schedule.
+Call the agent "your Loupist" or its name, a research companion in the active locale.
+Bot is a place. The sidebar shows Bot, Following, World, Lens, and Schedule.
 World and Lens open as full pages from the sidebar. In a conversation, Activity
 opens the activity sheet and the split buttons open Chat materials. World contains
-the [Library](ui/map-lens.md#world-and-library), with Sources · Journal · Notes tabs.
-Lens holds principles, perspectives, methods, topics and ideas. Use World and 월드
-for the feature in interface copy. Keep the existing identifiers in code and storage.
+the [Library](ui/map-lens.md#world-and-library), with Sources, Journal, and Notes tabs.
+Lens holds principles, perspectives, methods, topics and ideas. Use the localized
+World name in interface copy. Keep the existing identifiers in code and storage.
 Do not expose storage IDs, hashes, worker names, raw envelopes
 or byte offsets as product concepts. Put source limitations, model usage, commands,
 file access and actionable diagnostics in the appropriate details.
@@ -53,18 +53,18 @@ uses the same meanings.
 | Term | What the interface says |
 | --- | --- |
 | Loupist | A research companion for one topic. It remembers what you read together and learns how you like to research. |
-| Bot / 봇; research session / 리서치 세션 | The standing conversation; a separate conversation for one question. |
-| Following / 관심 자산 | What you follow with this Loupist; each Loupist keeps its own list. Following is not a holding or a trade; the app keeps no record of what you own. |
-| World / 월드 | Connections from Sources; background reading is World building (월드 구성). |
-| Library / 자료함; Source / 자료 | Saved material and its retained evidence. |
-| Lens / 렌즈 | Your principles and research pages, with evidence and history; Perspective / 관점 is a starting view. |
-| Principle / 원칙 | A criterion taught by the user; it outranks methods. |
-| Method / 분석 방법 | A check the Loupist learned, or one saved from Chat. |
-| Journal / 저널 | The user's own judgment. Research notes / 리서치 노트 are the Loupist's saved analysis. |
-| Schedule / 예약; briefing / 브리핑 | Timed work; a briefing reports what changed for followed assets and can share a reasoned view. |
-| Memory / 기억; Private chat / 비공개 대화 | Everything it keeps; Private chat skips Memory use and saves, but still saves the chat and sends it to the AI provider. |
-| AI account / AI 계정; Data connection / 데이터 연결 | Model sign-in or key; a source of data. |
-| this Mac / 이 Mac | The user's machine, wherever copy says what stays local; never "this device" or "this computer". |
+| Bot; research session | The standing conversation; a separate conversation for one question. |
+| Following | What you follow with this Loupist; each Loupist keeps its own list. Following is not a holding or a trade; the app keeps no record of what you own. |
+| World | Connections from Sources; background reading is World building. |
+| Library; Source | Saved material and its retained evidence. |
+| Lens | Your principles and research pages, with evidence and history. A perspective is a starting view. |
+| Principle | A criterion taught by the user; it outranks methods. |
+| Method | A check the Loupist learned, or one saved from Chat. |
+| Journal | The user's own judgment. Research notes are the Loupist's saved analysis. |
+| Schedule; briefing | Timed work; a briefing reports what changed for followed assets and can share a reasoned view. |
+| Memory; Private chat | Everything it keeps; Private chat skips Memory use and saves, but still saves the chat and sends it to the AI provider. |
+| AI account; Data connection | Model sign-in or key; a source of data. |
+| this Mac | The user's machine, wherever copy says what stays local; never "this device" or "this computer". |
 
 The welcome screen also says the app reads sources, builds a map of what the
 user follows, and leaves the choice with the user.
