@@ -1,0 +1,116 @@
+name: Loupist macOS arm64
+on: workflow_dispatch
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+env:
+  ORCA_BACKGROUND_LAUNCH: '1'
+
+jobs:
+  package:
+    if: github.repository == 'loupistai/loupist' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-15
+    environment: release
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check release tag and architecture
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+          test "$(node -p 'process.arch')" = arm64
+      - run: corepack enable pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C mobile install --frozen-lockfile
+      - run: pnpm verify:macos-entitlements
+      - run: pnpm build:release
+      - run: pnpm ensure:electron-runtime
+      - name: Sign the app and disk image and notarize the app
+        env:
+          LOUPIST_MAC_SIGN: developer-id
+          CSC_LINK: ${{ secrets.LOUPIST_APPLE_CERTIFICATE }}
+          CSC_KEY_PASSWORD: ${{ secrets.LOUPIST_APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.LOUPIST_APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.LOUPIST_APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.LOUPIST_APPLE_PASSWORD }}
+        run: |
+          set -u
+          : "${CSC_LINK:?}" "${CSC_KEY_PASSWORD:?}" "${APPLE_TEAM_ID:?}"
+          node config/scripts/desktop-distribution/macos/verify-macos-release-env.mjs
+          pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dmg --arm64 --publish never
+      - name: Notarize and staple the signed disk image
+        working-directory: dist
+        env:
+          APPLE_TEAM_ID: ${{ secrets.LOUPIST_APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.LOUPIST_APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.LOUPIST_APPLE_PASSWORD }}
+        run: |
+          dmg=Loupist-macOS-arm64.dmg
+          codesign --verify --strict --verbose=2 "$dmg"
+          xcrun notarytool submit "$dmg" --wait --output-format json \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            | tee notarization.json
+          node -e 'if (require("./notarization.json").status !== "Accepted") process.exit(1)'
+          for delay in 0 15 30 60; do
+            sleep "$delay"
+            if xcrun stapler staple "$dmg"; then exit 0; fi
+          done
+          exit 1
+      - name: Verify the disk image and the app inside it
+        working-directory: dist
+        env:
+          EXPECTED_IDENTITY: ${{ secrets.LOUPIST_APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.LOUPIST_APPLE_TEAM_ID }}
+        run: |
+          set -u
+          dmg=Loupist-macOS-arm64.dmg
+          verify_signature() {
+            codesign --verify --strict --deep --verbose=2 "$1"
+            details=$(codesign --display --verbose=4 "$1" 2>&1)
+            printf '%s\n' "$details" | grep -Fx "Authority=${EXPECTED_IDENTITY:?}" >/dev/null
+            printf '%s\n' "$details" | grep -Fx "TeamIdentifier=${APPLE_TEAM_ID:?}" >/dev/null
+            xcrun stapler validate "$1"
+          }
+          verify_signature "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg"
+          mount=$(mktemp -d "$RUNNER_TEMP/loupist.XXXXXX")
+          hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/Loupist.app"
+          verify_signature "$app"
+          spctl --assess --type execute --verbose=4 "$app"
+          test "$(lipo -archs "$app/Contents/MacOS/Loupist")" = arm64
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = ai.loupist.desktop
+          test "v$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$GITHUB_REF_NAME"
+          cp "$app/Contents/Resources/orca-local-build.json" build.json
+          node -e 'if (require("./build.json").commit !== process.env.GITHUB_SHA) process.exit(1)'
+          shasum -a 256 "$dmg" > SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/Loupist-macOS-arm64.dmg
+            dist/build.json
+            dist/notarization.json
+            dist/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Loupist-macOS-arm64
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            dist/Loupist-macOS-arm64.dmg
+            dist/build.json
+            dist/notarization.json
+            dist/SHA256SUMS

@@ -1032,6 +1032,7 @@ module.exports = {
   forceCodeSigning: isMacRelease,
   dmg: {
     artifactName: 'Loupist-macOS-${arch}.${ext}',
+    sign: isMacRelease,
     // LZFSE (macOS 10.11+, app requires 13.4+) is smaller and faster to mount than UDZO.
     format: 'ULFO'
   },
