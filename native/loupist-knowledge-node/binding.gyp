@@ -4,7 +4,11 @@
       "target_name": "knowledge",
       "sources": ["addon.c"],
       "msvs_settings": {
-        "VCCLCompilerTool": { "AdditionalOptions": ["/std:c11"] }
+        "VCCLCompilerTool": {
+          "AdditionalOptions!": ["-std:c++20", "/std:c++20"],
+          "LanguageStandard": "stdcpp20",
+          "LanguageStandard_C": "stdc11"
+        }
       },
       "libraries": [
         "<(module_root_dir)/release/loupist_knowledge_node.lib",
