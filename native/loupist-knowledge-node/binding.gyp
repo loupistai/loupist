@@ -3,6 +3,13 @@
     {
       "target_name": "knowledge",
       "sources": ["addon.c"],
+      "configurations": {
+        "Release": {
+          "msvs_settings": {
+            "VCCLCompilerTool": { "RuntimeLibrary": 2 }
+          }
+        }
+      },
       "msvs_settings": {
         "VCCLCompilerTool": {
           "AdditionalOptions!": ["-std:c++20", "/std:c++20"],
