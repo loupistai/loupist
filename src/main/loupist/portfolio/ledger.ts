@@ -6,7 +6,7 @@ import type {
   PortfolioCommit
 } from '../../../shared/loupist/portfolio'
 import { requireThat } from '../contract'
-import { describe, inverse, previousBook } from './history'
+import { describe, inverse, previousBook, type Before } from './history'
 import type { BooksOperation, BooksResult } from '../storage/protocol'
 import { transact } from './transaction'
 import { portfolioScope as scope } from './migration'
@@ -67,6 +67,26 @@ function ledger(
       return
     }
     return previousBook(name, parse(row.before), current)
+  }
+  // Delta undo and legacy history can depend on the live rows. Freeze them once before marking.
+  function preserveHistory(prior: Book) {
+    const revision = prior.undoRevision ?? prior.revision
+    const row = db
+      .prepare(`SELECT before,request FROM commits WHERE scope=? AND book=? AND revision=?
+        AND (json_type(before,'$.delta') IS NOT NULL OR (revision=? AND json_type(before,'$.change') IS NULL))`)
+      .get(scope, prior.book, revision, prior.revision)
+    if (!row) {
+      return
+    }
+    const stored = parse<Before>(row.before)
+    const before = previousBook(prior.book, stored, prior)
+    const change = stored.change ?? describe(before, prior, 'legacy', String(row.request))
+    db.prepare('UPDATE commits SET before=? WHERE scope=? AND book=? AND revision=?').run(
+      JSON.stringify({ ...before, change }),
+      scope,
+      prior.book,
+      revision
+    )
   }
   function books(name?: string) {
     const heads = name
@@ -174,7 +194,7 @@ function ledger(
     commit(
       book: Book,
       prior: Book,
-      action: PortfolioCommit['action'],
+      action: PortfolioCommit['action'] | 'marks',
       receipt: PortfolioReceipt,
       draft?: Proposal
     ) {
@@ -193,7 +213,8 @@ function ledger(
       }
       const positions = saveHead(book)
       const frame = draft?.frame
-      const replaceAll = frame?.kind !== 'delta' && positions !== prior.positions
+      const replaceAll =
+        action !== 'marks' && frame?.kind !== 'delta' && positions !== prior.positions
       if (frame?.kind === 'delta') {
         const remove = db.prepare('DELETE FROM positions WHERE scope=? AND book=? AND position=?')
         for (const position of frame.removed) {
@@ -208,16 +229,20 @@ function ledger(
           insert.run(scope, name, row.positionId, i, JSON.stringify(row))
         }
       })
-      db.prepare('INSERT INTO commits VALUES(?,?,?,?,?)').run(
-        scope,
-        name,
-        book.revision,
-        JSON.stringify({
-          ...inverse(prior, frame),
-          change: describe(prior, book, action, receipt.requestId)
-        }),
-        receipt.requestId
-      )
+      if (action === 'marks') {
+        preserveHistory(prior)
+      } else {
+        db.prepare('INSERT INTO commits VALUES(?,?,?,?,?)').run(
+          scope,
+          name,
+          book.revision,
+          JSON.stringify({
+            ...inverse(prior, frame),
+            change: describe(prior, book, action, receipt.requestId)
+          }),
+          receipt.requestId
+        )
+      }
       if (receipt.proposalId) {
         db.prepare('DELETE FROM proposals WHERE scope=? AND workspace=? AND id=?').run(
           project,

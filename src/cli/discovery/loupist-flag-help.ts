@@ -36,6 +36,7 @@ const PORTFOLIO_FLAG_HELP: Record<string, string> = {
   'request-id': '--request-id <id>      Unique request ID for retry or receipt lookup',
   'expected-revision': '--expected-revision <n> Require this current portfolio revision',
   'before-revision': '--before-revision <n>  Return earlier changes, newest first',
+  'marks-only': '--marks-only           Reject book creation and changes to holdings or cost basis',
   stdin: '--stdin                Read UTF-8 JSON frames from standard input',
   limit: '--limit <n>            Number of history entries, up to 100',
   'proposal-id': '--proposal-id <uuid>   Pending draft ID, also accepted positionally',

@@ -1,6 +1,6 @@
 ---
 name: loupist-portfolio
-description: Manage live and paper books, wire multi-account exchange and broker sync, and verify positions and valuations.
+description: Manage live and paper books, sync exchange and broker accounts, verify positions and refresh valuations without adding revisions.
 ---
 
 Run loupist from the session PATH.

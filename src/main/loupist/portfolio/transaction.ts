@@ -13,6 +13,7 @@ import type {
 } from '../../../shared/loupist/portfolio'
 import { requireThat } from '../contract'
 import type { Ledger } from './ledger'
+import { sameHolding } from './history'
 import { summarize } from './summary'
 
 export function digest(value: unknown) {
@@ -31,8 +32,7 @@ function initial(book: string): Book {
     stale: false
   }
 }
-function preview(prior: Book, frame: PortfolioFrame): Proposal {
-  requireThat(frame.baseRevision === prior.revision, 'stale')
+function preview(prior: Book, frame: PortfolioFrame) {
   const next = new Map(prior.positions.map((row) => [row.positionId, row]))
   if (frame.kind === 'snapshot') {
     next.clear()
@@ -48,7 +48,11 @@ function preview(prior: Book, frame: PortfolioFrame): Proposal {
     }
   }
   requireThat(next.size <= 1024, 'too_many_positions')
-  return {
+  const marksOnly =
+    prior.revision > 0 &&
+    next.size === prior.positions.length &&
+    prior.positions.every((row) => sameHolding(row, next.get(row.positionId)))
+  const draft: Proposal = {
     id: randomUUID(),
     frame,
     digest: digest(frame),
@@ -56,6 +60,7 @@ function preview(prior: Book, frame: PortfolioFrame): Proposal {
     after: [...next.values()],
     expires: Date.now() + 900000
   }
+  return { draft, marksOnly }
 }
 
 function undo(state: Ledger, prior: Book): Book {
@@ -132,11 +137,13 @@ export function transact(state: Ledger, req: PortfolioRequest) {
   if ('expectedRevision' in req && req.expectedRevision !== undefined) {
     requireThat(req.expectedRevision === prior.revision, 'stale')
   }
-  const commit = (book: Book, operation: PortfolioCommit['action'], draft?: Proposal) => {
-    book.revision = prior.revision + 1
-    book.committedUs = Date.now() * 1000
-    if (operation !== 'undo') {
-      book.undoRevision = book.revision
+  const commit = (book: Book, operation: PortfolioCommit['action'] | 'marks', draft?: Proposal) => {
+    if (operation !== 'marks') {
+      book.revision = prior.revision + 1
+      book.committedUs = Date.now() * 1000
+      if (operation !== 'undo') {
+        book.undoRevision = book.revision
+      }
     }
     receipt.status = 'committed'
     receipt.revision = book.revision
@@ -189,6 +196,9 @@ export function transact(state: Ledger, req: PortfolioRequest) {
       exact.digest === digest({ ...frame, book: exact.originalBook ?? id }),
       'sequence_conflict'
     )
+    if ('marksOnly' in req && req.marksOnly) {
+      requireThat(exact.receipt.revision === frame.baseRevision, 'holdings_changed')
+    }
     return exact.receipt
   }
   if (action === 'propose') {
@@ -215,7 +225,10 @@ export function transact(state: Ledger, req: PortfolioRequest) {
     }
     return save('resnapshot_required')
   }
-  const draft = preview(prior, frame)
+  const { draft, marksOnly } = preview(prior, frame)
+  if ('marksOnly' in req && req.marksOnly) {
+    requireThat(marksOnly, 'holdings_changed')
+  }
   if (action === 'propose') {
     requireThat(state.pending.length < 32, 'too_many_pending')
     receipt.proposalId = draft.id
@@ -235,7 +248,7 @@ export function transact(state: Ledger, req: PortfolioRequest) {
       stream: frame.stream,
       stale: false
     },
-    frame.kind,
+    marksOnly ? 'marks' : frame.kind,
     pending ?? draft
   )
 }

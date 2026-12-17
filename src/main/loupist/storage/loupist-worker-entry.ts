@@ -80,6 +80,7 @@ port?.on('message', (request: Request) => {
             'lens_file_changed',
             'unknown_proposal',
             'unknown_position',
+            'holdings_changed',
             'sequence_conflict',
             'request_conflict',
             'stale',

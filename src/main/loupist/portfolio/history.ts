@@ -4,6 +4,26 @@ import { requireThat } from '../contract'
 
 type InverseDelta = { drop: string[]; restore: [number, Position][] }
 
+export function sameHolding(a: Position, b: Position | undefined) {
+  return (
+    a === b ||
+    (b !== undefined &&
+      a.positionId === b.positionId &&
+      a.name === b.name &&
+      a.unit === b.unit &&
+      (a.assetId ?? null) === (b.assetId ?? null) &&
+      (a.market ?? null) === (b.market ?? null) &&
+      (a.currency ?? null) === (b.currency ?? null) &&
+      (a.isCash ?? false) === (b.isCash ?? false) &&
+      a.quantity.value === b.quantity.value &&
+      a.quantity.scale === b.quantity.scale &&
+      a.costBasis?.amount.value === b.costBasis?.amount.value &&
+      a.costBasis?.amount.scale === b.costBasis?.amount.scale &&
+      a.costBasis?.unit === b.costBasis?.unit &&
+      a.costBasis?.currency === b.costBasis?.currency)
+  )
+}
+
 export function inverse({ positions, ...head }: Book, frame: PortfolioFrame | undefined) {
   // Preserve a full checkpoint at the boundary with unversioned project history.
   if (frame?.kind !== 'delta' || head.undoRevision === undefined) {
@@ -41,7 +61,9 @@ export function describe(
   let upserts = 0
   for (const row of positions) {
     const old = before.get(row.positionId)
-    if (old !== row && JSON.stringify(old) !== JSON.stringify(row)) {
+    if (
+      action === 'legacy' ? JSON.stringify(old) !== JSON.stringify(row) : !sameHolding(row, old)
+    ) {
       upserts++
     }
     before.delete(row.positionId)
@@ -56,7 +78,7 @@ export function describe(
   }
 }
 
-type Before = (Book | (BookInfo & { delta: InverseDelta })) & { change?: PortfolioCommit }
+export type Before = (Book | (BookInfo & { delta: InverseDelta })) & { change?: PortfolioCommit }
 
 export function previousBook(
   name: string,
