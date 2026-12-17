@@ -11,6 +11,7 @@ import { lazyWithRetry as lazy } from '@/app-shell/startup/lazy-with-retry'
 import { CodexSharedSettingsNoticeCard } from '../../components/terminal-pane/provider-notices/codex-settings/CodexSharedSettingsNoticeCard'
 import { AppRailIntroHost } from '../../components/app-rail/intro/AppRailIntroHost'
 import { useMediaQuery } from '@/hooks/use-media-query'
+import { LoupistUpdateNotice } from '@/components/maintenance/loupist-updates/LoupistUpdateNotice'
 import { NotificationCardStack } from '../../components/notifications/NotificationCardStack'
 import { StarNagCard } from '../../components/star-nag/StarNagCard'
 import { WorkspaceCleanupRunCard } from '../../components/workspace-cleanup/removal/run/WorkspaceCleanupRunCard'
@@ -137,6 +138,11 @@ export function AppNotificationCards({
               <AgentCliUpdateCard gate={cliCard} inviteOnly={suppressStandardCliToast} />
             </OverlayBoundary>
           </Suspense>
+        ) : null}
+        {mainWindow ? (
+          <OverlayBoundary boundaryId="overlay.loupist-updates" resetKey={activeView}>
+            <LoupistUpdateNotice />
+          </OverlayBoundary>
         ) : null}
         {mainWindow && shouldMountUpdateCard ? (
           <Suspense fallback={null}>

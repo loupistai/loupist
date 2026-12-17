@@ -37,6 +37,11 @@ jobs:
       - run: pnpm build:release
       - run: pnpm ensure:electron-runtime
       - run: pnpm exec electron-builder --config config/electron-builder.config.cjs --win nsis --x64 --publish never
+      - name: Verify the packaged x64 addon in an unpackaged process
+        run: >
+          node -e "const security = require('./dist/win-unpacked/resources/node_modules/@orca/windows-security');
+          if (!security.hasNativeExport('hasNoPackageIdentity') || security.hasNoPackageIdentity() !== true)
+          throw new Error('GetCurrentPackageFullName did not report APPMODEL_ERROR_NO_PACKAGE')"
       - name: Build Microsoft Store package and verify both archives
         shell: pwsh
         run: |
@@ -62,7 +67,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $identity = $manifest.Package.Identity
           if ($identity.Version -ne "$version.0" -or $identity.ProcessorArchitecture -ne "x64" -or
-              $identity.Name -ne "JunhoYoon.Loupist") { throw "Unexpected Store identity" }
+              $identity.Publisher -cne "CN=9E1DEEF2-F876-491D-8170-F745F6A833EA" -or
+              $identity.Name -cne "JunhoYoon.Loupist") { throw "Unexpected Store identity" }
           Get-FileHash -Algorithm SHA256 -Path $setup, $store |
             ForEach-Object { "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)" } |
             Set-Content -Encoding ascii SHA256SUMS

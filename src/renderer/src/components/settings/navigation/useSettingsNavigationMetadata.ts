@@ -1,3 +1,4 @@
+import { useLoupistUpdateState } from '@/app-shell/updates/loupist-updates'
 import { workspaceCleanupSettingsAvailable } from '../host-scope/settings-host-scope'
 import { shallow } from '@/store/shallow'
 import { getProjectGroupingSettings } from '../../../../../shared/project/grouping/project-grouping-settings'
@@ -102,6 +103,8 @@ export function useSettingsNavigationMetadata(
   )
   // Why: navigation is shared with the palette, which has no host picker.
   const runtimeTarget = defaultScopeHost(settings)
+  const channel = useLoupistUpdateState().channel
+  const updateChannel = (pickedHost ?? runtimeTarget).kind === 'local' ? channel : 'disabled'
   const workspaceCleanupAvailable = workspaceCleanupSettingsAvailable(pickedHost ?? runtimeTarget)
   const promptCacheTimerEnabled = settings?.promptCacheTimerEnabled === true
   const showZcodeCliSetup = useAppStoreKey('runtimeEnvironments', (fieldValue) =>
@@ -145,6 +148,7 @@ export function useSettingsNavigationMetadata(
               isLocalWindowsHost,
               isWindowsTerminalHost,
               isWebClient,
+              updateChannel,
               workspaceCleanupAvailable,
               botsEnabled,
               hostQueuesMessages,
@@ -187,6 +191,7 @@ export function useSettingsNavigationMetadata(
       isLocalWindowsHost,
       isWindowsTerminalHost,
       isWebClient,
+      updateChannel,
       workspaceCleanupAvailable,
       botsEnabled,
       hostQueuesMessages,

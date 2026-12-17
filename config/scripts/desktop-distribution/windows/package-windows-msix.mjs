@@ -1,10 +1,22 @@
+import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { PE_MACHINE, readPeMachine } from '../../native-build/windows/windows-pe-machine.cjs'
 import asar from '@electron/asar'
 import { knowledgeDigest } from '../../native-build/build-knowledge.cjs'
+import { resolve7zaPath } from '../../archives/seven-zip/resolve-7za-path.mjs'
+import { markerName } from '../loupist-distribution.cjs'
+import { parseSevenZipTechnicalListing } from './verify-windows-installer-archive.cjs'
 
 const root = resolve(import.meta.dirname, '../../../..')
 
@@ -23,12 +35,66 @@ export function storeManifest(version) {
   )
 }
 
-function packageStore() {
+const updaterConfig = /^(?:dev-)?app-update\.ya?ml$/i
+
+export function stampStoreDistribution(resources, version, commit) {
+  const path = join(resources, markerName)
+  const marker = { channel: 'store', version, commit }
+  rmSync(path, { force: true })
+  writeFileSync(path, `${JSON.stringify(marker)}\n`, { flag: 'wx' })
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), marker)
+  assert(
+    !readdirSync(resources).some((name) => updaterConfig.test(name)),
+    'Unexpected Store updater config'
+  )
+  return marker
+}
+
+export function verifyDistribution(sevenZip, archive, type, expected) {
+  const listing = execFileSync(sevenZip, ['l', type, '-sccUTF-8', '-slt', archive], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024
+  })
+  const files = parseSevenZipTechnicalListing(listing)
+  assert(
+    files.some(({ path }) => path === 'resources/app.asar'),
+    'Missing desktop payload'
+  )
+  assert(
+    !files.some(({ path }) => updaterConfig.test(path.split('/').at(-1))),
+    'Unexpected updater config'
+  )
+  const markers = files.filter(({ path }) => path.split('/').at(-1).toLowerCase() === markerName)
+  assert.deepEqual(
+    markers.map(({ path }) => path),
+    expected ? [`resources/${markerName}`] : []
+  )
+  if (expected) {
+    const bytes = execFileSync(sevenZip, ['e', type, '-so', archive, markers[0].rawPath])
+    assert.deepEqual(JSON.parse(bytes), expected)
+  }
+  console.log(`Verified desktop distribution: ${expected?.channel ?? 'untagged'}`)
+}
+
+async function packageStore() {
   const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   const manifest = storeManifest(version)
   const dist = join(root, 'dist')
   const unpacked = join(dist, 'win-unpacked')
   const output = join(dist, `Loupist-${version}-x64-store.msix`)
+  const commit =
+    process.env.GITHUB_SHA ??
+    execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
+  const sevenZip = await resolve7zaPath(root)
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    const tagged = process.env.GITHUB_REF === `refs/tags/v${version}`
+    verifyDistribution(
+      sevenZip,
+      join(dist, 'Loupist-Windows-x64-setup.exe'),
+      '-t7z',
+      tagged ? { channel: 'nsis', version, commit } : null
+    )
+  }
   const temporary = mkdtempSync(join(dist, 'msix-'))
   const stage = join(temporary, 'app')
   try {
@@ -45,6 +111,7 @@ function packageStore() {
       }
     })
     const resources = join(stage, 'resources')
+    const marker = stampStoreDistribution(resources, version, commit)
     const addon = join(resources, 'loupist/knowledge.node')
     for (const path of [join(stage, 'Loupist.exe'), addon, join(resources, 'bin/loupist.exe')]) {
       if (readPeMachine(path) !== PE_MACHINE.x64) {
@@ -63,11 +130,12 @@ function packageStore() {
     cpSync(join(root, 'resources/build/msix'), join(stage, 'Assets'), { recursive: true })
     writeFileSync(join(stage, 'AppxManifest.xml'), manifest, { flag: 'wx' })
     execFileSync('MakeAppx.exe', ['pack', '/o', '/d', stage, '/p', output], { stdio: 'inherit' })
+    verifyDistribution(sevenZip, output, '-tzip', marker)
   } finally {
     rmSync(temporary, { recursive: true, force: true })
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  packageStore()
+  await packageStore()
 }

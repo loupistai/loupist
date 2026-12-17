@@ -1,4 +1,5 @@
-/** Every call throws an Error whose message names the Win32 call and its error code. */
+/** True only if GetCurrentPackageFullName returned APPMODEL_ERROR_NO_PACKAGE in this process. */
+export declare function hasNoPackageIdentity(): boolean
 
 export type GrantAccessOptions = {
   /** Children inherit the grant (OI|CI). Only meaningful on a directory. */

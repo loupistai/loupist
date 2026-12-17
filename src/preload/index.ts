@@ -74,6 +74,7 @@ import { hooksApi } from './api/agent-hooks/hooks-bridge'
 import { ephemeralVmApi } from './api/cloud-workspaces/ephemeral-vm-bridge'
 import { cacheApi } from './api/github/cache-bridge'
 import { sessionApi } from './api/workspaces/session-bridge'
+import { loupistUpdatesApi } from './api/updater/loupist-updates-bridge'
 import { updaterApi } from './api/updater/updater-bridge'
 import { docPreviewApi } from './api/document-preview/doc-preview-bridge'
 import { notebookApi } from './api/document-preview/notebook-bridge'
@@ -198,6 +199,7 @@ const api = {
   ephemeralVm: ephemeralVmApi,
   cache: cacheApi,
   session: sessionApi,
+  loupistUpdates: loupistUpdatesApi,
   updater: updaterApi,
   docPreview: docPreviewApi,
   notebook: notebookApi,

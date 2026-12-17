@@ -1,0 +1,35 @@
+// @protected-copy scope=file
+import type { LoupistUpdateState } from '../../../../../shared/loupist/updates'
+import { translate } from '@/i18n/i18n'
+import { createLocalizedCatalog } from '@/i18n/localized-catalog'
+import type { SettingsSearchEntry } from '../search/settings-search'
+import { getGeneralUpdatesTitleSearchEntries } from '../general/general-search'
+import { getCheckForUpdatesSearchEntry } from './updates-search'
+
+export const getLoupistAutomaticChecks = createLocalizedCatalog(() => ({
+  title: translate('loupist.updates.automatic', 'Automatic update checks'),
+  description: translate(
+    'loupist.updates.frequency',
+    'Check GitHub at launch and every 4 hours. Downloads are always manual.'
+  )
+}))
+
+export function getLoupistUpdateSearchEntries(
+  channel: LoupistUpdateState['channel']
+): SettingsSearchEntry[] {
+  if (channel === 'disabled') {
+    return []
+  }
+  return [
+    ...getGeneralUpdatesTitleSearchEntries(),
+    ...(channel === 'store'
+      ? [{ title: translate('loupist.updates.store', 'Updates are managed by Microsoft Store.') }]
+      : [
+          getLoupistAutomaticChecks(),
+          {
+            title: translate('settings.about.action.checkForUpdates', 'Check for updates'),
+            keywords: getCheckForUpdatesSearchEntry().keywords
+          }
+        ])
+  ]
+}

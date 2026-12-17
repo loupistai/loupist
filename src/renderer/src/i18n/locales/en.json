@@ -36551,6 +36551,29 @@
     "pairing": {
       "repair": "If this was your client, pair it again in Settings → Remote Loupist Servers.",
       "openServers": "Open server settings"
+    },
+    "updates": {
+      "show": "Show update",
+      "unsigned": "The Windows installer is unsigned. Before running it, compare its SHA-256 checksum with SHA256SUMS on GitHub. A match checks the file, but can’t confirm who published it.",
+      "save": "Save your work before restarting. Loupist will close all windows to install the update.",
+      "consent": "Download now and choose when to restart and install.",
+      "manual": "Download the disk image from GitHub to update Loupist manually.",
+      "restart": "Restart and install",
+      "download": "Download update",
+      "view": "View release",
+      "failed": "Loupist couldn’t complete the update request. Try again later.",
+      "current": "Loupist is up to date.",
+      "store": "Updates are managed by Microsoft Store.",
+      "checking": "Checking for updates…",
+      "restarting": "Preparing to restart Loupist…",
+      "downloading": "Downloading Loupist {{version}}…",
+      "ready": "Loupist {{version}} is ready to install",
+      "available": "Loupist {{version}} is available",
+      "manualCheck": "Check GitHub for a newer version of Loupist.",
+      "automatic": "Automatic update checks",
+      "saveFailed": "Couldn’t save your update preference. Try again.",
+      "frequency": "Check GitHub at launch and every 4 hours. Downloads are always manual.",
+      "snoozed": "This version is hidden for 24 hours. Newer releases can still appear."
     }
   },
   "rightSidebar": {

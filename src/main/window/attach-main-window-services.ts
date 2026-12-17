@@ -47,7 +47,7 @@ import {
   setWorktreeBaseDirectoryWatcherSyncContext
 } from '../ipc/worktrees/creation/worktree-base-directory-watcher'
 import { startLazyFolderRepoGitUpgradeWatch } from '../ipc/worktrees/listing/lazy-folder-repo-git-upgrade'
-import { scheduleMainWindowAutoUpdaterSetup } from '../updater/lifecycle/main-window-updater'
+import { attachLoupistUpdates } from '../loupist/updates/desktop'
 import { registerRuntimeWindowLifecycle } from './runtime-window-lifecycle'
 import { registerDroppedPathPreparation } from './file-drop/dropped-path-preparation-ipc'
 import { isPluginFramePermissionRequest } from './security/host-frame-permission-policy'
@@ -201,8 +201,12 @@ export async function attachMainWindowServices(
     return getAgentSessionAttachmentStore()
   })
   registerTccPromptNoticeHandlers(mainWindow)
-  scheduleMainWindowAutoUpdaterSetup(mainWindow, nativeSettings, {
-    ...options,
+  attachLoupistUpdates({
+    serve: options?.isServeMode !== false,
+    preserveState: async () => {
+      await options?.onBeforeUpdateQuit?.()
+      await nativeSettings.requestCoreWrite({ kind: 'flush-pending' })
+    },
     hasWorkingAgents: () => hasWorkingUpdateAgents(runtime.getAgentStatusSnapshotFn?.() ?? [])
   })
   registerRuntimeWindowLifecycle(mainWindow, runtime)

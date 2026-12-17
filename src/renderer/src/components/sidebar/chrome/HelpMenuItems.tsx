@@ -5,7 +5,6 @@ import {
   ExternalLink,
   Github,
   Keyboard,
-  Loader2,
   MessageSquareText,
   RefreshCw,
   RotateCw,
@@ -15,15 +14,16 @@ import {
 import { LoupistMark } from '../../icons/LoupistLogo'
 import { DiscordIcon } from '../../icons/DiscordIcon'
 import { useAppStore } from '@/store/index'
-import { useAppStoreKey } from '@/store/use-app-store-keys'
+import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { showOnboardingFromRenderer } from '../../onboarding/show-onboarding-event'
 import { SetupGuideProgressRing } from '../../setup-guide/SetupGuideProgressRing'
 import { useTranslate } from '@/i18n/use-translate'
 import {
-  getUpdateCheckClickOptions,
-  getUpdateCheckHint
-} from '@/app-shell/updates/update-check-click-options'
+  useLoupistUpdateState,
+  canCheckForLoupistUpdates,
+  runLoupistUpdate
+} from '@/app-shell/updates/loupist-updates'
 import { openHelpLink } from './help-link-open'
 import type { HelpMenuDividers, SetupMilestones } from './help-menu-controller'
 import { appStoreActions } from '@/store/actions'
@@ -32,12 +32,6 @@ const DOCS_URL = 'https://github.com/loupistai/loupist#readme'
 const CHANGELOG_URL = 'https://github.com/loupistai/loupist/releases'
 const GITHUB_URL = 'https://github.com/loupistai/loupist'
 const DISCORD_URL = 'https://discord.gg/fzjDKHxv8Q'
-const NO_UPDATE_CHECK_MODIFIERS = {
-  altKey: false,
-  ctrlKey: false,
-  metaKey: false,
-  shiftKey: false
-}
 
 function ExternalMenuItem({
   label,
@@ -108,9 +102,9 @@ export function HelpMenuItems({
   const t = useTranslate()
   const openSettingsPage = appStoreActions.openSettingsPage
   const openSettingsTarget = appStoreActions.openSettingsTarget
-  const updateStatus = useAppStoreKey('updateStatus')
-  const updateCheckModifiersRef = React.useRef(NO_UPDATE_CHECK_MODIFIERS)
-  const updateCheckHint = getUpdateCheckHint()
+  const updates = useLoupistUpdateState()
+  const manualUpdates = updates.channel === 'mac' || updates.channel === 'nsis'
+  const pending = updates.status === 'ready'
 
   const handleShowOnboarding = (): void => {
     const now = Date.now()
@@ -124,21 +118,6 @@ export function HelpMenuItems({
   const openShortcutsSettings = (): void => {
     openSettingsTarget({ pane: 'shortcuts', repoId: null })
     openSettingsPage()
-  }
-
-  const handleCheckForUpdatesPointerDown = (event: React.PointerEvent): void => {
-    updateCheckModifiersRef.current = {
-      altKey: event.altKey,
-      ctrlKey: event.ctrlKey,
-      metaKey: event.metaKey,
-      shiftKey: event.shiftKey
-    }
-  }
-
-  const handleCheckForUpdates = (): void => {
-    const modifiers = updateCheckModifiersRef.current
-    updateCheckModifiersRef.current = NO_UPDATE_CHECK_MODIFIERS
-    void window.api.updater.check(getUpdateCheckClickOptions(modifiers))
   }
 
   // Dividers that only the standalone Help menu shows.
@@ -171,11 +150,13 @@ export function HelpMenuItems({
         url={DOCS_URL}
         icon={<BookOpen className="size-3.5" />}
       />
-      <ExternalMenuItem
-        label={t('auto.components.sidebar.SidebarSettingsHelpMenu.5f83d86d92', 'Changelog')}
-        url={CHANGELOG_URL}
-        icon={<ScrollText className="size-3.5" />}
-      />
+      {manualUpdates && (
+        <ExternalMenuItem
+          label={t('auto.components.sidebar.SidebarSettingsHelpMenu.5f83d86d92', 'Changelog')}
+          url={CHANGELOG_URL}
+          icon={<ScrollText className="size-3.5" />}
+        />
+      )}
       {innerSeparator}
       <ExternalMenuItem
         label={t('auto.components.sidebar.SidebarSettingsHelpMenu.5687ab246a', 'GitHub')}
@@ -189,23 +170,28 @@ export function HelpMenuItems({
           <ExternalLink className="ml-auto size-3 text-muted-foreground" />
         </DropdownMenuItem>
       )}
-      {product.updatesEnabled && (
+      {manualUpdates && (
         <DropdownMenuItem
-          disabled={updateStatus.state === 'checking' || updateStatus.state === 'downloading'}
-          onPointerDown={handleCheckForUpdatesPointerDown}
-          onSelect={handleCheckForUpdates}
-          title={updateCheckHint}
+          disabled={!canCheckForLoupistUpdates(updates) || (pending && !updates.dismissed)}
+          onSelect={() => void runLoupistUpdate('check')}
         >
-          {updateStatus.state === 'checking' ? (
-            <Loader2 className="size-3.5 animate-spin" />
+          {updates.status === 'checking' ? (
+            <LoadingSpinner className="size-3.5" />
           ) : (
             <RefreshCw className="size-3.5" />
           )}
-          {t('auto.components.sidebar.SidebarSettingsHelpMenu.29c56f30ee', 'Check for Updates')}
+          {pending
+            ? t('loupist.updates.show', 'Show update')
+            : t('auto.components.sidebar.SidebarSettingsHelpMenu.29c56f30ee', 'Check for Updates')}
         </DropdownMenuItem>
       )}
-      {product.hostedServicesEnabled || product.updatesEnabled ? innerSeparator : null}
-      <DropdownMenuItem onSelect={onRestartOrca} disabled={isRestartingOrca}>
+      {product.hostedServicesEnabled || manualUpdates ? innerSeparator : null}
+      <DropdownMenuItem
+        onSelect={onRestartOrca}
+        disabled={
+          isRestartingOrca || updates.status === 'restarting' || updates.status === 'downloading'
+        }
+      >
         <RotateCw className="size-3.5" />
         {t('auto.components.sidebar.SidebarSettingsHelpMenu.ad3d3ed7f1', 'Restart Loupist')}
       </DropdownMenuItem>

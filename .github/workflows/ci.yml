@@ -34,6 +34,10 @@ jobs:
       - run: >
           pnpm test src/main/loupist/storage/profile.test.ts
           src/main/loupist/knowledge/world-summary.test.ts
+          src/main/loupist/updates/
+          src/main/startup/profile-startup/loupist-isolation.test.ts
+          src/shared/i18n/product-copy.test.ts
+          config/scripts/desktop-distribution/loupist-distribution.test.mjs
           config/scripts/desktop-distribution/windows/package-windows-msix.test.mjs
           --maxWorkers=2
       - run: cargo check --locked --manifest-path crates/loupist-knowledge/Cargo.toml

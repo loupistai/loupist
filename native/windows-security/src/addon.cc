@@ -4,6 +4,7 @@
 #include <napi.h>
 #include <windows.h>
 #include <aclapi.h>
+#include <appmodel.h>
 #include <dpapi.h>
 #include <sddl.h>
 #include <wincred.h>
@@ -18,6 +19,12 @@
 #include <vector>
 
 namespace {
+
+Napi::Value HasNoPackageIdentity(const Napi::CallbackInfo& info) {
+  UINT32 length = 0;
+  const LONG status = GetCurrentPackageFullName(&length, nullptr);
+  return Napi::Boolean::New(info.Env(), status == APPMODEL_ERROR_NO_PACKAGE);
+}
 
 struct Win32Result {
   DWORD code = ERROR_SUCCESS;
@@ -718,6 +725,7 @@ Napi::Value DpapiProtectData(const Napi::CallbackInfo& info) {
 }  // namespace
 
 Napi::Object Init(Napi::Env env, Napi::Object exports) {
+  exports.Set("hasNoPackageIdentity", Napi::Function::New(env, HasNoPackageIdentity));
   exports.Set("currentUserSid", Napi::Function::New(env, CurrentUserSid));
   exports.Set("pinPath", Napi::Function::New(env, PinPath));
   exports.Set("getDaclAces", Napi::Function::New(env, GetDaclAces));

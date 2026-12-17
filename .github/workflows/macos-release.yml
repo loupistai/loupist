@@ -67,39 +67,64 @@ jobs:
             if xcrun stapler staple "$dmg"; then exit 0; fi
           done
           exit 1
-      - name: Verify the disk image and the app inside it
+      - name: Verify the disk image, package the update and verify the extracted app
         working-directory: dist
         env:
           EXPECTED_IDENTITY: ${{ secrets.LOUPIST_APPLE_SIGNING_IDENTITY }}
           APPLE_TEAM_ID: ${{ secrets.LOUPIST_APPLE_TEAM_ID }}
         run: |
-          set -u
+          set -eu -o pipefail
+          test "${APPLE_TEAM_ID:?}" = FX2J28HNK6
           dmg=Loupist-macOS-arm64.dmg
           verify_signature() {
             codesign --verify --strict --deep --verbose=2 "$1"
             details=$(codesign --display --verbose=4 "$1" 2>&1)
             printf '%s\n' "$details" | grep -Fx "Authority=${EXPECTED_IDENTITY:?}" >/dev/null
             printf '%s\n' "$details" | grep -Fx "TeamIdentifier=${APPLE_TEAM_ID:?}" >/dev/null
+            printf '%s\n' "$details" | grep -F 'Authority=Developer ID Application: ' >/dev/null
+            printf '%s\n' "$details" | grep -Fx 'Authority=Developer ID Certification Authority' >/dev/null
+            printf '%s\n' "$details" | grep -Fx 'Authority=Apple Root CA' >/dev/null
             xcrun stapler validate "$1"
           }
+          verify_app() {
+            local plist="$1/Contents/Info.plist"
+            verify_signature "$1"
+            codesign --verify --strict -R "=$requirement" "$1"
+            spctl --assess --type execute --verbose=4 "$1"
+            test "$(lipo -archs "$1/Contents/MacOS/Loupist")" = arm64
+            test "$(plutil -extract CFBundleIdentifier raw "$plist")" = ai.loupist.desktop
+            test "v$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$GITHUB_REF_NAME"
+            test "$(plutil -extract LSMinimumSystemVersion raw "$plist")" = 13.4
+            test "$(plutil -extract ElectronSquirrelPreventDowngrades raw "$plist")" = true
+          }
+          previous=$(mktemp -d "$RUNNER_TEMP/previous.XXXXXX")
+          curl -fsSL --proto '=https' --retry 3 -o "$previous.dmg" \
+            https://github.com/loupistai/loupist/releases/download/v0.3.1/Loupist-macOS-arm64.dmg
+          echo "b846eca78fe42b4db74df164f22c062ef0360e4067edda0848dbe1652b106591  $previous.dmg" | shasum -a 256 -c -
+          hdiutil attach "$previous.dmg" -readonly -nobrowse -noautoopen -mountpoint "$previous"
+          trap 'hdiutil detach "$previous"' EXIT
+          codesign --verify --deep --strict "$previous/Loupist.app"
+          requirement=$(codesign -d -r- "$previous/Loupist.app" 2>&1 | sed -n 's/^designated => //p')
+          test -n "$requirement"
+          hdiutil detach "$previous"
+          trap - EXIT
           verify_signature "$dmg"
           spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg"
           mount=$(mktemp -d "$RUNNER_TEMP/loupist.XXXXXX")
-          hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
+          hdiutil attach "$dmg" -readonly -nobrowse -noautoopen -mountpoint "$mount"
           trap 'hdiutil detach "$mount"' EXIT
           app="$mount/Loupist.app"
-          verify_signature "$app"
-          spctl --assess --type execute --verbose=4 "$app"
-          test "$(lipo -archs "$app/Contents/MacOS/Loupist")" = arm64
-          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = ai.loupist.desktop
-          test "v$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$GITHUB_REF_NAME"
+          verify_app "$app"
+          node ../config/scripts/desktop-distribution/macos/package-loupist-update.mjs "$app"
+          verify_app extracted-update/Loupist.app
           cp "$app/Contents/Resources/orca-local-build.json" build.json
-          node -e 'if (require("./build.json").commit !== process.env.GITHUB_SHA) process.exit(1)'
-          shasum -a 256 "$dmg" > SHA256SUMS
+          shasum -a 256 "$dmg" "Loupist-${GITHUB_REF_NAME#v}-macOS-arm64.zip" latest-mac.yml > SHA256SUMS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/Loupist-macOS-arm64.dmg
+            dist/Loupist-*-macOS-arm64.zip
+            dist/latest-mac.yml
             dist/build.json
             dist/notarization.json
             dist/SHA256SUMS
@@ -111,6 +136,8 @@ jobs:
           if-no-files-found: error
           path: |
             dist/Loupist-macOS-arm64.dmg
+            dist/Loupist-*-macOS-arm64.zip
+            dist/latest-mac.yml
             dist/build.json
             dist/notarization.json
             dist/SHA256SUMS

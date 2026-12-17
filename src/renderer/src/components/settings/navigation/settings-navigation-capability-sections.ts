@@ -3,6 +3,7 @@ import { LinearIcon } from '@/components/icons/LinearIcon'
 import { getAccountsPaneSearchEntries } from '@/components/settings/accounts/accounts-search'
 import { getAgentsPaneSearchEntries } from '@/components/settings/agents/agents-search'
 import { getComputerUsePaneSearchEntries } from '@/components/settings/computer-use/computer-use-search'
+import { getLoupistUpdateSearchEntries } from '../updates/loupist-update-search'
 import { getGeneralPaneSearchEntries } from '@/components/settings/general/general-search'
 import { getIntegrationsPaneSearchEntries } from '@/components/settings/integrations/integrations-search'
 import { getLinearAgentSkillPaneSearchEntries } from '@/components/settings/skills/linear/linear-agent-skill-search'
@@ -149,6 +150,7 @@ export function buildSetupSettingsSections(
   {
     isLocalWindowsHost,
     isWebClient,
+    updateChannel,
     workspaceCleanupAvailable,
     defaultWorktreeHostAvailable = false,
     showUpdateDelay = true,
@@ -190,13 +192,16 @@ export function buildSetupSettingsSections(
         'Workspace defaults, app setup, and maintenance.'
       ),
       icon: GeneralHomeIcon,
-      searchEntries: getGeneralPaneSearchEntries({
-        includeProjectRuntime: isLocalWindowsHost,
-        includeDefaultWorktreeHost: defaultWorktreeHostAvailable,
-        includeAutomaticUpdates: showDesktopOnlySettings,
-        includeUpdateDelay: showUpdateDelay,
-        includeRemoteServerUpdates: showRemoteServerUpdates
-      }),
+      searchEntries: [
+        ...getLoupistUpdateSearchEntries(isWebClient ? 'disabled' : (updateChannel ?? 'disabled')),
+        ...getGeneralPaneSearchEntries({
+          includeProjectRuntime: isLocalWindowsHost,
+          includeDefaultWorktreeHost: defaultWorktreeHostAvailable,
+          includeAutomaticUpdates: showDesktopOnlySettings,
+          includeUpdateDelay: showUpdateDelay,
+          includeRemoteServerUpdates: showRemoteServerUpdates
+        })
+      ],
       group: 'interface'
     },
     ...(showDesktopOnlySettings && workspaceCleanupAvailable

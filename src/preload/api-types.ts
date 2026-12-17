@@ -1,3 +1,4 @@
+import type { LoupistUpdatesApi } from '../shared/loupist/updates'
 import type { WorkspaceApi } from '../shared/loupist/bridge'
 import type {
   AntigravityAccountsApi,
@@ -179,6 +180,7 @@ export type PreloadApi = {
   ephemeralVm: EphemeralVmApi
   cache: WorkspaceSessionApi['cache']
   session: WorkspaceSessionApi['session']
+  loupistUpdates?: LoupistUpdatesApi
   updater: UpdaterApi
   notebook: FilesystemApi['notebook']
   docPreview: DocPreviewApi['docPreview']

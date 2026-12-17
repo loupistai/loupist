@@ -14,6 +14,11 @@ const unavailable = `Updates are unavailable in this local ${product.name} build
 
 let registered: RegisteredUpdaterService | null = null
 let startupUpdateInstallInProgress = false
+let loupistInstallInProgress = false
+
+export function setLoupistInstallInProgress(active: boolean): void {
+  loupistInstallInProgress = active
+}
 
 export function registerUpdaterService(service: RegisteredUpdaterService): void {
   if (product.updatesEnabled) {
@@ -40,11 +45,19 @@ export function getLoadedUpdateStatus(): UpdateStatus {
 }
 
 export function isQuittingForUpdate(): boolean {
-  return startupUpdateInstallInProgress || (registered?.isQuittingForUpdate() ?? false)
+  return (
+    loupistInstallInProgress ||
+    startupUpdateInstallInProgress ||
+    (registered?.isQuittingForUpdate() ?? false)
+  )
 }
 
 export function isNativeUpdateInstallUnderWay(): boolean {
-  return startupUpdateInstallInProgress || (registered?.isNativeUpdateInstallUnderWay() ?? false)
+  return (
+    loupistInstallInProgress ||
+    startupUpdateInstallInProgress ||
+    (registered?.isNativeUpdateInstallUnderWay() ?? false)
+  )
 }
 
 export function applyTeamPolicyBeforeQuit(): void {

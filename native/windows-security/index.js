@@ -10,6 +10,13 @@ function getAddon() {
 }
 
 module.exports = {
+  hasNoPackageIdentity() {
+    try {
+      return getAddon().hasNoPackageIdentity() === true
+    } catch {
+      return false
+    }
+  },
   currentUserSid: () => getAddon().currentUserSid(),
   pinPath: (path, directory, readOnly) => getAddon().pinPath(path, directory, readOnly),
   getDaclAces: (path) => getAddon().getDaclAces(path),

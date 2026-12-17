@@ -65,6 +65,10 @@ const {
   writeMacBuildCompatibility
 } = require('./scripts/desktop-distribution/macos/mac-build-compatibility.cjs')
 const {
+  stampDistribution,
+  taggedDistribution
+} = require('./scripts/desktop-distribution/loupist-distribution.cjs')
+const {
   createUpdateManifestReleaseInfo
 } = require('./scripts/release/publication/update-manifest-release-info.cjs')
 const {
@@ -173,6 +177,8 @@ const devChannelBuildVersion = isHourlyChannel
 const rootPackageVersion = JSON.parse(
   readFileSync(join(__dirname, '..', 'package.json'), 'utf8')
 ).version
+const distribution = taggedDistribution(rootPackageVersion, process.platform, process.arch)
+const macUpdates = distribution?.channel === 'mac'
 const extraMetadata = buildElectronBuilderExtraMetadata({
   versionOverride: devChannelBuildVersion ?? localBuildVersion,
   packageVersion: rootPackageVersion
@@ -631,6 +637,7 @@ module.exports = {
       throw new Error(`Missing packaged resources directory: ${resourcesDir}`)
     }
     if (['darwin', 'win32'].includes(context.electronPlatformName)) {
+      stampDistribution(resourcesDir, distribution, context)
       const addon = join(resourcesDir, 'loupist/knowledge.node')
       const asar = require('@electron/asar')
       const manifest = JSON.parse(asar.extractFile(join(resourcesDir, 'app.asar'), 'package.json'))
@@ -974,12 +981,24 @@ module.exports = {
       '/Contents/MacOS/orca-(notification-status|keyboard-layout|process-footprint|socket-owner|provider-exec)$',
       ...macTerminalHostSignIgnore
     ],
-    extendInfo: { ...macUsageDescriptions, CFBundleDisplayName: product.name },
+    extendInfo: {
+      ...macUsageDescriptions,
+      CFBundleDisplayName: product.name,
+      ...(macUpdates ? { ElectronSquirrelPreventDowngrades: true } : {})
+    },
     // Local macOS builds need no release credentials; hardening/notarization stay on explicit release paths.
     hardenedRuntime: isMacRelease,
     notarize: isMacRelease,
     extraResources: [
       ...commonExtraResources,
+      ...(macUpdates
+        ? [
+            {
+              from: 'config/scripts/desktop-distribution/macos/app-update.yml',
+              to: 'app-update.yml'
+            }
+          ]
+        : []),
       ...createPlatformRustHelperResources('darwin'),
       { from: '.cache/knowledge/darwin-${arch}/knowledge.node', to: 'loupist/knowledge.node' },
       ...createPackagedRuntimeNodeModuleResources('darwin'),
