@@ -1,8 +1,11 @@
-use super::{key, parse::Row};
+use super::{
+    identity::{mic, Claim, Resolution},
+    key,
+    parse::Row,
+};
 use crate::{
     digest, fingerprint,
-    identity_review::group_prefix,
-    records::{currency, text},
+    identity_review::{group_name, group_prefix},
     scope::Session,
     AssetKind, SecurityLink, Validity,
 };
@@ -59,6 +62,8 @@ pub struct Subject {
     pub aliases: Vec<Alias>,
     pub reference: String,
     pub symbol: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) claim: Option<Claim>,
 }
 
 fn id(level: &str, parts: &[&str]) -> String {
@@ -68,67 +73,23 @@ fn security(issuer: &str, terms: &str) -> String {
     id("security", &[issuer, terms])
 }
 
-fn instrument(row: &Row, category: &str) -> Option<Subject> {
-    let entity = row.get("entity");
-    let symbol = row.get("symbol");
-    let name = entity.or(symbol)?;
-    if row.get("lei").is_some() {
-        return None;
-    }
-    if let Some(code) = row.get("quoteCurrency") {
-        currency(code).ok()?;
-    }
-    // Symbols can be reused across networks, products, venues and quote units.
-    let parts = [
-        category,
-        symbol.unwrap_or_default(),
-        entity.unwrap_or_default(),
-        row.get("venue").unwrap_or_default(),
-        row.get("terms").unwrap_or_default(),
-        row.get("quoteCurrency").unwrap_or_default(),
-    ];
-    for part in parts.iter().filter(|s| !s.is_empty()) {
-        if part.len() > 96 {
-            return None;
-        }
-        text(part).ok()?;
-    }
-    let asset_id = id("instrument", &parts);
-    Some(Subject {
-        name: name.into(),
-        assets: vec![(
-            asset_id.clone(),
-            AssetKind::Instrument {
-                category: category.into(),
-            },
-        )],
-        asset_id,
-        aliases: vec![],
-        reference: "instrument".into(),
-        symbol: symbol.map(str::to_owned),
-    })
-}
-
-pub(super) fn resolve(row: &Row, at: i64, session: Option<&Session<'_>>) -> Option<Subject> {
-    if let Some(category) = row.get("instrument") {
-        return instrument(row, category);
-    }
-    let entity = row.get("entity");
-    let symbol = row.get("symbol");
-    let lei = row.get("lei");
-    let term = entity.or(symbol).or(lei)?;
-    let normalized = key(term);
+fn seeded(c: &Claim, at: i64) -> Resolution<Option<Subject>> {
+    let mut known = false;
     let mut hits = vec![];
-    let grouped = group_prefix(&normalized);
     for issuer in PACK.iter() {
-        if lei.is_some_and(|v| v != issuer.lei)
-            || entity.is_some_and(|_| !issuer.aliases.iter().any(|a| key(&a.name) == normalized))
+        let alias = !c.entity.is_empty() && issuer.aliases.iter().any(|a| key(&a.name) == c.entity);
+        let listing = issuer.listings.iter().any(|l| l.ticker == c.ticker);
+        known |= alias || listing || c.lei == issuer.lei;
+        if (!c.lei.is_empty() && c.lei != issuer.lei)
+            || (!c.entity.is_empty() && !alias)
+            || (!c.ticker.is_empty() && !listing)
+            || !(alias || listing || c.lei == issuer.lei)
         {
             continue;
         }
         let issuer_id = id("issuer", &[&issuer.lei]);
         let subject = Subject {
-            name: issuer.aliases.first()?.name.clone(),
+            name: issuer.aliases[0].name.clone(),
             asset_id: issuer_id.clone(),
             aliases: issuer.aliases.clone(),
             reference: format!(
@@ -137,13 +98,14 @@ pub(super) fn resolve(row: &Row, at: i64, session: Option<&Session<'_>>) -> Opti
             ),
             assets: vec![(issuer_id.clone(), AssetKind::Issuer)],
             symbol: None,
+            claim: None,
         };
-        if let Some(code) = symbol {
+        if !c.ticker.is_empty() {
             for l in &issuer.listings {
-                if (l.symbol != code && !(l.ticker == code && row.get("venue") == Some(&l.venue)))
-                    || row.get("venue").is_some_and(|v| v != l.venue)
-                    || row.get("quoteCurrency").is_some_and(|v| v != l.currency)
-                    || row.get("terms").is_some_and(|v| v != l.terms)
+                if l.ticker != c.ticker
+                    || (!c.venue.is_empty() && mic(&l.venue)? != c.venue)
+                    || (!c.quote_currency.is_empty() && c.quote_currency != l.currency)
+                    || (!c.terms.is_empty() && c.terms != l.terms)
                 {
                     continue;
                 }
@@ -186,42 +148,157 @@ pub(super) fn resolve(row: &Row, at: i64, session: Option<&Session<'_>>) -> Opti
                         },
                     },
                 ));
+                if !c.isin.is_empty()
+                    || !c.figi.is_empty()
+                    || !c.lei.is_empty()
+                    || !c.instrument.is_empty()
+                {
+                    item.claim = Some(Claim {
+                        entity: key(&item.name),
+                        venue: mic(&l.venue)?.into(),
+                        terms: l.terms.clone(),
+                        quote_currency: l.currency.clone(),
+                        ..c.clone()
+                    });
+                }
                 hits.push(item);
             }
-        } else if ["venue", "quoteCurrency", "terms"]
-            .iter()
-            .all(|k| !row.cells.contains_key(*k))
-        {
+        } else {
             hits.push(subject);
         }
     }
-    if grouped && hits.is_empty() {
-        return None;
+
+    if hits.len() > 1 {
+        return Err("Multiple known listings match. Supply venue and share terms.");
     }
+    if known && hits.is_empty() {
+        return Err("Issuer or listing qualifiers conflict with a known issuer. Check entity, LEI, ticker, venue, quoteCurrency and terms.");
+    }
+    Ok(hits.pop())
+}
+
+fn instrument(c: &Claim, name: &str, symbol: Option<String>) -> Subject {
+    let mut parts = vec![
+        c.instrument.as_str(),
+        &c.ticker,
+        if c.entity.is_empty() { "" } else { name },
+        &c.venue,
+        &c.terms,
+        &c.quote_currency,
+    ];
+    if !c.network.is_empty() {
+        parts.extend([c.network.as_str(), &c.contract]);
+    }
+    let asset_id = id("instrument", &parts);
+    Subject {
+        name: name.into(),
+        symbol,
+        aliases: vec![],
+        reference: "instrument".into(),
+        assets: vec![(
+            asset_id.clone(),
+            AssetKind::Instrument {
+                category: c.instrument.clone(),
+            },
+        )],
+        asset_id,
+        claim: Some(c.clone()),
+    }
+}
+
+fn source_id(c: &Claim) -> String {
+    if !c.ticker.is_empty() {
+        id("source-ticker", &[&c.venue, &c.ticker])
+    } else if !c.figi.is_empty() {
+        id("source-figi", &[&c.figi_level, &c.figi])
+    } else if !c.isin.is_empty() {
+        id("source-isin", &[&c.isin])
+    } else if !c.lei.is_empty() {
+        id("source-lei", &[&c.lei])
+    } else {
+        id("source-name", &[&c.entity])
+    }
+}
+
+pub(super) fn resolve(row: &Row, at: i64, session: Option<&Session<'_>>) -> Resolution<Subject> {
+    let mut c = Claim::parse(row)?;
+    let symbol = row.get("symbol").or(row.get("ticker")).map(str::to_owned);
+    let term = row
+        .get("entity")
+        .or(symbol.as_deref())
+        .or(row.get("figi"))
+        .or(row.get("isin"))
+        .or(row.get("lei"))
+        .unwrap();
+    if !c.instrument.is_empty() && !c.listed() {
+        return Ok(instrument(&c, term, symbol.clone()));
+    }
+    let known = seeded(&c, at)?;
     if let Some(s) = session {
-        let local = s.local_candidates(term, at).ok()?;
-        if !local.is_empty() {
-            if !hits.is_empty()
-                || local.len() != 1
-                || grouped
-                || symbol.is_some()
-                || lei.is_some()
-                || term.len() > 96
-                || ["venue", "quoteCurrency", "terms"]
-                    .iter()
-                    .any(|k| row.cells.contains_key(*k))
-            {
-                return None;
+        let mut local = None;
+        for value in [term, &c.ticker, &c.lei, &c.isin, &c.figi]
+            .into_iter()
+            .filter(|v| !v.is_empty())
+        {
+            let matches = s
+                .local_candidates(value, at)
+                .map_err(|_| "Unable to verify local asset access.")?;
+            for asset in matches {
+                if known.is_some()
+                    || local
+                        .as_deref()
+                        .is_some_and(|prior| prior != asset.asset_id())
+                {
+                    return Err("Multiple local or known assets match. Check the exact issuer and identifiers.");
+                }
+                local = Some(asset.asset_id().to_owned());
             }
-            return Some(Subject {
+        }
+        if let Some(asset_id) = local {
+            if group_prefix(&c.entity)
+                || symbol.is_some()
+                || !c.lei.is_empty()
+                || !c.isin.is_empty()
+                || !c.figi.is_empty()
+            {
+                return Err("Identifiers overlap a local asset. Use its exact unambiguous entity name or review the local mapping.");
+            }
+            return Ok(Subject {
                 name: term.into(),
-                asset_id: local[0].asset_id().into(),
+                asset_id,
                 assets: vec![],
                 aliases: vec![],
                 reference: "local".into(),
                 symbol: None,
+                claim: None,
             });
         }
     }
-    (hits.len() == 1).then(|| hits.remove(0))
+    if let Some(mut subject) = known {
+        if !matches!(c.instrument.as_str(), "" | "equity") {
+            return Err("The instrument category conflicts with a known equity listing.");
+        }
+        if c.ticker.is_empty() && (!c.isin.is_empty() || !c.figi.is_empty()) {
+            c.entity = key(&subject.name);
+            subject.claim = Some(c);
+        }
+        return Ok(subject);
+    }
+    if !c.instrument.is_empty() {
+        return Ok(instrument(&c, term, symbol.clone()));
+    }
+    if group_name(&c.entity) {
+        return Err(
+            "A group name is ambiguous. Supply the specific legal entity or its identifier.",
+        );
+    }
+    Ok(Subject {
+        name: term.into(),
+        asset_id: source_id(&c),
+        assets: vec![],
+        aliases: vec![],
+        reference: "source".into(),
+        symbol,
+        claim: Some(c),
+    })
 }

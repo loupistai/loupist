@@ -20,6 +20,16 @@ const portfolioHelp: Record<string, string> = {
     'Commit NDJSON frames from stdin until EOF or a sequence gap. Read each receipt before continuing.'
 }
 
+const ingestNotes = [
+  'Send original UTF-8 CSV or JSON (up to 1 MiB). Use entity for a company name, including private companies. Use symbol or ticker for a code. Preserve leading zeros and include both name and code when the source links them.',
+  'Listing qualifiers are venue (MIC such as XKOS or a supported Wikidata ID), quoteCurrency and terms. Symbols like 036930.KQ and VOD.L also carry a venue.',
+  'Standard IDs are lei (issuer), isin and figi. Optional figiLevel accepts trading_venue (default), composite, share_class, crypto_asset, crypto_pair or crypto_product.',
+  'No company ID is needed for SOL, BTC, ETFs, FX or other instruments. Set instrument to the source category. Only instrument=crypto accepts network and contract. A contract requires network. Omit lei on instruments.',
+  'Include period or date, metric, value, unit, scope and basis. Include currency for money or per-share figures. Optional fields are lang and scale. Wide rows use metric headers in place of metric and value.',
+  'Use metric and value for tvl, net_flow, market_cap and funding_rate. Other custom measures require an explicit instrument.',
+  'An incomplete receipt saves no rows. Check issues for the first failing row and reason. Never guess missing identifiers.'
+]
+
 function summary(path: string, verb: string) {
   if (path.startsWith('portfolio ')) {
     return portfolioHelp[verb]
@@ -127,7 +137,10 @@ function command(
             : []),
           'See loupist skills get loupist-portfolio for the frame format and a local sync example.'
         ]
-      : ['See loupist skills get loupist-research for World, Lens and structured imports.'],
+      : [
+          ...(path === 'knowledge ingest' ? ingestNotes : []),
+          'See loupist skills get loupist-research for World, Lens and structured imports.'
+        ],
     positionalArgs: position ? [position] : [],
     valueFlags: flags,
     booleanFlags,

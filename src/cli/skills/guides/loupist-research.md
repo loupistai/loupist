@@ -147,6 +147,8 @@ Use only the user’s stated conditions. For example, pipe this hypothetical che
 
 Run `loupist lens check evaluate --json` without a model. Preserve signed decimal strings. Match the World measurement’s metric, unit, currency, basis, measurement scope and share class exactly. Use `loupist lens compare --page <id> --json` for the page’s saved peers and checks. For `loupist lens compare --mode exact --stdin --json`, pass `peers` as entity objects and `dimensions` as an array of dimensions like the one above. Use `--mode latest` only when requested. Identify differing periods, stale data, conflicting readings, missing matches and offline snapshots. For a backtest or parameter search, read `loupist skills get rule-test`.
 
+When the source provides identifiers, use them in the check’s `entity`. A listing can use `{"key":"jusung","name":"주성엔지니어링","identifiers":{"listing":{"mic":"XKOS","ticker":"036930"}}}`. An explicitly classified instrument can use `{"key":"sol","name":"SOL","identifiers":{"instrument":{"category":"crypto","symbol":"SOL","network":"Solana"}}}`. Match any contract and network exactly. Reuse a Watchlist or asset search `entityRef` only after checking the qualifiers. If identifiers conflict or multiple subjects match, report the gap. Never strip qualifiers to force a result.
+
 ## Independent transfer
 
 Only when asked, use `loupist lens export --out <new-file> --json` or `loupist world export --out <new-file> --json`. Review the transfer with the user. Lens exports omit protected notes, revision history and My Rules by default. Use `loupist lens import <file> --json` or `loupist world import <file> --json` on the receiving host. Treat imported material as unverified. Neither bundle grants access to the other library.
@@ -159,9 +161,33 @@ Import UTF-8 CSV or JSON with `loupist knowledge ingest --stdin --json` (up to 1
 
 Import time-series rows from each relevant table together, keeping earlier periods for comparison. Skip an unchanged table you already saved. Preserve revised figures and independent sources. Keep price bars in Charts and exclude scratch calculations from World.
 
-Check the receipt for conflicts. A status of `incomplete` means no rows were saved. A positive `unresolved` count indicates an identity problem. A Watchlist row or World label alone does not establish an issuer. Request a source with a recognized listing or an explicit `instrument` category for issuer-less assets. Never guess a mapping or rewrite the source to force a match.
+### Identify the subject
 
-Use comma-separated headers or JSON field names such as `symbol,period,metric,value,unit,currency,scope,basis,lang,scale`. Use a calendar year, quarter like `2025-Q1`, month, or a separate `date` field with YYYY-MM-DD. Keep decimal digits intact. Supply a language for regional scales. Report unresolved mappings to the user. Price bars create a separate chart. For issuer-less assets supply an explicit instrument category, for example `instrument,symbol,date,metric,value,unit,currency,scope,basis` with `crypto,BTC,2025-01-01,market_cap,42,USDT,USDT,network,reported` (synthetic data).
+- Use `entity` for a name, including a private company. Use `symbol` or `ticker` for a code. Keep leading zeros by using JSON strings. No prior registration is needed. To connect a named World relationship to a listing, prefer an original table containing both that exact name and code. Never infer that a bare code refers to a name in another source.
+- Qualify a ticker using `venue` with an ISO 10383 MIC such as `XKRX`, `XKOS`, `XNAS`, `XNYS`, `XTKS` or `XLON`. Exchange names like `KRX` and `KOSDAQ` and legacy Wikidata venue IDs such as `Q495372` also work. Preserve qualified symbols like `KOSDAQ:036930`, `036930.KQ`, `005930.KS`, `6758.T` and `VOD.L`. Other supported suffixes include `.HK`, `.TW` and `.DE`. Use `terms` for the share class and `quoteCurrency` for the listing’s three-letter trading currency. All qualifiers must agree.
+- Accepted identifiers are `lei` for issuers, `isin` for securities and `figi` with optional `figiLevel` (`trading_venue` by default, `composite`, `share_class`, `crypto_asset`, `crypto_pair` or `crypto_product`). Check digits must be valid. A supplied ID is a source claim. Never use a World, Chart or Watchlist ID as a financial identifier.
+- SOL, BTC, crypto pairs, protocols, tokens, ETFs, FX, commodities, bonds, indices and macro series need no equity identifier. A bare ticker can remain unclassified. For Lens instrument matching, prefer a source containing a name or code and an explicit `instrument` category such as `crypto`, `fx`, `etf`, `fund`, `equity`, `commodity`, `index`, `bond`, `macro`, `private` or `other`. Only `instrument=crypto` accepts `network` and `contract`. A contract requires its network. Instruments can carry `isin` or `figi`. Omit `lei` and never relabel an issuer as an instrument to bypass a conflict.
+
+### Check the figures
+
+Use the exact CSV headers or JSON keys shown here. Each identity field must fit on one line within 96 UTF-8 bytes. Optional identity cells can be empty in mixed CSV tables. Include `period` (YYYY, YYYY-Q1 through YYYY-Q4 or YYYY-MM) or `date` (YYYY-MM-DD), plus `metric`, `value`, `unit`, `scope` and `basis`. Keep decimal digits intact. Include `currency` for money and per-share figures and omit it for nonmonetary units. Optional `lang` defaults to `en`. Specify it for regional `scale` values such as Korean `억`.
+
+Wide tables can use supported metric headings in place of `metric` and `value`. Use explicit `metric` and `value` for custom measures. The codes `tvl`, `net_flow`, `market_cap` and `funding_rate` also work without an instrument category. Other custom codes require `instrument` and must start with a lowercase ASCII letter, using only lowercase letters, digits and underscores (up to 64 characters).
+
+These are separate synthetic inputs.
+
+```csv
+entity,ticker,venue,period,metric,value,unit,currency,scope,basis,lang,scale
+주성엔지니어링,036930,XKOS,2024-Q1,매출액,1.250,통화,KRW,group,reported,ko,억
+SK하이닉스,000660,XKRX,2024-Q1,매출액,2.500,통화,KRW,group,reported,ko,억
+```
+
+```csv
+instrument,symbol,network,date,metric,value,unit,currency,scope,basis
+crypto,SOL,Solana,2025-01-01,tvl,42,USD,USD,network,reported
+```
+
+Check the receipt for conflicts. An `incomplete` status means no rows were saved. Read the first `issues` entry for the failing `row` and `reason` when available. CSV counts the header as row 1. JSON counts records from 1. A positive `unresolved` signals an identity problem and may cover only the first failure. Report the row and ask for a corrected original with the missing or conflicting details resolved. Never guess a mapping or rewrite the evidence.
 
 ## Retrieve and verify
 

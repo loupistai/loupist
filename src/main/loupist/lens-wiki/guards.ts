@@ -1,5 +1,6 @@
 import type { CitationSnapshot, PageDraft } from '../../../shared/loupist/lens-page'
 import type { EntityRef } from '../../../shared/loupist/lens-wiki'
+import { listingIdentity } from '../asset-cache/entity-ref'
 import type { LensLibrary } from './store'
 import { omitUserSections } from './markdown'
 
@@ -24,9 +25,13 @@ function identity(ref: EntityRef) {
     values.push(`lei:${key(ids.lei)}`)
   }
   if (ids?.listing) {
+    const listing = listingIdentity(ids.listing)
     values.push(
       `ticker:${key(ids.listing.mic ?? ids.listing.exchange ?? '')}:${key(ids.listing.ticker)}`
     )
+    if (listing) {
+      values.push(`ticker:${key(listing.market)}:${key(listing.ticker)}`)
+    }
   }
   if (ids?.instrument) {
     values.push(`instrument:${ids.instrument.category}:${key(ids.instrument.symbol)}`)

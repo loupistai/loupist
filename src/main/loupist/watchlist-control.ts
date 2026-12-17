@@ -3,6 +3,7 @@ import { watchChartId } from '../../shared/watch-listing'
 import { randomUUID } from 'node:crypto'
 import type { InvestmentRequest } from '../../shared/rpc-contract/investment-params'
 import type { createAssetProfile } from './asset-session'
+import { candidateRef, watchEntityRef } from './asset-cache/entity-ref'
 import { requireThat } from './contract'
 
 type Session = NonNullable<ReturnType<ReturnType<typeof createAssetProfile>['connect']>>
@@ -29,7 +30,13 @@ export async function runWatchCommand(session: Session, command: InvestmentReque
   if (command.action === 'search') {
     const reply = await session.request({ action: 'search', grantId, query: command.query })
     requireThat(reply?.action === 'matches', 'Asset catalog unavailable')
-    return { matches: reply.matches.map(({ candidate, stale }) => ({ ...candidate, stale })) }
+    return {
+      matches: reply.matches.map(({ candidate, stale }) => ({
+        ...candidate,
+        stale,
+        entityRef: stale ? undefined : candidateRef(candidate)
+      }))
+    }
   }
   const expectedRevision = command.action === 'list' ? undefined : command.expectedRevision
   let token: string | undefined
@@ -74,6 +81,7 @@ export async function runWatchCommand(session: Session, command: InvestmentReque
       const chartId = watchChartId(entry)
       return {
         ...entry,
+        entityRef: watchEntityRef(entry),
         chartId,
         link: `loupist:watchlist/${entry.id}`,
         chartLink: chartLink(chartId)

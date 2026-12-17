@@ -55,15 +55,19 @@ export function importQueue(
       const preview = priceImport(input, digest) ?? (await process(input))
       check()
       requireThat(preview.batch.digest === digest, 'stale')
-      const { chart, figures, identityReview } = preview.batch
-      if (!chart && !figures.length) {
+      const { chart, figures, identityReview, issues } = preview.batch
+      const first = issues?.[0]
+      if (first || (!chart && !figures.length)) {
         return {
           status: 'incomplete',
           digest,
           unresolved: identityReview.length,
-          message: identityReview.length
-            ? 'No rows saved. A subject could not be uniquely identified. Check issuer and listing identifiers. For issuer-less assets, request source data with an explicit instrument category.'
-            : 'No rows saved. Check the original headers, periods, metrics, values and units against loupist skills get loupist-research.'
+          issues,
+          message: first
+            ? `No rows saved. Check row ${first.row}. ${first.reason}`
+            : identityReview.length
+              ? 'No rows saved. Check the company name, identifiers and listing qualifiers in the source.'
+              : 'No rows saved. Check the original headers, periods, metrics, values and units against loupist skills get loupist-research.'
         }
       }
       if (chart) {

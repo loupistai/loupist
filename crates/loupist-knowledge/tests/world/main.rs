@@ -1,6 +1,7 @@
 use loupist_knowledge::{world::*, *};
 use tempfile::TempDir;
 
+mod journal;
 mod performance;
 
 fn key(id: &str, revision: u64) -> Reference {

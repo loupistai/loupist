@@ -20,6 +20,8 @@ loupist watchlist list --json
 
 Match `asset.name`, `asset.market` and `asset.currency`, then keep that row’s `id` and `chartId`. If two rows still match, resolve the ambiguity with the user. Use `chartId` exactly as returned, including any `watch:` prefix. When several rows share a symbol, a stream to the bare ticker can update the chart but leaves an unqualified watch without a quote. Use separate qualified rows for both listings before connecting.
 
+When Knowledge is enabled, an asset search match or Watchlist entry may include an `entityRef`. Reuse it in Lens only if the source and all listing qualifiers agree. Keep row IDs and chart IDs out of issuer and security fields.
+
 ## Connect an existing feed
 
 Read `loupist skills get loupist-chart` for frame formats. Check the target chart’s feed and resolution before writing. A fresh chart defaults to daily buckets. The following example pipes one synthetic trade to the USD row only.

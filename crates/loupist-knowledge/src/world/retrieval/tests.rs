@@ -19,6 +19,7 @@ fn assertion(n: usize, from: usize, to: usize) -> Fact {
         title: "Semiconductors".into(),
         url: None,
         raw_row: None,
+        identifiers: None,
         excerpt: "production".into(),
         trust: Trust::paste(),
         observation: None,

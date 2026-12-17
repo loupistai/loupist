@@ -335,3 +335,40 @@ fn author_private_pin_round_trips_to_the_exact_world_selection() {
         Err(Failure::Denied)
     );
 }
+
+#[test]
+fn structured_preview_keeps_source_ids_untrusted_and_rejects_forged_resolution() {
+    let (mut owner, _, world) = fixture();
+    let live = AtomicI32::new(0);
+    let mut command = json!({
+        "op":"author","version":1,"action":"journal","identity":world["current"]["identity"],
+        "scopeEpoch":"1","configRevision":"1","request":{
+            "destination":"a".repeat(64),"view":"world","operation":{"kind":"import","source":"",
+            "digest":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
+        }
+    });
+    call(&mut owner, &command, Some(&live)).unwrap();
+    let raw="ticker,venue,period,metric,value,unit,currency,scope,basis\n036930.KQ,XKOS,2024,revenue,1,KRW,KRW,group,reported";
+    command["request"]["operation"] =
+        json!({"kind":"structured","generation":1,"input":{"raw":raw}});
+    let preview = call(&mut owner, &command, Some(&live)).unwrap();
+    assert_eq!(preview["batch"]["authorityRank"], 10);
+    assert_eq!(
+        preview["batch"]["originTaintJson"],
+        r#"["custom_connection"]"#
+    );
+    assert_eq!(
+        preview["batch"]["figures"][0]["subject"]["symbol"],
+        "036930.KQ"
+    );
+    let input = &mut command["request"]["operation"]["input"];
+    input["raw"] = json!(raw.replace("XKOS", "XKRX"));
+    let rejected = call(&mut owner, &command, Some(&live)).unwrap();
+    assert_eq!(rejected["batch"]["figures"], json!([]));
+    assert_eq!(rejected["batch"]["issues"][0]["row"], 2);
+    command["request"]["operation"]["input"]["assetId"] = json!(ASSET);
+    assert_eq!(
+        call(&mut owner, &command, Some(&live)),
+        Err(Failure::Invalid)
+    );
+}

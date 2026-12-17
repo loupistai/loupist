@@ -131,9 +131,16 @@ impl WorldCsr {
         for f in facts.values() {
             if let Some(o) = &f.observation {
                 let asset = &o.measurement.asset_id;
-                let candidate = assets.entry(key(&f.from)).or_insert(Some(asset.clone()));
-                if candidate.as_ref() != Some(asset) {
-                    *candidate = None;
+                for alias in std::iter::once(&f.from)
+                    .chain(&f.aliases)
+                    .filter(|a| *a != asset)
+                {
+                    let candidate = assets
+                        .entry(key(alias))
+                        .or_insert_with(|| Some(asset.clone()));
+                    if candidate.as_ref() != Some(asset) {
+                        *candidate = None;
+                    }
                 }
             }
         }
@@ -156,6 +163,10 @@ impl WorldCsr {
                     });
                     n
                 });
+                // Keep a pre-import Inspector link usable when its label gains a unique asset.
+                if asset.is_none() && assets.get(&norm).is_some_and(Option::is_some) {
+                    lookup.insert(digest(format!("label:{norm}").as_bytes()), Some(n));
+                }
                 for alias in std::iter::once(norm).chain(aliases.iter().map(|s| key(s))) {
                     let slot = lookup.entry(alias).or_insert(Some(n));
                     if *slot != Some(n) {
@@ -261,6 +272,9 @@ impl WorldCsr {
         });
         if let Some(url) = &f.url {
             hit["url"] = json!(url);
+        }
+        if let Some(ids) = &f.identifiers {
+            hit["identifiers"] = ids.clone();
         }
         if let Some(row) = &f.raw_row {
             hit["rawRow"] = row.clone();

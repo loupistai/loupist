@@ -245,7 +245,8 @@ pub(super) fn measurement(
     let metric = known.or_else(|| {
         // Instrument-specific measures must be explicit, never inferred from arbitrary columns.
         (field == "value"
-            && row.get("instrument").is_some()
+            && (row.get("instrument").is_some()
+                || matches!(label, "tvl" | "net_flow" | "market_cap" | "funding_rate"))
             && label.len() <= 64
             && label.as_bytes().first()?.is_ascii_lowercase()
             && label

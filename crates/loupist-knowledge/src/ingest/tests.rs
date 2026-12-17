@@ -233,3 +233,180 @@ fn wide_rows_are_atomic_and_retain_the_raw_cell() {
         assert!(batch(&bad).figures.is_empty())
     }
 }
+
+fn figures_for(fields: &str, rows: &[&str]) -> Batch {
+    let mut raw = format!("{fields},period,metric,value,unit,currency,scope,basis");
+    for row in rows {
+        raw.push_str(&format!(
+            "\n{row},2025,revenue,42.010,USD,USD,group,reported"
+        ));
+    }
+    batch(&raw)
+}
+
+#[test]
+fn market_notation_and_mixed_issuer_rows_keep_source_precision() {
+    let rows = figures_for(
+        "entity,ticker,venue",
+        &[
+            "주성엔지니어링,036930,KOSDAQ",
+            ",036930.KQ,",
+            ",KOSDAQ:036930,",
+            ",036930,XKOS",
+            "SK하이닉스,000660,KRX",
+            ",000660.KS,",
+            ",AAPL,XNAS",
+            ",6758.T,",
+            ",6758,XTKS",
+            ",VOD.L,",
+            ",VOD,XLON",
+            "Example Private,,",
+            "example private,,",
+            ",005930.KS,",
+            ",005930,Q495372",
+            ",005930,XKRX",
+        ],
+    );
+    assert_eq!(rows.figures.len(), 16);
+    let id = |i: usize| &rows.figures[i].subject.asset_id;
+    for (a, b) in [
+        (0, 1),
+        (0, 2),
+        (0, 3),
+        (4, 5),
+        (7, 8),
+        (9, 10),
+        (11, 12),
+        (13, 14),
+        (13, 15),
+    ] {
+        assert_eq!(id(a), id(b));
+    }
+    assert_eq!(
+        rows.figures
+            .iter()
+            .map(|r| &r.subject.asset_id)
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        7
+    );
+    assert!(rows
+        .figures
+        .iter()
+        .all(|r| r.observation.value.value == "42.010"));
+    assert_eq!(rows.figures[0].subject.name, "주성엔지니어링");
+    assert_eq!(rows.figures[4].subject.symbol.as_deref(), Some("000660"));
+    assert_eq!(rows.figures[11].subject.reference, "source");
+    assert_eq!(rows.figures[13].subject.assets.len(), 3);
+}
+
+#[test]
+fn disambiguation_is_atomic_and_never_discards_a_conflicting_qualifier() {
+    for (fields, wrong) in [
+        ("entity", "unknown"),
+        ("entity", "12 USD"),
+        ("symbol", "--"),
+        ("symbol,venue", "036930.KQ,XKRX"),
+        ("symbol,venue", "005930,XNAS"),
+        ("entity,symbol", "삼성전자,AAPL"),
+        ("symbol,quoteCurrency", "005930,USD"),
+        ("symbol,ticker", "BTC,ETH"),
+        ("symbol,terms", "GOOG,A"),
+        ("symbol,isin", "AAPL,US0378331004"),
+        ("symbol,figi", "AAPL,BBG000B9XRY5"),
+        ("symbol,lei", "AAPL,HWUPKR0MPOU8FGXBT300"),
+    ] {
+        let bad = figures_for(fields, &[wrong]);
+        assert!(bad.figures.is_empty(), "{wrong}");
+        assert_eq!(bad.issues[0].row, 2);
+        assert_eq!(bad.identity_review.len(), 1);
+    }
+    for (data, row) in [
+        (["ABC,XNAS", "ABC,XLON", "ABC,"], 4),
+        (["ABC,", "ABC,XNAS", "ABC,XLON"], 2),
+        (["ABC,XNAS", "ABC,XLON", "036930.KQ,XKRX"], 4),
+    ] {
+        let bad = figures_for("symbol,venue", &data);
+        assert!(bad.figures.is_empty());
+        assert_eq!(bad.issues[0].row, row);
+    }
+    let wrong = figures_for("symbol,venue,entity", &["ABC,XNAS,Alpha", "ABC,XNAS,Beta"]);
+    assert!(wrong.figures.is_empty());
+    assert_eq!(wrong.issues[0].row, 3);
+}
+
+#[test]
+fn security_identifiers_must_agree_and_remain_source_claims() {
+    let data = figures_for(
+        "ticker,venue,isin,figi,lei",
+        &[
+            "AAPL,XNAS,US0378331005,BBG000B9XRY4,HWUPKR0MPOU8FGXBT394",
+            ",,US0378331005,,",
+            ",,,BBG000B9XRY4,",
+            ",,,,HWUPKR0MPOU8FGXBT394",
+        ],
+    );
+    assert_eq!(data.figures.len(), 4);
+    let first = &data.figures[0].subject;
+    assert!(data
+        .figures
+        .iter()
+        .all(|r| r.subject.asset_id == first.asset_id && r.subject.assets.is_empty()));
+    let bad = figures_for("symbol,isin", &["AAPL,US0378331005", "AAPL,US5949181045"]);
+    assert!(bad.figures.is_empty());
+    assert_eq!(bad.issues[0].row, 3);
+}
+
+#[test]
+fn instruments_keep_categories_networks_and_original_metric_units() {
+    let raw = r#"{"period":"2025","scope":"network","basis":"reported","rows":[
+        {"instrument":"crypto","symbol":"SOL","entity":"Solana","metric":"tvl","unit":"USD","currency":"USD","value":"1"},
+        {"instrument":"crypto","symbol":"BTC","metric":"market_cap","unit":"USDT","currency":"USDT","value":"2"},
+        {"symbol":"BTC-USD","metric":"funding_rate","unit":"%","value":"0.015"},
+        {"symbol":"ETH-KRW","metric":"net_flow","unit":"ETH","value":"4"},
+        {"instrument":"etf","ticker":"SPY","metric":"aum","unit":"USD","currency":"USD","value":"5"},
+        {"instrument":"fx","symbol":"USD/KRW","metric":"spot","unit":"KRW","currency":"KRW","value":"6"},
+        {"instrument":"commodity","entity":"Gold","metric":"stockpile","unit":"oz","value":"7"},
+        {"instrument":"crypto","symbol":"USDC","network":"Solana","contract":"token","metric":"supply","unit":"USDC","value":"8"},
+        {"instrument":"crypto","symbol":"USDC","network":"Ethereum","contract":"token","metric":"supply","unit":"USDC","value":"9"}
+    ]}"#;
+    let parsed = batch(raw);
+    assert!(parsed.issues.is_empty(), "{}", json!(parsed.issues));
+    let rows = parsed.figures;
+    assert_eq!(rows.len(), 9);
+    assert_ne!(rows[7].subject.asset_id, rows[8].subject.asset_id);
+    assert_eq!(rows[2].observation.measurement.unit, "percent");
+    assert_eq!(rows[3].observation.measurement.unit, "ETH");
+    assert_eq!(rows[6].subject.name, "Gold");
+    preview_only(&raw.replace("\"network\":\"Solana\",", ""));
+}
+
+#[test]
+fn qualified_listings_cannot_fork_or_reuse_a_trading_venue_figi() {
+    let conflicting = figures_for(
+        "instrument,ticker,venue,figi",
+        &["etf,ONE,XNAS,BBG000B9XRY4", "etf,TWO,XLON,BBG000B9XRY4"],
+    );
+    assert!(conflicting.figures.is_empty());
+    assert_eq!(conflicting.issues[0].row, 3);
+    let mixed = figures_for(
+        "instrument,ticker,venue",
+        &["equity,AAPL,XNAS", ",AAPL,XNAS"],
+    );
+    assert_eq!(
+        mixed.figures[0].subject.asset_id,
+        mixed.figures[1].subject.asset_id
+    );
+    let siblings = figures_for(
+        "symbol,isin",
+        &["005930,KR7005930003", "005935,KR7005930003"],
+    );
+    assert!(siblings.figures.is_empty());
+    assert_eq!(siblings.issues[0].row, 3);
+    let samsung = figures_for("ticker,lei", &["005930,9884007ER46L6N7EI764"]);
+    let claim = samsung.figures[0].subject.claim.as_ref().unwrap();
+    assert_eq!(
+        claim.identifiers("삼성전자").unwrap()["lei"],
+        "9884007ER46L6N7EI764"
+    );
+}

@@ -147,41 +147,44 @@ impl Session<'_> {
     }
 }
 
+const GROUP_NAMES: &[&str] = &[
+    "samsung",
+    "sk",
+    "lg",
+    "hyundai",
+    "mitsubishi",
+    "mitsui",
+    "sumitomo",
+    "hitachi",
+    "alibaba",
+    "ping an",
+    "byd",
+    "tata",
+    "reliance",
+    "adani",
+    "siemens",
+    "삼성",
+    "에스케이",
+    "엘지",
+    "현대",
+    "三菱",
+    "三井",
+    "住友",
+    "日立",
+    "阿里巴巴",
+    "平安",
+    "比亚迪",
+    "比亞迪",
+    "三星",
+    "サムスン",
+    "アリババ",
+    "西门子",
+    "西門子",
+];
 pub(crate) fn group_prefix(normalized: &str) -> bool {
-    [
-        "samsung",
-        "sk",
-        "lg",
-        "hyundai",
-        "mitsubishi",
-        "mitsui",
-        "sumitomo",
-        "hitachi",
-        "alibaba",
-        "ping an",
-        "byd",
-        "tata",
-        "reliance",
-        "adani",
-        "siemens",
-        "삼성",
-        "에스케이",
-        "엘지",
-        "현대",
-        "三菱",
-        "三井",
-        "住友",
-        "日立",
-        "阿里巴巴",
-        "平安",
-        "比亚迪",
-        "比亞迪",
-        "三星",
-        "サムスン",
-        "アリババ",
-        "西门子",
-        "西門子",
-    ]
-    .iter()
-    .any(|name| normalized.starts_with(name))
+    GROUP_NAMES.iter().any(|name| normalized.starts_with(name))
+}
+
+pub(crate) fn group_name(normalized: &str) -> bool {
+    GROUP_NAMES.contains(&normalized)
 }

@@ -112,10 +112,16 @@ Use `loupist knowledge ingest --stdin --json` for UTF-8 CSV or JSON. The workspa
 Use a comma delimiter, unique headers, a decimal point and no thousands separators. Supply a calendar `period` (year, YYYY-Q1 through YYYY-Q4 or YYYY-MM) or `date` (YYYY-MM-DD). Use one metric and value per row, or metric labels as columns with common dimensions. JSON arrays can inherit metadata from enclosing objects. For example
 
 ```csv
-symbol,period,metric,value,unit,currency,scope,basis,lang,scale
-005930,2024-Q1,매출액,1.250,통화,KRW,group,reported,ko,억
+entity,ticker,venue,period,metric,value,unit,currency,scope,basis,lang,scale
+주성엔지니어링,036930,XKOS,2024-Q1,매출액,1.250,통화,KRW,group,reported,ko,억
 ```
 
-A batch accepts up to 2,048 figures. The author worker replays the input against the current destination, generation, mappings and source rank. It commits the original once, with typed observations, asset candidates, byte selectors, row numbers, pointers and verified value pins in World revisions. These are imported witnesses. They do not authorize registering user-authored originals or merging catalog IDs. Unknown or ambiguous input stays in preview. Approved daily or minute price data creates a new chart.
+Listed and private companies need no prior registration. The example uses synthetic figures. Use `entity` for a name, `symbol` or `ticker` for a code, `lei` for an issuer, `isin` for a security, and `figi` with optional `figiLevel` for an instrument identifier. The import convention defaults to `trading_venue`. Other levels are `composite`, `share_class`, `crypto_asset`, `crypto_pair` and `crypto_product`. These are source claims and never create reviewed FIGI bindings.
+
+When the source links a listing to a named World relationship, include both the name and the ticker. Preserve leading zeros, `venue` (MIC or a supported exchange name or Wikidata ID), `terms` and `quoteCurrency`. Qualified symbols include `036930.KQ`, `005930.KS`, `6758.T` and `VOD.L`. The measurement’s `currency` is independent of the listing. Optional identity columns may be empty on other rows in the same CSV.
+
+Use an explicit `instrument` category for instrument checks. Crypto rows can include `network` and `contract` together or `network` alone. Instruments can carry `isin` and `figi`. They cannot carry `lei`. Use `metric` and `value` for custom measures. The codes `tvl`, `net_flow`, `market_cap` and `funding_rate` also work without a category.
+
+A batch accepts up to 2,048 figures. The author worker replays the input against the current destination, generation, mappings and source rank. It commits the original once, with typed observations, asset candidates, byte selectors, row numbers, pointers and verified value pins in World revisions. These are imported witnesses. They do not authorize registering user-authored originals or merging catalog IDs. Ambiguous or conflicting identity leaves the whole batch uncommitted. Check `issues` for the failing row and reason. CSV counts the header as row 1 and JSON starts at record 1. Approved daily or minute price data creates a new chart.
 
 The independent metric and unit tables share the language order in `number_scales_units.v1.json`. The starter issuer pack uses only [Wikidata structured data under CC0](https://www.wikidata.org/wiki/Wikidata:Licensing), with issuer labels, P1278 and P414 statements qualified by P249. Class terms, currency and display suffixes are local conventions. Run `node crates/loupist-knowledge/issuer-hints.mjs` to regenerate from the pinned revisions, or pass a directory of the corresponding Q-number JSON files. Review both output files. The loader checks the SHA-256 before use. Hints cover seven issuers and fourteen listings, without any guarantee of historical listing coverage.

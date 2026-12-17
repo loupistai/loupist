@@ -43,6 +43,9 @@ export const importPreview = lazyZodSchema(() => {
       originTaintJson: z.literal('["custom_connection"]'),
       figures: z.array(figure).max(2048),
       identityReview: z.array(z.string()),
+      issues: z
+        .array(z.strictObject({ row: z.int().positive(), reason: z.string().min(1).max(512) }))
+        .optional(),
       blocks: z.array(z.string()),
       chart: z
         .strictObject({

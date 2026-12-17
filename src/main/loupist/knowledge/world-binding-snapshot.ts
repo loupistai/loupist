@@ -5,6 +5,7 @@ import issuers from '../../../../crates/loupist-knowledge/data/global_issuers.v1
 import { entityRef, type BoundObservation, type EntityRef } from '../../../shared/loupist/lens-wiki'
 import type { WorldHit } from '../../../shared/loupist/world-query'
 import { restricted } from '../../../shared/loupist/world-disclosure'
+import { marketMic } from '../asset-cache/entity-ref'
 import { requireThat } from '../contract'
 import type { Access, desktopReader } from '../workspace-access'
 import { authorized } from '../world/publisher'
@@ -67,16 +68,6 @@ function assetId(level: string, ...parts: string[]) {
     .slice(0, 32)
 }
 
-const venues: Record<string, string> = {
-  Q495372: 'XKRX',
-  Q82059: 'XNAS',
-  Q13677: 'XNYS',
-  Q217475: 'XTKS',
-  Q548621: 'XTAI',
-  Q496672: 'XHKG',
-  Q151139: 'XFRA'
-}
-
 const catalog = new Map<string, Omit<EntityRef, 'key'>>()
 for (const issuer of issuers) {
   const id = assetId('issuer', issuer.lei)
@@ -89,7 +80,7 @@ for (const issuer of issuers) {
     catalog.set(assetId('listing', security, venue, ticker, currency), {
       name: symbol,
       aliases,
-      identifiers: { listing: { mic: venues[venue], ticker, currency, shareClass: terms } }
+      identifiers: { listing: { mic: marketMic(venue), ticker, currency, shareClass: terms } }
     })
   }
 }
@@ -117,12 +108,37 @@ function periodOf(startUs: number, endUs: number) {
   throw new Error('invalid_period')
 }
 
+function extendIdentifiers(
+  ref: EntityRef,
+  identifiers: EntityRef['identifiers'],
+  nameOnly = false
+) {
+  if (!identifiers) {
+    return
+  }
+  const previous = ref.identifiers
+  ref.identifiers = { ...previous, ...identifiers }
+  if (nameOnly && previous?.instrument) {
+    ref.identifiers.instrument = previous.instrument
+  }
+  if (identifiers.listing && previous?.listing) {
+    ref.identifiers.listing = { ...previous.listing, ...identifiers.listing }
+  }
+}
+
 export function projectWorld(hits: readonly WorldHit[], desktop: boolean) {
   const subjects = new Map<string, WorldSubject>()
   const facts: ImportedWorld['facts'] = []
+  function alias(ref: EntityRef, name: string) {
+    if (ref.name !== name && !ref.aliases?.includes(name)) {
+      ref.aliases ??= []
+      ref.aliases.push(name)
+    }
+  }
   function enroll(localWorldId: string, name: string) {
     const prior = subjects.get(localWorldId)
     if (prior) {
+      alias(prior.ref, name)
       return prior
     }
     const row: WorldSubject = {
@@ -143,7 +159,8 @@ export function projectWorld(hits: readonly WorldHit[], desktop: boolean) {
       createHash('sha256').update(excerpt).digest('hex') === hit.citation.selectedDigest,
       'invalid_witness'
     )
-    const subject = enroll(hit.fromId, hit.from)
+    const name = observation && hit.rawRow?.find((field) => field.name === 'entity')?.value
+    const subject = enroll(hit.fromId, name || hit.from)
     if (!observation) {
       const target = hit.toId ? { to: enroll(hit.toId, hit.to).ref.key } : { object: hit.to }
       facts.push({
@@ -160,9 +177,17 @@ export function projectWorld(hits: readonly WorldHit[], desktop: boolean) {
     requireThat(observation.complete, 'incomplete_figure')
     const m = observation.measurement
     const known = catalog.get(m.assetId)
-    if (known) {
-      subject.ref = { key: subject.ref.key, ...known }
-    } else if (hit.citation.cell?.instrument) {
+    for (const name of known?.aliases ?? []) {
+      alias(subject.ref, name)
+    }
+    extendIdentifiers(subject.ref, known?.identifiers)
+    const nameOnly =
+      !!name &&
+      !hit.rawRow?.some(
+        (field) => (field.name === 'symbol' || field.name === 'ticker') && field.value
+      )
+    extendIdentifiers(subject.ref, hit.identifiers, nameOnly)
+    if (hit.citation.cell?.instrument && !subject.ref.identifiers) {
       const instrument = { category: hit.citation.cell.instrument, symbol: hit.from }
       const parsed = entityRef.safeParse({ ...subject.ref, identifiers: { instrument } })
       if (parsed.success) {
@@ -180,7 +205,7 @@ export function projectWorld(hits: readonly WorldHit[], desktop: boolean) {
         basis: m.basis,
         measurementScope: m.measurementScope,
         ...(typeof m.denomination === 'object' ? { currency: m.denomination.currency } : {}),
-        shareClass: hit.citation.cell?.shareClass ?? null,
+        shareClass: hit.citation.cell?.shareClass ?? hit.identifiers?.listing?.shareClass ?? null,
         periodSelector: { mode: 'exact', period }
       },
       contested: hit.contested,

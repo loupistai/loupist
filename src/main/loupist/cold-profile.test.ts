@@ -18,6 +18,9 @@ import { builtin } from './knowledge/builtin'
 import { importQueue } from './knowledge/ingest'
 import { authorizedWorldHits, projectWorld } from './knowledge/world-binding-snapshot'
 import { WorldBindingAdapter } from './knowledge/world-binding-adapter'
+import { watchEntityRef } from './asset-cache/entity-ref'
+import { lensCheck } from '../../shared/loupist/lens-wiki'
+import { evaluateCheck } from './lens-wiki/checks'
 import {
   encodeWorldHits,
   decodeWorldBundle,
@@ -173,6 +176,101 @@ nativeTest(
         { excerpt: 'Aster supplies Beryl', relation: 'supplies', url: edit.url }
       ])
       expect(imported.observations).toEqual([])
+    } finally {
+      await close()
+    }
+  }
+)
+
+nativeTest(
+  'binds restricted figures to the cited World node and exact Watchlist or instrument identity after reopening',
+  async () => {
+    const { directory, scope, start, prepare, close } = fixture()
+    try {
+      await prepare()
+      const ctx = start()
+      const source = '주성엔지니어링 supplies SK하이닉스'
+      const edit = {
+        op: 'save',
+        requestId: randomUUID(),
+        available: true,
+        reviewed: true,
+        title: 'Supply',
+        source,
+        start: 0,
+        end: source.length,
+        from: '주성엔지니어링',
+        relation: 'supplies',
+        to: 'SK하이닉스'
+      } as const
+      await authorized(ctx, { scope, purpose: 'editor', edit }, ctx.signal)
+      const input = {
+        raw: `[
+          {"entity":"주성엔지니어링","ticker":"036930","venue":"XKOS","quoteCurrency":"KRW","terms":"ordinary","period":"2024","metric":"revenue","unit":"KRW","currency":"KRW","scope":"group","basis":"reported","value":"12"},
+          {"instrument":"crypto","entity":"Solana","network":"Solana","period":"2023","metric":"tvl","unit":"USDT","currency":"USDT","scope":"network","basis":"reported","value":"10"},
+          {"instrument":"crypto","entity":"Solana","symbol":"SOL","network":"Solana","period":"2024","metric":"tvl","unit":"USDT","currency":"USDT","scope":"network","basis":"reported","value":"13"},
+          {"instrument":"crypto","symbol":"BTC","period":"2024","metric":"tvl","unit":"USDT","currency":"USDT","scope":"network","basis":"reported","value":"14"}
+        ]`
+      }
+      const preview = await importWorld(ctx, { input })
+      await importWorld(ctx, { input, review: preview.review })
+      await closeProfileReceipts(directory)
+      const reopened = start()
+      const hits = await authorizedWorldHits((_view, run) => run(reopened), reopened.signal, true)
+      const world = new WorldBindingAdapter(projectWorld(hits, true).subjects)
+      const listing = watchEntityRef({
+        id: 'row',
+        status: 'manual',
+        asset: { name: '036930.KQ', market: 'KOSDAQ', currency: 'KRW' }
+      })!
+      const edge = hits.find((hit) => hit.relation === 'supplies')!
+      for (const ref of [listing, { key: 'supplier', name: '주성엔지니어링' }]) {
+        expect(world.resolveEntity(ref)).toMatchObject({
+          status: 'bound',
+          localWorldId: edge.fromId
+        })
+      }
+      const mismatch = { ...listing.identifiers, isin: 'US0378331005' }
+      expect(world.resolveEntity({ ...listing, identifiers: mismatch }).status).toBe('unbound')
+      const periodSelector = { mode: 'exact', period: '2024' }
+      const base = { unit: 'money', basis: 'reported', periodSelector }
+      const check = (entity: typeof listing, dimension: object) => {
+        const target = { kind: 'metric', entity, dimension: { ...base, ...dimension } }
+        const rule = lensCheck.parse({
+          id: 'limit',
+          pageId: 'entity/sample',
+          label: 'Limit',
+          createdBy: 'user',
+          createdAt: '2025-01-01T00:00:00Z',
+          triggerWhen: { op: '>', decimal: '11' },
+          target
+        })
+        return evaluateCheck(rule, world)
+      }
+      const revenue = {
+        currency: 'KRW',
+        metric: 'revenue',
+        measurementScope: 'group',
+        shareClass: 'ordinary'
+      }
+      const live = { source: 'live', state: 'triggered', save: false }
+      expect(check(listing, revenue)).toMatchObject({ ...live, snapshot: { values: ['12'] } })
+      const token = (symbol: string, network?: string) => {
+        const instrument = { category: 'crypto' as const, symbol, network }
+        return check(
+          { key: symbol, name: symbol, identifiers: { instrument } },
+          { currency: 'USDT', metric: 'tvl', measurementScope: 'network' }
+        )
+      }
+      expect(token('SOL', 'Solana')).toMatchObject({ ...live, snapshot: { values: ['13'] } })
+      expect(token('BTC')).toMatchObject({ ...live, snapshot: { values: ['14'] } })
+      expect(token('SOL', 'Other').state).toBe('unbound')
+      const reversed = new WorldBindingAdapter(projectWorld(hits.toReversed(), true).subjects)
+      const instrument = { category: 'crypto' as const, symbol: 'SOL', network: 'Solana' }
+      expect(
+        reversed.resolveEntity({ key: 'sol', name: 'Solana', identifiers: { instrument } }).status
+      ).toBe('bound')
+      expect(encodeWorldHits(hits)).not.toMatch(/036930|USDT|XKOS/)
     } finally {
       await close()
     }
@@ -662,6 +760,9 @@ nativeTest(
           (input, review, requestId) => importWorld(ctx, { input, review, requestId }),
           () => true
         )
+      const invalid = raw.replace('symbol,', 'symbol,venue,').replace('005930,', '036930.KQ,XKRX,')
+      const issues = [{ row: 2, reason: expect.stringMatching(/venue/) }]
+      expect(await ingest(invalid)).toMatchObject({ status: 'incomplete', unresolved: 1, issues })
       const batch = await ingest(raw)
       expect(batch).toMatchObject({
         status: 'committed',

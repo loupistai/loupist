@@ -137,7 +137,7 @@ impl OpenFigiEvidence {
     }
 }
 
-fn validate_figi(value: &str) -> Result<()> {
+pub(crate) fn validate_figi(value: &str) -> Result<()> {
     let bytes = value.as_bytes();
     let consonant = |b: u8| b.is_ascii_uppercase() && !b"AEIOU".contains(&b);
     if bytes.len() != 12

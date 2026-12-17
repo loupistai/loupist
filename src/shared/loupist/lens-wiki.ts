@@ -11,6 +11,7 @@ const label = lazyZodSchema(() =>
     .max(256)
     .refine((s) => s.isWellFormed() && !/\p{Cc}/u.test(s))
 )
+const currency = lazyZodSchema(() => z.string().regex(/^[A-Z][A-Z0-9]{2,15}$/))
 export const entityRef = lazyZodSchema(() =>
   z.strictObject({
     key: label,
@@ -49,10 +50,7 @@ export const entityRef = lazyZodSchema(() =>
               .optional(),
             exchange: label.optional(),
             ticker: label,
-            currency: z
-              .string()
-              .regex(/^[A-Z]{3}$/)
-              .optional(),
+            currency: currency.optional(),
             shareClass: label.optional()
           })
           .optional(),
@@ -67,6 +65,7 @@ export const entityRef = lazyZodSchema(() =>
               'fx',
               'commodity',
               'index',
+              'macro',
               'private',
               'other'
             ]),
@@ -86,10 +85,7 @@ export const portableDimension = lazyZodSchema(() =>
     .strictObject({
       metric: label,
       unit: label,
-      currency: z
-        .string()
-        .regex(/^[A-Z]{3}$/)
-        .optional(),
+      currency: currency.optional(),
       basis: label.optional(),
       measurementScope: label.optional(),
       shareClass: label.nullable().optional(),

@@ -1,5 +1,9 @@
 //! Pure preparation for a World import. No model or connector access.
+mod identity;
 pub mod metrics;
+mod registry;
+pub(crate) use identity::Claim;
+pub(crate) use registry::Registry;
 mod parse;
 mod resolve;
 #[cfg(test)]
@@ -42,6 +46,13 @@ pub struct Figure {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Issue {
+    pub row: usize,
+    pub reason: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Batch {
     pub digest: String,
     pub authority_rank: u8,
@@ -49,6 +60,8 @@ pub struct Batch {
     pub figures: Vec<Figure>,
     pub blocks: Vec<String>,
     pub identity_review: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub issues: Vec<Issue>,
     pub chart: Option<Value>,
 }
 
@@ -94,24 +107,11 @@ fn period(row: &Row) -> Option<(&str, (i64, i64))> {
 }
 
 fn figure_dimension(key: &str) -> bool {
-    matches!(
-        key,
-        "entity"
-            | "instrument"
-            | "symbol"
-            | "lei"
-            | "venue"
-            | "terms"
-            | "quoteCurrency"
-            | "currency"
-            | "date"
-            | "period"
-            | "lang"
-            | "scope"
-            | "basis"
-            | "scale"
-            | "unit"
-    )
+    identity::FIELDS.contains(&key)
+        || matches!(
+            key,
+            "currency" | "date" | "period" | "lang" | "scope" | "basis" | "scale" | "unit"
+        )
 }
 
 pub(crate) struct SourceRows(Vec<Row>);
@@ -235,10 +235,15 @@ fn chart(rows: &[Row]) -> Option<Value> {
 }
 
 pub fn prepare(raw: &str, trust: &Trust) -> Result<Batch> {
-    build(raw, trust, None)
+    build(raw, trust, None, Registry::default())
 }
 
-pub(crate) fn build(raw: &str, trust: &Trust, session: Option<&Session<'_>>) -> Result<Batch> {
+pub(crate) fn build(
+    raw: &str,
+    trust: &Trust,
+    session: Option<&Session<'_>>,
+    mut registry: Registry,
+) -> Result<Batch> {
     let rows = parse::parse(raw)?;
     let mut batch = Batch {
         digest: digest(raw.as_bytes()),
@@ -247,6 +252,7 @@ pub(crate) fn build(raw: &str, trust: &Trust, session: Option<&Session<'_>>) -> 
         figures: vec![],
         blocks: vec![],
         identity_review: vec![],
+        issues: vec![],
         chart: None,
     };
     let prices = rows.iter().any(|r| {
@@ -262,12 +268,14 @@ pub(crate) fn build(raw: &str, trust: &Trust, session: Option<&Session<'_>>) -> 
     }
     let mut cache = std::collections::HashMap::new();
     let mut complete = 0;
+    let mut reason =
+        "Check the original fields. Use one value per field and separate price bars from figures.";
     'rows: for row in &rows {
         if prices
             || row.ambiguous
-            || row.cells.values().any(|v| {
+            || row.cells.iter().any(|(k, v)| {
                 v.text.trim() != v.text
-                    || v.text.is_empty()
+                    || (v.text.is_empty() && !identity::FIELDS.contains(&k.as_str()))
                     || matches!(v.text.as_str(), "true" | "false" | "null")
             })
         {
@@ -280,6 +288,7 @@ pub(crate) fn build(raw: &str, trust: &Trust, session: Option<&Session<'_>>) -> 
             .filter(|k| !figure_dimension(k) && !matches!(*k, "metric" | "value"))
             .map(|k| (k, k))
             .collect();
+        reason="Use metric and value together without extra measure columns, or use metric names as headers.";
         match (row.get("metric"), row.get("value")) {
             (Some(label), Some(_)) if amounts.is_empty() => amounts.push((label, "value")),
             (None, None) if !amounts.is_empty() => (),
@@ -289,31 +298,31 @@ pub(crate) fn build(raw: &str, trust: &Trust, session: Option<&Session<'_>>) -> 
             return Err(Error::Invalid);
         }
         let Some((period, times)) = period(row) else {
+            reason = "Provide one calendar period (YYYY, YYYY-Qn or YYYY-MM) or date (YYYY-MM-DD).";
             break;
         };
-        let fields = [
-            "entity",
-            "symbol",
-            "instrument",
-            "lei",
-            "venue",
-            "terms",
-            "quoteCurrency",
-        ]
-        .map(|k| row.get(k));
-        let subject = cache
+        let fields = identity::FIELDS.map(|k| row.get(k));
+        let result = cache
             .entry((fields, times.0))
             .or_insert_with(|| resolve::resolve(row, times.0, session));
-        let Some(subject) = subject else {
-            if let Some(term) = row.get("entity").or(row.get("symbol")).or(row.get("lei")) {
-                batch.identity_review.push(term.into())
+        let subject = match result.clone().and_then(|s| registry.bind(s)) {
+            Ok(subject) => subject,
+            Err(error) => {
+                reason = error;
+                if let Some(term) = ["entity", "symbol", "ticker", "lei", "isin", "figi"]
+                    .iter()
+                    .find_map(|k| row.get(k))
+                {
+                    batch.identity_review.push(term.into());
+                }
+                break;
             }
-            break;
         };
         for (label, field) in amounts {
             let Some((measurement, value, power)) =
                 metrics::measurement(row, raw, subject.asset_id.clone(), (label, field), times)
             else {
+                reason="Check the metric, decimal value, unit, currency, scope, basis and scale. Use an explicit instrument for custom metric codes.";
                 break 'rows;
             };
             let cell = &row.cells[field];
@@ -349,8 +358,23 @@ pub(crate) fn build(raw: &str, trust: &Trust, session: Option<&Session<'_>>) -> 
             });
         }
         complete += 1;
+        reason="Check the original fields. Use one value per field and separate price bars from figures.";
+    }
+    if complete == rows.len() {
+        for f in &batch.figures {
+            if let Err(error) = registry.verify(&f.subject) {
+                complete = f.row - rows[0].number;
+                reason = error;
+                batch.identity_review.push(f.subject.name.clone());
+                break;
+            }
+        }
     }
     if complete != rows.len() {
+        batch.issues.push(Issue {
+            row: rows[complete].number,
+            reason,
+        });
         batch.figures.clear();
         batch.blocks = JsonBlockRenderer::render(&rows);
         if batch.blocks.iter().map(String::len).sum::<usize>() > 4 * 1024 * 1024 {

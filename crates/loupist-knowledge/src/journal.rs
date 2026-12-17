@@ -336,6 +336,9 @@ fn transact(
                     reserve(s, d, field(row, "requestId")?, field(row, "fingerprint")?)?;
                 }
                 for change in data["changes"].as_array().ok_or(Error::Invalid)? {
+                    if change["figure"]["record"]["subject"].get("claim").is_some() {
+                        return Err(Error::Invalid);
+                    }
                     if !live() {
                         return Err(Error::Denied);
                     }
@@ -358,7 +361,8 @@ fn transact(
                 None if input.rank.is_none() => Trust::restricted(),
                 _ => return Err(Error::Invalid),
             };
-            let batch = crate::ingest::build(&input.raw, &trust, Some(s))?;
+            let registry = source_claims(s, d, live)?;
+            let batch = crate::ingest::build(&input.raw, &trust, Some(s), registry)?;
             let conflicts = conflicts(s, d, &batch, &trust)?;
             let review = crate::fingerprint(
                 "structured",
@@ -435,7 +439,11 @@ fn transact(
         } if generation == expected && stamp(s)? == checked => {
             let edit = &change["edit"];
             let request = field(edit, "requestId")?;
-            if fingerprint.len() != 64 || change.get("pin").is_some() {
+            if fingerprint.len() != 64
+                || change.get("pin").is_some()
+                || change.get("figure").is_some()
+                || change.get("importSource").is_some()
+            {
                 return Err(Error::Invalid);
             }
             if restricted || capture.as_ref().is_some_and(|c| c.restricted) {
@@ -688,6 +696,43 @@ pub(crate) fn numeric(value: &Value) -> Result<String> {
     } else {
         magnitude.into()
     })
+}
+
+fn source_claims(
+    s: &Session<'_>,
+    d: &str,
+    live: &impl Fn() -> bool,
+) -> Result<crate::ingest::Registry> {
+    let mut registry = crate::ingest::Registry::default();
+    let mut stmt=s.db.prepare("SELECT body,checksum FROM world_revision w
+        WHERE destination=? AND json_type(body,'$.figure.record.subject.claim')='object'
+        AND NOT EXISTS(SELECT 1 FROM world_revision n WHERE n.destination=w.destination AND n.predecessor=w.revision)
+        ORDER BY seq")?;
+    let mut rows = stmt.query([d])?;
+    while let Some(row) = rows.next()? {
+        if !live() {
+            return Err(Error::Denied);
+        }
+        let body: String = row.get(0)?;
+        if digest(body.as_bytes()) != row.get::<_, String>(1)? {
+            return Err(Error::Storage);
+        }
+        let change: Value = serde_json::from_str(&body).map_err(|_| Error::Storage)?;
+        if change["author"] != s.ctx.viewer_id || change["edit"]["available"] != true {
+            continue;
+        }
+        match s.verify_author_pin(&parse_pin(&change["pin"])?) {
+            Ok(()) => (),
+            Err(Error::Denied | Error::Missing | Error::Unavailable) => continue,
+            Err(e) => return Err(e),
+        }
+        let subject = &change["figure"]["record"]["subject"];
+        registry.remember(
+            field(subject, "assetId")?,
+            serde_json::from_value(subject["claim"].clone()).map_err(|_| Error::Storage)?,
+        );
+    }
+    Ok(registry)
 }
 
 fn conflicts(

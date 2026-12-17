@@ -1,0 +1,29 @@
+{
+  "venues": {
+    "Q495372": "XKRX",
+    "Q82059": "XNAS",
+    "Q13677": "XNYS",
+    "Q217475": "XTKS",
+    "Q548621": "XTAI",
+    "Q496672": "XHKG",
+    "Q151139": "XFRA",
+    "KRX": "XKRX",
+    "KOSPI": "XKRX",
+    "KOSDAQ": "XKOS",
+    "NASDAQ": "XNAS",
+    "NYSE": "XNYS",
+    "TOKYO": "XTKS",
+    "LSE": "XLON",
+    "HKEX": "XHKG",
+    "TWSE": "XTAI"
+  },
+  "suffixes": {
+    "KS": "XKRX",
+    "KQ": "XKOS",
+    "T": "XTKS",
+    "L": "XLON",
+    "HK": "XHKG",
+    "TW": "XTAI",
+    "DE": "XFRA"
+  }
+}

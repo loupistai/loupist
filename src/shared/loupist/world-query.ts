@@ -1,4 +1,5 @@
 import { worldSourceUrl } from './public-source-url'
+import { entityRef } from './lens-wiki'
 import { z } from 'zod'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 import type { KnowledgeRequest } from '../rpc-contract/loupist-params'
@@ -83,6 +84,7 @@ export const worldPage = lazyZodSchema(() => {
   })
   const hit = ref.extend({
     citation,
+    identifiers: entityRef.shape.identifiers,
     fromId: hash,
     toId: hash.nullable(),
     from: z.string(),
