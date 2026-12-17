@@ -51,6 +51,10 @@ pub struct Request {
 }
 
 impl Request {
+    fn evidence_page(&self) -> bool {
+        self.mode != Mode::Neighborhood || self.from.is_some()
+    }
+
     fn validate(&self, generation: i64) -> Result<()> {
         if self.generation.is_some_and(|g| g != generation) {
             return Err(Error::HeadConflict);
@@ -437,17 +441,21 @@ impl Entry {
         } else {
             0
         };
-        let more = offset + limit < result.rows.len().max(canvas.total).max(refs_len);
+        let next = offset + limit;
+        let more_canvas = next < canvas.total;
+        let more = more_canvas || next < result.rows.len().max(refs_len);
+        let truncated = canvas.truncated || result.truncated;
         Ok(json!({
             "restrictedRefs": refs,
             "generation": self.stamp.generation,
             "entityCount": graph.entities.len(),
-            "cursor": more.then_some(offset+limit),
+            "cursor": more.then_some(next),
+            "canvas": { "cursor": more_canvas.then_some(next), "truncated": more_canvas || truncated },
             "hits": hits,
             "nodes": canvas.nodes,
             "edges": canvas.edges,
             "collapsed": canvas.collapsed,
-            "truncated": more || canvas.truncated || result.truncated,
+            "truncated": more || truncated,
             "sharedNeighbors": result.shared,
             "sharedRelations": result.relations,
             "alignedMetrics": result.metrics,

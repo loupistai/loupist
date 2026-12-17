@@ -109,6 +109,8 @@ export const worldPage = lazyZodSchema(() => {
       entityCount: count,
       cursor: count.nullable(),
       truncated: z.boolean(),
+      // Overview nodes can end before their evidence does.
+      canvas: z.strictObject({ cursor: count.nullable(), truncated: z.boolean() }).optional(),
       collapsed: z.boolean(),
       restrictedRefs: z.array(ref).max(150),
       hits: z.array(hit).max(150),

@@ -1,3 +1,4 @@
+import { connectedComponents, packComponents } from './world-canvas-components'
 import dagre from '@dagrejs/dagre'
 import Graph from 'graphology'
 import forceAtlas2 from 'graphology-layout-forceatlas2'
@@ -14,11 +15,22 @@ export function computeWorldLayout(request: WorldLayoutRequest): WorldLayoutPosi
   if (nodes.length === 0) {
     return {}
   }
-  if (nodes.length === 1) {
-    return { [nodes[0].id]: { x: 0, y: 0 } }
+  if (algorithm === 'dagre') {
+    return centerPositions(runDagreLayout(nodes, edges))
   }
-  const positions =
-    algorithm === 'dagre' ? runDagreLayout(nodes, edges) : runForceAtlas2Layout(nodes, edges)
+  // Unconnected components have no attractive forces between them.
+  const groups = connectedComponents(request)
+  const positions: WorldLayoutPositions = {}
+  for (const group of groups) {
+    if (group.nodes.length === 1) {
+      positions[group.nodes[0].id] = { x: 0, y: 0 }
+    } else {
+      Object.assign(positions, runForceAtlas2Layout(group.nodes, group.edges, nodes.length))
+    }
+  }
+  if (groups.length > 1) {
+    packComponents(groups, positions, request.aspect ?? 1.5)
+  }
   return centerPositions(positions)
 }
 
@@ -65,19 +77,12 @@ function runDagreLayout(
 
 function runForceAtlas2Layout(
   nodes: readonly WorldLayoutNodeInput[],
-  edges: WorldLayoutRequest['edges']
+  edges: WorldLayoutRequest['edges'],
+  totalNodes: number
 ): WorldLayoutPositions {
   const seeded = computePresetLayout(nodes, edges, 'forceatlas2')
-  const validEdges = edges.filter((edge) => edge.from !== edge.to)
-  if (!validEdges.length) {
-    resolveOrbOverlaps(nodes, seeded)
-    return seeded
-  }
-
   const graph = new Graph({ multi: true, type: 'directed', allowSelfLoops: false })
-  const nodeById = new Map<string, WorldLayoutNodeInput>()
   for (const node of nodes) {
-    nodeById.set(node.id, node)
     const seed = seeded[node.id] ?? { x: 0, y: 0 }
     graph.addNode(node.id, {
       x: seed.x,
@@ -85,10 +90,8 @@ function runForceAtlas2Layout(
       size: Math.max(node.width, node.height) / 10
     })
   }
-  for (const edge of validEdges) {
-    if (nodeById.has(edge.from) && nodeById.has(edge.to)) {
-      graph.addEdge(edge.from, edge.to, { weight: Math.max(1, edge.weight) })
-    }
+  for (const edge of edges) {
+    graph.addEdge(edge.from, edge.to, { weight: Math.max(1, edge.weight) })
   }
 
   const inferred = forceAtlas2.inferSettings(graph)
@@ -118,7 +121,7 @@ function runForceAtlas2Layout(
   }
 
   // Preserve spring geometry before separating labels. A fixed scale can crush whole clusters.
-  const lengths = validEdges
+  const lengths = edges
     .flatMap(({ from, to }) => {
       const a = positions[from]
       const b = positions[to]
@@ -126,7 +129,7 @@ function runForceAtlas2Layout(
     })
     .sort((a, b) => a - b)
   const typical = lengths[Math.floor(lengths.length / 2)]
-  const scaleFactor = typical ? (nodes.length <= 24 ? 135 : 95) / typical : 1
+  const scaleFactor = typical ? (totalNodes <= 24 ? 135 : 95) / typical : 1
   const extent = (axis: 'x' | 'y') => {
     const values = nodes.map(({ id }) => positions[id][axis])
     return Math.max(...values) - Math.min(...values)
@@ -138,17 +141,18 @@ function runForceAtlas2Layout(
       ? { x: y * scaleFactor * 1.15, y: -x * scaleFactor * 1.75 }
       : { x: x * scaleFactor * 1.4, y: y * scaleFactor }
   }
-  resolveOrbOverlaps(nodes, positions)
+  resolveOrbOverlaps(nodes, positions, totalNodes)
   return positions
 }
 
 // Radial circle-circle separation leaves headroom for floating Korean/CJK labels and edge pills.
 function resolveOrbOverlaps(
   nodes: readonly WorldLayoutNodeInput[],
-  positions: WorldLayoutPositions
+  positions: WorldLayoutPositions,
+  totalNodes = nodes.length
 ): void {
   const sorted = [...nodes].sort((a, b) => a.id.localeCompare(b.id))
-  const gap = nodes.length <= 16 ? 135 : nodes.length <= 32 ? 100 : 68
+  const gap = totalNodes <= 16 ? 135 : totalNodes <= 32 ? 100 : 68
   for (let pass = 0; pass < 24; pass += 1) {
     let moved = false
     for (let i = 0; i < sorted.length; i += 1) {

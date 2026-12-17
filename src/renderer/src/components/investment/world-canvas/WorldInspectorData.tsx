@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ArrowRightLeft,
   ChartNoAxesColumn,
+  ChevronRight,
   Waypoints
 } from 'lucide-react'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
@@ -14,6 +15,7 @@ import { Button } from '../../ui/button'
 import { metricName } from '../LensPeerFigures'
 import { formatObservationAmount, formatObservationPeriod } from './world-authority'
 import type { WorldSelection } from './world-explorer-state'
+import { groupEvidence } from './world-inspector-evidence'
 import type { WorldInspectorModel } from './world-inspector-model'
 import type { LensComparisonSeed } from './WorldInspectorPanel'
 
@@ -62,7 +64,7 @@ export function WorldInspectorData({
         <section className="space-y-1 border-t pt-3">
           <h4 className="flex items-center gap-2 font-semibold">
             <Waypoints className="size-3.5 text-muted-foreground" />
-            {t('investment.worldCanvas.relationsHeading', 'Connections ({{count}})', {
+            {t('investment.worldCanvas.relationsHeading', 'Relations ({{count}})', {
               count: relations.length
             })}
           </h4>
@@ -159,8 +161,8 @@ function FigureTable({
   labels: ReadonlyMap<string, string>
   showEntity: boolean
 }) {
-  const locale = useIntlLocale()
   const t = useTranslate()
+  const series = groupEvidence(observations)
   return (
     <div className="scrollbar-sleek max-h-52 overflow-auto rounded-md border">
       <table className="w-full table-fixed text-left text-2xs select-text">
@@ -177,43 +179,79 @@ function FigureTable({
             </th>
           </tr>
         </thead>
-        <tbody className="divide-y bg-background tabular-nums">
-          {observations.map((hit) => {
-            const obs = hit.observation
-            if (!obs) {
-              return null
-            }
-            const m = obs.measurement
-            const period = formatObservationPeriod(m.startUs, m.endUs)
-            return (
-              <tr key={hit.revisionId} className="wrap-anywhere">
-                <th scope="row" className="px-2 py-2 font-medium">
-                  {showEntity && (
-                    <bdi className="block text-muted-foreground">
-                      {labels.get(hit.fromId) ?? hit.from}
-                    </bdi>
-                  )}
-                  <bdi>{metricName(m.metric, locale)}</bdi>
-                  {adjusted(m) && (
-                    <span className="block text-muted-foreground">
-                      {t('investment.worldCanvas.nonGaapBadge', 'Non-GAAP')}
-                    </span>
-                  )}
-                </th>
-                <td className="py-2 text-muted-foreground">{period.replace(' ~ ', ' – ')}</td>
-                <td className="px-2 py-2 text-right text-xs font-medium">
-                  <bdi>{formatObservationAmount(obs)}</bdi>
-                  {hit.contested && (
-                    <span className="block text-2xs text-status-warning-text">
-                      {t('investment.worldCanvas.contestedLabel', 'Contested')}
-                    </span>
-                  )}
-                </td>
-              </tr>
-            )
-          })}
-        </tbody>
+        {series.map(({ key, witnesses }) => (
+          <FigureSeries key={key} witnesses={witnesses} labels={labels} showEntity={showEntity} />
+        ))}
       </table>
     </div>
+  )
+}
+
+function FigureSeries({
+  witnesses,
+  labels,
+  showEntity
+}: {
+  witnesses: WorldHit[]
+  labels: ReadonlyMap<string, string>
+  showEntity: boolean
+}) {
+  const t = useTranslate()
+  const locale = useIntlLocale()
+  const [expanded, setExpanded] = useState(false)
+  const summary = witnesses.filter((hit, index) => index === 0 || hit.contested)
+  const hiddenCount = witnesses.length - summary.length
+  const visible = expanded ? witnesses : summary
+  return (
+    <tbody className="divide-y border-t bg-background tabular-nums">
+      {visible.map((hit, index) => {
+        const obs = hit.observation
+        if (!obs) {
+          return null
+        }
+        const m = obs.measurement
+        const period = formatObservationPeriod(m.startUs, m.endUs)
+        return (
+          <tr key={hit.revisionId} className="wrap-anywhere">
+            <th scope="row" className="px-2 py-2 font-medium">
+              {showEntity && (
+                <bdi className="block text-muted-foreground">
+                  {labels.get(hit.fromId) ?? hit.from}
+                </bdi>
+              )}
+              <bdi>{metricName(m.metric, locale)}</bdi>
+              {adjusted(m) && (
+                <span className="block text-muted-foreground">
+                  {t('investment.worldCanvas.nonGaapBadge', 'Non-GAAP')}
+                </span>
+              )}
+              {index === 0 && hiddenCount > 0 && (
+                <Button
+                  variant="ghost-muted-inset"
+                  size="xs-tight"
+                  aria-expanded={expanded}
+                  className="-ml-1 mt-0.5 flex h-auto max-w-full whitespace-normal text-left"
+                  onClick={() => setExpanded((prev) => !prev)}
+                >
+                  <ChevronRight className={expanded ? 'size-3 rotate-90' : 'size-3'} />
+                  {t('investment.worldCanvas.observationHistory', 'History ({{count}})', {
+                    count: hiddenCount
+                  })}
+                </Button>
+              )}
+            </th>
+            <td className="py-2 text-muted-foreground">{period.replace(' ~ ', ' – ')}</td>
+            <td className="px-2 py-2 text-right text-xs font-medium">
+              <bdi>{formatObservationAmount(obs)}</bdi>
+              {hit.contested && (
+                <span className="block text-2xs text-status-warning-text">
+                  {t('investment.worldCanvas.contestedLabel', 'Contested')}
+                </span>
+              )}
+            </td>
+          </tr>
+        )
+      })}
+    </tbody>
   )
 }

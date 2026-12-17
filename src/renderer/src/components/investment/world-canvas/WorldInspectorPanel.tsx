@@ -16,6 +16,7 @@ import { Button } from '../../ui/button'
 import type { InvestmentModel } from '../investment-context'
 import { useWorldFactActions, type LastDeletedWorldFact } from './use-world-fact-actions'
 import { authorityBadgeVariant, formatAuthorityLabel } from './world-authority'
+import { groupEvidence } from './world-inspector-evidence'
 import type { WorldInspectorModel, WorldPeerCandidate } from './world-inspector-model'
 import { WorldInspectorData, type WorldInspectorDataProps } from './WorldInspectorData'
 import { WorldAskAgentBox } from './WorldAskAgentBox'
@@ -120,8 +121,10 @@ function InspectorDetail({
   const t = useTranslate()
   const [askOpen, setAskOpen] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  const visibleEvidence = expanded ? viewModel.evidenceHits : viewModel.evidenceHits.slice(0, 20)
-  const remaining = viewModel.evidenceHits.length - visibleEvidence.length
+  const sources = groupEvidence(viewModel.evidenceHits)
+  const visibleEvidence = expanded ? sources : sources.slice(0, 20)
+  const remaining = sources.length - visibleEvidence.length
+  const witnessProps = { scope: model.scope, display, onDelete: onDeleteFact, deletingId }
 
   const communityId = viewModel.communityId
   const chartSymbol = viewModel.chartSymbol
@@ -195,7 +198,7 @@ function InspectorDetail({
           {viewModel.taint.hasCustomConnector ? (
             <Badge variant="compactOutline">
               <ShieldAlert className="size-3" />
-              {t('investment.worldCanvas.customConnectorNotice', 'External connector')}
+              {t('investment.worldCanvas.customConnectorNotice', 'Restricted sharing')}
             </Badge>
           ) : null}
           {!viewModel.taint.hasCustomConnector && viewModel.taint.hasExternalText ? (
@@ -309,28 +312,17 @@ function InspectorDetail({
               <div className="space-y-1.5">
                 {group.witnesses.map((witness) => (
                   <WorldInspectorWitness
-                    scope={model.scope}
-                    display={display}
+                    {...witnessProps}
                     key={witness.revisionId}
-                    hit={witness}
+                    hits={[witness]}
                     contested
-                    onDelete={onDeleteFact}
-                    deleting={deletingId === witness.revisionId}
                   />
                 ))}
               </div>
             </div>
           ))}
           {viewModel.contestedStatements.map((hit) => (
-            <WorldInspectorWitness
-              scope={model.scope}
-              display={display}
-              key={hit.revisionId}
-              hit={hit}
-              contested
-              onDelete={onDeleteFact}
-              deleting={deletingId === hit.revisionId}
-            />
+            <WorldInspectorWitness {...witnessProps} key={hit.revisionId} hits={[hit]} contested />
           ))}
         </section>
       ) : null}
@@ -364,15 +356,8 @@ function InspectorDetail({
           </p>
         ) : (
           <div className="space-y-1.5">
-            {visibleEvidence.map((hit) => (
-              <WorldInspectorWitness
-                scope={model.scope}
-                display={display}
-                key={hit.revisionId}
-                hit={hit}
-                onDelete={onDeleteFact}
-                deleting={deletingId === hit.revisionId}
-              />
+            {visibleEvidence.map(({ key, witnesses }) => (
+              <WorldInspectorWitness {...witnessProps} key={key} hits={witnesses} />
             ))}
           </div>
         )}

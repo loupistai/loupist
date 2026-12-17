@@ -38,7 +38,7 @@ impl Communities {
             }
             let label = votes
                 .into_iter()
-                .max_by_key(|(n, v)| (*v, entities[*n].facts.len(), Reverse(&entities[*n].id)))
+                .max_by_key(|(n, v)| (*v, entities[*n].degree, Reverse(&entities[*n].id)))
                 .unwrap()
                 .0;
             let index = *labels.entry(label).or_insert_with(|| {
@@ -64,7 +64,7 @@ impl Communities {
         for g in &mut groups {
             g.members.sort_unstable_by_key(|&n| {
                 let e = &entities[n];
-                (rows[e.facts[0]].priority().0, Reverse(e.facts.len()), &e.id)
+                (rows[e.facts[0]].priority().0, Reverse(e.degree), &e.id)
             });
             g.facts
                 .sort_by(|&i, &j| rows[i].priority().cmp(&rows[j].priority()));
@@ -100,17 +100,36 @@ pub(super) struct Canvas {
 }
 
 impl WorldCsr {
+    fn collapsed(&self, q: &Request) -> bool {
+        self.entities.len() >= COLLAPSE && q.community_id.is_none() && q.from.is_none()
+    }
+
+    fn canvas_node(&self, q: &Request, n: usize) -> Option<usize> {
+        let g = self.groups.membership[n];
+        if q.community_id
+            .as_ref()
+            .is_some_and(|id| *id != self.groups.groups[g].id)
+        {
+            return None;
+        }
+        Some(if self.collapsed(q) { g } else { n })
+    }
+
     pub fn page_limit(&self, q: &Request, result: &Selection, offset: usize) -> usize {
         let limit = q.limit.unwrap_or(120);
-        if q.from.is_none() {
+        if !q.evidence_page() {
             return limit;
         }
         // Keep the origin and both endpoints on each page. Resume at the first omitted fact.
-        let mut nodes: HashSet<_> = result.focus.iter().copied().collect();
+        let mut nodes: HashSet<_> = result
+            .focus
+            .iter()
+            .filter_map(|&n| self.canvas_node(q, n))
+            .collect();
         for (count, &(i, _)) in result.rows.iter().skip(offset).take(limit).enumerate() {
             let row = &self.assertions[i];
-            nodes.insert(row.from);
-            nodes.extend(row.to);
+            nodes.extend(self.canvas_node(q, row.from));
+            nodes.extend(row.to.and_then(|n| self.canvas_node(q, n)));
             if nodes.len() > MAX_NODES {
                 return count;
             }
@@ -147,8 +166,7 @@ impl WorldCsr {
         offset: usize,
         limit: usize,
     ) -> Result<Canvas> {
-        let collapsed =
-            self.entities.len() >= COLLAPSE && q.community_id.is_none() && q.from.is_none();
+        let collapsed = self.collapsed(q);
         let community = q
             .community_id
             .as_deref()
@@ -158,7 +176,7 @@ impl WorldCsr {
         let mut nodes = vec![];
         let mut edges = vec![];
         let mut truncated = false;
-        let evidence_page = q.mode != Mode::Neighborhood || q.from.is_some();
+        let evidence_page = q.evidence_page();
         let rows = if evidence_page {
             &result.rows[offset.min(result.rows.len())..(offset + limit).min(result.rows.len())]
         } else {
@@ -167,13 +185,10 @@ impl WorldCsr {
         let mut ids = Vec::new();
         let mut seen = HashSet::new();
         let mut add = |n: usize| {
-            let g = groups.membership[n];
-            if community.is_some_and(|c| c.id != groups.groups[g].id) {
-                return;
-            }
-            let id = if collapsed { g } else { n };
-            if seen.insert(id) {
-                ids.push(id);
+            if let Some(id) = self.canvas_node(q, n) {
+                if seen.insert(id) {
+                    ids.push(id);
+                }
             }
         };
         if result.overview && collapsed {
@@ -194,12 +209,13 @@ impl WorldCsr {
                 }
             }
         }
-        let total = if evidence_page { 0 } else { ids.len() };
-        let visible: Vec<_> = if evidence_page {
-            truncated = ids.len() > MAX_NODES;
-            ids.into_iter().take(MAX_NODES).collect()
+        let (total, visible) = if evidence_page {
+            (result.rows.len(), ids)
         } else {
-            ids.into_iter().skip(offset).take(limit).collect()
+            (
+                ids.len(),
+                ids.into_iter().skip(offset).take(limit).collect(),
+            )
         };
         let included: HashSet<_> = visible.iter().copied().collect();
         if collapsed {
@@ -254,7 +270,7 @@ impl WorldCsr {
                 nodes.push(self.summary(
                     &e.facts,
                     json!({
-                        "id":e.id,"kind":"entity","label":e.label,"degree":e.facts.len(),
+                        "id":e.id,"kind":"entity","label":e.label,"degree":e.degree,
                         "communityId":groups.groups[groups.membership[n]].id
                     }),
                 ));

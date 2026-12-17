@@ -25,6 +25,61 @@ export function sortWitnesses(a: WorldHit, b: WorldHit): number {
   )
 }
 
+function evidenceKey(hit: WorldHit): string {
+  const { citation, observation } = hit
+  if (observation) {
+    const m = observation.measurement
+    return JSON.stringify([
+      'series',
+      hit.fromId,
+      m.assetId,
+      m.metric,
+      m.unit,
+      m.denomination,
+      m.basis,
+      m.measurementScope,
+      citation.cell?.instrument,
+      citation.cell?.shareClass
+    ])
+  }
+  if (citation.cell) {
+    return hit.revisionId
+  }
+  return JSON.stringify([
+    'quote',
+    hit.title,
+    hit.url,
+    citation.selectedDigest,
+    citation.byteStart,
+    citation.byteEnd,
+    hit.authorityRank,
+    [...hit.originTaintJson].sort()
+  ])
+}
+
+export function groupEvidence(hits: readonly WorldHit[]) {
+  const groups = new Map<string, WorldHit[]>()
+  for (const hit of hits) {
+    const key = evidenceKey(hit)
+    const group = groups.get(key)
+    if (group) {
+      group.push(hit)
+    } else {
+      groups.set(key, [hit])
+    }
+  }
+  return Array.from(groups, ([key, witnesses]) => {
+    if (witnesses[0].observation) {
+      witnesses.sort((a, b) => {
+        const left = a.observation!.measurement
+        const right = b.observation!.measurement
+        return right.endUs - left.endUs || right.startUs - left.startUs || sortWitnesses(a, b)
+      })
+    }
+    return { key, witnesses }
+  })
+}
+
 /** Groups contested observation hits by metric identity while preserving qualitative claims. */
 export function buildContestedGroups(hits: readonly WorldHit[]): {
   contestedGroups: ContestedWitnessGroup[]

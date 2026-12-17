@@ -163,18 +163,30 @@ export function useWorldExplorerQueries(args: {
     })
   }, [api, workspace, invalidate])
 
-  const displayPage = useMemo(
-    () => (page ? filterWorldPage(page, state.contestedOnly) : null),
-    [page, state.contestedOnly]
-  )
+  const displayPage = useMemo(() => {
+    if (!page) {
+      return null
+    }
+    return filterWorldPage(page.canvas ? { ...page, ...page.canvas } : page, state.contestedOnly)
+  }, [page, state.contestedOnly])
 
   const selectionKey = state.selection
     ? `${state.selection.kind}:${state.selection.id}:${page?.generation ?? 0}:${state.timeSlice}:${state.customAsOfDate}`
     : ''
 
-  const detailNodeTarget = useMemo(() => {
-    if (!api || !displayPage || state.selection?.kind !== 'node') {
+  const detailTarget = useMemo<WorldQuery | null>(() => {
+    if (!api || !displayPage || !state.selection) {
       return null
+    }
+    if (state.selection.kind === 'edge') {
+      // A visible edge may cite evidence outside the overview's first hit window.
+      const edge = displayPage.edges.find((item) => item.id === state.selection?.id)
+      const missing = edge?.citations.filter(
+        (c) => !displayPage.hits.some((hit) => hit.revisionId === c.revisionId)
+      )
+      return missing?.length
+        ? { mode: 'search', query: missing.map((c) => c.revisionId).join(' '), limit: 150 }
+        : null
     }
     const node = displayPage.nodes.find((item) => item.id === state.selection?.id)
     if (!node) {
@@ -191,7 +203,9 @@ export function useWorldExplorerQueries(args: {
     if (node.kind === 'supernode' && existingHits.length >= Math.min(3, node.evidenceCount)) {
       return null
     }
-    return node
+    return node.kind === 'supernode'
+      ? { mode: 'neighborhood', communityId: node.communityId, limit: 40 }
+      : { mode: 'neighborhood', from: node.id, hops: 1, limit: 150 }
   }, [api, displayPage, state.selection])
 
   const detail =
@@ -200,19 +214,14 @@ export function useWorldExplorerQueries(args: {
       : null
 
   useEffect(() => {
-    if (!api || !detailNodeTarget || !page || (detail && !detail.pending)) {
+    if (!api || !detailTarget || !page || (detail && !detail.pending)) {
       return
     }
     let active = true
     const { asOf } = queryRequest
-    const target =
-      detailNodeTarget.kind === 'supernode'
-        ? { communityId: detailNodeTarget.communityId, limit: 40 }
-        : { from: detailNodeTarget.id, hops: 1, limit: 150 }
     void api
       .worldQuery({
-        ...target,
-        mode: 'neighborhood',
+        ...detailTarget,
         ...(asOf ? { asOf } : {}),
         selector,
         requestId: createNonSecureContextUuid(),
@@ -222,11 +231,14 @@ export function useWorldExplorerQueries(args: {
       })
       .then((res) => {
         if (active && res.generation === page.generation) {
+          const hits = [...(detail?.hits ?? []), ...res.hits]
+          const ids = detailTarget.query?.split(' ')
+          const matches = ids ? hits.filter((hit) => ids.includes(hit.revisionId)) : hits
           setDetailResult({
             page,
             selectionKey,
-            hits: [...(detail?.hits ?? []), ...res.hits],
-            cursor: res.cursor
+            hits: matches,
+            cursor: ids && ids.length === matches.length ? null : res.cursor
           })
         } else if (active) {
           invalidate()
@@ -241,10 +253,10 @@ export function useWorldExplorerQueries(args: {
     return () => {
       active = false
     }
-  }, [api, detail, detailNodeTarget, selectionKey, selector, page, queryRequest, invalidate, fail])
+  }, [api, detail, detailTarget, selectionKey, selector, page, queryRequest, invalidate, fail])
 
   const handleLoadMore = useCallback(() => {
-    if (!api || !page || page.cursor === null || loadingMore) {
+    if (!api || !page || !displayPage || displayPage.cursor === null || loadingMore) {
       return
     }
     setPendingPage(page)
@@ -252,7 +264,7 @@ export function useWorldExplorerQueries(args: {
       .worldQuery({
         ...queryRequest,
         selector,
-        cursor: page.cursor,
+        cursor: displayPage.cursor,
         generation: page.generation,
         requestId: createNonSecureContextUuid()
       })
@@ -274,7 +286,7 @@ export function useWorldExplorerQueries(args: {
         )
       })
       .finally(() => setPendingPage((pending) => (pending === page ? null : pending)))
-  }, [api, key, loadingMore, page, queryRequest, selector])
+  }, [api, displayPage, key, loadingMore, page, queryRequest, selector])
 
   return {
     apiAvailable: Boolean(api),
@@ -293,7 +305,7 @@ export function useWorldExplorerQueries(args: {
     detailHits: state.contestedOnly
       ? (detail?.hits.filter((hit) => hit.contested) ?? [])
       : (detail?.hits ?? []),
-    detailLoading: Boolean(detailNodeTarget && (!detail || detail.pending)),
+    detailLoading: Boolean(detailTarget && (!detail || detail.pending)),
     loadMoreDetails:
       detail && detail.cursor !== null && !detail.pending
         ? () => setDetailResult({ ...detail, pending: true })

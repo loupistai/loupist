@@ -4,16 +4,11 @@ import type { WorldLayoutPositions } from './world-canvas-layout-protocol'
 export type WorldCamera = { x: number; y: number; zoom: number }
 export type WorldCardSize = { width: number; height: number; radius?: number }
 export type WorldLod = {
-  showCardMeta: boolean
   showAllEdgeLabels: boolean
 }
 
-export const MIN_WORLD_ZOOM = 0.25
+export const COMPACT_WORLD_ZOOM = 0.65
 export const MAX_WORLD_ZOOM = 2.5
-
-export function clampZoom(zoom: number): number {
-  return Math.min(MAX_WORLD_ZOOM, Math.max(MIN_WORLD_ZOOM, zoom))
-}
 
 export function nodeOrbRadius(size: WorldCardSize): number {
   return size.radius ?? Math.min(size.width, size.height) / 2
@@ -23,7 +18,7 @@ export function nodeOrbRadius(size: WorldCardSize): number {
 export function measureWorldCard(
   node: WorldNode,
   _displayLabel?: string,
-  degree = 0
+  degree = node.kind === 'entity' ? node.degree : 0
 ): WorldCardSize {
   if (node.kind === 'supernode') {
     const radius = Math.round(
@@ -31,9 +26,7 @@ export function measureWorldCard(
     )
     return { width: radius * 2, height: radius * 2, radius }
   }
-  const radius = Math.round(
-    Math.min(32, 8 + Math.sqrt(degree) * 5 + Math.log2(node.evidenceCount + 1) * 2)
-  )
+  const radius = Math.round(Math.min(32, 14 + Math.sqrt(degree) * 4))
   return { width: radius * 2, height: radius * 2, radius }
 }
 
@@ -70,7 +63,7 @@ export function fitCameraToNodes(
   sizes: ReadonlyMap<string, WorldCardSize>,
   width: number,
   height: number,
-  padding = 56
+  padding = 36
 ): WorldCamera {
   if (nodes.length === 0 || width <= 0 || height <= 0) {
     return { x: 0, y: 0, zoom: 1 }
@@ -86,19 +79,20 @@ export function fitCameraToNodes(
     }
     const size = sizes.get(node.id) ?? measureWorldCard(node)
     const r = nodeOrbRadius(size)
-    minX = Math.min(minX, pos.x - r - 58)
-    maxX = Math.max(maxX, pos.x + r + 58)
-    minY = Math.min(minY, pos.y - r - 18)
-    maxY = Math.max(maxY, pos.y + r + 34)
+    minX = Math.min(minX, pos.x - r)
+    maxX = Math.max(maxX, pos.x + r)
+    minY = Math.min(minY, pos.y - r)
+    maxY = Math.max(maxY, pos.y + r)
   }
   if (!Number.isFinite(minX)) {
     return { x: 0, y: 0, zoom: 1 }
   }
   const spanX = Math.max(1, maxX - minX)
   const spanY = Math.max(1, maxY - minY)
-  const availW = Math.max(80, width - padding * 2)
-  const availH = Math.max(80, height - padding * 2)
-  const zoom = clampZoom(Math.min(availW / spanX, availH / spanY, 1.45))
+  const availW = Math.max(width / 2, width - padding * 2)
+  const availH = Math.max(height / 2, height - padding * 2)
+  // Fit can go below the normal zoom floor for long paths or widely dragged nodes.
+  const zoom = Math.min(availW / spanX, availH / spanY, 1.45)
   return {
     x: (minX + maxX) / 2,
     y: (minY + maxY) / 2,
@@ -113,9 +107,15 @@ export function zoomAtPoint(
   pointerX: number,
   pointerY: number,
   width: number,
-  height: number
+  height: number,
+  fit: WorldCamera
 ): WorldCamera {
-  const nextZoom = clampZoom(camera.zoom * factor)
+  // Preserve readable labels unless fitting every node requires a smaller scale.
+  const floor = Math.min(COMPACT_WORLD_ZOOM, fit.zoom)
+  const nextZoom = Math.min(MAX_WORLD_ZOOM, camera.zoom * factor)
+  if (nextZoom <= floor) {
+    return { ...fit, zoom: floor }
+  }
   if (nextZoom === camera.zoom) {
     return camera
   }
@@ -129,7 +129,6 @@ export function zoomAtPoint(
 
 export function computeWorldLod(zoom: number, edgeCount = 0): WorldLod {
   return {
-    showCardMeta: zoom >= 0.5,
     showAllEdgeLabels: zoom >= 0.6 && (edgeCount <= 35 || zoom >= 0.9)
   }
 }
@@ -149,7 +148,7 @@ export function computeEdgeCurveOffsets(edges: readonly WorldEdge[]): Map<string
       offsets.set(bucket[0].id, 14)
       continue
     }
-    const step = 52
+    const step = Math.min(52, 140 / (bucket.length - 1))
     for (let i = 0; i < bucket.length; i += 1) {
       const edge = bucket[i]
       const raw = (i - (bucket.length - 1) / 2) * step

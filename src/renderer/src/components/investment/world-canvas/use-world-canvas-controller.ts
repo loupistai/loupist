@@ -40,25 +40,17 @@ export function useWorldCanvasController(args: {
   const [cameraState, setCameraState] = useState<{ key: string; camera: WorldCamera } | null>(null)
   const [draggedState, setDraggedState] = useState<{
     key: string
+    aspect: number
     positions: WorldLayoutPositions
   } | null>(null)
-
-  const nodeDegrees = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const edge of page.edges) {
-      counts.set(edge.from, (counts.get(edge.from) ?? 0) + 1)
-      counts.set(edge.to, (counts.get(edge.to) ?? 0) + 1)
-    }
-    return counts
-  }, [page.edges])
 
   const cardSizes = useMemo(() => {
     const map = new Map<string, ReturnType<typeof measureWorldCard>>()
     for (const node of page.nodes) {
-      map.set(node.id, measureWorldCard(node, undefined, nodeDegrees.get(node.id) ?? 0))
+      map.set(node.id, measureWorldCard(node))
     }
     return map
-  }, [nodeDegrees, page.nodes])
+  }, [page.nodes])
 
   const layoutInputs = useMemo(() => {
     const nodes = page.nodes.map((node) => {
@@ -83,6 +75,12 @@ export function useWorldCanvasController(args: {
     return { algorithm, nodes, edges, signature }
   }, [cardSizes, mode, page.edges, page.nodes])
 
+  // Repack for a split pane, but keep the coordinate system of manually placed nodes.
+  const aspect =
+    draggedState?.key === layoutInputs.signature
+      ? draggedState.aspect
+      : Math.max(0.25, Math.round((4 * viewport.width) / viewport.height) / 4)
+
   const presetPositions = useMemo(
     () => computePresetLayout(layoutInputs.nodes, layoutInputs.edges, layoutInputs.algorithm),
     [layoutInputs]
@@ -104,15 +102,12 @@ export function useWorldCanvasController(args: {
     [draggedState, layoutInputs.signature, layoutPositions]
   )
   const curveOffsets = useMemo(() => computeEdgeCurveOffsets(page.edges), [page.edges])
-  const autoCamera = useMemo(
-    () => fitCameraToNodes(page.nodes, layoutPositions, cardSizes, viewport.width, viewport.height),
-    [cardSizes, layoutPositions, page.nodes, viewport.height, viewport.width]
-  )
   const fitCamera = useMemo(
     () => fitCameraToNodes(page.nodes, positions, cardSizes, viewport.width, viewport.height),
     [cardSizes, page.nodes, positions, viewport.height, viewport.width]
   )
-  const camera = cameraState?.key === layoutInputs.signature ? cameraState.camera : autoCamera
+  const cameraKey = `${layoutInputs.signature}:${viewport.width}x${viewport.height}`
+  const camera = cameraState?.key === cameraKey ? cameraState.camera : fitCamera
 
   useEffect(() => {
     const client = new WorldCanvasLayoutClient()
@@ -130,7 +125,7 @@ export function useWorldCanvasController(args: {
     }
     let active = true
     void client
-      .compute(layoutInputs.algorithm, layoutInputs.nodes, layoutInputs.edges)
+      .compute(layoutInputs.algorithm, layoutInputs.nodes, layoutInputs.edges, aspect)
       .then((result) => {
         if (!active || result.status !== 'ready') {
           return
@@ -141,16 +136,17 @@ export function useWorldCanvasController(args: {
     return () => {
       active = false
     }
-  }, [layoutInputs])
+  }, [aspect, layoutInputs])
 
   useEffect(() => {
     const container = containerRef.current
-    if (!container) {
+    const canvas = canvasRef.current
+    if (!container || !canvas) {
       return
     }
     const syncMetrics = () => {
-      const width = Math.max(1, container.clientWidth)
-      const height = Math.max(1, container.clientHeight)
+      const width = Math.max(1, canvas.clientWidth)
+      const height = Math.max(1, canvas.clientHeight)
       const dpr = Math.min(2, window.devicePixelRatio || 1)
       setViewport({ width, height, dpr })
       setTheme(readWorldCanvasTheme(container))
@@ -158,7 +154,7 @@ export function useWorldCanvasController(args: {
     syncMetrics()
     const resizeObserver =
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncMetrics) : null
-    resizeObserver?.observe(container)
+    resizeObserver?.observe(canvas)
     const mutationObserver =
       typeof MutationObserver !== 'undefined'
         ? new MutationObserver(() => setTheme(readWorldCanvasTheme(container)))
@@ -171,7 +167,7 @@ export function useWorldCanvasController(args: {
       resizeObserver?.disconnect()
       mutationObserver?.disconnect()
     }
-  }, [containerRef])
+  }, [canvasRef, containerRef])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -232,22 +228,23 @@ export function useWorldCanvasController(args: {
 
   const applyCamera = useCallback(
     (next: WorldCamera) => {
-      setCameraState({ key: layoutInputs.signature, camera: next })
+      setCameraState({ key: cameraKey, camera: next })
     },
-    [layoutInputs.signature]
+    [cameraKey]
   )
 
   const moveNode = useCallback(
     (nodeId: string, x: number, y: number) => {
       setDraggedState((prev) => ({
         key: layoutInputs.signature,
+        aspect,
         positions: {
           ...(prev?.key === layoutInputs.signature ? prev.positions : {}),
           [nodeId]: { x, y }
         }
       }))
     },
-    [layoutInputs.signature]
+    [aspect, layoutInputs.signature]
   )
 
   return {

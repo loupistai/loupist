@@ -67,6 +67,42 @@ describe('world-canvas layout engine & worker client', () => {
     }
   })
 
+  it('keeps disconnected components and isolated nodes separated within a compact extent', () => {
+    const nodes: WorldLayoutNodeInput[] = Array.from({ length: 83 }, (_, i) => ({
+      id: String(i),
+      kind: 'entity',
+      width: 36,
+      height: 36,
+      weight: 1,
+      communityId: ''
+    }))
+    const edges = Array.from({ length: 53 }, (_, i) => ({
+      id: String(i),
+      from: String(i % 10),
+      to: String(i + 10),
+      weight: 1
+    }))
+    for (const aspect of [0.6, 1.5]) {
+      const positions = computeWorldLayout({
+        token: 1,
+        algorithm: 'forceatlas2',
+        nodes,
+        edges,
+        aspect
+      })
+      const points = Object.values(positions)
+      expect(points).toHaveLength(83)
+      const span = Math.max(
+        ...points.map(({ x, y }) => Math.max(Math.abs(x) / aspect, Math.abs(y)))
+      )
+      expect(span).toBeLessThan(1000)
+      const distances = points.flatMap((a, i) =>
+        points.slice(i + 1).map((b) => Math.hypot(a.x - b.x, a.y - b.y))
+      )
+      expect(Math.min(...distances)).toBeGreaterThan(36)
+    }
+  })
+
   it('cancels stale tokens, uses LRU cache, and falls back on worker errors', async () => {
     const posted: WorldLayoutRequest[] = []
     const terminate = vi.fn()

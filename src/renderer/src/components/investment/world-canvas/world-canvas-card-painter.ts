@@ -6,7 +6,12 @@ import {
   type WorldCanvasContext
 } from './world-canvas-primitives'
 import type { WorldCanvasDrawInput } from './world-canvas-renderer'
-import { nodeOrbRadius, type computeWorldLod, type WorldCardSize } from './world-canvas-viewport'
+import {
+  COMPACT_WORLD_ZOOM,
+  nodeOrbRadius,
+  worldToScreen,
+  type WorldCardSize
+} from './world-canvas-viewport'
 
 export type LabelBounds = { x: number; y: number; w: number; h: number }
 
@@ -26,7 +31,6 @@ export function drawWorldNodeCard(
   pos: { x: number; y: number },
   size: WorldCardSize,
   input: WorldCanvasDrawInput,
-  lod: ReturnType<typeof computeWorldLod>,
   dimmed: boolean,
   placed: LabelBounds[]
 ): void {
@@ -40,7 +44,7 @@ export function drawWorldNodeCard(
   const title = input.displayLabels.get(node.id) ?? node.label
   const role = input.roles.get(node.id) ?? 'subject'
   const color = theme.roles[role]
-  const alpha = dimmed ? 0.23 : 1
+  const alpha = dimmed && !active ? 0.62 : 1
   const hub = r >= 21
 
   ctx.save()
@@ -119,20 +123,30 @@ export function drawWorldNodeCard(
     )
   }
 
-  if (active || isCluster || contested || hub || lod.showCardMeta) {
-    const scale = 1 / camera.zoom
-    const labelWidth = Math.min(180, Math.max(96, 155 * camera.zoom))
-    const strong = active || hub
-    ctx.scale(scale, scale)
-    ctx.font = `${strong ? 600 : 500} ${strong ? 14 : 13}px ${theme.fontSans}`
-    const text = truncateCanvasText(ctx, title, labelWidth)
-    const w = Math.ceil(ctx.measureText(text).width) + 12
-    const h = 22
-    const y = r * camera.zoom + 7
-    const rect = { x: pos.x - (w * scale) / 2, y: pos.y + y * scale, w: w * scale, h: h * scale }
-    if (active || !collides(rect, placed)) {
+  const scale = 1 / camera.zoom
+  const strong = active || hub
+  const compact = camera.zoom < COMPACT_WORLD_ZOOM
+  const labelWidth = Math.min(
+    input.width - 24,
+    active ? 180 : Math.max(96, Math.min(180, 155 * camera.zoom))
+  )
+  ctx.scale(scale, scale)
+  ctx.font = `${strong ? 600 : 500} ${strong ? 14 : compact ? 12 : 13}px ${theme.fontSans}`
+  const text = truncateCanvasText(ctx, title, labelWidth)
+  const w = Math.ceil(ctx.measureText(text).width) + 12
+  const h = compact ? 20 : 22
+  const gap = r * camera.zoom + (compact ? 4 : 8)
+  const { x: sx, y: sy } = worldToScreen(pos.x, pos.y, camera, input.width, input.height)
+  const x = Math.min(input.width - w - 4, Math.max(4, sx - w / 2)) - sx
+  if (sx >= 0 && sx <= input.width && sy >= 0 && sy <= input.height) {
+    const candidates = [gap, -gap - h].filter((y) => sy + y >= 0 && sy + y + h <= input.height)
+    for (const y of candidates) {
+      const rect = { x: pos.x + x * scale, y: pos.y + y * scale, w: w * scale, h: h * scale }
+      if (collides(rect, placed) && !(active && y === candidates.at(-1))) {
+        continue
+      }
       placed.push(rect)
-      roundedRectPath(ctx, -w / 2, y, w, h, 5)
+      roundedRectPath(ctx, x, y, w, h, 5)
       ctx.fillStyle = active ? theme.card : theme.labelBackdrop
       ctx.fill()
       if (active) {
@@ -143,7 +157,8 @@ export function drawWorldNodeCard(
       ctx.fillStyle = theme.foreground
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
-      ctx.fillText(text, 0, y + h / 2 + 0.5)
+      ctx.fillText(text, x + w / 2, y + h / 2 + 0.5)
+      break
     }
   }
   ctx.restore()
