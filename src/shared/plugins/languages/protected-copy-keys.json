@@ -2339,6 +2339,7 @@
     "investment.tree.proposed",
     "investment.unavailable",
     "investment.watchAppended",
+    "investment.wiki.readonly",
     "investment.worldCanvas.comparisonFailed",
     "investment.worldCanvas.loadingComparison",
     "investment.worldCanvas.metricCol",

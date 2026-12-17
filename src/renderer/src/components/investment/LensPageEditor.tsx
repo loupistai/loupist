@@ -34,7 +34,7 @@ import { Button } from '../ui/button'
 import { Textarea } from '../ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import {
-  canEditLensMarkdown,
+  lensMarkdownMode,
   lensMarkdownOptions,
   LensCitation,
   serializeLensMarkdown
@@ -341,9 +341,26 @@ function LensRichMarkdownEditor({
 
 export function LensPageEditor(props: LensPageEditorProps) {
   const t = useTranslate()
-  const [source, setSource] = useState(() => !canEditLensMarkdown(props.body))
-  if (!source) {
-    return <LensRichMarkdownEditor {...props} showSource={() => setSource(true)} />
+  const [mode, setMode] = useState(() => lensMarkdownMode(props.body))
+  const showSource = () => setMode('source')
+  if (mode !== 'source') {
+    return (
+      <>
+        {mode === 'preview' && (
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <Badge variant="compactOutline">{t('investment.wiki.readonly', 'Read only')}</Badge>
+            <Button variant="ghost" size="xs" onClick={showSource}>
+              {t('investment.lens.markdown', 'Markdown')}
+            </Button>
+          </div>
+        )}
+        <LensRichMarkdownEditor
+          {...props}
+          readOnly={props.readOnly || mode === 'preview'}
+          showSource={showSource}
+        />
+      </>
+    )
   }
   return (
     <div className="space-y-2">
@@ -353,15 +370,16 @@ export function LensPageEditor(props: LensPageEditorProps) {
           variant="ghost"
           size="xs"
           onClick={() => {
-            if (canEditLensMarkdown(props.body)) {
-              setSource(false)
-            } else {
+            const next = lensMarkdownMode(props.body)
+            if (next === 'source') {
               toast.warning(
                 t(
                   'investment.lens.keepMarkdown',
                   'Use Markdown to keep all formatting on this page.'
                 )
               )
+            } else {
+              setMode(next)
             }
           }}
         >

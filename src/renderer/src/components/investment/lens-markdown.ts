@@ -86,6 +86,20 @@ export function lensMarkdownOptions(
   wikiLink?: NodeViewRenderer
 ) {
   const codec = createRichMarkdownEditorCodec()
+  // Keep two numeric ranges in one paragraph from pairing as a GFM deletion.
+  codec.marked.use({
+    extensions: [
+      {
+        name: 'lensRange',
+        level: 'inline',
+        tokenizer(source, tokens) {
+          return /^~\d/.test(source) && /\d$/.test(tokens.at(-1)?.raw ?? '')
+            ? { type: 'text', raw: '~', text: '~' }
+            : undefined
+        }
+      }
+    ]
+  })
   const extensions = createRichMarkdownExtensions({ codec })
     .filter((extension) => !['image', 'link', 'codeBlock'].includes(extension.name))
     .map((extension) =>
@@ -114,12 +128,20 @@ export function serializeLensMarkdown(source: string): string | null {
   }
 }
 
-export function canEditLensMarkdown(source: string) {
-  if (/<\/?[A-Za-z]/.test(source) || hasRichMarkdownReferenceDefinition(source)) {
-    return false
-  }
+export function lensMarkdownMode(source: string) {
   const canonical = serializeLensMarkdown(source)
   if (canonical === null) {
+    return 'source'
+  }
+  return canEditLensMarkdown(source, canonical) ? 'rich' : 'preview'
+}
+
+export function canEditLensMarkdown(source: string, canonical = serializeLensMarkdown(source)) {
+  if (
+    canonical === null ||
+    /<\/?[A-Za-z]/.test(source) ||
+    hasRichMarkdownReferenceDefinition(source)
+  ) {
     return false
   }
   // Formatting and blank lines can normalize. Never silently drop source text on the first edit.

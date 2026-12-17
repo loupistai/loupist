@@ -11,7 +11,8 @@ const LITERAL_BLOCK_TYPES = new Set([
   'blockquote',
   'bulletList',
   'orderedList',
-  'taskList'
+  'taskList',
+  'table'
 ])
 
 function withoutOptionalEscapes(markdown: string): string {
@@ -65,8 +66,9 @@ export function preserveLiteralMarkdownSource(
       }
       try {
         // Parse with a trailing newline so continuation-line fences interrupt as in a full document.
+        const terminated = candidate.endsWith('\n') ? candidate : `${candidate}\n`
         const parsed = manager.parse(
-          encodeRawMarkdownHtmlForRichEditor(`${candidate}\n`, codec, { htmlSuperscriptLinks })
+          encodeRawMarkdownHtmlForRichEditor(terminated, codec, { htmlSuperscriptLinks })
         )
         // Every mark, attribute and text position must survive reopening this block.
         if (
