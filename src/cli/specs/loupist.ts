@@ -7,8 +7,8 @@ const portfolioHelp: Record<string, string> = {
   create: 'Create a profile portfolio with --book <id> and --mode live or paper.',
   rename: 'Change the display name. The book ID and history are preserved.',
   delete: 'Remove a portfolio from the active list. Undo restores its positions.',
-  undo: 'Revert the latest change to this portfolio and retain the commit history.',
-  history: 'List changes for --book <id>, newest first.',
+  undo: 'Revert the latest recorded revision. Live marks do not create undo steps.',
+  history: 'List recorded changes for --book <id>, newest first. Live marks do not add revisions.',
   summary:
     'Show position counts, reported valuations and P&L by unit and currency. Cash needs a valuation to count toward totals.',
   propose: 'Save a workspace draft for later application.',
@@ -76,6 +76,7 @@ function command(
   input = false
 ): CommandSpec {
   const program = path.includes(' program ')
+  const canMark = path === 'portfolio ingest' || path === 'portfolio stream'
   const flags = [
     'workspace',
     ...(program ? [] : ['request-id']),
@@ -84,6 +85,7 @@ function command(
   ]
   const booleanFlags = [
     ...(input ? ['stdin'] : []),
+    ...(canMark ? ['marks-only'] : []),
     ...(path === 'portfolio list' ? ['pending'] : [])
   ]
   const verb = path.split(' ').at(-1)!
@@ -95,6 +97,7 @@ function command(
       path,
       position && `<${position}>`,
       input && '--stdin',
+      canMark && '[--marks-only]',
       ...values.map((name) =>
         requiredFlag(path, name) ? `--${name} <value>` : `[--${name} <value>]`
       ),
@@ -108,6 +111,12 @@ function command(
           ...(input
             ? [
                 'Use portfolio.v1 JSON with the current book revision as baseRevision and Unix microseconds for observedUs. A complete snapshot removes omitted positions.',
+                'Changes only to valuation, unrealizedPnl, quote or observation times refresh live values without a new revision. After each committed receipt, advance seq and use result.revision as baseRevision even when unchanged.',
+                ...(canMark
+                  ? [
+                      'Use --marks-only to reject changes to holdings. Send complete rows including any costBasis.'
+                    ]
+                  : []),
                 'Totals include only reported valuations. For cash in its own currency, supply the balance as both quantity and valuation amount.'
               ]
             : []),

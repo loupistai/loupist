@@ -23,14 +23,18 @@ async function reopen() {
   profile = await connect(directory)
 }
 
-function run(action: string, fields: object = {}) {
+function send(action: string, fields: object = {}) {
   const request = PortfolioParams.parse({
     selector: 'id:fixture',
     requestId: randomUUID(),
     action,
     ...fields
   })
-  return profile.run({ op: 'books', id: 0, scope: 'test', policy: {}, request }).books?.result
+  return profile.run({ op: 'books', id: 0, scope: 'test', policy: {}, request }).books!
+}
+
+function run(action: string, fields: object = {}) {
+  return send(action, fields).result
 }
 
 const row = (positionId: string) => ({
@@ -39,16 +43,132 @@ const row = (positionId: string) => ({
   unit: 'shares',
   quantity: { value: '1', scale: 0 }
 })
-const first = {
+const header = {
   schema: 'portfolio.v1',
   book: 'demo',
   stream: 'prices',
   seq: 1,
   observedUs: 42,
-  baseRevision: 0,
+  baseRevision: 0
+}
+const first = {
+  ...header,
   kind: 'snapshot',
   complete: true
 }
+
+it('publishes a change per new mark and keeps revision and history flat across restart', async () => {
+  await reopen()
+  const book = first.book
+  const mark = (observedUs: number, price: number) => {
+    const money = (value: number) => ({
+      unit: 'USD',
+      currency: 'USD',
+      observedUs,
+      amount: { value: String(value), scale: 0 }
+    })
+    return {
+      ...row('a'),
+      valuation: money(price),
+      unrealizedPnl: money(price - 100),
+      quote: { price, observedUs }
+    }
+  }
+  run('stream', { frame: { ...first, holdings: [row('a'), row('b')] } })
+  const history = run('history', { book })
+  const snapshot = {
+    ...first,
+    seq: 2,
+    baseRevision: 1,
+    observedUs: 43,
+    holdings: [row('b'), mark(43, 105)]
+  }
+  expect(send('ingest', { frame: snapshot }).change).toMatchObject({
+    status: 'committed',
+    revision: 1,
+    cursor: 2
+  })
+  expect(run('list')).toMatchObject({
+    books: [{ revision: 1, seq: 2, positions: [row('b'), mark(43, 105)] }]
+  })
+  const frame = {
+    ...header,
+    kind: 'delta',
+    seq: 3,
+    baseRevision: 1,
+    observedUs: 44,
+    upserts: [mark(44, 95)],
+    removed: []
+  }
+  expect(() => run('stream', { marksOnly: true, frame: { ...frame, removed: ['b'] } })).toThrow(
+    'holdings_changed'
+  )
+  const tick = send('stream', { frame })
+  expect(tick.change).toMatchObject({ status: 'committed', mode: 'live', revision: 1, cursor: 3 })
+  await reopen()
+  const replay = send('stream', { frame, marksOnly: true })
+  expect(replay.change).toBeUndefined()
+  expect(replay.result).toEqual(tick.result)
+  expect(run('list')).toMatchObject({
+    books: [{ revision: 1, seq: 3, observedUs: 44, positions: [row('b'), mark(44, 95)] }]
+  })
+  expect(run('summary')).toMatchObject({
+    summary: [
+      { valuation: [{ amount: { value: '95' } }], unrealizedPnl: [{ amount: { value: '-5' } }] }
+    ]
+  })
+  expect(run('history', { book })).toEqual({ ...history, cursor: 3 })
+})
+
+it('undo skips paper marks and restores the exact pre-trade rows of an inverse delta', async () => {
+  await reopen()
+  const book = first.book
+  const basis = (value: string, observedUs: number) => ({
+    amount: { value, scale: 0 },
+    currency: 'KRW',
+    unit: 'KRW',
+    observedUs
+  })
+  const a = { ...row('a'), costBasis: basis('100', 42) }
+  const b = { ...row('b'), quote: { price: 5, observedUs: 42 } }
+  run('create', { book, mode: 'paper' })
+  run('ingest', { frame: { ...first, baseRevision: 1, holdings: [a, b] } })
+  const delta = {
+    ...header,
+    kind: 'delta',
+    baseRevision: 2,
+    seq: 2,
+    observedUs: 43,
+    removed: [],
+    upserts: [{ ...a, costBasis: basis('101', 43) }]
+  }
+  expect(() => run('ingest', { frame: delta, marksOnly: true })).toThrow('holdings_changed')
+  expect(run('ingest', { frame: delta })).toMatchObject({ revision: 3 })
+  const frame = {
+    ...first,
+    baseRevision: 3,
+    seq: 3,
+    observedUs: 44,
+    holdings: [
+      { ...b, quote: { price: 6, observedUs: 44 } },
+      { ...a, costBasis: basis('101', 44) }
+    ]
+  }
+  expect(run('stream', { frame, marksOnly: true })).toMatchObject({ revision: 3, mode: 'paper' })
+  await reopen()
+  run('undo', { book, expectedRevision: 3 })
+  expect(run('list')).toMatchObject({
+    books: [{ revision: 4, undoRevision: 2, stale: true, seq: 1, positions: [a, b] }]
+  })
+  expect(run('history', { book })).toMatchObject({
+    history: [
+      { action: 'undo', revertedRevision: 3 },
+      { action: 'delta', revision: 3, seq: 2, upserts: 1 },
+      { action: 'snapshot', revision: 2 },
+      { action: 'create', revision: 1 }
+    ]
+  })
+})
 
 it('preserves paper metadata and exact, separately denominated measurements across delete and repeated undo', async () => {
   await reopen()
@@ -175,6 +295,21 @@ it('migrates colliding project books once without merging positions, stream rece
   expect(
     run('stream', { frame: { ...first, book: 'demo-2', holdings: [row('b')] } })
   ).toMatchObject({ requestId: 'b', objectRef: 'demo-2', revision: 1 })
+  const book = 'demo-2'
+  const history = run('history', { book })
+  run('ingest', {
+    frame: {
+      ...first,
+      book,
+      seq: 2,
+      baseRevision: 1,
+      holdings: [{ ...row('b'), quote: { price: 10 } }]
+    }
+  })
+  expect(run('history', { book })).toMatchObject({
+    history: [{ action: 'legacy', seq: 1, revision: 1 }]
+  })
+  expect(run('history', { book })).toEqual({ ...history, cursor: 1 })
   run('undo', { book: 'demo-2' })
   expect(run('list')).toMatchObject({
     books: [

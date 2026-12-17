@@ -92,9 +92,11 @@ export const PortfolioParams = lazyZodSchema(() => {
     }),
     z.strictObject({
       ...base,
-      action: z.enum(['propose', 'ingest', 'stream']),
-      frame: portfolioFrame
+      action: z.enum(['ingest', 'stream']),
+      frame: portfolioFrame,
+      marksOnly: z.boolean().optional()
     }),
+    z.strictObject({ ...base, action: z.literal('propose'), frame: portfolioFrame }),
     z.strictObject({
       ...base,
       action: z.literal('apply'),

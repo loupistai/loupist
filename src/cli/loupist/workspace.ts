@@ -123,6 +123,7 @@ function handler(path: string[]): CommandHandler {
         const parsed = PortfolioParams.safeParse({
           ...params,
           ...(['ingest', 'stream', 'propose'].includes(action) ? { frame } : {}),
+          ...(flags.has('marks-only') ? { marksOnly: true } : {}),
           ...(['list', 'summary', 'history', 'create', 'rename', 'delete', 'undo'].includes(action)
             ? { book: flag('book') }
             : {}),
