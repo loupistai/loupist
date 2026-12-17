@@ -3,6 +3,7 @@ import type { Translate } from '@/i18n/use-translate'
 import { createNonSecureContextUuid } from '../../../../../shared/identifiers/non-secure-context-uuid'
 import type { WorldHit, WorldPage, WorldQuery } from '../../../../../shared/loupist/world-query'
 import {
+  buildWorldDetailQuery,
   buildWorldQueryRequest,
   INITIAL_WORLD_EXPLORER_STATE,
   filterWorldPage,
@@ -174,39 +175,11 @@ export function useWorldExplorerQueries(args: {
     ? `${state.selection.kind}:${state.selection.id}:${page?.generation ?? 0}:${state.timeSlice}:${state.customAsOfDate}`
     : ''
 
-  const detailTarget = useMemo<WorldQuery | null>(() => {
-    if (!api || !displayPage || !state.selection) {
-      return null
-    }
-    if (state.selection.kind === 'edge') {
-      // A visible edge may cite evidence outside the overview's first hit window.
-      const edge = displayPage.edges.find((item) => item.id === state.selection?.id)
-      const missing = edge?.citations.filter(
-        (c) => !displayPage.hits.some((hit) => hit.revisionId === c.revisionId)
-      )
-      return missing?.length
-        ? { mode: 'search', query: missing.map((c) => c.revisionId).join(' '), limit: 150 }
-        : null
-    }
-    const node = displayPage.nodes.find((item) => item.id === state.selection?.id)
-    if (!node) {
-      return null
-    }
-    const existingHits = displayPage.hits.filter((hit) =>
-      node.kind === 'entity'
-        ? hit.fromId === node.id || hit.toId === node.id
-        : node.citations.some((c) => c.revisionId === hit.revisionId)
-    )
-    if (node.kind === 'entity' && existingHits.length >= node.evidenceCount) {
-      return null
-    }
-    if (node.kind === 'supernode' && existingHits.length >= Math.min(3, node.evidenceCount)) {
-      return null
-    }
-    return node.kind === 'supernode'
-      ? { mode: 'neighborhood', communityId: node.communityId, limit: 40 }
-      : { mode: 'neighborhood', from: node.id, hops: 1, limit: 150 }
-  }, [api, displayPage, state.selection])
+  const detailTarget = useMemo(
+    () =>
+      displayPage && state.selection ? buildWorldDetailQuery(displayPage, state.selection) : null,
+    [displayPage, state.selection]
+  )
 
   const detail =
     page && detailResult?.page === page && detailResult.selectionKey === selectionKey

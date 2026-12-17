@@ -42,10 +42,7 @@ export function WorldInspectorData({
     : page.edges.filter((e) => e.from === viewModel.id || e.to === viewModel.id)
   const visible = expanded ? relations : relations.slice(0, 5)
   const subject = edge?.from ?? viewModel.id
-  const figures = edge
-    ? page.hits.filter((hit) => hit.fromId === edge.from || hit.fromId === edge.to)
-    : [...viewModel.evidenceHits, ...viewModel.contestedGroups.flatMap((group) => group.witnesses)]
-  const observations = figures.filter((hit) => hit.observation)
+  const { observations } = viewModel
   const canCompare = viewModel.kind === 'entity' || viewModel.kind === 'relation'
 
   const entityButton = (id: string) => (

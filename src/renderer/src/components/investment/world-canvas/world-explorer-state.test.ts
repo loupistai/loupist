@@ -336,13 +336,17 @@ it('isolates a directed relation from reverse and parallel revisions', () => {
         }
       ]
     },
-    detailHits: [],
+    detailHits: [
+      makeHit({ revisionId: '4'.repeat(64), fromId: N2 }),
+      makeHit({ revisionId: '5'.repeat(64), fromId: '6'.repeat(64) })
+    ],
     displayLabels: new Map(),
     watchedAssets: [],
     locale: 'en-US',
     t: identityT
   })
   expect(model?.evidenceHits.map((hit) => hit.revisionId)).toEqual([H1])
+  expect(model?.observations.map((hit) => hit.revisionId)).toEqual(['4'.repeat(64)])
 })
 
 it('preserves each revision without sharing a quote across trust boundaries or mixing measurement scopes', () => {
