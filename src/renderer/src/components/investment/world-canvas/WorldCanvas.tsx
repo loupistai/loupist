@@ -85,7 +85,8 @@ export function WorldCanvas({
         viewport.width / 2,
         viewport.height / 2,
         viewport.width,
-        viewport.height
+        viewport.height,
+        fitCamera
       )
     )
 
@@ -138,13 +139,13 @@ export function WorldCanvas({
       const sx = event.clientX - rect.left
       const sy = event.clientY - rect.top
       const factor = event.deltaY < 0 ? 1.12 : 0.89
-      applyCamera(zoomAtPoint(camera, factor, sx, sy, viewport.width, viewport.height))
+      applyCamera(zoomAtPoint(camera, factor, sx, sy, viewport.width, viewport.height, fitCamera))
     }
     canvas.addEventListener('wheel', handleWheel, { passive: false })
     return () => {
       canvas.removeEventListener('wheel', handleWheel)
     }
-  }, [applyCamera, camera, viewport.height, viewport.width])
+  }, [applyCamera, camera, fitCamera, viewport.height, viewport.width])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget || isImeOwnedKeyboardEvent(event)) {
@@ -232,7 +233,7 @@ export function WorldCanvas({
       )}
       onKeyDown={handleKeyDown}
       data-world-canvas-container="true"
-      className="relative size-full min-w-0 overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className="flex size-full min-w-0 flex-col overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       <canvas
         ref={canvasRef}
@@ -241,10 +242,10 @@ export function WorldCanvas({
         style={{ touchAction: 'none' }}
         className={
           !page.nodes.length
-            ? 'invisible size-full'
+            ? 'invisible min-h-0 w-full flex-1'
             : hovered
-              ? 'block size-full cursor-pointer'
-              : 'block size-full cursor-grab active:cursor-grabbing'
+              ? 'block min-h-0 w-full flex-1 cursor-pointer'
+              : 'block min-h-0 w-full flex-1 cursor-grab active:cursor-grabbing'
         }
         onPointerDown={(event) => {
           if (event.button !== 0) {
@@ -279,6 +280,7 @@ export function WorldCanvas({
             }
             if (drag.moved) {
               if (drag.nodeId) {
+                applyCamera(camera)
                 moveNode(drag.nodeId, drag.nodeX + dx / camera.zoom, drag.nodeY + dy / camera.zoom)
               } else {
                 applyCamera({
@@ -335,8 +337,8 @@ export function WorldCanvas({
         }}
       />
 
-      <div className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-end justify-between gap-2">
-        <div className="pointer-events-auto flex flex-col items-start gap-1.5">
+      <div className="flex flex-wrap items-end justify-between gap-2 px-3 pb-3">
+        <div className="flex flex-col items-start gap-1.5">
           <WorldLegend
             roles={roles}
             contested={page.nodes.some((node) => node.contestedCount > 0)}
@@ -369,7 +371,7 @@ export function WorldCanvas({
             </div>
           ) : null}
         </div>
-        <div className="pointer-events-auto ml-auto flex items-center gap-1 rounded-xl border bg-card/95 p-1 shadow-xs">
+        <div className="ml-auto flex items-center gap-1 rounded-xl border bg-card/95 p-1 shadow-xs">
           <Button
             type="button"
             size="icon-xs"

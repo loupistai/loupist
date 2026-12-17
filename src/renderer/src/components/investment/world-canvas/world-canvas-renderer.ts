@@ -53,11 +53,12 @@ export function drawWorldCanvas(
   ctx.scale(camera.zoom, camera.zoom)
   ctx.translate(-camera.x, -camera.y)
 
-  const { focusNodeId, focusEdgeId, connectedNodes } = collectFocusNeighborhood(input)
+  const { focusNodeId, connectedNodes } = collectFocusNeighborhood(input)
+  const hasNeighbors = connectedNodes.size > 1
   const edgePills: EdgePillDescriptor[] = []
   for (const edge of edges) {
-    const pill = drawWorldEdge(ctx, edge, input, focusNodeId, focusEdgeId)
-    if (pill && (pill.active || (lod.showAllEdgeLabels && !connectedNodes.size))) {
+    const pill = drawWorldEdge(ctx, edge, input, focusNodeId, hasNeighbors)
+    if (pill && (pill.active || (lod.showAllEdgeLabels && !hasNeighbors))) {
       edgePills.push(pill)
     }
   }
@@ -77,7 +78,7 @@ export function drawWorldCanvas(
     if (!pos) {
       continue
     }
-    const dimmed = connectedNodes.size > 0 && !connectedNodes.has(node.id)
+    const dimmed = hasNeighbors && !connectedNodes.has(node.id)
     const index = placed.length
     drawWorldNodeCard(
       ctx,
@@ -85,7 +86,6 @@ export function drawWorldCanvas(
       pos,
       sizes.get(node.id) ?? measureWorldCard(node),
       input,
-      lod,
       dimmed,
       placed
     )
@@ -110,7 +110,6 @@ type EdgePillDescriptor = {
 
 function collectFocusNeighborhood(input: WorldCanvasDrawInput): {
   focusNodeId: string | null
-  focusEdgeId: string | null
   connectedNodes: Set<string>
 } {
   const focus = input.hoveredItem ?? input.selectedItem
@@ -134,7 +133,7 @@ function collectFocusNeighborhood(input: WorldCanvasDrawInput): {
       connectedNodes.add(edge.to)
     }
   }
-  return { focusNodeId, focusEdgeId, connectedNodes }
+  return { focusNodeId, connectedNodes }
 }
 
 function drawWorldEdge(
@@ -142,7 +141,7 @@ function drawWorldEdge(
   edge: WorldEdge,
   input: WorldCanvasDrawInput,
   focusNodeId: string | null,
-  focusEdgeId: string | null
+  hasNeighbors: boolean
 ): EdgePillDescriptor | null {
   const { fromPos, toPos } = {
     fromPos: input.positions[edge.from],
@@ -168,11 +167,11 @@ function drawWorldEdge(
   const hovered = input.hoveredItem?.kind === 'edge' && input.hoveredItem.id === edge.id
   const touchesNode = focusNodeId !== null && (edge.from === focusNodeId || edge.to === focusNodeId)
   const active = selected || hovered || touchesNode
-  const dimmed = (focusNodeId !== null || focusEdgeId !== null) && !active
+  const dimmed = hasNeighbors && !active
   const contested = edge.contestedCount > 0
 
   ctx.save()
-  ctx.globalAlpha = dimmed ? 0.16 : active ? 1 : 0.72
+  ctx.globalAlpha = dimmed ? 0.5 : active ? 1 : 0.9
   ctx.strokeStyle = contested
     ? input.theme.warning
     : active
@@ -180,7 +179,7 @@ function drawWorldEdge(
       : input.theme.edgeStroke
   const baseW =
     edge.kind === 'meta' ? 1.3 + Math.min(2.4, Math.log2(edge.evidenceCount + 1) * 0.65) : 1.25
-  ctx.lineWidth = (active ? baseW + 0.75 : baseW) / Math.max(0.75, Math.min(1, input.camera.zoom))
+  ctx.lineWidth = (active ? baseW + 0.75 : baseW) / Math.min(1, input.camera.zoom)
   if (contested) {
     ctx.setLineDash([5, 4])
   }

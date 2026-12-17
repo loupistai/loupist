@@ -45,6 +45,7 @@ export type WorldInspectorModel = {
   contestedGroups: ContestedWitnessGroup[]
   contestedStatements: WorldHit[]
   evidenceHits: WorldHit[]
+  observations: WorldHit[]
   chartSymbol: string | null
   peers: WorldPeerCandidate[]
   askAgentDraft: string
@@ -160,7 +161,7 @@ export function buildWorldInspectorModel(args: {
           })
         : t(
             'investment.worldCanvas.entityMetaSummary',
-            'Connections {{degree}} · Facts {{evidence}}',
+            'Connected entities {{degree}} · Facts {{evidence}}',
             { degree: node.degree, evidence: node.evidenceCount }
           )
     return {
@@ -180,6 +181,7 @@ export function buildWorldInspectorModel(args: {
       contestedGroups,
       contestedStatements,
       evidenceHits,
+      observations: matchedHits.filter((hit) => hit.observation),
       chartSymbol: resolveChartSymbolForNode(node, allHits, watchedAssets, locale),
       peers: collectPeerCandidates(node, page, displayLabels),
       askAgentDraft: buildAskAgentDraft({
@@ -215,6 +217,9 @@ export function buildWorldInspectorModel(args: {
     contestedGroups,
     contestedStatements,
     evidenceHits,
+    observations: allHits.filter(
+      (hit) => hit.observation && (hit.fromId === edge.from || hit.fromId === edge.to)
+    ),
     chartSymbol: null,
     peers: [],
     askAgentDraft: buildAskAgentDraft({

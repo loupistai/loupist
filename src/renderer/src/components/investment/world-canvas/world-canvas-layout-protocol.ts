@@ -18,6 +18,7 @@ export type WorldLayoutEdgeInput = {
 
 export type WorldLayoutRequest = {
   token: number
+  aspect?: number
   algorithm: WorldLayoutAlgorithm
   nodes: WorldLayoutNodeInput[]
   edges: WorldLayoutEdgeInput[]

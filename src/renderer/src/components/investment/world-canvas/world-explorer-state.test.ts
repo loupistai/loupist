@@ -14,6 +14,7 @@ import {
   INITIAL_WORLD_EXPLORER_STATE,
   worldExplorerReducer
 } from './world-explorer-state'
+import { groupEvidence } from './world-inspector-evidence'
 import { buildWorldInspectorModel } from './world-inspector-model'
 
 const H1 = 'a'.repeat(64)
@@ -335,11 +336,49 @@ it('isolates a directed relation from reverse and parallel revisions', () => {
         }
       ]
     },
-    detailHits: [],
+    detailHits: [
+      makeHit({ revisionId: '4'.repeat(64), fromId: N2 }),
+      makeHit({ revisionId: '5'.repeat(64), fromId: '6'.repeat(64) })
+    ],
     displayLabels: new Map(),
     watchedAssets: [],
     locale: 'en-US',
     t: identityT
   })
   expect(model?.evidenceHits.map((hit) => hit.revisionId)).toEqual([H1])
+  expect(model?.observations.map((hit) => hit.revisionId)).toEqual(['4'.repeat(64)])
+})
+
+it('preserves each revision without sharing a quote across trust boundaries or mixing measurement scopes', () => {
+  const quote = makeHit({ observation: null, toId: N2 })
+  const latest = makeHit({ revisionId: N1, authorityRank: 10 })
+  const observation = latest.observation!
+  const measurement = observation.measurement
+  const groups = groupEvidence([
+    quote,
+    { ...quote, revisionId: H2, to: 'Second target' },
+    { ...quote, revisionId: H3, originTaintJson: ['custom_connection'] },
+    makeHit({
+      revisionId: N2,
+      observation: {
+        ...observation,
+        measurement: {
+          ...measurement,
+          startUs: Date.UTC(2026, 3, 1) * 1000,
+          endUs: measurement.startUs
+        }
+      }
+    }),
+    latest,
+    makeHit({
+      revisionId: '3'.repeat(64),
+      observation: { ...observation, measurement: { ...measurement, measurementScope: 'domestic' } }
+    })
+  ])
+  expect(groups.map(({ witnesses }) => witnesses.map((hit) => hit.revisionId))).toEqual([
+    [H1, H2],
+    [H3],
+    [N1, N2],
+    ['3'.repeat(64)]
+  ])
 })

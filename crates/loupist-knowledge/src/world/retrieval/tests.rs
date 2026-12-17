@@ -115,6 +115,7 @@ fn collapse_precedes_paging_and_dense_drilldown_is_bounded() {
         if count == 119 {
             assert_eq!(nodes.len(), 119);
             assert_eq!(size(&page), 350);
+            assert_eq!(page["canvas"], json!({"cursor":null,"truncated":true}));
         } else {
             assert_eq!(nodes[0]["kind"], "supernode");
             let small = read(&e, json!({"mode":"neighborhood","limit":1}));
@@ -129,6 +130,50 @@ fn collapse_precedes_paging_and_dense_drilldown_is_bounded() {
             assert_eq!(read(&e, json!({"mode":"neighborhood"})), page);
         }
     }
+}
+
+#[test]
+fn degree_counts_distinct_peers_without_dropping_cited_facts() {
+    let mut amount = assertion(5, 1, 0);
+    amount.to = "123 USD".into();
+    let e = entry(BTreeMap::from([
+        (1, assertion(1, 1, 2)),
+        (2, assertion(2, 2, 1)),
+        (3, assertion(3, 3, 1)),
+        (4, assertion(4, 1, 1)),
+        (5, amount),
+    ]));
+    let page = read(&e, json!({"mode":"neighborhood","from":"Issuer1"}));
+    assert_eq!(page["nodes"][0]["degree"], 2);
+    assert_eq!(page["nodes"][0]["evidenceCount"], 5);
+    assert_eq!(page["edges"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn search_resumes_before_a_hit_would_lose_its_endpoints() {
+    let mut facts = BTreeMap::new();
+    for i in 0..76 {
+        let a = 4 * i;
+        let mut bridge = assertion(i, a, a + 1);
+        bridge.relation = "bridge".into();
+        facts.insert(i as i64, bridge);
+        for j in 0..4 {
+            let n = 100 + a + j;
+            let endpoint = a + j % 2;
+            facts.insert(n as i64, assertion(n, endpoint, endpoint + 2));
+        }
+    }
+    let e = entry(facts);
+    let mut q = json!({"mode":"search","query":"bridge","limit":150});
+    let first = read(&e, q.clone());
+    assert_eq!(first["canvas"], json!({"cursor":75,"truncated":true}));
+    assert_eq!(first["hits"].as_array().unwrap().len(), 75);
+    assert_eq!(first["nodes"].as_array().unwrap().len(), 150);
+    q["cursor"] = first["cursor"].clone();
+    let last = read(&e, q);
+    assert_eq!(last["canvas"], json!({"cursor":null,"truncated":false}));
+    assert_eq!(last["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(last["nodes"].as_array().unwrap().len(), 2);
 }
 
 #[test]
@@ -253,6 +298,16 @@ fn comparison_keeps_periods_currency_and_metric_definitions_separate() {
         json!([{"left":format!("{:064x}",1),"right":format!("{:064x}",2)}])
     );
     assert_eq!(page["entityCount"], 2);
+    let overview = read(&e, json!({"mode":"neighborhood","limit":2}));
+    assert_eq!(overview["canvas"], json!({"cursor":null,"truncated":false}));
+    assert_eq!(overview["cursor"], 2);
+    let first = read(
+        &e,
+        json!({"mode":"neighborhood","from":"Issuer1","limit":1}),
+    );
+    assert_eq!(first["nodes"][0]["degree"], 0);
+    assert_eq!(first["nodes"][0]["evidenceCount"], 2);
+    assert_eq!(first["canvas"], json!({"cursor":1,"truncated":true}));
     let history = read(&e, json!({"mode":"neighborhood","from":"Issuer1"}));
     assert_eq!(history["hits"][0]["historical"], false);
     assert_eq!(history["hits"][1]["historical"], true);

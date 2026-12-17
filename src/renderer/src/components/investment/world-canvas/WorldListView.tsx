@@ -73,7 +73,7 @@ export function WorldListView({
                     <p className="mt-0.5 text-2xs text-muted-foreground">
                       {t(
                         'investment.worldCanvas.entityMetaSummary',
-                        'Connections {{degree}} · Facts {{evidence}}',
+                        'Connected entities {{degree}} · Facts {{evidence}}',
                         {
                           degree: node.degree,
                           evidence: node.evidenceCount
@@ -113,7 +113,7 @@ export function WorldListView({
                 ) : null}
                 {taint.hasCustomConnector ? (
                   <Badge variant="compactOutline">
-                    {t('investment.worldCanvas.customConnectorNotice', 'External connector')}
+                    {t('investment.worldCanvas.customConnectorNotice', 'Restricted sharing')}
                   </Badge>
                 ) : null}
               </div>
@@ -125,7 +125,7 @@ export function WorldListView({
       {page.edges.length > 0 ? (
         <div className="space-y-1.5 border-t border-border pt-3">
           <p className="text-2xs font-medium text-muted-foreground">
-            {t('investment.worldCanvas.relationsHeading', 'Connections ({{count}})', {
+            {t('investment.worldCanvas.relationsHeading', 'Relations ({{count}})', {
               count: page.edges.length
             })}
           </p>

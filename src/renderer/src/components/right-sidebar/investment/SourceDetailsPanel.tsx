@@ -106,7 +106,7 @@ export function SourceDetailsPanel(): React.JSX.Element {
             ) : null}
             {worldSnapshot.hasCustomConnector ? (
               <Badge variant="compactOutline">
-                {t('investment.worldCanvas.customConnectorNotice', 'External connector')}
+                {t('investment.worldCanvas.customConnectorNotice', 'Restricted sharing')}
               </Badge>
             ) : null}
           </div>

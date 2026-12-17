@@ -60,7 +60,8 @@ export class WorldCanvasLayoutClient {
   compute(
     algorithm: WorldLayoutAlgorithm,
     nodes: WorldLayoutNodeInput[],
-    edges: WorldLayoutEdgeInput[]
+    edges: WorldLayoutEdgeInput[],
+    aspect = 1.5
   ): Promise<LayoutComputeResult> {
     if (this.disposed) {
       return Promise.resolve({ status: 'cancelled' })
@@ -72,7 +73,7 @@ export class WorldCanvasLayoutClient {
       prior.resolve({ status: 'cancelled' })
     }
 
-    const signature = layoutTopologySignature(algorithm, nodes, edges)
+    const signature = `${aspect}::${layoutTopologySignature(algorithm, nodes, edges)}`
     const cached = this.cache.get(signature)
     if (cached) {
       this.cache.delete(signature)
@@ -95,7 +96,7 @@ export class WorldCanvasLayoutClient {
     return new Promise((resolve) => {
       this.pending = { token, signature, fallback, resolve }
       try {
-        worker.postMessage({ token, algorithm, nodes, edges })
+        worker.postMessage({ token, algorithm, nodes, edges, aspect })
       } catch {
         this.workerBroken = true
         this.terminateWorker()
