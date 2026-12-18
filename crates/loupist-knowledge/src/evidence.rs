@@ -302,11 +302,17 @@ impl Session<'_> {
 
 impl Session<'_> {
     pub(crate) fn trust(&self, object: &ObjectRef) -> Result<crate::belief::Trust> {
+        Ok(self
+            .stored_trust(object)?
+            .unwrap_or_else(crate::belief::Trust::restricted))
+    }
+
+    pub(crate) fn stored_trust(&self, object: &ObjectRef) -> Result<Option<crate::belief::Trust>> {
         Ok(self.db.query_row(
             "SELECT origin_taint_json,authority_rank FROM passage WHERE object_key=?",
             [object.key(&self.ctx.scope.host_id)?],
             |r| {
-                Ok(crate::belief::Trust::stored_or_restricted(
+                Ok(crate::belief::Trust::stored(
                     r.get::<_, Option<String>>(0)?.as_deref(),
                     r.get(1)?,
                 ))

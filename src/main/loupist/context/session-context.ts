@@ -74,7 +74,8 @@ export function withLoupistSessionContext<T extends LoupistSessionWiringSurface>
     const expectedWorkspaceId = entry.workspaceId
     const policy = await readPolicy(expectedWorkspaceId, sessionId)
     const enabled = policy.enabled
-    const rules = enabled && !base.isBotHome?.(expectedWorkspaceId) ? policy.rules : undefined
+    const bot = base.isBotHome?.(expectedWorkspaceId) ?? false
+    const rules = enabled && !bot ? policy.rules : undefined
     const current = tracked.get(sessionId)
     if (
       !current ||
@@ -87,7 +88,7 @@ export function withLoupistSessionContext<T extends LoupistSessionWiringSurface>
     if (nextKey === current.deliveredKey) {
       return basePlan
     }
-    const delta = loupistKnowledgeToggleDeltaNote(enabled, rules, policy.hasContent)
+    const delta = loupistKnowledgeToggleDeltaNote(enabled, rules, policy.hasContent, bot)
     return {
       ...basePlan,
       text: [basePlan?.text, delta].filter(Boolean).join('\n\n'),

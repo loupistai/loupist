@@ -146,6 +146,16 @@ it('rejects disguised wiki excerpts and duplicate cases or primary sources witho
   withLens(root, (library) => {
     savePage(library, draft, 0, [], 'agent')
     savePage(library, { ...draft, body: 'Updated schedule' }, 1, [], 'agent')
+    const thesis = { ...draft, id: 'thesis/aster', kind: 'thesis' as const, body: 'Claim[^a]' }
+    const copied = {
+      ...a,
+      pageIds: [thesis.id],
+      publishedAt: '2025-12-31',
+      quote: 'Updated schedule'
+    }
+    expect(() => savePage(library, thesis, 0, [copied], 'agent')).toThrow(
+      'wiki_is_not_primary_evidence'
+    )
     expect(() =>
       savePage(library, method, 0, [a, { ...b, quote: 'Schedule Early' }], 'agent')
     ).toThrow('wiki_is_not_primary_evidence')

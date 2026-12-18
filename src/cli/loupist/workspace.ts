@@ -1,9 +1,11 @@
 import { ProgramParams } from '../../shared/rpc-contract/program-params'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
+import { recallResearch } from './research-recall'
+import { recordResearch } from './research-record'
 import { readStdin } from './input'
 import { PortfolioParams, KnowledgeParams } from '../../shared/rpc-contract/loupist-params'
-import { getOptionalStringFlag } from '../arguments/flags'
+import { getOptionalStringFlag, getPresentStringFlag } from '../arguments/flags'
 import {
   hasAnyChatCallerSignal,
   hasCompleteSameHostChatCallerEnv
@@ -46,7 +48,9 @@ function handler(path: string[]): CommandHandler {
       invalid()
     }
     const flag = (key: string) => getOptionalStringFlag(flags, key)
-    const workspace = flag('workspace')
+    const base = getPresentStringFlag(flags, 'request-id')
+    const library = getPresentStringFlag(flags, 'library')
+    const workspace = getPresentStringFlag(flags, 'workspace')
     const selector = workspace
       ? workspace.startsWith('id:')
         ? workspace
@@ -54,6 +58,35 @@ function handler(path: string[]): CommandHandler {
       : await resolveCurrentWorktreeSelector(cwd, client)
     if (wiki) {
       return runWikiCommand(context, wiki, selector)
+    }
+    if (group === 'knowledge' && (action === 'recall' || action === 'record')) {
+      const print = (result: unknown) =>
+        process.stdout.write(
+          `${JSON.stringify({ ok: true, result }, null, json ? undefined : 2)}\n`
+        )
+      if (action === 'recall') {
+        print(
+          await recallResearch(client, selector, flag('query') ?? '', library, flags.has('brief'))
+        )
+        return
+      }
+      if (!flags.has('stdin')) {
+        invalid()
+      }
+      const requestId = base ?? randomUUID()
+      for await (const input of readStdin('json', 1048576)) {
+        const result = await recordResearch(client, selector, requestId, input)
+        if (result.status !== 'complete') {
+          throw new RuntimeClientError(
+            'knowledge_record_incomplete',
+            'Loupist did not complete every save. Check the receipts before retrying with the same request ID.',
+            result
+          )
+        }
+        print(result)
+        return
+      }
+      invalid()
     }
     if (action === 'program') {
       const arrays: Record<string, unknown> = {}
@@ -106,7 +139,6 @@ function handler(path: string[]): CommandHandler {
     const num = (key: string) => (flag(key) === undefined ? undefined : Number(flag(key)))
     let count = 0
     const submit = async (input?: string) => {
-      const base = flag('request-id')
       const requestId = base ? (streaming ? `${base}-${count}` : base) : randomUUID()
       const params = { selector, requestId, action }
       count++

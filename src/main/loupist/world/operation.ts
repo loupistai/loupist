@@ -11,9 +11,10 @@ import { execute } from './journal'
 export type JournalOperation =
   | { kind: 'manifest' }
   | { kind: 'transition'; review: string }
-  | { kind: 'query'; request: WorldQuery; desktop: boolean }
+  | { kind: 'query'; request: WorldQuery; desktop: boolean; chatScope?: string }
   | {
       kind: 'structured'
+      chatScope?: string
       generation: number
       input: StructuredInput
       approval?: {
@@ -30,13 +31,13 @@ export type JournalOperation =
   | { kind: 'import'; source: string; digest: string }
   | {
       kind: 'commit'
+      chatScope?: string
       restricted: boolean
       generation: number
       stamp: string
-      change: Omit<Change, 'pin'>
+      change: Omit<Change, 'pin' | 'chatScope'>
       fingerprint: string
       capture?: {
-        restricted: boolean
         object: PassagePin['object']
         selection: PassagePin['selection']
       }
@@ -56,18 +57,29 @@ export type AuthorCommand = { scope: GraphDestination } & (
       passive?: true
       initialize?: true
       transition?: 'inspect' | { review: string }
-      retrieval?: { request: WorldQuery; desktop: boolean }
-      structured?: { input: StructuredInput; review?: string; requestId?: string }
+      chatScope?: string
+      retrieval?: { request: WorldQuery; desktop: boolean; chatScope?: string }
+      structured?: {
+        input: StructuredInput
+        review?: string
+        requestId?: string
+        chatScope?: string
+        immediate?: true
+      }
       edit?: WorldEdit
+      expectedRevision?: number
+      freshExtraction?: true
       review?: Review
       restricted?: boolean
     }
   | { purpose: 'processing'; edit?: never; command: ProcessingCommand }
 )
 export type AuthorResult = {
+  replayed?: true
   transition?: Header & { review: string; seq: number }
   page?: WorldPage
   preview?: ImportPreview & { revisionIds?: string[] }
+  reusable?: string[]
   origins?: Record<string, string[]>
   processing?: ProcessingSnapshot
   reviewHead?: string
@@ -78,7 +90,6 @@ export type AuthorTurn = {
   directory: string
   profileId: string
   identity: Identity
-  session?: object
   native: { author(command: AuthorNativeCommand, revoked: Int32Array): unknown }
   value: AuthorCommand
   revoked: Int32Array

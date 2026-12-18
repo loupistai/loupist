@@ -4,7 +4,7 @@ import { requireThat } from './contract'
 import { identity, KnowledgeFailure } from './knowledge-boundary'
 import { openKnowledgeNative } from './knowledge-native'
 import { explainDeniedScope, prepareScope, checkedStorePath } from './knowledge-scope-worker'
-import { authorTurn } from './knowledge-author-worker'
+import { runAuthor } from './world/operation'
 import type {
   KnowledgeRequest,
   KnowledgeResult,
@@ -97,7 +97,17 @@ export function createKnowledgeWorker(
     requireThat(actor.actor === 'user' && operation.kind === 'author', 'denied')
     const opened = await prepare(begin)
     try {
-      return await authorTurn(directory, profileId, begin, opened, allowed)
+      const value = await runAuthor({
+        directory,
+        profileId,
+        identity: actor,
+        value: operation.value,
+        revoked: begin.revoked,
+        allowed: () => allowed({ kind: 'author' }),
+        native: opened
+      })
+      requireThat(allowed({ kind: 'author' }), 'denied')
+      return { kind: 'author', value }
     } catch (error) {
       if (
         error instanceof KnowledgeFailure &&

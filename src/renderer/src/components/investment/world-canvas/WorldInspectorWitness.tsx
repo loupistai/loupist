@@ -161,6 +161,11 @@ function WitnessDetails({
               {t('investment.worldCanvas.contestedSide', 'Conflicting witness')}
             </Badge>
           ) : null}
+          {taint.hasChatEvidence ? (
+            <Badge variant="compactMuted">
+              {t('investment.worldCanvas.chatAuthored', 'Saved in chat')}
+            </Badge>
+          ) : null}
           {taint.hasCustomConnector ? (
             <Badge variant="compactOutline">
               {t('investment.worldCanvas.customConnectorNotice', 'Restricted sharing')}

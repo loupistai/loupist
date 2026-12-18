@@ -15,6 +15,7 @@ import { WorldAskAgentBox } from './world-canvas/WorldAskAgentBox'
 import { LensHistory, LensDiff, LensSuggestionBanner } from './LensRevision'
 import { LensPageEditor } from './LensPageEditor'
 import { LensCompareMatrix } from './LensCompareMatrix'
+import { LensForecastHistory } from './LensForecastHistory'
 export function LensDocument({
   model,
   asking,
@@ -181,6 +182,7 @@ export function LensDocument({
           )}
           {mode === 'document' ? (
             <>
+              {detail.forecasts && <LensForecastHistory history={detail.forecasts} />}
               {suggestions
                 .filter((s) => s.pageId === key)
                 .map((s) => (

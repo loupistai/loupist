@@ -51,7 +51,7 @@ impl Assertion {
                     .map_or(0, |o| o.measurement.end_us),
             ),
             Reverse(if self.contested {
-                self.fact.trust.rank as u8
+                self.fact.rank as u8
             } else {
                 0
             }),
@@ -267,8 +267,8 @@ impl WorldCsr {
             "revisionId":f.citation.revision_id,"citation":f.citation,"recordedAt":f.recorded_at,
             "from":f.from,"relation":f.relation,"to":f.to,"title":f.title,"excerpt":f.excerpt,
             "fromId":self.entities[a.from].id, "toId":a.to.map(|n|&self.entities[n].id),
-            "observation":f.observation, "authorityRank": f.trust.rank as u8,
-            "originTaintJson":f.trust.origins,"contested":a.contested,"historical":a.historical,"score":score
+            "observation":f.observation, "authorityRank": f.rank as u8,
+            "originTaintJson":f.origins,"contested":a.contested,"historical":a.historical,"score":score
         });
         if let Some(url) = &f.url {
             hit["url"] = json!(url);

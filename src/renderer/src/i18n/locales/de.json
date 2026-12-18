@@ -35170,6 +35170,11 @@
     }
   },
   "investment": {
+    "knowledgeHub": {
+      "chatKnowledgeLabel": "Knowledge in Chats verwenden",
+      "chatKnowledgeHint": "Chats können hier Einträge in World und Lens speichern und wiederverwenden. Sie können auch Einträge aus deinen anderen lokalen Arbeitsbereichen lesen, in denen Knowledge aktiv ist. Du kannst dies für jeden Chat einzeln ausschalten.",
+      "settingsFailed": "Die Einstellung konnte nicht gespeichert werden. Versuche es erneut."
+    },
     "extraction": {
       "project": "Projekt",
       "bot": "Eigenständiger Bot",
@@ -35225,6 +35230,27 @@
           "prompt": "Überprüfen Sie die erfassten Portfolios in diesem Arbeitsbereich. Fassen Sie aktuelle Positionen, spürbare Gewichtungs- oder Bewertungsveränderungen, Bargeldbestände und ausstehende Aktualisierungen zur Prüfung rein sachlich ohne Handelsempfehlungen zusammen."
         }
       }
+    },
+    "lens": {
+      "forecasts": {
+        "history": "Prognoseverlauf",
+        "open": "Offen",
+        "reviewed": "Überprüft",
+        "target": "Ereignis",
+        "mean": "Mittlere Wahrscheinlichkeit",
+        "frequency": "Beobachtete Häufigkeit",
+        "cutoff": "Datenstand",
+        "due": "Fällig",
+        "occurred": "Eingetreten",
+        "absent": "Nicht eingetreten",
+        "observed": "Beobachtet am",
+        "hypothesis": "Hypothese",
+        "lesson": "Erkenntnis",
+        "more": "Ältere Prognosen anzeigen"
+      }
+    },
+    "worldCanvas": {
+      "chatAuthored": "Im Chat gespeichert"
     }
   },
   "wslRuntimeRetired": {

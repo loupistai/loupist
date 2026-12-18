@@ -1,18 +1,15 @@
-import { build } from 'esbuild'
+import { addonPath, fixture, nativeTest, openStorage } from './cold-profile.test-fixture'
 import Database from '../sqlite/sync-database'
 import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { test, expect, vi } from 'vitest'
-import { workerDirectory } from './worker-directory.test-fixture'
+import { join } from 'node:path'
+import { test, expect } from 'vitest'
 import { key } from './contract'
 import { worldDestination } from './investment-storage'
 import { createRequire } from 'node:module'
 import { encode, evidence } from './world/history'
-import { registerProfileKnowledge, closeProfileReceipts } from './receipt-client'
-import type { KnowledgeSession } from './knowledge-operations'
+import { closeProfileReceipts } from './receipt-client'
 import { authorized, importWorld, initializeWorld } from './world/publisher'
-import type { WorldContext } from './graph/context'
 import { worldStorageState } from './knowledge/builtin-processing'
 import { builtin } from './knowledge/builtin'
 import { importQueue } from './knowledge/ingest'
@@ -28,86 +25,7 @@ import {
   importWorldBundle,
   listWorldImports
 } from './knowledge/world-exchange'
-import { profileStorage, retireStorage } from './storage/client'
-import { Worker } from 'node:worker_threads'
-
-let workerPath: string
-vi.mock('../worker-threads/worker-thread-entry-path', () => ({
-  currentWorkerEntryLayout: () => ({}),
-  resolveWorkerThreadEntryPath: () => workerPath
-}))
-
-const addonPath = resolve(
-  process.env.LOUPIST_TEST_KNOWLEDGE_ADDON ??
-    (process.platform === 'win32'
-      ? `.cache/knowledge/win32-${process.arch}/knowledge.node`
-      : '.cache/mac-local/native/knowledge.node')
-)
-const nativeTest = test.skipIf(
-  !existsSync(addonPath) || !['darwin', 'win32'].includes(process.platform)
-)
-function fixture() {
-  const directory = workerDirectory('loupist-world-')
-  const profileId = 'test'
-  const workspace = 'folder:example'
-  const sessionId = 'desktop'
-  const scope = {
-    workspace,
-    host: 'local',
-    kind: 'project',
-    view: 'world',
-    owner: '["project","project"]',
-    viewer: '["test",null,null,null]',
-    sessionId
-  } as const
-  function start(missing = false): WorldContext {
-    const client = registerProfileKnowledge<() => KnowledgeSession | undefined>(directory, {
-      profileId,
-      addonPath: missing ? join(directory, 'missing.node') : addonPath,
-      addonSha256: createHash('sha256').update(readFileSync(addonPath)).digest('hex'),
-      desktopSetup: true,
-      current: (resolveSession) => resolveSession(),
-      invalidate: () => {}
-    })
-    return {
-      scope,
-      profileId,
-      client,
-      signal: new AbortController().signal,
-      check: () => {},
-      identity: {
-        actor: 'user',
-        epoch: randomUUID(),
-        ownerKind: 'project',
-        sessionId,
-        storeWorkspaceId: key('knowledge.workspace', workspace, undefined),
-        principal: {
-          workspaceId: workspace,
-          hostId: 'local',
-          projectId: 'project',
-          viewerId: 'a'.repeat(64),
-          callerKey: 'desktop'
-        }
-      }
-    }
-  }
-  async function prepare() {
-    workerPath = join(directory, 'worker.cjs')
-    await build({
-      entryPoints: [join(__dirname, 'loupist-receipts-worker-entry.ts')],
-      outfile: workerPath,
-      platform: 'node',
-      bundle: true,
-      format: 'cjs',
-      logLevel: 'silent'
-    })
-  }
-  async function close() {
-    await closeProfileReceipts(directory)
-    rmSync(directory, { recursive: true, force: true })
-  }
-  return { directory, scope, start, prepare, close }
-}
+import { retireStorage } from './storage/client'
 
 nativeTest(
   'binds verified World witnesses locally without exporting restricted rows or local identities',
@@ -453,19 +371,6 @@ test.skipIf(!existsSync(addonPath) || process.platform !== 'darwin')(
   }
 )
 
-async function openStorage(directory: string) {
-  const worker = join(directory, 'storage.cjs')
-  await build({
-    entryPoints: [join(__dirname, 'storage/loupist-worker-entry.ts')],
-    outfile: worker,
-    platform: 'node',
-    bundle: true,
-    format: 'cjs',
-    logLevel: 'silent'
-  })
-  return profileStorage(directory, () => new Worker(worker, { workerData: { directory } }))
-}
-
 test('reopens imported World evidence at reduced trust without creating the native or Lens stores', async () => {
   const { directory, close } = fixture()
   const owner = { directory, project: 'a'.repeat(64), current: () => true }
@@ -582,7 +487,7 @@ nativeTest(
             edit,
             provenance: { origin: 'user-entered', unitBasis: 'user-declared-literal' }
           },
-          capture: { object, selection, restricted: false }
+          capture: { object, selection }
         })
       } finally {
         invoke({ op: 'close' })
@@ -730,8 +635,11 @@ nativeTest(
           to: 'Y'
         })
       } as const
-      const run = (request: Parameters<typeof service.run>[1], desktop = false) =>
-        service.run((_view, fn) => fn(ctx), request, undefined, desktop)
+      const owner = 'b'.repeat(64)
+      const run = (request: Parameters<typeof service.run>[1], desktop = false) => {
+        const chatScope = desktop ? undefined : owner
+        return service.run((_view, fn) => fn(ctx), request, undefined, desktop, chatScope)
+      }
       const receipt = await run(proposal)
       expect(receipt).toMatchObject({ status: 'committed' })
       const raw =
@@ -757,7 +665,7 @@ nativeTest(
       const ingest = (input: string) =>
         importQueue(storage, 'fixture', () => {}).run(
           { selector, action: 'ingest', requestId: 'batch', input },
-          (input, review, requestId) => importWorld(ctx, { input, review, requestId }),
+          (input, requestId) => importWorld(ctx, { input, requestId, immediate: true }),
           () => true
         )
       const invalid = raw.replace('symbol,', 'symbol,venue,').replace('005930,', '036930.KQ,XKRX,')
@@ -772,6 +680,18 @@ nativeTest(
       await closeProfileReceipts(directory)
       ctx = start()
       expect(await run(proposal)).toEqual(receipt)
+      const hits = async (chatScope: string) => {
+        const request = { mode: 'neighborhood' } as const
+        const retrieval = { desktop: false, chatScope, request }
+        return (await authorized(ctx, { scope, purpose: 'graph', retrieval }, ctx.signal)).page
+          ?.hits
+      }
+      expect(await hits(owner)).toContainEqual(
+        expect.objectContaining({ originTaintJson: ['chat_authored'], excerpt: 'X makes Y' })
+      )
+      expect(await hits('c'.repeat(64))).not.toContainEqual(
+        expect.objectContaining({ excerpt: 'X makes Y' })
+      )
       expect(await ingest(raw)).toEqual(batch)
       await expect(ingest(raw.replace('12.50', '14.50'))).rejects.toThrow('conflict')
       const editor = { purpose: 'editor', scope } as const

@@ -4,6 +4,7 @@ import { chartSummary } from './chart-summary'
 import { publishChart } from './desktop-charts'
 import { chartScope } from './investment-storage'
 import { requireThat } from './contract'
+import { isLensLookup } from './context/knowledge-access-policy'
 import { importWorld, initializeWorld } from './world/publisher'
 import type { RpcContext } from '../runtime/rpc/core'
 import {
@@ -37,7 +38,6 @@ export function createWorkspaceRoom(
     rooms: () => Iterable<{ workspace: string; project: string; current: () => boolean }>
     quotes: LiveQuotes
     onKnowledgeChanged: (workspace: string) => void
-    isChatKnowledgeEnabled: (workspace: string, sessionId: string) => boolean | undefined
   }
 ) {
   const { scope, workspace, project } = access
@@ -50,6 +50,13 @@ export function createWorkspaceRoom(
     notify({ workspace, domain, revoked })
   }
   const publish = () => changed('knowledge')
+  function notifyProject(lensAlert?: boolean) {
+    for (const room of deps.rooms()) {
+      if (room.current() && room.project === project) {
+        notify({ workspace: room.workspace, domain: 'knowledge', lensAlert })
+      }
+    }
+  }
   const scopeKey = chartScope(project, workspace, access.instance, access.cwd)
   const imports = importQueue(storage, scopeKey, publish, (state) =>
     publishChart({
@@ -81,19 +88,35 @@ export function createWorkspaceRoom(
     req: KnowledgeRequest,
     live: () => boolean,
     lifetime: AbortSignal,
-    desktop: boolean
+    desktop: boolean,
+    session: string | undefined,
+    passive?: true
   ) {
     const guarded = desktopReader({ ...access, current: live }, lifetime)
+    const chatScope = session ? scope : undefined
     if (req.action === 'ingest') {
       requireThat(!desktop, 'denied')
       return imports.run(
         req,
-        (input, review, requestId) =>
-          guarded('world', (context) => importWorld(context, { input, review, requestId })),
+        (input, requestId) =>
+          guarded('world', (context) =>
+            importWorld(context, { input, requestId, chatScope, immediate: true })
+          ),
         live
       )
     }
-    return builtin(storage, scope, live, lifetime, publish).run(guarded, req, undefined, desktop)
+    const result = await builtin(storage, scope, live, lifetime, publish, session).run(
+      guarded,
+      req,
+      undefined,
+      desktop,
+      chatScope,
+      passive
+    )
+    if (desktop && req.verb === 'configure') {
+      notifyProject()
+    }
+    return result
   }
 
   async function dispatch(
@@ -102,37 +125,25 @@ export function createWorkspaceRoom(
     ctx?: RpcContext
   ) {
     const parsed = PortfolioParams.safeParse(req)
+    const caller = ctx?.orchestrationCaller
+    const cross = !!a.session && caller?.kind !== 'peer' && caller?.workspaceId !== workspace
     const live = ctx?.signal ? AbortSignal.any([signal, ctx.signal]) : signal
-    const valid = () =>
-      !live.aborted &&
-      a.current() &&
-      access.current() &&
-      (!ctx ||
-        !a.session ||
-        (a.sessionAuthenticated() &&
-          (parsed.success || deps.isChatKnowledgeEnabled(a.workspace, a.session) === true)))
+    const valid = () => !live.aborted && a.current() && access.current()
     requireThat(valid(), 'denied')
     if ('lens' in req) {
       const { executeLens } = await import('./lens-wiki/service')
       requireThat(valid(), 'denied')
       const { action } = req.lens
-      const read = [
-        'status',
-        'list',
-        'search',
-        'page.show',
-        'backlinks',
-        'check.list',
-        'check.evaluate',
-        'compare',
-        'rules.get',
-        'suggestion.list',
-        'world.imports'
-      ].includes(action)
+      const read =
+        isLensLookup(req.lens) ||
+        ['status', 'rules.get', 'suggestion.list', 'world.imports'].includes(action)
       if (!ctx && !read) {
         focused()
       }
-      const result = await executeLens(lensHost(a, live, ctx ? 'agent' : 'user', valid), req.lens)
+      const result = await executeLens(
+        { ...lensHost(a, live, ctx ? 'agent' : 'user', valid), passive: cross || undefined },
+        req.lens
+      )
       requireThat(valid(), 'denied')
       const preview =
         (action === 'import' || action === 'world.import') && req.lens.input?.previewOnly === true
@@ -144,11 +155,7 @@ export function createWorkspaceRoom(
           result.lensAlert === true
         )
         deps.onKnowledgeChanged(workspace)
-        for (const room of deps.rooms()) {
-          if (room.current() && room.project === project) {
-            notify({ workspace: room.workspace, domain: 'knowledge', lensAlert })
-          }
-        }
+        notifyProject(lensAlert)
       }
       return result
     }
@@ -167,7 +174,14 @@ export function createWorkspaceRoom(
           },
           (receipt) => bookChange(receipt, parsed.data)
         )
-      : await knowledge(KnowledgeParams.parse(req), valid, live, !ctx)
+      : await knowledge(
+          KnowledgeParams.parse(req),
+          valid,
+          live,
+          !ctx,
+          ctx && a.scope === scope && a.sessionAuthenticated() ? a.session : undefined,
+          cross || undefined
+        )
     requireThat(valid(), 'denied')
     return result
   }
@@ -199,6 +213,9 @@ export function createWorkspaceRoom(
         },
         focused()
       )
+      if (action === 'accept' && draft.operation === 'configure') {
+        notifyProject()
+      }
     }
     return { pending: domain === 'knowledge' ? await research.pending(editor) : [] }
   }

@@ -1,7 +1,16 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import { forecastPreview } from '../../../shared/loupist/forecast-history'
 import { testDecimal } from '../../../shared/loupist/decimal-check'
 import { lensCheck, type PortableDimension } from '../../../shared/loupist/lens-wiki'
 import { WorldBindingAdapter } from '../knowledge/world-binding-adapter'
@@ -60,13 +69,15 @@ function fixture() {
   const run = (
     request: LensWork['request'],
     world?: WorldBindingAdapter,
-    actor: LensWork['actor'] = 'user'
+    actor: LensWork['actor'] = 'user',
+    passive?: true
   ) =>
     runLens(
       dir,
       {
         scopeKey: 'a'.repeat(64),
         actor,
+        passive,
         request,
         world: world?.toSnapshot(),
         legacy: { scope: '', viewer: '', destination: '' }
@@ -234,4 +245,145 @@ it('uses exact signed cross-products for bounds and derived values and refuses m
     source: 'none',
     alert: false
   })
+})
+
+it('reads passive Lens snapshots without initializing or repairing the target library', () => {
+  const { run, dir } = fixture()
+  const root = join(dir, 'loupist', 'lens', 'a'.repeat(64))
+  const lookup = (request: LensWork['request']) => run(request, undefined, 'agent', true)
+  expect(run({ action: 'search', query: 'Aster' }, undefined, 'agent')).toEqual([])
+  expect(lookup({ action: 'list' })).toEqual([])
+  expect(existsSync(join(dir, 'loupist', 'lens'))).toBe(false)
+  mkdirSync(root, { recursive: true })
+  expect(lookup({ action: 'search', query: 'Aster' })).toEqual([])
+  expect(readdirSync(root)).toEqual([])
+
+  run({
+    action: 'page.create',
+    input: { id: page, kind: 'entity', title: 'Aster', body: 'Report\n## My Notes\nPrivate' }
+  })
+  rmSync(join(root, '.local'), { recursive: true })
+  rmSync(join(root, 'manifest.json'))
+  expect(lookup({ action: 'list' })).toMatchObject([{ id: page }])
+  expect(lookup({ action: 'search', query: 'Report' })).toMatchObject([{ id: page }])
+  expect(lookup({ action: 'search', query: 'Private' })).toEqual([])
+  expect(existsSync(join(root, 'manifest.json'))).toBe(false)
+  expect(existsSync(join(root, '.local'))).toBe(false)
+})
+
+it('keeps forecast reviews append-only, respects the recording cutoff and redacts exported history', () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    const { run } = fixture()
+    const id = 'thesis/opening'
+    const target = 'Open by June'
+    const start = '2025-03-01T00:00:00Z'
+    const dueAt = '2025-06-01T00:00:00Z'
+    vi.setSystemTime(new Date(start))
+    run(
+      {
+        action: 'page.create',
+        input: {
+          id,
+          kind: 'thesis',
+          title: 'Opening',
+          body: 'Schedule [^plan]',
+          citations: [
+            {
+              id: 'plan',
+              title: 'Plan',
+              quote: 'The planned opening is in May.',
+              sourceType: 'report',
+              publishedAt: start
+            }
+          ]
+        }
+      },
+      undefined,
+      'agent'
+    )
+    const add = (input: Record<string, unknown>) =>
+      run({ action: 'evolution.add', id, input }, undefined, 'agent')
+    const forecast = add({
+      summary: 'Subject to permit',
+      revision: 1,
+      citationIds: ['plan'],
+      prediction: {
+        kind: 'forecast',
+        cutoff: start,
+        dueAt,
+        estimates: [{ target, probability: 0.7 }]
+      }
+    })
+    if (!forecast || typeof forecast !== 'object' || !('id' in forecast)) {
+      throw new Error('missing forecast')
+    }
+    vi.setSystemTime(new Date('2025-06-03T00:00:00Z'))
+    run(
+      {
+        action: 'page.patch',
+        id,
+        expectedRevision: 1,
+        input: {
+          sections: [{ op: 'append', heading: 'Result', markdown: 'Status [^release]' }],
+          citations: [
+            {
+              id: 'release',
+              title: 'Update',
+              quote: 'The facility remains closed.',
+              sourceType: 'report',
+              publishedAt: dueAt
+            }
+          ]
+        }
+      },
+      undefined,
+      'agent'
+    )
+    const review = {
+      revision: 2,
+      summary: 'Still closed',
+      citationIds: ['release'],
+      prediction: {
+        kind: 'review',
+        forecastId: forecast.id,
+        observedAt: dueAt,
+        outcomes: [{ target, occurred: false }],
+        hypothesis: 'Permit delay'
+      }
+    }
+    expect(add(review)).toEqual(add(review))
+    expect(() => add({ ...review, summary: 'Changed' })).toThrow('conflict')
+    const history = { action: 'forecast.history', id } as const
+    expect(run({ ...history, input: { asOf: dueAt } }, undefined, 'agent')).toMatchObject({
+      pending: 1,
+      resolved: 0,
+      totals: [],
+      recent: [{ results: [{ target, probability: 0.7, occurred: undefined }] }]
+    })
+    expect(run(history, undefined, 'agent')).toMatchObject({
+      pending: 0,
+      resolved: 1,
+      totals: [{ target, count: 1, occurred: 0, meanProbability: 0.7 }]
+    })
+    expect(JSON.stringify(run({ action: 'export', includeHistory: true }))).not.toContain(
+      'Permit delay'
+    )
+    run({
+      action: 'page.patch',
+      id,
+      expectedRevision: 2,
+      input: { body: 'Schedule [^plan]\n## My Notes\nStatus [^release]' }
+    })
+    expect(run(history)).toMatchObject({ pending: 0, resolved: 1 })
+    expect(run(history, undefined, 'agent')).toMatchObject({ pending: 0, resolved: 0, recent: [] })
+    const shown = run({ action: 'page.show', id }, undefined, 'agent')
+    if (!shown || typeof shown !== 'object' || !('evolution' in shown)) {
+      throw new Error('missing page history')
+    }
+    expect(forecastPreview(shown.evolution, true)).toBeUndefined()
+    expect(() => add({ ...review, revision: 3, citationIds: ['plan'] })).toThrow('missing')
+  } finally {
+    vi.useRealTimers()
+  }
 })

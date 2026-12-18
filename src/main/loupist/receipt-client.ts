@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from 'node:path'
 import { getAppEnvironment, hasAppEnvironment } from '../../shared/app-lifecycle/app-environment'
 import { knowledgeReceiptWorker, spawnReceiptWorker } from './receipt-client-worker'
+import { captureActiveRpcCall } from '../runtime/rpc/callers/active-call'
 import { WorkerThreadRequestQueue } from '../worker-threads/worker-thread-request-queue'
 import type { WorkerThreadFactory } from '../worker-threads/worker-thread-transport'
 import type { ReceiptReply, ReceiptRequest, OwnerRequest } from './receipt-operations'
@@ -63,6 +64,7 @@ export class ReceiptClient {
   ) {
     this.check()
     const active = signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal
+    const withCaller = captureActiveRpcCall()
     // Once dispatched, a write may already have committed. Never retry it on a lost reply.
     const reply = await this.admit(() =>
       this.queue.dispatch(
@@ -72,7 +74,7 @@ export class ReceiptClient {
         undefined,
         true,
         false,
-        beforeDispatch
+        beforeDispatch && (() => withCaller(beforeDispatch))
       )
     )
     active.throwIfAborted()
@@ -99,12 +101,14 @@ export class ReceiptClient {
     check
   ) => {
     this.check()
+    const withCaller = captureActiveRpcCall()
+    const allowed = (permission: Permission) => withCaller(() => check(permission))
     let requestId: number | undefined
     const dispatch = () =>
       this.queue.dispatch(
         (id) => {
           requestId = id
-          this.policies.set(id, check)
+          this.policies.set(id, allowed)
           return { id, ticket, knowledge }
         },
         30_000,
@@ -112,7 +116,7 @@ export class ReceiptClient {
         undefined,
         true,
         false,
-        () => requireThat(check({ kind: 'read' }), 'denied')
+        () => requireThat(allowed({ kind: 'read' }), 'denied')
       )
     try {
       const reply = await this.admit(dispatch)

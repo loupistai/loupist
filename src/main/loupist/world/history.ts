@@ -28,7 +28,7 @@ export type PassagePin = z.infer<typeof captured>
 type Head = z.infer<typeof header>
 type Save = Extract<WorldEdit, { op: 'save' }>
 export type Reservation = { requestId: string; fingerprint: string }
-export type Change = z.infer<typeof format>['changes'][number]
+export type Change = z.infer<typeof format>['changes'][number] & { chatScope?: string }
 
 const format = lazyZodSchema(() => {
   const hash = z.string().regex(/^[a-f0-9]{64}$/)
@@ -59,7 +59,16 @@ export const journalPage = lazyZodSchema(() =>
       generation: z.int().positive(),
       seq: z.int().nonnegative(),
       sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
-      changes: format.shape.changes.max(16),
+      changes: z
+        .array(
+          format.shape.changes.element.extend({
+            chatScope: z
+              .string()
+              .regex(/^[a-f0-9]{64}$/)
+              .optional()
+          })
+        )
+        .max(16),
       pending: format.shape.pending,
       origins: z
         .array(z.array(z.enum(['clean', 'third_party_text', 'custom_connection'])).min(1))
@@ -130,6 +139,7 @@ export function evidence(destination: string, edit: Save, trace?: Trace) {
 
 type RecordHead = {
   root: string
+  chatScope?: string
   revision: WorldRevision
   importDigest?: string
 }
@@ -213,7 +223,7 @@ export function replay(destination: string, author: string, changes: Change[]) {
       ...(trace ? { proposal: describeProposal(trace, edit) } : {}),
       ...(previousRevisionId ? { previousRevisionId } : {})
     }
-    const row = { root, revision, importDigest }
+    const row = { root, revision, importDigest, chatScope: change.chatScope }
     records.set(revisionId, row)
     latest.set(root, row)
     const proposalId = trace?.proposalId

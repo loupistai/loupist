@@ -35173,6 +35173,11 @@
     }
   },
   "investment": {
+    "knowledgeHub": {
+      "chatKnowledgeLabel": "Sohbetlerde Knowledge kullan",
+      "chatKnowledgeHint": "Sohbetler burada World ve Lens verilerini kaydedip yeniden kullanabilir. Ayrıca Knowledge açık olan diğer yerel çalışma alanlarınızdaki verileri okuyabilir. Bu özelliği her sohbet için ayrı ayrı kapatabilirsiniz.",
+      "settingsFailed": "Ayar kaydedilemedi. Tekrar deneyin."
+    },
     "extraction": {
       "project": "Proje",
       "bot": "Bağımsız bot",
@@ -35228,6 +35233,27 @@
           "prompt": "Bu çalışma alanında kayıtlı portföyleri incele. Mevcut pozisyonları, dikkat çekici ağırlık veya değerleme değişimlerini, nakit bakiyelerini ve inceleme bekleyen güncellemeleri işlem önerisi vermeden yalnızca olgularla özetle."
         }
       }
+    },
+    "lens": {
+      "forecasts": {
+        "history": "Tahmin geçmişi",
+        "open": "Açık",
+        "reviewed": "İncelenen",
+        "target": "Olay",
+        "mean": "Ortalama olasılık",
+        "frequency": "Gözlenen sıklık",
+        "cutoff": "Veri kesim tarihi",
+        "due": "Son tarih",
+        "occurred": "Gerçekleşti",
+        "absent": "Gerçekleşmedi",
+        "observed": "Gözlem tarihi",
+        "hypothesis": "Hipotez",
+        "lesson": "Çıkarılan ders",
+        "more": "Eski tahminleri göster"
+      }
+    },
+    "worldCanvas": {
+      "chatAuthored": "Sohbette kaydedildi"
     }
   },
   "wslRuntimeRetired": {

@@ -1,99 +1,82 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
-import type { ChatKnowledgeState } from '../../../../shared/loupist/bridge'
+import { cn } from '@/lib/class-names'
+import { watchKnowledgeSettings, type KnowledgeSettings } from './chat-knowledge-settings'
 import { Switch } from '../ui/switch'
 
-export function ChatKnowledgeSettingsControl({
-  workspace
-}: {
-  workspace: string
-}): React.JSX.Element | null {
+export function ChatKnowledgeSettingsControl({ workspace }: { workspace: string }) {
+  return workspace ? <WorkspaceSettings key={workspace} workspace={workspace} /> : null
+}
+
+function WorkspaceSettings({ workspace }: { workspace: string }) {
   const t = useTranslate()
   const switchId = useId()
   const api = window.api?.loupist
-  const selector = workspace ? `id:${workspace}` : ''
-  const [state, setState] = useState<ChatKnowledgeState>()
-  const [busy, setBusy] = useState(false)
+  const [{ state, busy, failed }, setSettings] = useState<KnowledgeSettings>({
+    busy: false,
+    failed: false
+  })
+  const [showProgress, setShowProgress] = useState(false)
+  const settings = useRef<ReturnType<typeof watchKnowledgeSettings>>(undefined)
 
   useEffect(() => {
-    const read = api?.chatKnowledge
-    if (!api || !read || !selector) {
+    if (!busy) {
       return
     }
-    let mounted = true
-    const refresh = () => {
-      void read({ selector, action: 'get' })
-        .then((next) => {
-          if (mounted) {
-            setState(next)
-          }
-        })
-        .catch(() => {
-          if (mounted) {
-            setState(undefined)
-          }
-        })
-    }
-    refresh()
-    const unsubscribe = api.subscribe((notice) => {
-      if (notice.domain === 'knowledge' && notice.workspace === workspace) {
-        refresh()
-      }
-    })
+    const timer = setTimeout(() => setShowProgress(true), 200)
     return () => {
-      mounted = false
-      unsubscribe()
+      clearTimeout(timer)
+      setShowProgress(false)
     }
-  }, [api, selector, workspace])
+  }, [busy])
 
-  if (!api?.chatKnowledge || !selector || !state) {
+  useEffect(() => {
+    if (!api) {
+      return
+    }
+    const current = watchKnowledgeSettings(workspace, api, setSettings)
+    settings.current = current
+    return () => {
+      settings.current = undefined
+      current?.dispose()
+    }
+  }, [api, workspace])
+
+  if (!api?.chatKnowledge || !state) {
     return null
   }
 
   const label = t('investment.knowledgeHub.chatKnowledgeLabel', 'Use Knowledge in chats')
   const hint = t(
     'investment.knowledgeHub.chatKnowledgeHint',
-    'Chats can read and update World and Lens. You can turn this off in each chat.'
+    'Chats can save and reuse World and Lens entries here and read entries from your other local workspaces with Knowledge on. You can turn this off per chat.'
   )
 
-  const handleCheckedChange = (checked: boolean) => {
-    const update = api.chatKnowledge
-    if (!update || busy) {
-      return
-    }
-    const previous = state
-    setBusy(true)
-    setState({
-      ...state,
-      workspaceDefault: checked,
-      effective: state.sessionOverride ?? checked
-    })
-    void update({ selector, action: 'setWorkspaceDefault', enabled: checked })
-      .then((next) => {
-        setState(next)
-      })
-      .catch(() => {
-        setState(previous)
-      })
-      .finally(() => {
-        setBusy(false)
-      })
-  }
-
   return (
-    <div data-chat-knowledge-settings="true" className="flex items-start justify-between gap-3">
-      <label htmlFor={switchId} className="min-w-0 cursor-pointer space-y-0.5">
-        <span className="block text-2xs font-medium text-foreground">{label}</span>
-        <span className="block text-2xs text-muted-foreground">{hint}</span>
-      </label>
-      <Switch
-        id={switchId}
-        size="compact"
-        checked={state.workspaceDefault}
-        disabled={busy}
-        onCheckedChange={handleCheckedChange}
-        aria-label={label}
-      />
+    <div data-chat-knowledge-settings="true" className="space-y-2">
+      <div className="flex items-start justify-between gap-3">
+        <label htmlFor={switchId} className={cn('min-w-0 space-y-0.5', !busy && 'cursor-pointer')}>
+          <span className="block text-2xs font-medium text-foreground">{label}</span>
+          <span id={`${switchId}-hint`} className="block text-2xs text-muted-foreground">
+            {hint}
+          </span>
+        </label>
+        <Switch
+          id={switchId}
+          size="compact"
+          checked={state.workspaceDefault}
+          disabled={busy}
+          pending={busy && showProgress ? 'saving' : undefined}
+          onCheckedChange={(enabled) => void settings.current?.save(enabled)}
+          aria-label={label}
+          aria-describedby={`${switchId}-hint`}
+        />
+      </div>
+      {failed && (
+        <p role="alert" className="text-2xs text-destructive">
+          {t('investment.knowledgeHub.settingsFailed', 'Could not save this setting. Try again.')}
+        </p>
+      )}
     </div>
   )
 }

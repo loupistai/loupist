@@ -3,24 +3,40 @@ import { requireThat } from '../contract'
 import type { DatabaseSync } from 'node:sqlite'
 import type { LensPage, LensSuggestion } from '../../../shared/loupist/lens-page'
 import { digest } from './files'
+import { citationRefs } from './guards'
 import { omitUserSections } from './markdown'
+import type { LensLibrary } from './store'
 
 const key = (text: string) => text.normalize('NFKC').trim().toLowerCase()
 
-export function ensureIndex(db: DatabaseSync, pages: LensPage[]) {
+export function ensureIndex(
+  db: DatabaseSync,
+  { pages, citations }: Pick<LensLibrary, 'pages' | 'citations'>,
+  citationText = `${JSON.stringify(citations)}\n`
+) {
   db.exec('CREATE TABLE IF NOT EXISTS wiki_index (id TEXT PRIMARY KEY, fingerprint TEXT)')
-  const fingerprint = digest(JSON.stringify(pages))
+  const fingerprint = `${digest(JSON.stringify(pages))}:${digest(citationText)}`
   if (
     db.prepare("SELECT fingerprint FROM wiki_index WHERE id='v1'").get()?.fingerprint ===
     fingerprint
   ) {
     return
   }
+  rebuildIndex(db, { pages, citations }, true)
+  db.prepare("INSERT OR REPLACE INTO wiki_index VALUES ('v1',?)").run(fingerprint)
+}
+
+export function rebuildIndex(
+  db: DatabaseSync,
+  { pages, citations }: Pick<LensLibrary, 'pages' | 'citations'>,
+  includePrivate = false
+) {
   db.exec(
     'CREATE TABLE IF NOT EXISTS backlinks (source TEXT,target TEXT,private INTEGER, PRIMARY KEY(source,target,private));DELETE FROM backlinks'
   )
   const link = db.prepare('INSERT OR IGNORE INTO backlinks VALUES(?,?,?)')
-  for (const local of [false, true]) {
+  const sources = new Map(citations.map((item) => [item.id, item]))
+  for (const local of includePrivate ? [false, true] : [false]) {
     const table = local ? 'local_pages' : 'public_pages'
     db.exec(
       `CREATE VIRTUAL TABLE IF NOT EXISTS ${
@@ -39,6 +55,10 @@ export function ensureIndex(db: DatabaseSync, pages: LensPage[]) {
     }
     for (const page of visible) {
       const body = local ? page.body : omitUserSections(page.body)
+      const evidence = citationRefs(body).flatMap((id) => {
+        const item = sources.get(id)
+        return item?.pageIds.includes(page.id) ? [item.title, item.publisher, item.quote] : []
+      })
       const names = [...page.entities, ...page.peers].flatMap((ref) => [
         ref.name,
         ...(ref.aliases ?? [])
@@ -46,7 +66,7 @@ export function ensureIndex(db: DatabaseSync, pages: LensPage[]) {
       insert.run(
         page.id,
         key(page.title),
-        key([page.id, ...page.aliases, ...page.tags, ...names, body].join('\n'))
+        key([page.id, ...page.aliases, ...page.tags, ...names, body, ...evidence].join('\n'))
       )
       for (const match of body.matchAll(/\[\[([^\]#|\n]{1,512})(?:[#|][^\]\n]*)?\]\]/g)) {
         const targets = titles.get(key(match[1]))
@@ -56,7 +76,6 @@ export function ensureIndex(db: DatabaseSync, pages: LensPage[]) {
       }
     }
   }
-  db.prepare("INSERT OR REPLACE INTO wiki_index VALUES ('v1',?)").run(fingerprint)
 }
 
 export function searchPages(db: DatabaseSync, query: string, includePrivate = false): string[] {
@@ -96,7 +115,16 @@ export function listPages(
   if (action === 'search') {
     requireThat(request.query, 'invalid')
     const index = new Map(active.map((p) => [p.id, p]))
-    rows = searchPages(db, request.query, desktop).flatMap((key) => index.get(key) ?? [])
+    let matches = searchPages(db, request.query, desktop)
+    if (!matches.length && request.input?.matchWords === true) {
+      const words = [...new Set(key(request.query).split(/\s+/))]
+      if (words.length > 1 && words.length <= 8) {
+        const parts = words.map((word) => searchPages(db, word, desktop))
+        const remaining = parts.slice(1).map((ids) => new Set(ids))
+        matches = parts[0].filter((id) => remaining.every((part) => part.has(id)))
+      }
+    }
+    rows = matches.flatMap((key) => index.get(key) ?? [])
   }
   if (action === 'backlinks') {
     requireThat(head, 'missing')

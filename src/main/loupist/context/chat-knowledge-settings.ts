@@ -17,6 +17,11 @@ const ChatKnowledgeWorkspaceRecordSchema = lazyZodSchema(() =>
   z
     .object({
       defaultEnabled: z.boolean(),
+      // Read legacy records without carrying the retired setting into new writes.
+      worldReuseScope: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
       sessions: z.record(
         z.string().refine(isValidSessionOverrideKey, 'invalid_session_id'),
         z.boolean()
@@ -201,6 +206,10 @@ export function createChatKnowledgeStore(
           Buffer.from(JSON.stringify(next), 'utf8'),
           current
         )
+        const latest = cache.get(workspaceId)
+        if (latest && latest.version > written.version) {
+          return projectState(latest.record, sessionId)
+        }
         cache.set(workspaceId, { record: next, version: written.version })
         return projectState(next, sessionId)
       } catch (error) {
@@ -255,7 +264,7 @@ export function createChatKnowledgeStore(
     ): Promise<ChatKnowledgeState> {
       return mutate(
         workspaceId,
-        (record) => ({ defaultEnabled: enabled, sessions: { ...record.sessions } }),
+        (record) => ({ ...record, defaultEnabled: enabled }),
         sessionId,
         current
       )
@@ -282,7 +291,7 @@ export function createChatKnowledgeStore(
             sessions[sessionId] = enabled
           }
           return {
-            defaultEnabled: record.defaultEnabled,
+            ...record,
             sessions: pruneSessionOverrides(sessions, sessionId, isSessionRetained)
           }
         },

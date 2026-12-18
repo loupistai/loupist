@@ -161,6 +161,7 @@ export function lensHost(
 
 export function desktopReader(access: Access, signal: AbortSignal) {
   const { profile, projectId, workspace, instance, installation } = access
+  const owner = JSON.stringify(['project', projectId])
   const sessionId = key('knowledge.desktop', access.scope)
   const viewerId = key('knowledge.local.viewer', profile.id, profile.createdAt, installation)
   const epoch = randomUUID()
@@ -168,7 +169,7 @@ export function desktopReader(access: Access, signal: AbortSignal) {
     const client = workspaceKnowledgeClient()
     requireThat(client, 'missing-binary')
     const stop = new AbortController()
-    const lifetime = AbortSignal.any([stop.signal, configurationLifetime(), signal])
+    const lifetime = AbortSignal.any([stop.signal, configurationLifetime(owner), signal])
     const check = () =>
       requireThat(
         !lifetime.aborted && access.current() && workspaceKnowledgeClient() === client,
@@ -186,7 +187,7 @@ export function desktopReader(access: Access, signal: AbortSignal) {
         scope: {
           workspace,
           instance,
-          owner: JSON.stringify(['project', projectId]),
+          owner,
           viewer: JSON.stringify([profile.id, null, null, null]),
           host: 'local',
           kind: 'project',

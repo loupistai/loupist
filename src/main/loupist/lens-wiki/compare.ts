@@ -147,7 +147,7 @@ export function handleComparison(
     .min(1)
     .max(50)
     .parse(input?.peers ?? (head && [...head.entities, ...head.peers]))
-  if (desktop && input?.discover === true) {
+  if (input?.discover === true) {
     requireThat(head, 'missing')
     const dimensions = comparisonDimensions(peers, selectedChecks, world, request.mode)
     const start = z
@@ -163,7 +163,7 @@ export function handleComparison(
         world,
         request.mode,
         Date.now(),
-        true
+        desktop
       )
     }
   }

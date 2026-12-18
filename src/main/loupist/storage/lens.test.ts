@@ -124,6 +124,16 @@ it('keeps imported World collections private, untrusted and isolated across retr
     await expect(listWorldImports({ ...owner, current: () => false }, signal)).rejects.toThrow(
       'denied'
     )
+    const more = ['Cedar', 'Delta', 'Cedar'].map((name) =>
+      encodeWorldBundle({ entities: [{ key: 'a', name }], facts: [], observations: [] })
+    )
+    const results = await Promise.all(more.map((text) => importWorldBundle(owner, signal, text)))
+    expect(results.map((r) => r.imported)).toEqual([true, true, false])
+    expect((await listWorldImports(owner, signal)).map((w) => w.entities[0].name)).toEqual([
+      'Aster',
+      'Cedar',
+      'Delta'
+    ])
   } finally {
     await retireStorage(directory)
   }
@@ -210,20 +220,18 @@ it.skipIf(!binary)(
         )
         const result = await queue.run(
           { selector: 'id:fixture', requestId: randomUUID(), action: 'ingest', input: raw },
-          async (input, review) => {
+          async (input) => {
             const op = { kind: 'structured', generation, input }
             const preview = importPreview.parse(journal(op))
-            if (review) {
-              const changes = reviewedChanges(
-                input,
-                preview,
-                'viewer',
-                scope,
-                replay(scope, 'viewer', [])
-              )
-              generation = journal({ ...op, approval: { review, changes } })
-            }
-            return preview
+            const changes = reviewedChanges(
+              input,
+              preview,
+              'viewer',
+              scope,
+              replay(scope, 'viewer', [])
+            )
+            generation = journal({ ...op, approval: { review: preview.review, changes } })
+            return { ...preview, revisionIds: changes.map(({ object }) => object.revision) }
           },
           () => true
         )

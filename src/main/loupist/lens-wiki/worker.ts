@@ -1,9 +1,8 @@
-import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { DatabaseSync } from 'node:sqlite'
-import { citationId, evolutionEntry } from '../../../shared/loupist/lens-page'
+import { citationId } from '../../../shared/loupist/lens-page'
 import type { LensRequest } from '../../../shared/loupist/lens-request'
 import {
   checkDefinition,
@@ -11,22 +10,25 @@ import {
   type WorldBindingPort
 } from '../../../shared/loupist/lens-wiki'
 import { compareDecimals } from '../../../shared/loupist/decimal-check'
+import { isLensLookup } from '../context/knowledge-access-policy'
 import { requireThat } from '../contract'
 import { WorldBindingAdapter } from '../knowledge/world-binding-adapter'
 import { archivePage, resolveSuggestion } from './authoring'
 import { handleComparison } from './compare'
 import { evaluateChecks } from './checks'
 import { exportLens, importLens } from './exchange'
+import { addEvolution, readForecasts, visibleEvolution } from './forecasts'
 import { citationRefs } from './guards'
 import { lensRoot } from './files'
-import { ensureIndex, listPages } from './index'
+import { ensureIndex, listPages, rebuildIndex } from './index'
 import { authorizedLegacy, legacyDatabase, type LegacyScope } from './migration'
 import { pickDraft, author, evidence, handleRules } from './page-input'
-import { lensExists, readRules, withLens, type LensLibrary } from './store'
+import { lensExists, readLensSnapshot, readRules, withLens, type LensLibrary } from './store'
 
 export type LensWork = {
   scopeKey: string
   actor: 'agent' | 'user'
+  passive?: true
   request:
     | LensRequest
     | { action: 'worldCommit' }
@@ -95,11 +97,7 @@ function runRequest(
         .map((c) =>
           desktop ? c : { ...c, pageIds: [page.id], quote: evidence(c.quote), untrusted: true }
         )
-      const evolution = lib.evolution
-        .filter((e) => e.pageId === page.id && (desktop || e.author === 'agent'))
-        .map((e) =>
-          desktop ? e : { ...e, citationIds: e.citationIds.filter((ref) => refs.has(ref)) }
-        )
+      const evolution = visibleEvolution(lib, head, desktop)
       const bindings = [...page.entities, ...page.peers].map((ref) => {
         const binding = world.resolveEntity(ref)
         return { key: ref.key, ...(desktop ? binding : { status: binding.status }) }
@@ -127,27 +125,12 @@ function runRequest(
         'missing'
       )
       return archivePage(lib, head.id, expectedRevision, actor)
-    case 'evolution.add': {
+    case 'forecast.history':
+      requireThat(head, 'missing')
+      return readForecasts(lib, head, desktop, request)
+    case 'evolution.add':
       requireThat(head && !head.archived && !head.id.startsWith('thesis/migrated-'), 'missing')
-      const entry = evolutionEntry
-        .pick({ summary: true, citationIds: true })
-        .parse({ citationIds: [], ...input })
-      const refs = citationRefs(pickDraft(head, desktop).body)
-      requireThat(
-        entry.citationIds.every((c) => refs.includes(c)),
-        'invalid_citation'
-      )
-      const item = evolutionEntry.parse({
-        ...entry,
-        id: randomUUID(),
-        pageId: id,
-        revision: head.revision,
-        author: actor,
-        recordedAt: new Date().toISOString()
-      })
-      lib.evolution.push(item)
-      return item
-    }
+      return addEvolution(lib, head, actor, input)
     case 'suggestion.list': {
       requireThat(desktop, 'denied')
       const items = lib.suggestions.filter((s) => visible.has(s.pageId) && (!id || s.pageId === id))
@@ -248,31 +231,40 @@ export function runLens(directory: string, work: LensWork, live: () => void) {
   }
   const world = new WorldBindingAdapter(...(work.world ?? [[]]))
   try {
-    return withLens(
-      root,
-      (lib, db) => {
-        const { redirects, legacyUnavailable } = authorizedLegacy(
-          directory,
-          lib,
-          work.actor === 'user' && action !== 'worldCommit' ? work.legacy : undefined
-        )
-        if (redirects.size) {
-          ensureIndex(db, lib.pages)
+    const run = (lib: LensLibrary, db: DatabaseSync) => {
+      const { redirects, legacyUnavailable } = authorizedLegacy(
+        directory,
+        lib,
+        work.actor === 'user' && action !== 'worldCommit' ? work.legacy : undefined
+      )
+      if (redirects.size) {
+        ensureIndex(db, lib)
+      }
+      const result = runRequest(lib, db, work, world, redirects)
+      // The desktop transfers the codec's size-checked string without another JSON encoding.
+      if (action !== 'export' || work.actor !== 'user') {
+        requireThat(Buffer.byteLength(JSON.stringify(result)) <= 8 * 1024 * 1024, 'frame_too_large')
+      }
+      return action === 'status' && legacyUnavailable && result && typeof result === 'object'
+        ? { ...result, legacyUnavailable }
+        : result
+    }
+    const lookup = work.actor === 'agent' && isLensLookup(work.request)
+    requireThat(!work.passive || lookup, 'denied')
+    if (lookup && (work.passive || !lensRoot(root, false))) {
+      const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
+      const db = new DatabaseSync(':memory:')
+      try {
+        const library = readLensSnapshot(root)
+        if (action === 'search' || action === 'backlinks') {
+          rebuildIndex(db, library)
         }
-        const result = runRequest(lib, db, work, world, redirects)
-        // The desktop transfers the codec's size-checked string without another JSON encoding.
-        if (action !== 'export' || work.actor !== 'user') {
-          requireThat(
-            Buffer.byteLength(JSON.stringify(result)) <= 8 * 1024 * 1024,
-            'frame_too_large'
-          )
-        }
-        return action === 'status' && legacyUnavailable && result && typeof result === 'object'
-          ? { ...result, legacyUnavailable }
-          : result
-      },
-      live
-    )
+        return run(library, db)
+      } finally {
+        db.close()
+      }
+    }
+    return withLens(root, run, live)
   } catch (error) {
     if (error instanceof z.ZodError || error instanceof SyntaxError) {
       throw new Error(action === 'import' ? 'invalid_lens_bundle' : 'invalid_lens_request')

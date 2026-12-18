@@ -13,6 +13,7 @@ import type { desktopReader } from '../workspace-access'
 
 type Engine = Extract<KnowledgeRequest, { action: 'world' }>
 export type Draft = {
+  origin?: string
   desktop?: boolean
   id: string
   request: Engine
@@ -158,4 +159,10 @@ export async function readDesktopModelsOrStatus(
     context.check()
     return { ...(await worldProcessor.state(context)), world }
   })
+}
+
+export function describeProcessing(state: WorldProcessingState, operation: 'models' | 'status') {
+  const { world, revision, preference, automatic, status, choices } = state
+  const processing = !revision ? 'unknown' : automatic ? 'auto' : preference ? 'manual' : 'off'
+  return { world, processing, status, revision, ...(operation === 'models' && { choices }) }
 }

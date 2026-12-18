@@ -146,14 +146,33 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
 
   if (value.structured) {
     requireThat(!edit && !approvalInput, 'denied')
-    const { input, review, requestId } = value.structured
-    const operation = { kind: 'structured' as const, generation, input }
+    const { input, requestId, chatScope, immediate } = value.structured
+    let { review } = value.structured
+    const operation = { kind: 'structured' as const, generation, input, chatScope }
     const preview = importPreview.parse(journal(operation))
+    const { batch } = preview
+    // Automatic CLI imports preview and approve one generation in the same worker turn.
+    if (immediate) {
+      requireThat(
+        requestId &&
+          review === undefined &&
+          input.connector === undefined &&
+          input.rank === undefined,
+        'denied'
+      )
+      requireThat(batch.digest === createHash('sha256').update(input.raw).digest('hex'), 'stale')
+      if (!batch.chart && !batch.issues?.length && batch.figures.length) {
+        review = preview.review
+      }
+    }
     if (review !== undefined) {
-      requireThat(review === preview.review && preview.batch.figures.length > 0, 'stale')
+      requireThat(review === preview.review && batch.figures.length > 0, 'stale')
       const changes = reviewedChanges(input, preview, author, destination, history, requestId)
       verify()
-      if (!changes.every(({ edit }) => history.receipts.has(edit.requestId))) {
+      const replayed = changes.every(({ edit }) => history.receipts.has(edit.requestId))
+      if (replayed) {
+        retain()
+      } else {
         requireThat(
           journal({ ...operation, approval: { review, changes } }) === generation + 1,
           'conflict'
@@ -161,6 +180,7 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
       }
       return {
         revisions: [],
+        ...(replayed ? { replayed } : {}),
         preview: { ...preview, revisionIds: changes.map(({ object }) => object.revision) }
       }
     }
@@ -168,19 +188,19 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
     return { revisions: [], preview }
   }
   let receipt: AuthorResult['receipt']
+  const previous = edit && history.receipts.get(edit.requestId)
   if (edit) {
-    const previous = history.receipts.get(edit.requestId)
     if (previous) {
       requireThat(
         same(previous.edit, edit) && previous.proposalId === approvalInput?.proposalId,
         'conflict'
       )
     } else {
+      requireThat(
+        value.expectedRevision === undefined || value.expectedRevision === history.records.size,
+        'stale'
+      )
       history.check(edit)
-      if (edit.op === 'save' && edit.previousRevisionId) {
-        // Text edits cannot carry a structured observation's measurement and source provenance.
-        requireThat(!history.records.get(edit.previousRevisionId)?.importDigest, 'denied')
-      }
       const trace = approvalInput?.trace
       if (approvalInput) {
         requireThat(
@@ -196,7 +216,17 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
           verify,
           live
         )
-        verifyProposal(actor, snapshot, trace, edit, reviewHead())
+        const currentHead = reviewHead()
+        if (
+          value.freshExtraction &&
+          value.expectedRevision === undefined &&
+          !edit.previousRevisionId &&
+          trace.requestId === edit.requestId &&
+          trace.proposalId === edit.requestId
+        ) {
+          trace.head = currentHead
+        }
+        verifyProposal(actor, snapshot, trace, edit, currentHead)
         history.checkTrace(trace, edit)
       }
       const fingerprint = trace
@@ -205,7 +235,7 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
       let capture
       if (edit.op === 'save') {
         const { object, selection } = evidence(destination, edit, trace)
-        capture = { restricted: value.restricted === true, object, selection }
+        capture = { object, selection }
       }
       const change = {
         author,
@@ -216,6 +246,7 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
       const next = completedImport.parse(
         journal({
           kind: 'commit',
+          chatScope: value.chatScope,
           restricted: value.restricted === true,
           generation,
           stamp,
@@ -240,8 +271,17 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
   retain()
   return {
     origins,
+    ...(value.chatScope &&
+      !edit && {
+        reusable: Array.from(history.records.values()).flatMap(({ revision, chatScope }) =>
+          chatScope === value.chatScope && revision.available && revision.current
+            ? [revision.revisionId]
+            : []
+        )
+      }),
     reviewHead: reviewHead(),
     revisions: Array.from(history.records.values(), ({ revision }) => revision).toReversed(),
+    ...(previous ? { replayed: true } : {}),
     ...(receipt ? { receipt } : {})
   }
 }

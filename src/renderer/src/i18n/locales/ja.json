@@ -35173,6 +35173,11 @@
     }
   },
   "investment": {
+    "knowledgeHub": {
+      "chatKnowledgeLabel": "チャットで Knowledge を使う",
+      "chatKnowledgeHint": "チャットでこのワークスペースの World と Lens に情報を保存し、再利用できます。Knowledge がオンの他のローカルワークスペースの情報も参照できます。チャットごとにオフにできます。",
+      "settingsFailed": "設定を保存できませんでした。もう一度お試しください。"
+    },
     "extraction": {
       "project": "プロジェクト",
       "bot": "独立したボット",
@@ -35228,6 +35233,27 @@
           "prompt": "このワークスペースに記録されたポートフォリオを確認してください。現在の保有銘柄、顕著な比率や評価額の変動、現金残高、承認待ちの更新を、取引を推奨せず事実のみ要約してください。"
         }
       }
+    },
+    "lens": {
+      "forecasts": {
+        "history": "予測履歴",
+        "open": "未検証",
+        "reviewed": "検証済み",
+        "target": "予測対象",
+        "mean": "平均予測確率",
+        "frequency": "実際の発生率",
+        "cutoff": "情報の基準日時",
+        "due": "予測期限",
+        "occurred": "発生",
+        "absent": "発生せず",
+        "observed": "観測日時",
+        "hypothesis": "仮説",
+        "lesson": "教訓",
+        "more": "過去の予測をさらに表示"
+      }
+    },
+    "worldCanvas": {
+      "chatAuthored": "チャットで保存"
     }
   },
   "wslRuntimeRetired": {

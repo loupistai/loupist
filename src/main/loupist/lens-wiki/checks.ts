@@ -73,7 +73,7 @@ export function read(
   let selected: BoundObservation[] = []
   let latest = -Infinity
   for (const row of world.getObservations(entity.localWorldId, dimension)) {
-    if (!matches(row.dimension, dimension)) {
+    if (!matches(row.dimension, dimension) || Date.parse(row.observedAt) > now) {
       continue
     }
     const cut = end(row.period)
@@ -148,6 +148,8 @@ export function evaluateCheck(check: LensCheck, world: WorldBindingPort, now = D
   if (b && !sameUnit(a.dimension, b.dimension)) {
     return unbound
   }
+  const requireSamePeriod =
+    a.dimension.periodSelector.mode === 'latest' && b?.dimension.periodSelector.mode === 'latest'
   const left = read(world, a, now)
   const right = b && read(world, b, now)
   if (left === 'ambiguous' || right === 'ambiguous') {
@@ -155,9 +157,14 @@ export function evaluateCheck(check: LensCheck, world: WorldBindingPort, now = D
   }
   if (!left || (b && !right)) {
     const saved = check.lastSnapshot
-    return saved
+    return saved &&
+      Date.parse(saved.observedAt) <= now &&
+      (!requireSamePeriod || saved.period === saved.rightPeriod)
       ? { state: saved.state, source: 'offline', snapshot: saved, alert: false }
       : unbound
+  }
+  if (requireSamePeriod && left.period !== right?.period) {
+    return unbound
   }
   const observedAt =
     right && Date.parse(right.observedAt) < Date.parse(left.observedAt)

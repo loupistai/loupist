@@ -17,7 +17,12 @@ export type WorldSubject = {
   observations: BoundObservation[]
 }
 
-export async function worldHits(access: Access, signal: AbortSignal, desktop: boolean) {
+export async function worldHits(
+  access: Access,
+  signal: AbortSignal,
+  desktop: boolean,
+  chatScope?: string
+) {
   requireThat(access.current() && !signal.aborted, 'denied')
   try {
     await lstat(join(access.directory, 'loupist', 'knowledge-v1.sqlite'))
@@ -28,13 +33,14 @@ export async function worldHits(access: Access, signal: AbortSignal, desktop: bo
     throw error
   }
   const workspace = await import('../workspace-access')
-  return authorizedWorldHits(workspace.desktopReader(access, signal), signal, desktop)
+  return authorizedWorldHits(workspace.desktopReader(access, signal), signal, desktop, chatScope)
 }
 
 export async function authorizedWorldHits(
   reader: ReturnType<typeof desktopReader>,
   signal: AbortSignal,
-  desktop: boolean
+  desktop: boolean,
+  chatScope?: string
 ) {
   return reader('world', async (ctx) => {
     const rows: WorldHit[] = []
@@ -44,7 +50,12 @@ export async function authorizedWorldHits(
       const request = { mode: 'neighborhood' as const, limit: 150, cursor, generation }
       const { page } = await authorized(
         ctx,
-        { scope: ctx.scope, purpose: 'graph', passive: true, retrieval: { request, desktop } },
+        {
+          scope: ctx.scope,
+          purpose: 'graph',
+          passive: true,
+          retrieval: { request, desktop, chatScope }
+        },
         signal
       )
       ctx.check()
@@ -126,7 +137,7 @@ function extendIdentifiers(
   }
 }
 
-export function projectWorld(hits: readonly WorldHit[], desktop: boolean) {
+export function projectWorld(hits: readonly WorldHit[], includeLocal: boolean) {
   const subjects = new Map<string, WorldSubject>()
   const facts: ImportedWorld['facts'] = []
   function alias(ref: EntityRef, name: string) {
@@ -151,7 +162,7 @@ export function projectWorld(hits: readonly WorldHit[], desktop: boolean) {
   }
   for (const hit of hits) {
     const hidden = restricted(hit.originTaintJson)
-    if (!desktop && hidden) {
+    if (!includeLocal && hidden) {
       continue
     }
     const { excerpt, title, recordedAt, relation, observation } = hit
@@ -160,7 +171,7 @@ export function projectWorld(hits: readonly WorldHit[], desktop: boolean) {
       'invalid_witness'
     )
     const name = observation && hit.rawRow?.find((field) => field.name === 'entity')?.value
-    const subject = enroll(hit.fromId, name || hit.from)
+    const subject = enroll(hit.fromId, name || hit.citation.cell?.subjectName || hit.from)
     if (!observation) {
       const target = hit.toId ? { to: enroll(hit.toId, hit.to).ref.key } : { object: hit.to }
       facts.push({

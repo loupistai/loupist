@@ -35173,6 +35173,11 @@
     }
   },
   "investment": {
+    "knowledgeHub": {
+      "chatKnowledgeLabel": "在對話中使用 Knowledge",
+      "chatKnowledgeHint": "對話可以在此工作區儲存並重複使用 World 和 Lens 的記錄，也可以查閱你已開啟 Knowledge 的其他本機工作區中的記錄。你可以在各個對話中單獨關閉此功能。",
+      "settingsFailed": "無法儲存此設定。請再試一次。"
+    },
     "extraction": {
       "project": "專案",
       "bot": "獨立機器人",
@@ -35228,6 +35233,27 @@
           "prompt": "檢視此工作區記錄的投資組合。僅陳述事實，摘要目前部位、顯著的權重或估值變化、現金餘額以及待審核的更新，切勿建議交易。"
         }
       }
+    },
+    "lens": {
+      "forecasts": {
+        "history": "預測紀錄",
+        "open": "待檢視",
+        "reviewed": "已檢視",
+        "target": "預測目標",
+        "mean": "平均預測機率",
+        "frequency": "實際發生率",
+        "cutoff": "資訊截止時間",
+        "due": "預測到期時間",
+        "occurred": "已發生",
+        "absent": "未發生",
+        "observed": "觀察時間",
+        "hypothesis": "假設",
+        "lesson": "心得",
+        "more": "顯示更早的預測"
+      }
+    },
+    "worldCanvas": {
+      "chatAuthored": "在聊天中儲存"
     }
   },
   "wslRuntimeRetired": {

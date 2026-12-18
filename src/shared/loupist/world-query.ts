@@ -22,7 +22,9 @@ export const worldPage = lazyZodSchema(() => {
   const hash = z.string().regex(/^[0-9a-f]{64}$/)
   const count = z.int().nonnegative()
   const rank = z.literal([10, 15, 20, 30, 40, 50])
-  const originTaintJson = z.array(z.enum(['clean', 'third_party_text', 'custom_connection'])).min(1)
+  const originTaintJson = z
+    .array(z.enum(['clean', 'third_party_text', 'custom_connection', 'chat_authored']))
+    .min(1)
   const ref = z.strictObject({ revisionId: hash, recordedAt: z.iso.datetime() })
   const citation = z.strictObject({
     revisionId: hash,
@@ -36,6 +38,7 @@ export const worldPage = lazyZodSchema(() => {
         byteEnd: count,
         row: count,
         pointer: z.string(),
+        subjectName: z.string().optional(),
         label: z.string().optional(),
         instrument: z.string().optional(),
         shareClass: z.string().nullable().optional()

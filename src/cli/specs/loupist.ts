@@ -34,6 +34,12 @@ function summary(path: string, verb: string) {
   if (path.startsWith('portfolio ')) {
     return portfolioHelp[verb]
   }
+  if (path === 'knowledge recall') {
+    return 'Find World relationships and Lens pages with source excerpts. Use --library world or lens to search only one.'
+  }
+  if (path === 'knowledge record') {
+    return 'Save one source to World, Lens or both. Each item has a separate receipt. Reuse --request-id only for an identical retry.'
+  }
   if (path === 'knowledge ingest') {
     return 'Save eligible CSV or JSON findings to World. Price series create a separate chart.'
   }
@@ -85,17 +91,18 @@ function command(
   position?: string,
   input = false
 ): CommandSpec {
-  const program = path.includes(' program ')
+  const acceptsRequestId = !path.includes(' program ') && path !== 'knowledge recall'
   const canMark = path === 'portfolio ingest' || path === 'portfolio stream'
   const flags = [
     'workspace',
-    ...(program ? [] : ['request-id']),
+    ...(acceptsRequestId ? ['request-id'] : []),
     ...values,
     ...(position ? [position] : [])
   ]
   const booleanFlags = [
     ...(input ? ['stdin'] : []),
     ...(canMark ? ['marks-only'] : []),
+    ...(path === 'knowledge recall' ? ['brief'] : []),
     ...(path === 'portfolio list' ? ['pending'] : [])
   ]
   const verb = path.split(' ').at(-1)!
@@ -108,11 +115,14 @@ function command(
       position && `<${position}>`,
       input && '--stdin',
       canMark && '[--marks-only]',
+      path === 'knowledge recall' && '[--brief]',
       ...values.map((name) =>
         requiredFlag(path, name) ? `--${name} <value>` : `[--${name} <value>]`
       ),
       path === 'portfolio list' && '[--pending]',
-      program ? '[--workspace <id>] [--json]' : '[--workspace <id>] [--request-id <id>] [--json]'
+      '[--workspace <id>]',
+      acceptsRequestId && '[--request-id <id>]',
+      '[--json]'
     ]
       .filter(Boolean)
       .join(' '),
@@ -156,7 +166,8 @@ function command(
       'ingest',
       'stream',
       'rename',
-      'propose'
+      'propose',
+      'record'
     ].includes(verb)
   }
 }
@@ -238,6 +249,8 @@ export const workspaceCommands = [
   command('portfolio apply', ['expected-revision'], 'proposal-id'),
   command('portfolio discard', [], 'proposal-id'),
   command('portfolio undo', ['book', 'expected-revision']),
+  command('knowledge recall', ['library'], 'query'),
+  command('knowledge record', [], undefined, true),
   command('knowledge ingest', [], undefined, true),
   ...worldCommands([
     'list',

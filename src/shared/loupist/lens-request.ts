@@ -16,6 +16,7 @@ export const lensRequest = lazyZodSchema(() =>
       'check.list',
       'check.upsert',
       'check.remove',
+      'forecast.history',
       'check.evaluate',
       'compare',
       'rules.get',

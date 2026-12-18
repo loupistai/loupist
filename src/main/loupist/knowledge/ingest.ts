@@ -8,11 +8,8 @@ import type { StorageClient } from '../storage/client'
 import { journalRequestId } from '../world/structured'
 import { priceImport } from './price-import'
 
-type ProcessImport = (
-  input: StructuredInput,
-  review?: string,
-  requestId?: string
-) => Promise<ImportPreview & { revisionIds?: string[] }>
+type ImportResult = ImportPreview & { revisionIds?: string[]; replayed?: true }
+type ProcessImport = (input: StructuredInput, requestId: string) => Promise<ImportResult>
 
 export function importQueue(
   storage: StorageClient,
@@ -46,13 +43,15 @@ export function importQueue(
     requireThat(!active.has(id), 'busy')
     active.add(id)
     const check = () => requireThat(current() && active.has(id), 'denied')
-    const finish = (receipt: object) => {
+    const finish = (receipt: object, replayed?: true) => {
       completed.set(id, { digest, receipt, expires: Date.now() + 900000 })
-      notify()
+      if (!replayed) {
+        notify()
+      }
       return receipt
     }
     try {
-      const preview = priceImport(input, digest) ?? (await process(input))
+      const preview: ImportResult = priceImport(input, digest) ?? (await process(input, id))
       check()
       requireThat(preview.batch.digest === digest, 'stale')
       const { chart, figures, identityReview, issues } = preview.batch
@@ -67,7 +66,7 @@ export function importQueue(
             ? `No rows saved. Check row ${first.row}. ${first.reason}`
             : identityReview.length
               ? 'No rows saved. Check the company name, identifiers and listing qualifiers in the source.'
-              : 'No rows saved. Check the original headers, periods, metrics, values and units against loupist skills get loupist-research.'
+              : 'No rows saved. Check the original headers, periods, metrics, values and units against loupist skills get loupist-research --reference imports.'
         }
       }
       if (chart) {
@@ -87,16 +86,15 @@ export function importQueue(
         chartChanged?.(state)
         return finish({ status: 'committed', digest, chartId: state.objectRef.id })
       }
-      const result = await process(input, preview.review, id)
-      check()
-      requireThat(result.review === preview.review, 'stale')
-      return finish({
+      requireThat(preview.revisionIds?.length === figures.length, 'unavailable')
+      const receipt = {
         status: 'committed',
         digest,
-        revisionIds: result.revisionIds,
+        revisionIds: preview.revisionIds,
         saved: figures.length,
-        conflicts: result.conflicts.filter(Boolean).length
-      })
+        conflicts: preview.conflicts.filter(Boolean).length
+      }
+      return finish(receipt, preview.replayed)
     } finally {
       active.delete(id)
     }

@@ -78,6 +78,11 @@ const WATCH_HELP: Record<string, string> = {
 
 const KNOWLEDGE_HELP: Record<string, string> = {
   workspace: PROGRAM_FLAG_HELP.workspace,
+  'as-of': '--as-of <timestamp>    Include records available by this ISO timestamp',
+  target: '--target <label>       Match a forecast target exactly',
+  brief: '--brief                Preview fewer World hits and Lens sections without Lens quotes',
+  library: '--library <name>       Search only world or lens',
+  'request-id': '--request-id <id>      Reuse this ID only for an identical retry',
   agent: '--agent <id>           Processing agent returned by world models',
   model: '--model <option>       Model option for that processing agent',
   effort: '--effort <level>       Reasoning effort supported by this processing model',
@@ -107,6 +112,9 @@ export function loupistFlagHelp(command: string, flag: string): string | undefin
   }
   if (command.startsWith('watchlist ')) {
     return WATCH_HELP[flag]
+  }
+  if (command === 'lens forecast history' && flag === 'brief') {
+    return '--brief                Show totals by target and the latest review'
   }
   if (/^(knowledge|world|lens) /.test(command)) {
     return KNOWLEDGE_HELP[flag]

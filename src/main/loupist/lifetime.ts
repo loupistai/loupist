@@ -2,21 +2,26 @@ import { shutdownProfileReceipts } from './receipt-client'
 
 const lifetime = new AbortController()
 export const desktopKnowledgeSignal = lifetime.signal
-const pending = new Set<Promise<unknown>>()
+const pending = new Map<string, Set<Promise<unknown>>>()
 
-export async function runDesktopKnowledge<T>(start: () => Promise<T>) {
+export async function runDesktopKnowledge<T>(owner: string, start: () => Promise<T>) {
   desktopKnowledgeSignal.throwIfAborted()
-  if (pending.size >= 32) {
+  const turns = pending.get(owner) ?? new Set<Promise<unknown>>()
+  if (turns.size >= 32) {
     throw new Error('unavailable')
   }
   const work = Promise.resolve().then(start)
-  pending.add(work)
+  turns.add(work)
+  pending.set(owner, turns)
   try {
     const result = await work
     desktopKnowledgeSignal.throwIfAborted()
     return result
   } finally {
-    pending.delete(work)
+    turns.delete(work)
+    if (turns.size === 0) {
+      pending.delete(owner)
+    }
   }
 }
 
@@ -31,7 +36,8 @@ export function ownDesktopAssets(close: () => Promise<void>) {
 }
 async function retire() {
   lifetime.abort()
-  await Promise.all([assets?.(), shutdownProfileReceipts(), Promise.allSettled(pending)])
+  const work = Array.from(pending.values(), (turns) => Promise.allSettled(turns))
+  await Promise.all([assets?.(), shutdownProfileReceipts(), ...work])
   assets = undefined
 }
 export function shutdownLoupist() {

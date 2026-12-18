@@ -95,6 +95,9 @@ export function formatCliError(error: unknown, context: CliErrorContext = {}): s
       nextStepsFromData(mergeContextRecovery(errorData(error), selector))
     )
   }
+  if (error instanceof RuntimeClientError && error.code === 'knowledge_record_incomplete') {
+    return `${message}\n${JSON.stringify(error.data, null, 2)}`
+  }
   if (error instanceof RuntimeClientError && error.code === 'runtime_unavailable') {
     if (hasOrchestrationRequestId(error.data)) {
       return message

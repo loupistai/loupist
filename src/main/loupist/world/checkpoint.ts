@@ -20,7 +20,7 @@ export function checkedHistory(
   head: Manifest,
   journal: (operation: JournalOperation) => unknown
 ) {
-  const session = turn.session ?? turn.native
+  const session = turn.native
   const cache = checkpoints.get(session) ?? new Map<string, Checkpoint>()
   checkpoints.set(session, cache)
   const { identity } = turn

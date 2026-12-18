@@ -12,7 +12,14 @@ import {
 import type { LensLibrary } from './store'
 import { digest } from './files'
 import { citationRefs, guardEvidence } from './guards'
-import { changesHumanText, mergeText, omitUserSections, restoreUserSections } from './markdown'
+import {
+  changesHumanText,
+  mergeAppend,
+  mergeText,
+  omitUserSections,
+  restoreUserSections,
+  type SectionPatch
+} from './markdown'
 
 type Actor = 'agent' | 'user'
 
@@ -47,10 +54,19 @@ function mergeDraft(
   history: LensPage[],
   base: LensPage,
   head: LensPage,
-  draft: PageDraft
+  draft: PageDraft,
+  append?: SectionPatch
 ): PageDraft | undefined {
+  const original = omitUserSections(base.body)
   const current = omitUserSections(head.body)
-  const next = mergeText(omitUserSections(base.body), current, draft.body)
+  let next = mergeText(original, current, draft.body)
+  if (
+    next === undefined &&
+    append &&
+    history.every((p) => p.revision <= base.revision || p.updatedBy === 'agent')
+  ) {
+    next = mergeAppend(original, current, append)
+  }
   if (next === undefined || changesHumanText(history, next)) {
     return
   }
@@ -79,7 +95,8 @@ export function savePage(
   citations: CitationSnapshot[],
   actor: Actor,
   userInstructed = false,
-  summary = ''
+  summary = '',
+  append?: SectionPatch
 ) {
   const history = library.revisions.filter((p) => p.id === draft.id)
   const head = library.pages.find((p) => p.id === draft.id)
@@ -100,7 +117,7 @@ export function savePage(
   const merged = !!head && head.revision !== expectedRevision
   let candidate = draft
   if (agent && head && base) {
-    const safe = mergeDraft(history, base, head, draft)
+    const safe = mergeDraft(history, base, head, draft, append)
     const references = safe && citationRefs(safe.body)
     if (
       !safe ||

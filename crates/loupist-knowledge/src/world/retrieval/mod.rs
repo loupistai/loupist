@@ -6,9 +6,9 @@ mod search;
 mod tests;
 
 use crate::{
-    belief::{TaintClass, Trust},
+    belief::{AuthorityTier, TaintClass, Trust},
     digest,
-    journal::parse_pin,
+    journal::{parse_pin, revision_access, Visibility},
     scope::Session,
     Error, ObservationRecord, Result,
 };
@@ -18,7 +18,7 @@ use search::Index;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     sync::Arc,
 };
 
@@ -88,6 +88,14 @@ struct Citation {
     cell: Option<Value>,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Origin {
+    ChatAuthored,
+    #[serde(untagged)]
+    Source(TaintClass),
+}
+
 struct Fact {
     span: String,
     citation: Citation,
@@ -102,12 +110,36 @@ struct Fact {
     excerpt: String,
     aliases: Vec<String>,
     observation: Option<ObservationRecord>,
-    trust: Trust,
+    rank: AuthorityTier,
+    origins: BTreeSet<Origin>,
     checksum: String,
 }
 
 type Facts = BTreeMap<i64, Fact>;
 type Head = ((i64, i64), i64, i64);
+
+#[derive(PartialEq)]
+enum Reader {
+    Desktop,
+    Chat(String),
+    Public,
+}
+
+impl Reader {
+    fn origins(&self, visibility: Visibility<'_>, trust: Trust) -> Option<BTreeSet<Origin>> {
+        match visibility {
+            Visibility::ChatAuthored(owner) => {
+                if *self == Self::Desktop || matches!(self, Self::Chat(scope) if scope == owner) {
+                    Some(BTreeSet::from([Origin::ChatAuthored]))
+                } else {
+                    None
+                }
+            }
+            Visibility::Private if *self != Self::Desktop => None,
+            _ => Some(trust.origins.into_iter().map(Origin::Source).collect()),
+        }
+    }
+}
 
 #[derive(PartialEq)]
 struct Cut {
@@ -116,7 +148,7 @@ struct Cut {
     scope: String,
     destination: String,
     config: (i64, i64),
-    desktop: bool,
+    reader: Reader,
     as_of: Option<i64>,
     valid_at: Option<i64>,
 }
@@ -152,7 +184,7 @@ impl Cache {
         session: &Session<'_>,
         destination: &str,
         (config, sequence, generation): Head,
-        desktop: bool,
+        (desktop, chat_scope): (bool, Option<String>),
         request: Request,
         live: &impl Fn() -> bool,
     ) -> Result<Value> {
@@ -163,7 +195,11 @@ impl Cache {
             scope: session.scope.clone(),
             destination: destination.into(),
             config,
-            desktop,
+            reader: match (desktop, chat_scope) {
+                (true, _) => Reader::Desktop,
+                (_, Some(scope)) if request.as_of.is_none() => Reader::Chat(scope),
+                _ => Reader::Public,
+            },
             as_of: request.as_of.as_deref().map(micros).transpose()?,
             valid_at: request.valid_at.as_deref().map(micros).transpose()?,
         };
@@ -240,7 +276,7 @@ impl Cut {
             if change["author"] != s.ctx.viewer_id {
                 return Err(Error::Denied);
             }
-            if self.desktop {
+            if self.reader == Reader::Desktop {
                 if let Some(raw) = change["importSource"].as_str() {
                     batch = crate::ingest::SourceRows::read(raw)
                         .filter(|_| change["figure"]["digest"] == digest(raw.as_bytes()))
@@ -270,10 +306,7 @@ impl Cut {
             // An inaccessible successor must still shadow the old assertion.
             heads.remove(&root);
             restricted.remove(&root);
-            let mut trust = Trust::stored_or_restricted(
-                row.get::<_, Option<String>>(6)?.as_deref(),
-                row.get(7)?,
-            );
+            let stored = Trust::stored(row.get::<_, Option<String>>(6)?.as_deref(), row.get(7)?);
             let pin = parse_pin(&change["pin"])?;
             if pin.object.revision != revision
                 || pin.object.author_route(pin.selection)? != pin.route_id
@@ -286,7 +319,16 @@ impl Cut {
                 Err(Error::Denied | Error::Missing | Error::Unavailable) => continue,
                 Err(e) => return Err(e),
             }
-            trust.include(&s.trust(&pin.object)?);
+            let (trust, visibility) =
+                revision_access(&change, stored, s.stored_trust(&pin.object)?);
+            let rank = trust.rank;
+            let Some(origins) = self.reader.origins(visibility, trust) else {
+                restricted.insert(
+                    root,
+                    json!({"revisionId":revision,"recordedAt":recorded_at}),
+                );
+                continue;
+            };
             let record = &change["figure"]["record"];
             let mut cell = None;
             let mut raw_row = None;
@@ -329,6 +371,9 @@ impl Cut {
                     "row":record["row"],"pointer":record["pointer"],"label":record["label"],
                     "shareClass":class
                 });
+                if subject["name"] != edit["from"] {
+                    source_cell["subjectName"] = subject["name"].clone();
+                }
                 if let Some(category) = subject["assets"][0][1]["instrument"]["category"].as_str() {
                     source_cell["instrument"] = json!(category);
                 }
@@ -348,13 +393,6 @@ impl Cut {
             } else {
                 None
             };
-            if !self.desktop && trust.origins.contains(&TaintClass::CustomConnection) {
-                restricted.insert(
-                    root,
-                    json!({"revisionId":revision,"recordedAt":recorded_at}),
-                );
-                continue;
-            }
             let (byte_start, byte_end) = (pin.selection.start, pin.selection.end);
             let excerpt = field(edit, "source")?
                 .get(byte_start as usize..byte_end as usize)
@@ -365,6 +403,8 @@ impl Cut {
                 (
                     seq,
                     Fact {
+                        origins,
+                        rank,
                         span: match &cell {
                             Some(c) => crate::json(c)?,
                             None => format!("{}:{byte_start}:{byte_end}", pin.digest),
@@ -387,7 +427,6 @@ impl Cut {
                         excerpt,
                         aliases,
                         observation,
-                        trust,
                         checksum,
                     },
                 ),

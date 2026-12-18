@@ -4,7 +4,7 @@ import { link, lstat, open, unlink } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { rawInput } from '../../shared/loupist/input'
 import { LensParams } from '../../shared/rpc-contract/loupist-params'
-import { getOptionalStringFlag } from '../arguments/flags'
+import { getOptionalStringFlag, getPresentStringFlag } from '../arguments/flags'
 import type { CommandSpec } from '../discovery/command-spec'
 import type { HandlerContext } from '../dispatch/dispatch'
 import { RuntimeClientError } from '../runtime/connection/types'
@@ -94,7 +94,7 @@ export async function runWikiCommand(
     lens: {
       action,
       id: flag('id') ?? flag('page'),
-      query: flag('query'),
+      query: flag('query') ?? getPresentStringFlag(flags, 'target'),
       tag: flag('tag'),
       kind: flag('kind'),
       limit: flags.has('limit') ? Number(flag('limit')) : undefined,
@@ -102,7 +102,12 @@ export async function runWikiCommand(
       expectedRevision: flags.has('expected-revision')
         ? Number(flag('expected-revision'))
         : undefined,
-      input: flags.has('stdin') ? await readObject() : undefined,
+      input:
+        action === 'forecast.history'
+          ? { asOf: getPresentStringFlag(flags, 'as-of'), brief: flags.has('brief') }
+          : flags.has('stdin')
+            ? await readObject()
+            : undefined,
       bundle: file ? await bundleText(resolve(cwd, file)) : undefined
     }
   })

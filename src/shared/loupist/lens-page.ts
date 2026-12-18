@@ -80,6 +80,38 @@ export const citationSnapshot = lazyZodSchema(() =>
   })
 )
 
+const prediction = lazyZodSchema(() => {
+  const instant = z.iso.datetime({ offset: true })
+  const target = label(256)
+  const distinct = (rows: { target: string }[]) =>
+    new Set(rows.map((row) => row.target)).size === rows.length
+  return z.discriminatedUnion('kind', [
+    z.strictObject({
+      kind: z.literal('forecast'),
+      cutoff: instant,
+      dueAt: instant,
+      estimates: z
+        .array(z.strictObject({ target, probability: z.number().min(0).max(1) }))
+        .min(1)
+        .max(32)
+        .refine(distinct)
+    }),
+    z.strictObject({
+      kind: z.literal('review'),
+      forecastId: citationId,
+      replaces: citationId.optional(),
+      observedAt: instant,
+      outcomes: z
+        .array(z.strictObject({ target, occurred: z.boolean() }))
+        .min(1)
+        .max(32)
+        .refine(distinct),
+      hypothesis: label(512).nullable(),
+      lesson: label(512).optional()
+    })
+  ])
+})
+
 export const evolutionEntry = lazyZodSchema(() =>
   z.strictObject({
     id: citationId,
@@ -87,9 +119,11 @@ export const evolutionEntry = lazyZodSchema(() =>
     recordedAt: z.iso.datetime(),
     author: z.enum(authors),
     summary: utf8(2048),
-    citationIds: z.array(citationId).max(128),
+    // Automatic revision entries can reference the entire 128 KiB page.
+    citationIds: z.array(citationId).max(32768),
     revision: z.int().positive(),
-    merged: z.boolean().optional()
+    merged: z.boolean().optional(),
+    prediction: prediction.optional()
   })
 )
 

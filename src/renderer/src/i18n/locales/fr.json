@@ -35809,6 +35809,11 @@
     }
   },
   "investment": {
+    "knowledgeHub": {
+      "chatKnowledgeLabel": "Utiliser Knowledge dans les discussions",
+      "chatKnowledgeHint": "Les discussions peuvent enregistrer et réutiliser des données de World et Lens ici et consulter celles de vos autres espaces de travail locaux où Knowledge est activé. Vous pouvez désactiver cette option pour chaque discussion.",
+      "settingsFailed": "Impossible d’enregistrer ce paramètre. Réessayez."
+    },
     "extraction": {
       "project": "Projet",
       "bot": "Bot autonome",
@@ -35864,6 +35869,27 @@
           "prompt": "Examinez les portefeuilles enregistrés dans cet espace de travail. Résumez les positions actuelles, les variations notables de pondération ou de valorisation, les soldes de trésorerie et les mises à jour en attente d’examen. Rapportez uniquement les faits sans recommander d’opérations."
         }
       }
+    },
+    "lens": {
+      "forecasts": {
+        "history": "Historique des prévisions",
+        "open": "En attente",
+        "reviewed": "Vérifiées",
+        "target": "Événement",
+        "mean": "Probabilité moyenne",
+        "frequency": "Fréquence observée",
+        "cutoff": "Données au",
+        "due": "Échéance",
+        "occurred": "Réalisé",
+        "absent": "Non réalisé",
+        "observed": "Observation du",
+        "hypothesis": "Hypothèse",
+        "lesson": "Enseignement",
+        "more": "Afficher les prévisions antérieures"
+      }
+    },
+    "worldCanvas": {
+      "chatAuthored": "Enregistré dans le chat"
     }
   },
   "wslRuntimeRetired": {

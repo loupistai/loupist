@@ -195,6 +195,11 @@ function InspectorDetail({
               })}
             </Badge>
           ) : null}
+          {viewModel.taint.hasChatEvidence ? (
+            <Badge variant="compactMuted">
+              {t('investment.worldCanvas.chatAuthored', 'Saved in chat')}
+            </Badge>
+          ) : null}
           {viewModel.taint.hasCustomConnector ? (
             <Badge variant="compactOutline">
               <ShieldAlert className="size-3" />

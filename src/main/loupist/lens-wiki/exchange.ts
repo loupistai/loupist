@@ -137,6 +137,7 @@ export function exportLens(
         .map((e) => ({
           ...e,
           summary: includeUserNotes ? e.summary : '',
+          prediction: includeUserNotes ? e.prediction : undefined,
           citationIds: e.citationIds.filter((id) => refs.has(id))
         }))
     : undefined

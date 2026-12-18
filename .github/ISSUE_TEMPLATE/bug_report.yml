@@ -58,7 +58,7 @@ body:
     attributes:
       label: Loupist version
       description: 'macOS: Loupist > About Loupist. Windows/Linux: Help > About Loupist.'
-      placeholder: v0.3.2
+      placeholder: v0.3.3
     validations:
       required: false
 

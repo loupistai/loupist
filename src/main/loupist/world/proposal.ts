@@ -5,9 +5,9 @@ import type { WorldFact, WorldProposal } from '../../../shared/world-editor'
 import type { WorldProcessingState } from '../../../shared/world-processing'
 import { key, requireThat } from '../contract'
 import type { Identity } from '../knowledge-boundary'
-import { processingDigest, processingRevision, route } from '../processing/contract'
+import { processingDigest, processingRevision, route, runRequest } from '../processing/contract'
 import type { ProcessingSnapshot } from '../processing/settings'
-import { label, labels, source, exactPassage } from './fields'
+import { label, labels } from './fields'
 
 const digest = lazyZodSchema(() => z.string().regex(/^[a-f0-9]{64}$/))
 
@@ -22,15 +22,7 @@ export const processingBody = lazyZodSchema(() =>
       title: label,
       url: worldSourceUrl.optional(),
       previousRevisionId: digest.optional(),
-      request: z
-        .strictObject({
-          requestId: z.uuidv4(),
-          revision: digest,
-          source,
-          start: z.int().nonnegative(),
-          end: z.int().positive()
-        })
-        .refine(exactPassage)
+      request: runRequest
     })
   ])
 )

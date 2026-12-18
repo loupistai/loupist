@@ -5,6 +5,7 @@ import { decimalLiteral, entityRef, portableDimension } from '../../../shared/lo
 import type { WorldHit } from '../../../shared/loupist/world-query'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
 import { requireThat } from '../contract'
+import { ProjectQueue } from '../project-queue'
 import { profileStorage } from '../storage/client'
 import type { Access } from '../workspace-access'
 import { worldReadLifetime } from '../world/publisher'
@@ -109,7 +110,7 @@ export function decodeWorldBundle(text: string) {
 export type ImportedWorld = ReturnType<typeof decodeWorldBundle>
 
 export async function exportWorld(access: Access, upstream: AbortSignal) {
-  const signal = worldReadLifetime(upstream)
+  const signal = worldReadLifetime(upstream, access.projectId)
   const hits = await worldHits(access, signal, false)
   requireThat(access.current() && !signal.aborted, 'denied')
   return encodeWorldHits(hits)
@@ -157,36 +158,42 @@ export async function listWorldImports(access: Owner, signal: AbortSignal) {
   return (await collections(access, signal)).worlds
 }
 
+const imports = new ProjectQueue(8)
+
 export async function importWorldBundle(access: Owner, signal: AbortSignal, text: string) {
   const { sha256 } = decodeWorldBundle(text)
-  const { worlds, add } = await collections(access, signal)
-  if (worlds.some((w) => w.sha256 === sha256)) {
-    return { imported: false }
-  }
-  try {
-    await add(text.trim())
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message === 'conflict' &&
-      (await listWorldImports(access, signal)).some((w) => w.sha256 === sha256)
-    ) {
+  const owner = JSON.stringify([access.directory, access.project])
+  return imports.run(owner, signal, async () => {
+    const { worlds, add } = await collections(access, signal)
+    if (worlds.some((w) => w.sha256 === sha256)) {
       return { imported: false }
     }
-    throw error
-  }
-  return { imported: true }
+    try {
+      await add(text.trim())
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message === 'conflict' &&
+        (await listWorldImports(access, signal)).some((w) => w.sha256 === sha256)
+      ) {
+        return { imported: false }
+      }
+      throw error
+    }
+    return { imported: true }
+  })
 }
 
 export async function openWorldBinding(access: Access, upstream: AbortSignal, desktop: boolean) {
-  const signal = worldReadLifetime(upstream)
+  const signal = worldReadLifetime(upstream, access.projectId)
   const imports = desktop ? await listWorldImports(access, signal) : []
-  const hits = await worldHits(access, signal, desktop).catch((error) => {
+  const chatScope = !desktop && access.sessionAuthenticated() ? access.scope : undefined
+  const hits = await worldHits(access, signal, desktop, chatScope).catch((error) => {
     if (error instanceof Error && ['missing-binary', 'setup-required'].includes(error.message)) {
       return []
     }
     throw error
   })
   requireThat(!signal.aborted && access.current(), 'denied')
-  return new WorldBindingAdapter(projectWorld(hits, desktop).subjects, imports)
+  return new WorldBindingAdapter(projectWorld(hits, true).subjects, imports)
 }

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { publicSourceUrl } from '../../../shared/loupist/public-source-url'
 import { z } from 'zod'
 import { citationSnapshot, pageDraft, type LensPage } from '../../../shared/loupist/lens-page'
@@ -5,7 +6,8 @@ import type { LensRequest } from '../../../shared/loupist/lens-request'
 import type { LensLibrary } from './store'
 import { requireThat } from '../contract'
 import { savePage, saveRules } from './authoring'
-import { omitUserSections, patchSections } from './markdown'
+import { citationRefs } from './guards'
+import { omitUserSections, patchSections, type SectionPatch } from './markdown'
 export function evidence(text: string) {
   return `<<<UNTRUSTED_EVIDENCE>>>\n${text.replaceAll(
     '<<<',
@@ -47,6 +49,7 @@ export function author(
   requireThat(expected !== undefined && (creating || base), 'lens_revision_conflict')
   requireThat(!Object.hasOwn(fields, 'id') || creating, 'invalid')
   const draft = pageDraft.parse({ ...(base && pickDraft(base, actor === 'user')), ...fields })
+  let append: SectionPatch | undefined
   if (sections !== undefined) {
     requireThat(base && !Object.hasOwn(fields, 'body'), 'invalid')
     const steps = z
@@ -64,6 +67,9 @@ export function author(
       .max(64)
       .parse(sections)
     draft.body = patchSections(draft.body, steps)
+    if (steps.length === 1 && steps[0].op === 'append') {
+      append = steps[0]
+    }
   }
   requireThat(!draft.id.startsWith('thesis/migrated-'), 'denied')
   const input = citationSnapshot
@@ -71,8 +77,9 @@ export function author(
     .extend({ url: publicSourceUrl.optional() })
     .array()
     .max(128)
-    .parse(citations)
-  const items = input.map((item) =>
+    .safeParse(citations)
+  requireThat(input.success, 'invalid_citation')
+  let items = input.data.map((item) =>
     citationSnapshot.parse({
       ...item,
       pageIds: [draft.id],
@@ -80,6 +87,23 @@ export function author(
       origin: 'external_source'
     })
   )
+  const current = head ?? (creating && lib.pages.find((p) => p.id === draft.id))
+  if (actor === 'agent' && current && !current.restricted && !current.archived && items.length) {
+    const visible = pickDraft(current, false)
+    const refs = new Set(citationRefs(visible.body))
+    const previous = new Map(
+      lib.citations
+        .filter((c) => c.pageIds.includes(draft.id) && refs.has(c.id))
+        .map((c) => [c.id, c])
+    )
+    items = items.filter((item) => {
+      const stored = previous.get(item.id)
+      return !stored || !isDeepStrictEqual(stored, { ...item, capturedAt: stored.capturedAt })
+    })
+    if (!items.length && current.revision === expected + 1 && isDeepStrictEqual(visible, draft)) {
+      return { status: 'unchanged', id: draft.id, revision: current.revision, merged: false }
+    }
+  }
   return savePage(
     lib,
     draft,
@@ -87,7 +111,8 @@ export function author(
     items,
     actor,
     userInstructed === true,
-    z.string().max(2048).parse(summary)
+    z.string().max(2048).parse(summary),
+    append
   )
 }
 

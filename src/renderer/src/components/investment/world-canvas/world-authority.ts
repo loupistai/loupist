@@ -8,6 +8,7 @@ export type AuthorityRank = 10 | 15 | 20 | 30 | 40 | 50
 export type OriginTaintFlags = {
   hasCustomConnector: boolean
   hasExternalText: boolean
+  hasChatEvidence: boolean
 }
 
 type WatchedAssetEntry = { id: string; asset: Asset }
@@ -81,10 +82,11 @@ export function formatCompactAuthority(rank: AuthorityRank, t: Translate): strin
 
 /** Summarizes origin flags without surfacing internal contract enum identifiers. */
 export function classifyOriginTaint(
-  origins: readonly ('clean' | 'third_party_text' | 'custom_connection')[]
+  origins: Readonly<WorldHit['originTaintJson']>
 ): OriginTaintFlags {
   return {
     hasCustomConnector: origins.includes('custom_connection'),
+    hasChatEvidence: origins.includes('chat_authored'),
     hasExternalText: origins.includes('third_party_text')
   }
 }

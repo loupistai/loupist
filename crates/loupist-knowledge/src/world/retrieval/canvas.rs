@@ -143,8 +143,8 @@ impl WorldCsr {
         let mut contested = 0;
         for &i in indices {
             let a = &self.assertions[i];
-            ranks.insert(a.fact.trust.rank as u8);
-            origins.extend(a.fact.trust.origins.iter().copied());
+            ranks.insert(a.fact.rank as u8);
+            origins.extend(a.fact.origins.iter().copied());
             contested += usize::from(a.contested);
         }
         data["authorityRanks"] = json!(ranks);

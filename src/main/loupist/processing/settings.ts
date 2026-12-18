@@ -67,6 +67,7 @@ const schema = lazyZodSchema(() =>
 )
 export type ProcessingCommand = z.infer<typeof command>
 export type ProcessingSnapshot = {
+  generation: number
   automatic: boolean
   preference: z.infer<typeof preference> | null
   revision: string
@@ -215,6 +216,7 @@ export async function processingTurn(
     (selected.caller === caller ||
       (selected.status === 'completed' && selected.subject === subject))
   return {
+    generation: state.generation,
     automatic: state.preference === 'auto',
     preference:
       state.preference === 'auto'

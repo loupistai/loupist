@@ -8,27 +8,54 @@ import type { KnowledgeSession, Scope } from '../knowledge-operations'
 import type { AuthorCommand, AuthorResult } from './operation'
 import type { Review, Trace } from './proposal'
 
-let visibility = new AbortController()
-let configuration = new AbortController()
+type Lifetime = {
+  configuration: AbortController
+  visibility: AbortController
+  published: WeakMap<WorldContext['client'], string>
+}
+const lifetimes = new Map<string, Lifetime>()
 const committed = new Set<(scope: WorldContext['scope']) => void>()
+
+function lifetime(owner: string) {
+  let active = lifetimes.get(owner)
+  if (!active) {
+    active = {
+      configuration: new AbortController(),
+      visibility: new AbortController(),
+      published: new WeakMap()
+    }
+    lifetimes.set(owner, active)
+  }
+  return active
+}
 
 export function onKnowledgeCommit(listener: (scope: WorldContext['scope']) => void) {
   committed.add(listener)
   return () => committed.delete(listener)
 }
 
-function withdraw() {
-  const previous = visibility
-  visibility = new AbortController()
+function withdraw(owner: string) {
+  const active = lifetime(owner)
+  const previous = active.visibility
+  active.visibility = new AbortController()
   previous.abort()
 }
 
-export function configurationLifetime() {
-  return configuration.signal
+function supersedes(edit: WorldEdit) {
+  return edit.op === 'remove' || !!edit.previousRevisionId
 }
 
-export function worldReadLifetime(signal: AbortSignal) {
+export function configurationLifetime(owner: string) {
+  return lifetime(owner).configuration.signal
+}
+
+function readLifetime(signal: AbortSignal, owner: string) {
+  const { visibility, configuration } = lifetime(owner)
   return AbortSignal.any([signal, visibility.signal, configuration.signal])
+}
+
+export function worldReadLifetime(signal: AbortSignal, projectId: string) {
+  return readLifetime(signal, JSON.stringify(['project', projectId]))
 }
 
 export function invalidateWorldConfiguration(heads: Set<string>) {
@@ -36,22 +63,27 @@ export function invalidateWorldConfiguration(heads: Set<string>) {
     if (revision > 0) {
       heads.add(key('knowledge.configured', scope))
     }
-    const previous = configuration
-    configuration = new AbortController()
-    withdraw()
-    previous.abort()
+    const owner =
+      scope.ownerKind === 'project' ? JSON.stringify(['project', scope.projectId]) : scope.projectId
+    const previous = lifetimes.get(owner)
+    lifetimes.delete(owner)
+    previous?.configuration.abort()
   }
 }
 
-export async function authorized(context: WorldContext, input: AuthorCommand, signal: AbortSignal) {
+async function authorizeTurn(context: WorldContext, input: AuthorCommand, signal: AbortSignal) {
   const { identity, scope, profileId, client, check } = context
   if (input.purpose === 'graph' && input.retrieval) {
-    signal = worldReadLifetime(signal)
+    signal = readLifetime(signal, scope.owner)
   }
   const value = freeze(structuredClone(input))
   const writing =
     value.purpose === 'editor' &&
-    (!!value.transition || !!value.initialize || !!value.edit || !!value.structured?.review)
+    (!!value.transition ||
+      !!value.initialize ||
+      !!value.edit ||
+      !!value.structured?.review ||
+      !!value.structured?.immediate)
   const current = () => {
     signal.throwIfAborted()
     check()
@@ -99,13 +131,34 @@ export async function authorized(context: WorldContext, input: AuthorCommand, si
   requireThat(current(), 'denied')
   if (
     writing &&
-    (answer.receipt || answer.preview || value.initialize || typeof value.transition === 'object')
+    (answer.receipt ||
+      answer.preview?.revisionIds ||
+      value.initialize ||
+      typeof value.transition === 'object')
   ) {
+    const requestId = value.edit?.requestId ?? value.structured?.requestId
+    const additive = value.edit ? !supersedes(value.edit) : !!value.structured
+    // An unacknowledged commit may still need its first refresh after a lost reply.
+    const { published } = lifetime(scope.owner)
+    if (additive && answer.replayed && requestId && published.get(client) === requestId) {
+      return answer
+    }
+    if (additive) {
+      withdraw(scope.owner)
+    }
     for (const listener of committed) {
       listener(scope)
     }
+    if (requestId) {
+      published.set(client, requestId)
+    }
   }
   return answer
+}
+
+export async function authorized(context: WorldContext, input: AuthorCommand, signal: AbortSignal) {
+  const { replayed: _, ...result } = await authorizeTurn(context, input, signal)
+  return result
 }
 
 export type HistorySummary = Pick<
@@ -125,7 +178,7 @@ export async function initializeWorld(
       assertFocused()
     }
   }
-  await runDesktopKnowledge(async () => {
+  await runDesktopKnowledge(context.scope.owner, async () => {
     try {
       await authorized(
         checked,
@@ -156,23 +209,14 @@ export async function importWorld(
   context: WorldContext,
   structured: NonNullable<Extract<AuthorCommand, { purpose: 'editor' | 'graph' }>['structured']>
 ) {
-  return runDesktopKnowledge(async () => {
-    if (structured.review) {
-      withdraw()
-    }
-    try {
-      const answer = await authorized(
-        context,
-        { scope: context.scope, purpose: 'editor', structured },
-        context.signal
-      )
-      requireThat(answer.preview, 'unavailable')
-      return answer.preview
-    } finally {
-      if (structured.review) {
-        withdraw()
-      }
-    }
+  return runDesktopKnowledge(context.scope.owner, async () => {
+    const answer = await authorizeTurn(
+      context,
+      { scope: context.scope, purpose: 'editor', structured },
+      context.signal
+    )
+    requireThat(answer.preview, 'unavailable')
+    return answer.replayed ? { ...answer.preview, replayed: answer.replayed } : answer.preview
   })
 }
 
@@ -186,25 +230,33 @@ export async function inspectWorld(context: WorldContext) {
   return reviewHead
 }
 
+type EditOptions = {
+  review?: Review
+  recheck?: (context: WorldContext, trace: Trace) => Promise<void>
+  chatScope?: string
+  expectedRevision?: number
+  freshExtraction?: true
+}
+
 export function editWorld(
   context: WorldContext,
   edit: WorldEdit,
   restricted: boolean,
-  review?: Review,
-  recheck?: (context: WorldContext, trace: Trace) => Promise<void>
+  options: EditOptions = {}
 ) {
-  return runDesktopKnowledge(async () => {
+  const { review, recheck, chatScope, expectedRevision, freshExtraction } = options
+  return runDesktopKnowledge(context.scope.owner, async () => {
     context.check()
     if (review?.trace) {
       requireThat(recheck, 'denied')
       await recheck(context, review.trace)
     }
-    const affectsView = edit.op === 'remove' || edit.available
-    if (affectsView) {
-      withdraw()
+    const replaces = supersedes(edit)
+    if (replaces) {
+      withdraw(context.scope.owner)
     }
     try {
-      const signal = AbortSignal.any([context.signal, configuration.signal])
+      const signal = AbortSignal.any([context.signal, configurationLifetime(context.scope.owner)])
       const { receipt } = await authorized(
         context,
         {
@@ -212,6 +264,9 @@ export function editWorld(
           purpose: 'editor',
           edit,
           restricted,
+          expectedRevision,
+          freshExtraction,
+          ...(chatScope && { chatScope }),
           ...(review ? { review } : {})
         },
         signal
@@ -223,8 +278,8 @@ export function editWorld(
       )
       return receipt
     } finally {
-      if (affectsView) {
-        withdraw()
+      if (replaces) {
+        withdraw(context.scope.owner)
       }
     }
   })

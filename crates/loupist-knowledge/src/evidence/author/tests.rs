@@ -358,7 +358,7 @@ fn structured_approval_binds_input_rank_and_generation_and_rolls_back_every_pin(
     )
     .unwrap();
     let prepare = |rank, approval| {
-        Operation::Structured{generation:1,input:StructuredInput{raw:"symbol,period,metric,value,unit,currency,scope,basis\nGOOG,2024,revenue,1,USD,USD,group,GAAP\nGOOG,2024,revenue,2,USD,USD,group,GAAP".into(),connector:Some("mcp:fixture".into()),rank:Some(rank)},approval}
+        Operation::Structured{chat_scope:None,generation:1,input:StructuredInput{raw:"symbol,period,metric,value,unit,currency,scope,basis\nGOOG,2024,revenue,1,USD,USD,group,GAAP\nGOOG,2024,revenue,2,USD,USD,group,GAAP".into(),connector:Some("mcp:fixture".into()),rank:Some(rank)},approval}
     };
     let preview = run(&mut store, prepare(40, None)).unwrap();
     assert_eq!(preview["conflicts"], json!(["contested", "contested"]));
@@ -394,6 +394,7 @@ fn structured_approval_binds_input_rank_and_generation_and_rolls_back_every_pin(
     }
     let manifest = run(&mut store, Operation::Manifest {}).unwrap();
     let remove = Operation::Commit {
+        chat_scope: None,
         generation: 2,
         stamp: manifest["stamp"].as_str().unwrap().into(),
         change: json!({"author":"user","edit":{"op":"remove","requestId":"erase","revisionId":"1".repeat(64)}}),
@@ -404,6 +405,7 @@ fn structured_approval_binds_input_rank_and_generation_and_rolls_back_every_pin(
     assert_eq!(run(&mut store, remove), Err(Error::Denied));
     let query = |desktop, request| Operation::Query {
         desktop,
+        chat_scope: None,
         request: serde_json::from_value(request).unwrap(),
     };
     let graph = json!({"mode":"neighborhood"});
@@ -466,52 +468,58 @@ fn restricted_edits_cannot_replace_or_withdraw_desktop_pastes() {
             digest: digest(b""),
         })
         .unwrap();
-        let mut commit = |mut edit: serde_json::Value, capture: Option<Capture>| {
+        let mut commit = |mut edit: serde_json::Value, capture: Option<Capture>, restricted| {
             let head = run(Operation::Manifest {}).unwrap();
             if view == "lens" && capture.is_some() {
                 edit["lens"] = json!({"requires":[]});
             }
             run(Operation::Commit {
+                chat_scope: None,
                 generation: head["generation"].as_i64().unwrap(),
                 stamp: head["stamp"].as_str().unwrap().into(),
-                restricted: capture.is_none(),
+                restricted,
                 fingerprint: digest(edit.to_string().as_bytes()),
                 change: json!({"author":"user","edit":edit}),
                 capture,
             })
         };
         let paste = object();
-        let save = |object: ObjectRef, restricted, previous: Option<&str>| {
+        let save = |object: ObjectRef, previous: Option<&str>| {
             (
                 json!({"op":"save","requestId":object.revision,"reviewed":true,"source":TEXT,
                     "from":"a","to":"b","relation":"c","previousRevisionId":previous}),
                 Some(Capture {
                     object,
                     selection: RANGE,
-                    restricted,
                 }),
             )
         };
-        let (edit, capture) = save(paste.clone(), false, None);
-        commit(edit, capture).unwrap();
+        let (edit, capture) = save(paste.clone(), None);
+        commit(edit, capture, false).unwrap();
         let next = ObjectRef {
             source_id: "e".repeat(64),
             revision: "f".repeat(64),
             ..object()
         };
-        let (edit, capture) = save(next.clone(), true, Some(&paste.revision));
-        assert_eq!(commit(edit, capture), Err(Error::Denied));
+        let (edit, capture) = save(next.clone(), Some(&paste.revision));
+        assert_eq!(commit(edit, capture, true), Err(Error::Denied));
         let remove = |id: &str| json!({"op":"remove","requestId":"erase","revisionId":id});
-        assert_eq!(commit(remove(&paste.revision), None), Err(Error::Denied));
+        assert_eq!(
+            commit(remove(&paste.revision), None, true),
+            Err(Error::Denied)
+        );
         assert_eq!(counts(&dir), [1; 4]);
         Connection::open(dir.path().join("author.db"))
             .unwrap()
             .execute("UPDATE world_revision SET origin_taint_json='null'", [])
             .unwrap();
-        assert_eq!(commit(remove(&paste.revision), None), Err(Error::Denied));
-        let (edit, capture) = save(next.clone(), true, None);
-        commit(edit, capture).unwrap();
-        commit(remove(&next.revision), None).unwrap();
+        assert_eq!(
+            commit(remove(&paste.revision), None, true),
+            Err(Error::Denied)
+        );
+        let (edit, capture) = save(next.clone(), None);
+        commit(edit, capture, true).unwrap();
+        commit(remove(&next.revision), None, true).unwrap();
     }
 }
 
@@ -564,16 +572,13 @@ fn hidden_hubs_revocation_and_recorded_cuts_are_isolated_on_a_warm_handle() {
         run(
             store,
             Operation::Commit {
+                chat_scope: None,
                 generation: i64::from(n),
                 restricted,
                 stamp: manifest["stamp"].as_str().unwrap().into(),
                 change,
                 fingerprint: id.clone(),
-                capture: Some(crate::journal::Capture {
-                    object,
-                    selection,
-                    restricted,
-                }),
+                capture: Some(crate::journal::Capture { object, selection }),
             },
         )
         .unwrap();
@@ -584,6 +589,7 @@ fn hidden_hubs_revocation_and_recorded_cuts_are_isolated_on_a_warm_handle() {
             store,
             Operation::Query {
                 desktop,
+                chat_scope: None,
                 request: serde_json::from_value(request).unwrap(),
             },
         )
@@ -647,6 +653,7 @@ fn atomic_commit_preserves_captured_intent_across_failed_retries() {
     let commit = |store: &mut Store, fingerprint: &str| {
         let head = run(store, Operation::Manifest {}).unwrap();
         Operation::Commit {
+            chat_scope: None,
             generation: 1,
             restricted: false,
             stamp: head["stamp"].as_str().unwrap().into(),
@@ -655,7 +662,6 @@ fn atomic_commit_preserves_captured_intent_across_failed_retries() {
             capture: Some(Capture {
                 object: object(),
                 selection: RANGE,
-                restricted: false,
             }),
         }
     };

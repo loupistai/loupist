@@ -35809,6 +35809,11 @@
     }
   },
   "investment": {
+    "knowledgeHub": {
+      "chatKnowledgeLabel": "Usar Knowledge en los chats",
+      "chatKnowledgeHint": "Los chats pueden guardar y reutilizar entradas de World y Lens aquí y consultar las de tus otros espacios de trabajo locales con Knowledge activado. Puedes desactivar esta opción en cada chat.",
+      "settingsFailed": "No se pudo guardar este ajuste. Inténtalo de nuevo."
+    },
     "extraction": {
       "project": "Proyecto",
       "bot": "Bot independiente",
@@ -35864,6 +35869,27 @@
           "prompt": "Revisa las carteras registradas en este espacio de trabajo. Resume posiciones actuales, cambios notables de peso o valoración, saldos en efectivo y actualizaciones pendientes de revisión. Informa solo hechos sin recomendar operaciones."
         }
       }
+    },
+    "lens": {
+      "forecasts": {
+        "history": "Historial de previsiones",
+        "open": "Pendientes",
+        "reviewed": "Revisadas",
+        "target": "Evento",
+        "mean": "Probabilidad media",
+        "frequency": "Frecuencia observada",
+        "cutoff": "Fecha de corte",
+        "due": "Vencimiento",
+        "occurred": "Ocurrió",
+        "absent": "No ocurrió",
+        "observed": "Observación",
+        "hypothesis": "Hipótesis",
+        "lesson": "Lección",
+        "more": "Mostrar previsiones anteriores"
+      }
+    },
+    "worldCanvas": {
+      "chatAuthored": "Guardado en el chat"
     }
   },
   "wslRuntimeRetired": {

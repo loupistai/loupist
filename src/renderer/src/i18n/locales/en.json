@@ -477,7 +477,7 @@
     "portfolioEmptyHint": "Create a portfolio, record holdings in chat, or connect a read-only CSV or MCP source.",
     "portfolioHeading": "Portfolio",
     "knowledgeHub": {
-      "chatKnowledgeHint": "Chats can read and update World and Lens. You can turn this off in each chat.",
+      "chatKnowledgeHint": "Chats can save and reuse World and Lens entries here and read entries from your other local workspaces with Knowledge on. You can turn this off per chat.",
       "chatKnowledgeLabel": "Use Knowledge in chats",
       "showDates": "Show event dates",
       "showRevisions": "Show revisions",
@@ -488,7 +488,8 @@
       "extractRequest": "Review a passage for extraction into World",
       "configureAction": "Apply change",
       "extractAction": "Review before sending",
-      "external": "Open in external browser"
+      "external": "Open in external browser",
+      "settingsFailed": "Could not save this setting. Try again."
     },
     "lens": {
       "adjusted": "Non-GAAP / Adjusted",
@@ -542,7 +543,23 @@
       "savePeer": "Save peer to page",
       "conditionMet": "Condition met",
       "noImportAlerts": "Alerts are unavailable for imported figures.",
-      "importAlertsOff": "Alerts unavailable"
+      "importAlertsOff": "Alerts unavailable",
+      "forecasts": {
+        "history": "Forecast history",
+        "open": "Open",
+        "reviewed": "Reviewed",
+        "target": "Target",
+        "mean": "Mean probability",
+        "frequency": "Observed frequency",
+        "cutoff": "Cutoff",
+        "due": "Due",
+        "occurred": "Occurred",
+        "absent": "Did not occur",
+        "observed": "Observed",
+        "hypothesis": "Hypothesis",
+        "lesson": "Lesson",
+        "more": "Show older forecasts"
+      }
     },
     "watchCustomCurrencyPlaceholder": "e.g. KRW",
     "watchCustomExchangePlaceholder": "Market code",
@@ -686,7 +703,8 @@
       "counterpart": "Counterpart",
       "matchFile": "Find workspace file",
       "moreObservations": "More observations ({{count}})",
-      "observationHistory": "History ({{count}})"
+      "observationHistory": "History ({{count}})",
+      "chatAuthored": "Saved in chat"
     },
     "watchLocalLookup": "Only an exact FIGI can match an asset saved on this device.",
     "watchManualPlaceholder": "Add a ticker or name as a label…",

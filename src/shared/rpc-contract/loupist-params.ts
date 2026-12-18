@@ -4,6 +4,8 @@ import { lazyZodSchema } from '../schema/lazy-zod-schema'
 import { portfolioContracts } from '../portfolio/contracts'
 import { lensRequest } from '../loupist/lens-request'
 
+export const CHAT_KNOWLEDGE_DISABLED_ERROR = 'Knowledge is turned off for this chat.'
+
 const id = lazyZodSchema(() => z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$/))
 const text = lazyZodSchema(() =>
   z

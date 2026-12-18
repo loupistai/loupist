@@ -2,7 +2,6 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
-import { parse, stringify } from 'yaml'
 import { z } from 'zod'
 import {
   citationSnapshot,
@@ -21,6 +20,7 @@ import { lensCheck, type LensCheck } from '../../../shared/loupist/lens-wiki'
 import { checkDatabasePath } from '../sqlite-format'
 import { commit, digest, directory, lensRoot, readFile, type FileTree } from './files'
 import { ensureIndex } from './index'
+import { formatPage, parsePage } from './markdown'
 
 export type LensLibrary = {
   pages: LensPage[]
@@ -101,19 +101,23 @@ export function lensExists(root: string, action: 'hasContent' | 'hasEnabledCheck
   )
 }
 
-function readTree(root: string) {
+function readTree(root: string, passive = false) {
   const tree: FileTree = new Map()
+  const available = (path: string) => !passive || directory(join(root, path), false)
+  const files = (path: string) => (available(path) ? readdirSync(join(root, path)).sort() : [])
   function load(path: string) {
     const text = readFile(join(root, path))
     if (text !== undefined) {
       tree.set(path, text)
     }
   }
-  for (const file of [manifestFile, rulesFile, legacyFile, ...sidecars]) {
+  load(manifestFile)
+  const meta = available('meta')
+  for (const file of meta ? [rulesFile, legacyFile, ...sidecars] : []) {
     load(file)
   }
-  for (const kind of pageKinds) {
-    for (const file of readdirSync(join(root, 'pages', kind)).sort()) {
+  for (const kind of available('pages') ? pageKinds : []) {
+    for (const file of files(`pages/${kind}`)) {
       if (!file.endsWith('.md')) {
         continue
       }
@@ -121,26 +125,14 @@ function readTree(root: string) {
       load(`pages/${id}.md`)
     }
   }
-  for (const dir of ['meta/revisions', 'meta/suggestions']) {
-    for (const file of readdirSync(join(root, dir)).sort()) {
+  for (const dir of meta ? ['meta/revisions', 'meta/suggestions'] : []) {
+    for (const file of files(dir)) {
       if (/^[a-f0-9]{64}\.jsonl?$/.test(file)) {
         load(`${dir}/${file}`)
       }
     }
   }
   return tree
-}
-
-function parsePage(text: string) {
-  const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)
-  if (!header) {
-    throw new Error('missing_lens_frontmatter')
-  }
-  const data: unknown = parse(header[1], { maxAliasCount: 0 })
-  if (typeof data !== 'object' || !data) {
-    throw new Error('invalid_lens_frontmatter')
-  }
-  return lensPage.parse({ ...data, body: text.slice(header[0].length) })
 }
 
 function entries(text: string) {
@@ -262,8 +254,7 @@ function encode(library: LensLibrary, original: FileTree, observed: Map<string, 
       tree.set(path, old)
       continue
     }
-    const { body, ...metadata } = page
-    tree.set(path, `---\n${stringify(metadata, { lineWidth: 0 })}---\n${body}`)
+    tree.set(path, formatPage(page))
   }
   for (const revision of library.revisions) {
     const path = historyFile(revision.id)
@@ -273,6 +264,16 @@ function encode(library: LensLibrary, original: FileTree, observed: Map<string, 
     tree.set(suggestionFile(suggestion.id), json(suggestion))
   }
   return tree
+}
+
+export function readLensSnapshot(root: string) {
+  if (!lensRoot(root, false)) {
+    return decode(new Map())
+  }
+  if (readFile(join(root, '.transaction.json')) !== undefined) {
+    throw new Error('lens_file_changed')
+  }
+  return decode(readTree(root, true))
 }
 
 export function withLens<T>(
@@ -296,11 +297,11 @@ export function withLens<T>(
     const library = decode(original)
     recordHeads(library)
     const observed = new Map(library.revisions.map((p) => [p.id, p]))
-    ensureIndex(db, library.pages)
+    ensureIndex(db, library, original.get(sidecars[0]))
     const result = fn(library, db)
     recordHeads(library)
-    ensureIndex(db, library.pages)
     const next = encode(library, original, observed)
+    ensureIndex(db, library, next.get(sidecars[0]))
     beforeCommit?.()
     commit(root, original, next)
     db.exec('COMMIT')

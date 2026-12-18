@@ -1,9 +1,11 @@
 import { lensRequest, type LensRequest } from '../../../shared/loupist/lens-request'
 import type { Access } from '../workspace-access'
+import { isLensLookup } from '../context/knowledge-access-policy'
+import { takeLensInstruction } from '../context/lens-instruction'
 import { key, requireThat } from '../contract'
 import { worldDestination } from '../investment-storage'
 import { profileStorage } from '../storage/client'
-import { worldReadLifetime } from '../world/publisher'
+import { configurationLifetime, worldReadLifetime } from '../world/publisher'
 import type { LensWork } from './worker'
 
 export type LensHost = {
@@ -12,6 +14,7 @@ export type LensHost = {
   access: Access
   signal: AbortSignal
   actor: 'user' | 'agent'
+  passive?: true
   current: () => boolean
 }
 
@@ -28,12 +31,13 @@ function check(host: LensHost) {
 
 async function dispatch(host: LensHost, request: LensWork['request'], instructed = false) {
   check(host)
-  const { access, actor, scopeKey } = host
+  const { access, actor, scopeKey, passive } = host
   const { profile, installation, projectId } = access
   const viewer = key('knowledge.local.viewer', profile.id, profile.createdAt, installation)
   const scope = JSON.stringify({ hostId: installation, owner: { project: projectId } })
+  const owner = JSON.stringify(['project', projectId])
   const destination = worldDestination(installation, profile.id, viewer, {
-    owner: JSON.stringify(['project', projectId]),
+    owner,
     viewer: JSON.stringify([profile.id, null, null, null]),
     host: 'local',
     kind: 'project',
@@ -41,27 +45,49 @@ async function dispatch(host: LensHost, request: LensWork['request'], instructed
     workspace: access.workspace,
     sessionId: key('knowledge.desktop', access.scope)
   })
-  const live = ['worldCommit', 'page.show', 'check.evaluate', 'check.upsert', 'compare'].includes(
-    request.action
-  )
-  const signal = live ? worldReadLifetime(host.signal) : host.signal
-  let world: LensWork['world']
-  if (live) {
-    const { openWorldBinding } = await import('../knowledge/world-exchange')
-    try {
-      world = (await openWorldBinding(access, signal, actor === 'user')).toSnapshot()
-    } catch {
-      check(host)
-      signal.throwIfAborted()
-    }
+  const work = {
+    scopeKey,
+    actor,
+    passive,
+    instructed,
+    legacy: { viewer, scope, destination },
+    request
   }
-  check(host)
   const storage = profileStorage(host.profileDir)
-  return storage.lens(
-    { scopeKey, actor, instructed, legacy: { viewer, scope, destination }, request, world },
-    host.current,
-    signal
-  )
+  if (
+    !['worldCommit', 'page.show', 'check.evaluate', 'check.upsert', 'compare'].includes(
+      request.action
+    )
+  ) {
+    return storage.lens(work, host.current, host.signal)
+  }
+  return storage.lensTurn(scopeKey, host.current, host.signal, async (send, lifetime) => {
+    check(host)
+    if (
+      request.action === 'worldCommit' &&
+      !(await send({ ...work, request: { action: 'hasEnabledChecks' } }))
+    ) {
+      return false
+    }
+    const { openWorldBinding } = await import('../knowledge/world-exchange')
+    const configuration = configurationLifetime(owner)
+    for (let attempt = 0; ; attempt++) {
+      const signal = worldReadLifetime(lifetime, projectId)
+      let world: LensWork['world']
+      try {
+        world = (await openWorldBinding(access, signal, actor === 'user')).toSnapshot()
+      } catch {
+        check(host)
+      }
+      // A simultaneous World save can invalidate preparation. Never retry a dispatched write.
+      if (signal.aborted && !attempt && !lifetime.aborted && !configuration.aborted) {
+        continue
+      }
+      signal.throwIfAborted()
+      check(host)
+      return send({ ...work, world }, signal)
+    }
+  })
 }
 
 export async function readLensRules(host: LensHost) {
@@ -72,19 +98,15 @@ export async function hasLensContent(host: LensHost) {
   return (await dispatch(host, { action: 'hasContent' })) === true
 }
 export async function onWorldCommit(host: LensHost) {
-  if (!(await dispatch(host, { action: 'hasEnabledChecks' }))) {
-    return false
-  }
   return (await dispatch(host, { action: 'worldCommit' })) === true
 }
 
 export async function executeLens(host: LensHost, input: unknown): Promise<unknown> {
   check(host)
   const request: LensRequest = lensRequest.parse(input)
+  requireThat(!host.passive || (host.actor === 'agent' && isLensLookup(request)), 'denied')
   const { access, signal } = host
   if (host.actor === 'agent' && request.input?.userInstructed === true) {
-    const { takeLensInstruction } = await import('../context/lens-instruction')
-    check(host)
     requireThat(takeLensInstruction(access.session, request), 'user_instruction_required')
   }
   if (

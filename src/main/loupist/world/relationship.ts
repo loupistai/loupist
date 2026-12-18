@@ -2,7 +2,8 @@ import metrics from '../../../../crates/loupist-knowledge/data/financial_metrics
 import issuers from '../../../../crates/loupist-knowledge/data/global_issuers.v1.json' with { type: 'json' }
 import units from '../../../../crates/loupist-knowledge/data/number_scales_units.v1.json' with { type: 'json' }
 import terms from '../../../../crates/loupist-knowledge/data/world_literals.v1.json' with { type: 'json' }
-import type { WorldFact } from '../../../shared/world-editor'
+import { normalize, type Relationship } from '../../../shared/loupist/world-fields'
+export { mentionsEndpoints } from '../../../shared/loupist/world-fields'
 
 const numericTickers = new Set(
   issuers.flatMap((i) => i.listings.map((l) => l.ticker)).filter((s) => /^\d+$/.test(s))
@@ -45,34 +46,9 @@ function entity(name: string) {
   return !!subject && !metricNames.has(subject)
 }
 
-function normalize(text: string) {
-  return text.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ')
-}
-
-function mentioned(text: string, name: string) {
-  const word = /[\p{Script=Latin}0-9]/u
-  for (let at = text.indexOf(name); at !== -1; at = text.indexOf(name, at + 1)) {
-    if (word.test(name[0]) && word.test(text[at - 1] ?? '')) {
-      continue
-    }
-    if (word.test(name.at(-1) ?? '') && word.test(text[at + name.length] ?? '')) {
-      continue
-    }
-    return true
-  }
-  return false
-}
-
-type Relationship = Pick<WorldFact, 'from' | 'relation' | 'to'>
-
 export function validRelationship(labels: Relationship) {
   const from = normalize(labels.from)
   const to = normalize(labels.to)
   const relation = normalize(labels.relation)
   return from !== to && entity(from) && entity(to) && /\p{L}/u.test(relation) && entity(relation)
-}
-
-export function mentionsEndpoints(selected: string, labels: Relationship) {
-  const passage = normalize(selected)
-  return mentioned(passage, normalize(labels.from)) && mentioned(passage, normalize(labels.to))
 }

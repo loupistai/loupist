@@ -1,8 +1,30 @@
 import { diffLines } from 'diff'
+import { parse, stringify } from 'yaml'
+import { lensPage, type LensPage } from '../../../shared/loupist/lens-page'
 import { normalize, split, omitUserSections } from '../../../shared/loupist/lens-sections'
 export { omitUserSections, restoreUserSections } from '../../../shared/loupist/lens-sections'
 
-type SectionPatch = { op: 'replace' | 'append' | 'remove'; heading: string; markdown?: string }
+export function parsePage(text: string) {
+  const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)
+  if (!header) {
+    throw new Error('missing_lens_frontmatter')
+  }
+  const data: unknown = parse(header[1], { maxAliasCount: 0 })
+  if (typeof data !== 'object' || !data) {
+    throw new Error('invalid_lens_frontmatter')
+  }
+  return lensPage.parse({ ...data, body: text.slice(header[0].length) })
+}
+
+export function formatPage({ body, ...metadata }: LensPage) {
+  return `---\n${stringify(metadata, { lineWidth: 0 })}---\n${body}`
+}
+
+export type SectionPatch = {
+  op: 'replace' | 'append' | 'remove'
+  heading: string
+  markdown?: string
+}
 export function patchSections(body: string, operations: SectionPatch[]): string {
   for (const op of operations) {
     const sections = split(body)
@@ -35,6 +57,33 @@ export function patchSections(body: string, operations: SectionPatch[]): string 
     body = sections.map((s) => s.text).join('')
   }
   return body
+}
+
+export function mergeAppend(base: string, head: string, step: SectionPatch) {
+  if (step.op !== 'append' || !step.markdown || split(step.markdown).some((part) => part.depth)) {
+    return
+  }
+  const heading = normalize(step.heading)
+  const matches = (body: string) => split(body).filter((s) => s.heading === heading)
+  const [before] = matches(base)
+  const [current, duplicate] = matches(head)
+  if (duplicate || (before && !current)) {
+    return
+  }
+  if (current) {
+    const prefix = before?.text ?? `## ${step.heading}\n`
+    const start = prefix.endsWith('\n') ? prefix : `${prefix}\n`
+    if (!current.text.startsWith(start)) {
+      return
+    }
+    const added = current.text.slice(start.length)
+    const claim = step.markdown.endsWith('\n') ? step.markdown : `${step.markdown}\n`
+    if (`\n${added}\n`.includes(`\n${claim}`)) {
+      return head
+    }
+  }
+  const next = patchSections(head, [step])
+  return omitUserSections(next) === next ? next : undefined
 }
 
 type Edit = { start: number; end: number; text: string }

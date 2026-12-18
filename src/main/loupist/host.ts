@@ -53,9 +53,7 @@ function bind(
       signal: lifetime.signal,
       rooms: () => rooms.values(),
       quotes,
-      onKnowledgeChanged: (workspace) => chatKnowledgeHost.invalidateContent(workspace),
-      isChatKnowledgeEnabled: (workspace, sessionId) =>
-        chatKnowledgeHost.isEnabledCached(workspace, sessionId)
+      onKnowledgeChanged: (workspace) => chatKnowledgeHost.invalidateContent(workspace)
     })
 
   async function resolve(selector: string, event?: IpcMainInvokeEvent, ctx?: RpcContext) {

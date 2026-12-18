@@ -21,7 +21,8 @@ fn assertion(n: usize, from: usize, to: usize) -> Fact {
         raw_row: None,
         identifiers: None,
         excerpt: "production".into(),
-        trust: Trust::paste(),
+        rank: AuthorityTier::UnverifiedPaste,
+        origins: BTreeSet::from([Origin::Source(TaintClass::ThirdPartyText)]),
         observation: None,
         aliases: vec![],
     }
@@ -37,7 +38,7 @@ fn entry(facts: Facts) -> Entry {
             scope: "local".into(),
             destination: "test".into(),
             config: (1, 1),
-            desktop: true,
+            reader: Reader::Desktop,
             as_of: None,
             valid_at: None,
         },

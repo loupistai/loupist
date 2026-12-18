@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useReducer, useState } from 'react'
 import { z } from 'zod'
+import { forecastHistory } from '../../../../shared/loupist/forecast-history'
 import {
   citationSnapshot,
   evolutionEntry,
@@ -60,7 +61,9 @@ const detailSchema = z.object({
   readings: z.array(reading),
   revisions: z.array(lensPage).default([])
 })
-export type LensDetail = z.infer<typeof detailSchema>
+export type LensDetail = z.infer<typeof detailSchema> & {
+  forecasts?: ReturnType<typeof pageForecasts>
+}
 export type LensRow = z.infer<typeof summary>
 export type LensLibraryPage = LensRow & {
   ambiguous: boolean
@@ -114,6 +117,19 @@ export async function loadLibrary(request: LensCall) {
   return { pages: library, attention, alertsUnavailable: !alerts, ...status }
 }
 
+function pageForecasts(entries: z.infer<typeof evolutionEntry>[]) {
+  const data = forecastHistory(entries, Date.now(), entries.length)
+  if (!data.recent?.length) {
+    return
+  }
+  data.recent.sort(
+    (a, b) =>
+      Date.parse(b.review?.recordedAt ?? b.recordedAt) -
+      Date.parse(a.review?.recordedAt ?? a.recordedAt)
+  )
+  return data
+}
+
 export async function loadPage(request: LensCall, id: string, includeHistory: boolean) {
   if (id === 'rules') {
     return { rules: lensRules.parse(await request({ action: 'rules.get' })) }
@@ -125,7 +141,8 @@ export async function loadPage(request: LensCall, id: string, includeHistory: bo
       z.array(lensSuggestion).parse(r)
     )
   ])
-  return { detail, backlinks, suggestions }
+  const forecasts = detail.page.kind === 'thesis' ? pageForecasts(detail.evolution) : undefined
+  return { detail: { ...detail, forecasts }, backlinks, suggestions }
 }
 
 export function useLensRead<T>(key: string, version: number, load: () => Promise<T>) {

@@ -3,14 +3,18 @@ import { key, requireThat } from '../contract'
 import type { WorldContext } from '../desktop-knowledge-graph'
 import type { KnowledgeSession } from '../knowledge-operations'
 import type { AuthorCommand } from '../world/operation'
-import { processingOwner } from './contract'
+import { processingOwner, processingSubject } from './contract'
 import type { ProcessingCommand } from './settings'
 
 export function binding(context: WorldContext, configuration: AbortSignal) {
   const { profileId, identity, scope, client } = context
   const signal = AbortSignal.any([context.signal, configuration])
   const owner = processingOwner(profileId, identity)
-  const caller = key('processing.caller', identity)
+  const caller =
+    identity.principal.callerKey ===
+    key('desktop.reader', identity.sessionId, 'world', identity.epoch)
+      ? processingSubject(identity)
+      : key('processing.caller', identity)
   function check() {
     context.check()
     signal.throwIfAborted()

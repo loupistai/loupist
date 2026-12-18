@@ -53,7 +53,8 @@ export async function sendRequest<TResult>(
       reject(
         new RuntimeClientError(
           'runtime_unavailable',
-          'No compatible transport found in Loupist runtime metadata.'
+          'No compatible transport found in Loupist runtime metadata.',
+          { requestSent: false }
         )
       )
       return
@@ -63,7 +64,8 @@ export async function sendRequest<TResult>(
       reject(
         new RuntimeClientError(
           'runtime_unavailable',
-          'Loupist runtime socket directory is not private to this user.'
+          'Loupist runtime socket directory is not private to this user.',
+          { requestSent: false }
         )
       )
       return
@@ -121,7 +123,10 @@ export async function sendRequest<TResult>(
           new RuntimeClientError(
             'runtime_unavailable',
             'This terminal could not connect to Loupist.',
-            { nextSteps: TRANSIENT_DISCONNECT_NEXT_STEPS }
+            {
+              nextSteps: TRANSIENT_DISCONNECT_NEXT_STEPS,
+              ...(!requestWritten && { requestSent: false })
+            }
           )
       })
     })
@@ -132,7 +137,10 @@ export async function sendRequest<TResult>(
         error: new RuntimeClientError(
           'runtime_unavailable',
           'Loupist closed the connection before responding.',
-          { nextSteps: TRANSIENT_DISCONNECT_NEXT_STEPS }
+          {
+            nextSteps: TRANSIENT_DISCONNECT_NEXT_STEPS,
+            ...(!requestWritten && { requestSent: false })
+          }
         )
       })
     })
@@ -212,7 +220,7 @@ export async function sendRequest<TResult>(
             error: new RuntimeClientError(
               'runtime_unavailable',
               'The Loupist runtime changed while the request was in flight.',
-              { nextSteps: ['Retry the command.'] }
+              { nextSteps: ['Retry the command.'], ...(!requestWritten && { requestSent: false }) }
             )
           })
           return

@@ -444,8 +444,9 @@
     "portfolioEmptyHint": "새 포트폴리오를 만들거나 대화로 보유 자산을 기록하거나 읽기 전용 CSV·MCP 소스를 연결하세요.",
     "portfolioHeading": "포트폴리오",
     "knowledgeHub": {
-      "chatKnowledgeHint": "채팅에서 World와 Lens의 기록을 읽고 수정할 수 있습니다. 대화별로 끌 수 있습니다.",
+      "chatKnowledgeHint": "대화에서 이 워크스페이스의 World와 Lens에 기록을 저장하고 다시 활용할 수 있습니다. 지식을 켠 다른 로컬 워크스페이스의 기록도 조회할 수 있습니다. 대화별로 끌 수 있습니다.",
       "chatKnowledgeLabel": "대화에서 지식 활용",
+      "settingsFailed": "설정을 저장하지 못했습니다. 다시 시도하세요.",
       "showDates": "날짜 표시",
       "showRevisions": "버전 표시",
       "viewMode": "보기 방식",
@@ -509,7 +510,23 @@
       "documentBody": "페이지 본문",
       "userOwned": "사용자 전용",
       "keepMarkdown": "이 페이지의 서식을 유지하려면 마크다운을 사용하세요.",
-      "richText": "서식 편집"
+      "richText": "서식 편집",
+      "forecasts": {
+        "history": "예측 이력",
+        "open": "미검토",
+        "reviewed": "검토 완료",
+        "target": "예측 대상",
+        "mean": "평균 예측 확률",
+        "frequency": "실제 발생률",
+        "cutoff": "정보 기준일",
+        "due": "예측 기한",
+        "occurred": "발생",
+        "absent": "미발생",
+        "observed": "관측일",
+        "hypothesis": "가설",
+        "lesson": "교훈",
+        "more": "이전 예측 더 보기"
+      }
     },
     "palette": {
       "chartSubtitle": "워크스페이스에 저장한 차트",
@@ -688,7 +705,8 @@
       "subject": "주체",
       "connector": "매개체",
       "counterpart": "연결 대상",
-      "matchFile": "워크스페이스에서 파일 찾기"
+      "matchFile": "워크스페이스에서 파일 찾기",
+      "chatAuthored": "채팅에서 저장"
     },
     "automations": {
       "scopeLabel": "자동화 범위",

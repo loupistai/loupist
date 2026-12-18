@@ -47,6 +47,12 @@ const definitions: Record<string, WikiCommand> = {
     stdin: true,
     write: true
   },
+  'lens forecast history': {
+    summary:
+      'Read past estimates, linked outcomes and possible explanations. Filter by exact target or recorded time.',
+    positional: 'id',
+    values: ['as-of', 'target', 'limit']
+  },
   'lens check list': { summary: 'List deterministic checks.', values: ['page'] },
   'lens check evaluate': { summary: 'Evaluate checks without a model.', values: ['page'] },
   'lens check upsert': {
@@ -97,7 +103,7 @@ const definitions: Record<string, WikiCommand> = {
 export const wikiCommands: CommandSpec[] = Object.entries(definitions).map(([path, spec]) => {
   const positionalArgs = spec.positional ? [spec.positional] : []
   const values = spec.values ?? []
-  const booleanFlags = spec.stdin ? ['stdin'] : []
+  const booleanFlags = spec.stdin ? ['stdin'] : path === 'lens forecast history' ? ['brief'] : []
   const valueFlags = [
     'workspace',
     ...positionalArgs,
@@ -117,6 +123,7 @@ export const wikiCommands: CommandSpec[] = Object.entries(definitions).map(([pat
       path,
       spec.positional && `<${spec.positional}>`,
       spec.revision && '--expected-revision <number>',
+      path === 'lens forecast history' && '[--brief]',
       ...values.map((name) => (name === 'out' ? '--out <file>' : `[--${name} <value>]`)),
       spec.stdin && (path === 'lens compare' ? '[--stdin]' : '--stdin'),
       '[--workspace <id>] [--json]'

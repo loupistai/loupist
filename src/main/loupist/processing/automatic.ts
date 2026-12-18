@@ -5,7 +5,7 @@ import type {
   WorldProcessingRoute,
   WorldProcessingState
 } from '../../../shared/world-processing'
-import { routeMatchesChoice, stripRouteCatalog } from './contract'
+import { routeMatchesChoice, stripRouteCatalog, processingRevision } from './contract'
 
 const lightweight = /(?:^|[./:_-])(?:mini|nano|flash|haiku|lite|small|spark)(?:$|[./:_-])/i
 const otherTask =
@@ -58,4 +58,49 @@ export function selection(snapshot: ProcessingSnapshot, capability: Capability) 
     configuration: snapshot.configuration
   }
   return { preference: snapshot.preference ?? current, stamp, choices }
+}
+
+export function processingState(
+  snapshot: ProcessingSnapshot,
+  capability: Capability,
+  reviewing: boolean,
+  running?: { requestId: string; runId: string }
+): WorldProcessingState {
+  const { preference, stamp, choices } = selection(snapshot, capability)
+  const receipt = reviewing ? snapshot.selected : snapshot.last
+  const state = {
+    automatic: snapshot.automatic,
+    preference: preference?.route ?? null,
+    choices,
+    revision: processingRevision(snapshot, stamp)
+  }
+  if (!reviewing && running) {
+    return { ...state, status: 'running', requestId: running.requestId, runId: running.runId }
+  }
+  if (!preference) {
+    return snapshot.automatic
+      ? { ...state, status: 'unavailable', reason: capability.reason ?? 'model' }
+      : { ...state, status: 'disabled', reason: capability.reason }
+  }
+  const reason =
+    capability.reason ??
+    (preference.configuration !== snapshot.configuration
+      ? 'host'
+      : !hasChoice(choices, preference.route)
+        ? 'model'
+        : preference.stamp !== stamp
+          ? 'account'
+          : undefined)
+  if (reason) {
+    return { ...state, status: 'unavailable', reason }
+  }
+  if (receipt) {
+    return {
+      ...state,
+      status: receipt.status,
+      runId: receipt.runId,
+      requestId: receipt.requestId
+    }
+  }
+  return { ...state, status: 'ready' }
 }

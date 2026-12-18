@@ -8,6 +8,7 @@ import type { Notice } from '../../shared/loupist/bridge'
 import { z } from 'zod'
 import { mainWindow, mainWindowWebContents } from '../window/app-window-registry'
 import { requireThat } from './contract'
+import { isKnowledgeLookup } from './context/knowledge-access-policy'
 
 export const control = lazyZodSchema(() =>
   z.strictObject({
@@ -69,7 +70,7 @@ export const notify = (notice: Notice) => {
 
 export function needsFocus(req: PortfolioRequest | KnowledgeRequest) {
   if ('verb' in req) {
-    return !['list', 'show', 'models', 'status', 'configure', 'history', 'graph'].includes(req.verb)
+    return !isKnowledgeLookup(req) && !['models', 'status', 'configure'].includes(req.verb)
   }
   return !['list', 'history', 'summary'].includes(req.action)
 }
