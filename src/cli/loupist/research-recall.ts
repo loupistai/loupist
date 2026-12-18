@@ -1,19 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import { forecastPreview } from '../../shared/loupist/forecast-history'
 import type { CitationSnapshot, EvolutionEntry, LensPage } from '../../shared/loupist/lens-page'
-import { canonicalSourceUrl } from '../../shared/loupist/public-source-url'
 import type { HandlerContext } from '../dispatch/dispatch'
 import { RuntimeClientError } from '../runtime/connection/types'
 import {
   briefBody,
   evidenceLinks,
   excerptBody,
+  groupLensCitations,
   lensExpansionTerms,
-  mergeSourceMeta,
   worldExpansionTerms,
   type Excerpt,
-  type PageRef,
-  type Source
+  type PageRef
 } from './research-recall-format'
 
 type Client = Pick<HandlerContext['client'], 'call'>
@@ -55,8 +53,6 @@ async function loadLensExcerpts(
     if (page.archived || page.restricted) {
       continue
     }
-    const sources = new Map<string, Source>()
-    const refs = new Map<string, number>()
     const history = page.kind === 'thesis' ? evolution.filter((e) => e.author === 'agent') : []
     const forecasts = history.length ? forecastPreview(history, brief) : undefined
     const views = history.filter((entry) => !entry.prediction && entry.summary.trim())
@@ -87,31 +83,9 @@ async function loadLensExcerpts(
       continue
     }
     remaining -= Buffer.byteLength(JSON.stringify({ recentViews, forecasts }))
-    for (const {
-      id: citationId,
-      title,
-      url,
-      publisher,
-      publishedAt,
-      sourceType,
-      quote
-    } of citations.toReversed()) {
-      const source = { title, url, publisher, publishedAt, sourceType }
-      const canonical = url ? canonicalSourceUrl(url) : undefined
-      const key = canonical ? `url:${canonical}` : JSON.stringify(source)
-      remaining -= Buffer.byteLength(quote) + (sources.has(key) ? 0 : Buffer.byteLength(key))
-      if (remaining < 0) {
-        break
-      }
-      const group: Source = sources.get(key) ?? { ...source, quotes: [] }
-      if (sources.has(key)) {
-        mergeSourceMeta(group, source)
-      }
-      const ref = refs.size + 1
-      refs.set(citationId, ref)
-      group.quotes.push({ ref, quote, citationId })
-      sources.set(key, group)
-    }
+    const grouped = groupLensCitations(citations, remaining)
+    const { sources, refs } = grouped
+    remaining = grouped.remaining
     const body = excerptBody(page.body, 4096).replace(
       /\[\^([a-zA-Z0-9_-]{1,96})\]/g,
       (_, refId: string) => `[^${refs.get(refId) ?? '?'}]`
@@ -123,7 +97,7 @@ async function loadLensExcerpts(
       revision: page.revision,
       ...identity,
       body,
-      sources: [...sources.values()],
+      sources,
       ...(forecasts && { forecasts }),
       ...(recentViews.length && { recentViews }),
       truncated:

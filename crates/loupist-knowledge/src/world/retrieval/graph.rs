@@ -125,6 +125,8 @@ impl WorldCsr {
     pub fn build(facts: Facts) -> Result<Self> {
         let mut entities: Vec<Entity> = vec![];
         let mut ids = HashMap::new();
+        let mut primary_ids = HashSet::new();
+        let mut redirects = Vec::new();
         let mut lookup = HashMap::new();
         let mut assertions = Vec::with_capacity(facts.len());
         let mut by_seq = HashMap::new();
@@ -161,6 +163,7 @@ impl WorldCsr {
                 let n = *ids.entry(identity.clone()).or_insert_with(|| {
                     let id = digest(identity.as_bytes());
                     let n = entities.len();
+                    primary_ids.insert(id.clone());
                     lookup.insert(id.clone(), Some(n));
                     entities.push(Entity {
                         id,
@@ -175,7 +178,19 @@ impl WorldCsr {
                 if asset.is_none()
                     && (assets.get(&norm).is_some_and(Option::is_some) || starter.is_some())
                 {
-                    lookup.insert(digest(format!("label:{norm}").as_bytes()), Some(n));
+                    redirects.push((digest(format!("label:{norm}").as_bytes()), n));
+                }
+                let issuer_id = starter.as_ref().map(|(id, _)| id.clone()).or_else(|| {
+                    if asset.is_some() {
+                        std::iter::once(name)
+                            .chain(aliases.iter().map(String::as_str))
+                            .find_map(crate::ingest::starter_issuer_id)
+                    } else {
+                        crate::ingest::starter_issuer_id(name)
+                    }
+                });
+                if let Some(issuer_id) = issuer_id {
+                    redirects.push((digest(format!("asset:{issuer_id}").as_bytes()), n));
                 }
                 let starter_list = starter
                     .as_ref()
@@ -225,6 +240,16 @@ impl WorldCsr {
                 contested: false,
                 historical: false,
             });
+        }
+        // Apply redirects after primary nodes exist so a listing redirect never shadows a real issuer node.
+        for (redirect_id, node) in redirects {
+            if primary_ids.contains(&redirect_id) {
+                continue;
+            }
+            let slot = lookup.entry(redirect_id).or_insert(Some(node));
+            if *slot != Some(node) {
+                *slot = None;
+            }
         }
         conflicts(&mut assertions)?;
         let mut ordered: Vec<_> = (0..assertions.len()).collect();

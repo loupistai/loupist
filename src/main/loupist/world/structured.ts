@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
   importPreview,
+  replayedImport,
   type ImportPreview,
   type StructuredInput
 } from '../../../shared/loupist/import'
@@ -53,11 +54,11 @@ export function findDuplicateChatEdge(records: ReplayRecords, edit: SaveEdit): s
       normalize(revision.from) === normalize(edit.from) &&
       normalize(revision.to) === normalize(edit.to) &&
       normalize(revision.relation) === normalize(edit.relation) &&
-      (revision.publisher ?? '') === incomingPublisher &&
+      normalize(revision.publisher ?? '') === normalize(incomingPublisher) &&
       normalize(revision.source.slice(revision.start, revision.end)) === incomingExcerpt &&
       (incomingUrl && revision.url
         ? canonicalSourceUrl(revision.url) === incomingUrl
-        : !incomingUrl && !revision.url)
+        : !incomingUrl && !revision.url && normalize(revision.title) === normalize(edit.title))
     ) {
       return revision.revisionId
     }
@@ -151,8 +152,26 @@ export function executeStructured(
 ): AuthorResult {
   const { input, requestId, chat, immediate } = structured
   let { review } = structured
-  const operation = { kind: 'structured' as const, generation, input, chat }
-  const preview = importPreview.parse(journal(operation))
+  const operation = {
+    kind: 'structured' as const,
+    generation,
+    input,
+    chat,
+    ...(requestId ? { requestId } : {})
+  }
+  const rawPreview = journal(operation)
+  if (
+    rawPreview &&
+    typeof rawPreview === 'object' &&
+    'replayed' in rawPreview &&
+    rawPreview.replayed === true
+  ) {
+    const replayed = replayedImport.parse(rawPreview)
+    requireThat(replayed.digest === createHash('sha256').update(input.raw).digest('hex'), 'stale')
+    retain()
+    return { revisions: [], replayed: true, replayedImport: replayed }
+  }
+  const preview = importPreview.parse(rawPreview)
   const { batch } = preview
   // Automatic CLI imports preview and approve one generation in the same worker turn.
   if (immediate) {
@@ -170,6 +189,56 @@ export function executeStructured(
   }
   if (review !== undefined) {
     requireThat(review === preview.review && batch.figures.length > 0, 'stale')
+    if (requestId) {
+      // Upgraded v0.3.3 journals have per-row receipts without a batch row in world_receipt.
+      const bytes = Buffer.from(input.raw)
+      const legacyRevisionIds: string[] = []
+      let priorCount = 0
+      let allMatch = true
+      const hasExtraRow = history.receipts.has(
+        journalRequestId('figure', requestId, batch.figures.length)
+      )
+      for (const [index, f] of batch.figures.entries()) {
+        const id = journalRequestId('figure', requestId, index)
+        const prev = history.receipts.get(id)
+        if (!prev) {
+          continue
+        }
+        priorCount++
+        const source = bytes.subarray(f.start, f.end).toString()
+        const edit = {
+          op: 'save',
+          requestId: id,
+          reviewed: true,
+          available: true,
+          source,
+          start: 0,
+          end: source.length,
+          title: figureTitle(f.title, input.title),
+          ...(input.url && { url: input.url }),
+          ...(input.publisher && { publisher: input.publisher }),
+          from: f.subject.symbol ?? f.subject.name,
+          relation: f.observation.measurement.metric,
+          to: f.amount
+        } as const
+        const object = evidence(destination, edit).object
+        if (prev.importDigest !== batch.digest || prev.revisionId !== object.revision) {
+          allMatch = false
+        }
+        legacyRevisionIds.push(object.revision)
+      }
+      if (priorCount > 0 || hasExtraRow) {
+        requireThat(priorCount === batch.figures.length && !hasExtraRow && allMatch, 'conflict')
+        verify()
+        retain()
+        const { existingRevisions: _ignored, ...restPreview } = preview
+        return {
+          revisions: [],
+          replayed: true,
+          preview: { ...restPreview, revisionIds: legacyRevisionIds }
+        }
+      }
+    }
     const existing = chat ? preview.existingRevisions : undefined
     const changes = reviewedChanges(input, preview, author, destination, history, requestId, !!chat)
     verify()
@@ -177,18 +246,12 @@ export function executeStructured(
     const revisionIds = batch.figures.map(
       (_, i) => existing?.[i] ?? changes[next++].object.revision
     )
-    const replayed = changes.every(({ edit }) => history.receipts.has(edit.requestId))
-    if (replayed) {
-      retain()
-    } else {
-      requireThat(
-        journal({ ...operation, approval: { review, changes } }) === generation + 1,
-        'conflict'
-      )
-    }
+    requireThat(
+      journal({ ...operation, approval: { review, changes } }) === generation + 1,
+      'conflict'
+    )
     return {
       revisions: [],
-      ...(replayed ? { replayed } : {}),
       preview: { ...preview, revisionIds }
     }
   }

@@ -26,10 +26,22 @@ pub enum Operation {
         #[serde(default)]
         chat: bool,
     },
+    Receipt {
+        request: String,
+    },
+    Deduplicate {
+        generation: i64,
+        stamp: String,
+        request: String,
+        fingerprint: String,
+        revision_id: String,
+    },
     Structured {
         generation: i64,
         #[serde(default)]
         chat: bool,
+        #[serde(default)]
+        request_id: Option<String>,
         input: StructuredInput,
         approval: Option<Approval>,
     },
@@ -217,6 +229,7 @@ impl Store {
             Operation::Manifest {}
             | Operation::Page { .. }
             | Operation::Query { .. }
+            | Operation::Receipt { .. }
             | Operation::Structured { approval: None, .. } => Deferred,
             _ => Immediate,
         };
@@ -327,9 +340,98 @@ fn transact(
     } else {
         return Err(Error::HeadConflict);
     };
-    let committing = matches!(operation, Operation::Commit { .. });
+    let committing = matches!(
+        operation,
+        Operation::Commit { .. } | Operation::Deduplicate { .. }
+    );
     match operation {
         Operation::Manifest {} => return manifest(s, d, generation, seq),
+        Operation::Receipt { request } => {
+            if request.is_empty() || request.len() > 128 {
+                return Err(Error::Invalid);
+            }
+            let found = db
+                .query_row(
+                    "SELECT r.fingerprint, w.revision
+                     FROM world_receipt r
+                     JOIN world_revision w ON w.destination=r.destination AND w.seq=r.seq
+                     WHERE r.destination=? AND r.request=?",
+                    params![d, request],
+                    |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?)),
+                )
+                .optional()?;
+            return Ok(match found {
+                Some((fp, revision_id)) => json!({"fingerprint": fp, "revisionId": revision_id}),
+                None => Value::Null,
+            });
+        }
+        Operation::Deduplicate {
+            generation: expected,
+            stamp: checked,
+            request,
+            fingerprint,
+            revision_id,
+        } if view == "world" => {
+            if request.is_empty()
+                || request.len() > 128
+                || fingerprint.len() != 64
+                || revision_id.len() != 64
+            {
+                return Err(Error::Invalid);
+            }
+            let exists: Option<i64> = db
+                .query_row(
+                    "SELECT 1 FROM world_receipt WHERE destination=? AND request=?",
+                    params![d, request],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if exists.is_some() {
+                return Err(Error::RequestConflict);
+            }
+            if generation != expected || stamp(s)? != checked {
+                return Err(Error::HeadConflict);
+            }
+            let row = db
+                .query_row(
+                    "SELECT seq,body,checksum,origin_taint_json,authority_rank
+                     FROM world_revision w
+                     WHERE destination=? AND revision=? AND withdrawn=0
+                       AND NOT EXISTS (SELECT 1 FROM world_revision n WHERE n.destination=w.destination AND n.predecessor=w.revision)",
+                    params![d, revision_id],
+                    |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, Option<String>>(3)?,
+                            r.get::<_, i64>(4)?,
+                        ))
+                    },
+                )
+                .optional()?
+                .ok_or(Error::HeadConflict)?;
+            let (target_seq, body, checksum, taint, rank) = row;
+            if digest(body.as_bytes()) != checksum {
+                return Err(Error::Storage);
+            }
+            let change: Value = serde_json::from_str(&body).map_err(|_| Error::Storage)?;
+            if change["author"] != s.ctx.viewer_id || change["edit"]["available"] != true {
+                return Err(Error::Denied);
+            }
+            let pin = parse_pin(&change["pin"])?;
+            s.verify_author_pin(&pin)?;
+            let stored = Trust::stored(taint.as_deref(), rank);
+            let access = revision_access(&change, stored, s.stored_trust(&pin.object)?);
+            if access.visibility != Visibility::ChatAuthored {
+                return Err(Error::Denied);
+            }
+            db.execute(
+                "INSERT INTO world_receipt(destination,request,fingerprint,seq) VALUES(?,?,?,?)",
+                params![d, request, fingerprint, target_seq],
+            )
+            .map_err(|_| Error::RequestConflict)?;
+        }
         Operation::Query {
             request,
             desktop,
@@ -479,6 +581,7 @@ fn transact(
         Operation::Structured {
             generation: expected,
             chat,
+            request_id,
             input,
             approval,
         } if generation == expected && view == "world" => {
@@ -489,6 +592,11 @@ fn transact(
             };
             if chat && input.connector.is_some() {
                 return Err(Error::Invalid);
+            }
+            if let Some(req_id) = request_id.as_deref() {
+                if req_id.is_empty() || req_id.len() > 128 {
+                    return Err(Error::Invalid);
+                }
             }
             if let Some(url) = &input.url {
                 if url.is_empty()
@@ -506,12 +614,56 @@ fn transact(
             if let Some(title) = &input.title {
                 crate::records::text(title)?;
             }
+            let raw_digest = digest(input.raw.as_bytes());
+            if let Some(req_id) = request_id.as_deref() {
+                let prior = db
+                    .query_row(
+                        "SELECT fingerprint, seq FROM world_receipt WHERE destination=? AND request=?",
+                        params![d, req_id],
+                        |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?)),
+                    )
+                    .optional()?;
+                match prior {
+                    Some((Some(raw_fp), Some(_))) => {
+                        let stored: BatchReceipt =
+                            serde_json::from_str(&raw_fp).map_err(|_| Error::RequestConflict)?;
+                        if stored.v != 1
+                            || stored.intent != structured_intent(d, chat, &raw_digest, &input)?
+                        {
+                            return Err(Error::RequestConflict);
+                        }
+                        if approval.is_some() {
+                            return Err(Error::HeadConflict);
+                        }
+                        let mut existing_revisions: Vec<Option<&str>> =
+                            vec![None; stored.revision_ids.len()];
+                        for &idx in &stored.existing {
+                            let slot = existing_revisions
+                                .get_mut(idx)
+                                .ok_or(Error::RequestConflict)?;
+                            *slot = Some(stored.revision_ids[idx].as_str());
+                        }
+                        let mut reply = json!({
+                            "replayed": true,
+                            "digest": raw_digest,
+                            "revisionIds": stored.revision_ids,
+                            "conflicts": stored.conflicts,
+                        });
+                        if !stored.existing.is_empty() {
+                            reply["existingRevisions"] = json!(existing_revisions);
+                        }
+                        return Ok(reply);
+                    }
+                    Some(_) => return Err(Error::RequestConflict),
+                    None => (),
+                }
+            }
             let registry = source_claims(s, d, chat, live)?;
             let batch = crate::ingest::build(&input.raw, &trust, (!chat).then_some(s), registry)?;
             let ConflictScan {
                 conflicts,
                 existing: existing_revisions,
-            } = conflicts(s, d, &batch, &trust, chat, input.url.as_deref())?;
+            } = conflicts(s, d, &batch, &trust, chat, &input)?;
             let has_meta =
                 input.url.is_some() || input.publisher.is_some() || input.title.is_some();
             let review = if has_meta {
@@ -544,36 +696,47 @@ fn transact(
                     ),
                 )?
             };
-            let has_existing = chat && existing_revisions.iter().any(Option::is_some);
+            let existing_ids: Vec<Option<&str>> = existing_revisions
+                .iter()
+                .map(|entry| entry.as_ref().map(|(_, rev)| rev.as_str()))
+                .collect();
+            let has_existing = chat && existing_ids.iter().any(Option::is_some);
             let Some(approval) = approval else {
                 let mut preview = json!({"review":review,"batch":batch,"conflicts":conflicts});
                 if has_existing {
-                    preview["existingRevisions"] = json!(existing_revisions);
+                    preview["existingRevisions"] = json!(existing_ids);
                 }
                 return Ok(preview);
             };
-            let pending_figures: Vec<_> = batch
+            let pending_count = batch
                 .figures
-                .into_iter()
+                .iter()
                 .enumerate()
                 .filter(|(i, _)| !chat || existing_revisions.get(*i).is_none_or(Option::is_none))
-                .map(|(_, f)| f)
-                .collect();
+                .count();
             if approval.review != review
-                || approval.changes.len() != pending_figures.len()
-                || (!has_existing && pending_figures.is_empty())
+                || approval.changes.len() != pending_count
+                || batch.figures.is_empty()
             {
                 return Err(Error::ReviewConflict);
             }
-            if pending_figures.is_empty() {
-                return Ok(json!(generation));
-            }
-            for (i, (mut change, figure)) in approval
-                .changes
-                .into_iter()
-                .zip(pending_figures)
-                .enumerate()
-            {
+            let mut changes_iter = approval.changes.into_iter();
+            let mut first_seq = None;
+            let mut saved_count = 0usize;
+            let mut existing_indices = vec![];
+            let mut final_revision_ids = Vec::with_capacity(batch.figures.len());
+            for (idx, figure) in batch.figures.into_iter().enumerate() {
+                if chat {
+                    if let Some((existing_seq, existing_rev)) =
+                        existing_revisions.get(idx).and_then(Option::as_ref)
+                    {
+                        first_seq.get_or_insert(*existing_seq);
+                        existing_indices.push(idx);
+                        final_revision_ids.push(existing_rev.clone());
+                        continue;
+                    }
+                }
+                let mut change = changes_iter.next().ok_or(Error::ReviewConflict)?;
                 if !live() {
                     return Err(Error::Denied);
                 }
@@ -613,6 +776,7 @@ fn transact(
                     },
                     &trust,
                 )?;
+                let revision_id = pin.object.revision.clone();
                 change
                     .as_object_mut()
                     .ok_or(Error::Invalid)?
@@ -623,12 +787,30 @@ fn transact(
                 if chat {
                     change["figure"]["chatAuthored"] = json!(true);
                 }
-                if i == 0 {
+                if saved_count == 0 {
                     change["importSource"] = json!(input.raw)
                 }
                 reserve(s, d, &request, &review)?;
                 seq += 1;
                 append(s, d, view, seq, &change, Some(&review), None)?;
+                first_seq.get_or_insert(seq);
+                final_revision_ids.push(revision_id);
+                saved_count += 1;
+            }
+            if let Some(req_id) = request_id.as_deref() {
+                let anchor_seq = first_seq.ok_or(Error::Invalid)?;
+                let receipt = BatchReceipt {
+                    v: 1,
+                    intent: structured_intent(d, chat, &raw_digest, &input)?,
+                    revision_ids: final_revision_ids,
+                    existing: existing_indices,
+                    conflicts,
+                };
+                db.execute(
+                    "INSERT INTO world_receipt(destination,request,fingerprint,seq) VALUES(?,?,?,?)",
+                    params![d, req_id, json(&receipt)?, anchor_seq],
+                )
+                .map_err(|_| Error::RequestConflict)?;
             }
         }
         Operation::Commit {
@@ -1073,20 +1255,128 @@ fn figure_title(base: &str, source_title: Option<&str>) -> String {
     combined[..end].trim_end().to_owned()
 }
 
-struct ConflictScan {
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BatchReceipt {
+    v: u8,
+    intent: String,
+    revision_ids: Vec<String>,
+    #[serde(default)]
+    existing: Vec<usize>,
     conflicts: Vec<Option<crate::belief::Basis>>,
-    existing: Vec<Option<String>>,
 }
 
-type ExistingFigures = std::collections::HashMap<(String, String), Vec<(Option<String>, String)>>;
+fn structured_intent(
+    d: &str,
+    chat: bool,
+    raw_digest: &str,
+    input: &StructuredInput,
+) -> Result<String> {
+    crate::fingerprint(
+        "structured.request",
+        (
+            d,
+            chat,
+            &input.connector,
+            input.rank,
+            raw_digest,
+            &input.url,
+            &input.publisher,
+            &input.title,
+        ),
+    )
+}
+
+fn norm_doc_text(s: &str) -> String {
+    use caseless::Caseless;
+    use unicode_normalization::UnicodeNormalization;
+    s.nfkc()
+        .default_case_fold()
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+struct ConflictScan {
+    conflicts: Vec<Option<crate::belief::Basis>>,
+    existing: Vec<Option<(i64, String)>>,
+}
+
+struct ExistingFigure {
+    seq: i64,
+    revision: String,
+    url: Option<String>,
+    title: String,
+    publisher: Option<String>,
+}
+
+type ExistingFigures = std::collections::HashMap<(String, String), Vec<ExistingFigure>>;
 
 fn is_tracking_param(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    lower.starts_with("utm_")
-        || matches!(
-            lower.as_str(),
-            "fbclid" | "gclid" | "msclkid" | "mc_cid" | "mc_eid" | "igshid"
-        )
+    lower.strip_prefix("utm_").is_some_and(|rest| {
+        !rest.is_empty()
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    }) || matches!(
+        lower.as_str(),
+        "fbclid" | "gclid" | "msclkid" | "mc_cid" | "mc_eid" | "igshid"
+    )
+}
+
+fn form_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                let hex = |b: u8| match b {
+                    b'0'..=b'9' => Some(b - b'0'),
+                    b'a'..=b'f' => Some(b - b'a' + 10),
+                    b'A'..=b'F' => Some(b - b'A' + 10),
+                    _ => None,
+                };
+                if let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                    out.push((hi << 4) | lo);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn form_encode(input: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(input.len());
+    for &b in input.as_bytes() {
+        match b {
+            b' ' => out.push('+'),
+            b'*' | b'-' | b'.' | b'_' | b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' => {
+                out.push(b as char);
+            }
+            _ => {
+                out.push('%');
+                out.push(HEX[(b >> 4) as usize] as char);
+                out.push(HEX[(b & 0x0f) as usize] as char);
+            }
+        }
+    }
+    out
 }
 
 fn canonical_source_url(raw: &str) -> String {
@@ -1115,8 +1405,8 @@ fn canonical_source_url(raw: &str) -> String {
     if let Some(stripped) = host.strip_prefix("www.") {
         host = stripped.to_owned();
     }
-    while host.ends_with('.') {
-        host.pop();
+    if let Some(stripped) = host.strip_suffix('.') {
+        host = stripped.to_owned();
     }
     let port = match (scheme.as_str(), port) {
         ("http", Some("80")) | ("https", Some("443")) => None,
@@ -1137,11 +1427,16 @@ fn canonical_source_url(raw: &str) -> String {
         .flat_map(|q| q.split('&'))
         .filter(|pair| !pair.is_empty())
         .filter_map(|pair| {
-            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-            (!is_tracking_param(k)).then(|| (k.to_owned(), v.to_owned()))
+            let (raw_k, raw_v) = pair.split_once('=').unwrap_or((pair, ""));
+            let k = form_decode(raw_k);
+            (!is_tracking_param(&k)).then(|| (k, form_decode(raw_v)))
         })
         .collect();
-    params.sort();
+    params.sort_by(|a, b| {
+        a.0.encode_utf16()
+            .cmp(b.0.encode_utf16())
+            .then_with(|| a.1.encode_utf16().cmp(b.1.encode_utf16()))
+    });
     let mut out = format!("{scheme}://{host}");
     if let Some(p) = port {
         out.push(':');
@@ -1154,9 +1449,9 @@ fn canonical_source_url(raw: &str) -> String {
             if i > 0 {
                 out.push('&');
             }
-            out.push_str(k);
+            out.push_str(&form_encode(k));
             out.push('=');
-            out.push_str(v);
+            out.push_str(&form_encode(v));
         }
     }
     out
@@ -1168,7 +1463,7 @@ fn conflicts(
     batch: &crate::ingest::Batch,
     trust: &Trust,
     chat: bool,
-    incoming_url: Option<&str>,
+    input: &StructuredInput,
 ) -> Result<ConflictScan> {
     use crate::belief::{evaluate, Regime, Witness};
     use std::collections::HashMap;
@@ -1190,14 +1485,15 @@ fn conflicts(
             existing: vec![],
         });
     }
-    let mut stmt=s.db.prepare("SELECT revision,body,checksum,origin_taint_json,authority_rank FROM world_revision w
+    let mut stmt=s.db.prepare("SELECT seq,revision,body,checksum,origin_taint_json,authority_rank FROM world_revision w
         WHERE destination=? AND json_type(body,'$.figure')='object'
         AND NOT EXISTS(SELECT 1 FROM world_revision n WHERE n.destination=w.destination AND n.predecessor=w.revision)")?;
     let mut rows = stmt.query([d])?;
     while let Some(row) = rows.next()? {
-        let revision: String = row.get(0)?;
-        let body: String = row.get(1)?;
-        if digest(body.as_bytes()) != row.get::<_, String>(2)? {
+        let seq: i64 = row.get(0)?;
+        let revision: String = row.get(1)?;
+        let body: String = row.get(2)?;
+        if digest(body.as_bytes()) != row.get::<_, String>(3)? {
             return Err(Error::Storage);
         }
         let change: Value = serde_json::from_str(&body).map_err(|_| Error::Storage)?;
@@ -1213,7 +1509,7 @@ fn conflicts(
             Err(Error::Denied | Error::Missing | Error::Unavailable) => continue,
             Err(e) => return Err(e),
         }
-        let stored = Trust::stored(row.get::<_, Option<String>>(3)?.as_deref(), row.get(4)?);
+        let stored = Trust::stored(row.get::<_, Option<String>>(4)?.as_deref(), row.get(5)?);
         let access = revision_access(&change, stored, s.stored_trust(&pin.object)?);
         if chat && access.visibility != Visibility::ChatAuthored {
             continue;
@@ -1225,30 +1521,62 @@ fn conflicts(
             existing
                 .entry((key.clone(), amount.clone()))
                 .or_default()
-                .push((change["edit"]["url"].as_str().map(str::to_owned), revision));
+                .push(ExistingFigure {
+                    seq,
+                    revision,
+                    url: change["edit"]["url"].as_str().map(str::to_owned),
+                    title: change["edit"]["title"].as_str().unwrap_or("").to_owned(),
+                    publisher: change["edit"]["publisher"].as_str().map(str::to_owned),
+                });
         }
         insert(key, amount, access.trust);
     }
+    let incoming_canonical = input.url.as_deref().map(canonical_source_url);
+    let incoming_title = input
+        .title
+        .as_deref()
+        .map(norm_doc_text)
+        .filter(|s| !s.is_empty());
+    let incoming_publisher = input
+        .publisher
+        .as_deref()
+        .map(norm_doc_text)
+        .filter(|s| !s.is_empty());
     let mut incoming = vec![];
     let mut matched_revisions = vec![];
     for figure in &batch.figures {
         let record = json!(figure.observation);
         let key = json(&record["measurement"])?;
         let value = numeric(&record["value"])?;
-        let incoming_canonical = incoming_url.map(canonical_source_url);
         let duplicate = if chat {
             existing
                 .get(&(key.clone(), value.clone()))
                 .and_then(|entries| {
-                    entries
-                        .iter()
-                        .find(|(url, _)| match incoming_canonical.as_deref() {
-                            None => url.is_none(),
-                            Some(inc) => {
-                                url.as_deref().map(canonical_source_url).as_deref() == Some(inc)
-                            }
-                        })
-                        .map(|(_, rev)| rev.clone())
+                    if let Some(inc) = incoming_canonical.as_deref() {
+                        entries
+                            .iter()
+                            .find(|entry| {
+                                entry.url.as_deref().map(canonical_source_url).as_deref()
+                                    == Some(inc)
+                            })
+                            .map(|entry| (entry.seq, entry.revision.clone()))
+                    } else if let (Some(_), Some(expected_pub)) =
+                        (incoming_title.as_deref(), incoming_publisher.as_deref())
+                    {
+                        let expected_title =
+                            norm_doc_text(&figure_title(&figure.title, input.title.as_deref()));
+                        entries
+                            .iter()
+                            .find(|entry| {
+                                entry.url.is_none()
+                                    && entry.publisher.as_deref().map(norm_doc_text).as_deref()
+                                        == Some(expected_pub)
+                                    && norm_doc_text(&entry.title) == expected_title
+                            })
+                            .map(|entry| (entry.seq, entry.revision.clone()))
+                    } else {
+                        None
+                    }
                 })
         } else {
             None
@@ -1324,5 +1652,37 @@ mod tests {
             .unwrap()
             .remove("chatAuthored");
         assert!(!access(&change, Some(Trust::restricted())).legacy_private);
+    }
+
+    #[test]
+    fn canonical_source_url_matches_decoded_query_parity() {
+        assert_eq!(
+            canonical_source_url("https://example.org/doc?q=a+b"),
+            "https://example.org/doc?q=a+b"
+        );
+        assert_eq!(
+            canonical_source_url("https://example.org/doc?q=a%20b"),
+            "https://example.org/doc?q=a+b"
+        );
+        assert_eq!(
+            canonical_source_url("https://example.org/doc?q=a%2Bb&b=1&a=2"),
+            "https://example.org/doc?a=2&b=1&q=a%2Bb"
+        );
+        assert_eq!(
+            canonical_source_url("https://example.org/doc?utm_source=x&%75tm_medium=y&q=%EC%82%BC%EC%84%B1+%EC%A0%84%EC%9E%90"),
+            "https://example.org/doc?q=%EC%82%BC%EC%84%B1+%EC%A0%84%EC%9E%90"
+        );
+        assert_eq!(
+            canonical_source_url("https://example.org/doc?fbclid=1&gclid=2&utm_=keep&flag"),
+            "https://example.org/doc?flag=&utm_=keep"
+        );
+        assert_eq!(
+            canonical_source_url("https://www.Example.ORG:443/path///?q=%7Etest*_-.#frag"),
+            "https://example.org/path?q=%7Etest*_-."
+        );
+        assert_eq!(
+            canonical_source_url("https://example.org/doc?%F0%9F%94%A5=1&%EF%BC%A1=2"),
+            "https://example.org/doc?%F0%9F%94%A5=1&%EF%BC%A1=2"
+        );
     }
 }

@@ -73,3 +73,15 @@ export const importPreview = lazyZodSchema(() => {
   })
 })
 export type ImportPreview = z.infer<typeof importPreview>
+
+export const replayedImport = lazyZodSchema(() => {
+  const hash = z.string().regex(/^[0-9a-f]{64}$/)
+  return z.strictObject({
+    replayed: z.literal(true),
+    digest: hash,
+    revisionIds: z.array(hash).min(1),
+    existingRevisions: z.array(hash.nullable()).optional(),
+    conflicts: z.array(z.string().nullable())
+  })
+})
+export type ReplayedImport = z.infer<typeof replayedImport>

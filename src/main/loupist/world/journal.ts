@@ -2,7 +2,8 @@ import { restricted } from '../../../shared/loupist/world-disclosure'
 import { completedImport, journalManifest } from './transition'
 import { checkedHistory } from './checkpoint'
 import { worldPage } from '../../../shared/loupist/world-query'
-import { executeStructured, findDuplicateChatEdge, hasDuplicateEdge } from './structured'
+import { recordDuplicateChatEdge, resolveDurableReceipt } from './journal-receipts'
+import { executeStructured, hasDuplicateEdge } from './structured'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual as same } from 'node:util'
 import { isMainThread } from 'node:worker_threads'
@@ -165,6 +166,20 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
         'conflict'
       )
     } else {
+      const durable = resolveDurableReceipt(
+        journal,
+        history,
+        origins,
+        reviewHead,
+        destination,
+        edit,
+        approvalInput,
+        authorize,
+        retain
+      )
+      if (durable) {
+        return durable
+      }
       requireThat(
         value.expectedRevision === undefined || value.expectedRevision === history.records.size,
         'stale'
@@ -179,20 +194,20 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
       }
       history.check(edit)
       if (value.chat && !value.deduplicate && edit.op === 'save' && !edit.previousRevisionId) {
-        const duplicateId = findDuplicateChatEdge(history.records, edit)
-        if (duplicateId) {
-          authorize()
-          retain()
-          return {
-            origins,
-            reviewHead: reviewHead(),
-            revisions: Array.from(
-              history.records.values(),
-              ({ revision }) => revision
-            ).toReversed(),
-            replayed: true,
-            receipt: { requestId: edit.requestId, revisionId: duplicateId }
-          }
+        const duplicate = recordDuplicateChatEdge(
+          journal,
+          history,
+          origins,
+          reviewHead,
+          extend,
+          destination,
+          head,
+          edit,
+          authorize,
+          retain
+        )
+        if (duplicate) {
+          return duplicate
         }
       }
       const trace = approvalInput?.trace

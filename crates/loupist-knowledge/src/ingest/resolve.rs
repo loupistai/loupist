@@ -53,7 +53,7 @@ pub(super) fn known_ticker(code: &str) -> bool {
         .any(|issuer| issuer.listings.iter().any(|l| l.ticker == code))
 }
 
-pub(crate) fn starter_aliases(label: &str) -> Option<(String, Vec<String>)> {
+fn starter_issuer(label: &str) -> Option<&'static Issuer> {
     let norm = key(label);
     let mut matched: Option<&Issuer> = None;
     for issuer in PACK.iter() {
@@ -64,7 +64,15 @@ pub(crate) fn starter_aliases(label: &str) -> Option<(String, Vec<String>)> {
             matched = Some(issuer);
         }
     }
-    let issuer = matched?;
+    matched
+}
+
+pub(crate) fn starter_issuer_id(label: &str) -> Option<String> {
+    starter_issuer(label).map(|issuer| id("issuer", &[&issuer.lei]))
+}
+
+pub(crate) fn starter_aliases(label: &str) -> Option<(String, Vec<String>)> {
+    let issuer = starter_issuer(label)?;
     let mut aliases: Vec<String> = issuer.aliases.iter().map(|a| a.name.clone()).collect();
     for l in &issuer.listings {
         if !aliases.contains(&l.symbol) {

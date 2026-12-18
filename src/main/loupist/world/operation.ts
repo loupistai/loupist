@@ -1,5 +1,5 @@
 import type { WorldPage, WorldQuery } from '../../../shared/loupist/world-query'
-import type { StructuredInput, ImportPreview } from '../../../shared/loupist/import'
+import type { StructuredInput, ImportPreview, ReplayedImport } from '../../../shared/loupist/import'
 import type { Change, PassagePin } from './history'
 import type { WorldEdit, WorldRevision } from '../../../shared/world-editor'
 import type { GraphDestination } from '../graph/desktop'
@@ -12,9 +12,19 @@ export type JournalOperation =
   | { kind: 'manifest' }
   | { kind: 'transition'; review: string }
   | { kind: 'query'; request: WorldQuery; desktop: boolean; chat?: boolean }
+  | { kind: 'receipt'; request: string }
+  | {
+      kind: 'deduplicate'
+      generation: number
+      stamp: string
+      request: string
+      fingerprint: string
+      revisionId: string
+    }
   | {
       kind: 'structured'
       chat?: boolean
+      requestId?: string
       generation: number
       input: StructuredInput
       approval?: {
@@ -82,6 +92,7 @@ export type AuthorResult = {
   transition?: Header & { review: string; seq: number }
   page?: WorldPage
   preview?: ImportPreview & { revisionIds?: string[] }
+  replayedImport?: ReplayedImport
   origins?: Record<string, string[]>
   processing?: ProcessingSnapshot
   reviewHead?: string

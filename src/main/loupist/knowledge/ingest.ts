@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { ChartState } from '../../../shared/chart'
-import type { ImportPreview, StructuredInput } from '../../../shared/loupist/import'
+import type { ImportPreview, ReplayedImport, StructuredInput } from '../../../shared/loupist/import'
 import { label } from '../../../shared/loupist/world-fields'
 import { worldSourceUrl } from '../../../shared/loupist/public-source-url'
 import { parseInput } from '../../../shared/loupist/input-issue'
@@ -10,7 +10,7 @@ import { requireThat } from '../contract'
 import type { StorageClient } from '../storage/client'
 import { journalRequestId } from '../world/structured'
 
-type ImportResult = ImportPreview & { revisionIds?: string[]; replayed?: true }
+type ImportResult = (ImportPreview & { revisionIds?: string[]; replayed?: true }) | ReplayedImport
 type ProcessImport = (input: StructuredInput, requestId: string) => Promise<ImportResult>
 
 export function importQueue(
@@ -65,6 +65,19 @@ export function importQueue(
     try {
       const preview = await process(input, id)
       check()
+      if ('replayed' in preview && preview.replayed && !('batch' in preview)) {
+        requireThat(preview.digest === digest, 'stale')
+        const deduplicated = preview.existingRevisions?.filter(Boolean).length ?? 0
+        const receipt = {
+          status: 'committed',
+          digest,
+          revisionIds: preview.revisionIds,
+          saved: preview.revisionIds.length - deduplicated,
+          ...(deduplicated > 0 && { deduplicated }),
+          conflicts: preview.conflicts.filter(Boolean).length
+        }
+        return finish(receipt, true)
+      }
       requireThat(preview.batch.digest === digest, 'stale')
       const { chart, figures, identityReview, issues } = preview.batch
       const first = issues?.[0]

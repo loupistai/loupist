@@ -358,7 +358,7 @@ fn structured_approval_binds_input_rank_and_generation_and_rolls_back_every_pin(
     )
     .unwrap();
     let prepare = |rank, approval| {
-        Operation::Structured{chat:false,generation:1,input:StructuredInput{raw:"symbol,period,metric,value,unit,currency,scope,basis\nGOOG,2024,revenue,1,USD,USD,group,GAAP\nGOOG,2024,revenue,2,USD,USD,group,GAAP".into(),connector:Some("mcp:fixture".into()),rank:Some(rank),url:None,publisher:None,title:None},approval}
+        Operation::Structured{chat:false,request_id:None,generation:1,input:StructuredInput{raw:"symbol,period,metric,value,unit,currency,scope,basis\nGOOG,2024,revenue,1,USD,USD,group,GAAP\nGOOG,2024,revenue,2,USD,USD,group,GAAP".into(),connector:Some("mcp:fixture".into()),rank:Some(rank),url:None,publisher:None,title:None},approval}
     };
     let preview = run(&mut store, prepare(40, None)).unwrap();
     assert_eq!(preview["conflicts"], json!(["contested", "contested"]));

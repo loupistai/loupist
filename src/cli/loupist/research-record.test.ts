@@ -328,3 +328,96 @@ it('validates grounded figures, scale language, and lens.markdown replacement', 
     expect.objectContaining({ data: expect.objectContaining({ reason: 'invalid_world_url' }) })
   )
 })
+
+it('rejects ungrounded signs, scales, currencies, units, and split numbers while accepting valid figures', () => {
+  const baseRow = {
+    entity: 'Aster',
+    period: '2025-Q1',
+    metric: 'operating_income',
+    value: '42.5',
+    unit: 'USD',
+    currency: 'USD',
+    scope: 'group',
+    basis: 'reported',
+    lang: 'en',
+    scale: 'million',
+    quote: 1
+  }
+  const rejectCases: [string, Partial<typeof baseRow>][] = [
+    ['Operating income was \u221242.5 million USD.', {}],
+    ['Operating income was \u2212\u00a042.5 million USD.', {}],
+    ['Operating income was -42.5 million USD.', {}],
+    ['Operating income was - 42.5 million USD.', {}],
+    ['Operating income was \uff0d 42.5 million USD.', {}],
+    ['Operating income was \u201342.5 million USD.', {}],
+    ['Operating income was ($42.5 million).', {}],
+    ['Operating income was (USD 42.5 million, restated).', {}],
+    ['Operating income was +42.5 million USD.', { value: '-42.5' }],
+    ['Operating income was USD 42.5 million.', { scale: 'billion' }],
+    ['Operating income was USD 42.5 million.', { scale: undefined }],
+    ['Operating income was 42.5 B USD.', { scale: undefined }],
+    ['(in millions) Operating income was 42.5.', { scale: undefined }],
+    ['영업이익은 42.5억원이었다.', { scale: undefined }],
+    ['Operating income was 42.5 billion USD.', { lang: 'ko', scale: undefined }],
+    ['Operating income was EUR 42.5 million.', {}],
+    ['Operating income was EUR\u00a042.5\u00a0million.', { scale: undefined }],
+    ['Operating income was EUR\n42.5 million.', {}],
+    ['Operating income was EUR -42.5 million.', { value: '-42.5' }],
+    ['Gross margin was 42.5%.', {}],
+    ['Gross margin was 42.5\u00a0%.', { scale: undefined }],
+    ['The values were 4, 2.5 and 9.', {}],
+    ['The value was 4,2.5.', {}],
+    [
+      'Betriebsergebnis war 42.500 Mio. EUR.',
+      { unit: 'EUR', currency: 'EUR', lang: 'de', scale: 'mio.' }
+    ],
+    [
+      'Betriebsergebnis war 42,500 Mio. EUR.',
+      { value: '42500', unit: 'EUR', currency: 'EUR', lang: 'de', scale: 'mio.' }
+    ]
+  ]
+  for (const [quote, override] of rejectCases) {
+    expect(
+      () =>
+        prepareResearch(
+          'id:test',
+          'req-reject',
+          JSON.stringify({
+            title: 'Check',
+            quotes: [quote],
+            figures: [{ ...baseRow, ...override }]
+          })
+        ),
+      `${quote} / ${JSON.stringify(override)}`
+    ).toThrowError(
+      expect.objectContaining({ data: expect.objectContaining({ reason: 'ungrounded_figure' }) })
+    )
+  }
+
+  const acceptCases: [string, Partial<typeof baseRow>][] = [
+    ['Operating income was \u221242.5 million USD.', { value: '-42.5' }],
+    ['Operating income was ($42.5 million).', { value: '-42.5' }],
+    ['Revenue was $1,234.5 million.', { value: '1234.5' }],
+    [
+      'Operating income was 104.6조원.',
+      { value: '104.6', unit: 'KRW', currency: 'KRW', lang: 'ko', scale: '조' }
+    ],
+    ['(백만 원) 매출 42.5', { unit: 'KRW', currency: 'KRW', lang: 'ko', scale: '백만' }],
+    ['Peers posted 10, 42.5 million USD, and 90.', {}]
+  ]
+  for (const [quote, override] of acceptCases) {
+    expect(
+      () =>
+        prepareResearch(
+          'id:test',
+          'req-accept',
+          JSON.stringify({
+            title: 'Check',
+            quotes: [quote],
+            figures: [{ ...baseRow, ...override }]
+          })
+        ),
+      `${quote} / ${JSON.stringify(override)}`
+    ).not.toThrow()
+  }
+})

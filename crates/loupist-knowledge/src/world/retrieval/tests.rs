@@ -379,3 +379,95 @@ fn starter_aliases_merge_text_nodes_and_multi_word_search_prefers_all_terms() {
     let underscore = read(&e, json!({"mode":"search","query":"data center revenue"}));
     assert_eq!(underscore["hits"][0]["revisionId"], format!("{:064x}", 2));
 }
+
+#[test]
+fn starter_issuer_id_redirects_only_when_bound_listing_is_unambiguous() {
+    let edge = || {
+        let mut f = assertion(1, 1, 2);
+        f.from = "Samsung Electronics".into();
+        f.to = "Beryl".into();
+        f.relation = "supplies".into();
+        f
+    };
+    let initial = entry(BTreeMap::from([(1, edge())]));
+    let starter_from_id = read(&initial, json!({"mode":"neighborhood"}))["hits"][0]["fromId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let figure = |n: usize, ticker: &str, asset_id: &str| {
+        let mut f = assertion(n, 3, 0);
+        f.from = ticker.into();
+        f.to = "10 USD".into();
+        f.relation = "revenue".into();
+        f.aliases = vec!["Samsung Electronics".into(), asset_id.into()];
+        f.observation = Some(
+            serde_json::from_value(json!({
+                "version": 1,
+                "complete": true,
+                "value": { "value": "10", "scale": 0 },
+                "measurement": {
+                    "assetId": asset_id,
+                    "metric": "revenue",
+                    "startUs": 1,
+                    "endUs": 2,
+                    "basis": "reported",
+                    "measurementScope": "group",
+                    "unit": "money",
+                    "denomination": { "currency": "USD" }
+                }
+            }))
+            .unwrap(),
+        );
+        f
+    };
+
+    let bound = entry(BTreeMap::from([
+        (1, edge()),
+        (2, figure(2, "005930", "listing-005930")),
+    ]));
+    let hits = read(
+        &bound,
+        json!({"mode":"neighborhood","from":starter_from_id}),
+    );
+    assert_eq!(hits["hits"].as_array().unwrap().len(), 2);
+
+    let ambiguous = entry(BTreeMap::from([
+        (1, edge()),
+        (2, figure(2, "005930", "listing-005930")),
+        (3, figure(3, "005935", "listing-005935")),
+    ]));
+    let err = ambiguous
+        .page(
+            &serde_json::from_value(json!({"mode":"neighborhood","from":starter_from_id})).unwrap(),
+        )
+        .unwrap_err();
+    assert_eq!(err, Error::EntityNotFound);
+
+    // A listing redirect must never overwrite or hide a real issuer-level primary node.
+    let issuer_node = || {
+        let mut f = figure(4, "Samsung Electronics", "issuer-direct");
+        f.aliases = vec!["Samsung Electronics".into()];
+        f
+    };
+    let issuer_id = crate::ingest::starter_issuer_id("Samsung Electronics").unwrap();
+    let real_issuer_node_id = digest(format!("asset:{issuer_id}").as_bytes());
+    let mut issuer_primary = issuer_node();
+    issuer_primary
+        .observation
+        .as_mut()
+        .unwrap()
+        .measurement
+        .asset_id = issuer_id.clone();
+    issuer_primary.aliases = vec!["Samsung Electronics".into(), issuer_id];
+    let with_issuer_first = entry(BTreeMap::from([
+        (1, issuer_primary),
+        (2, figure(2, "005930", "listing-005930")),
+    ]));
+    let issuer_lookup = read(
+        &with_issuer_first,
+        json!({"mode":"neighborhood","from":real_issuer_node_id}),
+    );
+    assert_eq!(issuer_lookup["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(issuer_lookup["hits"][0]["fromId"], real_issuer_node_id);
+}

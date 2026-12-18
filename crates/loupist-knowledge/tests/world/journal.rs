@@ -69,6 +69,7 @@ fn restricted_figures_join_only_the_authorized_relationship_graph() {
     ]"#;
     let ingest = |approval| Operation::Structured {
         chat: false,
+        request_id: None,
         generation: 3,
         input: StructuredInput {
             raw: raw.into(),
@@ -125,6 +126,7 @@ fn restricted_figures_join_only_the_authorized_relationship_graph() {
 
     let follow_up = |ticker: &str| {
         Operation::Structured {chat:false,
+        request_id: None,
         generation: 4,
         input: StructuredInput {
             raw: format!("symbol,period,metric,value,unit,currency,scope,basis\n{ticker},2024-Q1,revenue,5,KRW,KRW,group,reported"),
@@ -314,4 +316,311 @@ fn chat_cut_reads_both_authenticated_markers_but_never_private_or_withdrawn_root
     .unwrap();
     assert_eq!(run(query(true, cutoff)).unwrap()["hits"], json!([]));
     assert_eq!(run(query(true, None)).unwrap()["hits"], json!([]));
+}
+
+#[test]
+fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() {
+    let (_dir, mut store, input) = fixture();
+    let ctx = &input.context;
+    let head = store.author_head(ctx, || true).unwrap();
+    let mut run = |operation| {
+        let request = Journal {
+            destination: "d".repeat(64),
+            view: "world".into(),
+            operation,
+        };
+        store.journal(ctx, head, request, || true)
+    };
+    run(Operation::Import {
+        source: String::new(),
+        digest: format!("{:x}", Sha256::digest(b"")),
+    })
+    .unwrap();
+    let object = |id: &str| ObjectRef {
+        source_id: id.repeat(64),
+        object_id: id.repeat(64),
+        revision: id.repeat(64),
+        representation: "text".into(),
+    };
+    let recorded = "2025-01-01T00:00:00Z";
+    let figure_change = |id: &str,
+                         from: &str,
+                         metric: &str,
+                         source: &str,
+                         to: &str,
+                         title: &str,
+                         publisher: Option<&str>| {
+        let mut edit = json!({
+            "op":"save","requestId":id,"reviewed":true,"available":true,
+            "source":source,"start":0,"end":source.len(),"from":from,"to":to,
+            "relation":metric,"title":title
+        });
+        if let Some(pub_name) = publisher {
+            edit["publisher"] = json!(pub_name);
+        }
+        json!({"author":ctx.viewer_id,"recordedAt":recorded,"object":object(id),"edit":edit})
+    };
+    let commit_fig =
+        |run: &mut dyn FnMut(Operation) -> loupist_knowledge::Result<serde_json::Value>,
+         req_id: Option<&str>,
+         raw: &str,
+         title: Option<&str>,
+         publisher: Option<&str>,
+         ids: &[&str]| {
+            let manifest = run(Operation::Manifest {}).unwrap();
+            let generation = manifest["generation"].as_i64().unwrap();
+            let input = StructuredInput {
+                raw: raw.into(),
+                connector: None,
+                rank: None,
+                url: None,
+                publisher: publisher.map(str::to_owned),
+                title: title.map(str::to_owned),
+            };
+            let preview = run(Operation::Structured {
+                chat: true,
+                request_id: req_id.map(str::to_owned),
+                generation,
+                input: StructuredInput {
+                    raw: input.raw.clone(),
+                    connector: None,
+                    rank: None,
+                    url: None,
+                    publisher: input.publisher.clone(),
+                    title: input.title.clone(),
+                },
+                approval: None,
+            })
+            .unwrap();
+            let figures = preview["batch"]["figures"].as_array().unwrap();
+            let mut changes = vec![];
+            let mut next = 0;
+            for (i, fig) in figures.iter().enumerate() {
+                if preview["existingRevisions"]
+                    .as_array()
+                    .and_then(|arr| arr.get(i))
+                    .is_some_and(|v| !v.is_null())
+                {
+                    continue;
+                }
+                let src = &raw[fig["start"].as_u64().unwrap() as usize
+                    ..fig["end"].as_u64().unwrap() as usize];
+                let from = fig["subject"]["symbol"]
+                    .as_str()
+                    .unwrap_or_else(|| fig["subject"]["name"].as_str().unwrap());
+                let base_title = fig["title"].as_str().unwrap();
+                let full_title = match title {
+                    Some(extra) => format!("{base_title} · {extra}"),
+                    None => base_title.to_owned(),
+                };
+                changes.push(figure_change(
+                    ids[next],
+                    from,
+                    fig["observation"]["measurement"]["metric"]
+                        .as_str()
+                        .unwrap(),
+                    src,
+                    fig["amount"].as_str().unwrap(),
+                    &full_title,
+                    publisher,
+                ));
+                next += 1;
+            }
+            let result = run(Operation::Structured {
+                chat: true,
+                request_id: req_id.map(str::to_owned),
+                generation,
+                input,
+                approval: Some(Approval {
+                    review: preview["review"].as_str().unwrap().into(),
+                    changes,
+                }),
+            })
+            .unwrap();
+            (preview, result)
+        };
+
+    // 1. URL-less figures with different documents must not collapse; identical doc identity deduplicates.
+    let q3_raw = r#"[{"entity":"Aster","period":"2025-Q3","metric":"operating_income","value":"42.5","unit":"USD","currency":"USD","scope":"group","basis":"reported","lang":"en","scale":"million"}]"#;
+    let (_, _) = commit_fig(
+        &mut run,
+        Some("batch-1"),
+        q3_raw,
+        Some("First"),
+        Some("First"),
+        &["1"],
+    );
+    let (another_preview, _) = commit_fig(
+        &mut run,
+        Some("batch-2"),
+        q3_raw,
+        Some("Another"),
+        Some("Another"),
+        &["2"],
+    );
+    assert!(another_preview.get("existingRevisions").is_none());
+    let (no_pub_preview, _) = commit_fig(
+        &mut run,
+        Some("batch-3"),
+        q3_raw,
+        Some("First"),
+        None,
+        &["3"],
+    );
+    assert!(no_pub_preview.get("existingRevisions").is_none());
+    let (dup_preview, _) = commit_fig(
+        &mut run,
+        Some("batch-4"),
+        q3_raw,
+        Some("First"),
+        Some("First"),
+        &[],
+    );
+    assert_eq!(dup_preview["existingRevisions"], json!(["1".repeat(64)]));
+
+    // 2. Withdraw rev 1 and verify batch-4 (0-new-row dedup batch) still replays without reviving.
+    let manifest = run(Operation::Manifest {}).unwrap();
+    run(Operation::Commit {
+        chat: true,
+        promote: false,
+        restricted: true,
+        capture: None,
+        generation: manifest["generation"].as_i64().unwrap(),
+        stamp: manifest["stamp"].as_str().unwrap().into(),
+        fingerprint: "9".repeat(64),
+        change: json!({"author":ctx.viewer_id,"recordedAt":recorded,"edit":{
+            "op":"remove","requestId":"rm-1","revisionId":"1".repeat(64)
+        }}),
+    })
+    .unwrap();
+    let manifest = run(Operation::Manifest {}).unwrap();
+    let replayed = run(Operation::Structured {
+        chat: true,
+        request_id: Some("batch-4".into()),
+        generation: manifest["generation"].as_i64().unwrap(),
+        input: StructuredInput {
+            raw: q3_raw.into(),
+            connector: None,
+            rank: None,
+            url: None,
+            publisher: Some("First".into()),
+            title: Some("First".into()),
+        },
+        approval: None,
+    })
+    .unwrap();
+    assert_eq!(replayed["replayed"], true);
+    assert_eq!(replayed["revisionIds"], json!(["1".repeat(64)]));
+    assert_eq!(replayed["existingRevisions"], json!(["1".repeat(64)]));
+    assert_eq!(
+        run(Operation::Structured {
+            chat: true,
+            request_id: Some("batch-4".into()),
+            generation: manifest["generation"].as_i64().unwrap(),
+            input: StructuredInput {
+                raw: q3_raw.into(),
+                connector: None,
+                rank: None,
+                url: None,
+                publisher: Some("First".into()),
+                title: Some("Changed".into()),
+            },
+            approval: None,
+        }),
+        Err(loupist_knowledge::Error::RequestConflict)
+    );
+
+    // 3. Duplicate edge receipt survives withdrawal and is readable via Operation::Receipt.
+    let manifest = run(Operation::Manifest {}).unwrap();
+    let edge_source = "Samsung Electronics supplies Beryl";
+    run(Operation::Commit {
+        chat: true,
+        promote: false,
+        restricted: true,
+        generation: manifest["generation"].as_i64().unwrap(),
+        stamp: manifest["stamp"].as_str().unwrap().into(),
+        fingerprint: "e".repeat(64),
+        capture: Some(Capture {
+            object: object("4"),
+            selection: Selection {
+                start: 0,
+                end: edge_source.len() as u32,
+            },
+        }),
+        change: json!({"author":ctx.viewer_id,"recordedAt":recorded,"edit":{
+            "op":"save","requestId":"edge-a","reviewed":true,"available":true,"title":"Edge",
+            "source":edge_source,"from":"Samsung Electronics","relation":"supplies","to":"Beryl"
+        }}),
+    })
+    .unwrap();
+    let manifest = run(Operation::Manifest {}).unwrap();
+    run(Operation::Deduplicate {
+        generation: manifest["generation"].as_i64().unwrap(),
+        stamp: manifest["stamp"].as_str().unwrap().into(),
+        request: "edge-b".into(),
+        fingerprint: "f".repeat(64),
+        revision_id: "4".repeat(64),
+    })
+    .unwrap();
+    let manifest = run(Operation::Manifest {}).unwrap();
+    run(Operation::Commit {
+        chat: true,
+        promote: false,
+        restricted: true,
+        capture: None,
+        generation: manifest["generation"].as_i64().unwrap(),
+        stamp: manifest["stamp"].as_str().unwrap().into(),
+        fingerprint: "d".repeat(64),
+        change: json!({"author":ctx.viewer_id,"recordedAt":recorded,"edit":{
+            "op":"remove","requestId":"rm-edge","revisionId":"4".repeat(64)
+        }}),
+    })
+    .unwrap();
+    let receipt = run(Operation::Receipt {
+        request: "edge-b".into(),
+    })
+    .unwrap();
+    assert_eq!(
+        receipt,
+        json!({"fingerprint": "f".repeat(64), "revisionId": "4".repeat(64)})
+    );
+
+    // 4. Cross-commit 3rd name conflict after journal rebuild.
+    let sk_en = r#"[{"entity":"SK hynix","ticker":"000660","venue":"XKRX","period":"2021-Q1","metric":"operating_income","value":"11","unit":"USD","currency":"USD","scope":"group","basis":"reported"}]"#;
+    let sk_ko = r#"[{"entity":"SK하이닉스","ticker":"000660","venue":"XKRX","period":"2021-Q2","metric":"operating_income","value":"22","unit":"USD","currency":"USD","scope":"group","basis":"reported"}]"#;
+    let lg_ko = r#"[{"entity":"엘지화학","ticker":"000660","venue":"XKRX","period":"2021-Q3","metric":"operating_income","value":"33","unit":"USD","currency":"USD","scope":"group","basis":"reported"}]"#;
+    commit_fig(
+        &mut run,
+        Some("sk-en"),
+        sk_en,
+        Some("SK1"),
+        Some("SK"),
+        &["5"],
+    );
+    commit_fig(
+        &mut run,
+        Some("sk-ko"),
+        sk_ko,
+        Some("SK2"),
+        Some("SK"),
+        &["6"],
+    );
+    let manifest = run(Operation::Manifest {}).unwrap();
+    let conflict = run(Operation::Structured {
+        chat: true,
+        request_id: Some("lg-ko".into()),
+        generation: manifest["generation"].as_i64().unwrap(),
+        input: StructuredInput {
+            raw: lg_ko.into(),
+            connector: None,
+            rank: None,
+            url: None,
+            publisher: Some("LG".into()),
+            title: Some("LG3".into()),
+        },
+        approval: None,
+    })
+    .unwrap();
+    assert_eq!(conflict["batch"]["figures"], json!([]));
+    assert_eq!(conflict["batch"]["issues"][0]["field"], "subject");
 }

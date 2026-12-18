@@ -1,0 +1,483 @@
+import { assert, expect } from 'vitest'
+import { z } from 'zod'
+import { join } from 'node:path'
+import { fixture, nativeTest, openStorage } from './cold-profile.test-fixture'
+import { closeProfileReceipts } from './receipt-client'
+import { retireStorage } from './storage/client'
+import { builtin } from './knowledge/builtin'
+import { importQueue } from './knowledge/ingest'
+import { importWorld, initializeWorld } from './world/publisher'
+import { authorizedWorldHits } from './knowledge/world-binding-snapshot'
+import { savePage } from './lens-wiki/authoring'
+import { ensureIndex, listPages } from './lens-wiki/index'
+import { withLens } from './lens-wiki/store'
+import { recallResearch } from '../../cli/loupist/research-recall'
+import { recordResearch } from '../../cli/loupist/research-record'
+import { RuntimeClientError } from '../../cli/runtime/connection/types'
+import { KnowledgeParams, LensParams } from '../../shared/rpc-contract/loupist-params'
+
+nativeTest(
+  'enforces Item 242 round-2 invariants across native journal, retrieval, recordResearch, and recallResearch',
+  async () => {
+    const { directory, start, prepare, close } = fixture()
+    try {
+      await prepare()
+      let storage = await openStorage(directory)
+      let ctx = start()
+      await initializeWorld(ctx, () => {})
+      let service = builtin(
+        storage,
+        'fixture',
+        () => true,
+        ctx.signal,
+        () => {}
+      )
+      let queue = importQueue(storage, 'fixture', () => {})
+      const reopen = async () => {
+        await retireStorage(directory)
+        await closeProfileReceipts(directory)
+        storage = await openStorage(directory)
+        ctx = start()
+        service = builtin(
+          storage,
+          'fixture',
+          () => true,
+          ctx.signal,
+          () => {}
+        )
+        queue = importQueue(storage, 'fixture', () => {})
+      }
+      const runWorld = (request: Parameters<typeof service.run>[1]) =>
+        service.run((_view, fn) => fn(ctx), request, undefined, false, true)
+      const runIngest = (
+        request: Extract<ReturnType<typeof KnowledgeParams.parse>, { action: 'ingest' }>
+      ) =>
+        queue.run(
+          request,
+          (input, requestId) => importWorld(ctx, { input, requestId, chat: true, immediate: true }),
+          () => true
+        )
+      const base = { selector: 'id:fixture', action: 'world' } as const
+      const figReceipt = z.object({
+        status: z.string(),
+        saved: z.number(),
+        deduplicated: z.number().optional(),
+        revisionIds: z.array(z.string())
+      })
+      const edgeReceipt = z.object({ status: z.string(), revisionId: z.string() })
+      const incompleteReceipt = z.object({
+        status: z.literal('incomplete'),
+        issues: z.array(
+          z.object({ row: z.number(), field: z.string().optional(), reason: z.string() })
+        )
+      })
+      const graphHits = z.object({ hits: z.array(z.object({ data: z.string() })) })
+      const parseHit = (data: string) =>
+        z.object({ fromId: z.string(), from: z.string() }).parse(JSON.parse(data.split('\n')[1]))
+      const lensRoot = join(directory, 'loupist', 'lens', 'fixture')
+
+      async function mockCall<TResult>(method: string, params?: unknown) {
+        let result: unknown
+        if (method === 'investment.knowledge') {
+          const parsed = KnowledgeParams.parse(params)
+          try {
+            result = parsed.action === 'ingest' ? await runIngest(parsed) : await runWorld(parsed)
+          } catch (error) {
+            if (error instanceof Error && error.message === 'entity_not_found') {
+              throw new RuntimeClientError('entity_not_found', error.message)
+            }
+            throw error
+          }
+        } else {
+          const req = LensParams.parse(params).lens
+          result = withLens(lensRoot, (lib, db) => {
+            ensureIndex(db, lib)
+            if (req.action === 'page.show') {
+              return {
+                page: lib.pages.find((p) => p.id === req.id),
+                citations: lib.citations.filter((c) => c.pageIds.includes(req.id!)),
+                evolution: []
+              }
+            }
+            return listPages(
+              db,
+              req,
+              lib.pages.filter((p) => !p.archived && !p.restricted),
+              undefined
+            )
+          })
+        }
+        // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test RPC bridge returns the exact payload requested by recordResearch/recallResearch.
+        return { id: 't', ok: true as const, _meta: { runtimeId: 't' }, result: result as TResult }
+      }
+
+      // 1. Strict 0-LLM figure grounding via recordResearch (rejects bad, stores negative as -42500000).
+      const baseFig = {
+        entity: 'Aster',
+        period: '2025-Q1',
+        metric: 'operating_income',
+        value: '42.5',
+        unit: 'USD',
+        currency: 'USD',
+        scope: 'group',
+        basis: 'reported',
+        lang: 'en',
+        scale: 'million',
+        quote: 1
+      }
+      for (const [quote, override] of [
+        ['Operating income was \u221242.5 million USD.', {}],
+        ['Operating income was USD 42.5 million.', { scale: 'billion' }],
+        ['Operating income was EUR 42.5 million.', {}],
+        ['Gross margin was 42.5%.', {}],
+        ['The values were 4, 2.5 and 9.', {}]
+      ] as const) {
+        await expect(
+          recordResearch(
+            { call: mockCall },
+            'id:fixture',
+            'bad-grounding',
+            JSON.stringify({
+              title: 'Check',
+              quotes: [quote],
+              figures: [{ ...baseFig, ...override }]
+            })
+          )
+        ).rejects.toMatchObject({ code: 'invalid_argument' })
+      }
+      expect(await authorizedWorldHits((_view, fn) => fn(ctx), ctx.signal, false, true)).toEqual([])
+      const negSaved = await recordResearch(
+        { call: mockCall },
+        'id:fixture',
+        'neg-ok',
+        JSON.stringify({
+          title: 'Loss Report',
+          quotes: ['Operating income was \u221242.5 million USD.'],
+          figures: [{ ...baseFig, value: '-42.5' }]
+        })
+      )
+      expect(negSaved.status).toBe('complete')
+      const negHits = await authorizedWorldHits((_view, fn) => fn(ctx), ctx.signal, false, true)
+      expect(negHits[0].observation?.value.value).toBe('-42500000')
+
+      // 2. Durable batch intent across queue.clear() and reopen + no revival after withdrawal.
+      const rowQ1 = {
+        entity: 'Samsung Electronics',
+        ticker: '005930',
+        venue: 'XKRX',
+        period: '2025-Q1',
+        metric: 'operating_income',
+        value: '42.5',
+        unit: 'USD',
+        currency: 'USD',
+        scope: 'group',
+        basis: 'reported',
+        lang: 'en',
+        scale: 'million'
+      }
+      const rowQ2 = { ...rowQ1, period: '2025-Q2' }
+      const batchA = await runIngest({
+        action: 'ingest',
+        selector: 'id:fixture',
+        requestId: 'batch-a',
+        title: 'First',
+        url: 'https://example.org/doc',
+        input: JSON.stringify([rowQ1])
+      })
+      const batchAParsed = figReceipt.parse(batchA)
+      queue.clear()
+      await expect(
+        runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'batch-a',
+          title: 'Changed',
+          url: 'https://example.org/doc',
+          input: JSON.stringify([rowQ1])
+        })
+      ).rejects.toThrow('conflict')
+      queue.clear()
+      await expect(
+        runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'batch-a',
+          title: 'First',
+          url: 'https://example.org/doc',
+          input: JSON.stringify([rowQ1, rowQ2])
+        })
+      ).rejects.toThrow('conflict')
+      const batchB = figReceipt.parse(
+        await runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'batch-b',
+          title: 'First',
+          url: 'https://example.org/doc',
+          input: JSON.stringify([rowQ1])
+        })
+      )
+      expect(batchB).toMatchObject({
+        saved: 0,
+        deduplicated: 1,
+        revisionIds: batchAParsed.revisionIds
+      })
+      await runWorld({
+        ...base,
+        verb: 'withdraw',
+        requestId: 'rm-sam-fig',
+        ref: batchAParsed.revisionIds[0]
+      })
+      await reopen()
+      const batchBReplay = figReceipt.parse(
+        await runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'batch-b',
+          title: 'First',
+          url: 'https://example.org/doc',
+          input: JSON.stringify([rowQ1])
+        })
+      )
+      expect(batchBReplay.revisionIds).toEqual(batchAParsed.revisionIds)
+      const afterFigWithdraw = await authorizedWorldHits(
+        (_view, fn) => fn(ctx),
+        ctx.signal,
+        false,
+        true
+      )
+      expect(
+        afterFigWithdraw.some(
+          (h) => h.observation?.measurement.metric === 'operating_income' && h.from === '005930'
+        )
+      ).toBe(false)
+
+      // 3. Literal edge duplicate receipt survives withdrawal without cache clear.
+      const edgeText = 'Samsung Electronics supplies Beryl'
+      const edgeInput = JSON.stringify({
+        title: 'Supply',
+        source: edgeText,
+        start: 0,
+        end: edgeText.length,
+        from: 'Samsung Electronics',
+        relation: 'supplies',
+        to: 'Beryl'
+      })
+      const edgeA = edgeReceipt.parse(
+        await runWorld({ ...base, verb: 'propose', requestId: 'sam-edge-a', input: edgeInput })
+      )
+      const edgeB = edgeReceipt.parse(
+        await runWorld({ ...base, verb: 'propose', requestId: 'sam-edge-b', input: edgeInput })
+      )
+      expect(edgeB.revisionId).toBe(edgeA.revisionId)
+      await runWorld({ ...base, verb: 'withdraw', requestId: 'rm-sam-edge', ref: edgeA.revisionId })
+      const edgeBRetry = edgeReceipt.parse(
+        await runWorld({ ...base, verb: 'propose', requestId: 'sam-edge-b', input: edgeInput })
+      )
+      expect(edgeBRetry.revisionId).toBe(edgeA.revisionId)
+      const afterEdgeWithdraw = await authorizedWorldHits(
+        (_view, fn) => fn(ctx),
+        ctx.signal,
+        false,
+        true
+      )
+      expect(afterEdgeWithdraw.some((h) => h.relation === 'supplies')).toBe(false)
+      await expect(
+        runWorld({
+          ...base,
+          verb: 'propose',
+          requestId: 'sam-edge-b',
+          input: JSON.stringify({ ...JSON.parse(edgeInput), title: 'Mutated' })
+        })
+      ).rejects.toThrow('conflict')
+
+      // 4. URL-less figures with different documents both survive.
+      const rowQ3 = { ...baseFig, period: '2025-Q3', quote: undefined }
+      const noUrl1 = figReceipt.parse(
+        await runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'urlless-1',
+          title: 'First',
+          publisher: 'First',
+          input: JSON.stringify([rowQ3])
+        })
+      )
+      const noUrl2 = figReceipt.parse(
+        await runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'urlless-2',
+          title: 'Another',
+          publisher: 'Another',
+          input: JSON.stringify([rowQ3])
+        })
+      )
+      expect(noUrl1.saved).toBe(1)
+      expect(noUrl2.saved).toBe(1)
+      expect(noUrl2.revisionIds).not.toEqual(noUrl1.revisionIds)
+
+      // 5. Cross-script 3rd name conflict across sequential commits (journal rebuild).
+      const skRow = (entity: string, period: string, value: string) => ({
+        entity,
+        ticker: '000660',
+        venue: 'XKRX',
+        period,
+        metric: 'operating_income',
+        value,
+        unit: 'USD',
+        currency: 'USD',
+        scope: 'group',
+        basis: 'reported'
+      })
+      expect(
+        figReceipt.parse(
+          await runIngest({
+            action: 'ingest',
+            selector: 'id:fixture',
+            requestId: 'sk-1',
+            input: JSON.stringify([skRow('SK hynix', '2021-Q1', '11')])
+          })
+        ).saved
+      ).toBe(1)
+      expect(
+        figReceipt.parse(
+          await runIngest({
+            action: 'ingest',
+            selector: 'id:fixture',
+            requestId: 'sk-2',
+            input: JSON.stringify([skRow('SK하이닉스', '2021-Q2', '22')])
+          })
+        ).saved
+      ).toBe(1)
+      const sk3 = incompleteReceipt.parse(
+        await runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'sk-3',
+          input: JSON.stringify([skRow('엘지화학', '2021-Q3', '33')])
+        })
+      )
+      expect(sk3.issues[0].row).toBe(1)
+
+      // 6. Rolling-URL Lens recall preserves each quote's original title and date.
+      withLens(lensRoot, (lib) => {
+        savePage(
+          lib,
+          {
+            id: 'entity/aster',
+            kind: 'entity',
+            title: 'Aster',
+            aliases: [],
+            tags: [],
+            entities: [],
+            peers: [],
+            body: '## Earnings\nQ1.[^c-q1] Q2.[^c-q2]'
+          },
+          0,
+          [
+            {
+              id: 'c-q1',
+              pageIds: ['entity/aster'],
+              title: 'Q1 earnings update',
+              sourceType: 'report',
+              url: 'https://example.org/earnings',
+              publishedAt: '2025-04-01',
+              quote: 'Q1 passage',
+              origin: 'external_source',
+              capturedAt: '2025-04-02T00:00:00.000Z'
+            },
+            {
+              id: 'c-q2',
+              pageIds: ['entity/aster'],
+              title: 'Q2',
+              sourceType: 'report',
+              url: 'https://example.org/earnings',
+              publishedAt: '2025-07-01',
+              quote: 'Q2 passage',
+              origin: 'external_source',
+              capturedAt: '2025-07-02T00:00:00.000Z'
+            }
+          ],
+          'agent'
+        )
+      })
+      const recalled = await recallResearch({ call: mockCall }, 'id:fixture', 'Aster', 'lens')
+      assert(recalled.lens && 'pages' in recalled.lens)
+      const recalledSources = recalled.lens.pages[0].sources ?? []
+      expect(recalledSources).toHaveLength(2)
+      expect(recalledSources.map((s) => [s.title, s.publishedAt])).toEqual([
+        ['Q2', '2025-07-01'],
+        ['Q1 earnings update', '2025-04-01']
+      ])
+
+      // 7. Starter-issuer redirect + 8. URL query canonicalization parity (?q=a+b vs ?q=a%20b).
+      const redirectEdgeText = 'Samsung Electronics supplies Cedar'
+      const samEdge2 = edgeReceipt.parse(
+        await runWorld({
+          ...base,
+          verb: 'propose',
+          requestId: 'sam-redirect-edge',
+          input: JSON.stringify({
+            title: 'Supply 2',
+            source: redirectEdgeText,
+            start: 0,
+            end: redirectEdgeText.length,
+            from: 'Samsung Electronics',
+            relation: 'supplies',
+            to: 'Cedar'
+          })
+        })
+      )
+      const preImport = graphHits.parse(
+        await runWorld({
+          ...base,
+          verb: 'graph',
+          mode: 'neighborhood',
+          from: 'Samsung Electronics',
+          requestId: 'g-pre'
+        })
+      )
+      expect(preImport.hits.length).toBeGreaterThanOrEqual(1)
+      const starterFromId = parseHit(preImport.hits[0].data).fromId
+      expect(samEdge2.status).toBe('committed')
+
+      const qPlus = figReceipt.parse(
+        await runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'url-plus',
+          title: 'Search Doc',
+          url: 'https://example.org/search?q=a+b',
+          input: JSON.stringify([{ ...rowQ1, period: '2024-Q4' }])
+        })
+      )
+      const qPct = figReceipt.parse(
+        await runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'url-pct',
+          title: 'Search Doc',
+          url: 'https://example.org/search?q=a%20b',
+          input: JSON.stringify([{ ...rowQ1, period: '2024-Q4' }])
+        })
+      )
+      expect(qPlus.saved).toBe(1)
+      expect(qPct).toMatchObject({ saved: 0, deduplicated: 1, revisionIds: qPlus.revisionIds })
+
+      const postImport = graphHits.parse(
+        await runWorld({
+          ...base,
+          verb: 'graph',
+          mode: 'neighborhood',
+          from: starterFromId,
+          requestId: 'g-post'
+        })
+      )
+      expect(postImport.hits.length).toBeGreaterThanOrEqual(2)
+    } finally {
+      await retireStorage(directory)
+      await close()
+    }
+  }
+)

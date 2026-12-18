@@ -1,4 +1,8 @@
 import { z } from 'zod'
+import {
+  citationsCompatibleOnUrl,
+  mergeCompatibleSourceMeta
+} from '../../shared/loupist/citation-grouping'
 import type { forecastPreview } from '../../shared/loupist/forecast-history'
 import { split } from '../../shared/loupist/lens-sections'
 import type { CitationSnapshot, EvolutionEntry, LensPage } from '../../shared/loupist/lens-page'
@@ -94,15 +98,63 @@ export function excerptBody(text: string, limit = 4096) {
 }
 
 export function mergeSourceMeta(existing: Source, incoming: Omit<Source, 'quotes'>): void {
-  if (!existing.publisher && incoming.publisher) {
-    existing.publisher = incoming.publisher
+  mergeCompatibleSourceMeta(existing, incoming)
+}
+
+export function groupLensCitations(
+  citations: CitationSnapshot[],
+  initialRemaining: number
+): { sources: Source[]; refs: Map<string, number>; remaining: number } {
+  const sources: Source[] = []
+  const byUrl = new Map<string, Source[]>()
+  const byNoUrl = new Map<string, Source>()
+  const refs = new Map<string, number>()
+  let remaining = initialRemaining
+  for (const {
+    id: citationId,
+    title,
+    url,
+    publisher,
+    publishedAt,
+    sourceType,
+    quote
+  } of citations.toReversed()) {
+    const source = { title, url, publisher, publishedAt, sourceType }
+    const canonical = url ? canonicalSourceUrl(url) : undefined
+    const noUrlKey = canonical ? undefined : JSON.stringify(source)
+    let group = canonical
+      ? byUrl.get(canonical)?.find((entry) => citationsCompatibleOnUrl(entry, source))
+      : byNoUrl.get(noUrlKey!)
+    const prevBytes = group ? Buffer.byteLength(JSON.stringify(group)) : 0
+    const nextMeta = group ? { ...group } : undefined
+    if (nextMeta) {
+      mergeSourceMeta(nextMeta, source)
+    }
+    const addedCost = group
+      ? Math.max(0, Buffer.byteLength(JSON.stringify(nextMeta)) - prevBytes)
+      : Buffer.byteLength(JSON.stringify(source)) + (canonical ? canonical.length : 0)
+    remaining -= Buffer.byteLength(quote) + addedCost
+    if (remaining < 0) {
+      break
+    }
+    if (!group) {
+      group = { ...source, quotes: [] }
+      sources.push(group)
+      if (canonical) {
+        const bucket = byUrl.get(canonical) ?? []
+        bucket.push(group)
+        byUrl.set(canonical, bucket)
+      } else {
+        byNoUrl.set(noUrlKey!, group)
+      }
+    } else {
+      mergeSourceMeta(group, source)
+    }
+    const ref = refs.size + 1
+    refs.set(citationId, ref)
+    group.quotes.push({ ref, quote, citationId })
   }
-  if (!existing.publishedAt && incoming.publishedAt) {
-    existing.publishedAt = incoming.publishedAt
-  }
-  if (incoming.title.length > existing.title.length) {
-    existing.title = incoming.title
-  }
+  return { sources, refs, remaining }
 }
 
 export function lensExpansionTerms(page: Excerpt, query: string): string[] {

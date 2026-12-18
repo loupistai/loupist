@@ -464,3 +464,39 @@ fn custom_metrics_work_without_instrument_and_cross_script_listings_merge() {
     );
     assert!(placeholder.figures.is_empty());
 }
+
+#[test]
+fn cross_script_listing_rejects_conflicting_third_name_in_both_orders() {
+    let forward = batch(
+        "entity,ticker,venue,period,metric,value,unit,currency,scope,basis\n\
+         SK hynix,000660,XKRX,2021-Q1,operating_income,11,USD,USD,group,reported\n\
+         SK하이닉스,000660,XKRX,2021-Q2,operating_income,22,USD,USD,group,reported\n\
+         엘지화학,000660,XKRX,2021-Q3,operating_income,33,USD,USD,group,reported",
+    );
+    assert!(forward.figures.is_empty());
+    assert_eq!(forward.issues[0].row, 4);
+    assert_eq!(forward.issues[0].field, "subject");
+
+    let reverse = batch(
+        "entity,ticker,venue,period,metric,value,unit,currency,scope,basis\n\
+         SK하이닉스,000660,XKRX,2021-Q1,operating_income,11,USD,USD,group,reported\n\
+         SK hynix,000660,XKRX,2021-Q2,operating_income,22,USD,USD,group,reported\n\
+         LG Chem,000660,XKRX,2021-Q3,operating_income,33,USD,USD,group,reported",
+    );
+    assert!(reverse.figures.is_empty());
+    assert_eq!(reverse.issues[0].row, 4);
+    assert_eq!(reverse.issues[0].field, "subject");
+
+    let repeat_valid = batch(
+        "entity,ticker,venue,period,metric,value,unit,currency,scope,basis\n\
+         SK hynix,000660,XKRX,2021-Q1,operating_income,11,USD,USD,group,reported\n\
+         SK하이닉스,000660,XKRX,2021-Q2,operating_income,22,USD,USD,group,reported\n\
+         SK하이닉스,000660,XKRX,2021-Q3,operating_income,33,USD,USD,group,reported",
+    );
+    assert!(repeat_valid.issues.is_empty());
+    assert_eq!(repeat_valid.figures.len(), 3);
+    assert_eq!(
+        repeat_valid.figures[0].subject.asset_id,
+        repeat_valid.figures[2].subject.asset_id
+    );
+}
