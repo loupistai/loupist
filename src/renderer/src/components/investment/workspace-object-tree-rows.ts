@@ -172,6 +172,7 @@ export function buildWorkspaceTreeRows(params: {
     id: 'knowledge',
     label: t('investment.knowledge', 'Knowledge'),
     icon: BookOpen,
+    busy: !expandedSections.knowledge && params.worldProcessing,
     meta:
       knowledgeEntityCount && knowledgeEntityCount > 0 ? String(knowledgeEntityCount) : undefined,
     selected: isSelected({ kind: 'knowledge', objectId: 'knowledge' }),

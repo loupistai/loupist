@@ -1,3 +1,4 @@
+// @protected-copy scope=file
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
@@ -49,7 +50,7 @@ function WorkspaceSettings({ workspace }: { workspace: string }) {
   const label = t('investment.knowledgeHub.chatKnowledgeLabel', 'Use Knowledge in chats')
   const hint = t(
     'investment.knowledgeHub.chatKnowledgeHint',
-    'Chats can save and reuse World and Lens entries here and read entries from your other local workspaces with Knowledge on. You can turn this off per chat.'
+    'Chats can save and reuse World and Lens entries here, read entries from other local workspaces with Knowledge on, and send passages to a World model you choose. You can turn Knowledge off per chat.'
   )
 
   return (

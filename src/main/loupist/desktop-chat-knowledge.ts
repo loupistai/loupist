@@ -7,6 +7,7 @@ import { isRecordedStructuredWorkerSession } from '../runtime/orchestration/term
 import { LOCAL_EXECUTION_HOST_ID } from '../../shared/execution-host/execution-host'
 import { isOrcaSessionId } from '../../shared/agent-session/identity/orca-session-address'
 import { requireThat } from './contract'
+import { enqueueArticle } from './knowledge/chat-extraction'
 import { workspaceKnowledgeClient } from './desktop-knowledge-graph'
 import { authorized, onKnowledgeCommit } from './world/publisher'
 import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
@@ -197,7 +198,15 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
       caller && caller.kind !== 'peer' && caller.sessionId && isKnowledgeLookup(req)
         ? `id:${caller.workspaceId}`
         : req.selector
-    const source = await workspaceAccess(state, from, attached, ctx)
+    const extract =
+      caller?.kind !== 'peer' && !!caller?.sessionId && 'verb' in req && req.verb === 'extract'
+    let accepted = false
+    const source = await workspaceAccess(
+      state,
+      from,
+      extract ? () => attached() && (accepted || !ctx.signal?.aborted) : attached,
+      extract ? { ...ctx, signal: undefined } : ctx
+    )
     const { session } = source
     if (session) {
       requireThat(source.sessionAuthenticated(), 'denied')
@@ -248,6 +257,12 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
     const access = { ...destination, session, current: live, sessionAuthenticated: live }
     const stop = new AbortController()
     active.set(stop, enabled)
+    if (extract) {
+      const reader = desktopReader(access, AbortSignal.any([lifetime, stop.signal]))
+      const result = await enqueueArticle(reader, req, session, () => active.delete(stop))
+      accepted = true
+      return result
+    }
     try {
       const signal = ctx.signal ? AbortSignal.any([ctx.signal, stop.signal]) : stop.signal
       const result = await target.dispatch(req, access, { ...ctx, signal })

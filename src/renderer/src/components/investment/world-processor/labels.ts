@@ -1,44 +1,41 @@
+// @protected-copy scope=file
 import { useTranslate } from '@/i18n/use-translate'
 
 export function useProcessingLabels() {
   const t = useTranslate()
   return {
-    unprovisionedHint: t(
-      'investment.processor.unprovisionedHint',
-      'Open World to finish setup before choosing a model.'
-    ),
     sectionTitle: t('investment.processor.sectionTitle', 'AI extraction model'),
     choice: t('investment.processor.choice', 'World model'),
-    auto: t('investment.processor.auto', 'Auto'),
-    automaticHint: t(
-      'investment.processor.automaticHint',
-      'Use a lightweight model from a connected account. You approve each passage before sending.'
-    ),
-    noLightweight: t(
-      'investment.processor.noLightweight',
-      'No lightweight model is available from a connected account. You can still add records directly.'
-    ),
-    off: t('investment.processor.off', 'Off'),
-    unavailable: t(
-      'investment.processor.unavailable',
-      'World processing is unavailable. Check the local host and access.'
-    ),
-    noModel: t('investment.processor.noModel', 'No authorized processing model is available.'),
-    empty: t(
-      'investment.processor.empty',
-      'No authorized processing models or accounts are available.'
-    ),
+    unset: t('investment.processor.unset', 'Not set'),
+    chat: t('investment.processor.chat', 'Chat agent'),
+    hints: {
+      unset: t(
+        'investment.processor.unsetHint',
+        'The chat agent saves facts directly and may suggest a dedicated model.'
+      ),
+      chat: t(
+        'investment.processor.chatHint',
+        'The chat agent saves facts directly without reminders.'
+      ),
+      model: t(
+        'investment.processor.backgroundHint',
+        'Chats with Knowledge on can send passages to this model and save facts automatically. Charges may apply.'
+      )
+    },
+    connect: t('investment.processor.connect', 'Connect an account to choose a dedicated model.'),
+    unavailable: t('investment.processor.unavailable', 'Unavailable'),
+    host: t('investment.processor.host', 'Check access to the local host and reopen settings.'),
     account: t(
       'investment.processor.account',
-      'The account for this agent is unavailable or has changed.'
+      'Check the connected account and select a model again.'
     ),
     model: t(
       'investment.processor.model',
-      'The saved model is unavailable. Choose another model or turn processing off.'
+      'The saved model is unavailable. Choose another model or use the chat agent.'
     ),
     stale: t(
       'investment.processor.stale',
-      'Check settings and access. Refresh the status or reopen records before retrying.'
+      'Could not save the model. Reopen settings and try again.'
     )
   }
 }

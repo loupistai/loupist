@@ -37,6 +37,7 @@ export async function pendingDrafts(drafts: Draft[], reader?: ReturnType<typeof 
           id,
           view: r.action,
           operation: r.verb,
+          processingMode: r.verb === 'configure' ? processingMode(r.agent, r.model) : undefined,
           summary:
             r.verb === 'extract'
               ? (r.input ?? '')
@@ -90,16 +91,30 @@ async function blockedExtractions(
   return blocked
 }
 
+function processingMode(agent?: string, model?: string): 'unset' | 'chat' | 'model' {
+  if (!model || model === agent) {
+    if (agent === 'unset' || agent === 'auto') {
+      return 'unset'
+    }
+    if (agent === 'chat' || agent === 'off') {
+      return 'chat'
+    }
+  }
+  return 'model'
+}
+
 export function resolveProcessingChoice(
   choices: readonly WorldProcessingRoute[],
   agent: string | undefined,
   model: string | undefined,
   effort?: string
-): WorldProcessingRoute | null {
-  if (agent === 'off' && model === 'off') {
+): WorldProcessingRoute | null | 'unset' {
+  const mode = processingMode(agent, model)
+  if (mode !== 'model') {
     requireThat(effort === undefined, 'invalid_request')
-    return null
+    return mode === 'unset' ? 'unset' : null
   }
+  requireThat(agent && model, 'invalid_request')
   const matching = choices.filter((row) => row.agent === agent)
   const exact = matching.filter((row) => row.option === model)
   const options = exact.length ? exact : matching.filter((row) => row.model === model)
@@ -150,7 +165,8 @@ export async function worldStorageState(
 
 export async function readDesktopModelsOrStatus(
   reader: ReturnType<typeof desktopReader>,
-  chat = false
+  chat = false,
+  refresh = false
 ): Promise<WorldProcessingState> {
   const world = await worldStorageState(reader, chat)
   if (world !== 'ready' && world !== 'empty') {
@@ -158,12 +174,20 @@ export async function readDesktopModelsOrStatus(
   }
   return reader('world', async (context) => {
     context.check()
-    return { ...(await worldProcessor.state(context)), world }
+    return { ...(await worldProcessor.state(context, undefined, refresh)), world }
   })
 }
 
 export function describeProcessing(state: WorldProcessingState, operation: 'models' | 'status') {
-  const { world, revision, preference, automatic, status, choices } = state
-  const processing = !revision ? 'unknown' : automatic ? 'auto' : preference ? 'manual' : 'off'
-  return { world, processing, status, revision, ...(operation === 'models' && { choices }) }
+  const { world, revision, preference, mode, status, choices } = state
+  const processing = mode ?? 'unknown'
+  return {
+    world,
+    processing,
+    status,
+    revision,
+    preference,
+    reason: state.reason,
+    ...(operation === 'models' && { choices })
+  }
 }

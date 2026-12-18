@@ -22,6 +22,7 @@ export type MainChunkGraphSets = {
   zodFreeWorkerIds: Set<string>
   lensOnly: Set<string>
   zodLightWorkerIds: Set<string>
+  foreignSqliteStaticIds: Set<string>
   zodIsolatedWorkerIds: Set<string>
   zodIsolatedStaticIds: Set<string>
   daemonIds: Set<string>
@@ -117,7 +118,7 @@ export function classifyMainBuildModule(
     return `${UNPACKED_CHUNK_PREFIX}workers-zod-lazy`
   }
   if (sets.zodLightWorkerIds.has(id)) {
-    return isMainStatic || sets.zodIsolatedStaticIds.has(id)
+    return isMainStatic || sets.zodIsolatedStaticIds.has(id) || sets.foreignSqliteStaticIds.has(id)
       ? `${UNPACKED_CHUNK_PREFIX}workers-zod-light-startup`
       : `${UNPACKED_CHUNK_PREFIX}workers-zod-light`
   }

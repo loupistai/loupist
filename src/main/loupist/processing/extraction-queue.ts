@@ -1,21 +1,32 @@
-import type { WorldProcessingQueue } from '../../../shared/world-processing'
-import { requireThat } from '../contract'
+import { BoundedMap } from '../../../shared/collections/bounded-map'
+import type {
+  WorldProcessingQueue,
+  WorldProcessingOutcome,
+  WorldProcessingResult
+} from '../../../shared/world-processing'
+import { key, requireThat } from '../contract'
 import type { WorldContext } from '../desktop-knowledge-graph'
 import { ProjectQueue } from '../project-queue'
 import type { binding } from './binding'
 
 type Bound = ReturnType<typeof binding>
+export type Background = {
+  accepted(runId: string): void
+  added: number
+  origin: string
+}
 export type Extraction = {
   requestId: string
   runId: string
   stop: AbortController
   lifetime: AbortSignal
-  approval: { revision: string; fingerprint?: string }
+  background?: Background
 }
 type Job = Extraction & { caller: string; grant: AbortSignal; preview: string; committing: boolean }
 
 export function createExtractionQueue(bind: (context: WorldContext) => Bound) {
   const queue = new ProjectQueue<Job>(32)
+  const history = new BoundedMap<string, WorldProcessingOutcome[]>({ maxEntries: 64 })
   const listeners = new Set<(worldOwner: string) => void>()
 
   function onQueueChanged(listener: (worldOwner: string) => void) {
@@ -50,14 +61,14 @@ export function createExtractionQueue(bind: (context: WorldContext) => Bound) {
       }
       return { runId: meta.runId, preview: meta.preview, cancellable: canStop(meta, bound.caller) }
     })
-    return { active: active ?? null, queued }
+    return { active: active ?? null, queued, recent: history.get(bound.caller) ?? [] }
   }
 
   async function run<T>(
     { owner, worldOwner, caller, signal }: Bound,
     selected: string,
     turn: Extraction,
-    extract: (beginCommit: () => void) => Promise<T>
+    extract: (beginCommit: () => void) => Promise<WorldProcessingResult<T>>
   ) {
     const preview = Array.from(selected.trim().replace(/\s+/gu, ' ')).slice(0, 96).join('')
     const job = { ...turn, caller, grant: signal, preview, committing: false }
@@ -76,20 +87,61 @@ export function createExtractionQueue(bind: (context: WorldContext) => Bound) {
     }
     const { lifetime } = turn
     lifetime.addEventListener('abort', changed, { once: true })
+    const { background, runId } = turn
+    let status: WorldProcessingOutcome['status'] = 'failed'
+    let admitted = false
     try {
       const result = queue.run(owner, lifetime, () => extract(beginCommit), job)
+      admitted = queue.entries(owner).some((entry) => entry.meta === job)
+      if (admitted) {
+        background?.accepted(runId)
+      }
       changed()
-      return await result
+      const outcome = await result
+      const state = outcome.state.status
+      status =
+        state === 'completed' || state === 'no_evidence'
+          ? 'completed'
+          : state === 'unknown' || state === 'unavailable' || state === 'cancelled'
+            ? state
+            : 'failed'
+      return outcome
+    } catch (error) {
+      if (lifetime.aborted) {
+        status = 'cancelled'
+      } else if (
+        error instanceof Error &&
+        (error.message === 'stale' || error.message === 'unavailable')
+      ) {
+        status = error.message
+      }
+      throw error
     } finally {
+      if (admitted && background && !signal.aborted) {
+        const recent = history.get(caller) ?? []
+        history.set(caller, [
+          { runId, preview, status, added: background.added },
+          ...recent.slice(0, 7)
+        ])
+      }
       lifetime.removeEventListener('abort', changed)
       changed()
     }
   }
 
   return {
+    clearHistory: () => history.clear(),
     entries: (owner: string) => queue.entries(owner),
     cancel: (context: WorldContext, requestId: string) =>
       stopTurn(bind(context), (job) => job.requestId === requestId),
+    async cancelChat(context: WorldContext, session: string, runId: string) {
+      const origin = key('world.chat', session)
+      await stopTurn(
+        bind(context),
+        (job) => job.runId === runId && job.background?.origin === origin
+      )
+      return { status: 'cancelled', runId }
+    },
     activity,
     onQueueChanged,
     run

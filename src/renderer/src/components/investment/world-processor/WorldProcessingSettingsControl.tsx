@@ -1,12 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createNonSecureContextUuid } from '../../../../../shared/identifiers/non-secure-context-uuid'
-import type {
-  WorldProcessingPreference,
-  WorldProcessingState
-} from '../../../../../shared/world-processing'
+import type { WorldProcessingState } from '../../../../../shared/world-processing'
+import { LoadingSpinner } from '../../ui/LoadingSpinner'
 import { WorldSetup } from '../WorldSetup'
 import { useProcessingLabels } from './labels'
-import { ModelChoice, preferenceKey } from './Settings'
+import { ModelChoice, sameModel, type ExtractionChoice } from './Settings'
 
 function isWorldProcessingState(value: unknown): value is WorldProcessingState {
   return (
@@ -30,16 +28,16 @@ export function WorldProcessingSettingsControl({
   const [state, setState] = useState<WorldProcessingState>()
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
+  const latest = useRef<string | undefined>(undefined)
   useEffect(() => {
     if (!api || !selector) {
       return
     }
     let mounted = true
-    let latest: string
     setState(undefined)
     const refresh = () => {
       const request = createNonSecureContextUuid()
-      latest = request
+      latest.current = request
       void api
         .knowledge({
           selector,
@@ -48,14 +46,14 @@ export function WorldProcessingSettingsControl({
           requestId: request
         })
         .then((next) => {
-          if (!mounted || latest !== request) {
+          if (!mounted || latest.current !== request) {
             return
           }
           setState(next)
           setNote('')
         })
         .catch(() => {
-          if (mounted && latest === request) {
+          if (mounted && latest.current === request) {
             setState({
               world: 'unavailable',
               revision: '',
@@ -82,26 +80,33 @@ export function WorldProcessingSettingsControl({
     }
   }, [api, selector, workspace])
 
-  if (!api || !selector || !state) {
+  if (!api || !selector) {
     return null
+  }
+
+  if (!state) {
+    return (
+      <p className="flex h-7 items-center gap-2 text-2xs text-muted-foreground" aria-busy="true">
+        <LoadingSpinner className="size-3.5" />
+        {labels.sectionTitle}
+      </p>
+    )
   }
 
   if (state.world && state.world !== 'ready' && state.world !== 'empty') {
     return <WorldSetup key={workspace} workspace={workspace} state={state.world} />
   }
 
-  const handleChange = (choice: WorldProcessingPreference | 'auto') => {
-    const automatic = choice === 'auto'
-    const next = automatic ? null : choice
+  const handleChange = (choice: ExtractionChoice) => {
+    const direct = typeof choice === 'string'
     if (
-      automatic
-        ? state.automatic
-        : !state.automatic &&
-          state.status !== 'unavailable' &&
-          preferenceKey(next) === preferenceKey(state.preference)
+      direct
+        ? choice === state.mode
+        : state.status !== 'unavailable' && state.preference && sameModel(choice, state.preference)
     ) {
       return
     }
+    latest.current = undefined
     setBusy(true)
     setNote('')
     void api
@@ -109,9 +114,9 @@ export function WorldProcessingSettingsControl({
         selector,
         action: 'world',
         verb: 'configure',
-        agent: automatic ? 'auto' : (next?.agent ?? 'off'),
-        model: automatic ? 'auto' : (next?.option ?? next?.model ?? 'off'),
-        ...(next?.effort ? { effort: next.effort } : {}),
+        agent: direct ? choice : (choice.agent ?? 'pi'),
+        model: direct ? choice : (choice.option ?? choice.model),
+        ...(!direct && choice.effort ? { effort: choice.effort } : {}),
         requestId: createNonSecureContextUuid()
       })
       .then((updated) => {
@@ -119,10 +124,7 @@ export function WorldProcessingSettingsControl({
           setState(updated)
         }
       })
-      .catch((error: unknown) => {
-        const msg = error instanceof Error ? error.message.trim() : ''
-        setNote(/(?:^|:\s*)unavailable\s*$/.test(msg) ? labels.unprovisionedHint : labels.stale)
-      })
+      .catch(() => setNote(labels.stale))
       .finally(() => {
         setBusy(false)
       })
@@ -132,7 +134,11 @@ export function WorldProcessingSettingsControl({
     <div data-world-processing-settings="true" className="min-w-0 space-y-2">
       <p className="text-2xs font-medium text-muted-foreground">{labels.sectionTitle}</p>
       <ModelChoice labels={labels} state={state} change={handleChange} disabled={busy} />
-      {note ? <p className="text-2xs text-muted-foreground">{note}</p> : null}
+      {note ? (
+        <p role="alert" className="text-2xs text-destructive">
+          {note}
+        </p>
+      ) : null}
     </div>
   )
 }

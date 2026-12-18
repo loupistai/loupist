@@ -35,15 +35,18 @@ export const label = lazyZodSchema(() =>
 export const labels = lazyZodSchema(() =>
   z.strictObject({ from: label, relation: label, to: label })
 )
-export const source = lazyZodSchema(() =>
-  boundedText(WORLD_SOURCE_BYTES).refine(
+function sourceText(limit: number) {
+  return boundedText(limit).refine(
     (value) => value.isWellFormed() && !/[\p{Cc}\p{Cf}]/u.test(value.replace(/[\r\n\t]/g, '')),
     {
       error: 'Use well-formed text without control characters.',
       params: { reason: 'invalid_source' }
     }
   )
-)
+}
+export const source = lazyZodSchema(() => sourceText(WORLD_SOURCE_BYTES))
+export const article = lazyZodSchema(() => sourceText(16384).refine((value) => !!value.trim()))
+
 export function exactPassage({
   source: text,
   start,
@@ -83,9 +86,9 @@ export function normalize(text: string) {
   return text.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ')
 }
 
-function mentions(text: string, name: string) {
+export function mentionIndex(text: string, name: string) {
   if (!name) {
-    return false
+    return -1
   }
   const word = /[\p{Script=Latin}0-9]/u
   for (let at = text.indexOf(name); at !== -1; at = text.indexOf(name, at + 1)) {
@@ -95,9 +98,13 @@ function mentions(text: string, name: string) {
     if (word.test(name.at(-1) ?? '') && word.test(text[at + name.length] ?? '')) {
       continue
     }
-    return true
+    return at
   }
-  return false
+  return -1
+}
+
+export function mentions(text: string, name: string) {
+  return mentionIndex(text, name) >= 0
 }
 
 export type Relationship = Pick<WorldFact, 'from' | 'relation' | 'to'>

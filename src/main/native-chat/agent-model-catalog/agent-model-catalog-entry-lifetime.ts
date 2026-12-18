@@ -32,14 +32,15 @@ function agentModelListingExpired(entry: AgentModelCatalogEntry, now: number): b
 export function agentModelCatalogEntryIsStale(
   entry: AgentModelCatalogEntry,
   due: boolean,
-  now: number
+  now: number,
+  recheckModel?: string
 ): boolean {
-  return (
-    due ||
-    !entry.discovered ||
-    now >= (entry.seen?.relistAfter ?? Infinity) ||
-    agentModelListingExpired(entry, now)
-  )
+  if (due || !entry.discovered || now >= (entry.seen?.relistAfter ?? Infinity)) {
+    return true
+  }
+  return recheckModel && entry.discovered.models.some((row) => row.id === recheckModel)
+    ? !isPersistedAgentModelCatalogEntryFresh(entry, now, Infinity)
+    : agentModelListingExpired(entry, now)
 }
 
 export function evictAgentModelCatalogEntries(

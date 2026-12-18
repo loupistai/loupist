@@ -114,6 +114,7 @@ export function WorldToolbar({
           <Input
             density="compact"
             surface="embedded"
+            variant="sidebarSearch"
             inset="leadingIcon"
             adornment={state.searchText ? 'clearButton' : 'none'}
             value={state.searchText}

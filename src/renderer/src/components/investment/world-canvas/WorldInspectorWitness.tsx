@@ -129,9 +129,9 @@ function WitnessDetails({
   const quote = (
     <blockquote
       dir="auto"
-      className="border-l-2 border-callout-note/50 pl-2.5 leading-relaxed select-text whitespace-pre-wrap wrap-anywhere"
+      className="rounded-md bg-muted/50 px-2 py-1.5 leading-relaxed text-foreground select-text whitespace-pre-wrap wrap-anywhere"
     >
-      <mark className="bg-callout-note/10 text-foreground">{hit.excerpt}</mark>
+      {hit.excerpt}
     </blockquote>
   )
 

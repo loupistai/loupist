@@ -1,3 +1,5 @@
+import { restricted } from '../../../shared/loupist/world-disclosure'
+import { normalize } from '../../../shared/loupist/world-fields'
 import { completedImport, journalManifest } from './transition'
 import { checkedHistory } from './checkpoint'
 import { worldPage } from '../../../shared/loupist/world-query'
@@ -199,6 +201,21 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
         value.expectedRevision === undefined || value.expectedRevision === history.records.size,
         'stale'
       )
+      if (value.deduplicate && edit.op === 'save') {
+        for (const { revision } of history.records.values()) {
+          if (
+            (revision.chatAuthored || !restricted(origins[revision.revisionId])) &&
+            revision.current &&
+            revision.available &&
+            normalize(revision.from) === normalize(edit.from) &&
+            normalize(revision.to) === normalize(edit.to) &&
+            normalize(revision.relation) === normalize(edit.relation)
+          ) {
+            retain()
+            return { revisions: [] }
+          }
+        }
+      }
       history.check(edit)
       const trace = approvalInput?.trace
       if (approvalInput) {

@@ -51,13 +51,13 @@ function summary(path: string, verb: string) {
     return 'List available extraction agents, model options and supported reasoning efforts.'
   }
   if (verb === 'configure') {
-    return 'Choose a World extraction model, --agent auto --model auto (default), or --agent off --model off. The chat model stays unchanged.'
+    return 'Choose --agent <agent> --model <option> for background extraction, --agent chat for direct writes, or --agent unset to restore the default.'
   }
   if (verb === 'graph') {
     return 'Read the World graph. Use --from with a visible entity ID to inspect its neighborhood.'
   }
   if (verb === 'extract') {
-    return 'Request approval to send a selected passage to the extraction model for one World relationship.'
+    return 'Queue a public article for background World extraction in an enabled owner chat. A queued receipt confirms submission only.'
   }
   if (verb === 'withdraw') {
     return 'Retract a saved revision and retain its history.'
@@ -81,7 +81,7 @@ function requiredFlag(path: string, key: string): boolean {
     )
   }
   return (
-    (path.endsWith(' configure') && key !== 'effort') ||
+    (path.endsWith(' configure') && key === 'agent') ||
     (/ (paths|compare)$/.test(path) && (key === 'from' || key === 'to'))
   )
 }
@@ -150,6 +150,12 @@ function command(
         ]
       : [
           ...(path === 'knowledge ingest' ? ingestNotes : []),
+          ...(verb === 'extract'
+            ? [
+                'Pipe plain UTF-8 text up to 16 KiB. Provide a public source URL, title, publisher and YYYY-MM-DD publication date when known. Use the speaking organization as publisher for official first-person releases.',
+                'Outside a chat, a selected passage up to 1 KiB requires desktop approval. Configuration changes always require owner approval.'
+              ]
+            : []),
           'See loupist skills get loupist-research for World, Lens and structured imports.'
         ],
     positionalArgs: position ? [position] : [],
@@ -165,6 +171,7 @@ function command(
       'delete',
       'undo',
       'ingest',
+      'extract',
       'stream',
       'rename',
       'propose',
@@ -182,6 +189,7 @@ function worldCommands(verbs: string[]) {
     paths: worldGraphFlags,
     compare: worldGraphFlags,
     configure: ['agent', 'model', 'effort'],
+    extract: ['title', 'url', 'publisher', 'date'],
     propose: ['expected-revision'],
     withdraw: ['expected-revision'],
     apply: ['expected-revision']

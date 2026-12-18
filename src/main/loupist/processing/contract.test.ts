@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { proposal } from './contract'
+import { articleFacts, prepareArticle } from './article'
+import { articleCandidates, proposal } from './contract'
 
 describe('World extraction envelope', () => {
   it('rejects an ambiguous proposal even when JSON parsing leaves a valid triple', () => {
@@ -16,5 +17,40 @@ describe('World extraction envelope', () => {
     expect(proposal(run, empty)).toBeNull()
     expect(() => proposal('other', empty)).toThrow()
     expect(() => proposal('other', prefix + fields)).toThrow()
+  })
+
+  it('isolates malformed model rows without accepting duplicate keys or ambiguous boundaries', () => {
+    const fields = '"from":"Aster","relation":"supplies","to":"Beryl, Inc."'
+    const body = `{"result":[{"sentence":+1,${fields}},{"sentence":2,"\\u0066rom":"Other",${fields}},{"sentence":3,${fields}}]}`
+    expect(articleCandidates(body)).toEqual([
+      { sentence: 3, from: 'Aster', relation: 'supplies', to: 'Beryl, Inc.' }
+    ])
+    expect(() => articleCandidates(body.replace(']}', '],"result":[]}'))).toThrow('invalid')
+  })
+
+  it('pins a relationship to its own clause, speaker and future status', () => {
+    const source = prepareArticle({
+      action: 'world',
+      verb: 'extract',
+      selector: 'id:fixture',
+      requestId: 'article',
+      input:
+        'We supply Aster. Cedar buys Beryl. Aster supplies Beryl, and Cedar acquires Delta. Aster will acquire Beryl. Aster supplies Beryl, which says Cedar did not acquire Delta. Aster supplies Beryl and Cedar acquires Delta. Aster supplies Beryl, which did not acquire Cedar. Aster supplies Beryl, which says Cedar may acquire Delta.'
+    })
+    const candidate = { sentence: 3, from: 'Aster', relation: 'acquires', to: 'Beryl' }
+    const result = [
+      { sentence: 1, from: 'Cedar', relation: 'supply', to: 'Aster' },
+      candidate,
+      { ...candidate, to: 'Delta' },
+      { ...candidate, sentence: 4, relation: 'acquire' },
+      { sentence: 5, from: 'Cedar', relation: 'acquire', to: 'Delta' },
+      { sentence: 5, from: 'Aster', relation: 'supplies', to: 'Cedar' },
+      { sentence: 6, from: 'Aster', relation: 'supplies', to: 'Delta' },
+      { sentence: 7, from: 'Aster', relation: 'supplies', to: 'Cedar' },
+      { sentence: 8, from: 'Cedar', relation: 'acquire', to: 'Delta' }
+    ]
+    expect(articleFacts(JSON.stringify({ result }), source)).toMatchObject([
+      { from: 'Aster', relation: 'will acquire', to: 'Beryl', source: 'Aster will acquire Beryl.' }
+    ])
   })
 })

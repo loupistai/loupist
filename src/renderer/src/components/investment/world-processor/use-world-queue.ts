@@ -36,8 +36,13 @@ function subscribe(workspace: string, listener: () => void) {
       }
     })
     const stopAccess = api.subscribe((notice) => {
-      if (notice.workspace === workspace && notice.revoked) {
+      if (notice.workspace !== workspace || notice.domain !== 'knowledge') {
+        return
+      }
+      if (notice.revoked) {
         publish()
+      }
+      if (!entry.snapshot) {
         void refresh()
       }
     })

@@ -5429,9 +5429,6 @@
   "investment.portfolioView.connectGuide": {
     "ko": "대화, CSV 또는 읽기 전용 MCP 연결로 보유 자산을 가져올 수 있습니다."
   },
-  "investment.processor.unprovisionedHint": {
-    "ko": "모델을 선택하기 전에 World에서 초기 설정을 완료하세요."
-  },
   "landing.welcomeSubtitle": {
     "ko": "에이전트와 리서치를 시작하거나 로컬 CSV 또는 폴더를 열어보세요."
   },
@@ -7757,15 +7754,6 @@
   "investment.worldCanvas.askPromptFooter": {
     "ko": "인용된 출처를 검토하고 아직 해소되지 않은 불일치를 짚어 주세요."
   },
-  "investment.processor.auto": {
-    "ko": "자동"
-  },
-  "investment.processor.automaticHint": {
-    "ko": "연결된 계정의 경량 모델을 사용합니다. 발췌문은 매번 승인을 받은 뒤 전송합니다."
-  },
-  "investment.processor.noLightweight": {
-    "ko": "연결된 계정에 사용할 수 있는 경량 모델이 없습니다. 직접 기록은 계속할 수 있습니다."
-  },
   "investment.worldCanvas.matchFile": {
     "ko": "워크스페이스에서 파일 찾기"
   },
@@ -7792,5 +7780,20 @@
   },
   "auto.components.TaskPage.issueStateDuplicate": {
     "ko": "중복"
+  },
+  "investment.processor.backgroundHint": {
+    "ko": "지식을 켠 대화에서는 발췌문을 이 모델에 보내고 사실을 자동으로 저장할 수 있습니다. 요금이 부과될 수 있습니다."
+  },
+  "investment.processor.unset": {
+    "ko": "미설정"
+  },
+  "investment.processor.chat": {
+    "ko": "대화 에이전트"
+  },
+  "investment.processor.unsetHint": {
+    "ko": "대화 에이전트가 사실을 직접 저장하고 전용 모델 설정을 제안할 수 있습니다."
+  },
+  "investment.processor.chatHint": {
+    "ko": "대화 에이전트가 별도 안내 없이 사실을 직접 저장합니다."
   }
 }

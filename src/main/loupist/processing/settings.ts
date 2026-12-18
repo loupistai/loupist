@@ -44,8 +44,7 @@ const command = lazyZodSchema(() =>
       revision: hash,
       requestId: z.uuidv4(),
       runId: z.uuidv4(),
-      digest: hash,
-      automatic: preference.optional()
+      digest: hash
     }),
     z.strictObject({
       op: z.literal('finish'),
@@ -68,7 +67,7 @@ const schema = lazyZodSchema(() =>
 export type ProcessingCommand = z.infer<typeof command>
 export type ProcessingSnapshot = {
   generation: number
-  automatic: boolean
+  mode: 'unset' | 'chat' | 'model'
   preference: z.infer<typeof preference> | null
   revision: string
   configuration: string
@@ -147,11 +146,10 @@ export async function processingTurn(
       state.generation++
       state.preference = action.preference
     } else {
-      const automatic = action.op === 'reserve' ? action.automatic : selected?.automatic
       requireThat(
-        state.preference === 'auto'
-          ? automatic?.configuration === configuration
-          : !automatic && state.preference?.configuration === configuration,
+        state.preference &&
+          state.preference !== 'auto' &&
+          state.preference.configuration === configuration,
         'stale'
       )
       if (action.op === 'reserve') {
@@ -168,7 +166,6 @@ export async function processingTurn(
           caller,
           subject,
           revision: action.revision,
-          automatic,
           status: 'unknown'
         })
       } else {
@@ -217,11 +214,9 @@ export async function processingTurn(
       (selected.status === 'completed' && selected.subject === subject))
   return {
     generation: state.generation,
-    automatic: state.preference === 'auto',
-    preference:
-      state.preference === 'auto'
-        ? ((visible ? selected?.automatic : null) ?? null)
-        : state.preference,
+    // Keep the v2 on-disk markers so older installs can still read these settings.
+    mode: state.preference === 'auto' ? 'unset' : state.preference ? 'model' : 'chat',
+    preference: state.preference === 'auto' ? null : state.preference,
     revision: current,
     configuration,
     last,

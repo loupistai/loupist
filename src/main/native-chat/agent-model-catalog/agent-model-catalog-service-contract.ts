@@ -88,8 +88,10 @@ export type AgentModelCatalogReadParams = {
   /** A user's Refresh: the catalog this read resolves to lists again first. */
   relist?: true
   verifiedOnly?: boolean
-  /** Only a fresh listing for this exact account can authorize automatic selection. */
+  /** Require a fresh discovery for this account, including agents with shared catalogs. */
   requireFreshListing?: boolean
+  /** A saved-only recheck can retain this previously granted model through menu expiry alone. */
+  recheckModel?: string
   legacy?: boolean
   /** Old options readers need account-default presentation, never launch or admission proof. */
   legacyOptionsDisplay?: true

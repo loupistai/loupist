@@ -18,6 +18,7 @@ import { finished } from 'node:stream/promises'
 import asar from '@electron/asar'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createInheritedOrcaIdentityDropBanner } from '../../../build-plugins/inherited-orca-identity-banner'
+import runtime from '../../../packaged-runtime-node-modules.cjs'
 import { writeArchive } from './mac-local-archive.mjs'
 import { copyKnowledge, verifyKnowledge } from './mac-local-resources.mjs'
 import {
@@ -119,6 +120,9 @@ require("./chunks/main-startup.js")
   emit('main/chunks/kernel-bridge-example.py')
   put('cli-output/cli/index.js', 'require("../shared/runtime.js")')
   put('cli-output/shared/runtime.js', 'module.exports=42')
+  for (const file of runtime.CLI_KNOWLEDGE_DATA.filter) {
+    put(`crates/loupist-knowledge/data/${file}`, '[]')
+  }
   const dest = join(root, 'Resources')
   return {
     root,
@@ -153,6 +157,12 @@ describe.skipIf(process.platform === 'win32')('Mac local package boundaries', ()
     expect(readFileSync(join(`${archive}.unpacked`, 'out/cli/index.js'), 'utf8')).toBe(
       'require("../shared/runtime.js")'
     )
+    expect(
+      readFileSync(
+        join(`${archive}.unpacked`, 'crates/loupist-knowledge/data/global_issuers.v1.json'),
+        'utf8'
+      )
+    ).toBe('[]')
     expect(readFileSync(join(`${archive}.unpacked`, 'out/shared/runtime.js'), 'utf8')).toBe(
       'module.exports=42'
     )

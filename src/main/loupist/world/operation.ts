@@ -69,6 +69,7 @@ export type AuthorCommand = { scope: GraphDestination } & (
       }
       edit?: WorldEdit
       expectedRevision?: number
+      deduplicate?: true
       freshExtraction?: true
       review?: Review
       promote?: true

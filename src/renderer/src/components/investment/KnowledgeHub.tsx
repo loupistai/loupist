@@ -54,6 +54,8 @@ export function KnowledgeHub({
   const [lensSeed, setLensSeed] = useState(saved?.seed ?? null)
   const [prefs, setPrefs] = useInvestmentViewPrefs(KNOWLEDGE_PREFS_KEY, DEFAULT_KNOWLEDGE_PREFS)
   const [reopened, reopen] = useReducer((n) => n + 1, 0)
+  // The first saved fact moves these controls from the empty state into the graph toolbar.
+  const [queueOpen, setQueueOpen] = useState(false)
   const [forceGraph, setForceGraph] = useState(saved?.forceGraph ?? initialGraph)
   const [worldState, dispatchWorld] = useReducer(
     worldExplorerReducer,
@@ -75,6 +77,7 @@ export function KnowledgeHub({
     return window.api?.loupist?.subscribe((notice) => {
       if (notice.workspace === model.scope.workspace && notice.revoked) {
         setLensSeed(null)
+        setQueueOpen(false)
         dispatchWorld({ type: 'resetFilters' })
       }
       if (notice.workspace === model.scope.workspace && notice.lensAlert) {
@@ -114,7 +117,11 @@ export function KnowledgeHub({
     <div className="flex items-center gap-1">
       {tab === 'world' && model.scope.host === 'local' && (
         <>
-          <WorldQueue workspace={model.scope.workspace} />
+          <WorldQueue
+            workspace={model.scope.workspace}
+            open={queueOpen}
+            onOpenChange={setQueueOpen}
+          />
           <LensExchange workspace={model.scope.workspace} domain="world" request={request} />
         </>
       )}
@@ -146,7 +153,10 @@ export function KnowledgeHub({
             {model.scope.host === 'local' ? (
               <div className="space-y-3">
                 {tab === 'world' && (
-                  <WorldProcessingSettingsControl workspace={model.scope.workspace} />
+                  <WorldProcessingSettingsControl
+                    key={model.scope.workspace}
+                    workspace={model.scope.workspace}
+                  />
                 )}
                 <ChatKnowledgeSettingsControl workspace={model.scope.workspace} />
               </div>

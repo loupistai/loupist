@@ -1,10 +1,11 @@
 import { createNonSecureContextUuid } from '../../../../shared/identifiers/non-secure-context-uuid'
 import { useEffect, useState } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
-import type { Access, Domain } from '../../../../shared/loupist/bridge'
+import type { Access, Domain, ResearchDraft } from '../../../../shared/loupist/bridge'
 import type { PortfolioSnapshot } from '../../../../shared/loupist/portfolio'
 import { Button } from '../ui/button'
 import { SecuritySurface } from '../ui/security-surface'
+import { useProcessingLabels } from './world-processor/labels'
 
 export function useWorkspaceData(workspace: string, domain: Domain) {
   const api = window.api?.loupist
@@ -98,6 +99,18 @@ export function useWorkspaceData(workspace: string, domain: Domain) {
   return { access, selector, api, books, busy, run, error: readError || writeError }
 }
 
+function ProcessingChange({ summary, processingMode = 'model' }: ResearchDraft) {
+  const labels = useProcessingLabels()
+  return (
+    <div className="space-y-1">
+      <p className="font-medium wrap-anywhere">
+        {processingMode === 'model' ? <bdi>{summary}</bdi> : labels[processingMode]}
+      </p>
+      <p className="text-muted-foreground">{labels.hints[processingMode]}</p>
+    </div>
+  )
+}
+
 export function KnowledgeRequests({ workspace }: { workspace: string }) {
   const t = useTranslate()
   const { access, selector, api, busy, run, error } = useWorkspaceData(workspace, 'knowledge')
@@ -133,9 +146,13 @@ export function KnowledgeRequests({ workspace }: { workspace: string }) {
                     'Review a passage for extraction into World'
                   )}
             </h2>
-            <pre className="scrollbar-sleek max-h-48 overflow-auto whitespace-pre-wrap break-words">
-              {item.summary}
-            </pre>
+            {item.operation === 'configure' ? (
+              <ProcessingChange {...item} />
+            ) : (
+              <pre className="scrollbar-sleek max-h-48 overflow-auto whitespace-pre-wrap break-words">
+                {item.summary}
+              </pre>
+            )}
             <div className="flex gap-1.5">
               <Button
                 size="xs"

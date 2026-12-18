@@ -128,7 +128,7 @@ export function processingPrompt(runId: string, selected: string) {
   ].join('\n')
 }
 
-export function proposal(runId: string, text: string, selected?: string) {
+function memberCount(text: string) {
   requireThat(Buffer.byteLength(text) <= 16384, 'invalid')
   // Count members before JSON.parse collapses duplicate keys, including escaped ones.
   let quoted = false
@@ -142,6 +142,59 @@ export function proposal(runId: string, text: string, selected?: string) {
       count++
     }
   }
+  return count
+}
+
+const articleCandidate = lazyZodSchema(() => labels.extend({ sentence: z.int().positive() }))
+
+// A malformed item can be dropped only if the envelope and item boundaries are unambiguous.
+export function articleCandidates(text: string) {
+  requireThat(Buffer.byteLength(text) <= 16384, 'invalid')
+  if (/^\s*\{\s*\}\s*$/u.test(text)) {
+    return []
+  }
+  const body = /^\s*\{\s*"result"\s*:\s*\[([\s\S]*)\]\s*\}\s*$/u.exec(text)?.[1]
+  requireThat(body !== undefined, 'invalid')
+  const candidates: z.infer<typeof articleCandidate>[] = []
+  const stack: string[] = []
+  let quoted = false
+  let start = 0
+  for (let i = 0; i <= body.length; i++) {
+    const token = body[i]
+    if (quoted && token === '\\') {
+      i++
+    } else if (token === '"') {
+      quoted = !quoted
+    } else if (!quoted) {
+      if (token === '{' || token === '[') {
+        stack.push(token === '{' ? '}' : ']')
+      } else if (token === '}' || token === ']') {
+        requireThat(stack.pop() === token, 'invalid')
+      } else if (!stack.length && (token === ',' || i === body.length)) {
+        const item = body.slice(start, i)
+        start = i + 1
+        if (memberCount(item) !== 4) {
+          continue
+        }
+        try {
+          const parsed = articleCandidate.safeParse(JSON.parse(item))
+          if (parsed.success) {
+            candidates.push(parsed.data)
+          }
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) {
+            throw error
+          }
+        }
+      }
+    }
+  }
+  requireThat(!stack.length && !quoted, 'invalid')
+  return candidates
+}
+
+export function proposal(runId: string, text: string, selected?: string) {
+  const count = memberCount(text)
   requireThat(count === 4 || count === 7, 'invalid')
   const { result } = z
     .strictObject({

@@ -25,12 +25,10 @@ import type {
   AgentModelCatalogSuccess
 } from './agent-model-catalog-entry'
 
+export type { AgentModelCatalogEntry, AgentModelCatalogSource, AgentModelCatalogSuccess }
 export type {
-  AgentModelCatalogEntry,
   AgentModelCatalogListing,
-  AgentModelCatalogLiveListing,
-  AgentModelCatalogSource,
-  AgentModelCatalogSuccess
+  AgentModelCatalogLiveListing
 } from './agent-model-catalog-entry'
 export { withLiveCatalogListing } from './agent-model-catalog-entry'
 import {
@@ -146,8 +144,9 @@ export class AgentModelCatalogStore {
   }
 
   /** Live saves must not delay account-level discovery. */
-  isStale(entry: AgentModelCatalogEntry): boolean {
-    return agentModelCatalogEntryIsStale(entry, this.dueEntries.has(entry.fingerprint), this.now())
+  isStale(entry: AgentModelCatalogEntry, recheckModel?: string): boolean {
+    const due = this.dueEntries.has(entry.fingerprint)
+    return agentModelCatalogEntryIsStale(entry, due, this.now(), recheckModel)
   }
 
   failureDetail = (fingerprint: string): string | null => this.failures.detail(fingerprint)
@@ -305,9 +304,9 @@ export class AgentModelCatalogStore {
     this.partialAttempts.clear()
   }
 
-  verified(entry: AgentModelCatalogEntry): boolean {
+  verified(entry: AgentModelCatalogEntry, recheckModel?: string): boolean {
     return (
-      !this.isStale(entry) &&
+      !this.isStale(entry, recheckModel) &&
       !entry.unavailable &&
       (!independentAgentModelCatalog(entry.agent) || entry.discovered?.complete === true) &&
       !this.hasActiveFailure(entry.fingerprint) &&

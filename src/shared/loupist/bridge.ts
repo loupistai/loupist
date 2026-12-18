@@ -42,6 +42,7 @@ export type Control = {
 }
 export type ResearchDraft = {
   operation?: 'configure' | 'extract'
+  processingMode?: WorldProcessingState['mode']
   blocked?: 'stale' | 'unavailable'
   id: string
   summary: string

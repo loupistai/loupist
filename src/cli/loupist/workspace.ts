@@ -181,8 +181,8 @@ function handler(path: string[]): CommandHandler {
         result = await submitPortfolio(context, parsed.data)
       } else {
         const args = Object.fromEntries(
-          ['ref', 'agent', 'model', 'effort', 'query'].flatMap((key) =>
-            flag(key) ? [[key, flag(key)]] : []
+          ['ref', 'agent', 'model', 'effort', 'query', 'title', 'publisher', 'url', 'date'].flatMap(
+            (key) => (flag(key) ? [[key, flag(key)]] : [])
           )
         )
         const parsed = KnowledgeParams.safeParse({

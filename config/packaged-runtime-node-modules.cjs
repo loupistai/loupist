@@ -38,6 +38,19 @@ const {
 const projectDir = resolve(__dirname, '..')
 const requireFromProject = createRequire(join(projectDir, 'package.json'))
 
+// The plain-Node CLI retains these relative JSON imports from shared/loupist/world-relationship.
+const knowledgeDataDir = 'crates/loupist-knowledge/data'
+const CLI_KNOWLEDGE_DATA = {
+  from: knowledgeDataDir,
+  to: knowledgeDataDir,
+  filter: [
+    'financial_metrics.v1.json',
+    'global_issuers.v1.json',
+    'number_scales_units.v1.json',
+    'world_literals.v1.json'
+  ]
+}
+
 const PACKAGED_RUNTIME_PACKAGE_ROOTS = [
   '@anthropic-ai/claude-agent-sdk',
   '@orca/process-host',
@@ -47,6 +60,7 @@ const PACKAGED_RUNTIME_PACKAGE_ROOTS = [
   'node-pty',
   'smol-toml',
   'ssh2',
+  'tldts',
   'tweetnacl',
   'undici',
   'ws',
@@ -870,6 +884,7 @@ function pruneMatchingFiles(directory, shouldPrune) {
 }
 
 module.exports = {
+  CLI_KNOWLEDGE_DATA,
   PACKAGED_RUNTIME_PACKAGE_ROOTS,
   WINDOWS_PACKAGED_RUNTIME_PACKAGE_ROOTS,
   assertPackagedNativeVariantsInstalled,

@@ -1,3 +1,7 @@
+import { runExtraction, type Resolve, type ExtractionPlan } from './run'
+import { type Article, articlePrompt, articleFacts } from './article'
+import { inspectWorld } from '../world/publisher'
+import type { WorldFact } from '../../../shared/world-editor'
 import { randomUUID } from 'node:crypto'
 import type {
   WorldProcessingPreference,
@@ -7,10 +11,9 @@ import type {
 } from '../../../shared/world-processing'
 import { key, requireThat } from '../contract'
 import type { WorldContext } from '../desktop-knowledge-graph'
-import { createExtractionQueue, type Extraction } from './extraction-queue'
+import { createExtractionQueue, type Extraction, type Background } from './extraction-queue'
 import { binding } from './binding'
 import {
-  processingDigest,
   processingPrompt,
   processingRevision,
   proposal,
@@ -20,12 +23,12 @@ import {
 } from './contract'
 import type { ProcessingSnapshot } from './settings'
 
-import { hasChoice, processingState, selection, type Capability } from './automatic'
-export type { Capability, Execution } from './automatic'
+import { hasChoice, processingState, selection, type Capability } from './selection'
+export type { Capability, Execution } from './selection'
 
 type Bound = ReturnType<typeof binding>
 export function createWorldProcessor(
-  resolve: (context: WorldContext) => Promise<Capability>,
+  resolve: Resolve,
   configurationLifetime: (owner: string) => AbortSignal
 ) {
   const bind = (context: WorldContext) =>
@@ -49,15 +52,20 @@ export function createWorldProcessor(
     )
   }
 
-  async function state(context: WorldContext, runId?: string) {
+  async function state(context: WorldContext, runId?: string, refresh = false) {
     const bound = bind(context)
     const snapshot = await bound.access({ op: 'read', runId })
-    return present(bound, snapshot, await resolve(context), runId !== undefined)
+    return present(
+      bound,
+      snapshot,
+      await resolve(context, refresh, snapshot.preference?.route),
+      runId !== undefined
+    )
   }
 
   async function reviews(context: WorldContext, runs: string[]) {
     const bound = bind(context)
-    const capability = await resolve(context)
+    const capability = await resolve(context, false, (await bound.access()).preference?.route)
     const states = new Map<string, WorldProcessingState>()
     for (const runId of runs) {
       const snapshot = await bound.access({ op: 'read', runId })
@@ -69,10 +77,10 @@ export function createWorldProcessor(
 
   async function configure(
     context: WorldContext,
-    input: WorldProcessingPreference | 'auto',
+    input: WorldProcessingPreference | 'unset',
     expected: string
   ) {
-    const parsed = input === 'auto' ? null : route.nullable().parse(input)
+    const parsed = input === 'unset' ? null : route.nullable().parse(input)
     const preference = parsed ? stripRouteCatalog(parsed) : null
     const bound = bind(context)
     const { owner } = bound
@@ -80,7 +88,7 @@ export function createWorldProcessor(
     changing.add(owner)
     try {
       const previous = await bound.access()
-      const capability = await resolve(context)
+      const capability = await resolve(context, false, previous.preference?.route)
       const { stamp, choices } = selection(previous, capability)
       requireThat(expected === processingRevision(previous, stamp), 'stale')
       requireThat(
@@ -106,17 +114,17 @@ export function createWorldProcessor(
         op: 'configure',
         revision: previous.revision,
         preference:
-          input === 'auto'
+          input === 'unset'
             ? 'auto'
             : preference
               ? {
                   route: preference,
-                  stamp: capability.stamp,
+                  stamp: capability.stampFor?.(preference) ?? capability.stamp,
                   configuration: previous.configuration
                 }
               : null
       })
-      return present(bound, snapshot, await resolve(context))
+      return present(bound, snapshot, await resolve(context, false, snapshot.preference?.route))
     } finally {
       changing.delete(owner)
     }
@@ -142,8 +150,67 @@ export function createWorldProcessor(
     commit?: (draft: T, state: WorldProcessingState) => Promise<void>
   ): Promise<WorldProcessingResult<T>> {
     const request = runRequest.parse(input)
-    const { requestId, source, start, end } = request
-    const selected = source.slice(start, end)
+    const selected = request.source.slice(request.start, request.end)
+    return schedule(context, request, {
+      preview: selected,
+      prompt: (runId) => processingPrompt(runId, selected),
+      parse(runId, text, signal) {
+        const triple = proposal(runId, text, selected)
+        if (!triple) {
+          return
+        }
+        const draft = deliver(JSON.stringify(triple), signal)
+        requireThat(!(draft instanceof Promise) && draft !== undefined, 'invalid')
+        return { draft, resultHash: key('processing.proposal', triple) }
+      },
+      beforeSend,
+      commit
+    })
+  }
+
+  async function processArticle(
+    context: WorldContext,
+    article: Article,
+    requestId: string,
+    background: Background,
+    commit: (facts: WorldFact[], check: () => void) => Promise<void>
+  ) {
+    const bound = bind(context)
+    const snapshot = await bound.access().catch(async (error) => {
+      if (!(error instanceof Error) || error.message !== 'setup-required') {
+        throw error
+      }
+      await inspectWorld(context)
+      return bound.access()
+    })
+    requireThat(snapshot.preference, snapshot.mode)
+    const { source, metadata } = article
+    return schedule<WorldFact[]>(
+      context,
+      { requestId, source, start: 0, end: source.length, revision: snapshot.revision },
+      {
+        background,
+        preview: metadata.title,
+        prompt: () => articlePrompt(article),
+        parse(_runId, text) {
+          const facts = articleFacts(text, article)
+          if (!facts.length) {
+            return
+          }
+          return { draft: facts, resultHash: key('processing.article', facts) }
+        },
+        commit: (facts, _state, check) => commit(facts, check)
+      }
+    )
+  }
+
+  async function schedule<T>(
+    context: WorldContext,
+    request: WorldProcessingRequest,
+    plan: ExtractionPlan<T>
+  ): Promise<WorldProcessingResult<T>> {
+    const { requestId } = request
+    const { background } = plan
     const bound = bind(context)
     const { owner } = bound
     const pending = queue.entries(owner)
@@ -154,144 +221,30 @@ export function createWorldProcessor(
     const runId = randomUUID()
     const stop = new AbortController()
     const lifetime = AbortSignal.any([bound.signal, stop.signal])
-    const approval: Extraction['approval'] = pending.find(
-      ({ meta }) => meta.approval.revision === request.revision
-    )?.meta.approval ?? { revision: request.revision }
-    const turn = { requestId, runId, stop, lifetime, approval }
+    const turn = { requestId, runId, stop, lifetime, background }
     try {
-      return await queue.run(bound, selected, turn, extract)
+      return await queue.run(bound, plan.preview, turn, (beginCommit) =>
+        runExtraction(context, bound, resolve, request, plan, turn, beginCommit)
+      )
     } catch (error) {
       bound.check()
-      if (stop.signal.aborted) {
+      if (stop.signal.aborted && !background) {
         return { state: await cancelled(context, turn) }
       }
       throw error
     }
-
-    async function extract(beginCommit: () => void): Promise<WorldProcessingResult<T>> {
-      const snapshot = await bound.access()
-      lifetime.throwIfAborted()
-      const capability = await resolve(context)
-      const { revision } = snapshot
-      const { preference, stamp } = selection(snapshot, capability)
-      const signal = AbortSignal.any([
-        lifetime,
-        AbortSignal.timeout(90000),
-        ...(capability.signal ? [capability.signal] : [])
-      ])
-      function check() {
-        bound.check()
-        signal.throwIfAborted()
-        capability.check?.()
-      }
-      const current = async () => {
-        check()
-        const latest = await bound.access({ op: 'read', runId })
-        const now = await resolve(context)
-        check()
-        requireThat(
-          latest.revision === revision &&
-            latest.selected?.runId === runId &&
-            selection(latest, now).stamp === stamp &&
-            !now.reason &&
-            hasChoice(now.choices, preference?.route ?? null),
-          'stale'
-        )
-      }
-      check()
-      const latestRevision = processingRevision(snapshot, stamp)
-      // Only a previously verified approval for the same settings can follow a receipt advance.
-      const fingerprint = key(
-        'processing.approval',
-        snapshot.configuration,
-        snapshot.generation,
-        snapshot.automatic,
-        preference,
-        stamp
-      )
-      requireThat(
-        request.revision === latestRevision || approval.fingerprint === fingerprint,
-        'stale'
-      )
-      approval.fingerprint = fingerprint
-      request.revision = latestRevision
-      requireThat(
-        preference &&
-          preference.configuration === snapshot.configuration &&
-          preference.stamp === stamp &&
-          !capability.reason &&
-          hasChoice(capability.choices, preference.route),
-        'unavailable'
-      )
-      const digest = processingDigest(context.identity, request, preference.route, runId)
-      await bound.access({
-        op: 'reserve',
-        requestId,
-        runId,
-        digest,
-        revision,
-        ...(snapshot.automatic ? { automatic: preference } : {})
-      })
-      let sent = false
-      let received = false
-      let draft: T | undefined
-      let resultHash: string | undefined
-      try {
-        check()
-        const text = await capability.execute({
-          route: preference.route,
-          signal,
-          prompt: processingPrompt(runId, selected),
-          async beforeSend() {
-            requireThat(!sent, 'conflict')
-            await beforeSend?.()
-            await current()
-            check()
-            sent = true
-          }
-        })
-        requireThat(sent, 'unverified')
-        await current()
-        check()
-        received = true
-        const triple = proposal(runId, text, selected)
-        if (triple) {
-          resultHash = key('processing.proposal', triple)
-          draft = deliver(JSON.stringify(triple), signal)
-          requireThat(!(draft instanceof Promise) && draft !== undefined, 'invalid')
-          check()
-        }
-      } catch {
-        bound.check()
-        beginCommit()
-        const status = stop.signal.aborted ? 'cancelled' : sent && !received ? 'unknown' : 'failed'
-        const final = await bound.access({ op: 'finish', revision, runId, status })
-        const refreshed = await resolve(context)
-        const state = present(bound, final, refreshed, true)
-        if (!sent && !stop.signal.aborted && !refreshed.reason) {
-          return { state: { ...state, status: 'unavailable', reason: 'host' } }
-        }
-        return { state }
-      }
-      beginCommit()
-      if (draft === undefined) {
-        const done = await bound.access({ op: 'finish', revision, runId, status: 'no_evidence' })
-        return { state: present(bound, done, capability, true) }
-      }
-      const completed = await bound.access({
-        op: 'finish',
-        revision,
-        runId,
-        status: 'completed',
-        proposal: resultHash
-      })
-      await current()
-      check()
-      const state = present(bound, completed, capability, true)
-      await commit?.(draft, state)
-      return { state, draft }
-    }
   }
-  const { activity, onQueueChanged } = queue
-  return { state, reviews, configure, cancel, run, activity, onQueueChanged }
+  const { activity, onQueueChanged, clearHistory, cancelChat } = queue
+  return {
+    state,
+    reviews,
+    configure,
+    cancel,
+    run,
+    processArticle,
+    activity,
+    onQueueChanged,
+    clearHistory,
+    cancelChat
+  }
 }

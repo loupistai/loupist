@@ -186,6 +186,7 @@ function bind(
   function reset() {
     clearLensInstruction()
     lifetime.abort()
+    worldProcessor.clearHistory()
     quotes.clear()
     chatKnowledgeHost.invalidateContent()
     programs.reset()

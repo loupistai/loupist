@@ -203,6 +203,21 @@ export function projectAgentModelCatalogSnapshot(
   const listed = deps.store.observation(bound.fingerprint)
   const independent = independentAgentModelCatalog(params.agent)
   if (
+    params.savedOnly &&
+    params.verifiedOnly &&
+    params.requireFreshListing &&
+    params.recheckModel &&
+    listed &&
+    (!independent || bound.exact) &&
+    !deps.store.verified(listed) &&
+    deps.store.verified(listed, params.recheckModel)
+  ) {
+    const row = listed.discovered?.models.find((model) => model.id === params.recheckModel)
+    if (row) {
+      return { origin: listed.origin, fetchedAt: listed.fetchedAt, models: [{ ...row }] }
+    }
+  }
+  if (
     (params.verifiedOnly || params.requireFreshListing) &&
     (!listed ||
       (independent && !bound.exact) ||

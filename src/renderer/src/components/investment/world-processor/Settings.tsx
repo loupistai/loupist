@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { AgentLaunchPickerDropdown } from '@/components/agent/AgentLaunchPickerDropdown'
 import { AgentLaunchPickerTriggerLabel } from '@/components/agent/AgentLaunchPickerTriggerLabel'
@@ -21,14 +21,14 @@ import { Button } from '../../ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover'
 import type { ProcessingLabels } from './labels'
 
-export function routeKey(route: WorldProcessingPreference): string {
-  return route ? JSON.stringify([route.agent ?? 'pi', route.provider, route.model]) : 'off'
+export type ExtractionChoice = WorldProcessingRoute | 'unset' | 'chat'
+
+function routeKey(route: WorldProcessingRoute): string {
+  return JSON.stringify([route.agent ?? 'pi', route.provider, route.model])
 }
 
-export function preferenceKey(route: WorldProcessingPreference): string {
-  return route
-    ? JSON.stringify([route.agent ?? 'pi', route.provider, route.model, route.effort ?? null])
-    : 'off'
+export function sameModel(left: WorldProcessingRoute, right: WorldProcessingRoute): boolean {
+  return routeKey(left) === routeKey(right) && left.effort === right.effort
 }
 
 function buildWorldModelPickerData(
@@ -111,7 +111,7 @@ export function ModelChoice({
 }: {
   labels: ProcessingLabels
   state: WorldProcessingState
-  change: (value: WorldProcessingPreference | 'auto') => void
+  change: (value: ExtractionChoice) => void
   disabled: boolean
 }): React.JSX.Element {
   const { choices, preference: value } = state
@@ -124,10 +124,7 @@ export function ModelChoice({
       (value.effort !== undefined &&
         !matchedChoice.efforts?.some((option) => option.value === value.effort)))
   )
-  const { entries, routeByKey } = useMemo(
-    () => buildWorldModelPickerData(choices, value),
-    [choices, value]
-  )
+  const { entries, routeByKey } = buildWorldModelPickerData(choices, value)
 
   const selectedAgentRaw = value?.agent ?? 'pi'
   const selectedAgent: TuiAgent | null =
@@ -144,33 +141,40 @@ export function ModelChoice({
         }
       : undefined
 
-  const triggerLabel = state.automatic
-    ? labels.auto
-    : value
-      ? formatAgentTypeLabel(value.agent ?? 'pi')
-      : labels.off
   const modelLabel = value
     ? value.label || unlistedModelLabel(value.agent ?? 'pi', value.model)
     : undefined
   const effortOption = value?.effort
     ? matchedChoice?.efforts?.find((option) => option.value === value.effort)
     : undefined
-  const triggerDetail =
-    value && modelLabel
-      ? effortOption
-        ? `${modelLabel} · ${effortOption.label}`
-        : value.effort
-          ? `${modelLabel} · ${value.effort}`
-          : modelLabel
-      : undefined
+  const { mode = 'unset' } = state
+  const unavailable = mode === 'model' && (state.status === 'unavailable' || lost || !value)
+  const triggerLabel = unavailable
+    ? labels.unavailable
+    : mode === 'model'
+      ? formatAgentTypeLabel(value?.agent ?? 'pi')
+      : labels[mode]
+  const triggerDetail = value?.effort
+    ? `${modelLabel} · ${effortOption?.label ?? value.effort}`
+    : modelLabel
+  const hint = unavailable
+    ? state.reason === 'host'
+      ? labels.host
+      : state.reason === 'account'
+        ? labels.account
+        : labels.model
+    : labels.hints[mode]
 
   const modes = (
     <div className="shrink-0 border-t border-border p-1">
-      {(['auto', null] as const).map((mode) => {
-        const selected = mode ? state.automatic : !state.automatic && !value
+      {!entries.length && (
+        <p className="px-2 py-1.5 text-xs text-muted-foreground">{labels.connect}</p>
+      )}
+      {(['unset', 'chat'] as const).map((option) => {
+        const selected = mode === option
         return (
           <div
-            key={mode ?? 'off'}
+            key={option}
             data-current={selected}
             className="rounded-md data-[current=true]:bg-accent"
           >
@@ -182,11 +186,11 @@ export function ModelChoice({
               aria-pressed={selected}
               className="w-full justify-start"
               onClick={() => {
-                change(mode)
+                change(option)
                 setOpen(false)
               }}
             >
-              {mode ? labels.auto : labels.off}
+              {labels[option]}
             </Button>
           </div>
         )
@@ -202,15 +206,19 @@ export function ModelChoice({
             variant="outline"
             size="xs"
             disabled={disabled}
-            aria-label={labels.choice}
+            aria-label={[labels.choice, triggerLabel, triggerDetail].filter(Boolean).join(' · ')}
             data-world-model-trigger="true"
             className="w-full min-w-0 justify-between"
           >
             <AgentLaunchPickerTriggerLabel
-              icon={selectedAgent ? <AgentVariantIcon agent={selectedAgent} size={14} /> : null}
+              icon={
+                !unavailable && selectedAgent ? (
+                  <AgentVariantIcon agent={selectedAgent} size={14} />
+                ) : null
+              }
               label={triggerLabel}
               detail={triggerDetail}
-              muted={!value && !state.automatic}
+              muted={mode === 'unset'}
             />
             <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
           </Button>
@@ -260,25 +268,7 @@ export function ModelChoice({
           )}
         </PopoverContent>
       </Popover>
-      {state.automatic && (
-        <p className="text-2xs text-muted-foreground">
-          {value ? labels.automaticHint : labels.noLightweight}
-        </p>
-      )}
-      {lost ? <p className="text-2xs text-muted-foreground">{labels.model}</p> : null}
-      {!state.automatic && (!choices.length || (state.status === 'unavailable' && !lost)) && (
-        <p className="text-2xs text-muted-foreground">
-          {state.reason === 'account'
-            ? labels.account
-            : state.reason === 'model'
-              ? value
-                ? labels.model
-                : labels.noModel
-              : state.reason === 'host'
-                ? labels.unavailable
-                : labels.empty}
-        </p>
-      )}
+      <p className="text-2xs text-muted-foreground">{hint}</p>
     </div>
   )
 }

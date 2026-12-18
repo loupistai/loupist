@@ -258,6 +258,10 @@ export async function writeArchive(root, resources, layout, cliOutput, knowledge
   for (const dir of ['cli', 'shared']) {
     collect(join(cliOutput, dir), `out/${dir}`, true)
   }
+  const data = runtime.CLI_KNOWLEDGE_DATA
+  for (const file of data.filter) {
+    collect(join(root, data.from, file), `${data.to}/${file}`, true)
+  }
   for (const resource of [
     'icon.png',
     'icon-dev.png',

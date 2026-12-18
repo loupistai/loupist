@@ -16,7 +16,11 @@ For substantive research, including documents shared in chat, respect opt-outs a
 
 ## One source at a time
 
-For a new source, pipe a JSON object to `loupist knowledge record --stdin --request-id <fresh-id> --json`. Supply one or both destinations. Each receipt is independent. This example is hypothetical.
+For World work check `loupist world status --json` once. With `processing` set to `chat` or `unset`, handle World directly with `knowledge record`. Only for `unset`, mention once in the reply that you handled World directly because no extraction model is set. Point to Knowledge → World → AI extraction model for faster background extraction. Give no reminder for `chat`.
+
+With `processing` set to `model`, for a public article or filing with several relationships, pipe up to 16 KiB of clean verbatim text to `loupist world extract --stdin --title "<title>" --url "<url>" --publisher "<speaker>" --date YYYY-MM-DD --json` once. Omit unknown metadata. Use the issuing organization for first-person statements. This sends the excerpt to the configured model and saves grounded relationships in the background. Continue research on `queued`. Never report a save from that receipt. Skip extraction when disabled or unavailable. Keep private material out of this queue.
+
+For explicit facts and Lens claims, pipe a JSON object to `loupist knowledge record --stdin --request-id <fresh-id> --json`. Supply one or both destinations. Each receipt is independent. This example is hypothetical.
 
 ```json
 {
@@ -82,7 +86,7 @@ When the user asks for a forecast or revisits one, check the thesis preview for 
 Read only the applicable reference with `loupist skills get loupist-research --reference <name>`.
 
 - `imports` before importing original CSV or JSON rows with `loupist knowledge ingest --stdin --json`. Preserve bytes, identity, unit, scale, currency and period. Never manufacture rows from prose.
-- `world` for graph paths, comparisons, history, corrections, retractions or a requested model override or extraction. Sending a selected passage requires owner approval.
+- `world` for graph paths, comparisons, history, corrections, retractions or extraction settings and cancellation.
 - `pages` for detailed create and patch examples, backlinks, dated forecasts and outcomes, evolution or automatic methods. A single case cannot establish a general method.
 - `rules` before changing My Rules or recording a user-defined method. Only an explicit matching local user message may authorize a change.
 - `checks` before applying user-defined conditions or comparing saved figures.

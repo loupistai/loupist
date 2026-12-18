@@ -46,7 +46,7 @@ export function builtin(
     chat = false,
     passive?: true
   ) {
-    const { verb: operation } = request
+    const { verb: operation, ref } = request
     if (
       operation === 'graph' ||
       operation === 'search' ||
@@ -100,15 +100,18 @@ export function builtin(
       })
     }
     if (operation === 'models' || operation === 'status') {
-      const state = await readDesktopModelsOrStatus(reader, chat)
+      const state = await readDesktopModelsOrStatus(reader, chat, operation === 'models')
       return desktop ? state : describeProcessing(state, operation)
     }
     const drafts = await store.list(desktop || !!window)
     if (operation === 'cancel') {
-      requireThat(request.ref, 'invalid_request')
+      requireThat(ref, 'invalid_request')
       const target = drafts.find((d) => d.id === request.ref && d.request.verb === 'extract')
-      requireThat(target, 'stale')
-      return reader('world', (context) => worldProcessor.cancel(context, target.id))
+      if (target) {
+        return reader('world', (context) => worldProcessor.cancel(context, ref))
+      }
+      requireThat(chat && session, 'stale')
+      return reader('world', (context) => worldProcessor.cancelChat(context, session, ref))
     }
     const draft =
       operation === 'apply' || operation === 'discard'
@@ -176,10 +179,7 @@ export function builtin(
           check()
           const state = await worldProcessor.state(context)
           if (verb === 'configure') {
-            const choice =
-              req.agent === 'auto' && req.model === 'auto' && req.effort === undefined
-                ? 'auto'
-                : resolveProcessingChoice(state.choices, req.agent, req.model, req.effort)
+            const choice = resolveProcessingChoice(state.choices, req.agent, req.model, req.effort)
             if (!approve && !desktop) {
               return store.stage(item)
             }
@@ -193,7 +193,7 @@ export function builtin(
           const route = state.preference
           requireThat(
             route && state.status !== 'unavailable',
-            state.automatic ? 'unavailable' : 'choose_model'
+            state.mode === 'model' ? 'unavailable' : 'choose_model'
           )
           if (!draft || !window) {
             return store.stage(item)

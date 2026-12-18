@@ -1,5 +1,6 @@
 import { AGENT_EFFORT_LEVEL } from '../../../shared/agent-launch/choices/agent-effort-level'
 import type { TuiAgent } from '../../../shared/agent-launch/catalog/tui-agent'
+import { isAntigravityLeveledModel } from '../../../shared/agent-session/options/catalog-providers/agent-session-option-catalog-antigravity'
 import { PI_THINKING_LEVELS } from '../../../shared/agent-session/options/reconciliation/structured-agent-session-effective-effort'
 import {
   getCommitMessageAgentSpec,
@@ -58,12 +59,17 @@ export function sanitizeWorldModelEfforts(
   modelId: string,
   rawModel: Omit<RawWorldModelChoice, 'id' | 'label'>
 ): Pick<WorldProcessingRoute, 'efforts' | 'defaultEffort'> {
-  if (agent === 'pi') {
+  if (isAntigravityLeveledModel(agent, modelId)) {
+    return {}
+  }
+  if (agent === 'pi' || agent === 'grok') {
     if (rawModel.effortsKnown === false || !rawModel.efforts?.length) {
       return {}
     }
     const efforts = sanitizeEffortOptions(rawModel.efforts, (value) =>
-      PI_THINKING_LEVELS.includes(value)
+      agent === 'pi'
+        ? PI_THINKING_LEVELS.includes(value)
+        : ['minimal', 'low', 'medium', 'high', 'xhigh'].includes(value)
     )
     if (!efforts.length) {
       return {}

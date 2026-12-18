@@ -181,6 +181,12 @@ export function createMainChunkGrouping(): MainChunkGrouping {
         sessionScannerIds: reachableFor(SESSION_SCANNER_WORKER_ENTRY_NAMES),
         zodFreeWorkerIds: reachableFor(ZOD_FREE_WORKER_ENTRY_NAMES),
         zodLightWorkerIds: reachableFor(ZOD_LIGHT_WORKER_ENTRY_NAMES),
+        // Keep the reader from loading the rest of the Knowledge worker's dependencies.
+        foreignSqliteStaticIds: collectReachableModules(
+          idsFor(['foreign-sqlite-reader-entry']),
+          getModuleInfo,
+          false
+        ),
         zodIsolatedWorkerIds: reachableFor(ZOD_ISOLATED_WORKER_ENTRY_NAMES),
         zodIsolatedStaticIds: collectReachableModules(
           idsFor(ZOD_ISOLATED_WORKER_ENTRY_NAMES),

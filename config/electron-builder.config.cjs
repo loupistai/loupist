@@ -33,6 +33,7 @@ const {
   verifyMacTerminalHost
 } = require('./scripts/macos/terminal-host-bundle/macos-terminal-host-bundle.cjs')
 const {
+  CLI_KNOWLEDGE_DATA,
   assertPackagedNativeVariantsInstalled,
   assertProcessHostOutputBuilt,
   createPackagedRuntimeNodeModuleResources,
@@ -394,6 +395,7 @@ module.exports = {
     '!mobile{,/**/*}',
     '!native{,/**/*}',
     '!crates{,/**/*}',
+    CLI_KNOWLEDGE_DATA,
     '!resources/build{,/**/*}',
     '!skills{,/**/*}',
     '!tests{,/**/*}',
@@ -456,6 +458,7 @@ module.exports = {
     'out/package.json',
     'out/cli/**',
     'out/shared/**',
+    `${CLI_KNOWLEDGE_DATA.to}/*.json`,
     'out/main/worker-threads/{worker-thread-entry-path,worker-thread-spawn,worker-send-ledger}.js',
     'out/main/agent-hooks/**',
     'out/main/antigravity/**',
