@@ -22,7 +22,7 @@ export const addonPath = resolve(
       ? `.cache/knowledge/win32-${process.arch}/knowledge.node`
       : '.cache/mac-local/native/knowledge.node')
 )
-export const nativeTest = test.skipIf(
+export const nativeTest: ReturnType<typeof test.skipIf> = test.skipIf(
   !existsSync(addonPath) || !['darwin', 'win32'].includes(process.platform)
 )
 export function fixture() {
