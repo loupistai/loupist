@@ -784,6 +784,9 @@ fn transact(
                 change["pin"] = json!(pin);
                 change["pin"]["grantEpoch"] = json!(pin.grant_epoch.to_string());
                 change["figure"] = json!({"digest":batch.digest,"connector":input.connector,"record":figure,"review":review});
+                if let Some(title) = &input.title {
+                    change["figure"]["sourceTitle"] = json!(title);
+                }
                 if chat {
                     change["figure"]["chatAuthored"] = json!(true);
                 }
@@ -1308,7 +1311,53 @@ struct ExistingFigure {
     revision: String,
     url: Option<String>,
     title: String,
+    source_title: Option<String>,
     publisher: Option<String>,
+    claim: Option<crate::ingest::Claim>,
+}
+
+fn claim_covered_by(
+    incoming: Option<&crate::ingest::Claim>,
+    existing: Option<&crate::ingest::Claim>,
+) -> bool {
+    let Some(inc) = incoming else {
+        return true;
+    };
+    let Some(ext) = existing else {
+        return false;
+    };
+    [
+        (&inc.entity, &ext.entity),
+        (&inc.ticker, &ext.ticker),
+        (&inc.venue, &ext.venue),
+        (&inc.terms, &ext.terms),
+        (&inc.quote_currency, &ext.quote_currency),
+        (&inc.lei, &ext.lei),
+        (&inc.isin, &ext.isin),
+        (&inc.figi, &ext.figi),
+        (&inc.figi_level, &ext.figi_level),
+        (&inc.instrument, &ext.instrument),
+        (&inc.network, &ext.network),
+        (&inc.contract, &ext.contract),
+    ]
+    .into_iter()
+    .all(|(i, e)| i.is_empty() || i == e)
+}
+
+fn urlless_title_matches(
+    entry: &ExistingFigure,
+    base_title: &str,
+    raw_input_title: &str,
+    norm_input_title: &str,
+) -> bool {
+    if let Some(ext_source) = entry.source_title.as_deref() {
+        return norm_doc_text(ext_source) == norm_input_title;
+    }
+    let full_combined = format!("{base_title} · {raw_input_title}");
+    if full_combined.len() > 256 || entry.title.len() > 252 {
+        return false;
+    }
+    norm_doc_text(&entry.title) == norm_doc_text(&full_combined)
 }
 
 type ExistingFigures = std::collections::HashMap<(String, String), Vec<ExistingFigure>>;
@@ -1518,6 +1567,9 @@ fn conflicts(
         let key = json(&record["measurement"])?;
         let amount = numeric(&record["value"])?;
         if chat {
+            let claim: Option<crate::ingest::Claim> =
+                serde_json::from_value(change["figure"]["record"]["subject"]["claim"].clone())
+                    .map_err(|_| Error::Storage)?;
             existing
                 .entry((key.clone(), amount.clone()))
                 .or_default()
@@ -1526,7 +1578,9 @@ fn conflicts(
                     revision,
                     url: change["edit"]["url"].as_str().map(str::to_owned),
                     title: change["edit"]["title"].as_str().unwrap_or("").to_owned(),
+                    source_title: change["figure"]["sourceTitle"].as_str().map(str::to_owned),
                     publisher: change["edit"]["publisher"].as_str().map(str::to_owned),
+                    claim,
                 });
         }
         insert(key, amount, access.trust);
@@ -1558,20 +1612,33 @@ fn conflicts(
                             .find(|entry| {
                                 entry.url.as_deref().map(canonical_source_url).as_deref()
                                     == Some(inc)
+                                    && claim_covered_by(
+                                        figure.subject.claim.as_ref(),
+                                        entry.claim.as_ref(),
+                                    )
                             })
                             .map(|entry| (entry.seq, entry.revision.clone()))
-                    } else if let (Some(_), Some(expected_pub)) =
-                        (incoming_title.as_deref(), incoming_publisher.as_deref())
-                    {
-                        let expected_title =
-                            norm_doc_text(&figure_title(&figure.title, input.title.as_deref()));
+                    } else if let (Some(raw_title), Some(norm_title), Some(expected_pub)) = (
+                        input.title.as_deref(),
+                        incoming_title.as_deref(),
+                        incoming_publisher.as_deref(),
+                    ) {
                         entries
                             .iter()
                             .find(|entry| {
                                 entry.url.is_none()
                                     && entry.publisher.as_deref().map(norm_doc_text).as_deref()
                                         == Some(expected_pub)
-                                    && norm_doc_text(&entry.title) == expected_title
+                                    && urlless_title_matches(
+                                        entry,
+                                        &figure.title,
+                                        raw_title,
+                                        norm_title,
+                                    )
+                                    && claim_covered_by(
+                                        figure.subject.claim.as_ref(),
+                                        entry.claim.as_ref(),
+                                    )
                             })
                             .map(|entry| (entry.seq, entry.revision.clone()))
                     } else {

@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { groupLensCitations } from '../../../../cli/loupist/research-recall-format'
 import { citationSnapshot } from '../../../../shared/loupist/lens-page'
 import { groupCitedSources } from './lens-api'
 
@@ -247,4 +248,117 @@ it('splits rolling-URL citations when publication date, publisher, or title/vers
   expect(splitVersions.byId.get('undated-q1-rel')?.index).not.toBe(
     splitVersions.byId.get('dated-generic-rel')?.index
   )
+})
+
+it('keeps ambiguous sparse citations unenriched in both CLI recall and renderer across orders', () => {
+  const time = '2026-03-01T00:00:00.000Z'
+  const rolling = 'https://example.org/earnings'
+  const undatedSet = [
+    citationSnapshot.parse({
+      id: 'u0',
+      pageIds: ['entity/aster'],
+      sourceType: 'report',
+      title: 'Earnings Release',
+      url: rolling,
+      capturedAt: time,
+      quote: 'FY2024 annual revenue rose 6%.',
+      origin: 'external_source'
+    }),
+    citationSnapshot.parse({
+      id: 'q1',
+      pageIds: ['entity/aster'],
+      sourceType: 'report',
+      title: 'Q1 Earnings Release',
+      publishedAt: '2025-04-01',
+      url: rolling,
+      capturedAt: time,
+      quote: 'Q1 revenue fell 8%.',
+      origin: 'external_source'
+    }),
+    citationSnapshot.parse({
+      id: 'q2',
+      pageIds: ['entity/aster'],
+      sourceType: 'report',
+      title: 'Q2 Earnings Release',
+      publishedAt: '2025-07-01',
+      url: rolling,
+      capturedAt: time,
+      quote: 'Q2 revenue grew 4%.',
+      origin: 'external_source'
+    })
+  ]
+
+  for (const ordered of [
+    undatedSet,
+    undatedSet.toReversed(),
+    [undatedSet[1], undatedSet[0], undatedSet[2]]
+  ]) {
+    const body = ordered.map((c) => `[^${c.id}]`).join(' ')
+    const renderer = groupCitedSources(body, ordered)
+    const cli = groupLensCitations(ordered, 16384)
+    expect(renderer.groups).toHaveLength(3)
+    expect(cli.sources).toHaveLength(3)
+    expect(renderer.byId.get('u0')?.primary.publishedAt).toBeUndefined()
+    expect(
+      cli.sources.find((s) => s.quotes.some((q) => q.citationId === 'u0'))?.publishedAt
+    ).toBeUndefined()
+  }
+
+  const publessSet = [
+    citationSnapshot.parse({
+      id: 'p0',
+      pageIds: ['entity/aster'],
+      sourceType: 'report',
+      title: 'Earnings Release',
+      publishedAt: '2025-04-01',
+      url: rolling,
+      capturedAt: time,
+      quote: 'Headline figure.',
+      origin: 'external_source'
+    }),
+    citationSnapshot.parse({
+      id: 'px',
+      pageIds: ['entity/aster'],
+      sourceType: 'report',
+      title: 'Earnings Release',
+      publisher: 'X Wire',
+      publishedAt: '2025-04-01',
+      url: rolling,
+      capturedAt: time,
+      quote: 'X Wire note.',
+      origin: 'external_source'
+    }),
+    citationSnapshot.parse({
+      id: 'py',
+      pageIds: ['entity/aster'],
+      sourceType: 'report',
+      title: 'Earnings Release',
+      publisher: 'Y Wire',
+      publishedAt: '2025-04-01',
+      url: rolling,
+      capturedAt: time,
+      quote: 'Y Wire note.',
+      origin: 'external_source'
+    })
+  ]
+  for (const ordered of [publessSet, publessSet.toReversed()]) {
+    const body = ordered.map((c) => `[^${c.id}]`).join(' ')
+    const renderer = groupCitedSources(body, ordered)
+    const cli = groupLensCitations(ordered, 16384)
+    expect(renderer.groups).toHaveLength(3)
+    expect(cli.sources).toHaveLength(3)
+    expect(renderer.byId.get('p0')?.primary.publisher).toBeUndefined()
+    expect(
+      cli.sources.find((s) => s.quotes.some((q) => q.citationId === 'p0'))?.publisher
+    ).toBeUndefined()
+  }
+
+  const uniqueSet = [undatedSet[0], undatedSet[1]]
+  const uniqueBody = '[^u0] [^q1]'
+  const uniqueRenderer = groupCitedSources(uniqueBody, uniqueSet)
+  const uniqueCli = groupLensCitations(uniqueSet, 16384)
+  expect(uniqueRenderer.groups).toHaveLength(1)
+  expect(uniqueRenderer.groups[0].primary.publishedAt).toBe('2025-04-01')
+  expect(uniqueCli.sources).toHaveLength(1)
+  expect(uniqueCli.sources[0].publishedAt).toBe('2025-04-01')
 })

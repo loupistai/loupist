@@ -374,7 +374,35 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     [
       'Betriebsergebnis war 42,500 Mio. EUR.',
       { value: '42500', unit: 'EUR', currency: 'EUR', lang: 'de', scale: 'mio.' }
-    ]
+    ],
+    ['Operating income was \u22121\u202f042.5 million USD.', {}],
+    ['Operating income was \u2212.5 million USD.', { value: '5' }],
+    ['Operating income was \u2212.5 million USD.', { value: '0.5' }],
+    ['Operating income was USD 1\u00a0234.5 million.', { value: '234.5' }],
+    ['Operating income was 1\u00a042.5 million USD.', {}],
+    ['Operating income was 42.5 million US dollars.', { unit: 'EUR', currency: 'EUR' }],
+    ['Operating income was 42.5 in €.', { scale: undefined }],
+    ['Operating income was 42.5 in US$.', { scale: undefined, unit: 'EUR', currency: 'EUR' }],
+    ['Operating income was 42.5 in C$.', { scale: undefined }],
+    [
+      '단위: 백만 US dollars, 영업이익 42.5',
+      { unit: 'EUR', currency: 'EUR', lang: 'ko', scale: '백만' }
+    ],
+    [
+      '단위: 백만 미 달러, 영업이익 42.5',
+      { unit: 'EUR', currency: 'EUR', lang: 'ko', scale: '백만' }
+    ],
+    [
+      '단위: 주당 원, 영업이익 42.5',
+      { scale: undefined, unit: 'per share', currency: 'EUR', lang: 'ko' }
+    ],
+    ['Operating income was 1.5e\u22123 USD.', { scale: undefined, value: '1.5' }],
+    ['Operating income was 1.5e\u22123 USD.', { scale: undefined, value: '-3' }],
+    ['Gross margin (%) 42.5', { scale: undefined }],
+    ['Gross margin (2025, %) was 42.5.', { scale: undefined }],
+    ['Gross margin (Q1 %) was 42.5', { scale: undefined }],
+    ['Spread (Q1, bps) was 42.5.', { scale: undefined }],
+    ['주당 42.5원', { scale: undefined, unit: 'KRW', currency: 'KRW', lang: 'ko' }]
   ]
   for (const [quote, override] of rejectCases) {
     expect(
@@ -403,7 +431,16 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
       { value: '104.6', unit: 'KRW', currency: 'KRW', lang: 'ko', scale: '조' }
     ],
     ['(백만 원) 매출 42.5', { unit: 'KRW', currency: 'KRW', lang: 'ko', scale: '백만' }],
-    ['Peers posted 10, 42.5 million USD, and 90.', {}]
+    ['Peers posted 10, 42.5 million USD, and 90.', {}],
+    ['Operating income was \u22121\u202f042.5 million USD.', { value: '-1042.5' }],
+    ['Operating income was \u2212.5 million USD.', { value: '-0.5' }],
+    ['Operating income was USD 1\u00a0234.5 million.', { value: '1234.5' }],
+    ['Operating income was 42.5 million US dollars.', {}],
+    ['Gross margin (%) 42.5', { scale: undefined, unit: '%', currency: undefined }],
+    ['주당 42.5원', { scale: undefined, unit: 'per share', currency: 'KRW', lang: 'ko' }],
+    ['주당 42.5원', { scale: undefined, unit: 'per_share', currency: 'KRW', lang: 'ko' }],
+    ['(주)삼성전자 매출 42.5억원', { unit: 'KRW', currency: 'KRW', lang: 'ko', scale: '억' }],
+    ['Revenue was $42.5 million (up 12% YoY).', {}]
   ]
   for (const [quote, override] of acceptCases) {
     expect(

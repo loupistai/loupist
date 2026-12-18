@@ -349,12 +349,16 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
                          source: &str,
                          to: &str,
                          title: &str,
+                         url: Option<&str>,
                          publisher: Option<&str>| {
         let mut edit = json!({
             "op":"save","requestId":id,"reviewed":true,"available":true,
             "source":source,"start":0,"end":source.len(),"from":from,"to":to,
             "relation":metric,"title":title
         });
+        if let Some(doc_url) = url {
+            edit["url"] = json!(doc_url);
+        }
         if let Some(pub_name) = publisher {
             edit["publisher"] = json!(pub_name);
         }
@@ -365,6 +369,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
          req_id: Option<&str>,
          raw: &str,
          title: Option<&str>,
+         url: Option<&str>,
          publisher: Option<&str>,
          ids: &[&str]| {
             let manifest = run(Operation::Manifest {}).unwrap();
@@ -373,7 +378,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
                 raw: raw.into(),
                 connector: None,
                 rank: None,
-                url: None,
+                url: url.map(str::to_owned),
                 publisher: publisher.map(str::to_owned),
                 title: title.map(str::to_owned),
             };
@@ -385,7 +390,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
                     raw: input.raw.clone(),
                     connector: None,
                     rank: None,
-                    url: None,
+                    url: input.url.clone(),
                     publisher: input.publisher.clone(),
                     title: input.title.clone(),
                 },
@@ -410,7 +415,17 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
                     .unwrap_or_else(|| fig["subject"]["name"].as_str().unwrap());
                 let base_title = fig["title"].as_str().unwrap();
                 let full_title = match title {
-                    Some(extra) => format!("{base_title} · {extra}"),
+                    Some(extra) => {
+                        let combined = format!("{base_title} · {extra}");
+                        let mut end = 0;
+                        for (idx, ch) in combined.char_indices() {
+                            if idx + ch.len_utf8() > 256 {
+                                break;
+                            }
+                            end = idx + ch.len_utf8();
+                        }
+                        combined[..end].trim_end().to_owned()
+                    }
                     None => base_title.to_owned(),
                 };
                 changes.push(figure_change(
@@ -422,6 +437,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
                     src,
                     fig["amount"].as_str().unwrap(),
                     &full_title,
+                    url,
                     publisher,
                 ));
                 next += 1;
@@ -447,6 +463,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
         Some("batch-1"),
         q3_raw,
         Some("First"),
+        None,
         Some("First"),
         &["1"],
     );
@@ -455,6 +472,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
         Some("batch-2"),
         q3_raw,
         Some("Another"),
+        None,
         Some("Another"),
         &["2"],
     );
@@ -465,6 +483,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
         q3_raw,
         Some("First"),
         None,
+        None,
         &["3"],
     );
     assert!(no_pub_preview.get("existingRevisions").is_none());
@@ -473,6 +492,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
         Some("batch-4"),
         q3_raw,
         Some("First"),
+        None,
         Some("First"),
         &[],
     );
@@ -594,6 +614,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
         Some("sk-en"),
         sk_en,
         Some("SK1"),
+        None,
         Some("SK"),
         &["5"],
     );
@@ -602,6 +623,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
         Some("sk-ko"),
         sk_ko,
         Some("SK2"),
+        None,
         Some("SK"),
         &["6"],
     );
@@ -623,4 +645,93 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
     .unwrap();
     assert_eq!(conflict["batch"]["figures"], json!([]));
     assert_eq!(conflict["batch"]["issues"][0]["field"], "subject");
+
+    // 5. Same-URL dedup must retain a new issuer alias so a 3rd name still conflicts.
+    let sk_url_en = r#"[{"entity":"SK hynix","ticker":"000660","venue":"XKRX","period":"2025-Q1","metric":"operating_income","value":"42.5","unit":"USD","currency":"USD","scope":"group","basis":"reported","lang":"en","scale":"million"}]"#;
+    let sk_url_ko = r#"[{"entity":"SK하이닉스","ticker":"000660","venue":"XKRX","period":"2025-Q1","metric":"operating_income","value":"42.5","unit":"USD","currency":"USD","scope":"group","basis":"reported","lang":"en","scale":"million"}]"#;
+    let lg_url_ko = r#"[{"entity":"엘지화학","ticker":"000660","venue":"XKRX","period":"2025-Q3","metric":"operating_income","value":"33","unit":"USD","currency":"USD","scope":"group","basis":"reported"}]"#;
+    let (sk_url_p1, _) = commit_fig(
+        &mut run,
+        Some("sk-url-en"),
+        sk_url_en,
+        Some("First"),
+        Some("https://example.org/doc"),
+        None,
+        &["7"],
+    );
+    assert!(sk_url_p1.get("existingRevisions").is_none());
+    let (sk_url_p2, _) = commit_fig(
+        &mut run,
+        Some("sk-url-ko"),
+        sk_url_ko,
+        Some("First"),
+        Some("https://example.org/doc"),
+        None,
+        &["8"],
+    );
+    assert!(sk_url_p2.get("existingRevisions").is_none());
+    let (sk_url_dup, _) = commit_fig(
+        &mut run,
+        Some("sk-url-ko-dup"),
+        sk_url_ko,
+        Some("First"),
+        Some("https://example.org/doc"),
+        None,
+        &[],
+    );
+    assert_eq!(sk_url_dup["existingRevisions"], json!(["8".repeat(64)]));
+    let manifest = run(Operation::Manifest {}).unwrap();
+    let url_conflict = run(Operation::Structured {
+        chat: true,
+        request_id: Some("lg-url-ko".into()),
+        generation: manifest["generation"].as_i64().unwrap(),
+        input: StructuredInput {
+            raw: lg_url_ko.into(),
+            connector: None,
+            rank: None,
+            url: Some("https://example.org/doc".into()),
+            publisher: None,
+            title: Some("First".into()),
+        },
+        approval: None,
+    })
+    .unwrap();
+    assert_eq!(url_conflict["batch"]["figures"], json!([]));
+    assert_eq!(url_conflict["batch"]["issues"][0]["field"], "subject");
+
+    // 6. Distinct URL-less 241-byte Korean titles that truncate identically must not collapse.
+    let prefix = "2025년 1분기 연결 재무제표 및 영업실적 공시 자료 한국채택국제회계기준에 따른 사업 부문별 손익과 부문 간 거래 및 주요 회계처리에 대한 상세 설명 자료 및 주석 첨부 문서";
+    let title_prelim = format!("{prefix} (잠정)");
+    let title_final = format!("{prefix} (확정)");
+    let long_raw = r#"[{"entity":"Aster","period":"2025-Q1","metric":"operating_income","value":"42.5","unit":"USD","currency":"USD","scope":"group","basis":"reported","lang":"en","scale":"million"}]"#;
+    let (prelim_p, _) = commit_fig(
+        &mut run,
+        Some("long-prelim"),
+        long_raw,
+        Some(&title_prelim),
+        None,
+        Some("Aster"),
+        &["a"],
+    );
+    assert!(prelim_p.get("existingRevisions").is_none());
+    let (final_p, _) = commit_fig(
+        &mut run,
+        Some("long-final"),
+        long_raw,
+        Some(&title_final),
+        None,
+        Some("Aster"),
+        &["b"],
+    );
+    assert!(final_p.get("existingRevisions").is_none());
+    let (final_dup, _) = commit_fig(
+        &mut run,
+        Some("long-final-dup"),
+        long_raw,
+        Some(&title_final),
+        None,
+        Some("Aster"),
+        &[],
+    );
+    assert_eq!(final_dup["existingRevisions"], json!(["b".repeat(64)]));
 }

@@ -12,9 +12,12 @@ import {
   type UnitKind
 } from './research-record-figures-tables'
 import {
-  extractNumericTokens,
-  headerCurrencies,
+  detectPrefixUnit,
   headerScales,
+  matchesUnitAndCurrencyHeaders
+} from './research-record-figures-headers'
+import {
+  extractNumericTokens,
   matchCurrencyAtEnd,
   matchCurrencyAtStart,
   matchScaleAtStart,
@@ -85,12 +88,9 @@ function tokenMatchesRow(
   const prefixCurrency = matchCurrencyAtEnd(before)
   if (prefixCurrency) {
     currencyChecks.push(prefixCurrency.codes)
-    const beforeCurrency = before.slice(0, before.length - prefixCurrency.length)
-    if (/(?:주당|一株当たり|每股|per share\s+|\/sh\s+|\/share\s+)$/i.test(beforeCurrency)) {
-      tokenUnit = 'per_share'
-    }
-  } else if (/(?:주당|一株当たり|每股|per share\s+|\/sh\s+|\/share\s+)$/i.test(before)) {
-    tokenUnit = 'per_share'
+    tokenUnit = detectPrefixUnit(before.slice(0, before.length - prefixCurrency.length))
+  } else {
+    tokenUnit = detectPrefixUnit(before)
   }
 
   for (let i = 0; i < 3; i++) {
@@ -119,6 +119,18 @@ function tokenMatchesRow(
       after = after.slice(curr.length)
       continue
     }
+    if (tokenScale !== undefined) {
+      const connector = /^ +(?:of|in)(?= +)/i.exec(after)
+      if (connector) {
+        const afterConn = after.slice(connector[0].length)
+        const connCurr = matchCurrencyAtStart(afterConn)
+        if (connCurr) {
+          currencyChecks.push(connCurr.codes)
+          after = afterConn.slice(connCurr.length)
+          continue
+        }
+      }
+    }
     break
   }
 
@@ -137,41 +149,7 @@ function tokenMatchesRow(
     }
   }
 
-  if (tokenUnit !== undefined) {
-    if (tokenUnit === 'percent' && row.expectedUnitKind !== 'percent') {
-      return false
-    }
-    if (tokenUnit === 'shares' && row.expectedUnitKind !== 'shares') {
-      return false
-    }
-    if (tokenUnit === 'per_share' && row.expectedUnitKind !== 'per_share') {
-      return false
-    }
-    if (
-      tokenUnit === 'bps' &&
-      !(row.expectedUnitKind === 'custom' && /^bps?$/i.test(row.expectedUnit.trim()))
-    ) {
-      return false
-    }
-    if (tokenUnit === 'multiple' && row.expectedUnitKind !== 'custom') {
-      return false
-    }
-  }
-
-  if (currencyChecks.length > 0) {
-    if (!row.expectedCurrency) {
-      return false
-    }
-    if (!currencyChecks.every((codes) => codes.includes(row.expectedCurrency!))) {
-      return false
-    }
-  } else if (row.expectedCurrency) {
-    const headers = headerCurrencies(quote)
-    if (headers.length > 0 && !headers.some((codes) => codes.includes(row.expectedCurrency!))) {
-      return false
-    }
-  }
-  return true
+  return matchesUnitAndCurrencyHeaders(quote, before, after, currencyChecks, tokenUnit, row)
 }
 
 export function quoteContainsNumber(quote: string, value: string, lang = 'en'): boolean {

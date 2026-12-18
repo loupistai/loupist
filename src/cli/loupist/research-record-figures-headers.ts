@@ -1,0 +1,234 @@
+import {
+  CJK_CHAR_RE,
+  SORTED_CURRENCY_MARKERS,
+  SYMBOL_PREFIX_CHARS,
+  type TokenUnit,
+  type UnitKind
+} from './research-record-figures-tables'
+import { escapeRegex, scaleEntriesForLang } from './research-record-figures-tokens'
+
+const HEADER_UNIT_PATTERNS: readonly [RegExp, TokenUnit][] = [
+  [
+    /(?:%|percent\b|pct\.?(?![a-z])|per cent\b|퍼센트|백분율|パーセント|百分比|porcentaje\b|prozent\b|pourcentage\b)/i,
+    'percent'
+  ],
+  [
+    /(?:basis points?\b|bps\.?(?![a-z])|b\.p\.s\.?(?![a-z])|bp\.?(?![a-z])|베이시스\s*포인트)/i,
+    'bps'
+  ],
+  [
+    /(?:per[- ]share\b|\/ *share\b|\/ *sh\b|\/ *주|\/ *株|\/ *股|주당|一株当たり|1株当たり|一株あたり|1株あたり|每股|por acción\b|je aktie\b|par action\b)/i,
+    'per_share'
+  ],
+  [
+    /(?:\bshares?\b|주식수|천주|백만주|株数|千株|百万株|\bacciones\b|\baktien\b|\bactions\b)/i,
+    'shares'
+  ]
+]
+
+const CJK_UNIT_HEADER_RE = /(?:단위|単位|单位|單位)\s*[:：]\s*([^\n,;()|]{1,40})/g
+
+export function headerScales(quote: string, lang: string): number[] {
+  const found = new Set<number>()
+  const dicts =
+    lang === 'en'
+      ? [scaleEntriesForLang(lang)]
+      : [scaleEntriesForLang(lang), scaleEntriesForLang('en')]
+  const entries = dicts.flat().sort((a, b) => b[0].length - a[0].length)
+  // Mask longer matches first so CJK substrings like 백/만 inside 백만 do not trigger false conflicts.
+  let remaining = quote
+  for (const [word, power] of entries) {
+    const prefix = /^[a-z]/i.test(word) ? '\\b' : ''
+    const suffix = /[a-z0-9]$/i.test(word) ? '\\b' : ''
+    const re = new RegExp(
+      `(?:\\bin\\s+${prefix}${escapeRegex(word)}${suffix}|\\([^)]*${prefix}${escapeRegex(word)}${suffix}[^)]*\\)|(?:단위|単位|单位|單位)\\s*[:：]?\\s*${escapeRegex(word)})`,
+      'i'
+    )
+    if (re.test(remaining)) {
+      found.add(power)
+      remaining = remaining.replace(
+        new RegExp(`${prefix}${escapeRegex(word)}${suffix}`, 'gi'),
+        (match) => ' '.repeat(match.length)
+      )
+    }
+  }
+  return [...found]
+}
+
+function matchSegmentCurrency(segment: string): readonly string[] | undefined {
+  for (const [marker, codes] of SORTED_CURRENCY_MARKERS) {
+    if (SYMBOL_PREFIX_CHARS.has(marker)) {
+      if (segment.includes(marker)) {
+        return codes
+      }
+      continue
+    }
+    if (/[a-z]/i.test(marker)) {
+      const startBoundary = /^[a-z0-9]/i.test(marker) ? '\\b' : ''
+      const endBoundary = /[a-z0-9]$/i.test(marker) ? '\\b' : ''
+      const flags = /^[A-Z]{3,}$/.test(marker) ? '' : 'i'
+      if (new RegExp(`${startBoundary}${escapeRegex(marker)}${endBoundary}`, flags).test(segment)) {
+        return codes
+      }
+      continue
+    }
+    if (marker === '元') {
+      if (new RegExp(`元(?!${CJK_CHAR_RE.source})`).test(segment)) {
+        return codes
+      }
+      continue
+    }
+    if (segment.includes(marker)) {
+      return codes
+    }
+  }
+  return undefined
+}
+
+export function headerCurrencies(quote: string): (readonly string[])[] {
+  const found: (readonly string[])[] = []
+  const patterns = [
+    /\(\s*([^()]{1,80})\s*\)/g,
+    /\bin\s+((?:(?:thousands?|millions?|billions?|trillions?)\s+of\s+)?(?:[A-Za-z]{0,2}[$€£₩₹¥]|[A-Za-z.]+)(?:\s+[A-Za-z.]+){0,3})/gi,
+    new RegExp(CJK_UNIT_HEADER_RE.source, 'g')
+  ]
+  for (const re of patterns) {
+    for (const match of quote.matchAll(re)) {
+      const segment = (match[1] ?? '').trim()
+      const hit = matchSegmentCurrency(segment)
+      if (hit) {
+        found.push(hit)
+      }
+    }
+  }
+  return found
+}
+
+function matchSegmentUnit(segment: string, allowBareCjkShare: boolean): TokenUnit | undefined {
+  for (const [re, unit] of HEADER_UNIT_PATTERNS) {
+    if (re.test(segment)) {
+      return unit
+    }
+  }
+  if (allowBareCjkShare && /(?:^|[\s:：])(?:주|株|股)$/.test(segment)) {
+    return 'shares'
+  }
+  return undefined
+}
+
+export function headerUnits(quote: string): TokenUnit[] {
+  const found = new Set<TokenUnit>()
+  for (const match of quote.matchAll(/\(\s*([^()]{1,80})\s*\)/g)) {
+    const segment = match[1]
+    const stripped = segment
+      .replace(/1株(?:当たり|あたり)/g, '')
+      .replace(/\b(?:FY\s*\d{2,4}|[QH][1-4])\b/gi, '')
+      .replace(/\b(?:19|20)\d{2}\b(?!\s*(?:%|bps?\b|percent\b|pct\.?\b|x\b|×))/gi, '')
+    if (/\d/.test(stripped)) {
+      continue
+    }
+    if (/^(?:x|×)$/i.test(segment.trim())) {
+      found.add('multiple')
+      continue
+    }
+    const unit = matchSegmentUnit(segment, false)
+    if (unit) {
+      found.add(unit)
+    }
+  }
+  for (const match of quote.matchAll(new RegExp(CJK_UNIT_HEADER_RE.source, 'g'))) {
+    const unit = matchSegmentUnit(match[1].trim(), true)
+    if (unit) {
+      found.add(unit)
+    }
+  }
+  if (/\bin\s+(?:percent|pct\.?|per\s+cent)\b/i.test(quote)) {
+    found.add('percent')
+  }
+  if (/\bin\s+(?:basis\s+points?|bps)\b/i.test(quote)) {
+    found.add('bps')
+  }
+  if (/\bin\s+(?:(?:thousands?|millions?|billions?|trillions?)\s+of\s+)?shares\b/i.test(quote)) {
+    found.add('shares')
+  }
+  return [...found]
+}
+
+export function detectPrefixUnit(prefix: string): TokenUnit | undefined {
+  if (
+    /(?:주당|一株当たり|1株当たり|一株あたり|1株あたり|每股|per[- ]share\b|\/ *sh\b|\/ *share\b|por acción\b|je aktie\b|par action\b)[\s:：]*$/i.test(
+      prefix
+    ) ||
+    /(?:주당|一株当たり|1株当たり|一株あたり|1株あたり|每股)[^0-9.,;!?()]{0,20}$/.test(prefix)
+  ) {
+    return 'per_share'
+  }
+  if (/(?<![0-9])%[\s:：]*$/.test(prefix)) {
+    return 'percent'
+  }
+  return undefined
+}
+
+export function unitMatchesExpected(
+  unit: TokenUnit,
+  expectedUnitKind: UnitKind,
+  expectedUnit: string
+): boolean {
+  if (unit === 'percent') {
+    return expectedUnitKind === 'percent'
+  }
+  if (unit === 'shares') {
+    return expectedUnitKind === 'shares'
+  }
+  if (unit === 'per_share') {
+    return expectedUnitKind === 'per_share'
+  }
+  if (unit === 'bps') {
+    return expectedUnitKind === 'custom' && /^bps?$/i.test(expectedUnit.trim())
+  }
+  return expectedUnitKind === 'custom'
+}
+
+export function matchesUnitAndCurrencyHeaders(
+  quote: string,
+  before: string,
+  after: string,
+  currencyChecks: readonly (readonly string[])[],
+  tokenUnit: TokenUnit | undefined,
+  row: {
+    expectedUnitKind: UnitKind
+    expectedUnit: string
+    expectedCurrency: string | undefined
+  }
+): boolean {
+  const quoteHeaderUnits = tokenUnit === undefined ? headerUnits(quote) : []
+  if (tokenUnit !== undefined) {
+    if (!unitMatchesExpected(tokenUnit, row.expectedUnitKind, row.expectedUnit)) {
+      return false
+    }
+  } else if (quoteHeaderUnits.length > 0) {
+    const adjacentAfter = /^\s*\([^()]{1,80}\)/.exec(after)?.[0] ?? ''
+    const adjacentUnits = [...headerUnits(before), ...headerUnits(adjacentAfter)]
+    const enforced =
+      currencyChecks.length > 0
+        ? [...quoteHeaderUnits.filter((u) => u === 'per_share'), ...adjacentUnits]
+        : quoteHeaderUnits
+    if (
+      enforced.length > 0 &&
+      !enforced.some((u) => unitMatchesExpected(u, row.expectedUnitKind, row.expectedUnit))
+    ) {
+      return false
+    }
+  }
+  if (currencyChecks.length > 0) {
+    return (
+      Boolean(row.expectedCurrency) &&
+      currencyChecks.every((codes) => codes.includes(row.expectedCurrency!))
+    )
+  }
+  const headers = headerCurrencies(quote)
+  if (row.expectedCurrency) {
+    return headers.length === 0 || headers.some((codes) => codes.includes(row.expectedCurrency!))
+  }
+  return tokenUnit !== undefined || quoteHeaderUnits.length > 0 || headers.length === 0
+}

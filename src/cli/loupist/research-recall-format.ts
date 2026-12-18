@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import {
-  citationsCompatibleOnUrl,
+  assignUrlCitationGroups,
   mergeCompatibleSourceMeta
 } from '../../shared/loupist/citation-grouping'
 import type { forecastPreview } from '../../shared/loupist/forecast-history'
@@ -105,8 +105,25 @@ export function groupLensCitations(
   citations: CitationSnapshot[],
   initialRemaining: number
 ): { sources: Source[]; refs: Map<string, number>; remaining: number } {
+  const urlBuckets = new Map<string, CitationSnapshot[]>()
+  for (const citation of citations) {
+    const canonical = citation.url ? canonicalSourceUrl(citation.url) : undefined
+    if (!canonical) {
+      continue
+    }
+    const bucket = urlBuckets.get(canonical) ?? []
+    bucket.push(citation)
+    urlBuckets.set(canonical, bucket)
+  }
+  const resolvedById = new Map<string, string>()
+  for (const [canonical, bucket] of urlBuckets) {
+    const assignments = assignUrlCitationGroups(bucket)
+    for (let i = 0; i < bucket.length; i++) {
+      resolvedById.set(bucket[i].id, `${canonical}\0${assignments[i].groupKey}`)
+    }
+  }
   const sources: Source[] = []
-  const byUrl = new Map<string, Source[]>()
+  const byUrlGroup = new Map<string, Source>()
   const byNoUrl = new Map<string, Source>()
   const refs = new Map<string, number>()
   let remaining = initialRemaining
@@ -121,10 +138,9 @@ export function groupLensCitations(
   } of citations.toReversed()) {
     const source = { title, url, publisher, publishedAt, sourceType }
     const canonical = url ? canonicalSourceUrl(url) : undefined
+    const urlGroupKey = canonical ? resolvedById.get(citationId)! : undefined
     const noUrlKey = canonical ? undefined : JSON.stringify(source)
-    let group = canonical
-      ? byUrl.get(canonical)?.find((entry) => citationsCompatibleOnUrl(entry, source))
-      : byNoUrl.get(noUrlKey!)
+    let group = urlGroupKey ? byUrlGroup.get(urlGroupKey) : byNoUrl.get(noUrlKey!)
     const prevBytes = group ? Buffer.byteLength(JSON.stringify(group)) : 0
     const nextMeta = group ? { ...group } : undefined
     if (nextMeta) {
@@ -140,10 +156,8 @@ export function groupLensCitations(
     if (!group) {
       group = { ...source, quotes: [] }
       sources.push(group)
-      if (canonical) {
-        const bucket = byUrl.get(canonical) ?? []
-        bucket.push(group)
-        byUrl.set(canonical, bucket)
+      if (urlGroupKey) {
+        byUrlGroup.set(urlGroupKey, group)
       } else {
         byNoUrl.set(noUrlKey!, group)
       }

@@ -13,6 +13,7 @@ import { ensureIndex, listPages } from './lens-wiki/index'
 import { withLens } from './lens-wiki/store'
 import { recallResearch } from '../../cli/loupist/research-recall'
 import { recordResearch } from '../../cli/loupist/research-record'
+import { groupCitedSources } from '../../renderer/src/components/investment/lens-source-groups'
 import { RuntimeClientError } from '../../cli/runtime/connection/types'
 import { KnowledgeParams, LensParams } from '../../shared/rpc-contract/loupist-params'
 
@@ -475,6 +476,208 @@ nativeTest(
         })
       )
       expect(postImport.hits.length).toBeGreaterThanOrEqual(2)
+
+      // 9. Round 2 P1 #1: unicode grouping spaces, leading dot, and explicit dimension markers.
+      for (const [quote, override] of [
+        ['Operating income was \u22121\u202f042.5 million USD.', {}],
+        ['Operating income was \u2212.5 million USD.', { value: '5' }],
+        ['Operating income was USD 1\u00a0234.5 million.', { value: '234.5' }],
+        ['Operating income was 42.5 million US dollars.', { unit: 'EUR', currency: 'EUR' }],
+        ['Gross margin (%) 42.5', { scale: undefined }],
+        ['주당 42.5원', { scale: undefined, unit: 'KRW', currency: 'KRW', lang: 'ko' }]
+      ] as const) {
+        await expect(
+          recordResearch(
+            { call: mockCall },
+            'id:fixture',
+            'r2-bad-grounding',
+            JSON.stringify({
+              title: 'R2 Check',
+              quotes: [quote],
+              figures: [{ ...baseFig, ...override }]
+            })
+          )
+        ).rejects.toMatchObject({ code: 'invalid_argument' })
+      }
+      const nnbspOk = await recordResearch(
+        { call: mockCall },
+        'id:fixture',
+        'r2-nnbsp-ok',
+        JSON.stringify({
+          title: 'R2 Loss',
+          quotes: ['Operating income was \u22121\u202f042.5 million USD.'],
+          figures: [{ ...baseFig, period: '2026-Q1', value: '-1042.5' }]
+        })
+      )
+      const nbspOk = await recordResearch(
+        { call: mockCall },
+        'id:fixture',
+        'r2-nbsp-ok',
+        JSON.stringify({
+          title: 'R2 Gain',
+          quotes: ['Operating income was USD 1\u00a0234.5 million.'],
+          figures: [{ ...baseFig, period: '2026-Q2', value: '1234.5' }]
+        })
+      )
+      expect(nnbspOk.status).toBe('complete')
+      expect(nbspOk.status).toBe('complete')
+
+      // 10. Round 2 P1 #2: same-URL dedup retains second-script alias across reopen.
+      const skDocUrl = 'https://example.org/sk-r2-doc'
+      const skUrl1 = figReceipt.parse(
+        await runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'r2-sk-en',
+          title: 'First',
+          url: skDocUrl,
+          input: JSON.stringify([skRow('SK hynix', '2025-Q1', '42.5')])
+        })
+      )
+      const skUrl2 = figReceipt.parse(
+        await runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'r2-sk-ko',
+          title: 'First',
+          url: skDocUrl,
+          input: JSON.stringify([skRow('SK하이닉스', '2025-Q1', '42.5')])
+        })
+      )
+      expect(skUrl1.saved).toBe(1)
+      expect(skUrl2.saved).toBe(1)
+      await reopen()
+      const lgUrlConflict = incompleteReceipt.parse(
+        await runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'r2-lg-ko',
+          title: 'First',
+          url: skDocUrl,
+          input: JSON.stringify([skRow('엘지화학', '2025-Q3', '33')])
+        })
+      )
+      expect(lgUrlConflict.issues[0].field).toBe('subject')
+
+      // 11. Round 2 P1 #3: ambiguous undated citation stays undated in both recall and renderer.
+      const r2RollingUrl = 'https://example.org/r2-earnings'
+      const r2Citations = [
+        {
+          id: 'r2-u0',
+          pageIds: ['entity/r2-aster'],
+          title: 'Earnings Release',
+          sourceType: 'report' as const,
+          url: r2RollingUrl,
+          quote: 'FY2024 annual revenue rose 6%.',
+          origin: 'external_source' as const,
+          capturedAt: '2025-07-02T00:00:00.000Z'
+        },
+        {
+          id: 'r2-q1',
+          pageIds: ['entity/r2-aster'],
+          title: 'Q1 Earnings Release',
+          sourceType: 'report' as const,
+          url: r2RollingUrl,
+          publishedAt: '2025-04-01',
+          quote: 'Q1 revenue fell 8%.',
+          origin: 'external_source' as const,
+          capturedAt: '2025-07-02T00:00:00.000Z'
+        },
+        {
+          id: 'r2-q2',
+          pageIds: ['entity/r2-aster'],
+          title: 'Q2 Earnings Release',
+          sourceType: 'report' as const,
+          url: r2RollingUrl,
+          publishedAt: '2025-07-01',
+          quote: 'Q2 revenue grew 4%.',
+          origin: 'external_source' as const,
+          capturedAt: '2025-07-02T00:00:00.000Z'
+        }
+      ]
+      const r2Body = '## Results\nFY.[^r2-u0] Q1.[^r2-q1] Q2.[^r2-q2]'
+      withLens(lensRoot, (lib) => {
+        savePage(
+          lib,
+          {
+            id: 'entity/r2-aster',
+            kind: 'entity',
+            title: 'R2 Aster',
+            aliases: [],
+            tags: [],
+            entities: [],
+            peers: [],
+            body: r2Body
+          },
+          0,
+          r2Citations,
+          'agent'
+        )
+      })
+      const r2Recalled = await recallResearch({ call: mockCall }, 'id:fixture', 'R2 Aster', 'lens')
+      assert(r2Recalled.lens && 'pages' in r2Recalled.lens)
+      const r2CliSources = r2Recalled.lens.pages[0].sources ?? []
+      const r2Renderer = groupCitedSources(r2Body, r2Citations)
+      expect(r2CliSources).toHaveLength(3)
+      expect(r2Renderer.groups).toHaveLength(3)
+      expect(
+        r2CliSources.find((s) => s.quotes.some((q) => q.citationId === 'r2-u0'))?.publishedAt
+      ).toBeUndefined()
+      expect(r2Renderer.byId.get('r2-u0')?.primary.publishedAt).toBeUndefined()
+
+      // 12. Round 2 P1 #4: distinct 241-byte Korean URL-less titles survive reopen without collision.
+      const koPrefix =
+        '2025년 1분기 연결 재무제표 및 영업실적 공시 자료 한국채택국제회계기준에 따른 사업 부문별 손익과 부문 간 거래 및 주요 회계처리에 대한 상세 설명 자료 및 주석 첨부 문서'
+      const longRow = [{ ...baseFig, period: '2026-Q3', quote: undefined }]
+      const prelimSaved = figReceipt.parse(
+        await runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'r2-long-prelim',
+          title: `${koPrefix} (잠정)`,
+          publisher: 'Aster',
+          input: JSON.stringify(longRow)
+        })
+      )
+      await reopen()
+      const finalSaved = figReceipt.parse(
+        await runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'r2-long-final',
+          title: `${koPrefix} (확정)`,
+          publisher: 'Aster',
+          input: JSON.stringify(longRow)
+        })
+      )
+      const finalDup = figReceipt.parse(
+        await runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'r2-long-final-dup',
+          title: `${koPrefix} (확정)`,
+          publisher: 'Aster',
+          input: JSON.stringify(longRow)
+        })
+      )
+      expect(prelimSaved.saved).toBe(1)
+      expect(finalSaved.saved).toBe(1)
+      expect(finalSaved.revisionIds).not.toEqual(prelimSaved.revisionIds)
+      expect(finalDup).toMatchObject({
+        saved: 0,
+        deduplicated: 1,
+        revisionIds: finalSaved.revisionIds
+      })
+      const longHits = (
+        await authorizedWorldHits((_view, fn) => fn(ctx), ctx.signal, false, true)
+      ).filter(
+        (h) =>
+          h.observation?.measurement.startUs === Date.UTC(2026, 6, 1) * 1000 &&
+          h.observation?.measurement.endUs === Date.UTC(2026, 9, 1) * 1000
+      )
+      expect(longHits.map((h) => h.revisionId).sort()).toEqual(
+        [prelimSaved.revisionIds[0], finalSaved.revisionIds[0]].sort()
+      )
     } finally {
       await retireStorage(directory)
       await close()

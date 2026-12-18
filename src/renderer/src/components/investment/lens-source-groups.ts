@@ -1,5 +1,5 @@
 import {
-  citationsCompatibleOnUrl,
+  assignUrlCitationGroups,
   mergeCompatibleSourceMeta
 } from '../../../../shared/loupist/citation-grouping'
 import type { CitationSnapshot } from '../../../../shared/loupist/lens-page'
@@ -32,25 +32,45 @@ function richerCitation(current: CitationSnapshot, candidate: CitationSnapshot):
 export function groupCitedSources(body: string, citations: CitationSnapshot[]) {
   const refs = new Set([...body.matchAll(/\[\^([a-zA-Z0-9_-]{1,96})\]/g)].map((m) => m[1]))
   const byCitationId = new Map(citations.map((item) => [item.id, item]))
-  const groups: GroupedCitedSource[] = []
-  const byDocKey = new Map<string, GroupedCitedSource>()
-  const byUrl = new Map<string, GroupedCitedSource[]>()
-  const byId = new Map<string, GroupedCitedSource>()
-  const seenQuotes = new Map<string, Map<string, { id: string; ids: string[]; quote: string }>>()
+  const citedItems: CitationSnapshot[] = []
+  const urlBuckets = new Map<string, CitationSnapshot[]>()
   for (const id of refs) {
     const item = byCitationId.get(id)
     if (!item) {
       continue
     }
+    citedItems.push(item)
+    const canonical = item.url ? canonicalSourceUrl(item.url) : undefined
+    if (canonical) {
+      const bucket = urlBuckets.get(canonical) ?? []
+      bucket.push(item)
+      urlBuckets.set(canonical, bucket)
+    }
+  }
+  const resolvedById = new Map<string, string>()
+  for (const [canonical, bucket] of urlBuckets) {
+    const assignments = assignUrlCitationGroups(bucket)
+    for (let i = 0; i < bucket.length; i++) {
+      resolvedById.set(bucket[i].id, `${canonical}\0${assignments[i].groupKey}`)
+    }
+  }
+  const groups: GroupedCitedSource[] = []
+  const byDocKey = new Map<string, GroupedCitedSource>()
+  const byUrlGroup = new Map<string, GroupedCitedSource>()
+  const urlGroupCount = new Map<string, number>()
+  const byId = new Map<string, GroupedCitedSource>()
+  const seenQuotes = new Map<string, Map<string, { id: string; ids: string[]; quote: string }>>()
+  for (const item of citedItems) {
+    const id = item.id
     const canonical = item.url ? canonicalSourceUrl(item.url) : undefined
     let group: GroupedCitedSource | undefined
     if (canonical) {
-      const bucket = byUrl.get(canonical)
-      group = bucket?.find((entry) => citationsCompatibleOnUrl(entry.primary, item))
+      const urlGroupKey = resolvedById.get(id)!
+      group = byUrlGroup.get(urlGroupKey)
       if (!group) {
-        const nextBucket = bucket ?? []
-        const key =
-          nextBucket.length === 0 ? `url:${canonical}` : `url:${canonical}#${nextBucket.length}`
+        const count = urlGroupCount.get(canonical) ?? 0
+        const key = count === 0 ? `url:${canonical}` : `url:${canonical}#${count}`
+        urlGroupCount.set(canonical, count + 1)
         group = {
           key,
           index: groups.length + 1,
@@ -58,8 +78,7 @@ export function groupCitedSources(body: string, citations: CitationSnapshot[]) {
           citationIds: [],
           quotes: []
         }
-        nextBucket.push(group)
-        byUrl.set(canonical, nextBucket)
+        byUrlGroup.set(urlGroupKey, group)
         groups.push(group)
         seenQuotes.set(key, new Map())
       } else {
