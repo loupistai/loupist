@@ -13,7 +13,7 @@ Import time-series rows from each relevant table together, keeping earlier perio
 
 ### Check the figures
 
-Use the exact CSV headers or JSON keys shown here. Each identity field must fit on one line within 96 UTF-8 bytes. Optional identity cells can be empty in mixed CSV tables. Include `period` (YYYY, YYYY-Q1 through YYYY-Q4 or YYYY-MM) or `date` (YYYY-MM-DD), plus `metric`, `value`, `unit`, `scope` and `basis`. Keep decimal digits intact. Include `currency` for money and per-share figures and omit it for nonmonetary units. Optional `lang` defaults to `en`. Specify it for regional `scale` values such as Korean `억`.
+Use the exact CSV headers or JSON keys shown here. Each identity field must fit on one line within 256 UTF-8 bytes. Optional identity cells can be empty in mixed CSV tables. Include `period` (YYYY, YYYY-Q1 through YYYY-Q4 or YYYY-MM) or `date` (YYYY-MM-DD), plus `metric`, `value`, `unit`, `scope` and `basis`. Keep decimal digits intact. Include `currency` for money and per-share figures and omit it for nonmonetary units. Optional `lang` defaults to `en`. Specify it for regional `scale` values such as Korean `억`.
 
 Wide tables can use supported metric headings in place of `metric` and `value`. Use explicit `metric` and `value` for custom measures. The codes `tvl`, `net_flow`, `market_cap` and `funding_rate` also work without an instrument category. Other custom codes require `instrument` and must start with a lowercase ASCII letter, using only lowercase letters, digits and underscores (up to 64 characters).
 

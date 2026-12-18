@@ -84,7 +84,7 @@ export function withLoupistSessionContext<T extends LoupistSessionWiringSurface>
     ) {
       return basePlan
     }
-    const nextKey = loupistKnowledgeToggleKey(enabled, rules, policy.hasContent)
+    const nextKey = loupistKnowledgeToggleKey(enabled, rules)
     if (nextKey === current.deliveredKey) {
       return basePlan
     }
@@ -130,7 +130,7 @@ export function withLoupistSessionContext<T extends LoupistSessionWiringSurface>
       const policy = await readPolicy(workspaceId, record.sessionId)
       const { enabled, hasContent } = policy
       const rules = enabled && !isBot ? policy.rules : undefined
-      const key = loupistKnowledgeToggleKey(enabled, rules, hasContent)
+      const key = loupistKnowledgeToggleKey(enabled, rules)
       const existing = tracked.get(record.sessionId)
       if (!existing) {
         tracked.set(record.sessionId, { workspaceId, deliveredKey: key, eachStart, generation: 1 })

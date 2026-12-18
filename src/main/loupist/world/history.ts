@@ -28,7 +28,11 @@ export type PassagePin = z.infer<typeof captured>
 type Head = z.infer<typeof header>
 type Save = Extract<WorldEdit, { op: 'save' }>
 export type Reservation = { requestId: string; fingerprint: string }
-export type Change = z.infer<typeof format>['changes'][number] & { chatScope?: string }
+export type Change = z.infer<typeof format>['changes'][number] & {
+  chatAuthored?: true
+  legacyPrivate?: true
+  promoted?: true
+}
 
 const format = lazyZodSchema(() => {
   const hash = z.string().regex(/^[a-f0-9]{64}$/)
@@ -62,10 +66,9 @@ export const journalPage = lazyZodSchema(() =>
       changes: z
         .array(
           format.shape.changes.element.extend({
-            chatScope: z
-              .string()
-              .regex(/^[a-f0-9]{64}$/)
-              .optional()
+            chatAuthored: z.literal(true).optional(),
+            legacyPrivate: z.literal(true).optional(),
+            promoted: z.literal(true).optional()
           })
         )
         .max(16),
@@ -139,7 +142,6 @@ export function evidence(destination: string, edit: Save, trace?: Trace) {
 
 type RecordHead = {
   root: string
-  chatScope?: string
   revision: WorldRevision
   importDigest?: string
 }
@@ -215,6 +217,10 @@ export function replay(destination: string, author: string, changes: Change[]) {
       source,
       title,
       ...(edit.url && { url: edit.url }),
+      ...(edit.publisher && { publisher: edit.publisher }),
+      ...(change.chatAuthored && { chatAuthored: change.chatAuthored }),
+      ...(change.promoted && { promoted: change.promoted }),
+      ...(change.legacyPrivate && { legacyPrivate: change.legacyPrivate }),
       start,
       end,
       from,
@@ -223,7 +229,7 @@ export function replay(destination: string, author: string, changes: Change[]) {
       ...(trace ? { proposal: describeProposal(trace, edit) } : {}),
       ...(previousRevisionId ? { previousRevisionId } : {})
     }
-    const row = { root, revision, importDigest, chatScope: change.chatScope }
+    const row = { root, revision, importDigest }
     records.set(revisionId, row)
     latest.set(root, row)
     const proposalId = trace?.proposalId

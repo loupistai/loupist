@@ -5,7 +5,7 @@ import {
   InvestmentParams,
   type InvestmentRequest
 } from '../../shared/rpc-contract/investment-params'
-import { resolveCurrentWorktreeSelector } from '../workspace-selection/workspace-selector'
+import { workspaceSelector } from './selector'
 import {
   LoupistExecutionParams,
   type ExecutionRequest
@@ -102,12 +102,11 @@ function investment(action: InvestmentRequest['action']): CommandHandler {
         ? { action, query: flags.get('query') }
         : {
             action,
-            selector:
-              typeof workspace === 'string'
-                ? workspace.startsWith('id:')
-                  ? workspace
-                  : `id:${workspace}`
-                : await resolveCurrentWorktreeSelector(cwd, client),
+            selector: await workspaceSelector(
+              typeof workspace === 'string' ? workspace : undefined,
+              cwd,
+              client
+            ),
             ...(action === 'list'
               ? {}
               : {

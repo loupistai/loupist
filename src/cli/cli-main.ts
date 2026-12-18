@@ -219,13 +219,14 @@ export async function runCliMain(
       rawArgs: argv
     })
   } catch (error) {
-    const worktreeSelector = parsed.flags.get('worktree')
+    const worktreeSelector = parsed.flags.get('worktree') ?? parsed.flags.get('workspace')
     const repoSelector = parsed.flags.get('repo')
     const terminal = parsed.flags.get('terminal')
     const hostFlag = parsed.flags.get('host')
     reportCliError(error, json, {
       commandPath: parsed.commandPath,
       ...(typeof worktreeSelector === 'string' ? { worktreeSelector } : {}),
+      workspaceFlag: parsed.flags.has('workspace') && !parsed.flags.has('worktree'),
       ...(typeof repoSelector === 'string' ? { repoSelector } : {}),
       terminalSelector:
         typeof terminal === 'string'

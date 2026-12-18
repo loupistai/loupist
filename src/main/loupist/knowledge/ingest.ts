@@ -6,7 +6,6 @@ import { ChartParams } from '../../../shared/rpc-contract/chart-params'
 import { requireThat } from '../contract'
 import type { StorageClient } from '../storage/client'
 import { journalRequestId } from '../world/structured'
-import { priceImport } from './price-import'
 
 type ImportResult = ImportPreview & { revisionIds?: string[]; replayed?: true }
 type ProcessImport = (input: StructuredInput, requestId: string) => Promise<ImportResult>
@@ -51,7 +50,7 @@ export function importQueue(
       return receipt
     }
     try {
-      const preview: ImportResult = priceImport(input, digest) ?? (await process(input, id))
+      const preview = await process(input, id)
       check()
       requireThat(preview.batch.digest === digest, 'stale')
       const { chart, figures, identityReview, issues } = preview.batch
@@ -61,6 +60,11 @@ export function importQueue(
           status: 'incomplete',
           digest,
           unresolved: identityReview.length,
+          identityReview: identityReview.slice(0, 10).map((term) =>
+            Array.from(term.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' '))
+              .slice(0, 128)
+              .join('')
+          ),
           issues,
           message: first
             ? `No rows saved. Check row ${first.row}. ${first.reason}`

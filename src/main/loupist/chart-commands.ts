@@ -29,9 +29,11 @@ import { requireThat } from './contract'
 export function view(stored: StoredChart, tf: Timeframe, author?: Actor): ChartState {
   const resolutions = intervals.filter((r) => stored.resolution === r || stored.series?.[r])
   const resolution = resolutions.findLast((r) => supports(r, tf)) ?? stored.resolution
+  const selected = stored.series?.[resolution]
   const state: ChartState = {
     ...visibleChart(stored, author),
-    ...stored.series?.[resolution],
+    ...selected,
+    synthetic: selected ? selected.synthetic : stored.synthetic,
     resolution,
     resolutions,
     feedResolution: stored.resolution,
@@ -55,9 +57,14 @@ function selectFeed(state: StoredChart, tf?: Timeframe): StoredChart {
   const series = { ...state.series }
   const selected = series[tf]
   requireThat(!state.feed && selected, 'Stream resolution changed')
-  series[state.resolution] = { bars: state.bars, source: state.source, events: state.events }
+  series[state.resolution] = {
+    bars: state.bars,
+    source: state.source,
+    events: state.events,
+    synthetic: state.synthetic
+  }
   delete series[tf]
-  return { ...state, ...selected, resolution: tf, series }
+  return { ...state, ...selected, synthetic: selected.synthetic, resolution: tf, series }
 }
 
 export function update(
@@ -92,7 +99,12 @@ export function update(
       const mode = replace ? 'fixed' : (c.mode ?? state.mode)
       const series: NonNullable<StoredChart['series']> = replace ? {} : { ...state.series }
       const keepFeed = state.feed && state.resolution !== c.tf && (!mode || mode === 'live')
-      const incoming = { bars: c.bars, source: c.source, events: c.events ?? [] }
+      const incoming = {
+        bars: c.bars,
+        source: c.source,
+        events: c.events ?? [],
+        synthetic: c.synthetic
+      }
       if (keepFeed) {
         series[c.tf] = incoming
       } else {
@@ -100,7 +112,8 @@ export function update(
           series[state.resolution] = {
             bars: state.bars,
             source: state.source,
-            events: state.events
+            events: state.events,
+            synthetic: state.synthetic
           }
         }
         delete series[c.tf]

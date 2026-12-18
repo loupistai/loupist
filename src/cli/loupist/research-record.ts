@@ -1,170 +1,8 @@
-import { createHash } from 'node:crypto'
-import { z } from 'zod'
-import { citationSnapshot, pageDraft, pageId } from '../../shared/loupist/lens-page'
-import { omitUserSections } from '../../shared/loupist/lens-sections'
-import { publicSourceUrl, worldSourceUrl } from '../../shared/loupist/public-source-url'
-import {
-  label,
-  labels,
-  source,
-  mentionsEndpoints,
-  normalize
-} from '../../shared/loupist/world-fields'
-import {
-  CHAT_KNOWLEDGE_DISABLED_ERROR,
-  KnowledgeParams,
-  LensParams
-} from '../../shared/rpc-contract/loupist-params'
-import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
-import { WORLD_LABEL_BYTES } from '../../shared/world-editor'
+import { CHAT_KNOWLEDGE_DISABLED_ERROR } from '../../shared/rpc-contract/loupist-params'
 import type { HandlerContext } from '../dispatch/dispatch'
 import { hasNoEffects, isRequestUnsent } from '../runtime/connection/client-error-recovery'
 import { RuntimeClientError, RuntimeRpcFailureError } from '../runtime/connection/types'
-
-const record = lazyZodSchema(() => {
-  const citation = citationSnapshot.shape
-  return z.strictObject({
-    title: citation.title,
-    url: publicSourceUrl.optional(),
-    publishedAt: citation.publishedAt,
-    sourceType: citation.sourceType.exclude(['wiki', 'method']).default('report'),
-    publisher: citation.publisher,
-    quotes: z.array(citation.quote).min(1).max(128),
-    lens: z
-      .strictObject({
-        id: pageId.refine((s) => !s.startsWith('method/') && !s.startsWith('thesis/migrated-')),
-        title: pageDraft.shape.title,
-        revision: z.int().nonnegative(),
-        heading: z
-          .string()
-          .trim()
-          .min(1)
-          .max(256)
-          .refine((s) => s.isWellFormed() && !/\p{Cc}/u.test(s)),
-        claims: z
-          .array(
-            z.strictObject({
-              text: pageDraft.shape.body.refine((s) => !!s.trim() && !/[\r\n]|\[\^/.test(s)),
-              quotes: z.array(z.int().positive()).min(1).max(128)
-            })
-          )
-          .min(1)
-          .max(128)
-      })
-      .optional(),
-    world: z
-      .array(labels.extend({ quote: z.int().positive() }))
-      .max(128)
-      .default([])
-  })
-})
-
-function digest(...parts: unknown[]) {
-  return createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32)
-}
-
-function shortTitle(title: string) {
-  let result = ''
-  for (const char of title) {
-    if (Buffer.byteLength(result + char) > WORLD_LABEL_BYTES) {
-      break
-    }
-    result += char
-  }
-  return label.parse(result.trimEnd())
-}
-
-function invalid(message: string): never {
-  throw new RuntimeClientError('invalid_argument', message)
-}
-
-function prepare(selector: string, requestId: string, input: string) {
-  const { lens, world, quotes, ...metadata } = record.parse(JSON.parse(input))
-  if (!lens && !world.length) {
-    invalid('Include a Lens page or at least one World relationship.')
-  }
-  const base = LensParams.pick({ selector: true, requestId: true }).parse({ selector, requestId })
-  const proposals = world.map(({ quote, ...edge }, index) => {
-    const text = quotes[quote - 1]
-    if (
-      !source.safeParse(text).success ||
-      normalize(edge.from) === normalize(edge.to) ||
-      !mentionsEndpoints(text, edge)
-    ) {
-      invalid(
-        `Check World relationship ${index + 1}. Use a 1-based quote of at most 1,024 UTF-8 bytes that names both subjects.`
-      )
-    }
-    const fact = {
-      ...edge,
-      title: shortTitle(metadata.title),
-      url: worldSourceUrl.optional().parse(metadata.url),
-      source: text,
-      start: 0,
-      end: text.length
-    }
-    return KnowledgeParams.parse({
-      selector,
-      requestId: digest('world', requestId, index),
-      action: 'world',
-      verb: 'propose',
-      input: JSON.stringify(fact)
-    })
-  })
-  if (!lens) {
-    return { proposals }
-  }
-  const { id, title, revision, heading } = lens
-  const references = lens.claims.map(({ text, quotes: indices }) => {
-    const passages = indices.map((index) => quotes[index - 1])
-    if (passages.some((passage) => !passage)) {
-      invalid('Use 1-based quote numbers in each Lens claim.')
-    }
-    return { text, passages: [...new Set(passages)] }
-  })
-  const citations = new Map(
-    references
-      .flatMap(({ passages }) => passages)
-      .map(
-        (quote) => [quote, { ...metadata, id: `q-${digest(id, metadata, quote)}`, quote }] as const
-      )
-  )
-  const markdown = references
-    .map(
-      ({ text, passages }) =>
-        text.trim() + passages.map((quote) => `[^${citations.get(quote)!.id}]`).join('')
-    )
-    .join('\n\n')
-  const body = pageDraft.shape.body.parse(`## ${heading}\n${markdown}`)
-  if (omitUserSections(body) !== body || heading.includes('[^')) {
-    invalid('Use an editable heading and plain claims. Loupist adds the citations.')
-  }
-  const evidence = [...citations.values()]
-  const page = LensParams.parse({
-    ...base,
-    lens:
-      revision === 0
-        ? {
-            action: 'page.create',
-            input: { id, kind: id.split('/')[0], title, body, citations: evidence }
-          }
-        : {
-            action: 'page.patch',
-            id,
-            expectedRevision: revision,
-            input: {
-              sections: [{ op: 'append', heading, markdown }],
-              citations: evidence,
-              summary: heading
-            }
-          }
-  })
-  return {
-    proposals,
-    page,
-    citationIds: id.startsWith('thesis/') ? evidence.map((item) => item.id) : undefined
-  }
-}
+import { prepareResearch } from './research-record-input'
 
 type Receipt = { status: string; error?: string }
 
@@ -174,6 +12,7 @@ const independentFailures = new Set([
   'invalid_relationship',
   'invalid_citation',
   'missing',
+  'page_not_found',
   'lens_revision_conflict',
   'user_owned_section_protected',
   'wiki_is_not_primary_evidence',
@@ -232,17 +71,7 @@ export async function recordResearch(
   requestId: string,
   input: string
 ) {
-  let writes
-  try {
-    writes = prepare(selector, requestId, input)
-  } catch (error) {
-    if (error instanceof RuntimeClientError) {
-      throw error
-    }
-    const field = error instanceof z.ZodError && error.issues[0]?.path.join('.')
-    invalid(`Check the Loupist research JSON${field ? ` at ${field}` : ''}.`)
-  }
-  const { page, proposals, citationIds } = writes
+  const { page, proposals, citationIds } = prepareResearch(selector, requestId, input)
   let stopped = false
   let attempted = false
   const save = async (action: () => Promise<{ result: Receipt }>): Promise<Receipt> => {
@@ -254,6 +83,9 @@ export async function recordResearch(
     try {
       return (await action()).result
     } catch (error) {
+      if (error instanceof RuntimeClientError && independentFailures.has(error.code)) {
+        return { status: 'error', error: error.code }
+      }
       if (error instanceof Error && independentFailures.has(error.message)) {
         return { status: 'error', error: error.message }
       }
@@ -275,10 +107,21 @@ export async function recordResearch(
   for (const proposal of proposals) {
     world.push(await save(() => client.call<Receipt>('investment.knowledge', proposal)))
   }
-  const receipts = lens ? [lens, ...world] : world
-  const confirmed = receipts.filter((r) =>
-    ['saved', 'unchanged', 'committed'].includes(r.status)
-  ).length
-  const status = confirmed === receipts.length ? 'complete' : confirmed ? 'partial' : 'failed'
-  return { status, requestId, lens, world }
+  const committed = {
+    lens: !!lens && ['saved', 'unchanged'].includes(lens.status),
+    world: world.filter((r) => r.status === 'committed').length
+  }
+  const skipped = { world: world.filter((r) => r.status === 'skipped').length }
+  const summary = {
+    requested: { lens: !!page, world: proposals.length },
+    committed,
+    failed: {
+      lens: Number(!!page && !committed.lens),
+      world: world.length - skipped.world - committed.world
+    },
+    skipped
+  }
+  const complete = (!page || committed.lens) && committed.world === world.length
+  const status = complete ? 'complete' : committed.lens || committed.world ? 'partial' : 'failed'
+  return { status, requestId, lens, world, summary, worldOmitted: world.length === 0 }
 }

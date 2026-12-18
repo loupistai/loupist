@@ -57,6 +57,43 @@ const first = {
   complete: true
 }
 
+it('replays the original resnapshot decision after a replacement stream advances the book', async () => {
+  await reopen()
+  const book = first.book
+  run('create', { book, mode: 'paper' })
+  const delta = { ...header, kind: 'delta', baseRevision: 1, removed: [], upserts: [row('a')] }
+  const missing = { requestId: 'initial', frame: delta }
+  const failure = send('ingest', missing)
+  expect(failure.result).toMatchObject({
+    status: 'resnapshot_required',
+    reason: 'initial_snapshot_required',
+    currentRevision: 1,
+    currentStream: '',
+    currentSeq: 0,
+    expectedKind: 'snapshot',
+    cursor: 2
+  })
+  expect(run('list')).toMatchObject({ books: [{ positions: [], stale: false }] })
+  run('stream', { frame: { ...first, holdings: [row('b')], baseRevision: 1 } })
+  const gap = { requestId: 'gap', frame: { ...delta, baseRevision: 2, seq: 3 } }
+  const rejected = send('stream', gap)
+  expect(rejected.result).toMatchObject({
+    status: 'resnapshot_required',
+    reason: 'sequence_gap',
+    currentRevision: 2,
+    currentStream: 'prices',
+    currentSeq: 1,
+    expectedKind: 'snapshot',
+    cursor: 4
+  })
+  expect(run('list')).toMatchObject({ books: [{ positions: [row('b')], stale: true }] })
+  run('stream', { frame: { ...first, stream: 'recovery', holdings: [row('a')], baseRevision: 2 } })
+  await reopen()
+  expect(send('ingest', missing)).toEqual({ result: failure.result, change: undefined })
+  expect(send('stream', gap)).toEqual({ result: rejected.result, change: undefined })
+  expect(run('list')).toMatchObject({ cursor: 5, books: [{ positions: [row('a')], stale: false }] })
+})
+
 it('publishes a change per new mark and keeps revision and history flat across restart', async () => {
   await reopen()
   const book = first.book

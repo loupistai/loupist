@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual as same } from 'node:util'
 import type { WorldEdit } from '../../../shared/world-editor'
 import { key, requireThat } from '../contract'
@@ -7,6 +8,7 @@ import { freeze } from '../graph/desktop'
 import type { KnowledgeSession, Scope } from '../knowledge-operations'
 import type { AuthorCommand, AuthorResult } from './operation'
 import type { Review, Trace } from './proposal'
+import { editSchema } from './validation'
 
 type Lifetime = {
   configuration: AbortController
@@ -166,32 +168,32 @@ export type HistorySummary = Pick<
   'seq' | 'configRevision' | 'scopeEpoch'
 >
 
-export async function initializeWorld(
-  context: WorldContext,
-  assertFocused: () => void,
-  confirm?: (detail: HistorySummary[]) => Promise<boolean>
-) {
-  const checked = {
+function focusedContext(context: WorldContext, assertFocused: () => void) {
+  return {
     ...context,
     check() {
       context.check()
       assertFocused()
     }
   }
+}
+
+export async function initializeWorld(
+  context: WorldContext,
+  assertFocused: () => void,
+  confirm?: (detail: HistorySummary[]) => Promise<boolean>
+) {
+  const checked = focusedContext(context, assertFocused)
+  const { scope, signal } = context
   await runDesktopKnowledge(context.scope.owner, async () => {
     try {
-      await authorized(
-        checked,
-        { purpose: 'editor', scope: context.scope, initialize: true },
-        context.signal
-      )
+      await authorized(checked, { purpose: 'editor', scope, initialize: true }, signal)
       return
     } catch (error) {
       if (!confirm || !(error instanceof Error) || error.message !== 'conflict') {
         throw error
       }
     }
-    const { scope, signal } = context
     const { transition } = await authorized(
       checked,
       { purpose: 'editor', scope, transition: 'inspect' },
@@ -230,10 +232,37 @@ export async function inspectWorld(context: WorldContext) {
   return reviewHead
 }
 
+export async function promoteWorld(context: WorldContext, id: string, assertFocused: () => void) {
+  const checked = focusedContext(context, assertFocused)
+  const { scope, signal } = context
+  const { revisions } = await authorized(checked, { scope, purpose: 'editor' }, signal)
+  const row = revisions.find((candidate) => candidate.revisionId === id)
+  requireThat(row?.legacyPrivate && row.current && row.available, 'stale')
+  const { source, start, end, title, url, publisher, from, relation, to } = row
+  const edit = editSchema.parse({
+    op: 'save',
+    requestId: randomUUID(),
+    previousRevisionId: id,
+    reviewed: true,
+    available: true,
+    source,
+    start,
+    end,
+    title,
+    ...(url && { url }),
+    ...(publisher && { publisher }),
+    from,
+    relation,
+    to
+  })
+  return editWorld(checked, edit, true, { promote: true })
+}
+
 type EditOptions = {
+  promote?: true
   review?: Review
   recheck?: (context: WorldContext, trace: Trace) => Promise<void>
-  chatScope?: string
+  chat?: boolean
   expectedRevision?: number
   freshExtraction?: true
 }
@@ -244,7 +273,7 @@ export function editWorld(
   restricted: boolean,
   options: EditOptions = {}
 ) {
-  const { review, recheck, chatScope, expectedRevision, freshExtraction } = options
+  const { review, recheck, chat, expectedRevision, freshExtraction } = options
   return runDesktopKnowledge(context.scope.owner, async () => {
     context.check()
     if (review?.trace) {
@@ -266,7 +295,8 @@ export function editWorld(
           restricted,
           expectedRevision,
           freshExtraction,
-          ...(chatScope && { chatScope }),
+          promote: options.promote,
+          ...(chat && { chat }),
           ...(review ? { review } : {})
         },
         signal

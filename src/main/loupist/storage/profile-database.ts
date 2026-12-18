@@ -228,6 +228,10 @@ class ProfileDatabase {
     if (request.op === 'books') {
       return { id, books: runBooks(this.db, request, check) }
     }
+    if (request.op === 'watchCharts') {
+      checkFormat(this.charts)
+      return { id, chart: { objects: [], summaries: this.charts.watchCharts(scope, request.ids) } }
+    }
     if (request.op === 'chart') {
       checkFormat(this.charts)
       const chart = this.charts.run(

@@ -116,7 +116,8 @@ export function resolveProcessingChoice(
 }
 
 export async function worldStorageState(
-  reader: ReturnType<typeof desktopReader>
+  reader: ReturnType<typeof desktopReader>,
+  chat = false
 ): Promise<WorldStorageState> {
   try {
     return await reader('world', async (context) => {
@@ -125,7 +126,7 @@ export async function worldStorageState(
         {
           scope: context.scope,
           purpose: 'graph',
-          retrieval: { desktop: false, request: { mode: 'neighborhood', limit: 1 } }
+          retrieval: { desktop: false, chat, request: { mode: 'neighborhood', limit: 1 } }
         },
         context.signal
       )
@@ -148,9 +149,10 @@ export async function worldStorageState(
 }
 
 export async function readDesktopModelsOrStatus(
-  reader: ReturnType<typeof desktopReader>
+  reader: ReturnType<typeof desktopReader>,
+  chat = false
 ): Promise<WorldProcessingState> {
-  const world = await worldStorageState(reader)
+  const world = await worldStorageState(reader, chat)
   if (world !== 'ready' && world !== 'empty') {
     return { world, status: 'unavailable', revision: '', choices: [], preference: null }
   }

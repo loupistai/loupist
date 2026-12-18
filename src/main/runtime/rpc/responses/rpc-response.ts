@@ -1,3 +1,4 @@
+import { knowledgeRecovery } from '../../../loupist/knowledge-recovery'
 import { BotFailureError } from '../../../../shared/bots/bot-failure-copy'
 import { HostCopyError } from '../../../../shared/host-copy/host-copy-error'
 import { BranchSwitchCollisionError } from '../../../git/worktrees/checkout/branch-switch-target'
@@ -249,6 +250,10 @@ export function mapRuntimeError(id: string, meta: RpcEnvelopeMeta, error: unknow
       message,
       (error as { data?: unknown }).data
     )
+  }
+  const recovery = knowledgeRecovery.get(message)
+  if (recovery) {
+    return errorResponse(id, meta, message, recovery)
   }
   if (RUNTIME_PASSTHROUGH_CODES.has(message)) {
     return errorResponse(id, meta, message, formatTerminalStartFailure(error) ?? message)

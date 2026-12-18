@@ -7,7 +7,7 @@ import { key, requireThat } from '../contract'
 import type { Identity } from '../knowledge-boundary'
 import { processingDigest, processingRevision, route, runRequest } from '../processing/contract'
 import type { ProcessingSnapshot } from '../processing/settings'
-import { label, labels } from './fields'
+import { label, labels } from '../../../shared/loupist/world-fields'
 
 const digest = lazyZodSchema(() => z.string().regex(/^[a-f0-9]{64}$/))
 

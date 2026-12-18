@@ -48,6 +48,7 @@ pub struct Figure {
 #[serde(rename_all = "camelCase")]
 pub struct Issue {
     pub row: usize,
+    pub field: &'static str,
     pub reason: &'static str,
 }
 
@@ -145,93 +146,178 @@ impl SourceRows {
     }
 }
 
-fn chart(rows: &[Row]) -> Option<Value> {
-    let first = rows.first()?;
-    let symbol = first.get("symbol")?;
-    if symbol.len() > 48
-        || !symbol
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b".:_-/".contains(&b))
-    {
-        return None;
+const MAX_ISSUES: usize = 10;
+
+fn price_key(key: &str) -> bool {
+    matches!(
+        key.trim().to_ascii_lowercase().as_str(),
+        "close" | "price" | "last" | "bid" | "ask"
+    )
+}
+
+fn chart(rows: &mut [Row], issues: &mut Vec<Issue>) -> Option<Value> {
+    for row in rows.iter_mut() {
+        for (name, mut cell) in std::mem::take(&mut row.cells) {
+            cell.text = cell.text.trim().to_owned();
+            if row
+                .cells
+                .insert(name.trim().to_ascii_lowercase(), cell)
+                .is_some()
+            {
+                row.ambiguous = true;
+            }
+        }
     }
+    let first = rows.first()?;
+    let symbol = first.get("symbol");
     let mut bars = vec![];
     let mut prev = None;
-    let tf = if first.get("date").is_some() {
+    let tf = if first.cells.contains_key("date") {
         "1D"
     } else {
         "1m"
     };
-    for row in rows {
-        if row.ambiguous
-            || row.get("symbol") != Some(symbol)
-            || row.get("currency") != first.get("currency")
-            || row.get("venue") != first.get("venue")
-            || row.get("metric").is_some()
-            || row.cells.keys().any(|k| {
-                !matches!(
-                    k.as_str(),
-                    "date"
-                        | "timestamp"
-                        | "symbol"
-                        | "venue"
-                        | "currency"
-                        | "open"
-                        | "high"
-                        | "low"
-                        | "close"
-                        | "price"
-                        | "last"
-                        | "volume"
-                )
-            })
-        {
-            return None;
-        }
-        let time = match (row.get("date"), row.get("timestamp"), tf) {
-            (Some(s), None, "1D") => date(s)?
-                .and_time(chrono::NaiveTime::MIN)
-                .and_utc()
-                .timestamp_millis(),
-            (None, Some(s), "1m") => s.parse::<i64>().ok()?,
-            _ => return None,
-        };
-        if !(0..=8_640_000_000_000_000).contains(&time)
-            || time % 60000 != 0
-            || prev.is_some_and(|v| v >= time)
-        {
-            return None;
-        }
-        prev = Some(time);
-        let number = |k: &str| row.get(k)?.parse::<f64>().ok().filter(|n| n.is_finite());
-        let mut prices = ["close", "price", "last"]
-            .into_iter()
-            .filter(|k| row.cells.contains_key(*k));
-        let close = number(prices.next()?)?;
-        if prices.next().is_some() {
-            return None;
-        }
-        let mut bar = json!({"timestamp":time,"close":close});
-        if ["open", "high", "low"]
-            .iter()
-            .any(|k| row.cells.contains_key(*k))
-        {
-            let open = number("open")?;
-            let high = number("high")?;
-            let low = number("low")?;
-            if low > open.min(close) || high < open.max(close) {
-                return None;
+    for row in rows.iter() {
+        match price_bar(row, first, tf, prev) {
+            Ok((bar, time)) => {
+                prev = Some(time);
+                bars.push(bar);
             }
-            bar["open"] = json!(open);
-            bar["high"] = json!(high);
-            bar["low"] = json!(low);
+            Err(issue) => {
+                issues.push(issue);
+                if issues.len() == MAX_ISSUES {
+                    break;
+                }
+            }
         }
-        if row.cells.contains_key("volume") {
-            bar["volume"] = json!(number("volume").filter(|n| *n >= 0.0)?);
-        }
-        bars.push(bar);
     }
-    Some(json!({"symbol":symbol,"bars":bars,"tf":tf}))
+    issues
+        .is_empty()
+        .then(|| json!({"symbol":symbol,"bars":bars,"tf":tf}))
+}
+
+fn price_bar(
+    row: &Row,
+    first: &Row,
+    tf: &str,
+    prev: Option<i64>,
+) -> std::result::Result<(Value, i64), Issue> {
+    let issue = |field, reason| Issue {
+        row: row.number,
+        field,
+        reason,
+    };
+    if row.ambiguous
+        || row.cells.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "date"
+                    | "timestamp"
+                    | "symbol"
+                    | "venue"
+                    | "currency"
+                    | "open"
+                    | "high"
+                    | "low"
+                    | "close"
+                    | "price"
+                    | "last"
+                    | "volume"
+            )
+        })
+    {
+        return Err(issue(
+            "row",
+            "Use one value per field and separate price bars from figures.",
+        ));
+    }
+    if !row.get("symbol").is_some_and(|symbol| {
+        symbol.len() <= 48
+            && symbol
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".:_-/".contains(&b))
+    }) {
+        return Err(issue(
+            "symbol",
+            "Provide a symbol of up to 48 letters, digits or . : _ - /.",
+        ));
+    }
+    for key in ["symbol", "currency", "venue"] {
+        if row.get(key) != first.get(key) {
+            return Err(issue(
+                key,
+                "Use the same symbol, currency and venue for all bars.",
+            ));
+        }
+    }
+    let time = match (row.cells.get("date"), row.cells.get("timestamp"), tf) {
+        (Some(day), None, "1D") => date(&day.text)
+            .ok_or_else(|| issue("date", "Provide a valid calendar date (YYYY-MM-DD)."))?
+            .and_time(chrono::NaiveTime::MIN)
+            .and_utc()
+            .timestamp_millis(),
+        (None, Some(time), "1m") => time
+            .text
+            .parse::<i64>()
+            .map_err(|_| issue("timestamp", "Provide a whole timestamp in milliseconds."))?,
+        _ => {
+            return Err(issue(
+                "timestamp",
+                "Use either date or timestamp consistently across all rows.",
+            ))
+        }
+    };
+    if !(0..=8_640_000_000_000_000).contains(&time)
+        || time % 60000 != 0
+        || prev.is_some_and(|v| v >= time)
+    {
+        return Err(issue(
+            if tf == "1D" { "date" } else { "timestamp" },
+            "Use strictly increasing UTC times on minute boundaries.",
+        ));
+    }
+    let number = |key| {
+        row.get(key)
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|n| n.is_finite())
+            .ok_or_else(|| issue(key, "Provide a finite number."))
+    };
+    let mut prices = ["close", "price", "last"]
+        .into_iter()
+        .filter(|k| row.cells.contains_key(*k));
+    let price = prices
+        .next()
+        .filter(|_| prices.next().is_none())
+        .ok_or_else(|| issue("close", "Provide exactly one of close, price or last."))?;
+    let close = number(price)?;
+    let mut bar = json!({"timestamp":time,"close":close});
+    let mut open = close;
+    if row.get("open").is_some() {
+        open = number("open")?;
+        bar["open"] = json!(open);
+    }
+    if row.get("high").is_some() {
+        let high = number("high")?;
+        if high < open.max(close) {
+            return Err(issue("high", "High must cover open and close."));
+        }
+        bar["high"] = json!(high);
+    }
+    if row.get("low").is_some() {
+        let low = number("low")?;
+        if low > open.min(close) {
+            return Err(issue("low", "Low must not exceed open or close."));
+        }
+        bar["low"] = json!(low);
+    }
+    if row.get("volume").is_some() {
+        let volume = number("volume")?;
+        if volume < 0.0 {
+            return Err(issue("volume", "Supply a nonnegative volume."));
+        }
+        bar["volume"] = json!(volume);
+    }
+    Ok((bar, time))
 }
 
 pub fn prepare(raw: &str, trust: &Trust) -> Result<Batch> {
@@ -244,7 +330,7 @@ pub(crate) fn build(
     session: Option<&Session<'_>>,
     mut registry: Registry,
 ) -> Result<Batch> {
-    let rows = parse::parse(raw)?;
+    let mut rows = parse::parse(raw)?;
     let mut batch = Batch {
         digest: digest(raw.as_bytes()),
         authority_rank: trust.rank as u8,
@@ -255,31 +341,52 @@ pub(crate) fn build(
         issues: vec![],
         chart: None,
     };
-    let prices = rows.iter().any(|r| {
-        ["close", "price", "last", "bid", "ask"]
-            .iter()
-            .any(|k| r.cells.contains_key(*k))
-    });
-    if prices {
-        batch.chart = chart(&rows)
+    if rows.iter().any(|r| r.cells.keys().any(|k| price_key(k))) {
+        batch.chart = chart(&mut rows, &mut batch.issues);
+    } else {
+        if rows.len() > 4096 {
+            return Err(Error::Invalid);
+        }
+        figures(raw, &rows, session, &mut registry, &mut batch)?;
     }
-    if batch.chart.is_some() {
-        return Ok(batch);
+    if !batch.issues.is_empty() {
+        batch.figures.clear();
+        batch.blocks = JsonBlockRenderer::render(&rows);
+        if batch.blocks.iter().map(String::len).sum::<usize>() > 4 * 1024 * 1024 {
+            return Err(Error::Invalid);
+        }
     }
+    Ok(batch)
+}
+
+fn figures(
+    raw: &str,
+    rows: &[Row],
+    session: Option<&Session<'_>>,
+    registry: &mut Registry,
+    batch: &mut Batch,
+) -> Result<()> {
     let mut cache = std::collections::HashMap::new();
-    let mut complete = 0;
-    let mut reason =
-        "Check the original fields. Use one value per field and separate price bars from figures.";
-    'rows: for row in &rows {
-        if prices
-            || row.ambiguous
+    'rows: for row in rows {
+        if batch.issues.len() == MAX_ISSUES {
+            break;
+        }
+        let mut issue = |field, reason| {
+            batch.issues.push(Issue {
+                row: row.number,
+                field,
+                reason,
+            })
+        };
+        if row.ambiguous
             || row.cells.iter().any(|(k, v)| {
                 v.text.trim() != v.text
                     || (v.text.is_empty() && !identity::FIELDS.contains(&k.as_str()))
                     || matches!(v.text.as_str(), "true" | "false" | "null")
             })
         {
-            break;
+            issue("row", "Use one trimmed, nonempty value per field.");
+            continue;
         }
         let mut amounts: Vec<_> = row
             .cells
@@ -288,18 +395,23 @@ pub(crate) fn build(
             .filter(|k| !figure_dimension(k) && !matches!(*k, "metric" | "value"))
             .map(|k| (k, k))
             .collect();
-        reason="Use metric and value together without extra measure columns, or use metric names as headers.";
         match (row.get("metric"), row.get("value")) {
             (Some(label), Some(_)) if amounts.is_empty() => amounts.push((label, "value")),
             (None, None) if !amounts.is_empty() => (),
-            _ => break,
+            _ => {
+                issue("metric","Use metric and value together without extra measure columns, or use metric names as headers.");
+                continue;
+            }
         }
         if batch.figures.len() + amounts.len() > 2048 {
             return Err(Error::Invalid);
         }
         let Some((period, times)) = period(row) else {
-            reason = "Provide one calendar period (YYYY, YYYY-Qn or YYYY-MM) or date (YYYY-MM-DD).";
-            break;
+            issue(
+                "period",
+                "Provide one calendar period (YYYY, YYYY-Qn or YYYY-MM) or date (YYYY-MM-DD).",
+            );
+            continue;
         };
         let fields = identity::FIELDS.map(|k| row.get(k));
         let result = cache
@@ -308,22 +420,22 @@ pub(crate) fn build(
         let subject = match result.clone().and_then(|s| registry.bind(s)) {
             Ok(subject) => subject,
             Err(error) => {
-                reason = error;
+                issue("subject", error);
                 if let Some(term) = ["entity", "symbol", "ticker", "lei", "isin", "figi"]
                     .iter()
                     .find_map(|k| row.get(k))
                 {
                     batch.identity_review.push(term.into());
                 }
-                break;
+                continue;
             }
         };
         for (label, field) in amounts {
             let Some((measurement, value, power)) =
                 metrics::measurement(row, raw, subject.asset_id.clone(), (label, field), times)
             else {
-                reason="Check the metric, decimal value, unit, currency, scope, basis and scale. Use an explicit instrument for custom metric codes.";
-                break 'rows;
+                issue("value","Check the metric, decimal value, unit, currency, scope, basis and scale. Use an explicit instrument for custom metric codes.");
+                continue 'rows;
             };
             let cell = &row.cells[field];
             let unit = match &measurement.denomination {
@@ -357,29 +469,21 @@ pub(crate) fn build(
                 pointer: cell.pointer.clone(),
             });
         }
-        complete += 1;
-        reason="Check the original fields. Use one value per field and separate price bars from figures.";
     }
-    if complete == rows.len() {
+    if batch.issues.is_empty() {
         for f in &batch.figures {
-            if let Err(error) = registry.verify(&f.subject) {
-                complete = f.row - rows[0].number;
-                reason = error;
+            if let Err(reason) = registry.verify(&f.subject) {
+                batch.issues.push(Issue {
+                    row: f.row,
+                    field: "subject",
+                    reason,
+                });
                 batch.identity_review.push(f.subject.name.clone());
-                break;
+                if batch.issues.len() == MAX_ISSUES {
+                    break;
+                }
             }
         }
     }
-    if complete != rows.len() {
-        batch.issues.push(Issue {
-            row: rows[complete].number,
-            reason,
-        });
-        batch.figures.clear();
-        batch.blocks = JsonBlockRenderer::render(&rows);
-        if batch.blocks.iter().map(String::len).sum::<usize>() > 4 * 1024 * 1024 {
-            return Err(Error::Invalid);
-        }
-    }
-    Ok(batch)
+    Ok(())
 }

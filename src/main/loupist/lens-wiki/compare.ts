@@ -1,7 +1,6 @@
-import { z } from 'zod'
 import { requireThat } from '../contract'
-import { entityRef, portableDimension } from '../../../shared/loupist/lens-wiki'
-import type { LensRequest } from '../../../shared/loupist/lens-request'
+import { comparisonPeers } from '../../../shared/loupist/lens-wiki'
+import { comparisonInput, type LensRequest } from '../../../shared/loupist/lens-request'
 import type { LensPage } from '../../../shared/loupist/lens-page'
 import { isDeepStrictEqual as same } from 'node:util'
 import type {
@@ -142,20 +141,21 @@ export function handleComparison(
   world: WorldBindingPort
 ) {
   const { input } = request
-  const peers = z
-    .array(entityRef)
-    .min(1)
-    .max(50)
-    .parse(input?.peers ?? (head && [...head.entities, ...head.peers]))
-  if (input?.discover === true) {
-    requireThat(head, 'missing')
+  if (request.id || input?.discover === true) {
+    requireThat(head, 'page_not_found')
+  }
+  const args = comparisonInput.parse(input ?? {})
+  const peers = args.peers ?? (head ? [...comparisonPeers(head, selectedChecks).values()] : [])
+  requireThat(peers.length <= 50, 'invalid_lens_request')
+  if (args.discover) {
+    if (!peers.length) {
+      return { total: 0, rows: [], hint: 'no_peers_configured' }
+    }
     const dimensions = comparisonDimensions(peers, selectedChecks, world, request.mode)
-    const start = z
-      .int()
-      .nonnegative()
-      .parse(input.start ?? 0)
+    const start = args.start ?? 0
     return {
       total: dimensions.length,
+      ...(!dimensions.length && { hint: 'no_comparable_dimensions' }),
       rows: comparePeers(
         peers,
         dimensions.slice(start, start + 32),
@@ -167,13 +167,12 @@ export function handleComparison(
       )
     }
   }
-  const dimensions = z
-    .array(portableDimension)
-    .min(1)
-    .max(64)
-    .parse(
-      input?.dimensions ??
-        selectedChecks.flatMap((c) => (c.target.kind === 'metric' ? [c.target.dimension] : []))
-    )
+  const dimensions =
+    args.dimensions ??
+    selectedChecks.flatMap((c) => (c.target.kind === 'metric' ? [c.target.dimension] : []))
+  requireThat(dimensions.length <= 64, 'invalid_lens_request')
+  if (!peers.length || !dimensions.length) {
+    return []
+  }
   return comparePeers(peers, dimensions, selectedChecks, world, request.mode)
 }

@@ -68,31 +68,34 @@ export function listCharts(
     }
     legacyAvailable = !!available.get(legacyScope, scope)
   }
+  const summaries = chartSummaries(db, scope)
+  return { objects: summaries.map((s) => s.id), summaries, legacyAvailable }
+}
+
+export function chartSummaries(db: Database, scope: string, ids?: string[]): ChartSummary[] {
+  // Old tails lack counts and selection IDs. Only fetch saved history for those rows.
   const rows = db
     .prepare(
-      'SELECT c.id,t.data FROM charts c LEFT JOIN tails t USING(scope,id) WHERE c.scope=? ORDER BY c.id'
+      `SELECT t.data, CASE WHEN json_type(t.data,'$.summary.barCount') IS NULL THEN c.data END AS saved
+       FROM charts c LEFT JOIN tails t USING(scope,id) WHERE c.scope=?
+       ${ids ? 'AND c.id IN (SELECT value FROM json_each(?))' : ''} ORDER BY c.id`
     )
-    .all(scope)
+    .iterate(scope, ...(ids ? [JSON.stringify(ids)] : []))
   const summaries: ChartSummary[] = []
-  const read = db.prepare('SELECT data FROM charts WHERE scope=? AND id=?')
   for (const row of rows) {
     const tail: Tail | undefined = row.data ? JSON.parse(String(row.data)) : undefined
-    if (tail?.summary) {
+    if (tail?.summary && row.saved === null) {
       summaries.push(tail.summary)
       continue
     }
-    const saved = read.get(scope, String(row.id))
-    if (!saved) {
-      continue
-    }
-    const chart: SavedChart | DeletedChart = JSON.parse(String(saved.data))
+    const chart: SavedChart | DeletedChart = JSON.parse(String(row.saved))
     if ('deleted' in chart) {
       continue
     }
     restoreTail(chart, tail)
-    summaries.push(chartSummary(view(chart, chart.tf)))
+    summaries.push(chartSummary(view(chart, chart.tf), chart.selectionId))
   }
-  return { objects: summaries.map((s) => s.id), summaries, legacyAvailable }
+  return summaries
 }
 
 export function deleteChart(db: Database, scope: string, state: StoredChart, author: Actor) {

@@ -10,6 +10,10 @@ pub enum Failure {
     Denied,
     Unsupported,
     Missing,
+    #[serde(rename = "entity_not_found")]
+    EntityNotFound,
+    #[serde(rename = "community_not_found")]
+    CommunityNotFound,
     Unconfirmed,
     Stale,
     Conflict,

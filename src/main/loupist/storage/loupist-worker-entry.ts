@@ -1,3 +1,4 @@
+import { knowledgeRecovery } from '../knowledge-recovery'
 import { installWorkerSendLedger } from '../../worker-threads/worker-send-ledger'
 import { parentPort, workerData } from 'node:worker_threads'
 import type { Request, Reply } from './protocol'
@@ -37,7 +38,8 @@ port?.on('message', (request: Request) => {
     } catch (error) {
       reply.error =
         error instanceof Error &&
-        (error.message.startsWith('Invalid study: ') ||
+        (knowledgeRecovery.has(error.message) ||
+          error.message.startsWith('Invalid study: ') ||
           [
             'Script changed',
             'Script preview changed',
@@ -76,7 +78,6 @@ port?.on('message', (request: Request) => {
             'insufficient_independent_evidence',
             'invalid_citation',
             'missing_citation',
-            'user_instruction_required',
             'lens_file_changed',
             'unknown_proposal',
             'unknown_position',

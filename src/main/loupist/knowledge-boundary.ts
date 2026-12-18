@@ -108,6 +108,8 @@ export class KnowledgeFailure extends Error {
       | 'denied'
       | 'unsupported'
       | 'missing'
+      | 'entity_not_found'
+      | 'community_not_found'
       | 'unconfirmed'
       | 'stale'
       | 'conflict'

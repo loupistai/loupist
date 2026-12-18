@@ -35809,6 +35809,9 @@
     }
   },
   "investment": {
+    "chart": {
+      "syntheticData": "Datos sintéticos"
+    },
     "unavailable": "Esta vista no está disponible en el espacio de trabajo actual.",
     "cancel": "Cancelar",
     "processor": {
@@ -35899,6 +35902,12 @@
       }
     },
     "worldCanvas": {
+      "legacyPrivate": "Registro anterior · oculto en los chats",
+      "shareFact": "Compartir con los chats del proyecto",
+      "confirmShare": "¿Compartir este dato con los chats del proyecto?",
+      "shareWarning": "Los chats del proyecto que tengan activado el conocimiento podrán leer este dato y el extracto de la fuente. World mantendrá privada la versión original.",
+      "sharedFact": "Compartido con los chats del proyecto",
+      "shareFailed": "No se pudo compartir este dato. Actualiza World e inténtalo de nuevo.",
       "grouping": "Agrupación de nodos",
       "allNodes": "Todos los nodos",
       "grouped": "Agrupados",

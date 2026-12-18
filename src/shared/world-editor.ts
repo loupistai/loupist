@@ -1,9 +1,10 @@
 export const WORLD_SOURCE_BYTES = 1024
-export const WORLD_LABEL_BYTES = 96
+export const WORLD_LABEL_BYTES = 256
 
 export type WorldFact = {
   title: string
   url?: string
+  publisher?: string
   source: string
   /** UTF-16 offsets into the unchanged source, end exclusive. */
   start: number
@@ -25,6 +26,9 @@ export type WorldProposal = {
 
 export type WorldRevision = WorldFact & {
   proposal?: WorldProposal
+  chatAuthored?: true
+  legacyPrivate?: true
+  promoted?: true
   revisionId: string
   previousRevisionId?: string
   recordedAt: string

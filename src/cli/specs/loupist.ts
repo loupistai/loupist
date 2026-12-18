@@ -4,7 +4,8 @@ import { wikiCommands } from './lens'
 
 const portfolioHelp: Record<string, string> = {
   list: 'List portfolios and revisions in this profile, including deleted books available for undo.',
-  create: 'Create a profile portfolio with --book <id> and --mode live or paper.',
+  create:
+    'Create a profile portfolio with --book <id> and --mode live or paper. Use --cash <amount> with --currency <code> for an initial balance. Each position has its own currency.',
   rename: 'Change the display name. The book ID and history are preserved.',
   delete: 'Remove a portfolio from the active list. Undo restores its positions.',
   undo: 'Revert the latest recorded revision. Live marks do not create undo steps.',
@@ -140,7 +141,7 @@ function command(
                 'Totals include only reported valuations. For cash in its own currency, supply the balance as both quantity and valuation amount.'
               ]
             : []),
-          ...(verb === 'stream'
+          ...(canMark
             ? [
                 'Read each receipt. On resnapshot_required, reread the book and restart from a complete source snapshot. Use separate live books per account.'
               ]
@@ -238,7 +239,7 @@ export const workspaceCommands = [
   ...programCommands('automations'),
   ...programCommands('automation'),
   command('portfolio list', ['book']),
-  command('portfolio create', ['book', 'name', 'mode']),
+  command('portfolio create', ['book', 'name', 'mode', 'cash', 'currency']),
   command('portfolio rename', ['book', 'name', 'expected-revision']),
   command('portfolio delete', ['book', 'expected-revision']),
   command('portfolio history', ['book', 'limit', 'before-revision']),

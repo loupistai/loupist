@@ -31,6 +31,9 @@ async function release(connection: Connection) {
 
 export const assetsApi: DesktopAssets = {
   chart: (request) => ipcRenderer.invoke('assets:chart', request),
+  replyChartPlacement(requestId, result) {
+    void ipcRenderer.invoke('assets:chartPlacement', requestId, result).catch(() => {})
+  },
   onChartChanged(listener) {
     const receive = (_event: Electron.IpcRendererEvent, notice: ChartNotice) => listener(notice)
     ipcRenderer.on('assets:chartChanged', receive)

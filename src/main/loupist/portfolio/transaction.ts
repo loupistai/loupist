@@ -63,6 +63,32 @@ function preview(prior: Book, frame: PortfolioFrame) {
   return { draft, marksOnly }
 }
 
+function resnapshotReason(
+  prior: Book,
+  frame: PortfolioFrame,
+  last?: number
+): PortfolioReceipt['reason'] {
+  if (last !== undefined && frame.seq <= last) {
+    return 'sequence_gap'
+  }
+  if (frame.kind !== 'delta') {
+    return
+  }
+  if (!prior.stream) {
+    return 'initial_snapshot_required'
+  }
+  if (prior.stale) {
+    return 'stale_book'
+  }
+  if (prior.stream !== frame.stream) {
+    return 'stream_mismatch'
+  }
+  if (prior.seq + 1 !== frame.seq) {
+    return 'sequence_gap'
+  }
+  return frame.observedUs < prior.observedUs ? 'timestamp_regression' : undefined
+}
+
 function undo(state: Ledger, prior: Book): Book {
   const previous = state.previous(prior.book, prior.undoRevision ?? prior.revision, prior)
   requireThat(previous, 'no_history')
@@ -148,6 +174,9 @@ export function transact(state: Ledger, req: PortfolioRequest) {
     receipt.status = 'committed'
     receipt.revision = book.revision
     receipt.mode = book.mode
+    if (operation === 'create') {
+      receipt.committedUs = book.committedUs
+    }
     state.commit(book, prior, operation, receipt, draft)
     return save('committed')
   }
@@ -211,15 +240,13 @@ export function transact(state: Ledger, req: PortfolioRequest) {
     }
   }
   requireThat(frame.baseRevision === prior.revision, 'stale')
-  const last = state.latest(id, frame.stream)
-  if (
-    (last !== undefined && frame.seq <= last) ||
-    (frame.kind === 'delta' &&
-      (frame.observedUs < prior.observedUs ||
-        prior.stale ||
-        prior.stream !== frame.stream ||
-        prior.seq + 1 !== frame.seq))
-  ) {
+  const reason = resnapshotReason(prior, frame, state.latest(id, frame.stream))
+  if (reason) {
+    receipt.reason = reason
+    receipt.currentRevision = prior.revision
+    receipt.currentStream = prior.stream
+    receipt.currentSeq = prior.seq
+    receipt.expectedKind = 'snapshot'
     if (action === 'stream' && prior.revision) {
       state.stale(prior)
     }

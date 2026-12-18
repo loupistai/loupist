@@ -15,7 +15,7 @@ const BOT_CREATE_HELP: Record<string, string> = {
 
 const PROGRAM_FLAG_HELP: Record<string, string> = {
   workspace:
-    '--workspace <id>       Workspace ID from worktree current (defaults to this workspace)',
+    '--workspace <id|name>  Workspace ID or unique name from loupist worktree ps --json (defaults to this workspace)',
   id: '--id <id>              Program ID from program list',
   name: '--name <name>          Display name in Automations',
   'expected-revision': '--expected-revision <uuid> Current revision from program show',
@@ -32,6 +32,8 @@ const PORTFOLIO_FLAG_HELP: Record<string, string> = {
   workspace: PROGRAM_FLAG_HELP.workspace,
   book: '--book <id>            Stable portfolio ID in this local profile',
   name: '--name <name>          Portfolio display name',
+  cash: '--cash <amount>        Deposit this initial decimal balance with --currency',
+  currency: '--currency <code>      Currency of the initial --cash balance, such as USD',
   mode: '--mode <live|paper>    Portfolio mode',
   'request-id': '--request-id <id>      Unique request ID for retry or receipt lookup',
   'expected-revision': '--expected-revision <n> Require this current portfolio revision',
@@ -54,6 +56,7 @@ const CHART_HELP: Record<string, string> = {
   name: '--name <text>          Display name, up to 64 characters',
   mode: '--mode <mode>          live, batch or fixed',
   'expected-cursor': '--expected-cursor <n>  Current cursor from chart list',
+  synthetic: '--synthetic            Label these bars as synthetic data',
   source: '--source <label>       Identify the origin of these prices',
   'stream-id': '--stream-id <id>       Stable feed ID for this chart',
   seq: '--seq <n>               First batch number, starting at 1 or the last feed.seq plus 1',

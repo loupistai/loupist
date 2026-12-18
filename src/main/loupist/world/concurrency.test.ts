@@ -67,7 +67,7 @@ nativeTest('keeps ownership and revision checks through overlapping chat saves',
             },
             fact(session),
             true,
-            { chatScope: 'b'.repeat(64), expectedRevision }
+            { chat: true, expectedRevision }
           ),
         `chat-${session}`
       )

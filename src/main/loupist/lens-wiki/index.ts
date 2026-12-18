@@ -15,7 +15,7 @@ export function ensureIndex(
   citationText = `${JSON.stringify(citations)}\n`
 ) {
   db.exec('CREATE TABLE IF NOT EXISTS wiki_index (id TEXT PRIMARY KEY, fingerprint TEXT)')
-  const fingerprint = `${digest(JSON.stringify(pages))}:${digest(citationText)}`
+  const fingerprint = `v2:${digest(JSON.stringify(pages))}:${digest(citationText)}`
   if (
     db.prepare("SELECT fingerprint FROM wiki_index WHERE id='v1'").get()?.fingerprint ===
     fingerprint
@@ -60,8 +60,14 @@ export function rebuildIndex(
         return item?.pageIds.includes(page.id) ? [item.title, item.publisher, item.quote] : []
       })
       const names = [...page.entities, ...page.peers].flatMap((ref) => [
+        ref.key,
         ref.name,
-        ...(ref.aliases ?? [])
+        ...(ref.aliases ?? []),
+        ref.identifiers?.listing?.ticker,
+        ref.identifiers?.instrument?.symbol,
+        ref.identifiers?.figi?.value,
+        ref.identifiers?.isin,
+        ref.identifiers?.lei
       ])
       insert.run(
         page.id,
@@ -127,7 +133,7 @@ export function listPages(
     rows = matches.flatMap((key) => index.get(key) ?? [])
   }
   if (action === 'backlinks') {
-    requireThat(head, 'missing')
+    requireThat(head, 'page_not_found')
     const ids = new Set(backlinks(db, head.id, desktop))
     rows = rows.filter((p) => ids.has(p.id))
   }

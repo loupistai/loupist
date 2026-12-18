@@ -1,7 +1,12 @@
-import { lensRequest, type LensRequest } from '../../../shared/loupist/lens-request'
+import { parseInput } from '../../../shared/loupist/input-issue'
+import {
+  lensRequest,
+  validateLensInput,
+  type LensRequest
+} from '../../../shared/loupist/lens-request'
 import type { Access } from '../workspace-access'
 import { isLensLookup } from '../context/knowledge-access-policy'
-import { takeLensInstruction } from '../context/lens-instruction'
+import { withLensInstruction } from '../context/lens-instruction'
 import { key, requireThat } from '../contract'
 import { worldDestination } from '../investment-storage'
 import { profileStorage } from '../storage/client'
@@ -103,11 +108,12 @@ export async function onWorldCommit(host: LensHost) {
 
 export async function executeLens(host: LensHost, input: unknown): Promise<unknown> {
   check(host)
-  const request: LensRequest = lensRequest.parse(input)
+  const request: LensRequest = parseInput(() => lensRequest.parse(input))
   requireThat(!host.passive || (host.actor === 'agent' && isLensLookup(request)), 'denied')
   const { access, signal } = host
+  parseInput(() => validateLensInput(request))
   if (host.actor === 'agent' && request.input?.userInstructed === true) {
-    requireThat(takeLensInstruction(access.session, request), 'user_instruction_required')
+    return withLensInstruction(access.session, request, () => dispatch(host, request, true))
   }
   if (
     request.action === 'world.import' ||
@@ -138,5 +144,5 @@ export async function executeLens(host: LensHost, input: unknown): Promise<unkno
       }
     }
   }
-  return dispatch(host, request, request.input?.userInstructed === true)
+  return dispatch(host, request)
 }

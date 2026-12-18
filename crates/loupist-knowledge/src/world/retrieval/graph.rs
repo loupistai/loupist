@@ -270,6 +270,12 @@ impl WorldCsr {
             "observation":f.observation, "authorityRank": f.rank as u8,
             "originTaintJson":f.origins,"contested":a.contested,"historical":a.historical,"score":score
         });
+        if f.legacy_private {
+            hit["legacyPrivate"] = json!(true);
+        }
+        if f.promoted {
+            hit["promoted"] = json!(true);
+        }
         if let Some(url) = &f.url {
             hit["url"] = json!(url);
         }
@@ -287,7 +293,7 @@ impl WorldCsr {
             .get(&key(s))
             .copied()
             .flatten()
-            .ok_or(Error::Missing)
+            .ok_or(Error::EntityNotFound)
     }
 
     pub fn select(&self, q: &Request, matches: &[Match]) -> Result<Selection> {

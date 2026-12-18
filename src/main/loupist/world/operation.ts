@@ -11,10 +11,10 @@ import { execute } from './journal'
 export type JournalOperation =
   | { kind: 'manifest' }
   | { kind: 'transition'; review: string }
-  | { kind: 'query'; request: WorldQuery; desktop: boolean; chatScope?: string }
+  | { kind: 'query'; request: WorldQuery; desktop: boolean; chat?: boolean }
   | {
       kind: 'structured'
-      chatScope?: string
+      chat?: boolean
       generation: number
       input: StructuredInput
       approval?: {
@@ -31,11 +31,12 @@ export type JournalOperation =
   | { kind: 'import'; source: string; digest: string }
   | {
       kind: 'commit'
-      chatScope?: string
+      chat?: boolean
+      promote?: true
       restricted: boolean
       generation: number
       stamp: string
-      change: Omit<Change, 'pin' | 'chatScope'>
+      change: Omit<Change, 'pin' | 'chatAuthored' | 'legacyPrivate' | 'promoted'>
       fingerprint: string
       capture?: {
         object: PassagePin['object']
@@ -57,19 +58,20 @@ export type AuthorCommand = { scope: GraphDestination } & (
       passive?: true
       initialize?: true
       transition?: 'inspect' | { review: string }
-      chatScope?: string
-      retrieval?: { request: WorldQuery; desktop: boolean; chatScope?: string }
+      chat?: boolean
+      retrieval?: { request: WorldQuery; desktop: boolean; chat?: boolean }
       structured?: {
         input: StructuredInput
         review?: string
         requestId?: string
-        chatScope?: string
+        chat?: boolean
         immediate?: true
       }
       edit?: WorldEdit
       expectedRevision?: number
       freshExtraction?: true
       review?: Review
+      promote?: true
       restricted?: boolean
     }
   | { purpose: 'processing'; edit?: never; command: ProcessingCommand }
@@ -79,7 +81,6 @@ export type AuthorResult = {
   transition?: Header & { review: string; seq: number }
   page?: WorldPage
   preview?: ImportPreview & { revisionIds?: string[] }
-  reusable?: string[]
   origins?: Record<string, string[]>
   processing?: ProcessingSnapshot
   reviewHead?: string

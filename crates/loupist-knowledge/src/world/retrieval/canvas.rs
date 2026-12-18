@@ -88,7 +88,7 @@ impl Communities {
         self.groups
             .iter()
             .find(|g| g.id == id)
-            .ok_or(Error::Missing)
+            .ok_or(Error::CommunityNotFound)
     }
 }
 

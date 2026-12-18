@@ -36,4 +36,4 @@ Resume an existing stream with the same `streamId` at `feed.seq + 1`. Send a rec
 
 Verify the intended row’s `quote.price`, `source`, `observedMs` and currency, and check the other listing stayed independent. Missing quotes and changes are unknown. Live display expires after 30 seconds without new input. Receipt time does not establish the age of a trade. A missing or changed cached reference needs review before reuse.
 
-Use the returned `link` and `chartLink` as Markdown destinations in chat. To remove a row on request use `loupist watchlist remove "$row_id" --expected-revision "$revision" --json`. Removing a watch does not change holdings.
+Check `hasChart` and `barCount` before linking chart history. Use the watch `link` when no `chartLink` is returned. A live quote alone does not establish history. To remove a row on request use `loupist watchlist remove "$row_id" --expected-revision "$revision" --json`. Removing a watch does not change holdings.

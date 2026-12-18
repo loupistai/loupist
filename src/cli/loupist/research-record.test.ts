@@ -56,7 +56,14 @@ it('preserves definitive refusals and the distinction between unsent and interru
       status: 'failed',
       requestId: 'req',
       lens: { status: 'error', error: 'unconfirmed' },
-      world: [{ status: 'skipped' }]
+      world: [{ status: 'skipped' }],
+      worldOmitted: false,
+      summary: {
+        requested: { lens: true, world: 1 },
+        committed: { lens: false, world: 0 },
+        failed: { lens: 1, world: 0 },
+        skipped: { world: 1 }
+      }
     })
   }
 })
@@ -76,7 +83,14 @@ it('keeps confirmed receipts and a subsequent refusal recoverable by request ID'
     requestId: 'req-1',
     status: 'partial',
     lens: { status: 'saved' },
-    world: [{ status: 'error', error: 'Knowledge is turned off for this chat.' }]
+    world: [{ status: 'error', error: 'Knowledge is turned off for this chat.' }],
+    worldOmitted: false,
+    summary: {
+      requested: { lens: true, world: 1 },
+      committed: { lens: true, world: 0 },
+      failed: { lens: 0, world: 1 },
+      skipped: { world: 0 }
+    }
   })
   const message = formatCliError(
     new RuntimeClientError('knowledge_record_incomplete', 'Partial', result)

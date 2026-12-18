@@ -1,6 +1,9 @@
+import { formatInputIssue } from '../../shared/loupist/input-issue'
+import { validateWorldProposal } from '../../shared/loupist/world-relationship'
 import { ProgramParams } from '../../shared/rpc-contract/program-params'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
+import { submitPortfolio } from './portfolio'
 import { recallResearch } from './research-recall'
 import { recordResearch } from './research-record'
 import { readStdin } from './input'
@@ -10,14 +13,18 @@ import {
   hasAnyChatCallerSignal,
   hasCompleteSameHostChatCallerEnv
 } from '../orchestration/identity/orchestration-compatibility-envelope'
-import { resolveCurrentWorktreeSelector } from '../workspace-selection/workspace-selector'
+import { workspaceSelector } from './selector'
 import { workspaceCommands } from '../specs/loupist'
 import { wikiCommands } from '../specs/lens'
 import { runWikiCommand } from './lens'
 import type { CommandHandler } from '../dispatch/dispatch'
 import { RuntimeClientError } from '../runtime/connection/types'
 
-function invalid(): never {
+function invalid(error?: unknown): never {
+  if (error) {
+    const { message, details } = formatInputIssue(error)
+    throw new RuntimeClientError('invalid_argument', message, details)
+  }
   throw new RuntimeClientError(
     'invalid_argument',
     'Check the workspace, command flags and UTF-8 input.'
@@ -51,11 +58,7 @@ function handler(path: string[]): CommandHandler {
     const base = getPresentStringFlag(flags, 'request-id')
     const library = getPresentStringFlag(flags, 'library')
     const workspace = getPresentStringFlag(flags, 'workspace')
-    const selector = workspace
-      ? workspace.startsWith('id:')
-        ? workspace
-        : `id:${workspace}`
-      : await resolveCurrentWorktreeSelector(cwd, client)
+    const selector = await workspaceSelector(workspace, cwd, client)
     if (wiki) {
       return runWikiCommand(context, wiki, selector)
     }
@@ -94,8 +97,8 @@ function handler(path: string[]): CommandHandler {
         if (flags.has(field)) {
           try {
             arrays[field] = JSON.parse(flag(field) ?? '')
-          } catch {
-            invalid()
+          } catch (error) {
+            invalid(error)
           }
         }
       }
@@ -124,7 +127,7 @@ function handler(path: string[]): CommandHandler {
             : {})
       })
       if (!parsed.success) {
-        invalid()
+        invalid(parsed.error)
       }
       const response = await client.call('investment.programs', parsed.data)
       process.stdout.write(`${JSON.stringify(response, null, json ? undefined : 2)}\n`)
@@ -148,8 +151,8 @@ function handler(path: string[]): CommandHandler {
         if (input) {
           try {
             frame = JSON.parse(input)
-          } catch {
-            invalid()
+          } catch (error) {
+            invalid(error)
           }
         }
         const parsed = PortfolioParams.safeParse({
@@ -173,9 +176,9 @@ function handler(path: string[]): CommandHandler {
             : {})
         })
         if (!parsed.success) {
-          invalid()
+          invalid(parsed.error)
         }
-        result = await client.call('investment.portfolio', parsed.data)
+        result = await submitPortfolio(context, parsed.data)
       } else {
         const args = Object.fromEntries(
           ['ref', 'agent', 'model', 'effort', 'query'].flatMap((key) =>
@@ -203,7 +206,14 @@ function handler(path: string[]): CommandHandler {
           ...(verb ? { verb, input, expectedRevision: num('expected-revision') } : {})
         })
         if (!parsed.success) {
-          invalid()
+          invalid(parsed.error)
+        }
+        if (action === 'world' && verb === 'propose') {
+          try {
+            validateWorldProposal(JSON.parse(input ?? ''))
+          } catch (error) {
+            invalid(error)
+          }
         }
         result = await client.call('investment.knowledge', parsed.data)
       }

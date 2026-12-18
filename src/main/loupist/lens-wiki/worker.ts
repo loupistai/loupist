@@ -89,7 +89,7 @@ function runRequest(
     case 'backlinks':
       return listPages(db, request, active, head, desktop ? lib.suggestions : undefined)
     case 'page.show': {
-      requireThat(head, 'missing')
+      requireThat(head, 'page_not_found')
       const page = { ...head, ...pickDraft(head, desktop) }
       const refs = new Set(citationRefs(page.body))
       const citations = lib.citations
@@ -117,19 +117,22 @@ function runRequest(
     case 'page.create':
       return author(lib, request, actor)
     case 'page.patch':
-      requireThat(head && !head.id.startsWith('thesis/migrated-'), 'missing')
+      requireThat(head && !head.id.startsWith('thesis/migrated-'), 'page_not_found')
       return author(lib, request, actor, head)
     case 'page.archive':
       requireThat(
         head && !head.id.startsWith('thesis/migrated-') && expectedRevision !== undefined,
-        'missing'
+        'page_not_found'
       )
       return archivePage(lib, head.id, expectedRevision, actor)
     case 'forecast.history':
-      requireThat(head, 'missing')
+      requireThat(head, 'page_not_found')
       return readForecasts(lib, head, desktop, request)
     case 'evolution.add':
-      requireThat(head && !head.archived && !head.id.startsWith('thesis/migrated-'), 'missing')
+      requireThat(
+        head && !head.archived && !head.id.startsWith('thesis/migrated-'),
+        'page_not_found'
+      )
       return addEvolution(lib, head, actor, input)
     case 'suggestion.list': {
       requireThat(desktop, 'denied')
@@ -147,7 +150,10 @@ function runRequest(
     case 'check.list':
       return selectedChecks
     case 'check.upsert': {
-      requireThat(head && !head.archived && !head.id.startsWith('thesis/migrated-'), 'missing')
+      requireThat(
+        head && !head.archived && !head.id.startsWith('thesis/migrated-'),
+        'page_not_found'
+      )
       const definition = checkDefinition.parse(input)
       const previous = lib.checks.find((c) => c.id === definition.id)
       requireThat(

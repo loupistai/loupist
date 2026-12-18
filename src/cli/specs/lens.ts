@@ -104,6 +104,9 @@ export const wikiCommands: CommandSpec[] = Object.entries(definitions).map(([pat
   const positionalArgs = spec.positional ? [spec.positional] : []
   const values = spec.values ?? []
   const booleanFlags = spec.stdin ? ['stdin'] : path === 'lens forecast history' ? ['brief'] : []
+  if (path === 'lens compare') {
+    booleanFlags.push('discover')
+  }
   const valueFlags = [
     'workspace',
     ...positionalArgs,
@@ -124,6 +127,7 @@ export const wikiCommands: CommandSpec[] = Object.entries(definitions).map(([pat
       spec.positional && `<${spec.positional}>`,
       spec.revision && '--expected-revision <number>',
       path === 'lens forecast history' && '[--brief]',
+      path === 'lens compare' && '[--discover]',
       ...values.map((name) => (name === 'out' ? '--out <file>' : `[--${name} <value>]`)),
       spec.stdin && (path === 'lens compare' ? '[--stdin]' : '--stdin'),
       '[--workspace <id>] [--json]'
@@ -132,7 +136,9 @@ export const wikiCommands: CommandSpec[] = Object.entries(definitions).map(([pat
       .join(' '),
     notes: [
       ...(path === 'lens compare'
-        ? ['Provide --page to use saved peers and checks, or --stdin with peers and dimensions.']
+        ? [
+            'Provide --page to use saved peers and checks, or --stdin with peers and dimensions. Use --discover with --page to find available measurements.'
+          ]
         : []),
       'See loupist skills get loupist-research for page, check and My Rules JSON.'
     ]

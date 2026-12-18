@@ -29,7 +29,7 @@ impl Row {
             .filter(|v| !v.trim().is_empty() && v.trim() == *v)
     }
 }
-const MAX_ROWS: usize = 4096;
+const MAX_ROWS: usize = 10_000;
 fn csv(input: &str, offset: usize) -> Result<Vec<Row>> {
     let mut reader = Reader::new();
     let mut pos = offset;
@@ -85,7 +85,11 @@ fn csv(input: &str, offset: usize) -> Result<Vec<Row>> {
             pos += 1;
         }
         if names.is_empty() {
-            for cell in fields.drain(..) {
+            let prices = fields.iter().any(|c| super::price_key(&c.text));
+            for mut cell in fields.drain(..) {
+                if prices {
+                    cell.text = cell.text.trim().to_ascii_lowercase();
+                }
                 if cell.text.trim() != cell.text
                     || cell.text.is_empty()
                     || names.contains(&cell.text)
@@ -98,10 +102,12 @@ fn csv(input: &str, offset: usize) -> Result<Vec<Row>> {
                 return Err(Error::Invalid);
             }
         } else {
-            if fields.len() != names.len() {
+            let ambiguous = fields.len() != names.len();
+            if ambiguous && !names.iter().any(|name| super::price_key(name)) {
                 return Err(Error::Invalid);
             }
             rows.push(Row {
+                ambiguous,
                 cells: names.iter().cloned().zip(fields.drain(..)).collect(),
                 number: rows.len() + 2,
                 ..Row::default()
@@ -165,6 +171,13 @@ impl Walker<'_> {
                 let quoted = v.get().starts_with('"');
                 let text = if quoted {
                     serde_json::from_str::<String>(v.get()).map_err(|_| Error::Invalid)?
+                } else if v.get() == "null"
+                    && matches!(
+                        key.to_ascii_lowercase().as_str(),
+                        "open" | "low" | "high" | "volume"
+                    )
+                {
+                    String::new()
                 } else {
                     v.get().to_string()
                 };

@@ -37,7 +37,8 @@ fn restricted_figures_join_only_the_authorized_relationship_graph() {
         let manifest = run(Operation::Manifest {});
         let source = format!("{from} {relation} {to}.");
         run(Operation::Commit {
-            chat_scope: None,
+            promote: false,
+            chat: false,
             generation: manifest["generation"].as_i64().unwrap(),
             stamp: manifest["stamp"].as_str().unwrap().into(),
             fingerprint: id.repeat(64),
@@ -57,7 +58,7 @@ fn restricted_figures_join_only_the_authorized_relationship_graph() {
     }
     let query = |desktop| Operation::Query {
         desktop,
-        chat_scope: None,
+        chat: false,
         request: serde_json::from_value(json!({"mode":"neighborhood"})).unwrap(),
     };
     let public = run(query(false));
@@ -67,7 +68,7 @@ fn restricted_figures_join_only_the_authorized_relationship_graph() {
         {"entity":"Solana","symbol":"SOL","instrument":"crypto","period":"2024-Q1","metric":"tvl","value":"13","unit":"USD","currency":"USD","scope":"network","basis":"reported"}
     ]"#;
     let ingest = |approval| Operation::Structured {
-        chat_scope: None,
+        chat: false,
         generation: 3,
         input: StructuredInput {
             raw: raw.into(),
@@ -120,7 +121,7 @@ fn restricted_figures_join_only_the_authorized_relationship_graph() {
     assert_eq!(revenue["originTaintJson"], json!(["custom_connection"]));
 
     let follow_up = |ticker: &str| {
-        Operation::Structured {chat_scope:None,
+        Operation::Structured {chat:false,
         generation: 4,
         input: StructuredInput {
             raw: format!("symbol,period,metric,value,unit,currency,scope,basis\n{ticker},2024-Q1,revenue,5,KRW,KRW,group,reported"),
@@ -144,7 +145,7 @@ fn restricted_figures_join_only_the_authorized_relationship_graph() {
 }
 
 #[test]
-fn chat_reuse_requires_a_matching_plain_predecessor_and_current_scope() {
+fn chat_cut_reads_both_authenticated_markers_but_never_private_or_withdrawn_roots() {
     let (dir, mut store, input) = fixture();
     let ctx = &input.context;
     let head = store.author_head(ctx, || true).unwrap();
@@ -161,9 +162,7 @@ fn chat_reuse_requires_a_matching_plain_predecessor_and_current_scope() {
         digest: format!("{:x}", Sha256::digest(b"")),
     })
     .unwrap();
-    let owner = "a".repeat(64);
-    let other = "b".repeat(64);
-    let commit = |manifest: &serde_json::Value, id: &str, scope: &str, previous: Option<&str>| {
+    let commit = |manifest: &serde_json::Value, id: &str, previous: Option<&str>| {
         let source = "Aster supplies Beryl";
         let mut change = json!({"author":ctx.viewer_id,"recordedAt":"2025-01-01T00:00:00Z",
         "edit":{
@@ -174,7 +173,8 @@ fn chat_reuse_requires_a_matching_plain_predecessor_and_current_scope() {
             change["edit"]["previousRevisionId"] = json!(prior.repeat(64));
         }
         Operation::Commit {
-            chat_scope: Some(scope.into()),
+            promote: false,
+            chat: true,
             generation: manifest["generation"].as_i64().unwrap(),
             stamp: manifest["stamp"].as_str().unwrap().into(),
             fingerprint: id.repeat(64),
@@ -195,40 +195,53 @@ fn chat_reuse_requires_a_matching_plain_predecessor_and_current_scope() {
         }
     };
     let manifest = run(Operation::Manifest {}).unwrap();
-    run(commit(&manifest, "1", &owner, None)).unwrap();
-    let query = |scope: &str, as_of: Option<&str>| Operation::Query {
+    run(commit(&manifest, "1", None)).unwrap();
+    let query = |chat, as_of: Option<&str>| Operation::Query {
         desktop: false,
-        chat_scope: Some(scope.into()),
+        chat,
         request: serde_json::from_value(json!({"mode":"neighborhood","asOf":as_of})).unwrap(),
     };
+    let cutoff = Some("2025-01-01T00:00:00Z");
+    let chat = run(query(true, cutoff)).unwrap();
+    assert_eq!(chat["hits"][0]["originTaintJson"], json!(["chat_authored"]));
+    assert_eq!(chat["timeBasis"], "recorded_at");
+    assert_eq!(run(query(false, None)).unwrap()["hits"], json!([]));
     assert_eq!(
-        run(query(&owner, None)).unwrap()["hits"][0]["originTaintJson"],
-        json!(["chat_authored"])
-    );
-    assert_eq!(run(query(&other, None)).unwrap()["hits"], json!([]));
-    assert_eq!(
-        run(query(&owner, Some("2025-02-01T00:00:00Z"))).unwrap()["hits"],
+        run(query(true, Some("2024-12-31T23:59:59Z"))).unwrap()["hits"],
         json!([])
     );
-    let manifest = run(Operation::Manifest {}).unwrap();
-    assert!(matches!(
-        run(commit(&manifest, "2", &other, Some("1"))),
-        Err(loupist_knowledge::Error::Denied)
-    ));
-    run(commit(&manifest, "2", &owner, Some("1"))).unwrap();
-    assert_eq!(
-        run(query(&owner, None)).unwrap()["hits"][0]["revisionId"],
-        "2".repeat(64)
-    );
-
-    // Simulate legacy or malformed rows with a valid checksum and restricted trust.
     let db = rusqlite::Connection::open(dir.path().join("world.db")).unwrap();
-    let original: String = db
-        .query_row("SELECT body FROM world_revision WHERE seq=2", [], |row| {
-            row.get(0)
-        })
+    let read = |seq| -> serde_json::Value {
+        let body: String = db
+            .query_row(
+                "SELECT body FROM world_revision WHERE seq=?",
+                [seq],
+                |row| row.get(0),
+            )
+            .unwrap();
+        serde_json::from_str(&body).unwrap()
+    };
+    let replace = |seq: i64, body: &serde_json::Value| {
+        let body = body.to_string();
+        let checksum = format!("{:x}", Sha256::digest(body.as_bytes()));
+        db.execute(
+            "UPDATE world_revision SET body=?,checksum=? WHERE seq=?",
+            rusqlite::params![body, checksum, seq],
+        )
         .unwrap();
+    };
+    let mut legacy = read(1);
+    assert_eq!(legacy["chatAuthored"], true);
+    assert!(legacy.get("chatScope").is_none());
+    legacy.as_object_mut().unwrap().remove("chatAuthored");
+    legacy["chatScope"] = json!("a".repeat(64));
+    replace(1, &legacy);
+    assert_eq!(run(query(true, cutoff)).unwrap()["hits"], chat["hits"]);
+    let manifest = run(Operation::Manifest {}).unwrap();
+    run(commit(&manifest, "2", Some("1"))).unwrap();
+    let original = read(2);
     for key in [
+        "chatAuthored",
         "chatScope",
         "trace",
         "figure",
@@ -236,35 +249,63 @@ fn chat_reuse_requires_a_matching_plain_predecessor_and_current_scope() {
         "importSource",
         "lens",
     ] {
-        let mut body: serde_json::Value = serde_json::from_str(&original).unwrap();
+        let mut body = original.clone();
         match key {
-            "chatScope" => {
+            "chatAuthored" => {
                 body.as_object_mut().unwrap().remove(key);
             }
             "lens" => body["edit"][key] = json!({}),
             _ => body[key] = json!({}),
         }
-        let body = body.to_string();
-        let checksum = format!("{:x}", Sha256::digest(body.as_bytes()));
-        db.execute(
-            "UPDATE world_revision SET body=?,checksum=? WHERE seq=2",
-            [body, checksum],
-        )
-        .unwrap();
+        replace(2, &body);
         let page = run(Operation::Page {
             after: 0,
             generation: None,
         })
         .unwrap();
-        assert_eq!(page["changes"][0]["chatScope"], owner);
-        assert!(page["changes"][1].get("chatScope").is_none(), "{key}");
+        assert_eq!(page["changes"][0]["chatAuthored"], true);
+        assert!(page["changes"][1].get("chatAuthored").is_none(), "{key}");
+        assert_eq!(
+            page["changes"][1].get("legacyPrivate").is_some(),
+            key == "chatAuthored"
+        );
+        let result = run(query(true, None)).unwrap();
+        assert_eq!(result["hits"], json!([]));
+        assert_eq!(result["restrictedRefs"], json!([]));
         let manifest = run(Operation::Manifest {}).unwrap();
         assert!(
             matches!(
-                run(commit(&manifest, "3", &owner, Some("2"))),
+                run(commit(&manifest, "3", Some("2"))),
                 Err(loupist_knowledge::Error::Denied)
             ),
             "{key}"
         );
     }
+    let mut successor = original;
+    successor["recordedAt"] = json!("2025-02-01T00:00:00Z");
+    replace(2, &successor);
+    assert_eq!(
+        run(query(true, cutoff)).unwrap()["hits"][0]["revisionId"],
+        "1".repeat(64)
+    );
+    assert_eq!(
+        run(query(true, None)).unwrap()["hits"][0]["revisionId"],
+        "2".repeat(64)
+    );
+    let manifest = run(Operation::Manifest {}).unwrap();
+    run(Operation::Commit {
+        chat: true,
+        promote: false,
+        restricted: true,
+        capture: None,
+        generation: manifest["generation"].as_i64().unwrap(),
+        stamp: manifest["stamp"].as_str().unwrap().into(),
+        fingerprint: "3".repeat(64),
+        change: json!({"author":ctx.viewer_id,"recordedAt":"2025-03-01T00:00:00Z","edit":{
+            "op":"remove","requestId":"3","revisionId":"2".repeat(64)
+        }}),
+    })
+    .unwrap();
+    assert_eq!(run(query(true, cutoff)).unwrap()["hits"], json!([]));
+    assert_eq!(run(query(true, None)).unwrap()["hits"], json!([]));
 }

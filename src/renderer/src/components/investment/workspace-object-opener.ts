@@ -1,3 +1,4 @@
+import type { OpenWorkspaceObjectResult } from '../../../../shared/chart-placement'
 import { rememberKnowledgeTab } from './knowledge-tab'
 import { currentListingLabel } from './use-project-watch'
 import { createNonSecureContextUuid } from '../../../../shared/identifiers/non-secure-context-uuid'
@@ -21,6 +22,8 @@ import {
   isEmptyChartObjectId,
   isPortfolioDestination,
   isPortfolioTab,
+  isWorldTab,
+  isWorldDestination,
   objectEntityId,
   type WorkspaceObjectRef
 } from './workspace-object-ref'
@@ -32,16 +35,7 @@ export type WorkspaceObjectOrigin =
   | { kind: 'local-cli'; sourceGroupId: string }
   | { kind: 'agent'; sessionId: string; sourceGroupId: string; requestId?: string }
 
-export type OpenWorkspaceObjectResult =
-  | { status: 'opened' | 'reused'; tabId: string; groupId: string; focused: boolean }
-  | {
-      status: 'offer-link'
-      reason: 'no-safe-target' | 'protected-target' | 'hidden-in-occupied-group'
-    }
-  | {
-      status: 'rejected'
-      reason: 'scope-mismatch' | 'invalid-origin'
-    }
+export type { OpenWorkspaceObjectResult } from '../../../../shared/chart-placement'
 
 // Window-local set of tabs created purely as focusless agent reveals; avoids cross-kind `isPreview` collisions.
 const agentRevealedTabIds = new Set<string>()
@@ -121,6 +115,7 @@ export function openWorkspaceObject(
     intent === 'compare' ? { ...ref, viewId: createNonSecureContextUuid() } : ref
   const entityId = objectEntityId(scope, effectiveRef)
   const portfolio = isPortfolioDestination(effectiveRef)
+  const world = isWorldDestination(effectiveRef)
   const label =
     (effectiveRef.kind === 'chart' && effectiveRef.objectId.startsWith('watch:')
       ? currentListingLabel(scope, effectiveRef.objectId)
@@ -247,11 +242,11 @@ export function openWorkspaceObject(
             (!placement || ('groupId' in placement && placement.groupId === tab.groupId))
         )
   const exact = candidates.find((tab) => tab.entityId === entityId)
-  // A book link selects a book inside the same Portfolio, including when that pane is unmounted.
+  // A deep link selects a destination inside the existing pane, even when it is unmounted.
   const existing =
     exact ??
-    (portfolio && intent === 'focus'
-      ? candidates.find((tab) => isPortfolioTab(scope, tab.entityId))
+    (intent === 'focus' && (portfolio || world)
+      ? candidates.find((tab) => (world ? isWorldTab : isPortfolioTab)(scope, tab.entityId))
       : undefined)
   if (existing && !exact) {
     useAppStore.setState(
@@ -286,15 +281,18 @@ export function openWorkspaceObject(
   ) {
     state.setTabLabel(existing.id, label)
   }
+  const graph = effectiveRef.graph || (world && effectiveRef.viewId === 'entity')
+  if (graph) {
+    rememberKnowledgeTab(scope, tab.id, { world: undefined, forceGraph: true })
+  }
   if (exact) {
-    const entity = effectiveRef.kind === 'world' && effectiveRef.viewId === 'entity'
     const page =
       effectiveRef.kind === 'setup' ||
       (effectiveRef.kind === 'lens' && effectiveRef.viewId === 'selection')
-    if (entity || page) {
-      rememberKnowledgeTab(scope, tab.id, entity ? { world: undefined } : { lens: undefined })
+    if (page) {
+      rememberKnowledgeTab(scope, tab.id, { lens: undefined })
     }
-    if (portfolio || entity || page) {
+    if (portfolio || graph || page) {
       destinations.dispatchEvent(new Event(tab.id))
     }
   }

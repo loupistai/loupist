@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import type { ImportPreview, StructuredInput } from '../../../shared/loupist/import'
 import { key, requireThat } from '../contract'
 import { evidence, type replay } from './history'
-import { editSchema } from './validation'
 
 // The journal uses UUID-shaped request keys. Bind retries to their original workspace and channel.
 export function journalRequestId(...parts: unknown[]) {
@@ -28,7 +27,7 @@ export function reviewedChanges(
   return preview.batch.figures.map((f, index) => {
     const { measurement: m } = f.observation
     const source = bytes.subarray(f.start, f.end).toString()
-    const edit = editSchema.parse({
+    const edit = {
       op: 'save',
       requestId: requestId ? journalRequestId('figure', requestId, index) : randomUUID(),
       reviewed: true,
@@ -40,8 +39,7 @@ export function reviewedChanges(
       from: f.subject.symbol ?? f.subject.name,
       relation: m.metric,
       to: f.amount
-    })
-    requireThat(edit.op === 'save', 'invalid')
+    } as const
     const previous = history.receipts.get(edit.requestId)
     const object = evidence(destination, edit).object
     if (previous) {

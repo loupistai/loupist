@@ -140,8 +140,7 @@ it('binds OSC object routes to the live terminal, its actual host and its active
   const active = selectActiveTabForWorktree(useAppStore.getState(), worktreeId)
   expect(parseInvestmentEntityId(active?.entityId ?? '')?.ref).toEqual({
     kind: 'world',
-    objectId: 'world',
-    viewId: 'graph'
+    objectId: 'world'
   })
   expect(openTerminalObject('loupist:chart/wrong-group', source)).toBe(false)
 })

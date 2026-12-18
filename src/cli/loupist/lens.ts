@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { link, lstat, open, unlink } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { formatInputIssue } from '../../shared/loupist/input-issue'
+import { validateLensInput } from '../../shared/loupist/lens-request'
 import { rawInput } from '../../shared/loupist/input'
 import { LensParams } from '../../shared/rpc-contract/loupist-params'
 import { getOptionalStringFlag, getPresentStringFlag } from '../arguments/flags'
@@ -89,6 +91,7 @@ export async function runWikiCommand(
   ) {
     invalid(spec.usage)
   }
+  const stdin = flags.has('stdin') ? await readObject() : undefined
   const parsed = LensParams.safeParse({
     selector,
     lens: {
@@ -105,14 +108,20 @@ export async function runWikiCommand(
       input:
         action === 'forecast.history'
           ? { asOf: getPresentStringFlag(flags, 'as-of'), brief: flags.has('brief') }
-          : flags.has('stdin')
-            ? await readObject()
-            : undefined,
+          : action === 'compare' && flags.has('discover')
+            ? { ...stdin, discover: true }
+            : stdin,
       bundle: file ? await bundleText(resolve(cwd, file)) : undefined
     }
   })
-  if (!parsed.success) {
-    invalid(spec.usage)
+  try {
+    if (!parsed.success) {
+      throw parsed.error
+    }
+    validateLensInput(parsed.data.lens)
+  } catch (error) {
+    const { message, details } = formatInputIssue(error)
+    throw new RuntimeClientError('invalid_argument', message, details)
   }
   const response = await client.call('investment.lens', parsed.data)
   const result = out ? await exportBundle(resolve(cwd, out), response.result) : response.result

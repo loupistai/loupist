@@ -92,7 +92,8 @@ function connect(api: DesktopAssets, workspace: string) {
       update(notice)
       return
     }
-    const id = JSON.stringify([notice.scopeKey, notice.objectRef.id])
+    const id =
+      notice.reveal?.reply?.requestId ?? JSON.stringify([notice.scopeKey, notice.objectRef.id])
     const reveal = notice.reveal ?? queued.get(id)?.reveal
     queued.set(id, notice.deleted ? notice : { ...notice, reveal })
   })

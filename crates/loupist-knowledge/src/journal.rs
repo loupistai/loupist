@@ -23,11 +23,13 @@ pub enum Operation {
     Query {
         request: Request,
         desktop: bool,
-        chat_scope: Option<String>,
+        #[serde(default)]
+        chat: bool,
     },
     Structured {
         generation: i64,
-        chat_scope: Option<String>,
+        #[serde(default)]
+        chat: bool,
         input: StructuredInput,
         approval: Option<Approval>,
     },
@@ -41,13 +43,16 @@ pub enum Operation {
     },
     Commit {
         generation: i64,
-        chat_scope: Option<String>,
+        #[serde(default)]
+        chat: bool,
         stamp: String,
         change: Value,
         fingerprint: String,
         capture: Option<Capture>,
         #[serde(default)]
         restricted: bool,
+        #[serde(default)]
+        promote: bool,
     },
 }
 
@@ -88,7 +93,7 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
         .ok_or(Error::Invalid)
 }
 
-fn valid_chat_scope(scope: &str) -> bool {
+fn legacy_chat_scope(scope: &str) -> bool {
     scope.len() == 64
         && scope
             .bytes()
@@ -104,50 +109,72 @@ fn chat_save(change: &Value) -> bool {
         && change.get("importDigest").is_none()
 }
 
-#[derive(PartialEq)]
-pub(crate) enum Visibility<'a> {
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Visibility {
     Public,
-    ChatAuthored(&'a str),
+    ChatAuthored,
     Private,
 }
 
-// A missing trust record also falls back to rank 10, but cannot authorize chat reuse.
+pub(crate) struct RevisionAccess {
+    pub trust: Trust,
+    pub visibility: Visibility,
+    pub legacy_private: bool,
+}
+
+fn marked(value: &Value) -> bool {
+    value.get("chatScope").is_some() || value.get("chatAuthored").is_some()
+}
+
+fn chat_marker(value: &Value) -> bool {
+    match (value.get("chatAuthored"), value.get("chatScope")) {
+        (Some(Value::Bool(true)), None) => true,
+        (None, Some(Value::String(scope))) => legacy_chat_scope(scope),
+        _ => false,
+    }
+}
+
+// Missing trust falls back to rank 10, but can never authorize reuse or promotion.
 pub(crate) fn revision_access(
     change: &Value,
     stored: Option<Trust>,
     passage: Option<Trust>,
-) -> (Trust, Visibility<'_>) {
-    use Visibility::*;
+) -> RevisionAccess {
     let figure = &change["figure"];
-    if let Some(marker) = change.get("chatScope").or_else(|| figure.get("chatScope")) {
-        let restricted = Trust::restricted();
-        let direct = if change.get("chatScope").is_some() {
-            change.get("figure").is_none() && change.get("importSource").is_none()
-        } else {
-            figure["record"].is_object() && figure["connector"].is_null()
+    let restricted = Trust::restricted();
+    let direct = change.get("figure").is_none() && change.get("importSource").is_none();
+    let structured = figure["record"].is_object()
+        && figure["connector"].is_null()
+        && figure["record"]["subject"]["reference"] != "local"
+        && !marked(change);
+    let eligible = chat_save(change)
+        && (direct || structured)
+        && stored.as_ref() == Some(&restricted)
+        && passage.as_ref() == Some(&restricted);
+    if marked(change) || marked(figure) {
+        let authored = eligible && chat_marker(if direct { change } else { figure });
+        return RevisionAccess {
+            trust: restricted,
+            visibility: if authored {
+                Visibility::ChatAuthored
+            } else {
+                Visibility::Private
+            },
+            legacy_private: false,
         };
-        let visibility = match marker.as_str() {
-            Some(scope)
-                if direct
-                    && valid_chat_scope(scope)
-                    && chat_save(change)
-                    && stored.as_ref() == Some(&restricted)
-                    && passage.as_ref() == Some(&restricted) =>
-            {
-                ChatAuthored(scope)
-            }
-            _ => Private,
-        };
-        return (restricted, visibility);
     }
     let mut trust = stored.unwrap_or_else(Trust::restricted);
     trust.include(&passage.unwrap_or_else(Trust::restricted));
     let visibility = if trust.origins.contains(&TaintClass::CustomConnection) {
-        Private
+        Visibility::Private
     } else {
-        Public
+        Visibility::Public
     };
-    (trust, visibility)
+    RevisionAccess {
+        trust,
+        visibility,
+        legacy_private: eligible,
+    }
 }
 
 pub(crate) fn parse_pin(raw: &Value) -> Result<Pin> {
@@ -300,19 +327,16 @@ fn transact(
         Operation::Query {
             request,
             desktop,
-            chat_scope,
+            chat,
         } if view == "world" => {
-            if chat_scope
-                .as_deref()
-                .is_some_and(|id| desktop || !valid_chat_scope(id))
-            {
+            if desktop && chat {
                 return Err(Error::Invalid);
             }
             return cache.query(
                 s,
                 d,
                 (head, seq, generation),
-                (desktop, chat_scope),
+                (desktop, chat),
                 request,
                 live,
             );
@@ -353,15 +377,15 @@ fn transact(
                     Some(pin) => s.stored_trust(&pin.object)?,
                     None => None,
                 };
-                let (trust, access) = revision_access(&change, stored, passage);
-                let scope = match access {
-                    Visibility::ChatAuthored(scope) => Some(json!(scope)),
-                    _ => None,
-                };
+                let access = revision_access(&change, stored, passage);
                 if let Some(o) = change.as_object_mut() {
                     o.remove("chatScope");
-                    if let Some(scope) = scope {
-                        o.insert("chatScope".into(), scope);
+                    o.remove("chatAuthored");
+                    o.remove("legacyPrivate");
+                    if access.visibility == Visibility::ChatAuthored {
+                        o.insert("chatAuthored".into(), json!(true));
+                    } else if access.legacy_private {
+                        o.insert("legacyPrivate".into(), json!(true));
                     }
                     o.remove("importSource");
                     if let Some(figure) = o.remove("figure") {
@@ -369,7 +393,7 @@ fn transact(
                     }
                 }
                 changes.push(change);
-                origins.push(trust.origins);
+                origins.push(access.trust.origins);
             }
             if after < seq && changes.is_empty() {
                 return Err(Error::Storage);
@@ -427,8 +451,9 @@ fn transact(
                     reserve(s, d, field(row, "requestId")?, field(row, "fingerprint")?)?;
                 }
                 for change in data["changes"].as_array().ok_or(Error::Invalid)? {
-                    if change.get("chatScope").is_some()
-                        || change["figure"].get("chatScope").is_some()
+                    if marked(change)
+                        || marked(&change["figure"])
+                        || change.get("promoted").is_some()
                         || change["figure"]["record"]["subject"].get("claim").is_some()
                     {
                         return Err(Error::Invalid);
@@ -447,7 +472,7 @@ fn transact(
         }
         Operation::Structured {
             generation: expected,
-            chat_scope,
+            chat,
             input,
             approval,
         } if generation == expected && view == "world" => {
@@ -456,17 +481,12 @@ fn transact(
                 None if input.rank.is_none() => Trust::restricted(),
                 _ => return Err(Error::Invalid),
             };
-            if chat_scope
-                .as_deref()
-                .is_some_and(|id| !valid_chat_scope(id) || input.connector.is_some())
-            {
+            if chat && input.connector.is_some() {
                 return Err(Error::Invalid);
             }
-            let scope = chat_scope.as_deref();
-            let registry = source_claims(s, d, scope, live)?;
-            let batch =
-                crate::ingest::build(&input.raw, &trust, scope.is_none().then_some(s), registry)?;
-            let conflicts = conflicts(s, d, &batch, &trust, scope)?;
+            let registry = source_claims(s, d, chat, live)?;
+            let batch = crate::ingest::build(&input.raw, &trust, (!chat).then_some(s), registry)?;
+            let conflicts = conflicts(s, d, &batch, &trust, chat)?;
             let review = crate::fingerprint(
                 "structured",
                 (
@@ -474,7 +494,7 @@ fn transact(
                     head,
                     generation,
                     &input.connector,
-                    scope,
+                    chat.then_some(true),
                     &batch,
                     &conflicts,
                 ),
@@ -496,7 +516,8 @@ fn transact(
                 }
                 let source = &input.raw[figure.start..figure.end];
                 let edit = &change["edit"];
-                if change.get("chatScope").is_some()
+                if marked(&change)
+                    || change.get("promoted").is_some()
                     || field(edit, "source")? != source
                     || edit["start"] != 0
                     || edit["end"] != source.len()
@@ -533,8 +554,8 @@ fn transact(
                 change["pin"] = json!(pin);
                 change["pin"]["grantEpoch"] = json!(pin.grant_epoch.to_string());
                 change["figure"] = json!({"digest":batch.digest,"connector":input.connector,"record":figure,"review":review});
-                if let Some(scope) = scope {
-                    change["figure"]["chatScope"] = json!(scope);
+                if chat {
+                    change["figure"]["chatAuthored"] = json!(true);
                 }
                 if i == 0 {
                     change["importSource"] = json!(input.raw)
@@ -546,40 +567,50 @@ fn transact(
         }
         Operation::Commit {
             generation: expected,
-            chat_scope,
+            chat,
             stamp: checked,
             mut change,
             fingerprint,
             capture,
             restricted,
+            promote,
         } if generation == expected && stamp(s)? == checked => {
             let edit = &change["edit"];
             let request = field(edit, "requestId")?;
             if fingerprint.len() != 64
-                || change.get("chatScope").is_some()
+                || marked(&change)
+                || change.get("promoted").is_some()
                 || change.get("pin").is_some()
                 || change.get("figure").is_some()
                 || change.get("importSource").is_some()
             {
                 return Err(Error::Invalid);
             }
-            if let Some(scope) = chat_scope.as_deref() {
-                if !valid_chat_scope(scope)
-                    || view != "world"
+            if (chat || promote)
+                && (view != "world"
                     || !restricted
-                    || (edit["op"] != "remove" && !chat_save(&change))
-                {
-                    return Err(Error::Invalid);
-                }
+                    || (edit["op"] != "remove" && !chat_save(&change)))
+            {
+                return Err(Error::Invalid);
             }
-            let required = restricted.then(|| {
-                chat_scope
-                    .as_deref()
-                    .map_or(Visibility::Private, Visibility::ChatAuthored)
+            let required = restricted.then_some(if chat {
+                Visibility::ChatAuthored
+            } else {
+                Visibility::Private
             });
-            let prior = predecessor(edit)?
-                .map(|id| revision_trust(s, d, id, required.as_ref(), edit["op"] == "save"))
-                .transpose()?;
+            let mut promoted_figure = None;
+            let prior = if promote {
+                if chat || edit["op"] != "save" {
+                    return Err(Error::Denied);
+                }
+                promoted_figure =
+                    promote_legacy(s, d, edit, capture.as_ref().ok_or(Error::Invalid)?)?;
+                Some(Trust::restricted())
+            } else {
+                predecessor(edit)?
+                    .map(|id| revision_trust(s, d, id, required.as_ref(), edit["op"] == "save"))
+                    .transpose()?
+            };
             if let Some(capture) = capture {
                 if edit["op"] != "save" {
                     return Err(Error::Invalid);
@@ -606,8 +637,14 @@ fn transact(
                 )?;
                 change["pin"] = json!(pin);
                 change["pin"]["grantEpoch"] = json!(pin.grant_epoch.to_string());
-                if let Some(scope) = &chat_scope {
-                    change["chatScope"] = json!(scope);
+                if promote {
+                    change["promoted"] = json!(true);
+                }
+                if let Some(mut figure) = promoted_figure {
+                    figure["chatAuthored"] = json!(true);
+                    change["figure"] = figure;
+                } else if chat || promote {
+                    change["chatAuthored"] = json!(true);
                 }
             } else if edit["op"] != "remove" {
                 return Err(Error::Invalid);
@@ -680,11 +717,50 @@ fn reserve(s: &Session<'_>, d: &str, id: &str, hash: &str) -> Result<()> {
     Ok(())
 }
 
+// The desktop may republish only the exact selected head, never an edited assertion or a raw batch.
+fn promote_legacy(
+    s: &Session<'_>,
+    d: &str,
+    edit: &Value,
+    capture: &Capture,
+) -> Result<Option<Value>> {
+    let id = field(edit, "previousRevisionId")?;
+    let mut stmt = s.db.prepare(
+        "SELECT body,checksum,origin_taint_json,authority_rank FROM world_revision w
+         WHERE destination=? AND revision=? AND withdrawn=0
+         AND NOT EXISTS (SELECT 1 FROM world_revision n WHERE n.destination=w.destination AND n.predecessor=w.revision)"
+    )?;
+    let mut rows = stmt.query(params![d, id])?;
+    let row = rows.next()?.ok_or(Error::Denied)?;
+    let body: String = row.get(0)?;
+    if digest(body.as_bytes()) != row.get::<_, String>(1)? {
+        return Err(Error::Storage);
+    }
+    let mut previous: Value = serde_json::from_str(&body).map_err(|_| Error::Storage)?;
+    let pin = parse_pin(&previous["pin"])?;
+    s.verify_author_pin(&pin)?;
+    let stored = Trust::stored(row.get::<_, Option<String>>(2)?.as_deref(), row.get(3)?);
+    let access = revision_access(&previous, stored, s.stored_trust(&pin.object)?);
+    if !access.legacy_private
+        || previous["author"] != s.ctx.viewer_id
+        || pin.object.revision != id
+        || pin.selection != capture.selection
+    {
+        return Err(Error::Denied);
+    }
+    previous["edit"]["requestId"] = edit["requestId"].clone();
+    previous["edit"]["previousRevisionId"] = json!(id);
+    if &previous["edit"] != edit {
+        return Err(Error::Divergent);
+    }
+    Ok(previous.get("figure").cloned())
+}
+
 fn revision_trust(
     s: &Session<'_>,
     d: &str,
     id: &str,
-    required: Option<&Visibility<'_>>,
+    required: Option<&Visibility>,
     replacing: bool,
 ) -> Result<Trust> {
     let mut stmt = s.db.prepare(
@@ -707,12 +783,12 @@ fn revision_trust(
         if let Some(required) = required {
             let pin = parse_pin(&previous["pin"])?;
             s.verify_author_pin(&pin)?;
-            let (_, visibility) = revision_access(
+            let access = revision_access(
                 &previous,
                 Some(stored.clone()),
                 s.stored_trust(&pin.object)?,
             );
-            if visibility != *required
+            if access.visibility != *required
                 || stored.rank != Trust::restricted().rank
                 || !stored.origins.contains(&TaintClass::CustomConnection)
             {
@@ -860,36 +936,53 @@ pub(crate) fn numeric(value: &Value) -> Result<String> {
     })
 }
 
+fn visible_figure(
+    s: &Session<'_>,
+    row: &rusqlite::Row<'_>,
+    chat: bool,
+) -> Result<Option<(Value, Trust)>> {
+    let body: String = row.get(0)?;
+    if digest(body.as_bytes()) != row.get::<_, String>(1)? {
+        return Err(Error::Storage);
+    }
+    let change: Value = serde_json::from_str(&body).map_err(|_| Error::Storage)?;
+    if change["author"] != s.ctx.viewer_id
+        || change["edit"]["available"] != true
+        || marked(&change["figure"]) != chat
+    {
+        return Ok(None);
+    }
+    let pin = parse_pin(&change["pin"])?;
+    match s.verify_author_pin(&pin) {
+        Ok(()) => (),
+        Err(Error::Denied | Error::Missing | Error::Unavailable) => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let stored = Trust::stored(row.get::<_, Option<String>>(2)?.as_deref(), row.get(3)?);
+    let access = revision_access(&change, stored, s.stored_trust(&pin.object)?);
+    Ok((!chat || access.visibility == Visibility::ChatAuthored).then_some((change, access.trust)))
+}
+
 fn source_claims(
     s: &Session<'_>,
     d: &str,
-    scope: Option<&str>,
+    chat: bool,
     live: &impl Fn() -> bool,
 ) -> Result<crate::ingest::Registry> {
     let mut registry = crate::ingest::Registry::default();
-    let mut stmt=s.db.prepare("SELECT body,checksum FROM world_revision w
-        WHERE destination=? AND json_extract(body,'$.figure.chatScope') IS ?
+    let mut stmt=s.db.prepare("SELECT body,checksum,origin_taint_json,authority_rank FROM world_revision w
+        WHERE destination=?
         AND json_type(body,'$.figure.record.subject.claim')='object'
         AND NOT EXISTS(SELECT 1 FROM world_revision n WHERE n.destination=w.destination AND n.predecessor=w.revision)
         ORDER BY seq")?;
-    let mut rows = stmt.query(params![d, scope])?;
+    let mut rows = stmt.query([d])?;
     while let Some(row) = rows.next()? {
         if !live() {
             return Err(Error::Denied);
         }
-        let body: String = row.get(0)?;
-        if digest(body.as_bytes()) != row.get::<_, String>(1)? {
-            return Err(Error::Storage);
-        }
-        let change: Value = serde_json::from_str(&body).map_err(|_| Error::Storage)?;
-        if change["author"] != s.ctx.viewer_id || change["edit"]["available"] != true {
+        let Some((change, _)) = visible_figure(s, row, chat)? else {
             continue;
-        }
-        match s.verify_author_pin(&parse_pin(&change["pin"])?) {
-            Ok(()) => (),
-            Err(Error::Denied | Error::Missing | Error::Unavailable) => continue,
-            Err(e) => return Err(e),
-        }
+        };
         let subject = &change["figure"]["record"]["subject"];
         registry.remember(
             field(subject, "assetId")?,
@@ -904,7 +997,7 @@ fn conflicts(
     d: &str,
     batch: &crate::ingest::Batch,
     trust: &Trust,
-    scope: Option<&str>,
+    chat: bool,
 ) -> Result<Vec<Option<crate::belief::Basis>>> {
     use crate::belief::{evaluate, Regime, Witness};
     use std::collections::HashMap;
@@ -922,16 +1015,15 @@ fn conflicts(
     if batch.figures.is_empty() {
         return Ok(vec![]);
     }
-    let mut stmt=s.db.prepare("SELECT body,origin_taint_json,authority_rank FROM world_revision w
-        WHERE destination=? AND json_extract(body,'$.figure.chatScope') IS ? AND json_type(body,'$.figure')='object'
+    let mut stmt=s.db.prepare("SELECT body,checksum,origin_taint_json,authority_rank FROM world_revision w
+        WHERE destination=? AND json_type(body,'$.figure')='object'
         AND NOT EXISTS(SELECT 1 FROM world_revision n WHERE n.destination=w.destination AND n.predecessor=w.revision)")?;
-    let mut rows = stmt.query(params![d, scope])?;
+    let mut rows = stmt.query([d])?;
     while let Some(row) = rows.next()? {
-        let v: Value =
-            serde_json::from_str(&row.get::<_, String>(0)?).map_err(|_| Error::Storage)?;
+        let Some((v, prior)) = visible_figure(s, row, chat)? else {
+            continue;
+        };
         let record = &v["figure"]["record"]["observation"];
-        let prior =
-            Trust::stored_or_restricted(row.get::<_, Option<String>>(1)?.as_deref(), row.get(2)?);
         insert(
             json(&record["measurement"])?,
             numeric(&record["value"])?,
@@ -976,4 +1068,39 @@ fn conflicts(
         out.push(decision);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_visibility_requires_positive_trust_and_a_connectorless_source() {
+        let access =
+            |change: &Value, passage| revision_access(change, Some(Trust::restricted()), passage);
+        let mut change =
+            json!({"edit":{"op":"save","available":true},"figure":{"record":{},"connector":null}});
+        let private = access(&change, Some(Trust::restricted()));
+        assert!(private.legacy_private && private.visibility == Visibility::Private);
+        change["figure"]["chatScope"] = json!("a".repeat(64));
+        assert!(access(&change, Some(Trust::restricted())).visibility == Visibility::ChatAuthored);
+        change["figure"]
+            .as_object_mut()
+            .unwrap()
+            .remove("chatScope");
+        change["figure"]["chatAuthored"] = json!(true);
+        assert!(access(&change, Some(Trust::restricted())).visibility == Visibility::ChatAuthored);
+        assert!(access(&change, None).visibility == Visibility::Private);
+        assert!(
+            revision_access(&change, None, Some(Trust::restricted())).visibility
+                == Visibility::Private
+        );
+        change["figure"]["connector"] = json!("mcp:test");
+        assert!(access(&change, Some(Trust::restricted())).visibility == Visibility::Private);
+        change["figure"]
+            .as_object_mut()
+            .unwrap()
+            .remove("chatAuthored");
+        assert!(!access(&change, Some(Trust::restricted())).legacy_private);
+    }
 }

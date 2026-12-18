@@ -1,3 +1,4 @@
+import type { ChartPlacement } from './chart-placement'
 import type { ScriptResult, ScriptDiagnostic } from './chart-script/contracts'
 import type { StudyInstance, PlotRow } from './chart-compute/model'
 import type { ObjectRef } from './desktop-assets'
@@ -13,6 +14,11 @@ import type { Program } from './rpc-contract/program-params'
 
 export type ChartMode = 'live' | 'batch' | 'fixed'
 export type ChartSummary = {
+  barCount: number
+  hasSelection: boolean
+  selectionId?: string
+  sample?: boolean
+  synthetic?: boolean
   id: string
   name: string
   symbol?: string
@@ -29,6 +35,7 @@ export type ChartSummary = {
   programStatus?: Program['status']
 }
 export type Feed = {
+  synthetic?: boolean
   streamId: string
   seq: number
   received: number
@@ -38,6 +45,7 @@ export type Feed = {
   digest: string
 }
 export type ChartView = {
+  synthetic?: boolean
   name?: string
   symbol?: string
   mode?: ChartMode
@@ -120,6 +128,7 @@ export type ChartStream = Pick<
   | 'resolution'
   | 'source'
   | 'sample'
+  | 'synthetic'
   | 'feed'
 > & {
   count: number
@@ -139,9 +148,14 @@ export type ChartNotice = {
   cursor: number
   tail?: ChartTail
   templateVersion?: number
-  reveal?: { sessionId?: string; revision?: string }
+  reveal?: {
+    reply?: { requestId: string; expiresAt: number }
+    sessionId?: string
+    revision?: string
+  }
 }
 export type ChartResult = {
+  placement?: ChartPlacement
   signals?: string[]
   summaries?: ChartSummary[]
   summary?: ChartSummary

@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { z } from 'zod'
 import { forecastHistory } from '../../../shared/loupist/forecast-history'
 import {
   evolutionEntry,
   type EvolutionEntry,
   type LensPage
 } from '../../../shared/loupist/lens-page'
-import type { LensRequest } from '../../../shared/loupist/lens-request'
+import {
+  forecastInput,
+  evolutionInput,
+  type LensRequest
+} from '../../../shared/loupist/lens-request'
 import { requireThat } from '../contract'
 import { citationRefs } from './guards'
 import { pickDraft } from './page-input'
@@ -58,13 +61,8 @@ export function readForecasts(
   desktop: boolean,
   request: LensRequest
 ) {
-  requireThat(head.kind === 'thesis' && !head.archived, 'missing')
-  const { asOf, brief } = z
-    .strictObject({
-      asOf: z.iso.datetime({ offset: true }).optional(),
-      brief: z.boolean().optional()
-    })
-    .parse(request.input ?? {})
+  requireThat(head.kind === 'thesis' && !head.archived, 'forecast_not_found')
+  const { asOf, brief } = forecastInput.parse(request.input ?? {})
   const now = asOf ? Date.parse(asOf) : Date.now()
   requireThat(now <= Date.now(), 'invalid_range')
   return forecastHistory(
@@ -119,7 +117,7 @@ function validatePrediction(lib: LensLibrary, item: EvolutionEntry, entries: Evo
     return
   }
   const original = entries.find((e) => e.id === p.forecastId)?.prediction
-  requireThat(original?.kind === 'forecast', 'missing')
+  requireThat(original?.kind === 'forecast', 'forecast_not_found')
   const latest = entries.findLast(
     ({ prediction: old }) => old?.kind === 'review' && old.forecastId === p.forecastId
   )
@@ -141,14 +139,7 @@ export function addEvolution(
   actor: 'user' | 'agent',
   input: LensRequest['input']
 ) {
-  const entry = evolutionEntry
-    .pick({ summary: true, citationIds: true, prediction: true, revision: true })
-    .extend({ citationIds: evolutionEntry.shape.citationIds.max(128) })
-    .parse({
-      citationIds: [],
-      ...input,
-      ...(input?.prediction === undefined && { revision: head.revision })
-    })
+  const entry = evolutionInput.parse(input)
   const refs = citationRefs(pickDraft(head, actor === 'user').body)
   requireThat(
     entry.citationIds.every((c) => refs.includes(c)),
@@ -156,6 +147,7 @@ export function addEvolution(
   )
   const item = evolutionEntry.parse({
     ...entry,
+    revision: entry.prediction ? entry.revision : head.revision,
     id: randomUUID(),
     pageId: head.id,
     author: actor,
@@ -182,7 +174,7 @@ export function addEvolution(
       requireThat(
         entries.some((e) => e.id === p.forecastId) &&
           (!p.replaces || entries.some((e) => e.id === p.replaces)),
-        'missing'
+        'forecast_not_found'
       )
     }
     validatePrediction(

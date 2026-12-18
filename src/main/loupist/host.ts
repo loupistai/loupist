@@ -116,14 +116,11 @@ function bind(
     if ('program' in req) {
       return programs.request(req, ctx)
     }
-    if ('lens' in req) {
-      return chatKnowledgeHost.dispatchRpc(LensParams.parse(req), ctx)
+    if ('lens' in req || 'verb' in req || 'input' in req) {
+      return chatKnowledgeHost.dispatchRpc(req, ctx)
     }
-    if (PortfolioParams.safeParse(req).success) {
-      const { a, target } = await resolve(req.selector, undefined, ctx)
-      return target.dispatch(req, a, ctx)
-    }
-    return chatKnowledgeHost.dispatchRpc(KnowledgeParams.parse(req), ctx)
+    const { a, target } = await resolve(req.selector, undefined, ctx)
+    return target.dispatch(req, a, ctx)
   })
 
   const uncommit = onKnowledgeCommit((scope) => {

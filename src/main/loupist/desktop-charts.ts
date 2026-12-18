@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { workspaceObjectPlacement, type ChartPlacement } from '../../shared/chart-placement'
 import { translateMain } from '../i18n/main-i18n'
 import { ChartParams, type ChartRequest } from '../../shared/rpc-contract/chart-params'
 import type { Program } from '../../shared/rpc-contract/program-params'
@@ -38,6 +40,46 @@ export function bindDesktopCharts(
   const { profile, profileDirectory: directory } = active
   const charts = profileStorage(directory)
   const signals = createChartSignals(state)
+  const pending = new Map<string, (result: ChartPlacement) => void>()
+  ipcMain.handle('assets:chartPlacement', (event, id: unknown, input: unknown) => {
+    if (typeof id !== 'string' || !trusted(event) || !pending.has(id)) {
+      return
+    }
+    const parsed = workspaceObjectPlacement.safeParse(input)
+    if (parsed.success) {
+      pending.get(id)?.(parsed.data)
+    }
+  })
+
+  function reveal(notice: ChartNotice, sessionId?: string, revision?: string) {
+    return new Promise<ChartPlacement>((resolve) => {
+      const sender = mainWindowWebContents()
+      if (!sender || sender.isDestroyed()) {
+        resolve({ status: 'unavailable', reason: 'no-renderer' })
+        return
+      }
+      const requestId = randomUUID()
+      const expiresAt = Date.now() + 1500
+      const finish = (result: ChartPlacement) => {
+        clearTimeout(timeout)
+        pending.delete(requestId)
+        resolve(result)
+      }
+      const timeout = setTimeout(
+        () => finish({ status: 'unavailable', reason: 'no-response' }),
+        1500
+      )
+      pending.set(requestId, finish)
+      try {
+        sender.send('assets:chartChanged', {
+          ...notice,
+          reveal: { reply: { requestId, expiresAt }, sessionId, revision }
+        })
+      } catch {
+        finish({ status: 'unavailable', reason: 'no-renderer' })
+      }
+    })
+  }
   const chart = async (
     request: ChartRequest,
     author: 'user' | 'agent',
@@ -154,12 +196,14 @@ export function bindDesktopCharts(
         templateVersion:
           command.action === 'template-save' || command.action === 'template-delete'
             ? result.state?.templateVersion
-            : undefined,
-        ...(command.action === 'open' && author === 'agent'
-          ? { reveal: { sessionId: command.sessionId, revision: command.revision } }
-          : {})
+            : undefined
       }
-      publishChart(notice)
+      if (command.action === 'open' && author === 'agent') {
+        result.placement = await reveal(notice, command.sessionId, command.revision)
+        requireThat(current(), 'Workspace unavailable')
+      } else {
+        publishChart(notice)
+      }
     }
     return { ...result, scopeKey: scope }
   }
@@ -172,5 +216,9 @@ export function bindDesktopCharts(
   return () => {
     removeCharts()
     ipcMain.removeHandler('assets:chart')
+    ipcMain.removeHandler('assets:chartPlacement')
+    for (const finish of pending.values()) {
+      finish({ status: 'unavailable', reason: 'no-renderer' })
+    }
   }
 }

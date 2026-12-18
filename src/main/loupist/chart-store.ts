@@ -17,14 +17,14 @@ import {
 } from './chart-layout'
 import { isScriptCommand, isScriptWrite, scriptCommand } from './chart-script'
 import { retainScriptVersions, scriptHash, scriptVersion } from './chart-script-store'
-import { studyNames } from './chart-receipt'
+import { chartStream } from './chart-receipt'
 import { chartTail } from './chart-feed'
 import { advanceChartSignals } from './chart-signals'
 import { requireThat } from './contract'
 import { chartSummary } from './chart-summary'
 import { update, view } from './chart-commands'
 import type { StoredChart } from './chart-drawings'
-import { saveChart, deleteChart, listCharts, readChart } from './chart-directory'
+import { saveChart, deleteChart, listCharts, readChart, chartSummaries } from './chart-directory'
 
 export class ChartStore {
   private db: Database
@@ -41,6 +41,11 @@ export class ChartStore {
   }
   close() {
     this.db.close()
+  }
+  watchCharts(scope: string, ids: string[]) {
+    return chartSummaries(this.db, scope, ids).filter(
+      (chart) => !chart.sample && chart.barCount > 0
+    )
   }
   run(
     scope: string,
@@ -73,7 +78,7 @@ export class ChartStore {
       c.action === 'study-values' ||
       c.action === 'compare' ||
       (isScriptCommand(c) && !isScriptWrite(c)) ||
-      (c.action === 'open' && c.revision)
+      c.action === 'open'
     this.db.exec(read ? 'BEGIN' : 'BEGIN IMMEDIATE')
     try {
       const version = this.db.pragma('data_version', { simple: true })
@@ -137,12 +142,19 @@ export class ChartStore {
             : {})
         }
       }
+      if (c.action === 'open' || (c.action === 'read-selection' && author === 'agent')) {
+        requireThat(!isNew, 'Unknown chart')
+      }
       if (
+        c.action === 'open' ||
         c.action === 'study-list' ||
         c.action === 'study-values' ||
         c.action === 'read-selection'
       ) {
         const display = view(state, state.tf, author)
+        if (c.action === 'open') {
+          return { objects: [], state: display, summary: chartSummary(display) }
+        }
         if (c.action === 'read-selection') {
           return {
             objects: [],
@@ -245,49 +257,17 @@ export class ChartStore {
       this.db.exec('COMMIT')
       this.hot = { scope, state: next, version }
       if (c.action === 'stream') {
-        const {
-          objectRef,
-          cursor,
-          revision,
-          layoutRevision,
-          tf,
-          resolution,
-          source,
-          sample,
-          feed,
-          bars,
-          selection
-        } = result
-        const coverage = chartCoverage(bars)
+        const coverage = chartCoverage(result.bars)
         const tail =
           state.resolution === next.resolution
-            ? chartTail(view(state, tf), result, c, coverage)
+            ? chartTail(view(state, result.tf), result, c, coverage)
             : undefined
         return {
           objects: [],
           state: result,
           signals,
           summary,
-          stream: {
-            mode: result.mode,
-            resolutions: result.resolutions,
-            feedResolution: result.feedResolution,
-            objectRef,
-            cursor,
-            revision,
-            layoutRevision,
-            tf,
-            resolution,
-            source,
-            sample,
-            feed,
-            count: bars.length,
-            last: bars.at(-1),
-            coverage,
-            ...studyNames(result, coverage),
-            selectionId: selection?.id,
-            tail
-          }
+          stream: chartStream(result, coverage, tail)
         }
       }
       return { objects: [], state: { ...result, ...saved }, script, summary, signals }

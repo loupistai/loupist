@@ -202,6 +202,8 @@ impl From<Error> for Failure {
             Error::Invalid => Self::Invalid,
             Error::Unsupported => Self::Unsupported,
             Error::Missing => Self::Missing,
+            Error::EntityNotFound => Self::EntityNotFound,
+            Error::CommunityNotFound => Self::CommunityNotFound,
             Error::Unconfirmed => Self::Unconfirmed,
             Error::ReviewConflict => Self::Stale,
             Error::RequestConflict | Error::DraftConflict | Error::HeadConflict => Self::Conflict,

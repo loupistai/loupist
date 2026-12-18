@@ -5,14 +5,12 @@ import { publishChart } from './desktop-charts'
 import { chartScope } from './investment-storage'
 import { requireThat } from './contract'
 import { isLensLookup } from './context/knowledge-access-policy'
-import { importWorld, initializeWorld } from './world/publisher'
+import { importWorld, initializeWorld, promoteWorld } from './world/publisher'
 import type { RpcContext } from '../runtime/rpc/core'
-import {
-  KnowledgeParams,
-  PortfolioParams,
-  type KnowledgeRequest,
-  type LensWorkspaceRequest,
-  type PortfolioRequest
+import type {
+  KnowledgeRequest,
+  LensWorkspaceRequest,
+  PortfolioRequest
 } from '../../shared/rpc-contract/loupist-params'
 import type { Access as WorkspaceStatus, Domain } from '../../shared/loupist/bridge'
 import {
@@ -93,14 +91,14 @@ export function createWorkspaceRoom(
     passive?: true
   ) {
     const guarded = desktopReader({ ...access, current: live }, lifetime)
-    const chatScope = session ? scope : undefined
+    const chat = !!session
     if (req.action === 'ingest') {
       requireThat(!desktop, 'denied')
       return imports.run(
         req,
         (input, requestId) =>
           guarded('world', (context) =>
-            importWorld(context, { input, requestId, chatScope, immediate: true })
+            importWorld(context, { input, requestId, chat, immediate: true })
           ),
         live
       )
@@ -110,7 +108,7 @@ export function createWorkspaceRoom(
       req,
       undefined,
       desktop,
-      chatScope,
+      chat,
       passive
     )
     if (desktop && req.verb === 'configure') {
@@ -124,7 +122,6 @@ export function createWorkspaceRoom(
     a: Access,
     ctx?: RpcContext
   ) {
-    const parsed = PortfolioParams.safeParse(req)
     const caller = ctx?.orchestrationCaller
     const cross = !!a.session && caller?.kind !== 'peer' && caller?.workspaceId !== workspace
     const live = ctx?.signal ? AbortSignal.any([signal, ctx.signal]) : signal
@@ -162,26 +159,27 @@ export function createWorkspaceRoom(
     if (!ctx && needsFocus(req)) {
       focused()
     }
-    const result = parsed.success
-      ? await portfolio(
-          storage,
-          project,
-          parsed.data,
-          {
-            current: valid,
-            workspace: scope,
-            signal: live
-          },
-          (receipt) => bookChange(receipt, parsed.data)
-        )
-      : await knowledge(
-          KnowledgeParams.parse(req),
-          valid,
-          live,
-          !ctx,
-          ctx && a.scope === scope && a.sessionAuthenticated() ? a.session : undefined,
-          cross || undefined
-        )
+    const result =
+      'verb' in req || 'input' in req
+        ? await knowledge(
+            req,
+            valid,
+            live,
+            !ctx,
+            ctx && a.scope === scope && a.sessionAuthenticated() ? a.session : undefined,
+            cross || undefined
+          )
+        : await portfolio(
+            storage,
+            project,
+            req,
+            {
+              current: valid,
+              workspace: scope,
+              signal: live
+            },
+            (receipt) => bookChange(receipt, req)
+          )
     requireThat(valid(), 'denied')
     return result
   }
@@ -190,6 +188,10 @@ export function createWorkspaceRoom(
     const { domain, action, id } = input
     if (action !== 'access') {
       focused()
+    }
+    if (action === 'promoteWorld') {
+      requireThat(domain === 'knowledge' && id && /^[0-9a-f]{64}$/.test(id), 'denied')
+      await editor('world', (context) => promoteWorld(context, id, focused))
     }
     if (action === 'initializeWorld') {
       requireThat(domain === 'knowledge', 'denied')

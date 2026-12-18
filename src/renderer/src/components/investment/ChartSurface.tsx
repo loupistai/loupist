@@ -237,6 +237,11 @@ export function ChartSurface({
         </p>
       )}
       <div className="flex flex-wrap items-center">
+        {data.synthetic && (
+          <Badge variant="compactOutline" className="ml-3">
+            {t('investment.chart.syntheticData', 'Synthetic data')}
+          </Badge>
+        )}
         {!table && layout.series === 'heikin' && (
           <Badge variant="compactOutline" className="ml-3">
             {t('investment.chart.synthetic', 'Heikin Ashi · Synthetic candles, raw OHLC')}

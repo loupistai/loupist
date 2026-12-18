@@ -44,6 +44,10 @@ pub enum Error {
     Invalid,
     #[error("draft or revision not found")]
     Missing,
+    #[error("entity_not_found")]
+    EntityNotFound,
+    #[error("community_not_found")]
+    CommunityNotFound,
     #[error("draft changed")]
     DraftConflict,
     #[error("current revision changed")]

@@ -8,7 +8,6 @@ import type {
 import { key, requireThat } from '../contract'
 import type { WorldContext } from '../desktop-knowledge-graph'
 import { createExtractionQueue, type Extraction } from './extraction-queue'
-import { mentionsEndpoints } from '../world/relationship'
 import { binding } from './binding'
 import {
   processingDigest,
@@ -255,8 +254,8 @@ export function createWorldProcessor(
         await current()
         check()
         received = true
-        const triple = proposal(runId, text)
-        if (triple && mentionsEndpoints(selected, triple)) {
+        const triple = proposal(runId, text, selected)
+        if (triple) {
           resultHash = key('processing.proposal', triple)
           draft = deliver(JSON.stringify(triple), signal)
           requireThat(!(draft instanceof Promise) && draft !== undefined, 'invalid')

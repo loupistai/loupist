@@ -160,7 +160,8 @@ function routeObject(
       ref = {
         kind: link.kind,
         objectId: link.id ?? link.kind,
-        viewId: link.id ? 'entity' : link.graph ? 'graph' : undefined
+        viewId: link.id ? 'entity' : undefined,
+        ...(link.graph && { graph: true })
       }
       break
     case 'lens': {

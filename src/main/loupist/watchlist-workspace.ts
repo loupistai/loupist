@@ -1,3 +1,4 @@
+import { profileStorage } from './storage/client'
 import { resolveWatchOwner } from './watchlist-owner'
 import { registerInvestmentControl, runWatchCommand } from './watchlist-control'
 import { requireThat } from './contract'
@@ -58,13 +59,14 @@ export function bindWorkspaceAssets(
       : 'catalog'
     const chart =
       binding && chartScope(scope, binding.workspace, binding.instance, binding.directory)
-    return assets.connect({
+    const session = assets.connect({
       scope,
       quotes: chart ? (entries) => quotes.snapshot(chart, entries) : undefined,
       signal: controller.signal,
       current: () => attached() && (!binding || binding.current()),
       close
     })
+    return session && { ...session, chartScope: chart }
   }
   const unregister = registerInvestmentControl(async (command) => {
     const controller = new AbortController()
@@ -76,7 +78,10 @@ export function bindWorkspaceAssets(
     )
     requireThat(session, 'Investment service unavailable')
     try {
-      return await runWatchCommand(session, command)
+      return await runWatchCommand(session, command, (ids) => {
+        requireThat(session.chartScope, 'Workspace unavailable')
+        return profileStorage(directory).watchCharts(session.chartScope, ids, session.current)
+      })
     } finally {
       session.close()
     }

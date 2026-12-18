@@ -137,6 +137,7 @@
       "noLightweight": "No lightweight model is available from a connected account. You can still add records directly."
     },
     "chart": {
+      "syntheticData": "Synthetic data",
       "actions": "Actions for {{name}}",
       "rename": "Rename chart",
       "delete": "Delete chart",
@@ -591,6 +592,12 @@
       "restoreHistoryDetail": "Loupist will recheck saved sources under current permissions. Other eligible workspaces in this project can see the history and drafts. Authorized CLI and chat sessions can also read published records."
     },
     "worldCanvas": {
+      "legacyPrivate": "Legacy · hidden from chats",
+      "shareFact": "Share with project chats",
+      "confirmShare": "Share this fact with project chats?",
+      "shareWarning": "Chats with Knowledge on in this project will be able to read the fact and its source excerpt. World will keep the original version private.",
+      "sharedFact": "Shared with project chats",
+      "shareFailed": "Could not share this fact. Refresh World and try again.",
       "grouping": "Node grouping",
       "allNodes": "All nodes",
       "grouped": "Grouped",

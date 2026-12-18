@@ -146,7 +146,7 @@ nativeTest(
         },
         undefined,
         false,
-        'b'.repeat(64)
+        true
       )
       expect(saved).toMatchObject({ status: 'committed' })
       expect(sent).toEqual(['Aster', 'Delta'])

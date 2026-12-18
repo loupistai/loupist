@@ -21,7 +21,7 @@ export async function worldHits(
   access: Access,
   signal: AbortSignal,
   desktop: boolean,
-  chatScope?: string
+  chat?: boolean
 ) {
   requireThat(access.current() && !signal.aborted, 'denied')
   try {
@@ -33,14 +33,14 @@ export async function worldHits(
     throw error
   }
   const workspace = await import('../workspace-access')
-  return authorizedWorldHits(workspace.desktopReader(access, signal), signal, desktop, chatScope)
+  return authorizedWorldHits(workspace.desktopReader(access, signal), signal, desktop, chat)
 }
 
 export async function authorizedWorldHits(
   reader: ReturnType<typeof desktopReader>,
   signal: AbortSignal,
   desktop: boolean,
-  chatScope?: string
+  chat?: boolean
 ) {
   return reader('world', async (ctx) => {
     const rows: WorldHit[] = []
@@ -54,7 +54,7 @@ export async function authorizedWorldHits(
           scope: ctx.scope,
           purpose: 'graph',
           passive: true,
-          retrieval: { request, desktop, chatScope }
+          retrieval: { request, desktop, chat }
         },
         signal
       )

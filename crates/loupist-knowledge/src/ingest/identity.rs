@@ -134,8 +134,8 @@ impl Claim {
 
     pub(super) fn parse(row: &Row) -> Resolution<Self> {
         for v in FIELDS.iter().filter_map(|k| row.get(k)) {
-            if text(v).is_err() || v.len() > 96 || v.contains(['\u{2028}', '\u{2029}']) {
-                return Err("Use trimmed, single-line identity fields up to 96 UTF-8 bytes.");
+            if text(v).is_err() || v.contains(['\u{2028}', '\u{2029}']) {
+                return Err("Use trimmed, single-line identity fields up to 256 UTF-8 bytes.");
             }
         }
         let get = |k| row.get(k).unwrap_or_default();

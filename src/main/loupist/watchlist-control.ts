@@ -1,3 +1,4 @@
+import type { ChartSummary } from '../../shared/chart'
 import { chartLink } from '../../shared/loupist/object-link'
 import { watchChartId } from '../../shared/watch-listing'
 import { randomUUID } from 'node:crypto'
@@ -24,7 +25,11 @@ export async function runInvestmentRequest(request: InvestmentRequest) {
   return control(request)
 }
 
-export async function runWatchCommand(session: Session, command: InvestmentRequest) {
+export async function runWatchCommand(
+  session: Session,
+  command: InvestmentRequest,
+  readCharts: (ids: string[]) => Promise<Map<string, ChartSummary>>
+) {
   const { grantId } = session
   const requestId = 'requestId' in command ? command.requestId : randomUUID()
   if (command.action === 'search') {
@@ -72,6 +77,8 @@ export async function runWatchCommand(session: Session, command: InvestmentReque
   )
   requireThat(result?.action === 'list', 'Watchlist unavailable or entry missing')
   const { cursor, objectRef, revision, entries } = result
+  const charts = entries.length ? await readCharts(entries.map(watchChartId)) : undefined
+  requireThat(session.current(), 'Workspace unavailable')
   return {
     cursor,
     objectRef,
@@ -79,12 +86,16 @@ export async function runWatchCommand(session: Session, command: InvestmentReque
     requestId: result.requestId,
     entries: entries.map((entry) => {
       const chartId = watchChartId(entry)
+      const chart = charts?.get(chartId)
       return {
         ...entry,
         entityRef: watchEntityRef(entry),
         chartId,
         link: `loupist:watchlist/${entry.id}`,
-        chartLink: chartLink(chartId)
+        hasChart: !!chart,
+        barCount: chart?.barCount ?? 0,
+        synthetic: chart?.synthetic,
+        chartLink: chart && chartLink(chartId)
       }
     })
   }

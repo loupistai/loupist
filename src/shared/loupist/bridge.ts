@@ -36,7 +36,7 @@ export type ChatKnowledgeState = {
 }
 export type Control = {
   selector: string
-  action: 'initializeWorld' | 'access' | 'accept' | 'reject'
+  action: 'initializeWorld' | 'promoteWorld' | 'access' | 'accept' | 'reject'
   domain: Domain
   id?: string
 }

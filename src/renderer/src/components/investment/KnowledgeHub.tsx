@@ -54,7 +54,7 @@ export function KnowledgeHub({
   const [lensSeed, setLensSeed] = useState(saved?.seed ?? null)
   const [prefs, setPrefs] = useInvestmentViewPrefs(KNOWLEDGE_PREFS_KEY, DEFAULT_KNOWLEDGE_PREFS)
   const [reopened, reopen] = useReducer((n) => n + 1, 0)
-  const [forceGraph, setForceGraph] = useState(initialGraph)
+  const [forceGraph, setForceGraph] = useState(saved?.forceGraph ?? initialGraph)
   const [worldState, dispatchWorld] = useReducer(
     worldExplorerReducer,
     saved?.world ?? INITIAL_WORLD_EXPLORER_STATE,
@@ -92,20 +92,22 @@ export function KnowledgeHub({
     if (tab === 'lens' && initialPageId) {
       return onWorkspaceObjectReopen(tabId, reopen)
     }
-    if (tab === 'world' && initialEntityId) {
+    if (tab === 'world') {
       return onWorkspaceObjectReopen(tabId, () => {
         dispatchWorld({ type: 'resetFilters' })
-        dispatchWorld({ type: 'focusEntity', id: initialEntityId, label: initialEntityId })
-        setForceGraph(initialGraph)
+        if (initialEntityId) {
+          dispatchWorld({ type: 'focusEntity', id: initialEntityId, label: initialEntityId })
+        }
+        setForceGraph(true)
       })
     }
     return undefined
-  }, [tab, tabId, initialPageId, initialEntityId, initialGraph])
+  }, [tab, tabId, initialPageId, initialEntityId])
   useLayoutEffect(() => {
     if (tab === 'world' && tabId) {
-      rememberKnowledgeTab(scope, tabId, { world: worldState })
+      rememberKnowledgeTab(scope, tabId, { world: worldState, forceGraph })
     }
-  }, [tab, scope, tabId, worldState])
+  }, [tab, scope, tabId, worldState, forceGraph])
   const request = useLensCall(model.scope.workspace)
   const settings = t('investment.knowledgeHub.settings', 'Knowledge settings')
   const actions = (

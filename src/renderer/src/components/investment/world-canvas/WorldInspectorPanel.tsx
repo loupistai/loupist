@@ -79,8 +79,13 @@ export function WorldInspectorPanel({
       {...props}
       viewModel={viewModel}
       lastDeleted={factActions.lastDeleted}
-      deletingId={factActions.deletingId}
+      pendingId={factActions.pendingId}
       restoring={factActions.restoring}
+      onPromote={
+        model.scope.host === 'local' && model.scope.kind === 'project'
+          ? factActions.promoteFact
+          : undefined
+      }
       onDeleteFact={
         model.scope.host === 'local' ? (hit) => void factActions.deleteFact(hit) : undefined
       }
@@ -102,8 +107,9 @@ function InspectorDetail({
   detailLoading,
   loadMoreDetails,
   lastDeleted,
-  deletingId,
+  pendingId,
   restoring,
+  onPromote,
   onDeleteFact,
   onUndoDelete,
   onDismissUndo,
@@ -112,8 +118,9 @@ function InspectorDetail({
   onCompareInLens
 }: InspectorProps & {
   lastDeleted: LastDeletedWorldFact | null
-  deletingId: string | null
+  pendingId: string | null
   restoring: boolean
+  onPromote?: (hit: WorldHit, details: React.ReactNode) => void
   onDeleteFact?: (hit: WorldHit) => void
   onUndoDelete: () => void
   onDismissUndo: () => void
@@ -124,7 +131,7 @@ function InspectorDetail({
   const sources = groupEvidence(viewModel.evidenceHits)
   const visibleEvidence = expanded ? sources : sources.slice(0, 20)
   const remaining = sources.length - visibleEvidence.length
-  const witnessProps = { scope: model.scope, display, onDelete: onDeleteFact, deletingId }
+  const witnessProps = { scope: model.scope, display, onPromote, onDelete: onDeleteFact, pendingId }
 
   const communityId = viewModel.communityId
   const chartSymbol = viewModel.chartSymbol

@@ -234,6 +234,13 @@ export class StorageClient {
     }
     return books
   }
+  async watchCharts(scope: string, ids: string[], current: () => boolean) {
+    const { chart } = await this.profile.call({ op: 'watchCharts', scope, ids }, current)
+    if (!chart?.summaries) {
+      throw new Error('Chart unavailable')
+    }
+    return new Map(chart.summaries.map((row) => [row.id, row]))
+  }
   async chart(
     scope: string,
     request: ChartRequest,

@@ -1,3 +1,5 @@
+import { fixture, nativeTest } from '../cold-profile.test-fixture'
+import { importWorld } from '../world/publisher'
 import { builtin } from '../knowledge/builtin'
 import { createRequire } from 'node:module'
 import { createHash } from 'node:crypto'
@@ -7,7 +9,7 @@ import { WorldBindingAdapter } from '../knowledge/world-binding-adapter'
 import { encodeWorldBundle, importWorldBundle, listWorldImports } from '../knowledge/world-exchange'
 import { importPreview } from '../../../shared/loupist/import'
 import { worldPage, type WorldQuery } from '../../../shared/loupist/world-query'
-import { projectWorld } from '../knowledge/world-binding-snapshot'
+import { authorizedWorldHits, projectWorld } from '../knowledge/world-binding-snapshot'
 import { replay } from '../world/history'
 import { reviewedChanges } from '../world/structured'
 import { randomUUID } from 'node:crypto'
@@ -289,44 +291,47 @@ it.skipIf(!binary)(
 
 const selector = 'id:folder:synthetic'
 const notify = () => {}
-it('commits price CSV and JSON once across retries with no World store', async () => {
-  const directory = await mkdtemp(join(root, 'prices-'))
-  const storage = open(directory)
-  const published: string[] = []
-  const queue = importQueue(storage, scope, notify, (state) => published.push(state.objectRef.id))
-  const run = (input: string, requestId: string) =>
-    queue.run(
-      { selector, requestId, action: 'ingest', input },
-      async () => {
-        throw new Error('World unavailable')
-      },
-      live
-    )
-  try {
-    for (const input of [
-      'symbol,date,close\nABC,2025-01-01,42',
-      '[{"symbol":"ABC","date":"2025-01-01","last":42}]'
-    ]) {
-      const requestId = randomUUID()
-      const ticket = await run(input, requestId)
-      for (let retry = 0; retry < 9; retry++) {
+nativeTest(
+  'keeps native price imports out of World and replays the saved chart receipt',
+  async () => {
+    const { directory, start, prepare, close } = fixture()
+    try {
+      await prepare()
+      const ctx = start()
+      const storage = open(directory)
+      const queue = importQueue(storage, scope, notify)
+      const run = (input: string, requestId: string) =>
+        queue.run(
+          { selector, requestId, action: 'ingest', input },
+          (data, id) => importWorld(ctx, { input: data, requestId: id, immediate: true }),
+          live
+        )
+      for (const input of [
+        'symbol,date,close\nABC,2025-01-01,42',
+        '[{"symbol":"ABC","date":"2025-01-01","last":42}]'
+      ]) {
+        const requestId = randomUUID()
+        const ticket = await run(input, requestId)
         expect(await run(input, requestId)).toEqual(ticket)
+        await expect(run('other', requestId)).rejects.toThrow('request_conflict')
+        if (!('chartId' in ticket) || typeof ticket.chartId !== 'string') {
+          throw new Error('missing chart receipt')
+        }
+        const saved = await storage.chart(
+          scope,
+          { selector, objectId: ticket.chartId, command: { action: 'open' } },
+          'user',
+          live
+        )
+        expect(saved.state?.bars).toEqual([{ timestamp: 1735689600000, close: 42 }])
       }
-      await expect(run('other', requestId)).rejects.toThrow('request_conflict')
-      expect(published.length).toBe(input.startsWith('[') ? 2 : 1)
-      expect(ticket).toMatchObject({ status: 'committed', chartId: published.at(-1) })
-      const saved = await storage.chart(
-        scope,
-        { selector, objectId: published.at(-1)!, command: { action: 'open' } },
-        'user',
-        live
-      )
-      expect(saved.state?.bars).toMatchObject([{ timestamp: 1735689600000, close: 42 }])
+      expect(await authorizedWorldHits((_view, fn) => fn(ctx), ctx.signal, true)).toEqual([])
+    } finally {
+      await retireStorage(directory)
+      await close()
     }
-  } finally {
-    await retireStorage(directory)
   }
-})
+)
 
 it('rejects a cancelled discard before writing the research queue', async () => {
   const directory = await mkdtemp(join(root, 'discard-'))

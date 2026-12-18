@@ -53,6 +53,17 @@ export type PortfolioReceipt = {
   objectRef: string
   mode?: BookInfo['mode']
   status: 'committed' | 'proposed' | 'discarded' | 'approval_required' | 'resnapshot_required'
+  committedUs?: number
+  reason?:
+    | 'initial_snapshot_required'
+    | 'stream_mismatch'
+    | 'sequence_gap'
+    | 'stale_book'
+    | 'timestamp_regression'
+  currentRevision?: number
+  currentStream?: string
+  currentSeq?: number
+  expectedKind?: 'snapshot'
   proposalId?: string
   proposalStatus?: 'pending' | 'superseded' | 'closed'
 }

@@ -33,6 +33,7 @@ export function applyFrames(state: ChartState, batch: Batch, now: number): Chart
     digest,
     received: now,
     reconnecting: false,
+    synthetic: state.synthetic,
     quote: prev?.quote,
     lastTick: prev?.lastTick
   }

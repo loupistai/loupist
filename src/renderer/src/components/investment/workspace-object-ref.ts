@@ -21,6 +21,7 @@ export type WorkspaceObjectRef = {
   revision?: string
   label?: string
   viewId?: string
+  graph?: true
   sampleId?: string
 }
 
@@ -52,7 +53,12 @@ function isDefaultSingletonRef(ref: WorkspaceObjectRef): InvestmentView | null {
   }
   const matchesSingletonId =
     ref.objectId === ref.kind || (ref.kind === 'watchlist' && ref.objectId === 'watch')
-  if (!matchesSingletonId || ref.revision || ref.viewId || ref.sampleId) {
+  if (
+    !matchesSingletonId ||
+    ref.revision ||
+    (ref.viewId && !(ref.kind === 'world' && ref.viewId === 'graph')) ||
+    ref.sampleId
+  ) {
     return null
   }
   return legacy
@@ -164,7 +170,17 @@ export function parseInvestmentEntityId(entityId: string): ParsedInvestmentEntit
         kind: objectKind,
         objectId,
         ...(typeof revision === 'string' && revision ? { revision } : {}),
-        ...(typeof viewId === 'string' && viewId ? { viewId } : {}),
+        ...(typeof viewId === 'string' &&
+        viewId &&
+        !(
+          objectKind === 'world' &&
+          objectId === 'world' &&
+          viewId === 'graph' &&
+          !revision &&
+          !sampleId
+        )
+          ? { viewId }
+          : {}),
         ...(typeof sampleId === 'string' && sampleId ? { sampleId } : {})
       },
       ...(SINGLETON_TO_LEGACY_VIEW[objectKind]
@@ -184,11 +200,32 @@ export function isPortfolioDestination(ref: WorkspaceObjectRef): boolean {
   )
 }
 
+export function isWorldDestination(ref: WorkspaceObjectRef): boolean {
+  return (
+    ref.kind === 'world' &&
+    !ref.revision &&
+    !ref.sampleId &&
+    (ref.viewId === 'entity' || (!ref.viewId && ref.objectId === 'world'))
+  )
+}
+
+export function isWorldTab(scope: InvestmentScope, entityId: string): boolean {
+  return matchesTab(scope, entityId, isWorldDestination)
+}
+
 export function isPortfolioTab(scope: InvestmentScope, entityId: string): boolean {
+  return matchesTab(scope, entityId, isPortfolioDestination)
+}
+
+function matchesTab(
+  scope: InvestmentScope,
+  entityId: string,
+  matches: (ref: WorkspaceObjectRef) => boolean
+): boolean {
   const parsed = parseInvestmentEntityId(entityId)
   return (
     !!parsed &&
-    isPortfolioDestination(parsed.ref) &&
+    matches(parsed.ref) &&
     parsed.host === scope.host &&
     parsed.ownerKind === scope.kind &&
     parsed.owner === scope.owner &&

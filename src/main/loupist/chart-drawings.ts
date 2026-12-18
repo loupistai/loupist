@@ -18,7 +18,7 @@ type Edit = Extract<
 type Change = { drop: string[]; put: Drawing[] }
 type Stack = { undo: Change[]; redo: Change[] }
 type History = Record<Actor, Stack> & { order: string[]; dismissed: string[] }
-export type ChartSeries = Pick<ChartState, 'bars' | 'source' | 'events'>
+export type ChartSeries = Pick<ChartState, 'bars' | 'source' | 'events' | 'synthetic'>
 export type StoredChart = ChartState & {
   drawingHistory?: History
   series?: Partial<Record<Timeframe, ChartSeries>>

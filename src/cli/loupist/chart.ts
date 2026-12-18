@@ -1,3 +1,4 @@
+import { formatInputIssue } from '../../shared/loupist/input-issue'
 import { ChartParams } from '../../shared/rpc-contract/chart-params'
 import { parseOrcaSessionAddress } from '../../shared/agent-session/identity/orca-session-address'
 import {
@@ -5,7 +6,7 @@ import {
   getPresentNonBlankStringFlag,
   getRequiredStringFlag
 } from '../arguments/flags'
-import { resolveCurrentWorktreeSelector } from '../workspace-selection/workspace-selector'
+import { workspaceSelector } from './selector'
 import { once } from 'node:events'
 import { scriptInput, checkScriptResult } from './chart-script'
 import { readStdin } from './input'
@@ -27,11 +28,7 @@ function handler(action: string): CommandHandler {
   return async ({ client, cwd, flags, json }) => {
     const flag = (name: string) => getPresentNonBlankStringFlag(flags, name)
     const workspace = flag('workspace')
-    const selector = workspace
-      ? workspace.startsWith('id:')
-        ? workspace
-        : `id:${workspace}`
-      : await resolveCurrentWorktreeSelector(cwd, client)
+    const selector = await workspaceSelector(workspace, cwd, client)
     const objectId =
       flag('object') ??
       ([
@@ -55,7 +52,8 @@ function handler(action: string): CommandHandler {
     const send = async (command: unknown) => {
       const parsed = ChartParams.safeParse({ selector, objectId, command })
       if (!parsed.success) {
-        invalid(parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join(', '))
+        const { message, details } = formatInputIssue(parsed.error)
+        throw new RuntimeClientError('invalid_argument', message, details)
       }
       const result = await client.call('investment.chart', parsed.data)
       if (action.startsWith('script ')) {
@@ -208,7 +206,13 @@ function handler(action: string): CommandHandler {
         })
         break
       }
-      case 'load':
+      case 'load': {
+        const source = flag('source')
+        if (!source) {
+          invalid(
+            'Specify --source to identify the origin of these bars. Mark test data with --synthetic.'
+          )
+        }
         for await (const text of readStdin('json', 2 * 1024 * 1024)) {
           const value = decode(text)
           const data = value && typeof value === 'object' && 'bars' in value ? value : undefined
@@ -218,13 +222,14 @@ function handler(action: string): CommandHandler {
             symbol: flag('symbol'),
             mode: flag('mode')?.toLowerCase(),
             bars: data?.bars ?? value,
-            source: flag('source') ?? 'Local JSON',
+            source,
+            ...(flags.has('synthetic') ? { synthetic: true } : {}),
             events: data && 'events' in data ? data.events : undefined
           })
           return
         }
-        invalid('Expected JSON bars')
-        break
+        return invalid('Expected JSON bars')
+      }
       case 'stream': {
         const streamId = getRequiredStringFlag(flags, 'stream-id')
         let seq = Number(flag('seq') ?? 1)

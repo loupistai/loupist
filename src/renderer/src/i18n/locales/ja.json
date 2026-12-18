@@ -35173,6 +35173,9 @@
     }
   },
   "investment": {
+    "chart": {
+      "syntheticData": "合成データ"
+    },
     "unavailable": "現在のワークスペースではこのビューを利用できません。",
     "cancel": "キャンセル",
     "processor": {
@@ -35263,6 +35266,12 @@
       }
     },
     "worldCanvas": {
+      "legacyPrivate": "過去の記録 · チャットには非公開",
+      "shareFact": "プロジェクトのチャットに共有",
+      "confirmShare": "この事実をプロジェクトのチャットに共有しますか？",
+      "shareWarning": "このプロジェクトでナレッジがオンのチャットから、この事実と出典の抜粋を読めるようになります。元のバージョンは World で非公開のまま保持されます。",
+      "sharedFact": "プロジェクトのチャットに共有済み",
+      "shareFailed": "この事実を共有できませんでした。World を更新してもう一度お試しください。",
       "grouping": "ノードの表示方法",
       "allNodes": "すべてのノード",
       "grouped": "グループ表示",

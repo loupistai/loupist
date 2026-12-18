@@ -1,7 +1,6 @@
-import { worldSourceUrl } from '../../../shared/loupist/public-source-url'
 import { z } from 'zod'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
-import { label, source, exactPassage } from './fields'
+import { worldFact, exactPassage, passageIssue } from '../../../shared/loupist/world-fields'
 
 export const editSchema = lazyZodSchema(() => {
   const requestId = z.uuidv4()
@@ -14,19 +13,9 @@ export const editSchema = lazyZodSchema(() => {
         previousRevisionId: revisionId.optional(),
         reviewed: z.literal(true),
         available: z.boolean(),
-        source,
-        start: z.int().nonnegative(),
-        end: z.int().positive(),
-        title: label,
-        url: worldSourceUrl.optional(),
-        from: label,
-        relation: label,
-        to: label
+        ...worldFact.shape
       })
-      .refine(exactPassage, {
-        error: 'Select a nonempty original passage using UTF-16 offsets (end exclusive).',
-        abort: true
-      }),
+      .refine(exactPassage, passageIssue),
     z.strictObject({ op: z.literal('remove'), requestId, revisionId })
   ])
 })

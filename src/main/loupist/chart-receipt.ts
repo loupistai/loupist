@@ -3,6 +3,8 @@ import {
   chartCoverage,
   type ChartResult,
   type ChartView,
+  type ChartStream,
+  type ChartState,
   type ChartCoverage,
   type CitationSnapshot
 } from '../../shared/chart'
@@ -46,7 +48,7 @@ function legacyName(study: StudyInstance) {
   const { type } = study.origin
   return type === 'MA_RIBBON' ? 'MA' : type === 'BB' ? 'BOLL' : type
 }
-export function studyNames(view: ChartView, coverage: ChartCoverage) {
+function studyNames(view: ChartView, coverage: ChartCoverage) {
   return {
     studies: view.studies.map(legacyName),
     visibleStudies: view.bars.length
@@ -56,6 +58,34 @@ export function studyNames(view: ChartView, coverage: ChartCoverage) {
           )
           .map(legacyName)
       : []
+  }
+}
+
+export function chartStream(
+  state: ChartState,
+  coverage: ChartCoverage,
+  tail?: ChartStream['tail']
+): ChartStream {
+  return {
+    mode: state.mode,
+    resolutions: state.resolutions,
+    feedResolution: state.feedResolution,
+    objectRef: state.objectRef,
+    cursor: state.cursor,
+    revision: state.revision,
+    layoutRevision: state.layoutRevision,
+    tf: state.tf,
+    resolution: state.resolution,
+    source: state.source,
+    sample: state.sample,
+    synthetic: state.synthetic,
+    feed: state.feed,
+    count: state.bars.length,
+    last: state.bars.at(-1),
+    coverage,
+    ...studyNames(state, coverage),
+    selectionId: state.selection?.id,
+    tail
   }
 }
 
@@ -79,6 +109,7 @@ function evidence(selection?: CitationSnapshot) {
 export function chartReceipt(
   {
     objects,
+    placement,
     summaries,
     deleted,
     state,
@@ -135,6 +166,7 @@ export function chartReceipt(
   const coverage = view.coverage ?? chartCoverage(bars)
   return {
     objectRef,
+    placement,
     name: view.name ?? objectRef.id,
     symbol: view.symbol,
     mode: view.mode,
@@ -166,6 +198,7 @@ export function chartReceipt(
         }
       : {}),
     sample: view.sample || isChartReplay(view),
+    synthetic: view.synthetic,
     coverage,
     feed: cited ? undefined : state.feed,
     count: bars.length,

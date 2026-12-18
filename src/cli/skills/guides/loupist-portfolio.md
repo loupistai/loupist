@@ -9,6 +9,8 @@ A book holds local records shared across this profile’s workspaces. Loupist do
 
 ## Verify paper valuations
 
+Use `loupist portfolio create --mode paper --book <id> --cash <amount> --currency <code> --json` for an explicitly requested opening cash position. This submits a complete initial snapshot after creation. Check both receipts. Currency belongs to each position or amount.
+
 For public closes, match the listing, currency, session date and price basis. Find existing series with `loupist watchlist list --json` and `loupist chart list --json`. For a matching chart, check `result.source` and `result.last` with `loupist chart read-selection --object "$chart_id" --json`. Verify the last completed bar against the dated row in that source. Cite the source and date and use the observation time for each valuation.
 
 For assets traded around the clock, match the chart’s venue and daily cutoff when available. A composite price can differ from a single venue’s close. Identify which one you used.
@@ -35,7 +37,7 @@ For each live book, keep a separate stream ID, sequence and revision. Start from
 1. Obtain the complete holdings and cash for one account, including every page, and reconcile any buffered updates at the provider’s snapshot boundary. Do not publish partial reads or convert timeouts or missing access into an empty account. A complete snapshot removes omitted positions.
 2. Pipe one `portfolio.v1` JSON object per line to `loupist portfolio stream --stdin --json`. Use a dedicated pipe per account. Read one receipt before sending the next line. After `result.status == "committed"`, advance `seq` and copy `result.revision` into the next `baseRevision`, even when the revision stayed the same.
 3. Apply ordered provider events or poll and reconcile. A delta replaces whole positions in `upserts` and names explicit exits in `removed`. Keep position IDs stable. A quantity change alone needs the rest of the row too.
-4. On a gap, lost reply, stale revision, closed pipe or `resnapshot_required`, stop that pipe and reread the book. Check for concurrent edits. Reconcile with a complete fresh account read, use its current book revision, a new stream ID and sequence 1. Leave the other account running. Never reuse a sequence with changed data.
+4. A `resnapshot_required` error exits nonzero. Check `error.data.reason` and the current revision, stream and sequence. A complete snapshot removes any omitted positions. On a gap, lost reply, stale revision, closed pipe or `resnapshot_required`, stop that pipe and reread the book. Check for concurrent edits. Reconcile with a complete fresh account read, use its current book revision, a new stream ID and sequence 1. Leave the other account running. Never reuse a sequence with changed data.
 
 ## Refresh live marks
 
@@ -59,42 +61,7 @@ To publish a live unit price to Watchlist, include `assetId` equal to the exact 
 
 ## Run locally
 
-The managed program receives the CLI path and workspace ID. Use literal arguments. Load local configuration explicitly because arbitrary shell variables are not inherited. A minimal Python writer for one book follows. Run each writer independently, with its own failure handler following step 4.
-
-```python
-import json, os, subprocess
-
-def publish(book, stream, revision, updates):
-    command = [os.environ["LOUPIST_CLI_COMMAND"], "portfolio", "stream",
-               "--workspace", os.environ["LOUPIST_WORKSPACE_ID"], "--stdin", "--json"]
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          text=True, encoding="utf-8") as pipe:
-        for seq, update in enumerate(updates, 1):
-            if seq == 1 and (update["kind"] != "snapshot" or update.get("complete") is not True):
-                raise ValueError("A complete account snapshot is required")
-            frame = dict(update, schema="portfolio.v1", book=book, stream=stream,
-                         seq=seq, baseRevision=revision)
-            pipe.stdin.write(json.dumps(frame, allow_nan=False) + "\n")
-            pipe.stdin.flush()
-            reply = json.loads(pipe.stdout.readline())
-            receipt = reply.get("result") or {}
-            if not reply.get("ok") or receipt.get("status") != "committed" or receipt.get("objectRef") != book:
-                raise RuntimeError("Reconcile this account before resuming")
-            revision = receipt["revision"]
-        pipe.stdin.close()
-        if pipe.wait() != 0:
-            raise RuntimeError("Check the last receipt")
-    return revision
-```
-
-Read `loupist skills get loupist-automation`. Check the existing program list to avoid duplicate collectors. Register the bridge once as a stopped draft. Ask the user to review and start it in Automations → My code. It runs locally while Loupist is open.
-
-```sh
-loupist automations program register --name "Account sync" --command python3 --args '["sync.py"]' --kind daemon --mode live --json
-loupist automations program list --json
-loupist portfolio summary --book exchange-a --json
-loupist portfolio summary --book broker-b --json
-```
+Read `loupist skills get loupist-automation` for registration, the managed CLI environment and recovery. Register one stopped bridge, then ask the user to review and start it in Automations → My code.
 
 After Start, check the program status and logs, then verify each book’s positions against its account, revisions, sequences, timestamps, stale status and valuation coverage. Keep totals separate by unit and currency. In chat link `[Digital assets](loupist:portfolio/exchange-a)` and `[Equities](loupist:portfolio/broker-b)` using the real IDs. Distinguish a stopped draft from a verified live sync.
 

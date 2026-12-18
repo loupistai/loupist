@@ -198,6 +198,7 @@ export const ChartParams = lazyZodSchema(() => {
         tf: interval,
         bars: z.array(ChartBarSchema).min(1).max(maxBars),
         source: z.string().trim().min(1).max(512),
+        synthetic: z.boolean().optional(),
         expectedCursor: z.int().nonnegative().optional(),
         events: z.array(event).max(128).optional()
       }),

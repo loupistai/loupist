@@ -35173,6 +35173,9 @@
     }
   },
   "investment": {
+    "chart": {
+      "syntheticData": "Sentetik veriler"
+    },
     "unavailable": "Bu görünüm geçerli çalışma alanında kullanılamıyor.",
     "cancel": "İptal",
     "processor": {
@@ -35263,6 +35266,12 @@
       }
     },
     "worldCanvas": {
+      "legacyPrivate": "Eski kayıt · sohbetlerden gizli",
+      "shareFact": "Proje sohbetleriyle paylaş",
+      "confirmShare": "Bu bilgi proje sohbetleriyle paylaşılsın mı?",
+      "shareWarning": "Bu projede Bilgi özelliği açık olan sohbetler bu bilgiyi ve kaynak alıntısını okuyabilecek. World, özgün sürümü gizli tutacak.",
+      "sharedFact": "Proje sohbetleriyle paylaşıldı",
+      "shareFailed": "Bu bilgi paylaşılamadı. World görünümünü yenileyip tekrar deneyin.",
       "grouping": "Düğüm gruplaması",
       "allNodes": "Tüm düğümler",
       "grouped": "Gruplandırılmış",

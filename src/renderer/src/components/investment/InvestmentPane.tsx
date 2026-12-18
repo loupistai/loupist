@@ -178,7 +178,7 @@ function Surface({
             model={model}
             initialPageId={objectRef.kind === 'lens' ? selection : undefined}
             initialEntityId={objectRef.viewId === 'entity' ? objectRef.objectId : undefined}
-            initialGraph={objectRef.viewId === 'graph' || objectRef.viewId === 'entity'}
+            initialGraph={objectRef.viewId === 'entity'}
             initialTab={objectRef.kind === 'lens' ? objectRef.kind : 'world'}
           />
         )}

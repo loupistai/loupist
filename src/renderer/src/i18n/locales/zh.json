@@ -35173,6 +35173,9 @@
     }
   },
   "investment": {
+    "chart": {
+      "syntheticData": "合成数据"
+    },
     "unavailable": "当前工作区不支持此视图。",
     "cancel": "取消",
     "processor": {
@@ -35263,6 +35266,12 @@
       }
     },
     "worldCanvas": {
+      "legacyPrivate": "旧记录 · 对聊天隐藏",
+      "shareFact": "与项目聊天共享",
+      "confirmShare": "与项目聊天共享这条事实吗？",
+      "shareWarning": "此项目中已开启知识功能的聊天将能读取这条事实及其来源摘录。World 会将原版本保留为私密记录。",
+      "sharedFact": "已与项目聊天共享",
+      "shareFailed": "无法共享这条事实。请刷新 World 后重试。",
       "grouping": "节点分组",
       "allNodes": "全部节点",
       "grouped": "分组显示",

@@ -12,7 +12,7 @@ import { isKnowledgeLookup } from './context/knowledge-access-policy'
 
 export const control = lazyZodSchema(() =>
   z.strictObject({
-    action: z.enum(['initializeWorld', 'access', 'accept', 'reject']),
+    action: z.enum(['initializeWorld', 'promoteWorld', 'access', 'accept', 'reject']),
     selector: z.string().min(1).max(4096),
     domain: z.enum(['portfolio', 'knowledge']),
     id: z.string().max(128).optional()

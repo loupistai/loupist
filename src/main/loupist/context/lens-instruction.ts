@@ -3,7 +3,8 @@ import type { AgentJournalMessageItem } from '../../../shared/agent-session/jour
 import { BoundedMap } from '../../../shared/collections/bounded-map'
 import type { LensRequest } from '../../../shared/loupist/lens-request'
 
-const pending = new BoundedMap<string, string>({ maxEntries: 2000 })
+type Instruction = { digest: string; inFlight?: boolean }
+const pending = new BoundedMap<string, Instruction>({ maxEntries: 2000 })
 
 function fingerprint(action: 'rules.set' | 'rules.toggle' | 'method', value: string | boolean) {
   return createHash('sha256')
@@ -38,7 +39,7 @@ export function rememberLensInstruction(sessionId: string, message: AgentJournal
   }
   const toggle = /^(?:My Rules|내 규칙|나의 규칙) (on|off|켜기|끄기)$/i.exec(block.text)
   if (toggle) {
-    pending.set(sessionId, fingerprint('rules.toggle', /^(on|켜기)$/i.test(toggle[1])))
+    pending.set(sessionId, { digest: fingerprint('rules.toggle', /^(on|켜기)$/i.test(toggle[1])) })
     return
   }
   const command =
@@ -46,18 +47,38 @@ export function rememberLensInstruction(sessionId: string, message: AgentJournal
       block.text
     )
   if (command && command[2].trim()) {
-    pending.set(sessionId, fingerprint(command[1] ? 'rules.set' : 'method', command[2]))
+    pending.set(sessionId, { digest: fingerprint(command[1] ? 'rules.set' : 'method', command[2]) })
   }
 }
 
-export function takeLensInstruction(sessionId: string | undefined, request: LensRequest): boolean {
-  if (!sessionId) {
-    return false
+export async function withLensInstruction<T>(
+  sessionId: string | undefined,
+  request: LensRequest,
+  write: () => Promise<T>
+): Promise<T> {
+  const token = sessionId && pending.get(sessionId)
+  if (!sessionId || !token || token.inFlight || !matches(token.digest, request)) {
+    throw new Error('user_instruction_required')
   }
-  const digest = pending.get(sessionId)
-  pending.delete(sessionId)
+  token.inFlight = true
+  try {
+    return await write()
+  } catch (error) {
+    // Only a definitive pre-write revision conflict can safely reuse this instruction.
+    if (error instanceof Error && error.message === 'lens_revision_conflict') {
+      token.inFlight = false
+    }
+    throw error
+  } finally {
+    if (token.inFlight && pending.peek(sessionId) === token) {
+      pending.delete(sessionId)
+    }
+  }
+}
+
+function matches(digest: string, request: LensRequest): boolean {
   const { input, action } = request
-  if (!digest || input?.userInstructed !== true) {
+  if (input?.userInstructed !== true) {
     return false
   }
   const only = (...fields: string[]) =>

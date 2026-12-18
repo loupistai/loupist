@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { exactDecimal } from '../../../shared/loupist/decimal-check'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
 import { requireThat } from '../contract'
-import { label } from '../world/fields'
+import { label } from '../../../shared/loupist/world-fields'
 import { journalPage, replay } from '../world/history'
 import { editSchema } from '../world/validation'
 

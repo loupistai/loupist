@@ -1,3 +1,4 @@
+import type { OpenWorkspaceObjectResult } from './chart-placement'
 import type { ChartResult, ChartNotice } from './chart'
 import type { ChartRequest } from './rpc-contract/chart-params'
 import type { CatalogAsset } from './asset-catalog'
@@ -59,6 +60,7 @@ export type AssetDelivery = { requestId: string; deliveryId: string; reply: Asse
 
 export type DesktopAssets = {
   chart: (request: ChartRequest) => Promise<ChartResult & { scopeKey: string }>
+  replyChartPlacement: (requestId: string, result: OpenWorkspaceObjectResult) => void
   onChartChanged: (listener: (notice: ChartNotice) => void) => () => void
   request: (
     command: AssetRequest | { action: 'cancelOpen'; attempt: string },

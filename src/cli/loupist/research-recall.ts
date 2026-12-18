@@ -149,13 +149,19 @@ async function recallWorld(client: Client, selector: string, query: string, brie
     ).result
   // For an unambiguous subject, prefer its current relationships over text similarity.
   const result = await lookup(true).catch((error: unknown) => {
-    if (error instanceof Error && error.message === 'missing') {
+    if (
+      (error instanceof RuntimeClientError && error.code === 'entity_not_found') ||
+      (error instanceof Error && error.message === 'missing')
+    ) {
       return lookup(false)
     }
     throw error
   })
+  const hits = result.hits.flatMap(({ data }) => (data ? [data] : []))
   return {
-    hits: result.hits.flatMap(({ data }) => (data ? [data] : [])),
+    hits,
+    ...(!hits.length && { status: 'no_accessible_matches' }),
+    timeBasis: 'recorded_at',
     truncated: result.truncated
   }
 }

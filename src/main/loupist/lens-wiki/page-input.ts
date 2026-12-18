@@ -1,8 +1,13 @@
 import { isDeepStrictEqual } from 'node:util'
-import { publicSourceUrl } from '../../../shared/loupist/public-source-url'
 import { z } from 'zod'
 import { citationSnapshot, pageDraft, type LensPage } from '../../../shared/loupist/lens-page'
-import type { LensRequest } from '../../../shared/loupist/lens-request'
+import {
+  citationInput,
+  identityFields,
+  sectionInput,
+  rulesInput,
+  type LensRequest
+} from '../../../shared/loupist/lens-request'
 import type { LensLibrary } from './store'
 import { requireThat } from '../contract'
 import { savePage, saveRules } from './authoring'
@@ -39,6 +44,7 @@ export function author(
     summary = '',
     userInstructed = false,
     sections,
+    addIdentity,
     ...fields
   } = request.input ?? {}
   const creating = request.action === 'page.create'
@@ -48,36 +54,35 @@ export function author(
     : lib.revisions.find((p) => p.id === head?.id && p.revision === expected)
   requireThat(expected !== undefined && (creating || base), 'lens_revision_conflict')
   requireThat(!Object.hasOwn(fields, 'id') || creating, 'invalid')
+  if (addIdentity !== undefined) {
+    requireThat(base, 'invalid')
+    const extra = identityFields.parse(addIdentity)
+    for (const field of ['aliases', 'tags', 'entities', 'peers'] as const) {
+      const added = extra[field]
+      if (added?.length) {
+        requireThat(!Object.hasOwn(fields, field), 'invalid')
+        const combined = [...base[field]]
+        for (const item of added) {
+          if (!combined.some((current) => isDeepStrictEqual(current, item))) {
+            combined.push(item)
+          }
+        }
+        fields[field] = combined
+      }
+    }
+  }
   const draft = pageDraft.parse({ ...(base && pickDraft(base, actor === 'user')), ...fields })
   let append: SectionPatch | undefined
   if (sections !== undefined) {
     requireThat(base && !Object.hasOwn(fields, 'body'), 'invalid')
-    const steps = z
-      .array(
-        z.strictObject({
-          op: z.enum(['replace', 'append', 'remove']),
-          heading: z
-            .string()
-            .max(256)
-            .regex(/^[^\r\n]+$/),
-          markdown: z.string().max(131072).optional()
-        })
-      )
-      .min(1)
-      .max(64)
-      .parse(sections)
+    const steps = sectionInput.parse(sections)
     draft.body = patchSections(draft.body, steps)
     if (steps.length === 1 && steps[0].op === 'append') {
       append = steps[0]
     }
   }
   requireThat(!draft.id.startsWith('thesis/migrated-'), 'denied')
-  const input = citationSnapshot
-    .omit({ pageIds: true, capturedAt: true, origin: true })
-    .extend({ url: publicSourceUrl.optional() })
-    .array()
-    .max(128)
-    .safeParse(citations)
+  const input = citationInput.safeParse(citations)
   requireThat(input.success, 'invalid_citation')
   let items = input.data.map((item) =>
     citationSnapshot.parse({
@@ -124,14 +129,7 @@ export function handleRules(lib: LensLibrary, request: LensRequest, desktop: boo
       : { enabled: false, revision: lib.rules.revision }
   }
   requireThat(action === 'rules.toggle' || action === 'rules.set', 'invalid')
-  const data = z
-    .strictObject({
-      markdown: z.string().optional(),
-      enabled: z.boolean().optional(),
-      expectedRevision: z.int().nonnegative(),
-      userInstructed: z.boolean().optional()
-    })
-    .parse(input)
+  const data = rulesInput.parse(input)
   requireThat(desktop || data.userInstructed === true, 'user_instruction_required')
   requireThat(
     action === 'rules.set'

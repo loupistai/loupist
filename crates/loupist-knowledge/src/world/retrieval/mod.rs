@@ -107,6 +107,8 @@ enum Origin {
 }
 
 struct Fact {
+    legacy_private: bool,
+    promoted: bool,
     span: String,
     citation: Citation,
     recorded_at: String,
@@ -131,15 +133,15 @@ type Head = ((i64, i64), i64, i64);
 #[derive(PartialEq)]
 enum Reader {
     Desktop,
-    Chat(String),
+    Chat,
     Public,
 }
 
 impl Reader {
-    fn origins(&self, visibility: Visibility<'_>, trust: Trust) -> Option<BTreeSet<Origin>> {
+    fn origins(&self, visibility: Visibility, trust: Trust) -> Option<BTreeSet<Origin>> {
         match visibility {
-            Visibility::ChatAuthored(owner) => {
-                if *self == Self::Desktop || matches!(self, Self::Chat(scope) if scope == owner) {
+            Visibility::ChatAuthored => {
+                if *self != Self::Public {
                     Some(BTreeSet::from([Origin::ChatAuthored]))
                 } else {
                     None
@@ -194,7 +196,7 @@ impl Cache {
         session: &Session<'_>,
         destination: &str,
         (config, sequence, generation): Head,
-        (desktop, chat_scope): (bool, Option<String>),
+        (desktop, chat): (bool, bool),
         request: Request,
         live: &impl Fn() -> bool,
     ) -> Result<Value> {
@@ -205,9 +207,9 @@ impl Cache {
             scope: session.scope.clone(),
             destination: destination.into(),
             config,
-            reader: match (desktop, chat_scope) {
+            reader: match (desktop, chat) {
                 (true, _) => Reader::Desktop,
-                (_, Some(scope)) if request.as_of.is_none() => Reader::Chat(scope),
+                (_, true) => Reader::Chat,
                 _ => Reader::Public,
             },
             as_of: request.as_of.as_deref().map(micros).transpose()?,
@@ -299,13 +301,15 @@ impl Cut {
             };
             roots.insert(revision.clone(), root);
             let recorded_at = field(&change, "recordedAt")?;
+            let withdrawn = row.get::<_, bool>(3)?;
+            // A withdrawal revokes the entire chat lineage, including earlier historical cuts.
             if let Some(at) = self.as_of {
-                if micros(recorded_at)? > at {
+                if micros(recorded_at)? > at && !(withdrawn && self.reader == Reader::Chat) {
                     continue;
                 }
             }
             let edit = &change["edit"];
-            if row.get::<_, bool>(3)? {
+            if withdrawn {
                 restricted.remove(&root);
                 heads.remove(&root);
                 continue;
@@ -329,14 +333,15 @@ impl Cut {
                 Err(Error::Denied | Error::Missing | Error::Unavailable) => continue,
                 Err(e) => return Err(e),
             }
-            let (trust, visibility) =
-                revision_access(&change, stored, s.stored_trust(&pin.object)?);
-            let rank = trust.rank;
-            let Some(origins) = self.reader.origins(visibility, trust) else {
-                restricted.insert(
-                    root,
-                    json!({"revisionId":revision,"recordedAt":recorded_at}),
-                );
+            let access = revision_access(&change, stored, s.stored_trust(&pin.object)?);
+            let rank = access.trust.rank;
+            let Some(origins) = self.reader.origins(access.visibility, access.trust) else {
+                if self.reader == Reader::Public {
+                    restricted.insert(
+                        root,
+                        json!({"revisionId":revision,"recordedAt":recorded_at}),
+                    );
+                }
                 continue;
             };
             let record = &change["figure"]["record"];
@@ -415,6 +420,10 @@ impl Cut {
                     Fact {
                         origins,
                         rank,
+                        legacy_private: access.legacy_private
+                            && self.as_of.is_none()
+                            && self.valid_at.is_none(),
+                        promoted: change["promoted"] == true,
                         span: match &cell {
                             Some(c) => crate::json(c)?,
                             None => format!("{}:{byte_start}:{byte_end}", pin.digest),
@@ -519,6 +528,7 @@ impl Entry {
             (canvas_limit.is_none() && more_canvas) || next < result.rows.len().max(refs_len);
         let truncated = canvas.truncated || result.truncated;
         Ok(json!({
+            "timeBasis":"recorded_at",
             "restrictedRefs": refs,
             "generation": self.stamp.generation,
             "entityCount": graph.entities.len(),

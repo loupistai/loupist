@@ -199,7 +199,8 @@ function studyCommand([
 }
 
 const chartHelp: Record<string, string> = {
-  list: 'List saved charts with name, symbol, mode, timeframe, resolutions, source, close, percent change, updatedAt, cursor and linked My code ID.',
+  list: 'List saved charts with source, barCount, hasSelection, selectionId, mode, timeframe, symbol, price, cursor and linked My code ID.',
+  open: 'Request a chart beside the active group or a selected session. Check placement to see whether it opened or was reused.',
   rename: 'Change the display name. Links, Watchlist IDs and pinned citations stay intact.',
   delete:
     'Delete all chart resolutions and drawings using the cursor from chart list. Citations and Watchlist entries remain. Delete charts with protected user edits in Loupist. Stop linked code first to prevent re-creation.',
@@ -208,6 +209,7 @@ const chartHelp: Record<string, string> = {
 
 function chart(action: string, extra: string[]): CommandSpec {
   const values = ['workspace', 'object', ...extra]
+  const booleanFlags = action === 'load' ? ['synthetic'] : []
   return {
     path: ['chart', action],
     summary:
@@ -223,10 +225,11 @@ function chart(action: string, extra: string[]): CommandSpec {
       'loupist chart',
       action,
       action !== 'list' && '--object <id>',
+      action === 'load' && '[--synthetic]',
       ...(action === 'indicator'
         ? ['(--add <study> | --remove <study>)']
         : extra.map((f) =>
-            ['stream-id', 'points', 'kind'].includes(f) ||
+            ['stream-id', 'points', 'kind', 'source'].includes(f) ||
             ['timeframe', 'rename', 'delete', 'mode'].includes(action)
               ? `--${f} <value>`
               : `[--${f} <value>]`
@@ -243,8 +246,9 @@ function chart(action: string, extra: string[]): CommandSpec {
         : []),
       'See loupist skills get loupist-chart for data formats, examples and in-chat links.'
     ],
-    allowedFlags: [...CLI_GLOBAL_FLAGS, ...values],
+    allowedFlags: [...CLI_GLOBAL_FLAGS, ...values, ...booleanFlags],
     valueFlags: values,
+    booleanFlags,
     destructive: !['open', 'list', 'read-selection'].includes(action)
   }
 }
@@ -255,7 +259,7 @@ export const LOUPIST_COMMAND_SPECS = [
   investment('asset search', 'Search the cached OpenFIGI asset catalog.', 'query'),
   investment(
     'watchlist list',
-    'Read the saved list, its revision and each listing’s chartId. Use that exact ID with chart --object.'
+    'Read each chartId, hasChart and barCount. Open chartLink only for a populated chart.'
   ),
   investment('watchlist add', 'Add a listing FIGI or a manual name.', 'name', true),
   investment('watchlist remove', 'Remove one entry by row ID.', 'id', true),

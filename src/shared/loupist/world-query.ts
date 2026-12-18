@@ -91,6 +91,8 @@ export const worldPage = lazyZodSchema(() => {
     value: z.strictObject({ value: z.string(), scale: count })
   })
   const hit = ref.extend({
+    legacyPrivate: z.literal(true).optional(),
+    promoted: z.literal(true).optional(),
     citation,
     identifiers: entityRef.shape.identifiers,
     fromId: hash,
@@ -114,6 +116,7 @@ export const worldPage = lazyZodSchema(() => {
     observation: observation.nullable()
   })
   return z.strictObject({
+    timeBasis: z.literal('recorded_at').optional(),
     generation: count,
     entityCount: count,
     cursor: count.nullable(),

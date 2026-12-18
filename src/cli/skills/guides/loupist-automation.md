@@ -5,6 +5,8 @@ description: Schedule recurring research and Lens reviews or manage local script
 
 # Loupist Automations
 
+Never install host OS jobs such as LaunchAgents, crontab entries, systemd timers or Windows scheduled tasks. Never substitute a persistent terminal loop.
+
 Choose a scheduled agent for recurring work that needs a model, such as a short briefing. Choose a local program for an existing script, account sync, quote feed or deterministic collector. Programs and scheduled jobs have separate lists and IDs.
 
 ## Agent briefing
@@ -27,7 +29,7 @@ For deterministic checks, use `loupist lens check evaluate --json` when Knowledg
 
 ## My code
 
-In the local project or folder workspace, write the requested script and verify its inputs with sample data. Check the intended executable exists on that host. Use a command and a JSON array of literal arguments, with `--cwd` relative to the workspace if needed. Use `--workspace <id>` outside the workspace. Inspect the current list before registering.
+In the local project or folder workspace, write the requested script and verify its inputs against the requested source. Check the intended executable exists on that host. Use a command and a JSON array of literal arguments, with `--cwd` relative to the workspace if needed. Use `--workspace <id>` outside the workspace. Inspect the current list before registering.
 
 ```sh
 loupist automations program list --json

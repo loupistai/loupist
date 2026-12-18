@@ -3,6 +3,8 @@ use std::time::Instant;
 
 fn assertion(n: usize, from: usize, to: usize) -> Fact {
     Fact {
+        promoted: false,
+        legacy_private: false,
         checksum: format!("{n:064x}"),
         span: format!("span{n}"),
         citation: Citation {

@@ -3,6 +3,10 @@ import { levenshtein } from '../../shared/text/edit-distance'
 import { isTerminalHandle } from '../../shared/terminal/terminal-handle-prefix'
 import { resolveInvokedCliCommand } from '../orchestration/recovery/runtime-compatibility'
 
+const GROUP_SYNONYMS = new Map([
+  ['assets', ['watchlist', 'asset']],
+  ['workspace', ['worktree']]
+])
 const SUGGESTION_THRESHOLD = 3
 const MAX_SUGGESTIONS = 3
 
@@ -57,6 +61,7 @@ function rankByDistance(scored: { label: string; distance: number }[]): string[]
 // Match depth to avoid suggesting parent groups or unrelated commands.
 export function suggestCommands(specs: CommandSpec[], commandPath: string[]): string[] {
   const input = commandPath.join(' ')
+  const alternatives = GROUP_SYNONYMS.get(commandPath[0])
   const families = destructiveVerbFamilies(specs)
   const seen = new Set<string>()
   const scored: { label: string; distance: number }[] = []
@@ -82,7 +87,12 @@ export function suggestCommands(specs: CommandSpec[], commandPath: string[]): st
         continue
       }
       seen.add(joined)
-      if (Math.abs(input.length - joined.length) <= SUGGESTION_THRESHOLD) {
+      if (
+        alternatives?.includes(candidate[0]) &&
+        candidate.slice(1).join(' ') === commandPath.slice(1).join(' ')
+      ) {
+        scored.push({ label: joined, distance: 1 })
+      } else if (Math.abs(input.length - joined.length) <= SUGGESTION_THRESHOLD) {
         scored.push({ label: joined, distance: levenshtein(input, joined) })
       }
     }
@@ -114,7 +124,7 @@ export function unknownCommandData(specs: CommandSpec[], commandPath: string[]):
   const command = resolveInvokedCliCommand()
   const nextSteps = suggestions.length
     ? [`Did you mean: ${suggestions.map((path) => `${command} ${path}`).join(', ')}`]
-    : []
+    : [`${command} --help`]
   return { suggestions, nextSteps }
 }
 

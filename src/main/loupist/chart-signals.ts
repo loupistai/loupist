@@ -16,10 +16,11 @@ function linkSignal(
   const links = next.signalLinks?.filter((link) => link.studyId !== id) ?? []
   if (signal) {
     const study = next.studies.find((s) => s.id === id)
-    const { bars } = view(next, next.tf)
+    const { bars, synthetic } = view(next, next.tf)
     const through = bars.at(-1)?.timestamp
     requireThat(
       !next.sample &&
+        !synthetic &&
         through !== undefined &&
         study?.origin.kind === 'script' &&
         study.origin.manifest.plots.some((p) => p.kind === 'signal' && p.key === signal.key),
@@ -77,7 +78,7 @@ export function advanceChartSignals(
   const wake = new Set<string>()
   next.signalLinks = next.signalLinks.map((link): ChartSignalLink => {
     const display = view(next, link.tf)
-    if (display.resolution !== incoming) {
+    if (display.synthetic || display.resolution !== incoming) {
       return link
     }
     const index = display.bars.length - (streaming ? 2 : 1)

@@ -4,7 +4,12 @@ import { Plus } from 'lucide-react'
 import { z } from 'zod'
 import { lazyZodSchema } from '../../../../shared/schema/lazy-zod-schema'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
-import { entityRef, portableDimension, type EntityRef } from '../../../../shared/loupist/lens-wiki'
+import {
+  entityRef,
+  portableDimension,
+  comparisonPeers,
+  type EntityRef
+} from '../../../../shared/loupist/lens-wiki'
 import metrics from '../../../../../crates/loupist-knowledge/data/financial_metrics.v1.json'
 import { languages } from '../../../../../crates/loupist-knowledge/data/number_scales_units.v1.json'
 import { Badge } from '../ui/badge'
@@ -217,15 +222,7 @@ export function PeerEntry({ detail, request, refresh }: Omit<CompareProps, 'read
 }
 
 export function peerList(detail: LensDetail) {
-  const refs = [...detail.page.entities, ...detail.page.peers]
-  for (const { target } of detail.checks) {
-    if (target.kind === 'metric') {
-      refs.push(target.entity)
-    } else {
-      refs.push(target.left.entity, target.right.entity)
-    }
-  }
-  return new Map(refs.map((ref) => [JSON.stringify(ref), ref]))
+  return comparisonPeers(detail.page, detail.checks)
 }
 
 export function useComparisons(

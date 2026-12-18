@@ -187,3 +187,18 @@ export type WorldBindingPort = {
   resolveEntity(ref: EntityRef): BoundEntity
   getObservations(localWorldId: string, dimension?: PortableDimension): BoundObservation[]
 }
+
+export function comparisonPeers(
+  page: { entities: EntityRef[]; peers: EntityRef[] },
+  checks: LensCheck[]
+) {
+  const refs = [...page.entities, ...page.peers]
+  for (const { target } of checks) {
+    if (target.kind === 'metric') {
+      refs.push(target.entity)
+    } else {
+      refs.push(target.left.entity, target.right.entity)
+    }
+  }
+  return new Map(refs.map((ref) => [JSON.stringify(ref), ref]))
+}

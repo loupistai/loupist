@@ -2,8 +2,9 @@ import type { RemoteServerSelection } from '../hosts/remote-server-selection'
 
 export type CliErrorContext = {
   commandPath?: readonly string[]
-  /** The `--worktree` value this invocation sent; the runtime's error never echoes it. */
+  /** The `--worktree` or `--workspace` value this invocation sent; the runtime's error never echoes it. */
   worktreeSelector?: string
+  workspaceFlag?: boolean
   /** The runtime error omits the original --repo selector. */
   repoSelector?: string
   terminalSelector?: { value: string; serverFlag?: string; environmentId?: string }
@@ -13,4 +14,19 @@ export type CliErrorContext = {
   remoteServer?: RemoteServerSelection
   /** Concise orchestration failures: compact JSON plus one `error: <code>: <message>` stderr line. */
   conciseOrchestration?: boolean
+}
+
+export function workspaceFlagRecovery(
+  selector: string,
+  code: 'selector_ambiguous' | 'selector_not_found'
+) {
+  return {
+    selector,
+    nextSteps: [
+      code === 'selector_ambiguous'
+        ? 'More than one Loupist workspace matches.'
+        : 'No Loupist workspace matched.',
+      'Run `loupist worktree ps --json` to find folder and Git workspaces. Pass the exact ID with --workspace.'
+    ]
+  }
 }

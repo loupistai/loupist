@@ -1,6 +1,6 @@
 import { toast } from 'sonner'
-import { AlertTriangle, ChevronRight, FileText, Trash2, Undo2, X } from 'lucide-react'
-import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
+import { AlertTriangle, ChevronRight, FileText, Undo2, X } from 'lucide-react'
+import { useTranslate } from '@/i18n/use-translate'
 import { adjusted } from '../../../../../shared/loupist/lens'
 import { useAppStore } from '@/store'
 import { statRuntimePath } from '@/runtime/files/metadata/runtime-file-metadata-client'
@@ -16,7 +16,8 @@ import type { WorldHit } from '../../../../../shared/loupist/world-query'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../ui/collapsible'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip'
+import { WitnessActions, type WitnessActionProps } from './WorldWitnessActions'
+export type { WorldEvidenceDisplay } from './WorldWitnessActions'
 import type { LastDeletedWorldFact } from './use-world-fact-actions'
 import {
   authorityBadgeVariant,
@@ -66,14 +67,9 @@ export function WorldInspectorUndoBanner({
   )
 }
 
-export type WorldEvidenceDisplay = { showDates: boolean; showRevisions: boolean }
-
-type WitnessProps = {
+type WitnessProps = WitnessActionProps & {
   scope: InvestmentModel['scope']
-  display: WorldEvidenceDisplay
   contested?: boolean
-  onDelete?: (hit: WorldHit) => void
-  deletingId: string | null
 }
 
 export function WorldInspectorWitness({
@@ -161,7 +157,7 @@ function WitnessDetails({
               {t('investment.worldCanvas.contestedSide', 'Conflicting witness')}
             </Badge>
           ) : null}
-          {taint.hasChatEvidence ? (
+          {taint.hasChatEvidence && !hit.promoted ? (
             <Badge variant="compactMuted">
               {t('investment.worldCanvas.chatAuthored', 'Saved in chat')}
             </Badge>
@@ -207,7 +203,10 @@ function WitnessDetails({
           )}
           <div className="divide-y">
             {hits.map((item) => (
-              <div key={item.revisionId} className="flex items-center justify-between gap-1 py-0.5">
+              <div
+                key={item.revisionId}
+                className="flex flex-wrap items-center justify-between gap-1 py-0.5"
+              >
                 <p className="min-w-0 font-medium text-foreground select-text wrap-anywhere">
                   {!sharedClaim && (
                     <>
@@ -274,60 +273,6 @@ function WitnessDetails({
         </span>
       )}
     </>
-  )
-}
-
-function WitnessActions({
-  hit,
-  display,
-  onDelete,
-  deletingId
-}: Omit<WitnessProps, 'scope' | 'contested'> & { hit: WorldHit }) {
-  const t = useTranslate()
-  const locale = useIntlLocale()
-  const recordedDate = display.showDates && hit.recordedAt.slice(0, 10)
-  const formattedDate = recordedDate
-    ? new Date(`${recordedDate}T00:00:00Z`).toLocaleDateString(locale, {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-        timeZone: 'UTC'
-      })
-    : ''
-
-  const remove = t('investment.worldCanvas.deleteFact', 'Remove fact')
-  return (
-    <div
-      data-world-witness={hit.revisionId}
-      className="flex flex-wrap items-center justify-end gap-1 text-2xs text-muted-foreground"
-    >
-      {formattedDate && <span className="tabular-nums">{formattedDate}</span>}
-      {display.showRevisions && (
-        <span className="font-mono select-text" title={hit.citation.revisionId}>
-          {hit.citation.revisionId.slice(0, 8)}
-        </span>
-      )}
-      {onDelete && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="ghost-muted-destructive"
-              disabled={deletingId !== null}
-              aria-label={remove}
-              data-world-delete-witness={hit.revisionId}
-              onClick={() => onDelete(hit)}
-            >
-              <Trash2 className="size-3" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="top" sideOffset={4}>
-            {remove}
-          </TooltipContent>
-        </Tooltip>
-      )}
-    </div>
   )
 }
 

@@ -9,7 +9,7 @@ import { ProjectQueue } from '../project-queue'
 import { profileStorage } from '../storage/client'
 import type { Access } from '../workspace-access'
 import { worldReadLifetime } from '../world/publisher'
-import { label, source } from '../world/fields'
+import { label, source } from '../../../shared/loupist/world-fields'
 import { WorldBindingAdapter } from './world-binding-adapter'
 import { projectWorld, worldHits } from './world-binding-snapshot'
 import { parseBundleJson, portableText } from '../portable-bundle'
@@ -187,8 +187,8 @@ export async function importWorldBundle(access: Owner, signal: AbortSignal, text
 export async function openWorldBinding(access: Access, upstream: AbortSignal, desktop: boolean) {
   const signal = worldReadLifetime(upstream, access.projectId)
   const imports = desktop ? await listWorldImports(access, signal) : []
-  const chatScope = !desktop && access.sessionAuthenticated() ? access.scope : undefined
-  const hits = await worldHits(access, signal, desktop, chatScope).catch((error) => {
+  const chat = !desktop && access.sessionAuthenticated()
+  const hits = await worldHits(access, signal, desktop, chat).catch((error) => {
     if (error instanceof Error && ['missing-binary', 'setup-required'].includes(error.message)) {
       return []
     }

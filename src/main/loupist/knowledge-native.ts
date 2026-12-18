@@ -33,6 +33,8 @@ function decode(result: unknown): unknown {
       case 'invalid':
       case 'unsupported':
       case 'missing':
+      case 'entity_not_found':
+      case 'community_not_found':
       case 'denied':
       case 'stale':
       case 'conflict':

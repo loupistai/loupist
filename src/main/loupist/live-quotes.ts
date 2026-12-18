@@ -121,7 +121,13 @@ export class LiveQuotes {
   chart(scope: string, state: Pick<ChartState, 'objectRef' | 'feed' | 'sample' | 'source'>) {
     const id = JSON.stringify([scope, state.objectRef.id])
     const feed = state.feed
-    if (!feed?.quote || feed.reconnecting || state.sample || state.source === replaySource) {
+    if (
+      !feed?.quote ||
+      feed.synthetic ||
+      feed.reconnecting ||
+      state.sample ||
+      state.source === replaySource
+    ) {
       if (this.charts.delete(id)) {
         this.publish()
       }

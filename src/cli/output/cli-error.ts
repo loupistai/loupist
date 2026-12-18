@@ -1,4 +1,4 @@
-import type { CliErrorContext } from './cli-error-context'
+import { type CliErrorContext, workspaceFlagRecovery } from './cli-error-context'
 import { computerUseErrorRecoveryData } from '../../shared/computer/computer-use-error-recovery'
 import {
   matchAutomationOwnerConflict,
@@ -30,10 +30,15 @@ type ContextRecovery = { nextSteps: readonly string[] } & Record<string, unknown
 function contextRecovery(error: unknown, context: CliErrorContext): ContextRecovery | undefined {
   const code = cliErrorCode(error)
   if (code === 'selector_not_found' && context.worktreeSelector) {
-    return worktreeSelectorRecovery(context.worktreeSelector, errorData(error))
+    return context.workspaceFlag
+      ? workspaceFlagRecovery(context.worktreeSelector, code)
+      : worktreeSelectorRecovery(context.worktreeSelector, errorData(error))
   }
   // No selector can name one of two folders sharing an id; only the error's repair step applies.
   if (code === 'selector_ambiguous' && !isDuplicateFolderIdData(errorData(error))) {
+    if (context.workspaceFlag && context.worktreeSelector) {
+      return workspaceFlagRecovery(context.worktreeSelector, code)
+    }
     return selectorAmbiguityRecovery({
       repo: context.repoSelector,
       worktree: context.worktreeSelector,

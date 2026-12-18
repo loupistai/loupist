@@ -8,6 +8,7 @@ import type { LensComparisonSeed } from './world-canvas/WorldInspectorPanel'
 export type KnowledgeNavigation = {
   seed?: LensComparisonSeed
   world?: WorldExplorerState
+  forceGraph?: boolean
   lens?: {
     selection?: string
     previous: string[]
@@ -36,6 +37,7 @@ export function rememberKnowledgeTab(
     if (!live()) {
       return
     }
+    let unsubscribe: (() => void) | undefined
     const release = () => {
       tabs.delete(key)
       stop()
@@ -46,7 +48,7 @@ export function rememberKnowledgeTab(
         release()
       }
     })
-    const unsubscribe = window.api.loupist?.subscribe((notice) => {
+    unsubscribe = globalThis.window?.api?.loupist?.subscribe((notice) => {
       if (notice.workspace === scope.workspace && notice.revoked) {
         release()
       }

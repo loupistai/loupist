@@ -15,14 +15,13 @@ import type { AuthorResult, AuthorTurn, JournalOperation } from './operation'
 import { withLegacySnapshot } from './storage'
 import { review, verifyProposal } from './proposal'
 import { processingTurn } from '../processing/settings'
-import { editSchema } from './validation'
 
 export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
   const { directory, profileId, value, native, revoked } = turn
   const actor = identity.parse(turn.identity)
   const scope = graphScope.parse(value.scope)
   const { purpose } = value
-  const edit = value.edit === undefined ? undefined : editSchema.parse(value.edit)
+  const edit = value.edit
   if (edit?.op === 'save') {
     if (edit.previousRevisionId === undefined) {
       delete edit.previousRevisionId
@@ -146,9 +145,9 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
 
   if (value.structured) {
     requireThat(!edit && !approvalInput, 'denied')
-    const { input, requestId, chatScope, immediate } = value.structured
+    const { input, requestId, chat, immediate } = value.structured
     let { review } = value.structured
-    const operation = { kind: 'structured' as const, generation, input, chatScope }
+    const operation = { kind: 'structured' as const, generation, input, chat }
     const preview = importPreview.parse(journal(operation))
     const { batch } = preview
     // Automatic CLI imports preview and approve one generation in the same worker turn.
@@ -246,7 +245,8 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
       const next = completedImport.parse(
         journal({
           kind: 'commit',
-          chatScope: value.chatScope,
+          chat: value.chat,
+          promote: value.promote,
           restricted: value.restricted === true,
           generation,
           stamp,
@@ -271,14 +271,6 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
   retain()
   return {
     origins,
-    ...(value.chatScope &&
-      !edit && {
-        reusable: Array.from(history.records.values()).flatMap(({ revision, chatScope }) =>
-          chatScope === value.chatScope && revision.available && revision.current
-            ? [revision.revisionId]
-            : []
-        )
-      }),
     reviewHead: reviewHead(),
     revisions: Array.from(history.records.values(), ({ revision }) => revision).toReversed(),
     ...(previous ? { replayed: true } : {}),

@@ -517,7 +517,7 @@ nativeTest(
         ]
       })
       expect(await show('user')).toEqual(migrated)
-      await expect(show('agent')).rejects.toThrow('missing')
+      await expect(show('agent')).rejects.toThrow('page_not_found')
 
       const unchanged = readFileSync(path)
       expect(unchanged.length).toBe(original.length)
@@ -528,7 +528,7 @@ nativeTest(
       } finally {
         db.close()
       }
-      await expect(show('user')).rejects.toThrow('missing')
+      await expect(show('user')).rejects.toThrow('page_not_found')
     } finally {
       await retireStorage(directory)
       await close()
@@ -635,10 +635,8 @@ nativeTest(
           to: 'Y'
         })
       } as const
-      const owner = 'b'.repeat(64)
       const run = (request: Parameters<typeof service.run>[1], desktop = false) => {
-        const chatScope = desktop ? undefined : owner
-        return service.run((_view, fn) => fn(ctx), request, undefined, desktop, chatScope)
+        return service.run((_view, fn) => fn(ctx), request, undefined, desktop, !desktop)
       }
       const receipt = await run(proposal)
       expect(receipt).toMatchObject({ status: 'committed' })
@@ -680,16 +678,16 @@ nativeTest(
       await closeProfileReceipts(directory)
       ctx = start()
       expect(await run(proposal)).toEqual(receipt)
-      const hits = async (chatScope: string) => {
+      const hits = async (chat: boolean) => {
         const request = { mode: 'neighborhood' } as const
-        const retrieval = { desktop: false, chatScope, request }
+        const retrieval = { desktop: false, chat, request }
         return (await authorized(ctx, { scope, purpose: 'graph', retrieval }, ctx.signal)).page
           ?.hits
       }
-      expect(await hits(owner)).toContainEqual(
+      expect(await hits(true)).toContainEqual(
         expect.objectContaining({ originTaintJson: ['chat_authored'], excerpt: 'X makes Y' })
       )
-      expect(await hits('c'.repeat(64))).not.toContainEqual(
+      expect(await hits(false)).not.toContainEqual(
         expect.objectContaining({ excerpt: 'X makes Y' })
       )
       expect(await ingest(raw)).toEqual(batch)

@@ -138,7 +138,7 @@ export function useWorldFactActions({
   const confirm = useContext(ConfirmationDialogContext)
   const pending = useRef<AbortController | null>(null)
   useEffect(() => () => pending.current?.abort(), [workspace, host])
-  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [pendingId, setPendingId] = useState<string | null>(null)
   const [restoring, setRestoring] = useState(false)
   const [lastDeleted, setLastDeleted] = useState<LastDeletedWorldFact | null>(null)
   const restoringRef = useRef(false)
@@ -193,7 +193,7 @@ export function useWorldFactActions({
       const selector = `id:${workspace}`
       const controller = new AbortController()
       pending.current = controller
-      setDeletingId(hit.revisionId)
+      setPendingId(hit.revisionId)
       await withdrawFact(api, selector, hit, confirm, controller.signal, t)
         .then((result) => {
           if (!result || controller.signal.aborted) {
@@ -223,17 +223,65 @@ export function useWorldFactActions({
         })
         .finally(() => {
           pending.current = null
-          setDeletingId(null)
+          setPendingId(null)
         })
     },
     [confirm, host, onRefresh, t, undoLastDelete, workspace]
   )
 
+  async function promoteFact(hit: WorldHit, details: React.ReactNode) {
+    const api = window.api?.loupist
+    if (host !== 'local' || !hit.legacyPrivate || hit.historical || !api || pending.current) {
+      return
+    }
+    const controller = new AbortController()
+    pending.current = controller
+    setPendingId(hit.revisionId)
+    try {
+      const accepted = await confirm?.({
+        title: t('investment.worldCanvas.confirmShare', 'Share this fact with project chats?'),
+        description: t(
+          'investment.worldCanvas.shareWarning',
+          'Chats with Knowledge on in this project will be able to read the fact and its source excerpt. World will keep the original version private.'
+        ),
+        details,
+        confirmLabel: t('investment.worldCanvas.shareFact', 'Share with project chats'),
+        surface: 'security',
+        ignoresOpeningGesture: 'buttons',
+        signal: controller.signal
+      })
+      if (accepted && !controller.signal.aborted) {
+        await api.control({
+          selector: `id:${workspace}`,
+          domain: 'knowledge',
+          action: 'promoteWorld',
+          id: hit.revisionId
+        })
+        if (!controller.signal.aborted) {
+          onRefresh()
+          toast.success(t('investment.worldCanvas.sharedFact', 'Shared with project chats'))
+        }
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        toast.error(
+          t(
+            'investment.worldCanvas.shareFailed',
+            'Could not share this fact. Refresh World and try again.'
+          )
+        )
+      }
+    }
+    pending.current = null
+    setPendingId(null)
+  }
+
   return {
+    promoteFact,
     deleteFact,
     undoLastDelete,
     dismissUndo: () => setLastDeleted(null),
-    deletingId,
+    pendingId,
     restoring,
     lastDeleted
   }
