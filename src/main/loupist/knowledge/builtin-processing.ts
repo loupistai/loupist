@@ -1,3 +1,4 @@
+import { worldProcessor } from './desktop-processor'
 import { worldSummary } from './world-summary'
 import type { KnowledgeRequest } from '../../../shared/rpc-contract/loupist-params'
 import { authorized, inspectWorld } from '../world/publisher'
@@ -62,7 +63,6 @@ async function blockedExtractions(
   }
   try {
     await reader('world', async (context) => {
-      const { worldProcessor } = await import('../processing/desktop')
       const head = await inspectWorld(context)
       const states = await worldProcessor.reviews(
         context,
@@ -155,7 +155,6 @@ export async function readDesktopModelsOrStatus(
     return { world, status: 'unavailable', revision: '', choices: [], preference: null }
   }
   return reader('world', async (context) => {
-    const { worldProcessor } = await import('../processing/desktop')
     context.check()
     return { ...(await worldProcessor.state(context)), world }
   })

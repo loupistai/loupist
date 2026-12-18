@@ -10,10 +10,10 @@ import {
 import {
   buildWorldQueryRequest,
   computeAsOfIso,
-  filterWorldPage,
   INITIAL_WORLD_EXPLORER_STATE,
   worldExplorerReducer
 } from './world-explorer-state'
+import { filterWorldPage } from './world-explorer-pages'
 import { groupEvidence } from './world-inspector-evidence'
 import { buildWorldInspectorModel } from './world-inspector-model'
 
@@ -72,6 +72,7 @@ describe('world explorer state & query construction', () => {
     const now = new Date('2026-12-14T12:00:00Z')
     expect(buildWorldQueryRequest(INITIAL_WORLD_EXPLORER_STATE, { now })).toEqual({
       limit: 150,
+      canvasLimit: 500,
       mode: 'neighborhood'
     })
 
@@ -90,6 +91,7 @@ describe('world explorer state & query construction', () => {
     expect(exited.community).toBeNull()
     expect(buildWorldQueryRequest(exited, { now })).toEqual({
       limit: 150,
+      canvasLimit: 500,
       mode: 'neighborhood'
     })
 
@@ -116,6 +118,25 @@ describe('world explorer state & query construction', () => {
 
     expect(computeAsOfIso('7d', '', now)).toBe('2026-12-07T12:00:00Z')
     expect(computeAsOfIso('custom', '2026-11-15', now)).toBe('2026-11-15T23:59:59Z')
+  })
+
+  it('keeps the explicit overview choice across detail navigation without grouping the detail', () => {
+    const grouped = worldExplorerReducer(INITIAL_WORLD_EXPLORER_STATE, {
+      type: 'setGrouping',
+      grouping: 'grouped'
+    })
+    const detail = worldExplorerReducer(grouped, {
+      type: 'drillDownCommunity',
+      communityId: C1,
+      label: 'Energy'
+    })
+    expect(buildWorldQueryRequest(detail).viewMode).toBeUndefined()
+    const overview = worldExplorerReducer(detail, { type: 'exitCommunity' })
+    expect(buildWorldQueryRequest(overview).viewMode).toBe('grouped')
+    const all = worldExplorerReducer(overview, { type: 'setGrouping', grouping: 'all' })
+    expect(
+      buildWorldQueryRequest(worldExplorerReducer(all, { type: 'resetFilters' })).viewMode
+    ).toBe('all')
   })
 
   it('filters contested nodes while keeping connected contested edge endpoints', () => {

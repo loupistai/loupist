@@ -1,4 +1,5 @@
 import { TERMINAL_HTTP_URL_MAX_LENGTH } from './terminal-http-link-limits'
+import { maskTerminalObjectLinks, TERMINAL_LOUPIST_TOKEN } from './terminal-loupist-link-tokens'
 import {
   HTTP_URL_EXCLUDED_CHARS,
   IPV6_HTTP_HOST_SOURCE,
@@ -21,7 +22,7 @@ type ParsedTerminalHttpLink = {
 
 export function extractTerminalHttpLinks(lineText: string): ParsedTerminalHttpLink[] {
   const links: ParsedTerminalHttpLink[] = []
-  for (const candidate of iterateTerminalHttpUrlCandidates(lineText)) {
+  for (const candidate of iterateTerminalHttpUrlCandidates(maskTerminalObjectLinks(lineText))) {
     let parsed: URL
     try {
       parsed = new URL(candidate.url)
@@ -214,7 +215,11 @@ function isHttpUrlTrailingPunctuation(code: number): boolean {
   )
 }
 
-export const TERMINAL_HTTP_URL_REGEX = new RegExp(PROSE_HTTP_URL_SOURCE, 'iu')
+// WebLinksAddon scans the unmasked terminal text. Only inspect the prefix at HTTP schemes.
+export const TERMINAL_HTTP_URL_REGEX = new RegExp(
+  `(?=https?://)(?<!${TERMINAL_LOUPIST_TOKEN.source})${PROSE_HTTP_URL_SOURCE}`,
+  'iu'
+)
 
 function isAsciiWhitespace(code: number): boolean {
   return code === 9 || code === 10 || code === 11 || code === 12 || code === 13 || code === 32

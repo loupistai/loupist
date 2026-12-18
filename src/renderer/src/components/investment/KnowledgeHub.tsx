@@ -17,6 +17,7 @@ import {
 import { KnowledgeRequests } from './WorkspaceData'
 
 import { ChatKnowledgeSettingsControl } from './ChatKnowledgeSettingsControl'
+import { WorldQueue } from './world-processor/WorldQueue'
 import { WorldProcessingSettingsControl } from './world-processor/WorldProcessingSettingsControl'
 import { WorldExplorer } from './world-canvas/WorldExplorer'
 import {
@@ -110,12 +111,10 @@ export function KnowledgeHub({
   const actions = (
     <div className="flex items-center gap-1">
       {tab === 'world' && model.scope.host === 'local' && (
-        <LensExchange
-          workspace={model.scope.workspace}
-          domain="world"
-          request={request}
-          refresh={() => dispatchWorld({ type: 'selectItem', selection: null })}
-        />
+        <>
+          <WorldQueue workspace={model.scope.workspace} />
+          <LensExchange workspace={model.scope.workspace} domain="world" request={request} />
+        </>
       )}
       <Popover>
         <Tooltip>

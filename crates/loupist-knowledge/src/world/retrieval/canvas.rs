@@ -7,7 +7,8 @@ use std::{
     collections::{BTreeSet, HashSet},
 };
 
-const COLLAPSE: usize = 120;
+const COLLAPSE: usize = 500;
+const MAX_OVERVIEW_EDGES: usize = 500;
 const MAX_NODES: usize = 150;
 const MAX: usize = 350;
 
@@ -101,7 +102,13 @@ pub(super) struct Canvas {
 
 impl WorldCsr {
     fn collapsed(&self, q: &Request) -> bool {
-        self.entities.len() >= COLLAPSE && q.community_id.is_none() && q.from.is_none()
+        q.community_id.is_none()
+            && q.from.is_none()
+            && match q.view_mode {
+                Some(ViewMode::All) => false,
+                Some(ViewMode::Grouped) => true,
+                None => self.entities.len() >= COLLAPSE,
+            }
     }
 
     fn canvas_node(&self, q: &Request, n: usize) -> Option<usize> {
@@ -159,12 +166,32 @@ impl WorldCsr {
         data
     }
 
+    fn entity_node(&self, n: usize) -> Value {
+        let e = &self.entities[n];
+        self.summary(
+            &e.facts,
+            json!({
+                "id":e.id,"kind":"entity","label":e.label,"degree":e.degree,
+                "communityId":self.groups.groups[self.groups.membership[n]].id
+            }),
+        )
+    }
+
+    fn group_node_id(&self, g: usize) -> &str {
+        let group = &self.groups.groups[g];
+        match group.members.as_slice() {
+            [n] => &self.entities[*n].id,
+            _ => &group.id,
+        }
+    }
+
     pub fn canvas(
         &self,
         q: &Request,
         result: &Selection,
         offset: usize,
         limit: usize,
+        canvas_limit: Option<usize>,
     ) -> Result<Canvas> {
         let collapsed = self.collapsed(q);
         let community = q
@@ -214,13 +241,25 @@ impl WorldCsr {
         } else {
             (
                 ids.len(),
-                ids.into_iter().skip(offset).take(limit).collect(),
+                ids.into_iter()
+                    .skip(offset)
+                    .take(canvas_limit.unwrap_or(limit))
+                    .collect(),
             )
         };
         let included: HashSet<_> = visible.iter().copied().collect();
+        let edge_limit = if canvas_limit.is_some() {
+            MAX_OVERVIEW_EDGES
+        } else {
+            MAX - visible.len()
+        };
         if collapsed {
             for &g in &visible {
                 let group = &groups.groups[g];
+                if let [n] = group.members.as_slice() {
+                    nodes.push(self.entity_node(*n));
+                    continue;
+                }
                 let labels: Vec<_> = group
                     .members
                     .iter()
@@ -250,12 +289,12 @@ impl WorldCsr {
                 )
             });
             for (g, t, facts) in links {
-                if nodes.len() + edges.len() == MAX {
+                if edges.len() == edge_limit {
                     truncated = true;
                     break;
                 }
-                let from = &groups.groups[g].id;
-                let to = &groups.groups[t].id;
+                let from = self.group_node_id(g);
+                let to = self.group_node_id(t);
                 edges.push(self.summary(
                     facts,
                     json!({
@@ -266,21 +305,14 @@ impl WorldCsr {
             }
         } else {
             for &n in &visible {
-                let e = &self.entities[n];
-                nodes.push(self.summary(
-                    &e.facts,
-                    json!({
-                        "id":e.id,"kind":"entity","label":e.label,"degree":e.degree,
-                        "communityId":groups.groups[groups.membership[n]].id
-                    }),
-                ));
+                nodes.push(self.entity_node(n));
             }
             for &(i, _) in rows {
                 let a = &self.assertions[i];
                 if let Some(t) =
                     a.to.filter(|t| included.contains(&a.from) && included.contains(t))
                 {
-                    if nodes.len() + edges.len() == MAX {
+                    if edges.len() == edge_limit {
                         truncated = true;
                         break;
                     }

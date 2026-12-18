@@ -10,10 +10,19 @@ import {
 } from '../../../../../shared/file-links/file-uri-path'
 import type { LinkHandlerDeps } from './files/terminal-link-handlers'
 import { classifyTerminalOscLinkTarget } from '../../../../../shared/terminal/links/terminal-osc-link-target'
-import { isTerminalOwnedLinkGesture } from './gestures/terminal-link-activation'
+import {
+  isTerminalLinkDirectActivation,
+  isTerminalOwnedLinkGesture
+} from './gestures/terminal-link-activation'
 import { handleTerminalHttpLink } from './http/terminal-url-link-hit-testing'
 import type { HttpLinkSourceOwner } from '@/lib/browser/navigation/http-link-routing'
-import type { TerminalLinkActionContext } from './terminal-link-action-request'
+import {
+  claimTerminalLinkClick,
+  type TerminalLinkActionContext
+} from './terminal-link-action-request'
+import { parseLoupistObjectLink } from '../../../../../shared/loupist/object-link'
+import { toast } from 'sonner'
+import { translate } from '@/i18n/i18n'
 import { handleTerminalFileLink } from './files/terminal-file-link-actions'
 import { showFileLinkOpenFailureToast } from '@/lib/files/open/file-link-open-failure-toast'
 import {
@@ -71,6 +80,44 @@ export function handleOscLink(
 
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the link handlers read only the MouseEvent fields TerminalLinkEvent picks.
   const mouseEvent = event as MouseEvent
+  if (rawText.startsWith('loupist:')) {
+    const { sourceOwner, sourceTabId, worktreeId, linkActionContext } = deps
+    const runtimeEnvironmentId =
+      sourceOwner?.kind === 'runtime' ? sourceOwner.runtimeEnvironmentId : null
+    if (
+      !sourceOwner ||
+      sourceOwner.kind === 'unknown' ||
+      (deps.runtimeEnvironmentId && deps.runtimeEnvironmentId !== runtimeEnvironmentId) ||
+      !sourceTabId ||
+      !parseLoupistObjectLink(rawText) ||
+      (!isTerminalLinkDirectActivation(event) &&
+        (!linkActionContext || !claimTerminalLinkClick(mouseEvent, linkActionContext)))
+    ) {
+      return false
+    }
+    // Like Chat, an internal destination opens directly and never offers a browser.
+    void import('../../investment/open-chat-object')
+      .then(({ openTerminalObject }) =>
+        openTerminalObject(rawText, {
+          worktreeId,
+          sourceTabId,
+          runtimeEnvironmentId,
+          sshConnectionId: sourceOwner.kind === 'ssh' ? sourceOwner.connectionId : undefined
+        })
+      )
+      .catch(() => false)
+      .then((opened) => {
+        if (!opened) {
+          toast.error(
+            translate(
+              'investment.unavailable',
+              'This view is unavailable in the current workspace.'
+            )
+          )
+        }
+      })
+    return finish(true)
+  }
   const cwd = deps.startupCwd || deps.worktreePath
   // Why: stripped before classifying, so a bare `/E:/` drive root stays a non-link.
   const linkText = toWindowsHostDrivePath(rawText, cwd, deps.worktreePath)

@@ -13,6 +13,7 @@ import { formatWatchQuote } from './watch-quote-format'
 import type { WorkspaceObjectRef } from './workspace-object-ref'
 import { buildWorkspaceTreeRows, type WorkspaceTreeChartItem } from './workspace-object-tree-rows'
 import { WorkspaceObjectTreeHeader } from './WorkspaceObjectTreeHeader'
+import { useWorldQueue, worldQueueSize } from './world-processor/use-world-queue'
 import { WorkspaceObjectTreeRow } from './WorkspaceObjectTreeRow'
 import {
   useWorkspaceTreeResize,
@@ -42,6 +43,7 @@ export function WorkspaceObjectTree({
     knowledge: true
   })
 
+  const queue = useWorldQueue(scope.host === 'local' ? scope.workspace : '')
   const count = useWorkspaceAutomationCount(scope)
   const automationsActive = useAppStoreKey('activeView', (view) => view === 'automations')
   const { containerRef, isResizing, startResize, normalizedSaved } = useWorkspaceTreeResize({
@@ -176,6 +178,7 @@ export function WorkspaceObjectTree({
     sessions,
     chartItems,
     assetCount: watch && typeof watch === 'object' ? watch.entries.length : assets.length,
+    worldProcessing: worldQueueSize(queue) > 0,
     knowledgeEntityCount:
       scope.host === 'local' && knowledgeEntityState?.workspace === scope.workspace
         ? knowledgeEntityState.count

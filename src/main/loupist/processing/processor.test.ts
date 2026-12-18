@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow } from 'electron'
 import { assert, expect, vi } from 'vitest'
+import type { WorldProcessingQueue } from '../../../shared/world-processing'
 import { fixture, nativeTest, openStorage } from '../cold-profile.test-fixture'
 import { key } from '../contract'
 import type { WorldContext } from '../desktop-knowledge-graph'
@@ -11,7 +12,7 @@ import { authorized, configurationLifetime, inspectWorld } from '../world/publis
 import { createWorldProcessor, type Capability } from './processor'
 
 let processor: ReturnType<typeof createWorldProcessor>
-vi.mock('./desktop', () => ({
+vi.mock('../knowledge/desktop-processor', () => ({
   get worldProcessor() {
     return processor
   }
@@ -201,6 +202,74 @@ nativeTest(
       expect((await fourth.result).state.status).toBe('completed')
       expect(sent).toEqual(['Aster', 'Delta'])
     } finally {
+      await close()
+    }
+  }
+)
+
+nativeTest(
+  'publishes project queue transitions and limits previews and single-use cancellation to the submitting workspace',
+  async () => {
+    const { prepare, start, close } = fixture()
+    const finish = Promise.withResolvers<void>()
+    try {
+      await prepare()
+      const ctx = start()
+      await inspectWorld(ctx)
+      const { entered, sent } = model()
+      const { revision } = await processor.state(ctx)
+      const a = session(ctx, 'alpha')
+      const b = session(ctx, 'bravo')
+      const other = session(ctx, 'other', 'other')
+      let latest: Promise<WorldProcessingQueue> | undefined
+      const unsubscribe = processor.onQueueChanged((owner) => {
+        if (owner === a.scope.owner) {
+          latest = processor.activity(session(ctx, 'alpha'))
+        }
+      })
+      const first = processor.run(a, input('Aster', revision), parseProposal)
+      await entered
+      const request = input('Beryl', revision)
+      const second = processor.run(a, request, parseProposal)
+      const snapshot = await latest
+      assert(snapshot?.active && snapshot.queued[0])
+      const active = snapshot.active.runId
+      const queued = snapshot.queued[0].runId
+      expect(snapshot).toEqual({
+        active: { runId: active, preview: 'Aster supplies Cedar', cancellable: true },
+        queued: [{ runId: queued, preview: 'Beryl supplies Cedar', cancellable: true }]
+      })
+      expect(await processor.activity(other)).toEqual({ active: null, queued: [] })
+      expect(await processor.activity(b)).toEqual({
+        active: { runId: 'other-0', cancellable: false },
+        queued: [{ runId: 'other-1', cancellable: false }]
+      })
+      await expect(processor.activity(b, active)).rejects.toThrow('stale')
+      await expect(processor.activity(other, queued)).rejects.toThrow('stale')
+      await processor.activity(session(ctx, 'alpha'), queued)
+      expect((await second).state.status).toBe('cancelled')
+      expect((await latest)?.queued).toEqual([])
+
+      const committing = Promise.withResolvers<void>()
+      const retry = processor.run(a, request, parseProposal, undefined, async () => {
+        committing.resolve()
+        await finish.promise
+      })
+      await expect(processor.activity(a, queued)).rejects.toThrow('stale')
+      await processor.activity(a, active)
+      expect((await first).state.status).toBe('cancelled')
+      await committing.promise
+      const promoted = await latest
+      assert(promoted?.active)
+      expect(promoted.active).toMatchObject({ preview: 'Beryl supplies Cedar', cancellable: false })
+      await expect(processor.activity(a, promoted.active.runId)).rejects.toThrow('stale')
+      finish.resolve()
+      expect((await retry).state.status).toBe('completed')
+      expect(await latest).toEqual({ active: null, queued: [] })
+      expect(sent).toEqual(['Aster', 'Beryl'])
+      unsubscribe()
+    } finally {
+      finish.resolve()
       await close()
     }
   }

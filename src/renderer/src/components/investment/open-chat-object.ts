@@ -10,7 +10,7 @@ import {
 } from '../../../../shared/execution-host/execution-host'
 import { workspaceKey } from './investment-state'
 import { resolveInvestmentContextSnapshot, type Context } from './investment-context'
-import { investmentSessionTabs } from './investment-sessions'
+import { investmentSessionTabs, matchesWorkspaceHost } from './investment-sessions'
 import { openWorkspaceObject } from './workspace-object-opener'
 import { defaultChartRef, type WorkspaceObjectRef } from './workspace-object-ref'
 import { openWorkspaceAutomations } from '../automations/open-workspace-automations'
@@ -24,6 +24,10 @@ type Source = {
 
 export function openChatObject(url: string, source: Source): boolean {
   return openObject(url, source, 'chat')
+}
+
+export function openTerminalObject(url: string, source: Source): boolean {
+  return openObject(url, source, 'terminal')
 }
 
 export function openEditorObject(
@@ -40,7 +44,7 @@ export function openEditorObject(
   )
 }
 
-function openObject(url: string, source: Source, origin: 'chat' | 'editor') {
+function openObject(url: string, source: Source, origin: 'chat' | 'editor' | 'terminal') {
   const link = parseLoupistObjectLink(url)
   const state = useAppStore.getState()
   const scope = resolveInvestmentContextSnapshot(state)
@@ -49,7 +53,7 @@ function openObject(url: string, source: Source, origin: 'chat' | 'editor') {
     !scope ||
     scope.workspace !== source.worktreeId ||
     !source.sourceTabId ||
-    (origin === 'editor' &&
+    (origin !== 'chat' &&
       !source.runtimeEnvironmentId &&
       scope.host !==
         (source.sshConnectionId ? toSshExecutionHostId(source.sshConnectionId) : 'local')) ||
@@ -64,10 +68,22 @@ function openObject(url: string, source: Source, origin: 'chat' | 'editor') {
       ? investmentSessionTabs(state, scope).filter(
           (item) => item.id === source.sourceTabId || item.entityId === source.sourceTabId
         )
-      : state.unifiedTabsByWorktree[scope.workspace]?.filter(
-          (item) =>
+      : state.unifiedTabsByWorktree[scope.workspace]?.filter((item) => {
+          if (item.worktreeId !== scope.workspace) {
+            return false
+          }
+          if (origin === 'terminal') {
+            return (
+              item.contentType === 'terminal' &&
+              item.entityId === source.sourceTabId &&
+              matchesWorkspaceHost(state, scope, item) &&
+              state.tabsByWorktree[scope.workspace]?.some(
+                (terminal) => terminal.id === item.entityId
+              )
+            )
+          }
+          return (
             item.contentType === 'editor' &&
-            item.worktreeId === scope.workspace &&
             (!item.executionHostId || item.executionHostId === scope.host) &&
             state.openFiles.some(
               (file) =>
@@ -77,7 +93,8 @@ function openObject(url: string, source: Source, origin: 'chat' | 'editor') {
                 (file.id === source.sourceTabId ||
                   file.markdownPreviewSourceFileId === source.sourceTabId)
             )
-        )
+          )
+        })
   const tab = candidates?.find((item) =>
     state.groupsByWorktree[scope.workspace]?.some(
       (group) => group.id === item.groupId && group.activeTabId === item.id

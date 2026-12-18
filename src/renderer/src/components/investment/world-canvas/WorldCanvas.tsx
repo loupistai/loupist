@@ -17,6 +17,7 @@ import type { WorldSelection } from './world-explorer-state'
 export function WorldCanvas({
   page,
   mode,
+  view = mode,
   displayLabels,
   selection,
   hasCommunity,
@@ -28,6 +29,7 @@ export function WorldCanvas({
   loadingMore = false
 }: {
   page: WorldPage
+  view?: string
   mode: 'search' | 'neighborhood' | 'ppr' | 'paths' | 'compare'
   displayLabels: ReadonlyMap<string, string>
   selection: WorldSelection | null
@@ -71,12 +73,12 @@ export function WorldCanvas({
     canvasRef,
     page,
     mode,
+    view,
     displayLabels,
     selection,
     hovered,
     t
   })
-  const zoomPct = Math.round(camera.zoom * 100)
   const zoomCentered = (factor: number) =>
     applyCamera(
       zoomAtPoint(
@@ -237,8 +239,6 @@ export function WorldCanvas({
     >
       <canvas
         ref={canvasRef}
-        width={Math.round(viewport.width * viewport.dpr)}
-        height={Math.round(viewport.height * viewport.dpr)}
         style={{ touchAction: 'none' }}
         className={
           !page.nodes.length
@@ -382,7 +382,7 @@ export function WorldCanvas({
             <Minus className="size-3.5" />
           </Button>
           <span className="min-w-10 text-center font-mono text-2xs text-muted-foreground tabular-nums">
-            {zoomPct}%
+            {Math.round(camera.zoom * 100)}%
           </span>
           <Button
             type="button"

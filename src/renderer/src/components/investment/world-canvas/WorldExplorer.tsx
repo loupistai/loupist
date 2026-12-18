@@ -130,6 +130,12 @@ export function WorldExplorer({
     return () => publishWorldInspectorSnapshot(scopeKey, null)
   }, [inspectorModel, scopeKey])
 
+  useEffect(() => {
+    if (state.selection && queries.displayPage && !inspectorModel) {
+      dispatch({ type: 'selectItem', selection: null })
+    }
+  }, [state.selection, queries.displayPage, inspectorModel, dispatch])
+
   const surfaceRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const inspectorId = inspectorModel?.id
@@ -320,6 +326,12 @@ export function WorldExplorer({
             <WorldCanvas
               page={resolvedPage}
               mode={queries.queryRequest.mode}
+              view={JSON.stringify([
+                scopeKey,
+                queries.queryRequest,
+                state.contestedOnly,
+                resolvedPage.collapsed
+              ])}
               displayLabels={displayLabels}
               selection={state.selection}
               hasCommunity={Boolean(state.community)}

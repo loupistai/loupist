@@ -13,6 +13,7 @@ import { useTranslate } from '@/i18n/use-translate'
 import { isImeOwnedKeyboardEvent } from '@/lib/text-input/ime/ime-composition-keyboard-event'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
+import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
 import { Input } from '../../ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import type {
@@ -348,11 +349,27 @@ export function WorldToolbar({
               count: totalEntities
             })}
           </span>
-          {collapsed ? (
-            <Badge variant="compactMuted">
-              {t('investment.worldCanvas.clusterOverviewBadge', 'Clustered overview')}
-            </Badge>
-          ) : null}
+          {!state.community && !state.focusEntity && !state.activePath && (
+            <ToggleGroup
+              type="single"
+              variant="segmented-pill"
+              size="xs"
+              aria-label={t('investment.worldCanvas.grouping', 'Node grouping')}
+              value={state.grouping ?? (collapsed ? 'grouped' : 'all')}
+              onValueChange={(grouping) => {
+                if (grouping === 'all' || grouping === 'grouped') {
+                  dispatch({ type: 'setGrouping', grouping })
+                }
+              }}
+            >
+              <ToggleGroupItem value="all">
+                {t('investment.worldCanvas.allNodes', 'All nodes')}
+              </ToggleGroupItem>
+              <ToggleGroupItem value="grouped">
+                {t('investment.worldCanvas.grouped', 'Grouped')}
+              </ToggleGroupItem>
+            </ToggleGroup>
+          )}
           {showPendingIndicator ? (
             <span role="status">{t('investment.worldCanvas.updating', 'Updating graph…')}</span>
           ) : null}

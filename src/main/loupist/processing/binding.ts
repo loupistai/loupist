@@ -53,5 +53,5 @@ export function binding(context: WorldContext, configuration: AbortSignal) {
     return result.processing
   }
   check()
-  return { owner, caller, check, signal, access }
+  return { owner, worldOwner: scope.owner, caller, check, signal, access }
 }

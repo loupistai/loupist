@@ -116,6 +116,12 @@
     "connectPrompt": "Help me plan a read-only portfolio connection. Explain the required fields and permissions without requesting secrets, connecting or placing orders.",
     "changeSession": "Change chat",
     "processor": {
+      "queueTitle": "World processing",
+      "running": "In progress",
+      "waiting": "Queued · {{count}}",
+      "idle": "No items in the queue.",
+      "otherWorkspace": "From another workspace",
+      "cancelFailed": "Could not cancel this item. Check the queue and try again.",
       "unprovisionedHint": "Open World to finish setup before choosing a model.",
       "sectionTitle": "AI extraction model",
       "choice": "World model",
@@ -585,6 +591,9 @@
       "restoreHistoryDetail": "Loupist will recheck saved sources under current permissions. Other eligible workspaces in this project can see the history and drafts. Authorized CLI and chat sessions can also read published records."
     },
     "worldCanvas": {
+      "grouping": "Node grouping",
+      "allNodes": "All nodes",
+      "grouped": "Grouped",
       "canvasAriaLabel": "Interactive World graph. Arrow keys select nodes, Enter opens cluster, Escape returns.",
       "showingBounded": "Showing {{nodes}} nodes · {{edges}} links",
       "loadingMore": "Loading…",
@@ -658,7 +667,6 @@
       "pathTo": "Target entity",
       "tracePath": "Trace path",
       "entityTotal": "{{count}} entities in World",
-      "clusterOverviewBadge": "Clustered overview",
       "updating": "Updating graph…",
       "retry": "Retry",
       "queryFailed": "Could not load matching World records.",

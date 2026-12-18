@@ -15,7 +15,6 @@ import { resolveProviderExecPath } from '../../provider-process/provider-exec-pa
 import { attachedCatalogLaunch } from '../../runtime/agent-session/model-catalog/structured-agent-model-catalog-wiring'
 import { key, requireThat } from '../contract'
 import type { WorldContext } from '../desktop-knowledge-graph'
-import { configurationLifetime } from '../world/publisher'
 import { route, stripRouteCatalog } from './contract'
 import {
   buildAgentRouteChoices,
@@ -31,7 +30,7 @@ import {
   WORLD_PROCESSING_AGENTS
 } from './orca-agent'
 import { availableAccounts, executePi } from './pi'
-import { createWorldProcessor, type Capability, type Execution } from './processor'
+import type { Capability, Execution } from './processor'
 
 async function resolveAgent(
   context: Pick<WorldContext, 'check'>,
@@ -306,4 +305,3 @@ export async function processingCapabilities(
     }
   }
 }
-export const worldProcessor = createWorldProcessor(processingCapabilities, configurationLifetime)

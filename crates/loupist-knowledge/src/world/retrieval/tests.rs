@@ -102,7 +102,7 @@ fn script_runs_and_bm25_are_local_to_the_cut() {
 
 #[test]
 fn collapse_precedes_paging_and_dense_drilldown_is_bounded() {
-    for count in [119, 120, 121] {
+    for count in [131, 499, 500, 501] {
         let facts = (1..=count * 4)
             .map(|i| (i as i64, assertion(i, 0, 1 + i % (count - 1))))
             .collect();
@@ -112,19 +112,19 @@ fn collapse_precedes_paging_and_dense_drilldown_is_bounded() {
         let size =
             |p: &Value| p["nodes"].as_array().unwrap().len() + p["edges"].as_array().unwrap().len();
         assert_eq!(page["entityCount"], count);
-        assert_eq!(page["collapsed"], count >= 120);
+        assert_eq!(page["collapsed"], count >= 500);
         assert!(size(&page) <= 350);
-        if count == 119 {
-            assert_eq!(nodes.len(), 119);
+        if count < 500 {
+            assert_eq!(nodes.len(), 120);
             assert_eq!(size(&page), 350);
-            assert_eq!(page["canvas"], json!({"cursor":null,"truncated":true}));
+            assert_eq!(page["canvas"], json!({"cursor":120,"truncated":true}));
         } else {
             assert_eq!(nodes[0]["kind"], "supernode");
             let small = read(&e, json!({"mode":"neighborhood","limit":1}));
             assert_eq!(small["nodes"][0], nodes[0]);
             let drill = read(
                 &e,
-                json!({"mode":"neighborhood","communityId":nodes[0]["communityId"]}),
+                json!({"mode":"neighborhood","communityId":nodes[0]["communityId"],"viewMode":"grouped"}),
             );
             assert_eq!(drill["collapsed"], false);
             assert_eq!(drill["nodes"][0]["kind"], "entity");
@@ -132,6 +132,30 @@ fn collapse_precedes_paging_and_dense_drilldown_is_bounded() {
             assert_eq!(read(&e, json!({"mode":"neighborhood"})), page);
         }
     }
+}
+
+#[test]
+fn overview_pages_nodes_independently_of_evidence_and_honors_all_nodes() {
+    let mut q = json!({"mode":"neighborhood","canvasLimit":500,"limit":150});
+    let e = entry((1..300).map(|i| (i as i64, assertion(i, 0, i))).collect());
+    let page = read(&e, q.clone());
+    assert_eq!(page["collapsed"], false);
+    assert_eq!(page["nodes"].as_array().unwrap().len(), 300);
+    assert_eq!(page["edges"].as_array().unwrap().len(), 299);
+    assert_eq!(page["canvas"], json!({"cursor":null,"truncated":false}));
+    assert_eq!(page["hits"].as_array().unwrap().len(), 150);
+    assert_eq!(page["cursor"], 150);
+
+    let e = entry((1..502).map(|i| (i as i64, assertion(i, 0, i))).collect());
+    q["viewMode"] = json!("all");
+    let first = read(&e, q.clone());
+    assert_eq!(first["collapsed"], false);
+    assert_eq!(first["nodes"].as_array().unwrap().len(), 500);
+    assert_eq!(first["canvas"], json!({"cursor":500,"truncated":true}));
+    q["cursor"] = first["canvas"]["cursor"].clone();
+    let last = read(&e, q);
+    assert_eq!(last["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(last["canvas"], json!({"cursor":null,"truncated":false}));
 }
 
 #[test]

@@ -35809,6 +35809,16 @@
     }
   },
   "investment": {
+    "unavailable": "Cette vue n’est pas disponible dans l’espace de travail actuel.",
+    "cancel": "Annuler",
+    "processor": {
+      "queueTitle": "Traitement dans World",
+      "running": "En cours",
+      "waiting": "En attente · {{count}}",
+      "idle": "La file d’attente est vide.",
+      "otherWorkspace": "D’un autre espace de travail",
+      "cancelFailed": "Impossible d’annuler cet élément. Vérifiez la file d’attente et réessayez."
+    },
     "knowledgeHub": {
       "chatKnowledgeLabel": "Utiliser Knowledge dans les discussions",
       "chatKnowledgeHint": "Les discussions peuvent enregistrer et réutiliser des données de World et Lens ici et consulter celles de vos autres espaces de travail locaux où Knowledge est activé. Vous pouvez désactiver cette option pour chaque discussion.",
@@ -35889,6 +35899,9 @@
       }
     },
     "worldCanvas": {
+      "grouping": "Regroupement des nœuds",
+      "allNodes": "Tous les nœuds",
+      "grouped": "Groupés",
       "chatAuthored": "Enregistré dans le chat"
     }
   },

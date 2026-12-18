@@ -39,6 +39,7 @@ export type WorkspaceTreeItemRow = {
   id: string
   label: string
   icon: typeof LineChart
+  busy?: boolean
   meta?: string
   mode?: ChartMode
   feed?: Feed
@@ -60,6 +61,7 @@ export function buildWorkspaceTreeRows(params: {
   sessions: readonly Session[]
   chartItems: readonly WorkspaceTreeChartItem[]
   assetCount: number
+  worldProcessing?: boolean
   knowledgeEntityCount?: number
   automationsCount?: number
   automationsActive?: boolean
@@ -199,6 +201,7 @@ export function buildWorkspaceTreeRows(params: {
         id: `knowledge:${child.kind}:${child.objectId}`,
         label: child.label ?? child.objectId,
         icon: child.kind === 'world' ? Network : child.kind === 'lens' ? Telescope : BookOpen,
+        busy: child.kind === 'world' && params.worldProcessing,
         meta: child.kind === 'lens' && lensCount !== undefined ? String(lensCount) : undefined,
         selected: isSelected(child),
         onOpen: () => openRef(child),

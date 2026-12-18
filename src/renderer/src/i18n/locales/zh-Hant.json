@@ -35173,6 +35173,16 @@
     }
   },
   "investment": {
+    "unavailable": "目前的工作區不支援此檢視。",
+    "cancel": "取消",
+    "processor": {
+      "queueTitle": "World 處理狀態",
+      "running": "處理中",
+      "waiting": "排隊中 · {{count}}",
+      "idle": "佇列是空的。",
+      "otherWorkspace": "來自其他工作區",
+      "cancelFailed": "無法取消此項目。請檢查佇列後再試一次。"
+    },
     "knowledgeHub": {
       "chatKnowledgeLabel": "在對話中使用 Knowledge",
       "chatKnowledgeHint": "對話可以在此工作區儲存並重複使用 World 和 Lens 的記錄，也可以查閱你已開啟 Knowledge 的其他本機工作區中的記錄。你可以在各個對話中單獨關閉此功能。",
@@ -35253,6 +35263,9 @@
       }
     },
     "worldCanvas": {
+      "grouping": "節點分組",
+      "allNodes": "所有節點",
+      "grouped": "分組顯示",
       "chatAuthored": "在聊天中儲存"
     }
   },

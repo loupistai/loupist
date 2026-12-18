@@ -41,6 +41,7 @@ export function drawWorldNodeCard(
   const active = selected || hovered
   const contested = node.contestedCount > 0
   const isCluster = node.kind === 'supernode'
+  const compactCount = isCluster && camera.zoom < 0.85 ? ` (${node.memberCount})` : ''
   const title = input.displayLabels.get(node.id) ?? node.label
   const role = input.roles.get(node.id) ?? 'subject'
   const color = theme.roles[role]
@@ -80,7 +81,7 @@ export function drawWorldNodeCard(
   ctx.strokeStyle = color
   ctx.lineWidth = (active || hub ? 1.8 : 1.25) / camera.zoom
   ctx.stroke()
-  if (isCluster) {
+  if (isCluster && !compactCount) {
     ctx.font = `600 13px ${theme.fontMono}`
     ctx.fillStyle = theme.foreground
     ctx.textAlign = 'center'
@@ -132,7 +133,7 @@ export function drawWorldNodeCard(
   )
   ctx.scale(scale, scale)
   ctx.font = `${strong ? 600 : 500} ${strong ? 14 : compact ? 12 : 13}px ${theme.fontSans}`
-  const text = truncateCanvasText(ctx, title, labelWidth)
+  const text = truncateCanvasText(ctx, title, labelWidth) + compactCount
   const w = Math.ceil(ctx.measureText(text).width) + 12
   const h = compact ? 20 : 22
   const gap = r * camera.zoom + (compact ? 4 : 8)

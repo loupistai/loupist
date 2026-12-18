@@ -35173,6 +35173,16 @@
     }
   },
   "investment": {
+    "unavailable": "Bu görünüm geçerli çalışma alanında kullanılamıyor.",
+    "cancel": "İptal",
+    "processor": {
+      "queueTitle": "World işlem durumu",
+      "running": "İşleniyor",
+      "waiting": "Sırada · {{count}}",
+      "idle": "Kuyruk boş.",
+      "otherWorkspace": "Başka bir çalışma alanından",
+      "cancelFailed": "Bu öğe iptal edilemedi. Kuyruğu kontrol edip tekrar deneyin."
+    },
     "knowledgeHub": {
       "chatKnowledgeLabel": "Sohbetlerde Knowledge kullan",
       "chatKnowledgeHint": "Sohbetler burada World ve Lens verilerini kaydedip yeniden kullanabilir. Ayrıca Knowledge açık olan diğer yerel çalışma alanlarınızdaki verileri okuyabilir. Bu özelliği her sohbet için ayrı ayrı kapatabilirsiniz.",
@@ -35253,6 +35263,9 @@
       }
     },
     "worldCanvas": {
+      "grouping": "Düğüm gruplaması",
+      "allNodes": "Tüm düğümler",
+      "grouped": "Gruplandırılmış",
       "chatAuthored": "Sohbette kaydedildi"
     }
   },

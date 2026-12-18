@@ -7,7 +7,7 @@ import type {
 } from '../../../shared/world-processing'
 import { key, requireThat } from '../contract'
 import type { WorldContext } from '../desktop-knowledge-graph'
-import { ProjectQueue } from '../project-queue'
+import { createExtractionQueue, type Extraction } from './extraction-queue'
 import { mentionsEndpoints } from '../world/relationship'
 import { binding } from './binding'
 import {
@@ -24,23 +24,15 @@ import type { ProcessingSnapshot } from './settings'
 import { hasChoice, processingState, selection, type Capability } from './automatic'
 export type { Capability, Execution } from './automatic'
 
-type Extraction = {
-  caller: string
-  requestId: string
-  runId: string
-  stop: AbortController
-  committing: boolean
-  approval: { revision: string; fingerprint?: string }
-}
 type Bound = ReturnType<typeof binding>
 export function createWorldProcessor(
   resolve: (context: WorldContext) => Promise<Capability>,
   configurationLifetime: (owner: string) => AbortSignal
 ) {
-  const queue = new ProjectQueue<Extraction>(32)
   const bind = (context: WorldContext) =>
     binding(context, configurationLifetime(context.scope.owner))
   const changing = new Set<string>()
+  const queue = createExtractionQueue(bind)
 
   function present(
     bound: Bound,
@@ -132,14 +124,8 @@ export function createWorldProcessor(
   }
 
   async function cancel(context: WorldContext, requestId: string) {
-    const { owner, caller } = bind(context)
-    const turn = queue
-      .entries(owner)
-      .find(({ meta }) => meta.caller === caller && meta.requestId === requestId)
-    requireThat(turn && !turn.meta.committing, 'stale')
-    turn.meta.stop.abort()
-    await turn.settled
-    return cancelled(context, turn.meta)
+    const job = await queue.cancel(context, requestId)
+    return cancelled(context, job)
   }
 
   async function cancelled(
@@ -160,7 +146,7 @@ export function createWorldProcessor(
     const { requestId, source, start, end } = request
     const selected = source.slice(start, end)
     const bound = bind(context)
-    const { owner, caller } = bound
+    const { owner } = bound
     const pending = queue.entries(owner)
     requireThat(
       !changing.has(owner) && !pending.some(({ meta }) => meta.requestId === requestId),
@@ -172,9 +158,9 @@ export function createWorldProcessor(
     const approval: Extraction['approval'] = pending.find(
       ({ meta }) => meta.approval.revision === request.revision
     )?.meta.approval ?? { revision: request.revision }
-    const turn: Extraction = { caller, requestId, runId, stop, approval, committing: false }
+    const turn = { requestId, runId, stop, lifetime, approval }
     try {
-      return await queue.run(owner, lifetime, extract, turn)
+      return await queue.run(bound, selected, turn, extract)
     } catch (error) {
       bound.check()
       if (stop.signal.aborted) {
@@ -183,7 +169,7 @@ export function createWorldProcessor(
       throw error
     }
 
-    async function extract(): Promise<WorldProcessingResult<T>> {
+    async function extract(beginCommit: () => void): Promise<WorldProcessingResult<T>> {
       const snapshot = await bound.access()
       lifetime.throwIfAborted()
       const capability = await resolve(context)
@@ -278,7 +264,7 @@ export function createWorldProcessor(
         }
       } catch {
         bound.check()
-        turn.committing = true
+        beginCommit()
         const status = stop.signal.aborted ? 'cancelled' : sent && !received ? 'unknown' : 'failed'
         const final = await bound.access({ op: 'finish', revision, runId, status })
         const refreshed = await resolve(context)
@@ -288,7 +274,7 @@ export function createWorldProcessor(
         }
         return { state }
       }
-      turn.committing = true
+      beginCommit()
       if (draft === undefined) {
         const done = await bound.access({ op: 'finish', revision, runId, status: 'no_evidence' })
         return { state: present(bound, done, capability, true) }
@@ -307,5 +293,6 @@ export function createWorldProcessor(
       return { state, draft }
     }
   }
-  return { state, reviews, configure, cancel, run }
+  const { activity, onQueueChanged } = queue
+  return { state, reviews, configure, cancel, run, activity, onQueueChanged }
 }

@@ -35173,6 +35173,16 @@
     }
   },
   "investment": {
+    "unavailable": "現在のワークスペースではこのビューを利用できません。",
+    "cancel": "キャンセル",
+    "processor": {
+      "queueTitle": "World の処理状況",
+      "running": "処理中",
+      "waiting": "待機中 · {{count}} 件",
+      "idle": "キューは空です。",
+      "otherWorkspace": "別のワークスペースの項目",
+      "cancelFailed": "この項目をキャンセルできませんでした。キューを確認して、もう一度お試しください。"
+    },
     "knowledgeHub": {
       "chatKnowledgeLabel": "チャットで Knowledge を使う",
       "chatKnowledgeHint": "チャットでこのワークスペースの World と Lens に情報を保存し、再利用できます。Knowledge がオンの他のローカルワークスペースの情報も参照できます。チャットごとにオフにできます。",
@@ -35253,6 +35263,9 @@
       }
     },
     "worldCanvas": {
+      "grouping": "ノードの表示方法",
+      "allNodes": "すべてのノード",
+      "grouped": "グループ表示",
       "chatAuthored": "チャットで保存"
     }
   },

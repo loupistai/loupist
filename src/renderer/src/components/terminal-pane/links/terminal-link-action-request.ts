@@ -28,24 +28,24 @@ type LinkActionDetails = Pick<
   'destination' | 'copyValue' | 'kind' | 'primary' | 'alternate' | 'secondaryActions'
 >
 
+export function claimTerminalLinkClick(
+  event: MouseEvent,
+  context: TerminalLinkActionContext
+): boolean {
+  return (
+    ((isTerminalLinkActionActivation(event) && context.plainClickBehavior !== 'none') ||
+      (isTerminalMiddleClickActivation(event) && context.middleClickBehavior !== 'none')) &&
+    context.pointerGesture.canRequestAction(event) &&
+    context.claimPtyMouse()
+  )
+}
+
 export function requestTerminalLinkAction(
   event: MouseEvent | undefined,
   context: TerminalLinkActionContext | null | undefined,
   details: LinkActionDetails
 ): boolean {
-  if (
-    !event ||
-    !context ||
-    !(
-      (isTerminalLinkActionActivation(event) && context.plainClickBehavior !== 'none') ||
-      (isTerminalMiddleClickActivation(event) && context.middleClickBehavior !== 'none')
-    ) ||
-    !context.pointerGesture.canRequestAction(event)
-  ) {
-    return false
-  }
-
-  if (!context.claimPtyMouse()) {
+  if (!event || !context || !claimTerminalLinkClick(event, context)) {
     return false
   }
   event.preventDefault()

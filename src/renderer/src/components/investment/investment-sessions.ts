@@ -43,6 +43,17 @@ function sessionOwners(buckets: TabBuckets) {
   return owners
 }
 
+export function matchesWorkspaceHost(state: SessionState, scope: SessionScope, tab: Tab): boolean {
+  if (tab.executionHostId) {
+    return tab.executionHostId === scope.host
+  }
+  const restored = state.restoredRuntimeHostIdByWorkspaceSessionKey?.[scope.workspace]
+  return (
+    (!restored || restored === scope.host) &&
+    recordedWorkspaceOwner(state, scope.workspace) === scope.host
+  )
+}
+
 export function investmentSessionTabs(state: SessionState, scope: SessionScope): Tab[] {
   const { workspace, host, agent } = scope
   const tabs = state.unifiedTabsByWorktree[workspace]
@@ -59,11 +70,7 @@ export function investmentSessionTabs(state: SessionState, scope: SessionScope):
         agent?.id === scope.owner && agent.hostId === host && isHostedBotChatTab(tab, agent, local)
       )
     }
-    if (tab.executionHostId) {
-      return tab.executionHostId === host
-    }
-    const restored = state.restoredRuntimeHostIdByWorkspaceSessionKey?.[workspace]
-    return (!restored || restored === host) && recordedWorkspaceOwner(state, workspace) === host
+    return matchesWorkspaceHost(state, scope, tab)
   }
   const unique = new Map<string, Tab | null>()
   for (const tab of tabs) {

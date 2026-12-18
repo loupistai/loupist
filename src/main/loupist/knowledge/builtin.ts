@@ -1,3 +1,4 @@
+import { worldProcessor } from './desktop-processor'
 import { draftStore } from './draft-store'
 import { discloseRevisions, discloseWorldPage } from './disclosure'
 import {
@@ -61,7 +62,15 @@ export function builtin(
         'invalid_request'
       )
       const pageOptions = { asOf, validAt, communityId, hops, limit, cursor, generation }
-      const options = { mode, query, from, to, ...pageOptions } as const
+      const options = {
+        mode,
+        query,
+        from,
+        to,
+        viewMode: request.viewMode,
+        canvasLimit: request.canvasLimit,
+        ...pageOptions
+      } as const
       return reader('world', async (context) => {
         const retrieval = { desktop, request: options, chatScope }
         const { page } = await authorized(
@@ -99,7 +108,6 @@ export function builtin(
       requireThat(request.ref, 'invalid_request')
       const target = drafts.find((d) => d.id === request.ref && d.request.verb === 'extract')
       requireThat(target, 'stale')
-      const { worldProcessor } = await import('../processing/desktop')
       return reader('world', (context) => worldProcessor.cancel(context, target.id))
     }
     const draft =
@@ -165,7 +173,6 @@ export function builtin(
             head: reviewHead,
             expires: Date.now() + 900000
           }
-          const { worldProcessor } = await import('../processing/desktop')
           check()
           const state = await worldProcessor.state(context)
           if (verb === 'configure') {
@@ -270,7 +277,6 @@ export function builtin(
           const receipt = await editWorld(context, edit, agent, {
             review: trace ? { proposalId: id, trace } : undefined,
             async recheck(ctx, t) {
-              const { worldProcessor } = await import('../processing/desktop')
               checkCompletion(await worldProcessor.state(ctx, t.runId), t)
               requireThat(draft && draft.expires > Date.now(), 'stale')
             },

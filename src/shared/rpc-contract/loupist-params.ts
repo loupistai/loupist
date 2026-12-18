@@ -3,6 +3,7 @@ import { AGENT_EFFORT_LEVEL } from '../agent-launch/choices/agent-effort-level'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 import { portfolioContracts } from '../portfolio/contracts'
 import { lensRequest } from '../loupist/lens-request'
+import { WORLD_CANVAS_MAX_NODES } from '../loupist/world-query'
 
 export const CHAT_KNOWLEDGE_DISABLED_ERROR = 'Knowledge is turned off for this chat.'
 
@@ -177,6 +178,8 @@ export const KnowledgeParams = lazyZodSchema(() => {
       model: text.optional(),
       effort: z.string().regex(AGENT_EFFORT_LEVEL).optional(),
       mode: z.enum(['neighborhood', 'ppr', 'paths', 'compare']).optional(),
+      viewMode: z.enum(['all', 'grouped']).optional(),
+      canvasLimit: z.int().min(1).max(WORLD_CANVAS_MAX_NODES).optional(),
       query: text.optional(),
       from: text.optional(),
       to: text.optional(),

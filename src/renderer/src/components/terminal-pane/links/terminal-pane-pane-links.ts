@@ -1,4 +1,4 @@
-import type { ILinkProvider } from '@xterm/xterm'
+import type { ILink, ILinkProvider } from '@xterm/xterm'
 import {
   mayCheckFileLinkTargetUnprompted,
   resolveFileLinkTarget
@@ -23,10 +23,7 @@ import {
 } from './files/terminal-link-handlers'
 import { useAppStore } from '@/store/index'
 import { makePaneKey } from '../../../../../shared/workspace-layout/stable-pane-id'
-import {
-  createReplyFileLinkReader,
-  type ReplyFileLinkReader
-} from './files/terminal-reply-file-links'
+import { createTranscriptLinkReader, type TranscriptLinkReader } from './terminal-transcript-links'
 import { createTerminalHandleLinkProvider } from './handles/terminal-handle-links'
 import { installTerminalLinkifierClickPriming } from './gestures/terminal-linkifier-click-priming'
 import { installTerminalLinkPointerGesture } from './gestures/terminal-link-pointer-gesture'
@@ -97,12 +94,12 @@ export function installTerminalPaneLinkHandling(context: PaneLinkContext): void 
   const linkPointerGesture = installTerminalLinkPointerGesture(pane.terminal)
   refs.linkPointerGesturesRef.current.set(pane.id, linkPointerGesture)
   const paneKey = linkDeps.sourceTabId && makePaneKey(linkDeps.sourceTabId, pane.leafId)
-  const readReplyLinks = createReplyFileLinkReader(
+  const readTranscriptLinks = createTranscriptLinkReader(
     () => (paneKey ? useAppStore.getState().agentStatusByPaneKey.get(paneKey) : undefined),
     () => pane.terminal.buffer.active
   )
   const replyLinks = pane.terminal.registerLinkProvider(
-    createReplyFileLinkProvider(pane, linkDeps, readReplyLinks, fileOpenLinkHint)
+    createTranscriptLinkProvider(pane, linkDeps, readTranscriptLinks, fileOpenLinkHint)
   )
   const pathLinks = pane.terminal.registerLinkProvider(
     createFilePathLinkProvider(pane.id, linkDeps, fileOpenLinkHint)
@@ -132,7 +129,7 @@ export function installTerminalPaneLinkHandling(context: PaneLinkContext): void 
   )
   refs.fileLinkClickFallbackDisposablesRef.current.set(
     pane.id,
-    installFilePathLinkClickFallback(pane.id, pane.terminal, linkDeps, readReplyLinks)
+    installFilePathLinkClickFallback(pane.id, pane.terminal, linkDeps, readTranscriptLinks)
   )
   refs.httpLinkClickFallbackDisposablesRef.current.set(
     pane.id,
@@ -205,7 +202,7 @@ export function installTerminalPaneLinkHandling(context: PaneLinkContext): void 
   pane.terminal.options.linkHandler = {
     allowNonHttpProtocols: true,
     activate: (event, text) => {
-      const handled = handleOscLink(text, event as MouseEvent | undefined, {
+      const handled = handleOscLink(text, event, {
         ...linkDeps,
         startupCwd: getPaneLinkCwd(pane.id),
         runtimeEnvironmentId: linkDeps.getRuntimeEnvironmentIdForPane?.(pane.id) ?? null,
@@ -223,6 +220,11 @@ export function installTerminalPaneLinkHandling(context: PaneLinkContext): void 
       refreshLocalHostnameForLink(text)
       oscTooltipHoverToken += 1
       const hoverToken = oscTooltipHoverToken
+      if (text.startsWith('loupist:')) {
+        pane.linkTooltip.textContent = text
+        pane.linkTooltip.style.display = ''
+        return
+      }
       const hint = getUrlOpenLinkHint(pane.id)
       pane.linkTooltip.textContent = `${text} (${hint})`
       pane.linkTooltip.style.display = ''
@@ -241,15 +243,34 @@ export function installTerminalPaneLinkHandling(context: PaneLinkContext): void 
   }
 }
 
-function createReplyFileLinkProvider(
+function createTranscriptLinkProvider(
   pane: ManagedPane,
   deps: LinkHandlerDeps,
-  readReplyLinks: ReplyFileLinkReader,
+  readTranscriptLinks: TranscriptLinkReader,
   openLinkHint: string
 ): ILinkProvider {
   return {
     provideLinks: (row, callback) => {
-      const links = readReplyLinks(row).flatMap(({ parsed, range, cwd, isBufferValid }) => {
+      const links = readTranscriptLinks(row).flatMap<ILink>((link) => {
+        const { range, isBufferValid } = link
+        if ('href' in link) {
+          const handler = pane.terminal.options.linkHandler
+          return [
+            {
+              range,
+              text: link.href,
+              isBufferValid,
+              activate: (event) => {
+                if (isBufferValid()) {
+                  handler?.activate(event, link.href, range)
+                }
+              },
+              hover: (event) => handler?.hover?.(event, link.href, range),
+              leave: (event) => handler?.leave?.(event, link.href, range)
+            }
+          ]
+        }
+        const { parsed, cwd } = link
         const host = paneFileLinkHost(
           deps,
           pane.id,

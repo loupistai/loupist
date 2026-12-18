@@ -32,6 +32,13 @@ enum Mode {
     Compare,
 }
 
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum ViewMode {
+    All,
+    Grouped,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Request {
@@ -42,6 +49,8 @@ pub struct Request {
     from: Option<String>,
     to: Option<String>,
     community_id: Option<String>,
+    view_mode: Option<ViewMode>,
+    canvas_limit: Option<usize>,
     as_of: Option<String>,
     valid_at: Option<String>,
     cursor: Option<usize>,
@@ -60,6 +69,7 @@ impl Request {
             return Err(Error::HeadConflict);
         }
         if self.limit.is_some_and(|n| !(1..=150).contains(&n))
+            || self.canvas_limit.is_some_and(|n| !(1..=500).contains(&n))
             || self.hops.is_some_and(|n| !(1..=8).contains(&n))
             || self.cursor.unwrap_or(0) > 1_000_000
             || [&self.query, &self.from, &self.to, &self.community_id]
@@ -482,7 +492,10 @@ impl Entry {
                 hit
             })
             .collect();
-        let canvas = graph.canvas(q, &result, offset, limit)?;
+        let canvas_limit = q
+            .canvas_limit
+            .filter(|_| result.overview && self.cut.reader == Reader::Desktop);
+        let canvas = graph.canvas(q, &result, offset, limit, canvas_limit)?;
         let refs: Vec<_> = if result.overview {
             self.restricted.iter().skip(offset).take(limit).collect()
         } else if let Some(id) = q.query.as_deref().filter(|s| s.len() == 64) {
@@ -500,20 +513,22 @@ impl Entry {
             0
         };
         let next = offset + limit;
-        let more_canvas = next < canvas.total;
-        let more = more_canvas || next < result.rows.len().max(refs_len);
+        let next_canvas = offset + canvas_limit.unwrap_or(limit);
+        let more_canvas = next_canvas < canvas.total;
+        let more =
+            (canvas_limit.is_none() && more_canvas) || next < result.rows.len().max(refs_len);
         let truncated = canvas.truncated || result.truncated;
         Ok(json!({
             "restrictedRefs": refs,
             "generation": self.stamp.generation,
             "entityCount": graph.entities.len(),
             "cursor": more.then_some(next),
-            "canvas": { "cursor": more_canvas.then_some(next), "truncated": more_canvas || truncated },
+            "canvas": { "cursor": more_canvas.then_some(next_canvas), "truncated": more_canvas || truncated },
             "hits": hits,
             "nodes": canvas.nodes,
             "edges": canvas.edges,
             "collapsed": canvas.collapsed,
-            "truncated": more || truncated,
+            "truncated": more || more_canvas || truncated,
             "sharedNeighbors": result.shared,
             "sharedRelations": result.relations,
             "alignedMetrics": result.metrics,

@@ -2,6 +2,7 @@ import { ChevronRight, Columns2 } from 'lucide-react'
 import { useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
 import { isImeOwnedKeyboardEvent } from '@/lib/text-input/ime/ime-composition-keyboard-event'
+import { LoadingSpinner } from '../ui/LoadingSpinner'
 import { Button } from '../ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { ChartModeTag } from './ChartModeTag'
@@ -26,6 +27,7 @@ export function WorkspaceObjectTreeRow({
       role="treeitem"
       data-workspace-object-row={row.id}
       aria-selected={row.selected}
+      aria-busy={row.busy || undefined}
       aria-expanded={row.expandable ? row.expandable.expanded : undefined}
       tabIndex={row.selected || defaultTabStop ? 0 : -1}
       className={cn(
@@ -72,6 +74,7 @@ export function WorkspaceObjectTreeRow({
       >
         {!row.mode && <Icon className="size-3.5 shrink-0 text-worktree-sidebar-foreground/70" />}
         <span className="min-w-0 flex-1 truncate">{row.label}</span>
+        {row.busy && <LoadingSpinner className="size-3.5" />}
         {row.mode && <ChartModeTag mode={row.mode} feed={row.feed} compact />}
         {row.delta ? (
           <span

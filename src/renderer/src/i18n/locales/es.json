@@ -35809,6 +35809,16 @@
     }
   },
   "investment": {
+    "unavailable": "Esta vista no está disponible en el espacio de trabajo actual.",
+    "cancel": "Cancelar",
+    "processor": {
+      "queueTitle": "Procesamiento en World",
+      "running": "En curso",
+      "waiting": "En cola · {{count}}",
+      "idle": "La cola está vacía.",
+      "otherWorkspace": "De otro espacio de trabajo",
+      "cancelFailed": "No se pudo cancelar este elemento. Revisa la cola e inténtalo de nuevo."
+    },
     "knowledgeHub": {
       "chatKnowledgeLabel": "Usar Knowledge en los chats",
       "chatKnowledgeHint": "Los chats pueden guardar y reutilizar entradas de World y Lens aquí y consultar las de tus otros espacios de trabajo locales con Knowledge activado. Puedes desactivar esta opción en cada chat.",
@@ -35889,6 +35899,9 @@
       }
     },
     "worldCanvas": {
+      "grouping": "Agrupación de nodos",
+      "allNodes": "Todos los nodos",
+      "grouped": "Agrupados",
       "chatAuthored": "Guardado en el chat"
     }
   },

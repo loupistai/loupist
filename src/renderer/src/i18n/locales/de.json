@@ -35170,6 +35170,16 @@
     }
   },
   "investment": {
+    "unavailable": "Diese Ansicht ist im aktuellen Arbeitsbereich nicht verfügbar.",
+    "cancel": "Abbrechen",
+    "processor": {
+      "queueTitle": "Verarbeitung in World",
+      "running": "In Bearbeitung",
+      "waiting": "Wartend · {{count}}",
+      "idle": "Die Warteschlange ist leer.",
+      "otherWorkspace": "Aus einem anderen Arbeitsbereich",
+      "cancelFailed": "Der Vorgang konnte nicht abgebrochen werden. Prüfe die Warteschlange und versuche es erneut."
+    },
     "knowledgeHub": {
       "chatKnowledgeLabel": "Knowledge in Chats verwenden",
       "chatKnowledgeHint": "Chats können hier Einträge in World und Lens speichern und wiederverwenden. Sie können auch Einträge aus deinen anderen lokalen Arbeitsbereichen lesen, in denen Knowledge aktiv ist. Du kannst dies für jeden Chat einzeln ausschalten.",
@@ -35250,6 +35260,9 @@
       }
     },
     "worldCanvas": {
+      "grouping": "Knotengruppierung",
+      "allNodes": "Alle Knoten",
+      "grouped": "Gruppiert",
       "chatAuthored": "Im Chat gespeichert"
     }
   },

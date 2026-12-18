@@ -1,4 +1,4 @@
-import type { WorldNode, WorldPage, WorldQuery } from '../../../../../shared/loupist/world-query'
+import { WORLD_CANVAS_MAX_NODES, type WorldQuery } from '../../../../../shared/loupist/world-query'
 
 export type WorldSearchMode = 'ppr' | 'neighborhood'
 export type WorldTimeSlice = 'latest' | '7d' | '30d' | '90d' | '1y' | 'custom'
@@ -7,6 +7,7 @@ export type WorldSelection = { kind: 'node'; id: string } | { kind: 'edge'; id: 
 export type WorldExplorerState = {
   searchText: string
   searchMode: WorldSearchMode
+  grouping?: 'all' | 'grouped'
   pathsOpen: boolean
   activePath: { from: string; to: string } | null
   community: { communityId: string; label: string } | null
@@ -33,6 +34,7 @@ export const INITIAL_WORLD_EXPLORER_STATE: WorldExplorerState = {
 export type WorldExplorerAction =
   | { type: 'setSearchText'; text: string }
   | { type: 'setSearchMode'; mode: WorldSearchMode }
+  | { type: 'setGrouping'; grouping: 'all' | 'grouped' }
   | { type: 'togglePaths'; open?: boolean }
   | { type: 'runPathQuery'; from: string; to: string }
   | { type: 'drillDownCommunity'; communityId: string; label: string }
@@ -61,6 +63,8 @@ export function worldExplorerReducer(
       }
     case 'setSearchMode':
       return { ...state, searchMode: action.mode }
+    case 'setGrouping':
+      return { ...state, grouping: action.grouping, selection: null }
     case 'togglePaths': {
       const open = action.open ?? !state.pathsOpen
       return {
@@ -132,7 +136,8 @@ export function worldExplorerReducer(
     case 'resetFilters':
       return {
         ...INITIAL_WORLD_EXPLORER_STATE,
-        searchMode: state.searchMode
+        searchMode: state.searchMode,
+        grouping: state.grouping
       }
   }
 }
@@ -220,16 +225,18 @@ export function buildWorldQueryRequest(
     }
   }
 
+  const presentation = state.grouping ? { viewMode: state.grouping } : {}
   if (query) {
     return {
       ...base,
+      ...presentation,
       mode: state.searchMode,
       query,
       hops: state.searchMode === 'ppr' ? 3 : 1
     }
   }
 
-  return { ...base, mode: 'neighborhood' }
+  return { ...base, ...presentation, mode: 'neighborhood', canvasLimit: WORLD_CANVAS_MAX_NODES }
 }
 
 export function hasActiveWorldFilters(state: WorldExplorerState): boolean {
@@ -241,73 +248,4 @@ export function hasActiveWorldFilters(state: WorldExplorerState): boolean {
     state.timeSlice !== 'latest' ||
     state.contestedOnly
   )
-}
-
-/** Applies the client-side contested-only filter while keeping edge endpoints intact. */
-export function filterWorldPage(page: WorldPage, contestedOnly: boolean): WorldPage {
-  if (!contestedOnly) {
-    return page
-  }
-  const contestedEdges = page.edges.filter((edge) => edge.contestedCount > 0)
-  const endpointIds = new Set<string>()
-  for (const edge of contestedEdges) {
-    endpointIds.add(edge.from)
-    endpointIds.add(edge.to)
-  }
-  const nodes = page.nodes.filter((node) => node.contestedCount > 0 || endpointIds.has(node.id))
-  const visibleNodeIds = new Set(nodes.map((node) => node.id))
-  const edges = contestedEdges.filter(
-    (edge) => visibleNodeIds.has(edge.from) && visibleNodeIds.has(edge.to)
-  )
-  const hits = page.hits.filter((hit) => hit.contested)
-  return {
-    ...page,
-    nodes,
-    edges,
-    hits
-  }
-}
-
-export function buildWorldDetailQuery(
-  page: WorldPage,
-  selection: WorldSelection
-): WorldQuery | null {
-  const incomplete = (node: WorldNode) => {
-    const present = page.hits.filter((hit) =>
-      node.kind === 'entity'
-        ? hit.fromId === node.id || hit.toId === node.id
-        : node.citations.some((c) => c.revisionId === hit.revisionId)
-    )
-    return (
-      present.length <
-      (node.kind === 'entity' ? node.evidenceCount : Math.min(3, node.evidenceCount))
-    )
-  }
-  if (selection.kind === 'node') {
-    const node = page.nodes.find((item) => item.id === selection.id)
-    if (!node || !incomplete(node)) {
-      return null
-    }
-    return node.kind === 'supernode'
-      ? { mode: 'neighborhood', communityId: node.communityId, limit: 40 }
-      : { mode: 'neighborhood', from: node.id, hops: 1, limit: 150 }
-  }
-  const edge = page.edges.find((item) => item.id === selection.id)
-  if (!edge) {
-    return null
-  }
-  // Page both endpoints' facts independently of the graph, including their figures.
-  if (edge.kind === 'relation') {
-    const needsDetails = page.nodes.some(
-      (node) => (node.id === edge.from || node.id === edge.to) && incomplete(node)
-    )
-    return needsDetails ? { mode: 'compare', from: edge.from, to: edge.to, limit: 150 } : null
-  }
-  // Cluster links carry community IDs, so resolve their cited revisions directly.
-  const missing = edge.citations.filter(
-    (c) => !page.hits.some((hit) => hit.revisionId === c.revisionId)
-  )
-  return missing.length
-    ? { mode: 'search', query: missing.map((c) => c.revisionId).join(' '), limit: 150 }
-    : null
 }

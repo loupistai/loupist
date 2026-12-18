@@ -26,6 +26,7 @@ import {
 import { detectTerminalFileUriLinks } from './terminal-file-uri-link'
 import { createTerminalLineSuffixReader } from './terminal-file-link-line-suffix'
 import { detectTerminalMarkdownFileLinks } from './terminal-markdown-file-links'
+import { maskTerminalObjectLinks } from './terminal-loupist-link-tokens'
 
 export type ParsedTerminalFileLink = {
   pathText: string
@@ -251,17 +252,15 @@ export function extractTerminalFileLinkReadings(
   windowsHost = false
 ): TerminalFileLinkReadings {
   const markdown = detectTerminalMarkdownFileLinks(lineText)
-  const uriLinks = detectTerminalFileUriLinks(markdown.remainingText)
-  const { paths, spacedPaths, repoRootPaths } = detectLocalPathLinks(
-    markdown.remainingText,
-    windowsHost
-  )
+  const remaining = maskTerminalObjectLinks(markdown.remainingText)
+  const uriLinks = detectTerminalFileUriLinks(remaining)
+  const { paths, spacedPaths, repoRootPaths } = detectLocalPathLinks(remaining, windowsHost)
   const claimingLinks = [...markdown.links, ...uriLinks, ...paths]
   const claimed = mergeTerminalFileLinkRanges(
     claimingLinks.map(({ startIndex, endIndex }): [number, number] => [startIndex, endIndex])
   )
-  const bare = detectBareFilenameLinks(markdown.remainingText, claimed)
-  const withLine = createTerminalLineSuffixReader(markdown.remainingText)
+  const bare = detectBareFilenameLinks(remaining, claimed)
+  const withLine = createTerminalLineSuffixReader(remaining)
   // Growth already reads a quoted path whose first word has a separator.
   const grownRanges = new Set(spacedPaths.map((link) => `${link.startIndex}:${link.endIndex}`))
   return {
@@ -269,7 +268,7 @@ export function extractTerminalFileLinkReadings(
     guesses: [
       ...spacedPaths,
       ...bare.guesses,
-      ...detectQuotedSpacedPathRanges(markdown.remainingText).flatMap((range) =>
+      ...detectQuotedSpacedPathRanges(remaining).flatMap((range) =>
         grownRanges.has(`${range.startIndex}:${range.endIndex}`)
           ? []
           : (toParsedTerminalFileLink(range) ?? [])

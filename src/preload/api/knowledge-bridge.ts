@@ -13,6 +13,12 @@ export const workspaceApi: WorkspaceApi = {
       ...(mode === 'search' ? { verb: 'search' } : { verb: 'graph', mode })
     }),
   knowledge: (input) => ipcRenderer.invoke('loupist:knowledge', input),
+  worldQueue: (input) => ipcRenderer.invoke('loupist:worldQueue', input),
+  onWorldQueueChanged(listener) {
+    const notify = (_event: Electron.IpcRendererEvent, workspace: string) => listener(workspace)
+    ipcRenderer.on('loupist:worldQueueChanged', notify)
+    return () => ipcRenderer.off('loupist:worldQueueChanged', notify)
+  },
   control: (input) => ipcRenderer.invoke('loupist:control', input),
   chatKnowledge: (input) => ipcRenderer.invoke('loupist:chatKnowledge', input),
   subscribe(listener) {

@@ -2,16 +2,72 @@ import type { IBuffer, ILink } from '@xterm/xterm'
 import type { Nodes } from 'mdast'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
-import type { AgentStatusEntry } from '../../../../../../shared/agent-status/contracts/agent-status-types'
-import { parseTerminalMarkdownFileHref } from '../../../../../../shared/terminal/links/terminal-markdown-file-links'
-import { terminalRangeHasOscLink } from '../../../../../../shared/terminal/links/terminal-osc-link-cells'
-import type { ParsedTerminalFileLink } from '../../../../../../shared/terminal/links/terminal-links'
+import type { AgentStatusEntry } from '../../../../../shared/agent-status/contracts/agent-status-types'
+import { parseTerminalMarkdownFileHref } from '../../../../../shared/terminal/links/terminal-markdown-file-links'
+import {
+  terminalLogicalLinkHasOscLink,
+  terminalRangeHasOscLink
+} from '../../../../../shared/terminal/links/terminal-osc-link-cells'
+import type { ParsedTerminalFileLink } from '../../../../../shared/terminal/links/terminal-links'
+import { TERMINAL_LOUPIST_TOKEN } from '../../../../../shared/terminal/links/terminal-loupist-link-tokens'
+import { parseLoupistObjectLink } from '../../../../../shared/loupist/object-link'
+import { buildWrappedLogicalLine } from '../../../../../shared/terminal/links/wrapped-terminal-link-ranges'
+import { rangeForParsedLinkOnRow } from '../../../../../shared/terminal/links/terminal-link-row-range'
 
-type ReplyFileLink = {
-  parsed: ParsedTerminalFileLink
+type TranscriptLink = {
   range: ILink['range']
-  cwd?: string
   isBufferValid: () => boolean
+} & ({ href: string } | { parsed: ParsedTerminalFileLink; cwd?: string })
+
+function plainObjectLinks(
+  readBuffer: () => IBuffer,
+  row: number,
+  labels: ILink['range'][] = []
+): TranscriptLink[] {
+  const buffer = readBuffer()
+  const current = buffer.getLine(row - 1)
+  if (
+    !current?.isWrapped &&
+    !buffer.getLine(row)?.isWrapped &&
+    !current?.translateToString(true).includes('loupist:')
+  ) {
+    return []
+  }
+  const line = buildWrappedLogicalLine(buffer, row)
+  if (!line?.text.includes('loupist:')) {
+    return []
+  }
+  const links: TranscriptLink[] = []
+  for (const match of line.text.matchAll(TERMINAL_LOUPIST_TOKEN)) {
+    let href = match[0].startsWith("'") ? match[1].replace(/'$/u, '') : match[1]
+    // Chart IDs can end in punctuation (ES1!). Prefer the exact token.
+    if (!parseLoupistObjectLink(href)) {
+      const trimmed = href.replace(/[.,;!。，、！]$/u, '')
+      if (trimmed === href || !parseLoupistObjectLink(trimmed)) {
+        continue
+      }
+      href = trimmed
+    }
+    const start = match.index + match[0].length - match[1].length
+    const end = start + href.length
+    const range = rangeForParsedLinkOnRow(line, start, end, row)
+    if (
+      !range ||
+      labels.some((label) => label.start.x <= range.end.x && label.end.x >= range.start.x) ||
+      terminalLogicalLinkHasOscLink(buffer, line, start, end)
+    ) {
+      continue
+    }
+    links.push({
+      href,
+      range,
+      isBufferValid: () =>
+        readBuffer() === buffer &&
+        buildWrappedLogicalLine(buffer, row)?.fingerprint === line.fingerprint &&
+        !terminalLogicalLinkHasOscLink(buffer, line, start, end)
+    })
+  }
+  return links
 }
 
 const parser = unified().use(remarkParse)
@@ -24,7 +80,7 @@ function labelText(node: Nodes): string {
   return 'children' in node ? node.children.map(labelText).join('') : ''
 }
 
-function replyFileTargets(message: string, previousReply?: string): Map<string, string | null> {
+function replyTargets(message: string, previousReply?: string): Map<string, string | null> {
   const targets = new Map<string, string | null>()
   function visit(node: Nodes): void {
     if (node.type === 'link') {
@@ -38,7 +94,7 @@ function replyFileTargets(message: string, previousReply?: string): Map<string, 
   visit(parser.parse(message))
   // The previous turn can still be on screen with the same label pointing somewhere else.
   if (previousReply?.includes('](') && previousReply !== message) {
-    for (const [label, href] of replyFileTargets(previousReply)) {
+    for (const [label, href] of replyTargets(previousReply)) {
       if (targets.has(label) && targets.get(label) !== href) {
         targets.set(label, null)
       }
@@ -97,11 +153,12 @@ function matchesWrappedLabel(label: string, parts: string[], hovered: number): b
 }
 
 // The transcript wraps at spaces and splits long words. Keep only the hovered row clickable.
+// An ambiguous label (null) still owns its cells. Only undefined means no label.
 function labelDestination(
   buffer: IBuffer,
   fragment: LabelFragment,
   targets: Map<string, string | null>
-): string | null {
+): string | null | undefined {
   const direct = targets.get(fragment.text)
   if (direct === null) {
     return null
@@ -127,7 +184,7 @@ function labelDestination(
     last = next
   }
   if (parts.length === 1) {
-    return direct ?? null
+    return direct
   }
   let match = direct
   for (const [label, href] of targets) {
@@ -139,21 +196,21 @@ function labelDestination(
     }
     match = href
   }
-  return match ?? null
+  return match
 }
 
 // The full-screen transcript prints only an underlined label. Its destination lives in the pane's reply.
-export function createReplyFileLinkReader(
+export function createTranscriptLinkReader(
   readStatus: () => AgentStatusEntry | undefined,
   readBuffer: () => IBuffer
-): (row: number) => ReplyFileLink[] {
+): (row: number) => TranscriptLink[] {
   let cachedMessage: string | undefined
   let previousReply: string | undefined
   let targets = new Map<string, string | null>()
   return (row) => {
     const buffer = readBuffer()
     if (buffer.type !== 'alternate') {
-      return []
+      return plainObjectLinks(readBuffer, row)
     }
     const status = readStatus()
     const message = status?.lastAssistantMessage
@@ -163,51 +220,61 @@ export function createReplyFileLinkReader(
       status.lastAssistantMessageIsToolOutput ||
       !message?.includes('](')
     ) {
-      return []
+      return plainObjectLinks(readBuffer, row)
     }
-    const links: ReplyFileLink[] = []
+    const links: TranscriptLink[] = []
+    const labels: ILink['range'][] = []
+    const completed = status.lastCompletedAssistantMessage
     for (const fragment of labelFragments(buffer, row)) {
-      if (cachedMessage !== message || previousReply !== status.lastCompletedAssistantMessage) {
-        targets = replyFileTargets(message, status.lastCompletedAssistantMessage)
-        previousReply = status.lastCompletedAssistantMessage
+      if (cachedMessage !== message || previousReply !== completed) {
+        targets = replyTargets(message, completed)
+        previousReply = completed
         cachedMessage = message
       }
       const href = labelDestination(buffer, fragment, targets)
+      if (href !== undefined) {
+        labels.push(fragment.range)
+      }
       if (!href || href.startsWith('#') || href.includes('?')) {
+        continue
+      }
+      const { text: displayText, range } = fragment
+      const isBufferValid = () => {
+        const current = readStatus()
+        return (
+          current?.agentType === 'codex' &&
+          !current.sessionBoundary &&
+          !current.lastAssistantMessageIsToolOutput &&
+          current.lastAssistantMessage === message &&
+          current.lastCompletedAssistantMessage === completed &&
+          current.providerSession?.id === status.providerSession?.id &&
+          current.providerSession?.cwd === status.providerSession?.cwd &&
+          readBuffer() === buffer &&
+          labelFragments(buffer, row).some(
+            (part) =>
+              part.range.start.x === range.start.x &&
+              part.text === displayText &&
+              labelDestination(buffer, part, targets) === href
+          )
+        )
+      }
+      if (parseLoupistObjectLink(href)) {
+        links.push({ href, range, isBufferValid })
         continue
       }
       const target = parseTerminalMarkdownFileHref(href)
       if (!target || /^[\\/]{2}/.test(target.pathText) || /\p{Cc}/u.test(target.pathText)) {
         continue
       }
-      const { text: displayText, range } = fragment
       links.push({
         parsed: { ...target, displayText, startIndex: 0, endIndex: displayText.length },
         range,
         cwd: status.providerSession?.cwd,
-        isBufferValid: () => {
-          const current = readStatus()
-          return (
-            current?.agentType === 'codex' &&
-            !current.sessionBoundary &&
-            !current.lastAssistantMessageIsToolOutput &&
-            current.lastAssistantMessage === message &&
-            current.lastCompletedAssistantMessage === status.lastCompletedAssistantMessage &&
-            current.providerSession?.id === status.providerSession?.id &&
-            current.providerSession?.cwd === status.providerSession?.cwd &&
-            readBuffer() === buffer &&
-            labelFragments(buffer, row).some(
-              (part) =>
-                part.range.start.x === range.start.x &&
-                part.text === displayText &&
-                labelDestination(buffer, part, targets) === href
-            )
-          )
-        }
+        isBufferValid
       })
     }
-    return links
+    return [...links, ...plainObjectLinks(readBuffer, row, labels)]
   }
 }
 
-export type ReplyFileLinkReader = ReturnType<typeof createReplyFileLinkReader>
+export type TranscriptLinkReader = ReturnType<typeof createTranscriptLinkReader>

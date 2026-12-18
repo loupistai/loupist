@@ -28,6 +28,16 @@ export type WorldProcessingRequest = {
   end: number
 }
 
+export type WorldProcessingJob = {
+  runId: string
+  preview?: string
+  cancellable: boolean
+}
+export type WorldProcessingQueue = {
+  active: WorldProcessingJob | null
+  queued: WorldProcessingJob[]
+}
+
 export type WorldStorageState =
   | 'missing-binary'
   | 'setup-required'

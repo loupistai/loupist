@@ -1,6 +1,7 @@
 import type { ManagedPane } from '@/lib/pane-manager/pane-manager-types'
 import type { FileLinkTarget } from './terminal-file-link-target'
-import type { ReplyFileLinkReader } from './terminal-reply-file-links'
+import type { TranscriptLinkReader } from '../terminal-transcript-links'
+import { terminalRangeHasOscLink } from '../../../../../../shared/terminal/links/terminal-osc-link-cells'
 import type { TerminalPathExistsCache } from './terminal-path-exists-cache'
 import { createTerminalPathExistenceBatch } from './terminal-path-existence-batch'
 import type { IDisposable, ILink, ILinkProvider, Terminal } from '@xterm/xterm'
@@ -262,7 +263,7 @@ export function installFilePathLinkClickFallback(
   paneId: number,
   terminal: Terminal,
   deps: LinkHandlerDeps,
-  readReplyLinks: ReplyFileLinkReader
+  readTranscriptLinks: TranscriptLinkReader
 ): IDisposable {
   const mouseUpListenerOptions = { capture: true }
   const handleMouseUp = (event: MouseEvent): void => {
@@ -274,7 +275,8 @@ export function installFilePathLinkClickFallback(
     // A filename used as a label may name a different file than the Markdown destination.
     if (
       !position ||
-      readReplyLinks(position.y).some(
+      terminalRangeHasOscLink(terminal.buffer.active, { start: position, end: position }) ||
+      readTranscriptLinks(position.y).some(
         ({ range }) => position.x >= range.start.x && position.x <= range.end.x
       )
     ) {

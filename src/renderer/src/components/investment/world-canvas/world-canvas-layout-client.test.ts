@@ -1,3 +1,4 @@
+import { nextWorldLayout } from './world-canvas-layout-state'
 import { describe, expect, it, vi } from 'vitest'
 import { computeWorldLayout } from './world-canvas-layout-engine'
 import {
@@ -179,4 +180,32 @@ describe('world-canvas layout engine & worker client', () => {
     client.dispose()
     expect(terminate).toHaveBeenCalledTimes(1)
   })
+})
+
+it('anchors additions to the settled graph without losing manual placement or camera', () => {
+  const { nodes, edges } = makeDenseClusterGraph(3)
+  const inputs = { algorithm: 'forceatlas2' as const, nodes, edges, view: 'all' }
+  const previous = {
+    ...nextWorldLayout(inputs, 1.5),
+    settled: true,
+    camera: { x: -16, y: 34, zoom: 1.75 },
+    positions: { 'n-0': { x: 21, y: 306 }, 'n-1': { x: 42, y: 39 }, 'n-2': { x: 450, y: 0 } }
+  }
+  const next = nextWorldLayout(
+    {
+      ...inputs,
+      nodes: [{ ...nodes[1], id: 'new' }, { ...nodes[1], weight: 50 }, nodes[0]],
+      edges: [{ id: 'link', from: 'new', to: 'n-1', weight: 1 }]
+    },
+    1,
+    previous
+  )
+  expect(next.positions['n-0']).toEqual({ x: 21, y: 306 })
+  expect(next.positions['n-1']).toEqual({ x: 42, y: 39 })
+  expect(next.positions['n-2']).toBeUndefined()
+  expect(Math.hypot(next.positions.new.x - 42, next.positions.new.y - 39)).toBeGreaterThanOrEqual(
+    200
+  )
+  expect(next.camera).toEqual({ x: -16, y: 34, zoom: 1.75 })
+  expect(nextWorldLayout({ ...inputs, view: 'detail' }, 1, next).camera).toBeUndefined()
 })

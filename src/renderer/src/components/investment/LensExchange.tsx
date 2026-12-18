@@ -24,7 +24,7 @@ type Props = {
   workspace: string
   domain: 'lens' | 'world'
   request: LensCall
-  refresh: () => void
+  refresh?: () => void
 }
 
 type Direction = 'export' | 'import'
@@ -187,7 +187,7 @@ function Transfer({
           .object({ imported: z.boolean() })
           .parse(await request({ action: importAction, bundle: preview }))
         toast(imported ? t('investment.exchange.done', 'Import complete') : duplicate)
-        refresh()
+        refresh?.()
       } else {
         if (!(await exportFile(domain, preview, readExport, () => alive.current))) {
           setBusy(false)
