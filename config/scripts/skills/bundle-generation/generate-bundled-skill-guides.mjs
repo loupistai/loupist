@@ -380,19 +380,21 @@ async function verifyArtifacts(
   }
 }
 
-export async function finalizePackagedSessionBundles(resources) {
+export async function finalizePackagedSessionBundles(resources, { macUpdates = false } = {}) {
   const prefix = path.join(resources, 'skills', 'session-bundles') + path.sep
   const files = (await buildArtifacts(REPO_ROOT, resources)).filter((file) =>
     file.path.startsWith(prefix)
   )
   await verifyArtifacts(files, REPO_ROOT, resources)
+  // ShipIt removes quarantine from every staged file, which requires owner write access.
+  const mode = macUpdates ? 0o644 : 0o444
   for (const file of files) {
     // Never chmod the checkout through a packager hard link.
     if ((await lstat(file.path)).nlink > 1) {
       await unlink(file.path)
-      await writeFile(file.path, file.content, { flag: 'wx', mode: 0o444 })
+      await writeFile(file.path, file.content, { flag: 'wx', mode })
     } else {
-      await chmod(file.path, 0o444)
+      await chmod(file.path, mode)
     }
   }
 }

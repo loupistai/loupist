@@ -41,14 +41,15 @@ export async function restartForMacUpdate(
     }
   }
   await confirmReady()
-  await update.stage()
-  await confirmReady()
   const cancel = await prepareRendererForUpdate(contents)
   if (!cancel) {
     throw new Error('Could not save the Loupist session')
   }
   try {
     await hooks.preserveState()
+    await confirmReady()
+    // Squirrel can install on any later quit once staging submits the ShipIt job.
+    await update.stage()
     await confirmReady()
     setLoupistInstallInProgress(true)
     freezeWindowListForInstaller()

@@ -13,7 +13,7 @@ type Hooks = {
   preserveState: () => Promise<void>
 }
 
-// Keep manual downloads until both signed upgrade rehearsals pass on isolated arm64 runners.
+// Require an unmodified published ZIP to pass ShipIt installation before enabling Mac restarts.
 const signedUpgradeRehearsed = false
 const unavailable: LoupistUpdateState = { channel: 'disabled', status: 'idle' }
 let service: Promise<LoupistUpdates> | undefined

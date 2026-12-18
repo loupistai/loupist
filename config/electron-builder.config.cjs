@@ -761,7 +761,7 @@ module.exports = {
     // Validate real electron-builder output so broken extraResources mappings fail before shipping.
     const { finalizePackagedSessionBundles } =
       await import('./scripts/skills/bundle-generation/generate-bundled-skill-guides.mjs')
-    await finalizePackagedSessionBundles(resourcesDir)
+    await finalizePackagedSessionBundles(resourcesDir, { macUpdates })
     verifyPackagedPluginResources(resourcesDir)
     verifyPackagedPluginTypings(resourcesDir)
     assertPackagedWebClient(resourcesDir)

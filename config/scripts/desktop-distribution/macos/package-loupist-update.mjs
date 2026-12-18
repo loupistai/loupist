@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  createReadStream,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parse, stringify } from 'yaml'
@@ -13,6 +21,14 @@ function readJson(path) {
 }
 
 export function verifyUpdateResources(app, version, commit) {
+  const root = lstatSync(app)
+  assert(root.isDirectory() && root.mode & 0o200, `ShipIt needs an owner-writable bundle at ${app}`)
+  for (const entry of readdirSync(app, { recursive: true, withFileTypes: true })) {
+    if (!entry.isSymbolicLink()) {
+      const path = join(entry.parentPath, entry.name)
+      assert(lstatSync(path).mode & 0o200, `ShipIt cannot remove quarantine from ${path}`)
+    }
+  }
   const resources = join(app, 'Contents', 'Resources')
   const marker = readJson(join(resources, markerName))
   assert.deepEqual(marker, { channel: 'mac', version, commit })
