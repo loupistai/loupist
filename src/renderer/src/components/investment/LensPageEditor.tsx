@@ -1,17 +1,8 @@
 // @protected-copy scope=file
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import 'katex/dist/katex.min.css'
 import '@/assets/rich-markdown-editor.css'
-import {
-  EditorContent,
-  NodeViewWrapper,
-  ReactNodeViewRenderer,
-  useEditor,
-  type NodeViewProps,
-  type Editor
-} from '@tiptap/react'
-import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import type { Node } from '@tiptap/pm/model'
+import { EditorContent, ReactNodeViewRenderer, useEditor, type Editor } from '@tiptap/react'
 import { LensToolbar } from './LensToolbar'
 import { Lock } from 'lucide-react'
 import { toast } from 'sonner'
@@ -27,18 +18,18 @@ import {
   syncDocLinkMenu
 } from '../editor/rich-markdown/doc-links/rich-markdown-commands'
 import { commitRichMarkdownSerialization } from '../editor/rich-markdown/document/rich-markdown-serialization-commit'
-import { citedSources, lensLinkResolver, type LensLibraryPage } from './lens-api'
+import { groupCitedSources, lensLinkResolver, type LensLibraryPage } from './lens-api'
+import {
+  citationChip,
+  duplicateCitationDecorations,
+  noteBadges,
+  Sources
+} from './lens-editor-decorations'
 import { LensWikiLink, WikiLinks } from './LensWikiLink'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { Textarea } from '../ui/textarea'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
-import {
-  lensMarkdownMode,
-  lensMarkdownOptions,
-  LensCitation,
-  serializeLensMarkdown
-} from './lens-markdown'
+import { lensMarkdownMode, lensMarkdownOptions, serializeLensMarkdown } from './lens-markdown'
 
 type LensPageEditorProps = {
   body: string
@@ -48,69 +39,6 @@ type LensPageEditorProps = {
   onChange: (body: string) => void
   onCitation: (id: string) => void
   onLink: (url: string) => void
-}
-
-const Sources = createContext<Pick<LensPageEditorProps, 'citations' | 'onCitation'> | null>(null)
-
-function CitationChip({ node }: NodeViewProps) {
-  const sources = useContext(Sources)
-  const id = String(node.attrs.ref)
-  const index = sources?.citations?.findIndex((item) => item.id === id) ?? -1
-  const source = sources?.citations?.[index]
-  return (
-    <NodeViewWrapper as="sup" contentEditable={false}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            variant="secondary-pill"
-            size="inlineChip"
-            className="mx-0.5 h-4 max-w-32 align-baseline"
-            aria-label={source?.title ?? id}
-            data-lens-citation={id}
-            onClick={(event) => {
-              event.preventDefault()
-              event.stopPropagation()
-              sources?.onCitation(id)
-            }}
-          >
-            <span className="truncate text-2xs">{source ? index + 1 : id}</span>
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="top" sideOffset={4}>
-          {source
-            ? [source.title, source.publishedAt?.slice(0, 10)].filter(Boolean).join(' · ')
-            : id}
-        </TooltipContent>
-      </Tooltip>
-    </NodeViewWrapper>
-  )
-}
-
-const citationChip = LensCitation.extend({
-  addNodeView: () => ReactNodeViewRenderer(CitationChip)
-})
-
-function noteBadges(doc: Node, template: HTMLElement | null, sections: ReturnType<typeof split>) {
-  if (!template || !sections.length) {
-    return DecorationSet.empty
-  }
-  const decorations: Decoration[] = []
-  let heading = 0
-  doc.forEach((node, pos) => {
-    if (node.type.name === 'heading') {
-      const section = sections[heading++]
-      if (section?.owned && section.depth === node.attrs.level) {
-        decorations.push(
-          Decoration.widget(pos + node.nodeSize - 1, () => template.cloneNode(true), {
-            key: 'notes',
-            side: 1
-          })
-        )
-      }
-    }
-  })
-  // Setext and nested headings can differ from the store's section boundaries.
-  return heading === sections.length ? DecorationSet.create(doc, decorations) : DecorationSet.empty
 }
 
 export function scrollToLensHeading(article: HTMLElement | null, index: number) {
@@ -159,9 +87,10 @@ function LensRichMarkdownEditor({
   const badge = useRef<HTMLSpanElement>(null)
   const ownedSections = useMemo(() => split(body).filter((section) => section.depth > 0), [body])
   const sources = useMemo(
-    () => ({ citations: citedSources(body, citations ?? []), onCitation }),
+    () => ({ byId: groupCitedSources(body, citations ?? []).byId, onCitation }),
     [body, citations, onCitation]
   )
+  const sourcesByIdRef = useRef(sources.byId)
   const [options] = useState(() =>
     lensMarkdownOptions(
       body,
@@ -207,9 +136,14 @@ function LensRichMarkdownEditor({
     editorProps: {
       attributes: {
         class: 'rich-markdown-editor px-0! pt-3! pb-8! min-h-44! wrap-anywhere',
-        'aria-label': t('investment.lens.documentBody', 'Page text')
+        'aria-label': t('investment.lens.documentBody', 'Page text'),
+        spellcheck: 'false'
       },
-      decorations: ({ doc }) => noteBadges(doc, badge.current, ownedSections),
+      decorations: ({ doc }) => {
+        const notes = noteBadges(doc, badge.current, ownedSections)
+        const hidden = duplicateCitationDecorations(doc, sourcesByIdRef.current)
+        return hidden.length ? notes.add(doc, hidden) : notes
+      },
       handleDOMEvents: {
         keydown: (_view, event) => {
           const target = event.target
@@ -299,6 +233,12 @@ function LensRichMarkdownEditor({
       active.current = null
     }
   }, [editor])
+  useLayoutEffect(() => {
+    sourcesByIdRef.current = sources.byId
+    if (editor) {
+      editor.view.dispatch(editor.state.tr.setMeta('citationsUpdated', true))
+    }
+  }, [editor, sources.byId])
   useLayoutEffect(() => {
     if (editor) {
       refreshWikiLinks(editor, (target) => !!links.resolve(target))
@@ -390,6 +330,7 @@ export function LensPageEditor(props: LensPageEditorProps) {
         aria-label={t('investment.lens.documentBody', 'Page text')}
         variant="code"
         data-lens-markdown=""
+        spellCheck={false}
         className="field-sizing-content min-h-64 resize-y"
         value={props.body}
         readOnly={props.readOnly}

@@ -237,12 +237,13 @@ impl Cache {
                     Some(e) => e.index,
                     None => Index::new()?,
                 };
-                index.update(&facts)?;
+                let graph = Arc::new(WorldCsr::build(facts)?);
+                index.update(&graph)?;
                 Entry {
                     cut,
                     stamp,
                     index,
-                    graph: Arc::new(WorldCsr::build(facts)?),
+                    graph,
                     restricted,
                 }
             }

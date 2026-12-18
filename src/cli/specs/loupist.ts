@@ -39,13 +39,13 @@ function summary(path: string, verb: string) {
     return 'Find World relationships and Lens pages with source excerpts. Use --library world or lens to search only one.'
   }
   if (path === 'knowledge record') {
-    return 'Save one source to World, Lens or both. Each item has a separate receipt. Reuse --request-id only for an identical retry.'
+    return 'Save one source to World (structured figures and/or relationships), Lens (synthesis or claims), or both. Each destination has a separate receipt. Reuse --request-id only for an identical retry.'
   }
   if (path === 'knowledge ingest') {
-    return 'Save eligible CSV or JSON findings to World. Price series create a separate chart.'
+    return 'Save eligible CSV or JSON structured observations to World (with optional --title, --url, --publisher provenance). Price series create a separate chart.'
   }
   if (verb === 'propose') {
-    return 'Save a sourced relationship between two named entities. Include an optional public http(s) url in the JSON. Use knowledge ingest for structured figures.'
+    return 'Save a sourced relationship between two named subjects (companies, products, facilities, regulators, funds, protocols, etc.). Include an optional public http(s) url in the JSON. Use knowledge record figures or knowledge ingest for standalone metrics.'
   }
   if (verb === 'models') {
     return 'List available extraction agents, model options and supported reasoning efforts.'
@@ -260,7 +260,7 @@ export const workspaceCommands = [
   command('portfolio undo', ['book', 'expected-revision']),
   command('knowledge recall', ['library'], 'query'),
   command('knowledge record', [], undefined, true),
-  command('knowledge ingest', [], undefined, true),
+  command('knowledge ingest', ['title', 'url', 'publisher'], undefined, true),
   ...worldCommands([
     'list',
     'show',

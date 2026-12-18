@@ -1,4 +1,4 @@
-use super::{Facts, Result};
+use super::{graph::WorldCsr, Result};
 use caseless::Caseless;
 use rusqlite::{params, Connection};
 use std::collections::{BTreeMap, HashMap};
@@ -73,6 +73,16 @@ pub(super) struct Match {
     pub bm25: [Option<f64>; 2],
 }
 
+fn url_host(url: &str) -> Option<&str> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = host_port.split(':').next()?;
+    Some(host.strip_prefix("www.").unwrap_or(host))
+}
+
 impl Index {
     pub fn new() -> Result<Self> {
         let db = Connection::open_in_memory()?;
@@ -84,33 +94,81 @@ impl Index {
         })
     }
 
-    pub fn update(&mut self, facts: &Facts) -> Result<()> {
+    pub fn update(&mut self, graph: &WorldCsr) -> Result<()> {
+        let mut current = BTreeMap::new();
+        for (&seq, &index) in graph.by_seq_iter() {
+            let a = &graph.assertions[index];
+            let f = &a.fact;
+            let from_aliases = &graph.entities[a.from].aliases;
+            let to_aliases =
+                a.to.map_or(&[][..], |n| graph.entities[n].aliases.as_slice());
+            let stamp = format!(
+                "{}|{}|{}",
+                f.checksum,
+                from_aliases.join("\0"),
+                to_aliases.join("\0")
+            );
+            current.insert(seq, (index, stamp));
+        }
         let tx = self.db.transaction()?;
         {
             let mut delete = tx.prepare("DELETE FROM temp.recall WHERE rowid=?")?;
             let mut insert =
                 tx.prepare("INSERT INTO temp.recall(rowid,identifiers,themes) VALUES(?,?,?)")?;
-            for (&id, hash) in &self.rows {
-                if facts.get(&id).is_none_or(|f| f.checksum != *hash) {
+            for &id in self.rows.keys() {
+                if current.get(&id).is_none_or(|(_, s)| *s != self.rows[&id]) {
                     delete.execute([id])?;
                 }
             }
-            for (&id, f) in facts {
-                if self.rows.get(&id) == Some(&f.checksum) {
+            for (&id, (index, stamp)) in &current {
+                if self.rows.get(&id) == Some(stamp) {
                     continue;
                 }
+                let a = &graph.assertions[*index];
+                let f = &a.fact;
+                let from_aliases = graph.entities[a.from].aliases.join(" ");
                 let mut names = format!(
-                    "{} {} {}",
+                    "{} {} {} {}",
                     f.from,
+                    from_aliases,
                     f.aliases.join(" "),
                     f.citation.revision_id
                 );
                 if f.observation.is_none() {
                     names.push(' ');
                     names.push_str(&f.to);
+                    if let Some(to) = a.to {
+                        names.push(' ');
+                        names.push_str(&graph.entities[to].aliases.join(" "));
+                    }
                 }
-                let mut themes = format!("{} {} {}", f.relation, f.title, f.excerpt);
+                let relation_words = f.relation.replace('_', " ");
+                let mut themes = format!(
+                    "{} {} {} {}",
+                    f.relation, relation_words, f.title, f.excerpt
+                );
+                if let Some(url) = &f.url {
+                    if let Some(host) = url_host(url) {
+                        themes.push(' ');
+                        themes.push_str(host);
+                    }
+                }
                 if let Some(obs) = &f.observation {
+                    themes.push(' ');
+                    themes.push_str(&f.to);
+                    themes.push(' ');
+                    themes.push_str(&obs.measurement.basis);
+                    themes.push(' ');
+                    themes.push_str(&obs.measurement.measurement_scope);
+                    if let Some(category) = f
+                        .citation
+                        .cell
+                        .as_ref()
+                        .and_then(|cell| cell["instrument"].as_str())
+                    {
+                        themes.push(' ');
+                        themes.push_str(category);
+                    }
                     if let Some(labels) = crate::ingest::metrics::labels(&obs.measurement.metric) {
                         themes.push(' ');
                         themes.push_str(&labels.join(" "));
@@ -120,27 +178,28 @@ impl Index {
             }
         }
         tx.commit()?;
-        self.rows = facts
-            .iter()
-            .map(|(&seq, f)| (seq, f.checksum.clone()))
+        self.rows = current
+            .into_iter()
+            .map(|(seq, (_, stamp))| (seq, stamp))
             .collect();
         Ok(())
     }
 
     pub fn search(&self, text: &str, limit: usize) -> Result<Vec<Match>> {
-        let query = tokens(text, false)
+        let or_terms: Vec<String> = tokens(text, false)
             .split_whitespace()
             .take(64)
             .map(|term| format!("\"{term}\""))
-            .collect::<Vec<_>>()
-            .join(" OR ");
-        if query.is_empty() {
+            .collect();
+        if or_terms.is_empty() {
             return Ok(vec![]);
         }
+        let query = or_terms.join(" OR ");
         let mut hits = HashMap::new();
         let mut stmt = self.db.prepare(
             "SELECT rowid,rank FROM temp.recall WHERE recall MATCH ? ORDER BY rank,rowid LIMIT ?",
         )?;
+        let weights = [1.25_f64, 1.0_f64];
         for (channel, name) in ["identifiers", "themes"].iter().enumerate() {
             let mut rows = stmt.query(params![format!("{name} : ({query})"), limit as i64])?;
             let mut rank = 0;
@@ -153,7 +212,40 @@ impl Index {
                 });
                 rank += 1;
                 hit.bm25[channel] = Some(row.get(1)?);
-                hit.score += 1. / (60 + rank) as f64;
+                hit.score += weights[channel] / (60 + rank) as f64;
+            }
+        }
+        let word_clauses: Vec<String> = text
+            .split_whitespace()
+            .filter_map(|word| {
+                let parts: Vec<String> = tokens(word, false)
+                    .split_whitespace()
+                    .take(16)
+                    .map(|term| format!("\"{term}\""))
+                    .collect();
+                if parts.is_empty() {
+                    None
+                } else if parts.len() == 1 {
+                    Some(parts[0].clone())
+                } else {
+                    Some(format!("({})", parts.join(" AND ")))
+                }
+            })
+            .take(8)
+            .collect();
+        if word_clauses.len() >= 2 {
+            let and_query = word_clauses.join(" AND ");
+            let mut rows = stmt.query(params![and_query, limit as i64])?;
+            let mut rank = 0;
+            while let Some(row) = rows.next()? {
+                let seq = row.get(0)?;
+                let hit = hits.entry(seq).or_insert(Match {
+                    seq,
+                    score: 0.,
+                    bm25: [None; 2],
+                });
+                rank += 1;
+                hit.score += 2.0 / (60 + rank) as f64;
             }
         }
         let mut hits: Vec<_> = hits.into_values().collect();

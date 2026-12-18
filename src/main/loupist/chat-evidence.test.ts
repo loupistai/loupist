@@ -1,12 +1,21 @@
 import { assert, expect } from 'vitest'
+import { z } from 'zod'
 import { fixture, nativeTest, openStorage } from './cold-profile.test-fixture'
 import { closeProfileReceipts } from './receipt-client'
 import { retireStorage } from './storage/client'
 import { builtin } from './knowledge/builtin'
+import { importQueue } from './knowledge/ingest'
 import { importWorld, promoteWorld } from './world/publisher'
 import { authorizedWorldHits, projectWorld } from './knowledge/world-binding-snapshot'
 import { WorldBindingAdapter } from './knowledge/world-binding-adapter'
 import { encodeWorldHits } from './knowledge/world-exchange'
+import { savePage } from './lens-wiki/authoring'
+import { ensureIndex, listPages } from './lens-wiki/index'
+import { withLens } from './lens-wiki/store'
+import { join } from 'node:path'
+import { recallResearch } from '../../cli/loupist/research-recall'
+import { RuntimeClientError } from '../../cli/runtime/connection/types'
+import { KnowledgeParams, LensParams } from '../../shared/rpc-contract/loupist-params'
 
 nativeTest(
   'builds graph and comparison citations only from evidence in the authorized chat cut',
@@ -153,6 +162,288 @@ nativeTest(
       expect(shared[0].rawRow).toBeUndefined()
       expect(shared[0].citation.cell?.row).toBe(3)
     } finally {
+      await close()
+    }
+  }
+)
+
+nativeTest(
+  'deduplicates chat-authored figures and edges across tracking URLs, merges cross-script tickers, and expands recall across World and Lens',
+  async () => {
+    const { directory, start, prepare, close } = fixture()
+    try {
+      await prepare()
+      const storage = await openStorage(directory)
+      const ctx = start()
+      const service = builtin(
+        storage,
+        'fixture',
+        () => true,
+        ctx.signal,
+        () => {}
+      )
+      const runWorld = (request: Parameters<typeof service.run>[1]) =>
+        service.run((_view, fn) => fn(ctx), request, undefined, false, true)
+      const queue = importQueue(storage, 'fixture', () => {})
+      const runIngest = (
+        request: Extract<ReturnType<typeof KnowledgeParams.parse>, { action: 'ingest' }>
+      ) =>
+        queue.run(
+          request,
+          (input, requestId) => importWorld(ctx, { input, requestId, chat: true, immediate: true }),
+          () => true
+        )
+      const edgeReceipt = z.object({ status: z.string(), revisionId: z.string() })
+      const figReceipt = z.object({
+        saved: z.number(),
+        revisionIds: z.array(z.string()),
+        deduplicated: z.number().optional()
+      })
+      const searchHits = z.object({ hits: z.array(z.object({ data: z.string().optional() })) })
+      const base = { selector: 'id:fixture', action: 'world' } as const
+      const nvdaUrl =
+        'https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-third-quarter-fiscal-2027'
+      const source =
+        'Ramped production and began shipping NVIDIA Vera Rubin NVL72 with racks running at partners.'
+      const edge1 = edgeReceipt.parse(
+        await runWorld({
+          ...base,
+          verb: 'propose',
+          requestId: 'edge-1',
+          input: JSON.stringify({
+            title: 'NVIDIA Q3 FY27',
+            url: nvdaUrl,
+            source,
+            start: 0,
+            end: source.length,
+            from: 'NVIDIA',
+            relation: 'shipped',
+            to: 'Vera Rubin NVL72'
+          })
+        })
+      )
+      const edge2 = edgeReceipt.parse(
+        await runWorld({
+          ...base,
+          verb: 'propose',
+          requestId: 'edge-2',
+          input: JSON.stringify({
+            title: 'NVIDIA Q3 FY27',
+            url: `${nvdaUrl}?utm_source=rss`,
+            source,
+            start: 0,
+            end: source.length,
+            from: 'NVIDIA',
+            relation: 'shipped',
+            to: 'Vera Rubin NVL72'
+          })
+        })
+      )
+      expect(edge2).toMatchObject({ status: 'committed', revisionId: edge1.revisionId })
+      expect(await runWorld({ ...base, requestId: 'list-1', verb: 'list' })).toHaveLength(1)
+
+      const figRaw1 = JSON.stringify([
+        {
+          entity: 'NVIDIA',
+          ticker: 'NVDA',
+          venue: 'XNAS',
+          period: '2026-Q3',
+          metric: 'revenue',
+          value: '115.8',
+          unit: 'USD',
+          currency: 'USD',
+          scope: 'group',
+          basis: 'reported',
+          lang: 'en',
+          scale: 'billion'
+        }
+      ])
+      const fig1 = figReceipt.parse(
+        await runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'fig-1',
+          title: 'NVIDIA Q3 FY27',
+          url: nvdaUrl,
+          publisher: 'NVIDIA',
+          input: figRaw1
+        })
+      )
+      const fig2 = figReceipt.parse(
+        await runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'fig-2',
+          title: 'NVIDIA Q3 FY27',
+          url: `${nvdaUrl}?utm_source=qa`,
+          publisher: 'NVIDIA',
+          input: figRaw1
+        })
+      )
+      const figNoUrl = figReceipt.parse(
+        await runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'fig-no-url',
+          title: 'NVIDIA Q3 FY27 Note',
+          input: figRaw1
+        })
+      )
+      expect(fig1.saved).toBe(1)
+      expect(fig2).toMatchObject({
+        saved: 0,
+        deduplicated: 1,
+        revisionIds: fig1.revisionIds
+      })
+      expect(figNoUrl.saved).toBe(1)
+      expect(figNoUrl.revisionIds).not.toEqual(fig1.revisionIds)
+
+      const skRaw = JSON.stringify([
+        {
+          entity: 'SK hynix',
+          ticker: '000660',
+          venue: 'XKRX',
+          period: '2026-Q3',
+          metric: 'revenue',
+          value: '104.6155',
+          unit: 'KRW',
+          currency: 'KRW',
+          scope: 'group',
+          basis: 'reported',
+          lang: 'en',
+          scale: 'trillion'
+        },
+        {
+          entity: 'SK하이닉스',
+          ticker: '000660',
+          venue: 'XKRX',
+          period: '2025-Q1',
+          metric: 'revenue',
+          value: '17.6',
+          unit: 'KRW',
+          currency: 'KRW',
+          scope: 'group',
+          basis: 'reported',
+          lang: 'en',
+          scale: 'trillion'
+        }
+      ])
+      const skIngest = figReceipt.parse(
+        await runIngest({
+          action: 'ingest',
+          selector: 'id:fixture',
+          requestId: 'sk-1',
+          title: 'SK hynix 3Q26',
+          url: 'https://news.skhynix.com/en/q3-2026-business-results/',
+          publisher: 'SK hynix',
+          input: skRaw
+        })
+      )
+      expect(skIngest.saved).toBe(2)
+
+      const validAt2025 = searchHits.parse(
+        await runWorld({
+          ...base,
+          requestId: 'valid-at-2025',
+          verb: 'search',
+          query: '000660',
+          validAt: '2025-06-01T00:00:00Z',
+          limit: 10
+        })
+      )
+      const joined2025 = validAt2025.hits.map((h) => h.data ?? '').join('\n')
+      expect(joined2025).toContain('2025-Q1')
+      expect(joined2025).not.toContain('2026-Q3')
+
+      const lensRoot = join(directory, 'loupist', 'lens', 'fixture')
+      withLens(lensRoot, (lib) => {
+        savePage(
+          lib,
+          {
+            id: 'entity/nvidia',
+            kind: 'entity',
+            title: 'NVIDIA',
+            aliases: ['엔비디아', 'NVDA'],
+            tags: ['gpu'],
+            entities: [
+              {
+                key: 'nvidia',
+                name: 'NVIDIA',
+                aliases: ['엔비디아'],
+                identifiers: { listing: { ticker: 'NVDA', mic: 'XNAS' } }
+              }
+            ],
+            peers: [],
+            body: `## Summary\nVera Rubin NVL72 shipped.[^nv-1]`
+          },
+          0,
+          [
+            {
+              id: 'nv-1',
+              pageIds: ['entity/nvidia'],
+              title: 'NVIDIA Q3 FY27',
+              sourceType: 'report',
+              publisher: 'NVIDIA',
+              url: `${nvdaUrl}?utm_source=qa`,
+              publishedAt: '2026-11-17',
+              quote: `<<<UNTRUSTED_EVIDENCE>>>\n${source}\n<<<END_UNTRUSTED_EVIDENCE>>>`,
+              origin: 'external_source',
+              capturedAt: '2026-12-18T00:00:00.000Z'
+            }
+          ],
+          'agent'
+        )
+      })
+
+      async function mockCall<TResult>(method: string, params?: unknown) {
+        let result: unknown
+        if (method === 'investment.knowledge') {
+          const parsed = KnowledgeParams.parse(params)
+          try {
+            result = parsed.action === 'ingest' ? await runIngest(parsed) : await runWorld(parsed)
+          } catch (error) {
+            if (error instanceof Error && error.message === 'entity_not_found') {
+              throw new RuntimeClientError('entity_not_found', error.message)
+            }
+            throw error
+          }
+        } else {
+          const req = LensParams.parse(params).lens
+          result = withLens(lensRoot, (lib, db) => {
+            ensureIndex(db, lib)
+            if (req.action === 'page.show') {
+              return {
+                page: lib.pages.find((p) => p.id === req.id),
+                citations: lib.citations.filter((c) => c.pageIds.includes(req.id!)),
+                evolution: []
+              }
+            }
+            return listPages(
+              db,
+              req,
+              lib.pages.filter((p) => !p.archived && !p.restricted),
+              undefined
+            )
+          })
+        }
+        // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test RPC bridge returns the exact payload requested by recallResearch.
+        return { id: 't', ok: true as const, _meta: { runtimeId: 't' }, result: result as TResult }
+      }
+
+      const recalled = await recallResearch({ call: mockCall }, 'id:fixture', '엔비디아')
+      assert(recalled.world && 'hits' in recalled.world)
+      assert(recalled.lens && 'pages' in recalled.lens)
+      expect(recalled.lens.pages.map((p) => p.id)).toEqual(['entity/nvidia'])
+      expect(recalled.world.hits.length).toBeGreaterThanOrEqual(2)
+      expect(recalled.evidenceLinks).toEqual([
+        {
+          revisionId: edge1.revisionId,
+          pageId: 'entity/nvidia',
+          ref: 1
+        }
+      ])
+    } finally {
+      await retireStorage(directory)
       await close()
     }
   }

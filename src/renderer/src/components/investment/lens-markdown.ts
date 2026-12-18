@@ -101,7 +101,7 @@ export function lensMarkdownOptions(
     ]
   })
   const extensions = createRichMarkdownExtensions({ codec })
-    .filter((extension) => !['image', 'link', 'codeBlock'].includes(extension.name))
+    .filter((extension) => !['image', 'link', 'codeBlock', 'inlineMath'].includes(extension.name))
     .map((extension) =>
       wikiLink && extension.name === 'markdownDocLink' && extension instanceof Node
         ? extension.extend({ addNodeView: () => wikiLink })

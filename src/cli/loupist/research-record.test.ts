@@ -3,6 +3,7 @@ import { formatCliError } from '../output/cli-error'
 import { RuntimeClient } from '../runtime/client'
 import { RuntimeClientError, RuntimeRpcFailureError } from '../runtime/connection/types'
 import { recordResearch } from './research-record'
+import { prepareResearch } from './research-record-input'
 import { workspaceHandlers } from './workspace'
 
 const input = JSON.stringify({
@@ -82,7 +83,10 @@ it('keeps confirmed receipts and a subsequent refusal recoverable by request ID'
   expect(result).toEqual({
     requestId: 'req-1',
     status: 'partial',
-    lens: { status: 'saved' },
+    lens: {
+      status: 'saved',
+      citationIds: [expect.stringMatching(/^q-[a-f0-9]{32}$/)]
+    },
     world: [{ status: 'error', error: 'Knowledge is turned off for this chat.' }],
     worldOmitted: false,
     summary: {
@@ -124,4 +128,203 @@ it.each([
     code: 'invalid_argument',
     message: expect.stringContaining(`--${flag}`)
   })
+})
+
+it('validates grounded figures, scale language, and lens.markdown replacement', () => {
+  expect(() =>
+    prepareResearch(
+      'id:test',
+      'req-bad-fig',
+      JSON.stringify({
+        title: 'Earnings',
+        quotes: ['Revenue rose to $42.5 billion.'],
+        figures: [
+          {
+            entity: 'Aster',
+            period: '2025-Q1',
+            metric: 'revenue',
+            value: '99.1',
+            unit: 'USD',
+            currency: 'USD',
+            scope: 'group',
+            basis: 'reported',
+            lang: 'en',
+            scale: 'billion',
+            quote: 1
+          }
+        ]
+      })
+    )
+  ).toThrowError(
+    expect.objectContaining({ data: expect.objectContaining({ reason: 'ungrounded_figure' }) })
+  )
+
+  expect(() =>
+    prepareResearch(
+      'id:test',
+      'req-bad-scale',
+      JSON.stringify({
+        title: 'Earnings',
+        quotes: ['Revenue rose to $42.5 billion.'],
+        figures: [
+          {
+            entity: 'Aster',
+            period: '2025-Q1',
+            metric: 'revenue',
+            value: '42.5',
+            unit: 'USD',
+            currency: 'USD',
+            scope: 'group',
+            basis: 'reported',
+            scale: 'billion',
+            quote: 1
+          }
+        ]
+      })
+    )
+  ).toThrowError(
+    expect.objectContaining({
+      data: expect.objectContaining({ reason: 'ambiguous_scale_language' })
+    })
+  )
+
+  const prepared = prepareResearch(
+    'id:test',
+    'req-ok',
+    JSON.stringify({
+      title: 'Aster Q1',
+      url: 'https://example.org/aster-q1',
+      publisher: 'Aster',
+      quotes: ['Revenue rose to $42.5 billion in Q1.'],
+      figures: [
+        {
+          entity: 'Aster',
+          period: '2025-Q1',
+          metric: 'revenue',
+          value: '42.5',
+          unit: 'USD',
+          currency: 'USD',
+          scope: 'group',
+          basis: 'reported',
+          lang: 'en',
+          scale: 'billion',
+          quote: 1
+        }
+      ],
+      lens: {
+        id: 'entity/aster',
+        title: 'Aster',
+        revision: 2,
+        op: 'replace',
+        heading: 'Q1 takeaway',
+        summary: 'Updated Q1 revenue synthesis.',
+        markdown:
+          'Top line expanded sharply.[^q-existing][^1]\n\n### Watchpoint\nCheck Q2 margin guide.[^1]'
+      }
+    })
+  )
+  expect(prepared.proposals).toEqual([])
+  expect(prepared.ingestRequest).toMatchObject({
+    action: 'ingest',
+    title: 'Aster Q1',
+    url: 'https://example.org/aster-q1',
+    publisher: 'Aster'
+  })
+  expect(prepared.citationIds).toHaveLength(1)
+  const citationId = prepared.citationIds![0]
+  expect(prepared.page?.lens).toMatchObject({
+    action: 'page.patch',
+    id: 'entity/aster',
+    expectedRevision: 2,
+    input: {
+      summary: 'Updated Q1 revenue synthesis.',
+      sections: [
+        {
+          op: 'replace',
+          heading: 'Q1 takeaway',
+          markdown: `Top line expanded sharply.[^q-existing][^${citationId}]\n\n### Watchpoint\nCheck Q2 margin guide.[^${citationId}]`
+        }
+      ]
+    }
+  })
+
+  expect(() =>
+    prepareResearch(
+      'id:test',
+      'req-bad-ref-on-create',
+      JSON.stringify({
+        title: 'Aster Q1',
+        quotes: ['Revenue rose to $42.5 billion in Q1.'],
+        lens: {
+          id: 'entity/aster',
+          title: 'Aster',
+          revision: 0,
+          heading: 'Q1 takeaway',
+          markdown: 'Top line expanded sharply.[^q-existing][^1]'
+        }
+      })
+    )
+  ).toThrowError(
+    expect.objectContaining({ data: expect.objectContaining({ reason: 'invalid_quote' }) })
+  )
+
+  for (const [quote, value] of [
+    ['Revenue rose to $42.5 billion in Q1.', '-42.5'],
+    ['Filed for fiscal year 2010 results.', '10.0']
+  ]) {
+    expect(() =>
+      prepareResearch(
+        'id:test',
+        'req-bad-num',
+        JSON.stringify({
+          title: 'Boundary',
+          quotes: [quote],
+          figures: [
+            {
+              entity: 'Aster',
+              period: '2025-Q1',
+              metric: 'revenue',
+              value,
+              unit: 'USD',
+              currency: 'USD',
+              scope: 'group',
+              basis: 'reported',
+              quote: 1
+            }
+          ]
+        })
+      )
+    ).toThrowError(
+      expect.objectContaining({ data: expect.objectContaining({ reason: 'ungrounded_figure' }) })
+    )
+  }
+
+  expect(() =>
+    prepareResearch(
+      'id:test',
+      'req-hex-url',
+      JSON.stringify({
+        title: 'Hex URL',
+        url: `https://example.org/doc/${'a'.repeat(64)}`,
+        quotes: ['Revenue rose to $42.5 billion in Q1.'],
+        figures: [
+          {
+            entity: 'Aster',
+            period: '2025-Q1',
+            metric: 'revenue',
+            value: '42.5',
+            unit: 'USD',
+            currency: 'USD',
+            scope: 'group',
+            basis: 'reported',
+            lang: 'en',
+            scale: 'billion',
+            quote: 1
+          }
+        ]
+      })
+    )
+  ).toThrowError(
+    expect.objectContaining({ data: expect.objectContaining({ reason: 'invalid_world_url' }) })
+  )
 })

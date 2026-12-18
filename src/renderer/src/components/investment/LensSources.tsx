@@ -5,7 +5,7 @@ import { split } from '../../../../shared/loupist/lens-sections'
 import { Button } from '../ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
-import { citedSources, type LensDetail, type LensRow, type LensCall } from './lens-api'
+import { groupCitedSources, type LensDetail, type LensRow, type LensCall } from './lens-api'
 import { LensChecks } from './LensChecks'
 import { LensLinkGraph } from './LensLinkGraph'
 import { SourceLink } from './SourceLink'
@@ -177,54 +177,74 @@ export function LensSources({
 function Citations({ body, detail, citation }: Pick<Props, 'body' | 'detail' | 'citation'>) {
   const locale = useIntlLocale()
   const t = useTranslate()
-  const sources = citedSources(body, detail.citations)
-  const [expanded, setExpanded] = useState<string | undefined>(citation?.id ?? sources[0]?.id)
+  const { groups, byId } = groupCitedSources(body, detail.citations)
+  const activeKey = citation ? byId.get(citation.id)?.key : undefined
+  const [expanded, setExpanded] = useState<string | undefined>(activeKey ?? groups[0]?.key)
   const active = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    if (citation) {
-      setExpanded(citation.id)
+    if (activeKey) {
+      setExpanded(activeKey)
       active.current?.scrollIntoView({ block: 'nearest' })
     }
-  }, [citation])
+  }, [activeKey, citation])
   return (
     <div className="divide-y">
-      {sources.map((c, index) => (
-        <section key={c.id} className="space-y-2 py-3 first:pt-0">
-          <button
-            type="button"
-            ref={c.id === citation?.id ? active : undefined}
-            className="group flex w-full items-start gap-1 rounded-md p-1 text-left font-medium hover:bg-accent"
-            aria-expanded={expanded === c.id}
-            onClick={() => setExpanded(expanded === c.id ? undefined : c.id)}
-          >
-            <ChevronRight className="mt-0.5 size-3 shrink-0 text-muted-foreground group-aria-expanded:rotate-90" />
-            <span>
-              <bdi className="mr-1 text-muted-foreground">[{index + 1}]</bdi>
-              <bdi>{c.title}</bdi>
-            </span>
-          </button>
-          <div className="space-y-2 pl-5">
-            {expanded === c.id && (
-              <blockquote
-                dir="auto"
-                className="select-text whitespace-pre-wrap border-l-2 pl-2 leading-5"
-              >
-                {c.quote}
-              </blockquote>
-            )}
-            <p className="text-2xs text-muted-foreground">
-              {c.publisher && (
-                <>
-                  <bdi>{c.publisher}</bdi> ·{' '}
-                </>
-              )}
-              {c.publishedAt?.slice(0, 10) ?? new Date(c.capturedAt).toLocaleDateString(locale)}
-            </p>
-            {c.url && <SourceLink url={c.url} />}
-          </div>
-        </section>
-      ))}
-      {!sources.length && (
+      {groups.map((group) => {
+        const c = group.primary
+        const isExpanded = expanded === group.key
+        return (
+          <section key={group.key} className="space-y-2 py-3 first:pt-0">
+            <button
+              type="button"
+              ref={group.key === activeKey ? active : undefined}
+              className="group flex w-full items-start gap-1 rounded-md p-1 text-left font-medium hover:bg-accent"
+              aria-expanded={isExpanded}
+              onClick={() => setExpanded(isExpanded ? undefined : group.key)}
+            >
+              <ChevronRight className="mt-0.5 size-3 shrink-0 text-muted-foreground group-aria-expanded:rotate-90" />
+              <span>
+                <bdi className="mr-1 text-muted-foreground">[{group.index}]</bdi>
+                <bdi>{c.title}</bdi>
+                {group.quotes.length > 1 && (
+                  <bdi className="ml-1 text-2xs font-normal text-muted-foreground tabular-nums">
+                    ({group.quotes.length})
+                  </bdi>
+                )}
+              </span>
+            </button>
+            <div className="space-y-2 pl-5">
+              {isExpanded &&
+                group.quotes.map((entry) => {
+                  const highlighted =
+                    group.quotes.length > 1 && entry.ids.includes(citation?.id ?? '')
+                  return (
+                    <blockquote
+                      key={entry.id}
+                      dir="auto"
+                      className={
+                        highlighted
+                          ? 'select-text whitespace-pre-wrap border-l-2 border-primary pl-2 leading-5'
+                          : 'select-text whitespace-pre-wrap border-l-2 pl-2 leading-5'
+                      }
+                    >
+                      {entry.quote}
+                    </blockquote>
+                  )
+                })}
+              <p className="text-2xs text-muted-foreground">
+                {c.publisher && (
+                  <>
+                    <bdi>{c.publisher}</bdi> ·{' '}
+                  </>
+                )}
+                {c.publishedAt?.slice(0, 10) ?? new Date(c.capturedAt).toLocaleDateString(locale)}
+              </p>
+              {c.url && <SourceLink url={c.url} />}
+            </div>
+          </section>
+        )
+      })}
+      {!groups.length && (
         <p className="text-muted-foreground">
           {t('investment.wiki.noCitations', 'No sources cited on this page.')}
         </p>

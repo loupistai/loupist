@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto'
 import type { ChartState } from '../../../shared/chart'
 import type { ImportPreview, StructuredInput } from '../../../shared/loupist/import'
+import { label } from '../../../shared/loupist/world-fields'
+import { worldSourceUrl } from '../../../shared/loupist/public-source-url'
+import { parseInput } from '../../../shared/loupist/input-issue'
 import type { KnowledgeRequest } from '../../../shared/rpc-contract/loupist-params'
 import { ChartParams } from '../../../shared/rpc-contract/chart-params'
 import { requireThat } from '../contract'
@@ -29,13 +32,23 @@ export function importQueue(
         completed.delete(key)
       }
     }
-    const input = { raw: request.input }
+    const input: StructuredInput = parseInput(() => ({
+      raw: request.input,
+      ...(request.title && { title: label.parse(request.title) }),
+      ...(request.publisher && { publisher: label.parse(request.publisher) }),
+      ...(request.url && { url: worldSourceUrl.parse(request.url) })
+    }))
     const digest = createHash('sha256').update(input.raw).digest('hex')
+    const requestDigest = createHash('sha256')
+      .update(
+        JSON.stringify([digest, input.title ?? null, input.publisher ?? null, input.url ?? null])
+      )
+      .digest('hex')
     // Preserve the CLI channel in existing journal retry keys.
     const id = journalRequestId('import', chartScope, false, request.requestId)
     const existing = completed.get(id)
     if (existing) {
-      requireThat(existing.digest === digest, 'request_conflict')
+      requireThat(existing.digest === requestDigest, 'request_conflict')
       return existing.receipt
     }
     requireThat(completed.size < 1024 && active.size < 8, 'queue_unavailable')
@@ -43,7 +56,7 @@ export function importQueue(
     active.add(id)
     const check = () => requireThat(current() && active.has(id), 'denied')
     const finish = (receipt: object, replayed?: true) => {
-      completed.set(id, { digest, receipt, expires: Date.now() + 900000 })
+      completed.set(id, { digest: requestDigest, receipt, expires: Date.now() + 900000 })
       if (!replayed) {
         notify()
       }
@@ -91,11 +104,13 @@ export function importQueue(
         return finish({ status: 'committed', digest, chartId: state.objectRef.id })
       }
       requireThat(preview.revisionIds?.length === figures.length, 'unavailable')
+      const deduplicated = preview.existingRevisions?.filter(Boolean).length ?? 0
       const receipt = {
         status: 'committed',
         digest,
         revisionIds: preview.revisionIds,
-        saved: figures.length,
+        saved: figures.length - deduplicated,
+        ...(deduplicated > 0 && { deduplicated }),
         conflicts: preview.conflicts.filter(Boolean).length
       }
       return finish(receipt, preview.replayed)

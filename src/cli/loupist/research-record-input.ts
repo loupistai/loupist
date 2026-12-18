@@ -11,40 +11,57 @@ import { KnowledgeParams, LensParams } from '../../shared/rpc-contract/loupist-p
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import { WORLD_LABEL_BYTES } from '../../shared/world-editor'
 import { RuntimeClientError } from '../runtime/connection/types'
+import { figureInput, prepareFigures, validateWorldUrlPreflight } from './research-record-figures'
 
 const record = lazyZodSchema(() => {
   const citation = citationSnapshot.shape
+  const headingSchema = z
+    .string()
+    .trim()
+    .min(1)
+    .max(256)
+    .refine((s) => s.isWellFormed() && !/\p{Cc}/u.test(s))
   return z.strictObject({
     title: citation.title,
     url: publicSourceUrl.optional(),
     publishedAt: citation.publishedAt,
     sourceType: citation.sourceType.exclude(['wiki', 'method']).default('report'),
     publisher: citation.publisher,
-    quotes: z.array(citation.quote).min(1).max(128),
+    quotes: z.array(citation.quote).max(128).default([]),
     lens: z
       .strictObject({
         id: pageId.refine((s) => !s.startsWith('method/') && !s.startsWith('thesis/migrated-')),
         title: pageDraft.shape.title,
         revision: z.int().nonnegative(),
         ...identityFields.shape,
-        heading: z
-          .string()
-          .trim()
-          .min(1)
-          .max(256)
-          .refine((s) => s.isWellFormed() && !/\p{Cc}/u.test(s)),
+        op: z.enum(['append', 'replace']).optional(),
+        summary: z.string().trim().max(2048).optional(),
+        heading: headingSchema.optional(),
         claims: z
           .array(
             z.strictObject({
-              text: pageDraft.shape.body.refine((s) => !!s.trim() && !/[\r\n]|\[\^/.test(s)),
+              text: pageDraft.shape.body.refine((s) => !!s.trim() && !/\[\^/.test(s)),
               quotes: z.array(z.int().positive()).min(1).max(128)
             })
           )
           .min(1)
           .max(128)
+          .optional(),
+        markdown: pageDraft.shape.body.refine((s) => !!s.trim()).optional()
       })
+      .refine((value) => (value.claims !== undefined) !== (value.markdown !== undefined), {
+        message: 'Provide either lens.claims or lens.markdown.'
+      })
+      .refine(
+        (value) => value.heading !== undefined || (value.revision === 0 && !!value.markdown),
+        {
+          path: ['heading'],
+          message: 'Provide lens.heading.'
+        }
+      )
       .optional(),
-    world: z.array(z.unknown()).max(128).default([])
+    world: z.array(z.unknown()).max(128).default([]),
+    figures: z.array(figureInput).max(128).default([])
   })
 })
 
@@ -78,11 +95,18 @@ function invalid(message: string, details?: object): never {
 }
 
 function prepare(selector: string, requestId: string, input: string) {
-  const { lens, world, quotes, ...metadata } = record.parse(JSON.parse(input))
-  if (!lens && !world.length) {
-    invalid('Include a Lens page or at least one World relationship.')
+  const { lens, world, figures, quotes, ...metadata } = record.parse(JSON.parse(input))
+  if (!lens && !world.length && !figures.length) {
+    invalid('Include a Lens page, at least one World relationship, or at least one figure.')
+  }
+  if ((lens || world.length) && !quotes.length) {
+    invalid('Provide at least one verbatim passage in quotes.')
+  }
+  if (figures.length || world.length) {
+    validateWorldUrlPreflight(metadata.url)
   }
   const base = LensParams.pick({ selector: true, requestId: true }).parse({ selector, requestId })
+  const ingestRequest = prepareFigures(selector, requestId, figures, quotes, metadata)
   const proposals = world.map((value, index) => {
     const context = {
       edge: index + 1,
@@ -141,38 +165,82 @@ function prepare(selector: string, requestId: string, input: string) {
     })
   })
   if (!lens) {
-    return { proposals }
+    return { proposals, ingestRequest }
   }
-  const { id, title, revision, heading, claims, ...identity } = lens
-  const references = claims.map(({ text, quotes: indices }, claim) => {
-    const passages = indices.map((index) => quotes[index - 1])
-    const invalidAt = passages.findIndex((passage) => !passage)
-    if (invalidAt !== -1) {
-      const path = `lens.claims.${claim}.quotes.${invalidAt}`
-      invalid(`${path}: Select a quote from 1 to ${quotes.length}.`, {
-        path,
-        quote: indices[invalidAt],
+  const {
+    id,
+    title,
+    revision,
+    heading,
+    claims,
+    markdown: rawMarkdown,
+    op,
+    summary,
+    ...identity
+  } = lens
+  const citations = new Map<string, { id: string; quote: string } & typeof metadata>()
+  const cite = (passage: string) => {
+    let entry = citations.get(passage)
+    if (!entry) {
+      entry = { ...metadata, id: `q-${digest(id, metadata, passage)}`, quote: passage }
+      citations.set(passage, entry)
+    }
+    return entry.id
+  }
+  let markdown: string
+  if (claims) {
+    const references = claims.map(({ text, quotes: indices }, claim) => {
+      const passages = indices.map((index) => quotes[index - 1])
+      const invalidAt = passages.findIndex((passage) => !passage)
+      if (invalidAt !== -1) {
+        const path = `lens.claims.${claim}.quotes.${invalidAt}`
+        invalid(`${path}: Select a quote from 1 to ${quotes.length}.`, {
+          path,
+          quote: indices[invalidAt],
+          reason: 'invalid_quote'
+        })
+      }
+      return { text, passages: [...new Set(passages)] }
+    })
+    markdown = references
+      .map(
+        ({ text, passages }) => text.trim() + passages.map((quote) => `[^${cite(quote)}]`).join('')
+      )
+      .join('\n\n')
+  } else {
+    markdown = rawMarkdown!.trim().replace(/\[\^([^\]\r\n]+)\]/g, (_match, ref: string) => {
+      if (/^\d+$/.test(ref)) {
+        const index = Number(ref)
+        const passage = index >= 1 ? quotes[index - 1] : undefined
+        if (!passage) {
+          invalid(`lens.markdown: Select a quote from 1 to ${quotes.length} (got [^${ref}]).`, {
+            path: 'lens.markdown',
+            quote: index,
+            reason: 'invalid_quote'
+          })
+        }
+        return `[^${cite(passage)}]`
+      }
+      if (revision > 0 && /^[a-zA-Z0-9_-]{1,96}$/.test(ref)) {
+        return `[^${ref}]`
+      }
+      invalid(`lens.markdown: Use 1-based numeric quote references like [^1] (got [^${ref}]).`, {
+        path: 'lens.markdown',
         reason: 'invalid_quote'
       })
+    })
+    if (citations.size === 0 && quotes.length > 0 && revision === 0) {
+      invalid('lens.markdown: Cite at least one quote using [^1]..[^N].', {
+        path: 'lens.markdown',
+        reason: 'missing_citation'
+      })
     }
-    return { text, passages: [...new Set(passages)] }
-  })
-  const citations = new Map(
-    references
-      .flatMap(({ passages }) => passages)
-      .map(
-        (quote) => [quote, { ...metadata, id: `q-${digest(id, metadata, quote)}`, quote }] as const
-      )
+  }
+  const body = pageDraft.shape.body.parse(
+    revision === 0 && !heading ? markdown : `## ${heading}\n${markdown}`
   )
-  const markdown = references
-    .map(
-      ({ text, passages }) =>
-        text.trim() + passages.map((quote) => `[^${citations.get(quote)!.id}]`).join('')
-    )
-    .join('\n\n')
-  const body = pageDraft.shape.body.parse(`## ${heading}\n${markdown}`)
-  if (omitUserSections(body) !== body || heading.includes('[^')) {
-    invalid('Use an editable heading and plain claims. Loupist adds the citations.')
+  if (omitUserSections(body) !== body || heading?.includes('[^')) {
+    invalid('Use an editable heading and non-protected content. Loupist adds the citations.')
   }
   const evidence = [...citations.values()]
   const page = LensParams.parse({
@@ -188,18 +256,19 @@ function prepare(selector: string, requestId: string, input: string) {
             id,
             expectedRevision: revision,
             input: {
-              sections: [{ op: 'append', heading, markdown }],
+              sections: [{ op: op ?? 'append', heading: heading!, markdown }],
               ...(Object.keys(identity).length && { addIdentity: identity }),
               citations: evidence,
-              summary: heading
+              summary: summary ?? heading!
             }
           }
   })
   validateLensInput(page.lens)
   return {
     proposals,
+    ingestRequest,
     page,
-    citationIds: id.startsWith('thesis/') ? evidence.map((item) => item.id) : undefined
+    citationIds: evidence.map((item) => item.id)
   }
 }
 

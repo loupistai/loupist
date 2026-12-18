@@ -69,6 +69,12 @@ pub struct StructuredInput {
     pub raw: String,
     pub connector: Option<String>,
     pub rank: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -484,38 +490,96 @@ fn transact(
             if chat && input.connector.is_some() {
                 return Err(Error::Invalid);
             }
+            if let Some(url) = &input.url {
+                if url.is_empty()
+                    || url.trim() != url
+                    || url.len() > 2048
+                    || (!url.starts_with("http://") && !url.starts_with("https://"))
+                    || url.chars().any(char::is_control)
+                {
+                    return Err(Error::Invalid);
+                }
+            }
+            if let Some(publisher) = &input.publisher {
+                crate::records::text(publisher)?;
+            }
+            if let Some(title) = &input.title {
+                crate::records::text(title)?;
+            }
             let registry = source_claims(s, d, chat, live)?;
             let batch = crate::ingest::build(&input.raw, &trust, (!chat).then_some(s), registry)?;
-            let conflicts = conflicts(s, d, &batch, &trust, chat)?;
-            let review = crate::fingerprint(
-                "structured",
-                (
-                    d,
-                    head,
-                    generation,
-                    &input.connector,
-                    chat.then_some(true),
-                    &batch,
-                    &conflicts,
-                ),
-            )?;
-            let Some(approval) = approval else {
-                return Ok(json!({"review":review,"batch":batch,"conflicts":conflicts}));
+            let ConflictScan {
+                conflicts,
+                existing: existing_revisions,
+            } = conflicts(s, d, &batch, &trust, chat, input.url.as_deref())?;
+            let has_meta =
+                input.url.is_some() || input.publisher.is_some() || input.title.is_some();
+            let review = if has_meta {
+                crate::fingerprint(
+                    "structured",
+                    (
+                        d,
+                        head,
+                        generation,
+                        &input.connector,
+                        chat.then_some(true),
+                        &input.url,
+                        &input.publisher,
+                        &input.title,
+                        &batch,
+                        &conflicts,
+                    ),
+                )?
+            } else {
+                crate::fingerprint(
+                    "structured",
+                    (
+                        d,
+                        head,
+                        generation,
+                        &input.connector,
+                        chat.then_some(true),
+                        &batch,
+                        &conflicts,
+                    ),
+                )?
             };
+            let has_existing = chat && existing_revisions.iter().any(Option::is_some);
+            let Some(approval) = approval else {
+                let mut preview = json!({"review":review,"batch":batch,"conflicts":conflicts});
+                if has_existing {
+                    preview["existingRevisions"] = json!(existing_revisions);
+                }
+                return Ok(preview);
+            };
+            let pending_figures: Vec<_> = batch
+                .figures
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| !chat || existing_revisions.get(*i).is_none_or(Option::is_none))
+                .map(|(_, f)| f)
+                .collect();
             if approval.review != review
-                || batch.figures.is_empty()
-                || approval.changes.len() != batch.figures.len()
+                || approval.changes.len() != pending_figures.len()
+                || (!has_existing && pending_figures.is_empty())
             {
                 return Err(Error::ReviewConflict);
             }
-            for (i, (mut change, figure)) in
-                approval.changes.into_iter().zip(batch.figures).enumerate()
+            if pending_figures.is_empty() {
+                return Ok(json!(generation));
+            }
+            for (i, (mut change, figure)) in approval
+                .changes
+                .into_iter()
+                .zip(pending_figures)
+                .enumerate()
             {
                 if !live() {
                     return Err(Error::Denied);
                 }
                 let source = &input.raw[figure.start..figure.end];
                 let edit = &change["edit"];
+                let expected_title = figure_title(&figure.title, input.title.as_deref());
                 if marked(&change)
                     || change.get("promoted").is_some()
                     || field(edit, "source")? != source
@@ -528,7 +592,9 @@ fn transact(
                             .as_ref()
                             .unwrap_or(&figure.subject.name)
                     || field(edit, "to")? != figure.amount
-                    || field(edit, "title")? != figure.title
+                    || field(edit, "title")? != expected_title
+                    || edit["url"].as_str() != input.url.as_deref()
+                    || edit["publisher"].as_str() != input.publisher.as_deref()
                     || field(edit, "relation")? != figure.observation.measurement.metric
                     || edit["available"] != true
                     || edit.get("previousRevisionId").is_some()
@@ -992,16 +1058,122 @@ fn source_claims(
     Ok(registry)
 }
 
+fn figure_title(base: &str, source_title: Option<&str>) -> String {
+    let Some(extra) = source_title else {
+        return base.to_owned();
+    };
+    let combined = format!("{base} · {extra}");
+    let mut end = 0;
+    for (idx, ch) in combined.char_indices() {
+        if idx + ch.len_utf8() > 256 {
+            break;
+        }
+        end = idx + ch.len_utf8();
+    }
+    combined[..end].trim_end().to_owned()
+}
+
+struct ConflictScan {
+    conflicts: Vec<Option<crate::belief::Basis>>,
+    existing: Vec<Option<String>>,
+}
+
+type ExistingFigures = std::collections::HashMap<(String, String), Vec<(Option<String>, String)>>;
+
+fn is_tracking_param(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("utm_")
+        || matches!(
+            lower.as_str(),
+            "fbclid" | "gclid" | "msclkid" | "mc_cid" | "mc_eid" | "igshid"
+        )
+}
+
+fn canonical_source_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let no_hash = trimmed.split('#').next().unwrap_or(trimmed);
+    let Some((scheme, rest)) = no_hash.split_once("://") else {
+        return trimmed.to_owned();
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return trimmed.to_owned();
+    }
+    let (before_q, query) = match rest.split_once('?') {
+        Some((b, q)) => (b, Some(q)),
+        None => (rest, None),
+    };
+    let (authority, raw_path) = match before_q.split_once('/') {
+        Some((a, p)) => (a, format!("/{p}")),
+        None => (before_q, "/".to_owned()),
+    };
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => (h, Some(p)),
+        _ => (authority, None),
+    };
+    let mut host = host.to_ascii_lowercase();
+    if let Some(stripped) = host.strip_prefix("www.") {
+        host = stripped.to_owned();
+    }
+    while host.ends_with('.') {
+        host.pop();
+    }
+    let port = match (scheme.as_str(), port) {
+        ("http", Some("80")) | ("https", Some("443")) => None,
+        (_, other) => other,
+    };
+    let path = if raw_path.len() > 1 {
+        let stripped = raw_path.trim_end_matches('/');
+        if stripped.is_empty() {
+            "/"
+        } else {
+            stripped
+        }
+    } else {
+        "/"
+    };
+    let mut params: Vec<(String, String)> = query
+        .into_iter()
+        .flat_map(|q| q.split('&'))
+        .filter(|pair| !pair.is_empty())
+        .filter_map(|pair| {
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            (!is_tracking_param(k)).then(|| (k.to_owned(), v.to_owned()))
+        })
+        .collect();
+    params.sort();
+    let mut out = format!("{scheme}://{host}");
+    if let Some(p) = port {
+        out.push(':');
+        out.push_str(p);
+    }
+    out.push_str(path);
+    if !params.is_empty() {
+        out.push('?');
+        for (i, (k, v)) in params.iter().enumerate() {
+            if i > 0 {
+                out.push('&');
+            }
+            out.push_str(k);
+            out.push('=');
+            out.push_str(v);
+        }
+    }
+    out
+}
+
 fn conflicts(
     s: &Session<'_>,
     d: &str,
     batch: &crate::ingest::Batch,
     trust: &Trust,
     chat: bool,
-) -> Result<Vec<Option<crate::belief::Basis>>> {
+    incoming_url: Option<&str>,
+) -> Result<ConflictScan> {
     use crate::belief::{evaluate, Regime, Witness};
     use std::collections::HashMap;
     let mut values: HashMap<String, HashMap<String, Trust>> = HashMap::new();
+    let mut existing: ExistingFigures = HashMap::new();
     let mut insert = |key: String, amount: String, prior: Trust| {
         let current = values
             .entry(key)
@@ -1013,28 +1185,75 @@ fn conflicts(
         }
     };
     if batch.figures.is_empty() {
-        return Ok(vec![]);
+        return Ok(ConflictScan {
+            conflicts: vec![],
+            existing: vec![],
+        });
     }
-    let mut stmt=s.db.prepare("SELECT body,checksum,origin_taint_json,authority_rank FROM world_revision w
+    let mut stmt=s.db.prepare("SELECT revision,body,checksum,origin_taint_json,authority_rank FROM world_revision w
         WHERE destination=? AND json_type(body,'$.figure')='object'
         AND NOT EXISTS(SELECT 1 FROM world_revision n WHERE n.destination=w.destination AND n.predecessor=w.revision)")?;
     let mut rows = stmt.query([d])?;
     while let Some(row) = rows.next()? {
-        let Some((v, prior)) = visible_figure(s, row, chat)? else {
+        let revision: String = row.get(0)?;
+        let body: String = row.get(1)?;
+        if digest(body.as_bytes()) != row.get::<_, String>(2)? {
+            return Err(Error::Storage);
+        }
+        let change: Value = serde_json::from_str(&body).map_err(|_| Error::Storage)?;
+        if change["author"] != s.ctx.viewer_id
+            || change["edit"]["available"] != true
+            || marked(&change["figure"]) != chat
+        {
             continue;
-        };
-        let record = &v["figure"]["record"]["observation"];
-        insert(
-            json(&record["measurement"])?,
-            numeric(&record["value"])?,
-            prior,
-        );
+        }
+        let pin = parse_pin(&change["pin"])?;
+        match s.verify_author_pin(&pin) {
+            Ok(()) => (),
+            Err(Error::Denied | Error::Missing | Error::Unavailable) => continue,
+            Err(e) => return Err(e),
+        }
+        let stored = Trust::stored(row.get::<_, Option<String>>(3)?.as_deref(), row.get(4)?);
+        let access = revision_access(&change, stored, s.stored_trust(&pin.object)?);
+        if chat && access.visibility != Visibility::ChatAuthored {
+            continue;
+        }
+        let record = &change["figure"]["record"]["observation"];
+        let key = json(&record["measurement"])?;
+        let amount = numeric(&record["value"])?;
+        if chat {
+            existing
+                .entry((key.clone(), amount.clone()))
+                .or_default()
+                .push((change["edit"]["url"].as_str().map(str::to_owned), revision));
+        }
+        insert(key, amount, access.trust);
     }
     let mut incoming = vec![];
+    let mut matched_revisions = vec![];
     for figure in &batch.figures {
         let record = json!(figure.observation);
         let key = json(&record["measurement"])?;
         let value = numeric(&record["value"])?;
+        let incoming_canonical = incoming_url.map(canonical_source_url);
+        let duplicate = if chat {
+            existing
+                .get(&(key.clone(), value.clone()))
+                .and_then(|entries| {
+                    entries
+                        .iter()
+                        .find(|(url, _)| match incoming_canonical.as_deref() {
+                            None => url.is_none(),
+                            Some(inc) => {
+                                url.as_deref().map(canonical_source_url).as_deref() == Some(inc)
+                            }
+                        })
+                        .map(|(_, rev)| rev.clone())
+                })
+        } else {
+            None
+        };
+        matched_revisions.push(duplicate);
         insert(key.clone(), value.clone(), trust.clone());
         incoming.push((key, value));
     }
@@ -1067,7 +1286,10 @@ fn conflicts(
         };
         out.push(decision);
     }
-    Ok(out)
+    Ok(ConflictScan {
+        conflicts: out,
+        existing: matched_revisions,
+    })
 }
 
 #[cfg(test)]

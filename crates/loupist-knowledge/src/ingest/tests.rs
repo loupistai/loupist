@@ -445,3 +445,22 @@ fn structured_names_use_the_same_utf8_limit_as_world_labels() {
     assert!(rejected.figures.is_empty());
     assert_eq!(rejected.issues[0].field, "subject");
 }
+
+#[test]
+fn custom_metrics_work_without_instrument_and_cross_script_listings_merge() {
+    let custom = batch(
+        "entity,ticker,venue,period,metric,value,unit,scope,basis\n\
+         SK hynix,000660,XKRX,2025-Q1,hbm_revenue_share,42,percent,group,reported\n\
+         SK하이닉스,000660,XKRX,2025-Q2,hbm_revenue_share,46,percent,group,reported",
+    );
+    assert!(custom.issues.is_empty(), "{}", json!(custom.issues));
+    assert_eq!(custom.figures.len(), 2);
+    assert_eq!(
+        custom.figures[0].subject.asset_id,
+        custom.figures[1].subject.asset_id
+    );
+    let placeholder = batch(
+        "entity,period,metric,value,unit,scope,basis\nAcme,2025,unknown,1,percent,group,reported",
+    );
+    assert!(placeholder.figures.is_empty());
+}

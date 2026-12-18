@@ -31,8 +31,10 @@ fn assertion(n: usize, from: usize, to: usize) -> Fact {
 }
 
 fn entry(facts: Facts) -> Entry {
+    let len = facts.len() as i64;
+    let graph = Arc::new(WorldCsr::build(facts).unwrap());
     let mut index = Index::new().unwrap();
-    index.update(&facts).unwrap();
+    index.update(&graph).unwrap();
     Entry {
         cut: Cut {
             grant_epoch: "fixture".into(),
@@ -45,14 +47,14 @@ fn entry(facts: Facts) -> Entry {
             valid_at: None,
         },
         stamp: Stamp {
-            sequence: facts.len() as i64,
+            sequence: len,
             external: 1,
             local: 0,
             generation: 1,
         },
         index,
         restricted: vec![],
-        graph: Arc::new(WorldCsr::build(facts).unwrap()),
+        graph,
     }
 }
 fn read(e: &Entry, q: Value) -> Value {
@@ -64,9 +66,10 @@ fn script_runs_and_bm25_are_local_to_the_cut() {
     let mut row = assertion(1, 1, 2);
     row.from = "臺灣積體電路 SK하이닉스".into();
     row.excerpt = "電機メーカー Straße société inversión".into();
-    let mut facts = BTreeMap::from([(1, row), (2, assertion(2, 2, 3))]);
+    let facts = BTreeMap::from([(1, row), (2, assertion(2, 2, 3))]);
+    let graph = WorldCsr::build(facts).unwrap();
     let mut index = Index::new().unwrap();
-    index.update(&facts).unwrap();
+    index.update(&graph).unwrap();
     for q in [
         "台湾积体",
         "臺灣",
@@ -95,10 +98,10 @@ fn script_runs_and_bm25_are_local_to_the_cut() {
             (n as i64, row)
         })
         .collect();
-    other.update(&hidden).unwrap();
+    other.update(&WorldCsr::build(hidden).unwrap()).unwrap();
     assert_eq!(scores(&index), baseline);
-    facts.remove(&1);
-    index.update(&facts).unwrap();
+    let remaining = BTreeMap::from([(2, assertion(2, 2, 3))]);
+    index.update(&WorldCsr::build(remaining).unwrap()).unwrap();
     assert!(index.search("societe", 4).unwrap().is_empty());
 }
 
@@ -346,4 +349,33 @@ fn comparison_keeps_periods_currency_and_metric_definitions_separate() {
             .len(),
         4
     );
+}
+
+#[test]
+fn starter_aliases_merge_text_nodes_and_multi_word_search_prefers_all_terms() {
+    let mut ko = assertion(1, 1, 2);
+    ko.from = "삼성전자".into();
+    ko.to = "HBM4".into();
+    ko.relation = "develops".into();
+    ko.excerpt = "삼성전자 HBM4 양산 계획".into();
+    let mut en = assertion(2, 3, 4);
+    en.from = "Samsung Electronics".into();
+    en.to = "Foundry".into();
+    en.relation = "data_center_revenue".into();
+    en.excerpt = "Foundry roadmap update".into();
+    let mut other = assertion(3, 5, 6);
+    other.from = "OtherCorp".into();
+    other.to = "Roadmap".into();
+    other.relation = "updates".into();
+    other.excerpt = "general roadmap note".into();
+    let e = entry(BTreeMap::from([(1, ko), (2, en), (3, other)]));
+    let ko_lookup = read(
+        &e,
+        json!({"mode":"neighborhood","from":"Samsung Electronics"}),
+    );
+    assert_eq!(ko_lookup["hits"].as_array().unwrap().len(), 2);
+    let multi = read(&e, json!({"mode":"search","query":"Samsung roadmap"}));
+    assert_eq!(multi["hits"][0]["revisionId"], format!("{:064x}", 2));
+    let underscore = read(&e, json!({"mode":"search","query":"data center revenue"}));
+    assert_eq!(underscore["hits"][0]["revisionId"], format!("{:064x}", 2));
 }

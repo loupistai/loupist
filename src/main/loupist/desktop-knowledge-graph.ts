@@ -45,3 +45,17 @@ export function workspaceKnowledgeClient() {
   active.admission?.assertActive()
   return active.client
 }
+
+export async function workspaceModelCatalogOwner() {
+  const active = installed
+  if (
+    !active ||
+    active.state.activeOrcaProfile !== active.profile ||
+    active.state.profileStateAdmission !== active.admission ||
+    desktopKnowledgeSignal.aborted
+  ) {
+    return null
+  }
+  active.admission?.assertActive()
+  return (await active.state.core.runtime?.structuredAgentModelCatalogOwner()) ?? null
+}

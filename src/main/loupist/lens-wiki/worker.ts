@@ -80,10 +80,17 @@ function runRequest(
   const id = requested && (redirects.get(requested) ?? requested)
   const head = pages.find((p) => p.id === id)
   const active = pages.filter((p) => !p.archived)
-  const selectedChecks = id ? checks.filter((c) => c.pageId === id) : checks
+  const activeIds = new Set(active.map((p) => p.id))
+  const selectedChecks = id
+    ? checks.filter((c) => c.pageId === id)
+    : checks.filter((c) => activeIds.has(c.pageId))
   switch (action) {
     case 'status':
-      return { pages: active.length, checks: checks.length, rulesEnabled: lib.rules.enabled }
+      return {
+        pages: active.length,
+        checks: selectedChecks.length,
+        rulesEnabled: lib.rules.enabled
+      }
     case 'list':
     case 'search':
     case 'backlinks':

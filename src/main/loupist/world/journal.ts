@@ -1,10 +1,8 @@
 import { restricted } from '../../../shared/loupist/world-disclosure'
-import { normalize } from '../../../shared/loupist/world-fields'
 import { completedImport, journalManifest } from './transition'
 import { checkedHistory } from './checkpoint'
 import { worldPage } from '../../../shared/loupist/world-query'
-import { importPreview } from '../../../shared/loupist/import'
-import { reviewedChanges } from './structured'
+import { executeStructured, findDuplicateChatEdge, hasDuplicateEdge } from './structured'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual as same } from 'node:util'
 import { isMainThread } from 'node:worker_threads'
@@ -147,46 +145,16 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
 
   if (value.structured) {
     requireThat(!edit && !approvalInput, 'denied')
-    const { input, requestId, chat, immediate } = value.structured
-    let { review } = value.structured
-    const operation = { kind: 'structured' as const, generation, input, chat }
-    const preview = importPreview.parse(journal(operation))
-    const { batch } = preview
-    // Automatic CLI imports preview and approve one generation in the same worker turn.
-    if (immediate) {
-      requireThat(
-        requestId &&
-          review === undefined &&
-          input.connector === undefined &&
-          input.rank === undefined,
-        'denied'
-      )
-      requireThat(batch.digest === createHash('sha256').update(input.raw).digest('hex'), 'stale')
-      if (!batch.chart && !batch.issues?.length && batch.figures.length) {
-        review = preview.review
-      }
-    }
-    if (review !== undefined) {
-      requireThat(review === preview.review && batch.figures.length > 0, 'stale')
-      const changes = reviewedChanges(input, preview, author, destination, history, requestId)
-      verify()
-      const replayed = changes.every(({ edit }) => history.receipts.has(edit.requestId))
-      if (replayed) {
-        retain()
-      } else {
-        requireThat(
-          journal({ ...operation, approval: { review, changes } }) === generation + 1,
-          'conflict'
-        )
-      }
-      return {
-        revisions: [],
-        ...(replayed ? { replayed } : {}),
-        preview: { ...preview, revisionIds: changes.map(({ object }) => object.revision) }
-      }
-    }
-    retain()
-    return { revisions: [], preview }
+    return executeStructured(
+      value.structured,
+      generation,
+      author,
+      destination,
+      history,
+      journal,
+      verify,
+      retain
+    )
   }
   let receipt: AuthorResult['receipt']
   const previous = edit && history.receipts.get(edit.requestId)
@@ -201,22 +169,32 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
         value.expectedRevision === undefined || value.expectedRevision === history.records.size,
         'stale'
       )
-      if (value.deduplicate && edit.op === 'save') {
-        for (const { revision } of history.records.values()) {
-          if (
-            (revision.chatAuthored || !restricted(origins[revision.revisionId])) &&
-            revision.current &&
-            revision.available &&
-            normalize(revision.from) === normalize(edit.from) &&
-            normalize(revision.to) === normalize(edit.to) &&
-            normalize(revision.relation) === normalize(edit.relation)
-          ) {
-            retain()
-            return { revisions: [] }
+      if (
+        value.deduplicate &&
+        edit.op === 'save' &&
+        hasDuplicateEdge(history.records, origins, edit, restricted)
+      ) {
+        retain()
+        return { revisions: [] }
+      }
+      history.check(edit)
+      if (value.chat && !value.deduplicate && edit.op === 'save' && !edit.previousRevisionId) {
+        const duplicateId = findDuplicateChatEdge(history.records, edit)
+        if (duplicateId) {
+          authorize()
+          retain()
+          return {
+            origins,
+            reviewHead: reviewHead(),
+            revisions: Array.from(
+              history.records.values(),
+              ({ revision }) => revision
+            ).toReversed(),
+            replayed: true,
+            receipt: { requestId: edit.requestId, revisionId: duplicateId }
           }
         }
       }
-      history.check(edit)
       const trace = approvalInput?.trace
       if (approvalInput) {
         requireThat(

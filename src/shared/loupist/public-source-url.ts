@@ -59,6 +59,39 @@ function allowedSource(value: string, world: boolean): boolean {
 
 export const isPublicSourceUrl = (value: string) => allowedSource(value, false)
 
+export function canonicalSourceUrl(value: string): string {
+  const trimmed = value.trim()
+  try {
+    const url = new URL(trimmed)
+    url.protocol = url.protocol.toLowerCase()
+    url.hostname = url.hostname
+      .toLowerCase()
+      .replace(/^www\./, '')
+      .replace(/\.$/, '')
+    if (
+      (url.protocol === 'http:' && url.port === '80') ||
+      (url.protocol === 'https:' && url.port === '443')
+    ) {
+      url.port = ''
+    }
+    url.hash = ''
+    if (url.pathname.length > 1) {
+      url.pathname = url.pathname.replace(/\/+$/, '') || '/'
+    }
+    const trackingParam = /^(?:utm_[a-z0-9_]+|fbclid|gclid|msclkid|mc_cid|mc_eid|igshid)$/i
+    const entries = [...url.searchParams.entries()]
+      .filter(([k]) => !trackingParam.test(k))
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
+    url.search = ''
+    for (const [k, v] of entries) {
+      url.searchParams.append(k, v)
+    }
+    return url.toString()
+  } catch {
+    return trimmed
+  }
+}
+
 const sourceSchema = (world: boolean) =>
   lazyZodSchema(() =>
     z

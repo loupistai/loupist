@@ -160,6 +160,14 @@ export function sanitizeWorldLabel(
     return t('investment.worldCanvas.unlabeledEntity', 'Unnamed entity')
   }
   if (!isRawFigi(trimmed)) {
+    if (/^[0-9A-Z][0-9A-Z._-]{0,11}$/.test(trimmed)) {
+      for (const hit of hits) {
+        const subject = hit.fromId === nodeId ? hit.citation?.cell?.subjectName?.trim() : undefined
+        if (subject && !isRawFigi(subject) && subject.toLowerCase() !== trimmed.toLowerCase()) {
+          return subject
+        }
+      }
+    }
     return trimmed
   }
   const resolvedFromCatalog = lookupChartCatalogMeta(trimmed, locale)

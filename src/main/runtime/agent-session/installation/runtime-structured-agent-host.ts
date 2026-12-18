@@ -23,6 +23,8 @@ import {
 import type { StructuredAgentId } from '../../../../shared/agent-session/lifecycle/provider-handles/agent-session-provider-handle'
 import type { RuntimeWorkspaceCatalog } from '../../workspaces/catalog/workspace-catalog'
 import type { OrcaRuntimeWithRefreshPtyWorktreeRecordsFromController } from '../../terminal/lifecycle/pty-worktree-refresh'
+type RefreshPtyRecords =
+  OrcaRuntimeWithRefreshPtyWorktreeRecordsFromController['refreshPtyWorktreeRecordsFromController']
 import type { RuntimeAccountController } from '../environment/runtime-account-controller'
 import type { OrcaRuntimeWithPruneMobileSessionTabGroupLayout } from '../../session-lifecycle/projection/prune-mobile-session-tab-group-layout'
 import type { OrcaRuntimeWithGetStructuredAgentSessionCreateSupport } from '../../session-tabs/chat/structured-session-create-support'
@@ -126,17 +128,18 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
       bindClaudeRateLimits: (home, accountId) =>
         this.accounts.usageRateLimits()?.bindClaudeRateLimits(home, accountId),
       resolveAgentAccountHome: (agent) => this.resolveStructuredAgentAccountHome(agent, 'catalog'),
-      ...(this.prepareCodexCatalogProbeHomeFn
-        ? { prepareCodexCatalogProbeHome: this.prepareCodexCatalogProbeHomeFn }
-        : {})
+      ...(this.prepareCodexCatalogProbeHomeFn && {
+        prepareCodexCatalogProbeHome: this.prepareCodexCatalogProbeHomeFn
+      })
     }
   }
 
   async structuredAgentModelCatalog() {
-    return (await ensureStructuredAgentModelCatalogOwner(this.structuredAgentCatalogDependencies()))
-      .modelCatalog
+    return (await this.structuredAgentModelCatalogOwner()).modelCatalog
   }
-
+  async structuredAgentModelCatalogOwner() {
+    return ensureStructuredAgentModelCatalogOwner(this.structuredAgentCatalogDependencies())
+  }
   getAutomaticSwitchRuntime() {
     return (this.cachedAutomaticSwitch ??= this.buildAutomaticSwitchRuntime())
   }
@@ -282,12 +285,8 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
   ): ReturnType<RuntimeWorkspaceCatalog['listResolvedWorktreeSnapshot']>
 
   protected abstract refreshPtyWorktreeRecordsFromController(
-    ...args: Parameters<
-      OrcaRuntimeWithRefreshPtyWorktreeRecordsFromController['refreshPtyWorktreeRecordsFromController']
-    >
-  ): ReturnType<
-    OrcaRuntimeWithRefreshPtyWorktreeRecordsFromController['refreshPtyWorktreeRecordsFromController']
-  >
+    ...args: Parameters<RefreshPtyRecords>
+  ): ReturnType<RefreshPtyRecords>
 
   protected abstract isWorktreeTerminalSleepHeld(workspaceId: string): boolean
 

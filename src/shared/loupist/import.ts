@@ -4,7 +4,14 @@ import { ChartBarSchema } from '../rpc-contract/chart-params'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 
 export type ConnectorRank = 15 | 30 | 40
-export type StructuredInput = { raw: string; connector?: string; rank?: ConnectorRank }
+export type StructuredInput = {
+  raw: string
+  connector?: string
+  rank?: ConnectorRank
+  url?: string
+  publisher?: string
+  title?: string
+}
 
 export const importPreview = lazyZodSchema(() => {
   const hash = z.string().regex(/^[0-9a-f]{64}$/)
@@ -38,6 +45,7 @@ export const importPreview = lazyZodSchema(() => {
   return z.strictObject({
     review: hash,
     conflicts: z.array(z.string().nullable()),
+    existingRevisions: z.array(hash.nullable()).optional(),
     batch: z.strictObject({
       digest: hash,
       authorityRank: z.union([z.literal(10), z.literal(15), z.literal(30), z.literal(40)]),

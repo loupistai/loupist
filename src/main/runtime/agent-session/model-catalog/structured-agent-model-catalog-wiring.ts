@@ -119,6 +119,8 @@ export type CatalogOwner = {
   launchSources?: (
     host: StructuredAgentSessionHost
   ) => StructuredAgentModelCatalogContext | undefined
+  catalogLaunchSources?: () => StructuredAgentModelCatalogContext | undefined
+  isActive: () => boolean
   environment: StructuredAgentModelCatalogContext['environment']
   modelCatalog?: AgentModelCatalogService
   attach: (access: SessionAccess) => () => void
@@ -195,6 +197,8 @@ async function constructCatalogOwner(
       modelCatalog,
       launchSources: (host) =>
         !stopped && access?.host === host ? { deps, environment } : undefined,
+      catalogLaunchSources: () => (!stopped ? { deps, environment } : undefined),
+      isActive: () => !stopped,
       attach(next) {
         if (stopped) {
           throw new Error('catalog runtime stopped before host attachment')

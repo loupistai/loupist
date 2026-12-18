@@ -18,12 +18,11 @@ import { hasChoice } from './selection'
 import { executeClaude } from './claude'
 import { agentModelCatalogInputStamp } from '../../native-chat/agent-model-catalog/agent-model-catalog-input-stamp'
 import { agentModelCatalogStore } from '../../native-chat/agent-model-catalog/agent-model-catalog-store'
-import { getStructuredAgentSessionHost } from '../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { parsePiModelOptionId } from '../../pi/rpc/options/rpc-model-options'
 import { resolveProviderExecPath } from '../../provider-process/provider-exec-path'
-import { attachedCatalogLaunch } from '../../runtime/agent-session/model-catalog/structured-agent-model-catalog-wiring'
 import { key, requireThat } from '../contract'
 import type { WorldContext } from '../desktop-knowledge-graph'
+import { resolveWorldCatalogSources } from './desktop-catalog-owner'
 import { route, stripRouteCatalog } from './contract'
 import {
   buildAgentRouteChoices,
@@ -52,20 +51,13 @@ async function resolveAgent(
 ): Promise<Capability> {
   try {
     context.check()
-    const host = getStructuredAgentSessionHost()
-    const catalog = host?.deps.modelCatalog
-    const sources = host ? await attachedCatalogLaunch(host) : null
-    requireThat(host && catalog && sources, 'unavailable')
+    const { catalog, sources, stillCurrent } = await resolveWorldCatalogSources(agent)
     const { environment, deps } = sources
     const settings = deps.resolveAgentCommandSettings?.()
     const { disabledTuiAgents } = z
       .object({ disabledTuiAgents: z.array(z.string()).default([]) })
       .parse(settings ?? {})
     requireThat(isTuiAgentEnabled(agent, disabledTuiAgents), 'unavailable')
-    if (agent === 'pi') {
-      requireThat(host.deps.agents.definition(agent), 'unavailable')
-    }
-
     const query = { agent, savedOnly: true, verifiedOnly: true }
     const operation = catalog.captureRead(query)
     const signal = AbortSignal.any([
@@ -74,13 +66,10 @@ async function resolveAgent(
     ])
     const check = () => {
       context.check()
-      requireThat(
-        !signal.aborted && operation.current() && getStructuredAgentSessionHost() === host,
-        'stale'
-      )
+      requireThat(!signal.aborted && operation.current() && stillCurrent(), 'stale')
     }
-
-    const env = await environment.resolveAgentEnvironment(agent, true)
+    check()
+    const env = await environment.resolveAgentEnvironment(agent, !refresh)
     check()
     const path = env.PATH ?? env.Path
     requireThat(path, 'unavailable')
@@ -150,7 +139,7 @@ async function resolveAgent(
         requireFreshListing: true,
         waitForListing: true,
         progress: false,
-        deadline: Date.now() + 8000
+        deadline: Date.now() + 15000
       })
     } else if (recheckModel) {
       // Resolve current saved account and install inputs without running the model lister.

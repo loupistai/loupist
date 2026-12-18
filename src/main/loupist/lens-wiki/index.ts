@@ -1,3 +1,4 @@
+import issuers from '../../../../crates/loupist-knowledge/data/global_issuers.v1.json'
 import type { LensRequest } from '../../../shared/loupist/lens-request'
 import { requireThat } from '../contract'
 import type { DatabaseSync } from 'node:sqlite'
@@ -9,13 +10,47 @@ import type { LensLibrary } from './store'
 
 const key = (text: string) => text.normalize('NFKC').trim().toLowerCase()
 
+const issuerAliasesByTerm = new Map<string, string[]>()
+for (const issuer of issuers) {
+  const all = [
+    ...new Set([
+      ...issuer.aliases.map((alias) => alias.name),
+      ...issuer.listings.flatMap((listing) => [listing.ticker, listing.symbol])
+    ])
+  ]
+  for (const term of all) {
+    const normalized = key(term)
+    if (!normalized || normalized.length < 2) {
+      continue
+    }
+    const existing = issuerAliasesByTerm.get(normalized)
+    issuerAliasesByTerm.set(normalized, existing ? [...new Set([...existing, ...all])] : all)
+  }
+}
+
+function starterAliases(terms: (string | undefined)[]): string[] {
+  const expanded = new Set<string>()
+  for (const raw of terms) {
+    if (!raw) {
+      continue
+    }
+    const matches = issuerAliasesByTerm.get(key(raw))
+    if (matches) {
+      for (const alias of matches) {
+        expanded.add(alias)
+      }
+    }
+  }
+  return [...expanded]
+}
+
 export function ensureIndex(
   db: DatabaseSync,
   { pages, citations }: Pick<LensLibrary, 'pages' | 'citations'>,
   citationText = `${JSON.stringify(citations)}\n`
 ) {
   db.exec('CREATE TABLE IF NOT EXISTS wiki_index (id TEXT PRIMARY KEY, fingerprint TEXT)')
-  const fingerprint = `v2:${digest(JSON.stringify(pages))}:${digest(citationText)}`
+  const fingerprint = `v3:${digest(JSON.stringify(pages))}:${digest(citationText)}`
   if (
     db.prepare("SELECT fingerprint FROM wiki_index WHERE id='v1'").get()?.fingerprint ===
     fingerprint
@@ -37,13 +72,13 @@ export function rebuildIndex(
   const link = db.prepare('INSERT OR IGNORE INTO backlinks VALUES(?,?,?)')
   const sources = new Map(citations.map((item) => [item.id, item]))
   for (const local of includePrivate ? [false, true] : [false]) {
-    const table = local ? 'local_pages' : 'public_pages'
+    const table = local ? 'local_pages_v2' : 'public_pages_v2'
     db.exec(
       `CREATE VIRTUAL TABLE IF NOT EXISTS ${
         table
-      } USING fts5(id UNINDEXED, title, content, tokenize='trigram');DELETE FROM ${table}`
+      } USING fts5(id UNINDEXED, title, metadata, content, tokenize='trigram');DELETE FROM ${table}`
     )
-    const insert = db.prepare(`INSERT INTO ${table} VALUES(?,?,?)`)
+    const insert = db.prepare(`INSERT INTO ${table} VALUES(?,?,?,?)`)
     const titles = new Map<string, Set<string>>()
     const visible = pages.filter((page) => !page.archived && (local || !page.restricted))
     for (const page of visible) {
@@ -69,10 +104,21 @@ export function rebuildIndex(
         ref.identifiers?.isin,
         ref.identifiers?.lei
       ])
+      // Expand starter cross-lingual aliases only for the page's own subject/entities, not peers.
+      const ownAliases = starterAliases([
+        page.title,
+        ...page.aliases,
+        ...page.entities.flatMap((ref) => [
+          ref.name,
+          ...(ref.aliases ?? []),
+          ref.identifiers?.listing?.ticker
+        ])
+      ])
       insert.run(
         page.id,
         key(page.title),
-        key([page.id, ...page.aliases, ...page.tags, ...names, body, ...evidence].join('\n'))
+        key([page.id, ...page.aliases, ...page.tags, ...names, ...ownAliases].join('\n')),
+        key([body, ...evidence].join('\n'))
       )
       for (const match of body.matchAll(/\[\[([^\]#|\n]{1,512})(?:[#|][^\]\n]*)?\]\]/g)) {
         const targets = titles.get(key(match[1]))
@@ -84,21 +130,70 @@ export function rebuildIndex(
   }
 }
 
+function matchTerm(db: DatabaseSync, table: string, term: string): Map<string, number> {
+  const scores = new Map<string, number>()
+  if (Array.from(term).length < 3) {
+    const rows = db
+      .prepare(
+        `SELECT id, instr(title,?) AS t, instr(metadata,?) AS m, instr(content,?) AS c FROM ${table} WHERE t OR m OR c ORDER BY (CASE WHEN t > 0 THEN 0 WHEN m > 0 THEN 1 ELSE 2 END), (CASE WHEN t > 0 THEN t WHEN m > 0 THEN m ELSE c END), id`
+      )
+      .all(term, term, term)
+    rows.forEach((row, idx) => {
+      scores.set(
+        String(row.id),
+        (Number(row.t) > 0 ? -10 : Number(row.m) > 0 ? -5 : -1) + idx * 0.0001
+      )
+    })
+    return scores
+  }
+  const rows = db
+    .prepare(
+      `SELECT id, bm25(${table}, 0.0, 10.0, 5.0, 1.0) AS score FROM ${table} WHERE ${table} MATCH ? ORDER BY score, id`
+    )
+    .all(`"${term.replaceAll('"', '""')}"`)
+  for (const row of rows) {
+    scores.set(String(row.id), Number(row.score))
+  }
+  return scores
+}
+
 export function searchPages(db: DatabaseSync, query: string, includePrivate = false): string[] {
-  const table = includePrivate ? 'local_pages' : 'public_pages'
+  const table = includePrivate ? 'local_pages_v2' : 'public_pages_v2'
   const term = key(query)
   if (!term) {
     return []
   }
-  const rows =
-    Array.from(term).length < 3
-      ? db
-          .prepare(`SELECT id FROM ${table} WHERE instr(title,?) OR instr(content,?) ORDER BY id`)
-          .all(term, term)
-      : db
-          .prepare(`SELECT id FROM ${table} WHERE ${table} MATCH ? ORDER BY rank,id`)
-          .all(`"${term.replaceAll('"', '""')}"`)
-  return rows.map((row) => String(row.id))
+  const phrase = matchTerm(db, table, term)
+  const words = [...new Set(term.split(/\s+/).filter(Boolean))]
+  if (words.length <= 1 || words.length > 8) {
+    return [...phrase.keys()]
+  }
+  const perWord = words.map((word) => matchTerm(db, table, word))
+  const combined = new Map<string, { count: number; score: number }>()
+  for (const hits of perWord) {
+    for (const [id, score] of hits) {
+      const current = combined.get(id) ?? { count: 0, score: 0 }
+      current.count += 1
+      current.score += score
+      combined.set(id, current)
+    }
+  }
+  const ranked = (entries: [string, { count: number; score: number }][]) =>
+    entries
+      .sort(
+        (a, b) => b[1].count - a[1].count || a[1].score - b[1].score || a[0].localeCompare(b[0])
+      )
+      .map(([id]) => id)
+  const ordered = [...phrase.keys()]
+  const seen = new Set(ordered)
+  const allTerms = ranked(
+    [...combined.entries()].filter(([id, meta]) => meta.count === words.length && !seen.has(id))
+  )
+  ordered.push(...allTerms)
+  if (ordered.length > 0) {
+    return ordered
+  }
+  return ranked([...combined.entries()])
 }
 
 export function backlinks(db: DatabaseSync, id: string, includePrivate = false): string[] {
@@ -121,16 +216,8 @@ export function listPages(
   if (action === 'search') {
     requireThat(request.query, 'invalid')
     const index = new Map(active.map((p) => [p.id, p]))
-    let matches = searchPages(db, request.query, desktop)
-    if (!matches.length && request.input?.matchWords === true) {
-      const words = [...new Set(key(request.query).split(/\s+/))]
-      if (words.length > 1 && words.length <= 8) {
-        const parts = words.map((word) => searchPages(db, word, desktop))
-        const remaining = parts.slice(1).map((ids) => new Set(ids))
-        matches = parts[0].filter((id) => remaining.every((part) => part.has(id)))
-      }
-    }
-    rows = matches.flatMap((key) => index.get(key) ?? [])
+    const matches = searchPages(db, request.query, desktop)
+    rows = matches.flatMap((id) => index.get(id) ?? [])
   }
   if (action === 'backlinks') {
     requireThat(head, 'page_not_found')

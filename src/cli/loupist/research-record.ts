@@ -71,7 +71,11 @@ export async function recordResearch(
   requestId: string,
   input: string
 ) {
-  const { page, proposals, citationIds } = prepareResearch(selector, requestId, input)
+  const { page, proposals, ingestRequest, citationIds } = prepareResearch(
+    selector,
+    requestId,
+    input
+  )
   let stopped = false
   let attempted = false
   const save = async (action: () => Promise<{ result: Receipt }>): Promise<Receipt> => {
@@ -103,25 +107,53 @@ export async function recordResearch(
     receipt && citationIds && ['saved', 'unchanged'].includes(receipt.status)
       ? { ...receipt, citationIds }
       : receipt
+  const figures =
+    ingestRequest && (await save(() => client.call<Receipt>('investment.knowledge', ingestRequest)))
   const world: Receipt[] = []
   for (const proposal of proposals) {
     world.push(await save(() => client.call<Receipt>('investment.knowledge', proposal)))
   }
+  const figuresCommitted = !!figures && figures.status === 'committed'
+  const figuresSkipped = figures?.status === 'skipped'
   const committed = {
     lens: !!lens && ['saved', 'unchanged'].includes(lens.status),
-    world: world.filter((r) => r.status === 'committed').length
+    world: world.filter((r) => r.status === 'committed').length,
+    ...(ingestRequest && { figures: Number(figuresCommitted) })
   }
-  const skipped = { world: world.filter((r) => r.status === 'skipped').length }
+  const skipped = {
+    world: world.filter((r) => r.status === 'skipped').length,
+    ...(ingestRequest && { figures: Number(figuresSkipped) })
+  }
   const summary = {
-    requested: { lens: !!page, world: proposals.length },
+    requested: {
+      lens: !!page,
+      world: proposals.length,
+      ...(ingestRequest && { figures: 1 })
+    },
     committed,
     failed: {
       lens: Number(!!page && !committed.lens),
-      world: world.length - skipped.world - committed.world
+      world: world.length - skipped.world - committed.world,
+      ...(ingestRequest && { figures: Number(!figuresCommitted && !figuresSkipped) })
     },
     skipped
   }
-  const complete = (!page || committed.lens) && committed.world === world.length
-  const status = complete ? 'complete' : committed.lens || committed.world ? 'partial' : 'failed'
-  return { status, requestId, lens, world, summary, worldOmitted: world.length === 0 }
+  const complete =
+    (!page || committed.lens) &&
+    committed.world === world.length &&
+    (!ingestRequest || figuresCommitted)
+  const status = complete
+    ? 'complete'
+    : committed.lens || committed.world || figuresCommitted
+      ? 'partial'
+      : 'failed'
+  return {
+    status,
+    requestId,
+    lens,
+    world,
+    ...(figures && { figures }),
+    summary,
+    worldOmitted: world.length === 0 && !ingestRequest
+  }
 }

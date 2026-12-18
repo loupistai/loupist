@@ -74,6 +74,9 @@ fn restricted_figures_join_only_the_authorized_relationship_graph() {
             raw: raw.into(),
             connector: None,
             rank: None,
+            url: None,
+            publisher: None,
+            title: None,
         },
         approval,
     };
@@ -127,6 +130,9 @@ fn restricted_figures_join_only_the_authorized_relationship_graph() {
             raw: format!("symbol,period,metric,value,unit,currency,scope,basis\n{ticker},2024-Q1,revenue,5,KRW,KRW,group,reported"),
             connector: None,
             rank: None,
+            url: None,
+            publisher: None,
+            title: None,
         },
         approval: None,
     }

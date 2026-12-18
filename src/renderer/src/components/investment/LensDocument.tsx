@@ -150,6 +150,7 @@ export function LensDocument({
           <Textarea
             aria-label={t('investment.wiki.instructions', 'Markdown instructions')}
             variant="code"
+            spellCheck={false}
             className="min-h-80"
             readOnly={pending}
             value={draft?.body ?? rules.body}

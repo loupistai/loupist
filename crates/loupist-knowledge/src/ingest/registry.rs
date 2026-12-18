@@ -22,6 +22,19 @@ fn differs(a: &str, b: &str) -> bool {
 fn shared(a: &str, b: &str) -> bool {
     !a.is_empty() && a == b
 }
+fn has_cjk_or_hangul(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(
+            c as u32,
+            0x3040..=0x30ff | 0x3400..=0x9fff | 0xf900..=0xfaff | 0xac00..=0xd7af | 0x1100..=0x11ff
+        )
+    })
+}
+fn distinct_scripts(a: &str, b: &str) -> bool {
+    let a_cjk = has_cjk_or_hangul(a);
+    let b_cjk = has_cjk_or_hangul(b);
+    a_cjk != b_cjk && a.chars().any(char::is_alphabetic) && b.chars().any(char::is_alphabetic)
+}
 
 impl Claim {
     fn keys(&self) -> impl Iterator<Item = (usize, String)> + '_ {
@@ -76,7 +89,12 @@ impl Claim {
         {
             return Ok(false);
         }
-        if differs(&self.entity, &other.entity)
+        let cross_script_listing = self.listed()
+            && other.listed()
+            && shared(&self.ticker, &other.ticker)
+            && shared(&self.venue, &other.venue)
+            && distinct_scripts(&self.entity, &other.entity);
+        if (!cross_script_listing && differs(&self.entity, &other.entity))
             || differs(&self.lei, &other.lei)
             || differs(&self.isin, &other.isin)
             || differs(&self.figi, &other.figi)

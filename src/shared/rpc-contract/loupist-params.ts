@@ -144,6 +144,9 @@ export const KnowledgeParams = lazyZodSchema(() => {
     z.strictObject({
       ...base,
       action: z.literal('ingest'),
+      title: text.optional(),
+      publisher: text.optional(),
+      url: z.string().min(1).max(2048).optional(),
       input: z
         .string()
         .min(1)

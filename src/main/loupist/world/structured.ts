@@ -1,7 +1,69 @@
-import { randomUUID } from 'node:crypto'
-import type { ImportPreview, StructuredInput } from '../../../shared/loupist/import'
+import { createHash, randomUUID } from 'node:crypto'
+import {
+  importPreview,
+  type ImportPreview,
+  type StructuredInput
+} from '../../../shared/loupist/import'
+import { canonicalSourceUrl } from '../../../shared/loupist/public-source-url'
+import { normalize } from '../../../shared/loupist/world-fields'
+import { clampUtf8TextPrefix } from '../../../shared/text/utf8-byte-limits'
+import { WORLD_LABEL_BYTES } from '../../../shared/world-editor'
 import { key, requireThat } from '../contract'
 import { evidence, type replay } from './history'
+import type { AuthorResult, AuthorTurn, JournalOperation } from './operation'
+
+type ReplayRecords = ReturnType<typeof replay>['records']
+type SaveEdit = Extract<
+  ReplayRecords extends Map<string, { revision: infer _R }>
+    ? Parameters<ReturnType<typeof replay>['check']>[0]
+    : never,
+  { op: 'save' }
+>
+
+export function hasDuplicateEdge(
+  records: ReplayRecords,
+  origins: Record<string, readonly string[] | undefined>,
+  edit: SaveEdit,
+  isRestricted: (origin: readonly string[] | undefined) => boolean
+): boolean {
+  for (const { revision } of records.values()) {
+    if (
+      (revision.chatAuthored || !isRestricted(origins[revision.revisionId])) &&
+      revision.current &&
+      revision.available &&
+      normalize(revision.from) === normalize(edit.from) &&
+      normalize(revision.to) === normalize(edit.to) &&
+      normalize(revision.relation) === normalize(edit.relation)
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+export function findDuplicateChatEdge(records: ReplayRecords, edit: SaveEdit): string | undefined {
+  const incomingUrl = edit.url ? canonicalSourceUrl(edit.url) : undefined
+  const incomingExcerpt = normalize(edit.source.slice(edit.start, edit.end))
+  const incomingPublisher = edit.publisher ?? ''
+  for (const { revision } of records.values()) {
+    if (
+      revision.chatAuthored &&
+      revision.current &&
+      revision.available &&
+      normalize(revision.from) === normalize(edit.from) &&
+      normalize(revision.to) === normalize(edit.to) &&
+      normalize(revision.relation) === normalize(edit.relation) &&
+      (revision.publisher ?? '') === incomingPublisher &&
+      normalize(revision.source.slice(revision.start, revision.end)) === incomingExcerpt &&
+      (incomingUrl && revision.url
+        ? canonicalSourceUrl(revision.url) === incomingUrl
+        : !incomingUrl && !revision.url)
+    ) {
+      return revision.revisionId
+    }
+  }
+  return undefined
+}
 
 // The journal uses UUID-shaped request keys. Bind retries to their original workspace and channel.
 export function journalRequestId(...parts: unknown[]) {
@@ -15,16 +77,28 @@ export function journalRequestId(...parts: unknown[]) {
   ].join('-')
 }
 
+function figureTitle(base: string, sourceTitle?: string) {
+  if (!sourceTitle) {
+    return base
+  }
+  return clampUtf8TextPrefix(`${base} · ${sourceTitle}`, WORLD_LABEL_BYTES).trimEnd()
+}
+
 export function reviewedChanges(
   input: StructuredInput,
   preview: ImportPreview,
   author: string,
   destination: string,
   history: ReturnType<typeof replay>,
-  requestId?: string
+  requestId?: string,
+  skipExisting = false
 ) {
   const bytes = Buffer.from(input.raw)
-  return preview.batch.figures.map((f, index) => {
+  const existing = skipExisting ? preview.existingRevisions : undefined
+  return preview.batch.figures.flatMap((f, index) => {
+    if (existing?.[index]) {
+      return []
+    }
     const { measurement: m } = f.observation
     const source = bytes.subarray(f.start, f.end).toString()
     const edit = {
@@ -35,7 +109,9 @@ export function reviewedChanges(
       source,
       start: 0,
       end: source.length,
-      title: f.title,
+      title: figureTitle(f.title, input.title),
+      ...(input.url && { url: input.url }),
+      ...(input.publisher && { publisher: input.publisher }),
       from: f.subject.symbol ?? f.subject.name,
       relation: m.metric,
       to: f.amount
@@ -50,11 +126,72 @@ export function reviewedChanges(
     } else {
       history.check(edit)
     }
-    return {
-      author,
-      recordedAt: new Date().toISOString(),
-      edit,
-      object
-    }
+    return [
+      {
+        author,
+        recordedAt: new Date().toISOString(),
+        edit,
+        object
+      }
+    ]
   })
+}
+
+export function executeStructured(
+  structured: NonNullable<
+    Extract<AuthorTurn['value'], { purpose: 'editor' | 'graph' }>['structured']
+  >,
+  generation: number,
+  author: string,
+  destination: string,
+  history: ReturnType<typeof replay>,
+  journal: (op: JournalOperation) => unknown,
+  verify: () => void,
+  retain: () => void
+): AuthorResult {
+  const { input, requestId, chat, immediate } = structured
+  let { review } = structured
+  const operation = { kind: 'structured' as const, generation, input, chat }
+  const preview = importPreview.parse(journal(operation))
+  const { batch } = preview
+  // Automatic CLI imports preview and approve one generation in the same worker turn.
+  if (immediate) {
+    requireThat(
+      requestId &&
+        review === undefined &&
+        input.connector === undefined &&
+        input.rank === undefined,
+      'denied'
+    )
+    requireThat(batch.digest === createHash('sha256').update(input.raw).digest('hex'), 'stale')
+    if (!batch.chart && !batch.issues?.length && batch.figures.length) {
+      review = preview.review
+    }
+  }
+  if (review !== undefined) {
+    requireThat(review === preview.review && batch.figures.length > 0, 'stale')
+    const existing = chat ? preview.existingRevisions : undefined
+    const changes = reviewedChanges(input, preview, author, destination, history, requestId, !!chat)
+    verify()
+    let next = 0
+    const revisionIds = batch.figures.map(
+      (_, i) => existing?.[i] ?? changes[next++].object.revision
+    )
+    const replayed = changes.every(({ edit }) => history.receipts.has(edit.requestId))
+    if (replayed) {
+      retain()
+    } else {
+      requireThat(
+        journal({ ...operation, approval: { review, changes } }) === generation + 1,
+        'conflict'
+      )
+    }
+    return {
+      revisions: [],
+      ...(replayed ? { replayed } : {}),
+      preview: { ...preview, revisionIds }
+    }
+  }
+  retain()
+  return { revisions: [], preview }
 }

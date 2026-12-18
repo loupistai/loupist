@@ -243,10 +243,12 @@ pub(super) fn measurement(
     let known = metric(lang, label);
     let custom = known.is_none();
     let metric = known.or_else(|| {
-        // Instrument-specific measures must be explicit, never inferred from arbitrary columns.
+        // Explicit metric+value rows accept snake_case domain measures without requiring an instrument wrapper.
         (field == "value"
-            && (row.get("instrument").is_some()
-                || matches!(label, "tvl" | "net_flow" | "market_cap" | "funding_rate"))
+            && !matches!(
+                label,
+                "unknown" | "null" | "n/a" | "mixed" | "true" | "false"
+            )
             && label.len() <= 64
             && label.as_bytes().first()?.is_ascii_lowercase()
             && label

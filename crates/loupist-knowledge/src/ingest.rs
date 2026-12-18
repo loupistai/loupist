@@ -4,6 +4,7 @@ pub mod metrics;
 mod registry;
 pub(crate) use identity::Claim;
 pub(crate) use registry::Registry;
+pub(crate) use resolve::starter_aliases;
 mod parse;
 mod resolve;
 #[cfg(test)]

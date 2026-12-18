@@ -126,6 +126,7 @@ export function NewLensPage({
           {address}
           <Input
             variant="code"
+            spellCheck={false}
             value={path}
             aria-invalid={!valid}
             onChange={(e) => setSlug(e.target.value)}
@@ -143,7 +144,7 @@ export function NewLensPage({
       {(kind === 'entity' || kind === 'comparison') && (
         <label className="grid gap-1">
           {t('investment.wiki.peers', 'Peers, one per line')}
-          <Textarea value={peers} onChange={(e) => setPeers(e.target.value)} />
+          <Textarea spellCheck={false} value={peers} onChange={(e) => setPeers(e.target.value)} />
         </label>
       )}
       <div className="flex gap-1">

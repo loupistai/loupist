@@ -33,6 +33,15 @@ type CatalogSources = {
 }
 
 let mockedCatalogSources: CatalogSources | null = null
+let mockedCatalogOwner: {
+  modelCatalog: AgentModelCatalogService
+  catalogLaunchSources: () => CatalogSources | undefined
+  isActive: () => boolean
+} | null = null
+
+vi.mock('../desktop-knowledge-graph', () => ({
+  workspaceModelCatalogOwner: async () => mockedCatalogOwner
+}))
 
 vi.mock('../../runtime/agent-session/model-catalog/structured-agent-model-catalog-wiring', () => ({
   attachedCatalogLaunch: async () => mockedCatalogSources
@@ -69,6 +78,7 @@ const tempDirectories: string[] = []
 
 afterEach(async () => {
   mockedCatalogSources = null
+  mockedCatalogOwner = null
   vi.unstubAllEnvs()
   setStructuredAgentSessionHost(null)
   await Promise.all(
@@ -287,5 +297,52 @@ describe('World processing model effort catalog and resolution', () => {
       'unknown_effort'
     )
     expect(() => resolveProcessingChoice(choices, 'off', 'off', 'high')).toThrow('invalid_request')
+  })
+
+  it('discovers models on cold boot without a structured chat host and rejects stale owners', async () => {
+    const configDir = await mkdtemp(join(tmpdir(), 'loupist-cold-catalog-'))
+    tempDirectories.push(configDir)
+    let active = true
+    const catalog = createCatalogService()
+    setStructuredAgentSessionHost(null)
+    mockedCatalogOwner = {
+      modelCatalog: catalog,
+      catalogLaunchSources: () =>
+        active
+          ? {
+              environment: {
+                resolveAgentEnvironment: async () => ({
+                  PATH: process.env.PATH ?? '',
+                  HOME: configDir,
+                  CLAUDE_CONFIG_DIR: configDir,
+                  ANTHROPIC_API_KEY: 'sk-ant-cold'
+                })
+              },
+              deps: {
+                resolveAgentCommandSettings: () => ({
+                  disabledTuiAgents: WORLD_PROCESSING_AGENTS.filter((agent) => agent !== 'claude'),
+                  agentCmdOverrides: { claude: process.execPath }
+                })
+              }
+            }
+          : undefined,
+      isActive: () => active
+    }
+
+    const capability = await processingCapabilities({ check: () => {} })
+    expect(capability.reason).toBeUndefined()
+    expect(capability.choices).toEqual([
+      expect.objectContaining({
+        agent: 'claude',
+        provider: 'anthropic',
+        model: 'claude-sonnet-4-6'
+      })
+    ])
+
+    active = false
+    expect(() => capability.check?.()).toThrow('stale')
+    const retired = await processingCapabilities({ check: () => {} })
+    expect(retired.choices).toEqual([])
+    expect(retired.reason).toBe('host')
   })
 })

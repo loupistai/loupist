@@ -11,6 +11,7 @@ use std::{
 pub(super) struct Entity {
     pub id: String,
     pub label: String,
+    pub aliases: Vec<String>,
     pub facts: Vec<usize>,
     pub degree: usize,
 }
@@ -148,8 +149,14 @@ impl WorldCsr {
             let i = assertions.len();
             by_seq.insert(seq, i);
             let mut enroll = |name: &str, norm: String, asset: Option<&str>, aliases: &[String]| {
+                let starter = if asset.is_none() && !assets.contains_key(&norm) {
+                    crate::ingest::starter_aliases(name)
+                } else {
+                    None
+                };
                 let identity = asset
                     .or_else(|| assets.get(&norm).and_then(|a| a.as_deref()))
+                    .or_else(|| starter.as_ref().map(|(id, _)| id.as_str()))
                     .map_or_else(|| format!("label:{norm}"), |a| format!("asset:{a}"));
                 let n = *ids.entry(identity.clone()).or_insert_with(|| {
                     let id = digest(identity.as_bytes());
@@ -158,16 +165,31 @@ impl WorldCsr {
                     entities.push(Entity {
                         id,
                         label: name.into(),
+                        aliases: vec![],
                         facts: vec![],
                         degree: 0,
                     });
                     n
                 });
                 // Keep a pre-import Inspector link usable when its label gains a unique asset.
-                if asset.is_none() && assets.get(&norm).is_some_and(Option::is_some) {
+                if asset.is_none()
+                    && (assets.get(&norm).is_some_and(Option::is_some) || starter.is_some())
+                {
                     lookup.insert(digest(format!("label:{norm}").as_bytes()), Some(n));
                 }
-                for alias in std::iter::once(norm).chain(aliases.iter().map(|s| key(s))) {
+                let starter_list = starter
+                    .as_ref()
+                    .map_or(&[][..], |(_, list)| list.as_slice());
+                let mut seen_aliases: HashSet<String> =
+                    entities[n].aliases.iter().map(|s| key(s)).collect();
+                for raw in std::iter::once(name)
+                    .chain(aliases.iter().map(String::as_str))
+                    .chain(starter_list.iter().map(String::as_str))
+                {
+                    let alias = key(raw);
+                    if seen_aliases.insert(alias.clone()) {
+                        entities[n].aliases.push(raw.to_owned());
+                    }
                     let slot = lookup.entry(alias).or_insert(Some(n));
                     if *slot != Some(n) {
                         *slot = None;
@@ -258,6 +280,10 @@ impl WorldCsr {
             targets,
             ordered,
         })
+    }
+
+    pub fn by_seq_iter(&self) -> impl Iterator<Item = (&i64, &usize)> {
+        self.by_seq.iter()
     }
 
     pub fn hit(&self, i: usize, score: f64) -> Value {
