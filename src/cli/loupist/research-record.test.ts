@@ -426,7 +426,59 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     ['Operating loss: (1\u202f042.5 million in USD).', { value: '1042.5' }],
     ['Operating loss: (.5 million in US dollars).', { value: '0.5' }],
     ['Operating loss: (1042.5 million in USD).', { value: '1042.5' }],
-    ['Operating loss: (42.5 in USD).', { scale: undefined }]
+    ['Operating loss: (42.5 in USD).', { scale: undefined }],
+    ['영업손실 (3천만 원)', { value: '3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
+    ['영업손실 (3천만 원)', { value: '-3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
+    ['영업손실 (3천억 원)', { value: '3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
+    ['영업손실 (3천억 원)', { value: '-3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
+    ['영업손실 (3천조 원)', { value: '3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
+    ['영업손실 (3천조 원)', { value: '-3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
+    ['영업이익 3천만 원', { value: '3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
+    ['영업손실 (3십만 원)', { value: '3', scale: '만', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
+    ['영업손실 (3십만 원)', { value: '-3', scale: '만', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
+    ['営業損益（3千万円）', { value: '3', scale: '千', unit: 'JPY', currency: 'JPY', lang: 'ja' }],
+    ['営業損益（3千万円）', { value: '-3', scale: '千', unit: 'JPY', currency: 'JPY', lang: 'ja' }],
+    ['営業損益（3千億円）', { value: '3', scale: '千', unit: 'JPY', currency: 'JPY', lang: 'ja' }],
+    ['営業損益（3千億円）', { value: '-3', scale: '千', unit: 'JPY', currency: 'JPY', lang: 'ja' }],
+    ['営業損益（3千兆円）', { value: '3', scale: '千', unit: 'JPY', currency: 'JPY', lang: 'ja' }],
+    ['営業損益（3千兆円）', { value: '-3', scale: '千', unit: 'JPY', currency: 'JPY', lang: 'ja' }],
+    [
+      '营业利润（3千万元）',
+      { value: '3', scale: '千', unit: 'CNY', currency: 'CNY', lang: 'zh-Hans' }
+    ],
+    [
+      '营业利润（3千万元）',
+      { value: '-3', scale: '千', unit: 'CNY', currency: 'CNY', lang: 'zh-Hans' }
+    ],
+    [
+      '营业利润（3千亿元）',
+      { value: '3', scale: '千', unit: 'CNY', currency: 'CNY', lang: 'zh-Hans' }
+    ],
+    [
+      '营业利润（3千亿元）',
+      { value: '-3', scale: '千', unit: 'CNY', currency: 'CNY', lang: 'zh-Hans' }
+    ],
+    [
+      '營業損益（3千萬元）',
+      { value: '3', scale: '千', unit: 'HKD', currency: 'HKD', lang: 'zh-Hant' }
+    ],
+    [
+      '營業損益（3千萬元）',
+      { value: '-3', scale: '千', unit: 'HKD', currency: 'HKD', lang: 'zh-Hant' }
+    ],
+    ['영업손실 (3천 원)', { value: '3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
+    [
+      'Revenue grew 42.5% in USD.',
+      { metric: 'revenue_growth', scale: undefined, unit: '%', currency: 'EUR' }
+    ],
+    [
+      'Revenue grew 42.5% in USD.',
+      { metric: 'revenue', scale: undefined, unit: 'USD', currency: 'USD' }
+    ],
+    [
+      'Revenue change: (42.5% in USD).',
+      { metric: 'revenue_growth', scale: undefined, unit: '%', currency: undefined }
+    ]
   ]
   for (const [quote, override] of rejectCases) {
     expect(
@@ -484,7 +536,24 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     ['Operating loss: (.5 million in US dollars).', { value: '-0.5' }],
     ['Operating loss: (1042.5 million in USD).', { value: '-1042.5' }],
     ['Operating loss: (1\u202f042.5 million USD).', { value: '-1042.5' }],
-    ['Operating loss: (42.5 in USD).', { value: '-42.5', scale: undefined }]
+    ['Operating loss: (42.5 in USD).', { value: '-42.5', scale: undefined }],
+    ['영업손실 (3천 원)', { value: '-3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
+    [
+      '영업손실 (3백만 원)',
+      { value: '-3', scale: '백만', unit: 'KRW', currency: 'KRW', lang: 'ko' }
+    ],
+    [
+      'Revenue grew 42.5% in USD.',
+      { metric: 'revenue_growth', scale: undefined, unit: '%', currency: undefined }
+    ],
+    [
+      'Revenue grew 42.5% in USD.',
+      { metric: 'revenue_growth', scale: undefined, unit: '%', currency: 'USD' }
+    ],
+    [
+      'Revenue change: (42.5% in USD).',
+      { metric: 'revenue_growth', value: '-42.5', scale: undefined, unit: '%', currency: undefined }
+    ]
   ]
   for (const [quote, override] of acceptCases) {
     expect(

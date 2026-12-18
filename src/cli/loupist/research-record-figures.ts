@@ -15,11 +15,10 @@ import {
   headerScales,
   matchesUnitAndCurrencyHeaders
 } from './research-record-figures-headers'
+import { matchCurrencyAtEnd, scanTokenSuffix } from './research-record-figures-suffix'
 import {
   extractNumericTokens,
-  matchCurrencyAtEnd,
   normalizeQuoteChars,
-  scanTokenSuffix,
   stripTrailingSign,
   type NumericToken
 } from './research-record-figures-tokens'
@@ -89,6 +88,9 @@ function tokenMatchesRow(
   }
 
   const suffix = scanTokenSuffix(quote.slice(token.end), row.lang)
+  if (suffix.unresolvedScale) {
+    return false
+  }
   currencyChecks.push(...suffix.currencies)
   const tokenScale = suffix.scale
   const tokenUnit = suffix.unit ?? prefixUnit?.unit
@@ -116,7 +118,8 @@ function tokenMatchesRow(
     currencyChecks,
     tokenUnit,
     row,
-    suffix.unit === undefined && Boolean(prefixUnit?.inferred)
+    suffix.unit === undefined && Boolean(prefixUnit?.inferred),
+    suffix.reportingCurrencies
   )
 }
 

@@ -5,7 +5,8 @@ import {
   type TokenUnit,
   type UnitKind
 } from './research-record-figures-tables'
-import { escapeRegex, scaleEntriesForLang } from './research-record-figures-tokens'
+import { scaleEntriesForLang } from './research-record-figures-suffix'
+import { escapeRegex } from './research-record-figures-tokens'
 
 const HEADER_UNIT_PATTERNS: readonly [RegExp, TokenUnit][] = [
   [
@@ -204,11 +205,17 @@ export function matchesUnitAndCurrencyHeaders(
     expectedUnit: string
     expectedCurrency: string | undefined
   },
-  inferredUnit = false
+  inferredUnit = false,
+  reportingCurrencies: readonly (readonly string[])[] = []
 ): boolean {
   const adjacentAfter = /^\s*\([^()]{1,80}\)/.exec(after)?.[0] ?? ''
   const adjacentAfterUnit = inferredUnit ? headerUnits(adjacentAfter)[0] : undefined
   const effectiveUnit = adjacentAfterUnit ?? tokenUnit
+  const isRateUnit = effectiveUnit === 'percent' || effectiveUnit === 'bps'
+  const effectiveCurrencyChecks = isRateUnit
+    ? currencyChecks
+    : [...currencyChecks, ...reportingCurrencies]
+  const optionalCurrencies = isRateUnit ? reportingCurrencies : []
   const quoteHeaderUnits = effectiveUnit === undefined ? headerUnits(quote) : []
   if (effectiveUnit !== undefined) {
     if (!unitMatchesExpected(effectiveUnit, row.expectedUnitKind, row.expectedUnit)) {
@@ -217,7 +224,7 @@ export function matchesUnitAndCurrencyHeaders(
   } else if (quoteHeaderUnits.length > 0) {
     const adjacentUnits = [...headerUnits(before), ...headerUnits(adjacentAfter)]
     const enforced =
-      currencyChecks.length > 0
+      effectiveCurrencyChecks.length > 0
         ? [...quoteHeaderUnits.filter((u) => u === 'per_share'), ...adjacentUnits]
         : quoteHeaderUnits
     if (
@@ -227,10 +234,16 @@ export function matchesUnitAndCurrencyHeaders(
       return false
     }
   }
-  if (currencyChecks.length > 0) {
+  if (effectiveCurrencyChecks.length > 0) {
     return (
       Boolean(row.expectedCurrency) &&
-      currencyChecks.every((codes) => codes.includes(row.expectedCurrency!))
+      effectiveCurrencyChecks.every((codes) => codes.includes(row.expectedCurrency!))
+    )
+  }
+  if (optionalCurrencies.length > 0) {
+    return (
+      !row.expectedCurrency ||
+      optionalCurrencies.every((codes) => codes.includes(row.expectedCurrency!))
     )
   }
   const headers = headerCurrencies(quote)
