@@ -1,3 +1,4 @@
+import { runLoupistUpgradePreflight } from './profile-startup/loupist-upgrade-preflight'
 import { isolatedDesktop, macLocalQa } from './mac-local-build'
 import { installElectronNativeServices } from '../host/electron-native-services'
 import { captureBackendBootstrap } from '../backend-desktop/backend-supervisor'
@@ -64,8 +65,7 @@ import { initDataPath, getCanonicalUserDataPath } from '../persistence/loading-s
 import { applyMacPressAndHoldDefaultAtStartup } from '../window/desktop-integration/macos-press-and-hold-default'
 import { configureSessionParseCachePersistence } from '../ai-vault/parse-cache/session-parse-cache-options'
 import '../orca-profiles/profile-index-store'
-// oxfmt-ignore
-import { getProfileUserDataPath, initOrcaProfilePaths } from '../orca-profiles/profile-storage-paths'
+import { initOrcaProfilePaths } from '../orca-profiles/profile-storage-paths'
 import { recoverPendingProfileProjectMoves } from '../orca-profiles/project-transfer/profile-project-move-intent'
 import { initStatsPath } from '../stats/collector'
 import { registerDocPreviewSchemePrivileges } from '../browser/document-preview/doc-preview-protocol'
@@ -87,8 +87,8 @@ import {
 import { mainProcessState as state } from './main-process-state'
 import { initializeBrowserProcessUserAgent } from '../browser/identity/browser-process-user-agent'
 import { initializeBrowserIdentityModeStore } from '../browser/identity/mode/browser-identity-mode-store'
-import { acquireProfileStateRuntimeAdmission } from '../persistence/profile-state/access/profile-state-access'
 import { getActiveProfileStateLocation } from '../persistence/profile-state/offline-access/profile-state-active-location'
+import { acquireProfileStateRuntimeAdmission } from '../persistence/profile-state/access/profile-state-access'
 import {
   acquireDesktopProfileLockOrExplain,
   handleMainProcessPreflightFailure
@@ -99,6 +99,8 @@ export type MainProcessPreflightOptions = {
   focusExistingWindow: (request: { background?: boolean }) => void
   requestDesktopActivation: (argv?: readonly string[]) => void
 }
+
+export let profileReady = Promise.resolve(false)
 
 export function runMainProcessPreflight(options: MainProcessPreflightOptions): boolean {
   try {
@@ -265,15 +267,14 @@ function initializeMainProcessPreflight(options: MainProcessPreflightOptions): b
     app.exit(SINGLE_INSTANCE_ALREADY_RUNNING_EXIT_CODE)
     return false
   }
-  // Electron's lock fences desktops; the shared profile lock also fences orcad serve.
-  if (!skip && !bypass && !acquireDesktopProfileLockOrExplain(getCanonicalUserDataPath())) {
+  const root = getCanonicalUserDataPath()
+  const owner = skip || bypass || acquireDesktopProfileLockOrExplain(root)
+  if (!owner) {
     return false
   }
-  state.profileStateAdmission = acquireProfileStateRuntimeAdmission(getCanonicalUserDataPath())
+  state.profileStateAdmission = acquireProfileStateRuntimeAdmission(root)
   // Renderer and worker defaults must be fixed before any session exists.
-  initializeBrowserProcessUserAgent(
-    initializeBrowserIdentityModeStore(getCanonicalUserDataPath()).appliedMode
-  )
+  initializeBrowserProcessUserAgent(initializeBrowserIdentityModeStore(root).appliedMode)
   // Select Linux os_crypt before credential reads/config initialization; install lazy secret access before Store without triggering pre-ready Keychain resolution.
   selectLinuxKeyringBackend()
   setSecretStore(new ElectronSecretStore())
@@ -287,20 +288,17 @@ function initializeMainProcessPreflight(options: MainProcessPreflightOptions): b
   serveUpdateHandoff.installServeSupervisorDisconnectQuit(state.isServeMode)
   // Use captured userData for the next-launch press-and-hold record.
   if (!isolatedDesktop) {
-    applyMacPressAndHoldDefaultAtStartup(getCanonicalUserDataPath())
+    applyMacPressAndHoldDefaultAtStartup(root)
   }
   // Late app.getPath may change across restarts; persistence needs canonical userData.
   configureSessionParseCachePersistence({
-    filePath: join(getCanonicalUserDataPath(), 'ai-vault', 'session-parse-cache.json'),
+    filePath: join(root, 'ai-vault', 'session-parse-cache.json'),
     appVersion: app.getVersion()
   })
   initOrcaProfilePaths()
-  // Recover cross-profile moves before Store opens either profile so no reader sees half-committed ownership.
-  const profileUserDataPath = getProfileUserDataPath()
-  recoverPendingProfileProjectMoves(
-    profileUserDataPath,
-    getActiveProfileStateLocation(profileUserDataPath)?.profileId
-  )
+  profileReady = runLoupistUpgradePreflight(root, owner, state.profileStateAdmission, () => {
+    recoverPendingProfileProjectMoves(root, getActiveProfileStateLocation(root)?.profileId)
+  })
   // Capture stats/usage paths before app naming can shift userData.
   initStatsPath()
   captureBackendBootstrap()

@@ -9,3 +9,7 @@ export const pageId = lazyZodSchema(() =>
 )
 
 export const citationId = lazyZodSchema(() => z.string().regex(/^[a-zA-Z0-9_-]{1,96}$/))
+
+export function isReservedLensId(id: string) {
+  return id.startsWith('thesis/migrated-')
+}

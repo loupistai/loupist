@@ -1,3 +1,4 @@
+import { onRestartCheck } from './updates/drain'
 import { dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import {
   ProgramParams,
@@ -68,6 +69,7 @@ export function desktopPrograms(
     )
   let programs = createPrograms()
   const retiring = new Set<Promise<void>>()
+  const releaseCheck = onRestartCheck(() => programs.busy() || retiring.size > 0)
   async function programOwner(selector: string, event?: IpcMainInvokeEvent, ctx?: RpcContext) {
     const active = lifetime
     return workspaceAccess(
@@ -165,6 +167,7 @@ export function desktopPrograms(
       return programs.request(owner, req)
     },
     async retire() {
+      releaseCheck()
       desktopKnowledgeSignal.removeEventListener('abort', reset)
       ipcMain.removeHandler('loupist:programListings')
       ipcMain.removeHandler('loupist:programs')

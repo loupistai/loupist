@@ -1,10 +1,11 @@
+import { upgradeInvestment } from './upgrade/investment'
+import { createInvestmentV1 } from './upgrade/investment.test-fixture'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { applyChartTail } from '../../shared/chart'
 import { ChartParams, type ChartCommand } from '../../shared/rpc-contract/chart-params'
-import Database from '../sqlite/sync-database'
 import { ChartStore } from './chart-store'
 
 const target = { selector: 'id:work', objectId: 'sample' }
@@ -26,8 +27,7 @@ it('migrates the legacy layout without rewriting immutable citations or losing t
     drawings: []
   }
   const evidence = JSON.stringify({ ...snapshot, id: revision, from: 0, to: 0 })
-  new ChartStore(path).close()
-  const db = new Database(path)
+  const db = createInvestmentV1(path)
   const store = new ChartStore(db)
   const run = (command: ChartCommand) => store.run('a', { ...target, command }, 'user').state!
   try {
@@ -51,6 +51,7 @@ it('migrates the legacy layout without rewriting immutable citations or losing t
         last: { timestamp: 0, close: 7 }
       })
     )
+    upgradeInvestment(path)
     const current = run({ action: 'read-selection' })
     expect(current.studies.map((s) => s.origin.type)).toEqual([
       'EMA',
@@ -66,7 +67,9 @@ it('migrates the legacy layout without rewriting immutable citations or losing t
       author: 'legacy',
       params: { length: 6, length2: 12, length3: 20 }
     })
-    expect(db.prepare('SELECT data FROM charts').get()?.data).toBe(JSON.stringify(snapshot))
+    expect(
+      JSON.parse(String(db.prepare('SELECT data FROM tails').get()?.data)).summary
+    ).toMatchObject({ barCount: 1, close: 7, cursor: 4 })
     run({
       action: 'study-update',
       id: 'legacy-EMA',

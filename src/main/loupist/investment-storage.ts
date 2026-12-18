@@ -43,7 +43,7 @@ export function worldDestination(
   installation: string,
   profileId: string,
   author: string,
-  scope: Omit<GraphDestination, 'view'> & { view: 'world' | 'lens' }
+  scope: Pick<GraphDestination, 'owner' | 'host' | 'kind'> & { view: 'world' | 'lens' }
 ) {
   requireThat(installation && profileId && author && scope.owner?.trim(), 'denied')
   return key(

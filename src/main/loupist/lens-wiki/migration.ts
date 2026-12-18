@@ -1,134 +1,36 @@
 import { resolution } from '../knowledge-boundary'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import { citationSnapshot, lensPage, evolutionEntry } from '../../../shared/loupist/lens-page'
+import { isReservedLensId } from '../../../shared/loupist/lens-id'
 import { lensCheck } from '../../../shared/loupist/lens-wiki'
 import { reviewedQuantity } from './legacy-quantity'
 import { key, requireThat } from '../contract'
-import Database from '../../sqlite/sync-database'
-import { pinKnowledgeFile } from '../knowledge-files'
-import { requireLayout } from '../knowledge-provision'
 import { legacyChange, replayLegacy, type LegacyChange } from './legacy-history'
 import { digest } from './files'
-import type { LensLibrary } from './store'
+import {
+  lensAccess,
+  protectedContentHash,
+  sourceHead,
+  sourceOwner,
+  verifySource,
+  withLensKnowledge,
+  type LensAccess
+} from './access'
+import { decode, type LensLibrary } from './store'
+import type { LensSource } from './source'
 
-export type LegacyScope = { scope: string; viewer: string; destination: string }
-
-export function legacyDatabase(directory: string) {
-  const path = join(directory, 'loupist', 'knowledge-v1.sqlite')
-  return existsSync(path) ? path : undefined
-}
-
-export function legacyLens(directory: string, owner: LegacyScope) {
-  const path = legacyDatabase(directory)
-  if (!path) {
-    return
-  }
-  const lease = pinKnowledgeFile(path)
-  try {
-    const db = new Database(path, { readonly: true, fileMustExist: true })
-    try {
-      db.exec('PRAGMA trusted_schema=OFF; BEGIN')
-      if (requireLayout(db) !== 5) {
-        return
-      }
-      const { scope, viewer, destination } = owner
-      const head = db
-        .prepare(`SELECT h.seq,h.epoch,c.document FROM world_head h
- JOIN scope_access a USING(scope,viewer)
- JOIN config c ON c.scope=h.scope AND c.revision=h.config_revision
- WHERE h.destination=? AND h.view='lens' AND h.scope=? AND h.viewer=?
- AND a.enabled=1 AND a.epoch=h.epoch AND a.epoch>0
- AND h.config_revision=(SELECT MAX(revision) FROM config WHERE scope=h.scope)`)
-        .get(destination, scope, viewer)
-      if (
-        !head ||
-        typeof head.document !== 'string' ||
-        JSON.parse(head.document).settings === 'off'
-      ) {
-        return
-      }
-      const config = resolution.shape.document.parse(JSON.parse(head.document))
-      if (config.settings === 'off' || config.pins.length) {
-        return
-      }
-      const pin = db.prepare(`SELECT p.payload FROM binding b
- JOIN route_access a USING(scope,route,generation)
- JOIN acquisition q USING(scope,route,viewer,epoch)
- JOIN passage p USING(object_key)
- WHERE b.scope=? AND b.route=? AND b.generation=1 AND b.source=?
- AND a.scope_epoch=? AND a.viewer=? AND a.enabled=1 AND a.epoch=1 AND p.digest=? AND q.object_key=?
- AND (SELECT count(*) FROM route_access WHERE scope=b.scope AND route=b.route)=1
- AND (SELECT count(*) FROM acquisition WHERE scope=b.scope AND route=b.route)=1`)
-      const rows: string[] = []
-      const changes: LegacyChange[] = []
-      for (const row of db
-        .prepare('SELECT seq,body,checksum FROM world_revision WHERE destination=? ORDER BY seq')
-        .iterate(destination)) {
-        requireThat(
-          row.seq === rows.length + 1 &&
-            typeof row.body === 'string' &&
-            digest(row.body) === row.checksum,
-          'invalid_legacy_lens'
-        )
-        const change = legacyChange.parse(JSON.parse(row.body))
-        if (change.edit.op === 'save') {
-          const p = change.pin
-          requireThat(p && p.grantEpoch === '1', 'denied')
-          if (
-            p.binding !==
-            digest(
-              JSON.stringify([
-                'aie.knowledge.v1',
-                'binding',
-                [scope, p.routeId, 1, p.object.sourceId]
-              ])
-            )
-          ) {
-            return
-          }
-          const evidence = pin.get(
-            scope,
-            p.routeId,
-            p.object.sourceId,
-            head.epoch,
-            viewer,
-            p.digest,
-            JSON.stringify([JSON.parse(scope).hostId, p.object])
-          )
-          if (
-            !(evidence?.payload instanceof Uint8Array) ||
-            !Buffer.from(evidence.payload).equals(Buffer.from(change.edit.source))
-          ) {
-            return
-          }
-        }
-        rows.push(row.body)
-        changes.push(change)
-      }
-      requireThat(rows.length === head.seq, 'invalid_legacy_lens')
-      lease.check()
-      return { rows, changes, records: replayLegacy(destination, viewer, changes) }
-    } finally {
-      db.close()
-    }
-  } finally {
-    lease.close()
-  }
-}
-
-export function migrateLegacy(lib: LensLibrary, legacy: ReturnType<typeof legacyLens>) {
+function materialize(
+  lib: LensLibrary,
+  rows: string[],
+  changes: LegacyChange[],
+  records: ReturnType<typeof replayLegacy>,
+  priorLength: number,
+  priorHash: string
+) {
   const redirects = new Map<string, string>()
-  if (!legacy) {
-    return redirects
-  }
-  const { rows, changes, records } = legacy
-  const prior = lib.legacy ?? []
-  requireThat(
-    prior.every((row, i) => rows[i] === row),
-    'legacy_history_changed'
-  )
   for (const [index, { edit, recordedAt, pin }] of changes.entries()) {
+    if (index === priorLength) {
+      requireThat(protectedContentHash(lib) === priorHash, 'legacy_history_changed')
+    }
     const revision = edit.op === 'save' ? pin?.object.revision : edit.revisionId
     const record = revision && records.get(revision)
     requireThat(record && revision, 'invalid_legacy_lens')
@@ -136,9 +38,7 @@ export function migrateLegacy(lib: LensLibrary, legacy: ReturnType<typeof legacy
     const id = `thesis/migrated-${computation}`
     redirects.set(revision, id)
     redirects.set(computation, id)
-    if (index < prior.length) {
-      continue
-    }
+
     const head = lib.pages.find((p) => p.id === id)
     requireThat(!head || head.updatedBy === 'legacy', 'conflict')
     const version = (head?.revision ?? 0) + 1
@@ -233,32 +133,129 @@ export function migrateLegacy(lib: LensLibrary, legacy: ReturnType<typeof legacy
       })
     )
   }
-  lib.legacy = rows
-  return redirects
+  if (changes.length === priorLength) {
+    requireThat(protectedContentHash(lib) === priorHash, 'legacy_history_changed')
+  }
+  return [...redirects]
 }
 
-export function authorizedLegacy(directory: string, lib: LensLibrary, scope?: LegacyScope) {
-  let redirects = new Map<string, string>()
-  let legacyUnavailable = false
-  if (scope) {
-    try {
-      const legacy = legacyLens(directory, scope)
-      if (legacy) {
-        const target = {
-          ...lib,
-          checks: [...lib.checks],
-          revisions: [...lib.revisions],
-          citations: [...lib.citations],
-          evolution: [...lib.evolution]
-        }
-        redirects = migrateLegacy(target, legacy)
-        Object.assign(lib, target)
-      } else if (lib.legacy?.length) {
-        legacyUnavailable = true
-      }
-    } catch {
-      legacyUnavailable = true
-    }
+function merge(original: LensLibrary, imported: LensLibrary): LensLibrary {
+  const kept = <T extends { id: string }>(existing: T[], adding: T[]) => {
+    const ids = new Set(existing.map((r) => r.id))
+    requireThat(!adding.some((r) => ids.has(r.id)), 'conflict')
+    return [...existing, ...adding]
   }
-  return { redirects, legacyUnavailable }
+  return {
+    ...original,
+    pages: kept(
+      original.pages.filter((p) => !isReservedLensId(p.id)),
+      imported.pages
+    ),
+    revisions: [
+      ...original.revisions.filter((p) => !isReservedLensId(p.id)),
+      ...imported.revisions
+    ],
+    checks: kept(
+      original.checks.filter((c) => !isReservedLensId(c.pageId)),
+      imported.checks
+    ),
+    citations: kept(
+      original.citations.filter((c) => !c.pageIds.some(isReservedLensId)),
+      imported.citations
+    ),
+    evolution: kept(
+      original.evolution.filter((e) => !isReservedLensId(e.pageId)),
+      imported.evolution
+    )
+  }
+}
+
+export function projectLensHistory(
+  path: string,
+  source: LensSource,
+  original: LensLibrary,
+  prior: string
+) {
+  return withLensKnowledge(path, (db) => {
+    const { scope, viewer, destination } = source
+    const head = sourceHead(db, source)
+    const config = resolution.shape.document.parse(JSON.parse(head.document))
+    requireThat(config.settings !== 'off' && !config.pins.length, 'denied')
+    const rows: string[] = []
+    const changes: LegacyChange[] = []
+    const proofs: Extract<LensAccess, { state: 'ready' }>['proofs'] = []
+    for (const row of db
+      .prepare('SELECT seq,body,checksum FROM world_revision WHERE destination=? ORDER BY seq')
+      .iterate(destination)) {
+      requireThat(
+        row.seq === rows.length + 1 &&
+          typeof row.body === 'string' &&
+          typeof row.checksum === 'string' &&
+          digest(row.body) === row.checksum,
+        'invalid_legacy_lens'
+      )
+      const change = legacyChange.parse(JSON.parse(row.body))
+      if (change.edit.op === 'save') {
+        const p = change.pin
+        requireThat(
+          p &&
+            p.grantEpoch === '1' &&
+            p.binding ===
+              digest(
+                JSON.stringify([
+                  'aie.knowledge.v1',
+                  'binding',
+                  [scope, p.routeId, 1, p.object.sourceId]
+                ])
+              ),
+          'denied'
+        )
+        proofs.push({
+          checksum: row.checksum,
+          pin: {
+            route: p.routeId,
+            source: p.object.sourceId,
+            digest: p.digest,
+            object: JSON.stringify([JSON.parse(scope).hostId, p.object])
+          }
+        })
+      } else {
+        proofs.push({ checksum: row.checksum })
+      }
+      rows.push(row.body)
+      changes.push(change)
+    }
+    requireThat(rows.length === head.seq, 'invalid_legacy_lens')
+    const priorLength = prior && prior !== '\n' ? prior.split('\n').length - 1 : 0
+    requireThat(
+      !prior ||
+        prior === '\n' ||
+        (prior.endsWith('\n') && prior === `${rows.slice(0, priorLength).join('\n')}\n`),
+      'legacy_history_changed'
+    )
+    const records = replayLegacy(destination, viewer, changes)
+    const imported = decode(new Map())
+    const aliases = materialize(
+      imported,
+      rows,
+      changes,
+      records,
+      priorLength,
+      protectedContentHash(original)
+    )
+    const lib = merge(original, imported)
+    const access = lensAccess.parse({
+      state: 'ready',
+      owner: sourceOwner(source),
+      epoch: head.epoch,
+      configRevision: head.configRevision,
+      configHash: head.configHash,
+      contentHash: protectedContentHash(lib),
+      proofs,
+      aliases
+    })
+    requireThat(access.state === 'ready', 'denied')
+    verifySource(db, source, access)
+    return { lib, access }
+  })
 }

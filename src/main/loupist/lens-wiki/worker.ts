@@ -18,10 +18,12 @@ import { handleComparison } from './compare'
 import { evaluateChecks } from './checks'
 import { exportLens, importLens } from './exchange'
 import { addEvolution, readForecasts, visibleEvolution } from './forecasts'
-import { citationRefs } from './guards'
+import { citationForPage, citationRefs } from './guards'
 import { lensRoot } from './files'
-import { ensureIndex, listPages, rebuildIndex } from './index'
-import { authorizedLegacy, legacyDatabase, type LegacyScope } from './migration'
+import { listPages, rebuildIndex } from './index'
+import { authorizedPages } from './access'
+import type { LensSource } from './source'
+import { isReservedLensId } from '../../../shared/loupist/lens-id'
 import { pickDraft, author, evidence, handleRules } from './page-input'
 import { lensExists, readLensSnapshot, readRules, withLens, type LensLibrary } from './store'
 
@@ -36,7 +38,7 @@ export type LensWork = {
     | { action: 'hasEnabledChecks' }
     | { action: 'activeRules' }
   instructed?: boolean
-  legacy: LegacyScope
+  source?: LensSource
   world?: ReturnType<WorldBindingAdapter['toSnapshot']>
 }
 
@@ -49,10 +51,9 @@ function runRequest(
 ) {
   const { request, actor } = work
   const desktop = actor === 'user'
+  const readOnly = new Set(redirects.values())
   const pages = lib.pages.filter((p) =>
-    p.id.startsWith('thesis/migrated-')
-      ? desktop && redirects.has(p.id.slice('thesis/migrated-'.length))
-      : desktop || !p.restricted
+    isReservedLensId(p.id) ? desktop && readOnly.has(p.id) : desktop || !p.restricted
   )
   const visible = new Set(pages.map((p) => p.id))
   const checks = lib.checks.filter((c) => visible.has(c.pageId))
@@ -100,7 +101,7 @@ function runRequest(
       const page = { ...head, ...pickDraft(head, desktop) }
       const refs = new Set(citationRefs(page.body))
       const citations = lib.citations
-        .filter((c) => c.pageIds.includes(page.id) && (desktop || refs.has(c.id)))
+        .filter((c) => citationForPage(c, page.id) && (desktop || refs.has(c.id)))
         .map((c) =>
           desktop ? c : { ...c, pageIds: [page.id], quote: evidence(c.quote), untrusted: true }
         )
@@ -111,6 +112,7 @@ function runRequest(
       })
       return {
         page,
+        ...(desktop && { readOnly: readOnly.has(page.id) }),
         citations,
         evolution,
         bindings,
@@ -124,11 +126,11 @@ function runRequest(
     case 'page.create':
       return author(lib, request, actor)
     case 'page.patch':
-      requireThat(head && !head.id.startsWith('thesis/migrated-'), 'page_not_found')
+      requireThat(head && !readOnly.has(head.id), 'page_not_found')
       return author(lib, request, actor, head)
     case 'page.archive':
       requireThat(
-        head && !head.id.startsWith('thesis/migrated-') && expectedRevision !== undefined,
+        head && !readOnly.has(head.id) && expectedRevision !== undefined,
         'page_not_found'
       )
       return archivePage(lib, head.id, expectedRevision, actor)
@@ -136,10 +138,7 @@ function runRequest(
       requireThat(head, 'page_not_found')
       return readForecasts(lib, head, desktop, request)
     case 'evolution.add':
-      requireThat(
-        head && !head.archived && !head.id.startsWith('thesis/migrated-'),
-        'page_not_found'
-      )
+      requireThat(head && !head.archived && !readOnly.has(head.id), 'page_not_found')
       return addEvolution(lib, head, actor, input)
     case 'suggestion.list': {
       requireThat(desktop, 'denied')
@@ -157,10 +156,7 @@ function runRequest(
     case 'check.list':
       return selectedChecks
     case 'check.upsert': {
-      requireThat(
-        head && !head.archived && !head.id.startsWith('thesis/migrated-'),
-        'page_not_found'
-      )
+      requireThat(head && !head.archived && !readOnly.has(head.id), 'page_not_found')
       const definition = checkDefinition.parse(input)
       const previous = lib.checks.find((c) => c.id === definition.id)
       requireThat(
@@ -193,9 +189,7 @@ function runRequest(
     case 'check.remove': {
       const check = checks.find((c) => c.id === citationId.parse(id))
       requireThat(
-        check &&
-          (desktop || check.createdBy === 'agent') &&
-          !check.pageId.startsWith('thesis/migrated-'),
+        check && (desktop || check.createdBy === 'agent') && !readOnly.has(check.pageId),
         'denied'
       )
       lib.checks = lib.checks.filter((c) => c.id !== id)
@@ -232,7 +226,7 @@ export function runLens(directory: string, work: LensWork, live: () => void) {
   requireThat(/^[a-f0-9]{64}$/.test(work.scopeKey), 'denied')
   const root = join(directory, 'loupist', 'lens', work.scopeKey)
   const action = work.request.action
-  if (action === 'status' && !lensRoot(root, false) && !legacyDatabase(directory)) {
+  if (action === 'status' && !lensRoot(root, false)) {
     return { pages: 0, checks: 0, rulesEnabled: false }
   }
   if (action === 'activeRules') {
@@ -245,21 +239,22 @@ export function runLens(directory: string, work: LensWork, live: () => void) {
   const world = new WorldBindingAdapter(...(work.world ?? [[]]))
   try {
     const run = (lib: LensLibrary, db: DatabaseSync) => {
-      const { redirects, legacyUnavailable } = authorizedLegacy(
-        directory,
-        lib,
-        work.actor === 'user' && action !== 'worldCommit' ? work.legacy : undefined
-      )
-      if (redirects.size) {
-        ensureIndex(db, lib)
-      }
-      const result = runRequest(lib, db, work, world, redirects)
+      const aliases =
+        work.actor === 'user' && action !== 'worldCommit' && work.source?.scopeKey === work.scopeKey
+          ? authorizedPages(join(directory, 'loupist', 'knowledge-v1.sqlite'), lib, work.source)
+          : undefined
+      const result = runRequest(lib, db, work, world, aliases ?? new Map())
       // The desktop transfers the codec's size-checked string without another JSON encoding.
       if (action !== 'export' || work.actor !== 'user') {
         requireThat(Buffer.byteLength(JSON.stringify(result)) <= 8 * 1024 * 1024, 'frame_too_large')
       }
-      return action === 'status' && legacyUnavailable && result && typeof result === 'object'
-        ? { ...result, legacyUnavailable }
+      return action === 'status' &&
+        work.actor === 'user' &&
+        lib.access &&
+        !aliases &&
+        result &&
+        typeof result === 'object'
+        ? { ...result, recoveryRequired: true }
         : result
     }
     const lookup = work.actor === 'agent' && isLensLookup(work.request)

@@ -1,4 +1,4 @@
-import { basename, dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { access } from 'node:fs/promises'
 
 export const workspaceConfigs = ['loupist.yaml', 'orca.yaml'] as const
@@ -16,14 +16,6 @@ export async function workspaceConfig(root: string) {
 export function keybindingsPath(home: string) {
   return join(home, '.loupist', 'keybindings.json')
 }
-export function legacyKeybindings(path: string) {
-  const root = dirname(path)
-  if (basename(root) === '.loupist' && basename(path) === 'keybindings.json') {
-    return join(dirname(root), '.orca', 'keybindings.json')
-  }
-  return undefined
-}
-
 export function existingConfig(root: string, exists: (file: string) => boolean) {
   return workspaceConfigs.map((file) => join(root, file)).find(exists)
 }

@@ -1,3 +1,4 @@
+import { draining } from './updates/drain'
 import { watchFile, unwatchFile } from 'node:fs'
 import type { Program } from '../../shared/rpc-contract/program-params'
 import { requireThat } from './contract'
@@ -209,7 +210,7 @@ export function programRuntime(
   }
   let ticking = false
   async function tick(now = Date.now()) {
-    if (ticking || closed) {
+    if (ticking || closed || draining()) {
       return
     }
     ticking = true
@@ -233,6 +234,7 @@ export function programRuntime(
   }
 
   return {
+    busy: () => ticking || Array.from(active.values()).some((entry) => !!entry.child),
     get: (owner: Owner, id: string) => active.get(key(owner, id)),
     watch,
     unwatch,

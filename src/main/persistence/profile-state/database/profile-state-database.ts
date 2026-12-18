@@ -1,3 +1,5 @@
+import { strictLocalProfile } from '../../../startup/desktop-runtime-policy'
+import { UpgradeError } from '../../../../shared/loupist/upgrade/compatibility'
 import { withProfileStateWriteTransaction } from './profile-state-write-transaction'
 import { ensureProfileStateDocumentPartsTables } from '../document-parts/profile-state-document-parts'
 import { hasProfileStateAuthorityMarker } from './profile-state-authority-marker'
@@ -5,6 +7,7 @@ import Database from '../../../sqlite/sync-database'
 import { migrateAutomationRunsStorage } from '../automation-runs/profile-state-automation-runs-migration'
 import { hardenSqliteDatabaseFiles } from '../../../sqlite/harden-database-files'
 import {
+  PROFILE_STATE_GENERATION,
   createProfileStateTablesSql,
   PROFILE_STATE_DATABASE_SCHEMA_VERSION,
   PROFILE_STATE_META_PROFILE_ID
@@ -88,6 +91,13 @@ export function openProfileStateDatabase(
       }
     }
 
+    if (
+      strictLocalProfile() &&
+      storedVersion > 0 &&
+      storedVersion < PROFILE_STATE_DATABASE_SCHEMA_VERSION
+    ) {
+      throw new UpgradeError('upgrade_required')
+    }
     if (storedVersion > 0) {
       // Reject incomplete schemas before any pragma can change the header.
       verifyProfileStateSchema(probe, profileId, storedVersion)
@@ -100,13 +110,11 @@ export function openProfileStateDatabase(
     // journal_mode can change the header even without row writes; validate everything first.
     migrateProfileStateSchema(probe, storedVersion, profileId)
     configureProfileStatePragmas(probe)
-    // Additive tables and indexes older v3 builds ignore (no schema bump); after busy_timeout is set.
-    ensureProfileStateDocumentPartsTables(probe)
     hardenSqliteDatabaseFiles(dbPath)
     transferred = true
     return { db: probe, readOnly: false, profileId }
   } catch (error) {
-    if (error instanceof ProfileStateDatabaseOpenError) {
+    if (error instanceof ProfileStateDatabaseOpenError || error instanceof UpgradeError) {
       throw error
     }
     throw toProfileStateOpenError(
@@ -174,7 +182,7 @@ export function openProfileStateDatabaseReadOnly(
     return { db, readOnly: true, profileId }
   } catch (error) {
     db.close()
-    if (error instanceof ProfileStateDatabaseOpenError) {
+    if (error instanceof ProfileStateDatabaseOpenError || error instanceof UpgradeError) {
       throw error
     }
     throw toProfileStateOpenError(dbPath, `Unable to read profile state database: ${dbPath}`, error)
@@ -242,10 +250,11 @@ function configureProfileStatePragmas(db: Database.Database): void {
   )
 }
 
-function migrateProfileStateSchema(
+export function migrateProfileStateSchema(
   db: Database.Database,
   storedVersion: number,
-  profileId: string
+  profileId: string,
+  convert?: () => void
 ): void {
   if (storedVersion >= PROFILE_STATE_DATABASE_SCHEMA_VERSION) {
     return
@@ -258,12 +267,15 @@ function migrateProfileStateSchema(
 
   return withProfileStateWriteTransaction(db, () => {
     db.exec(createProfileStateTablesSql())
-    db.prepare('INSERT OR IGNORE INTO profile_state_meta (key, value) VALUES (?, ?)').run(
-      PROFILE_STATE_META_PROFILE_ID,
-      profileId
-    )
-    migrateAutomationRunsStorage(db, storedVersion)
+    db.prepare(
+      "INSERT OR IGNORE INTO profile_state_meta (key, value) VALUES (?, ?), ('root_generation', ?)"
+    ).run(PROFILE_STATE_META_PROFILE_ID, profileId, PROFILE_STATE_GENERATION)
+    ensureProfileStateDocumentPartsTables(db)
+    if (storedVersion < 3) {
+      migrateAutomationRunsStorage(db, storedVersion)
+    }
     verifyProfileStateSchema(db, profileId)
+    convert?.()
     db.pragma(`user_version = ${PROFILE_STATE_DATABASE_SCHEMA_VERSION}`)
   })
 }

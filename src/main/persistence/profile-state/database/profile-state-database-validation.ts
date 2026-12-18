@@ -3,6 +3,7 @@ import { profileStateMetaSql, assertProfileStateMetaFormat } from './profile-sta
 import { withProfileStateReadSnapshot } from './profile-state-read-snapshot'
 import type Database from '../../../sqlite/sync-database'
 import {
+  PROFILE_STATE_GENERATION,
   PROFILE_STATE_META_PROFILE_ID,
   PROFILE_STATE_DATABASE_SCHEMA_VERSION
 } from './profile-state-database-schema'
@@ -61,7 +62,7 @@ export function verifyProfileStateSchema(
       })
     }
 
-    verifyProfileStateIdentity(db, profileId, tables)
+    verifyProfileStateIdentity(db, profileId, tables, schemaVersion)
   })
 }
 
@@ -129,23 +130,27 @@ export function profileStateTableNames(db: Database.Database): Set<string> {
 function verifyProfileStateIdentity(
   db: Database.Database,
   profileId: string,
-  tables: ReadonlySet<string>
+  tables: ReadonlySet<string>,
+  schemaVersion: number
 ): void {
-  const storedProfileIdRow = db
-    .prepare(profileStateMetaSql(tables))
+  const row = db
+    .prepare(`SELECT identity.*, (SELECT value FROM profile_state_meta WHERE key='root_generation') AS generation
+      FROM (${profileStateMetaSql(tables)}) AS identity`)
     .get(PROFILE_STATE_META_PROFILE_ID)
-  assertProfileStateMetaFormat(storedProfileIdRow)
-  const storedProfileId =
-    isRecord(storedProfileIdRow) && typeof storedProfileIdRow.value === 'string'
-      ? storedProfileIdRow.value
-      : undefined
-  if (storedProfileId === undefined) {
+  assertProfileStateMetaFormat(row)
+  if (!isRecord(row) || typeof row.value !== 'string') {
     throw new Error('Profile state database is missing its profile identity')
   }
-  if (storedProfileId !== profileId) {
+  if (row.value !== profileId) {
     throw new ProfileStateDatabaseOpenError(
       'identity-mismatch',
       'Profile state database belongs to a different profile'
+    )
+  }
+  if (schemaVersion >= 4 && row.generation !== PROFILE_STATE_GENERATION) {
+    throw new ProfileStateDatabaseOpenError(
+      'unreadable',
+      'Missing or incompatible Loupist data generation'
     )
   }
 }

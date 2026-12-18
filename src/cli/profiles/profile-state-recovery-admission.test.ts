@@ -140,7 +140,12 @@ async function fixture() {
   mkdirSync(directory, { recursive: true })
   writeFileSync(
     join(root, 'orca-profile-index.json'),
-    JSON.stringify({ activeProfileId: profileId, profiles: [{ id: profileId }] })
+    JSON.stringify({
+      schemaVersion: 2,
+      generation: 1,
+      activeProfileId: profileId,
+      profiles: [{ id: profileId, createdAt: 1 }]
+    })
   )
   const databasePath = join(directory, 'profile-state.db')
   const dataFile = join(directory, 'orca-data.json')

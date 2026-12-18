@@ -25,7 +25,6 @@ export function sameHolding(a: Position, b: Position | undefined) {
 }
 
 export function inverse({ positions, ...head }: Book, frame: PortfolioFrame | undefined) {
-  // Preserve a full checkpoint at the boundary with unversioned project history.
   if (frame?.kind !== 'delta' || head.undoRevision === undefined) {
     return { ...head, positions }
   }
@@ -61,9 +60,7 @@ export function describe(
   let upserts = 0
   for (const row of positions) {
     const old = before.get(row.positionId)
-    if (
-      action === 'legacy' ? JSON.stringify(old) !== JSON.stringify(row) : !sameHolding(row, old)
-    ) {
+    if (!sameHolding(row, old)) {
       upserts++
     }
     before.delete(row.positionId)
@@ -86,7 +83,8 @@ export function previousBook(
   current?: Book
 ): Book {
   const book = 'delta' in stored ? restore(stored, current) : stored
-  return { ...book, name: book.name ?? book.book, mode: book.mode ?? 'live', book: name }
+  requireThat(book.book === name && book.name && book.mode, 'corrupt')
+  return book
 }
 
 function restore({ delta, ...head }: BookInfo & { delta: InverseDelta }, current?: Book): Book {

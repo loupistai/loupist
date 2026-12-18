@@ -1,3 +1,4 @@
+use crate::access::{self, chat_save, Audience, Projection};
 use crate::belief::{TaintClass, Trust};
 use crate::world::retrieval::{Cache, Request};
 use crate::{digest, json, scope::Session, Context, Error, Pin, Result, Store};
@@ -49,6 +50,8 @@ pub enum Operation {
         after: i64,
         generation: Option<i64>,
     },
+    Create {},
+    #[serde(skip_deserializing)]
     Import {
         source: String,
         digest: String,
@@ -111,88 +114,15 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
         .ok_or(Error::Invalid)
 }
 
-fn legacy_chat_scope(scope: &str) -> bool {
-    scope.len() == 64
-        && scope
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-fn chat_save(change: &Value) -> bool {
-    let edit = &change["edit"];
-    edit["op"] == "save"
-        && edit["available"] == true
-        && edit.get("lens").is_none()
-        && change.get("trace").is_none()
-        && change.get("importDigest").is_none()
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Visibility {
-    Public,
-    ChatAuthored,
-    Private,
-}
-
-pub(crate) struct RevisionAccess {
-    pub trust: Trust,
-    pub visibility: Visibility,
-    pub legacy_private: bool,
-}
-
-fn marked(value: &Value) -> bool {
-    value.get("chatScope").is_some() || value.get("chatAuthored").is_some()
-}
-
-fn chat_marker(value: &Value) -> bool {
-    match (value.get("chatAuthored"), value.get("chatScope")) {
-        (Some(Value::Bool(true)), None) => true,
-        (None, Some(Value::String(scope))) => legacy_chat_scope(scope),
-        _ => false,
-    }
-}
-
-// Missing trust falls back to rank 10, but can never authorize reuse or promotion.
-pub(crate) fn revision_access(
-    change: &Value,
-    stored: Option<Trust>,
-    passage: Option<Trust>,
-) -> RevisionAccess {
-    let figure = &change["figure"];
-    let restricted = Trust::restricted();
-    let direct = change.get("figure").is_none() && change.get("importSource").is_none();
-    let structured = figure["record"].is_object()
-        && figure["connector"].is_null()
-        && figure["record"]["subject"]["reference"] != "local"
-        && !marked(change);
-    let eligible = chat_save(change)
-        && (direct || structured)
-        && stored.as_ref() == Some(&restricted)
-        && passage.as_ref() == Some(&restricted);
-    if marked(change) || marked(figure) {
-        let authored = eligible && chat_marker(if direct { change } else { figure });
-        return RevisionAccess {
-            trust: restricted,
-            visibility: if authored {
-                Visibility::ChatAuthored
-            } else {
-                Visibility::Private
-            },
-            legacy_private: false,
-        };
-    }
-    let mut trust = stored.unwrap_or_else(Trust::restricted);
-    trust.include(&passage.unwrap_or_else(Trust::restricted));
-    let visibility = if trust.origins.contains(&TaintClass::CustomConnection) {
-        Visibility::Private
-    } else {
-        Visibility::Public
-    };
-    RevisionAccess {
-        trust,
-        visibility,
-        legacy_private: eligible,
-    }
+fn invalid_author_fields(change: &Value) -> bool {
+    change.as_object().is_none_or(|fields| {
+        fields.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "author" | "edit" | "recordedAt" | "trace" | "object"
+            )
+        })
+    })
 }
 
 pub(crate) fn parse_pin(raw: &Value) -> Result<Pin> {
@@ -270,6 +200,13 @@ fn transact(
     live: &impl Fn() -> bool,
     cache: &mut Cache,
 ) -> Result<Value> {
+    let operation = match operation {
+        Operation::Create {} => Operation::Import {
+            source: String::new(),
+            digest: digest(b""),
+        },
+        operation => operation,
+    };
     let ctx = s.ctx;
     let db = s.db;
     let prior = db
@@ -412,18 +349,14 @@ fn transact(
                 .optional()?
                 .ok_or(Error::HeadConflict)?;
             let (target_seq, body, checksum, taint, rank) = row;
-            if digest(body.as_bytes()) != checksum {
-                return Err(Error::Storage);
-            }
-            let change: Value = serde_json::from_str(&body).map_err(|_| Error::Storage)?;
-            if change["author"] != s.ctx.viewer_id || change["edit"]["available"] != true {
+            let stored = Trust::stored(taint.as_deref(), rank);
+            let (change, access) = access::read(s, d, target_seq, &body, &checksum, stored)?;
+            if change["edit"]["available"] != true {
                 return Err(Error::Denied);
             }
             let pin = parse_pin(&change["pin"])?;
             s.verify_author_pin(&pin)?;
-            let stored = Trust::stored(taint.as_deref(), rank);
-            let access = revision_access(&change, stored, s.stored_trust(&pin.object)?);
-            if access.visibility != Visibility::ChatAuthored {
+            if access.audience != Audience::Project {
                 return Err(Error::Denied);
             }
             db.execute(
@@ -468,32 +401,28 @@ fn transact(
             let mut changes = vec![];
             let mut origins = vec![];
             while let Some(row) = rows.next()? {
-                let body: String = row.get(1)?;
-                if row.get::<_, i64>(0)? != after + changes.len() as i64 + 1
-                    || digest(body.as_bytes()) != row.get::<_, String>(2)?
-                {
+                let seq = row.get::<_, i64>(0)?;
+                if seq != after + changes.len() as i64 + 1 {
                     return Err(Error::Storage);
-                }
-                let mut change: Value = serde_json::from_str(&body).map_err(|_| Error::Storage)?;
-                let pin = change.get("pin").map(parse_pin).transpose()?;
-                if let Some(pin) = &pin {
-                    s.verify_author_pin(pin)?;
                 }
                 let stored =
                     Trust::stored(row.get::<_, Option<String>>(3)?.as_deref(), row.get(4)?);
-                let passage = match pin {
-                    Some(pin) => s.stored_trust(&pin.object)?,
-                    None => None,
-                };
-                let access = revision_access(&change, stored, passage);
+                let (mut change, access) = access::read(
+                    s,
+                    d,
+                    seq,
+                    &row.get::<_, String>(1)?,
+                    &row.get::<_, String>(2)?,
+                    stored,
+                )?;
+                if let Some(pin) = change.get("pin") {
+                    s.verify_author_pin(&parse_pin(pin)?)?;
+                }
                 if let Some(o) = change.as_object_mut() {
-                    o.remove("chatScope");
-                    o.remove("chatAuthored");
-                    o.remove("legacyPrivate");
-                    if access.visibility == Visibility::ChatAuthored {
-                        o.insert("chatAuthored".into(), json!(true));
-                    } else if access.legacy_private {
-                        o.insert("legacyPrivate".into(), json!(true));
+                    o.insert("audience".into(), json!(access.audience));
+                    o.remove("canReview");
+                    if access.can_review {
+                        o.insert("canReview".into(), json!(true));
                     }
                     o.remove("importSource");
                     if let Some(figure) = o.remove("figure") {
@@ -559,11 +488,20 @@ fn transact(
                     reserve(s, d, field(row, "requestId")?, field(row, "fingerprint")?)?;
                 }
                 for change in data["changes"].as_array().ok_or(Error::Invalid)? {
-                    if marked(change)
-                        || marked(&change["figure"])
-                        || change.get("promoted").is_some()
-                        || change["figure"]["record"]["subject"].get("claim").is_some()
-                    {
+                    if change.as_object().is_none_or(|fields| {
+                        fields.keys().any(|k| {
+                            !matches!(
+                                k.as_str(),
+                                "author"
+                                    | "edit"
+                                    | "recordedAt"
+                                    | "trace"
+                                    | "pin"
+                                    | "importDigest"
+                                    | "provenance"
+                            )
+                        })
+                    }) {
                         return Err(Error::Invalid);
                     }
                     if !live() {
@@ -634,6 +572,11 @@ fn transact(
                         }
                         if approval.is_some() {
                             return Err(Error::HeadConflict);
+                        }
+                        if chat {
+                            for id in &stored.revision_ids {
+                                revision_trust(s, d, id, Some(&Audience::Project), false)?;
+                            }
                         }
                         let mut existing_revisions: Vec<Option<&str>> =
                             vec![None; stored.revision_ids.len()];
@@ -743,8 +686,7 @@ fn transact(
                 let source = &input.raw[figure.start..figure.end];
                 let edit = &change["edit"];
                 let expected_title = figure_title(&figure.title, input.title.as_deref());
-                if marked(&change)
-                    || change.get("promoted").is_some()
+                if invalid_author_fields(&change)
                     || field(edit, "source")? != source
                     || edit["start"] != 0
                     || edit["end"] != source.len()
@@ -787,15 +729,12 @@ fn transact(
                 if let Some(title) = &input.title {
                     change["figure"]["sourceTitle"] = json!(title);
                 }
-                if chat {
-                    change["figure"]["chatAuthored"] = json!(true);
-                }
                 if saved_count == 0 {
                     change["importSource"] = json!(input.raw)
                 }
                 reserve(s, d, &request, &review)?;
                 seq += 1;
-                append(s, d, view, seq, &change, Some(&review), None)?;
+                append(s, d, view, seq, &change, Some((&review, chat)), None)?;
                 first_seq.get_or_insert(seq);
                 final_revision_ids.push(revision_id);
                 saved_count += 1;
@@ -829,11 +768,8 @@ fn transact(
             let edit = &change["edit"];
             let request = field(edit, "requestId")?;
             if fingerprint.len() != 64
-                || marked(&change)
-                || change.get("promoted").is_some()
-                || change.get("pin").is_some()
-                || change.get("figure").is_some()
-                || change.get("importSource").is_some()
+                || invalid_author_fields(&change)
+                || change.get("object").is_some()
             {
                 return Err(Error::Invalid);
             }
@@ -845,9 +781,9 @@ fn transact(
                 return Err(Error::Invalid);
             }
             let required = restricted.then_some(if chat {
-                Visibility::ChatAuthored
+                Audience::Project
             } else {
-                Visibility::Private
+                Audience::Desktop
             });
             let mut promoted_figure = None;
             let prior = if promote {
@@ -855,7 +791,7 @@ fn transact(
                     return Err(Error::Denied);
                 }
                 promoted_figure =
-                    promote_legacy(s, d, edit, capture.as_ref().ok_or(Error::Invalid)?)?;
+                    promote_reviewed(s, d, edit, capture.as_ref().ok_or(Error::Invalid)?)?;
                 Some(Trust::restricted())
             } else {
                 predecessor(edit)?
@@ -891,17 +827,22 @@ fn transact(
                 if promote {
                     change["promoted"] = json!(true);
                 }
-                if let Some(mut figure) = promoted_figure {
-                    figure["chatAuthored"] = json!(true);
+                if let Some(figure) = promoted_figure {
                     change["figure"] = figure;
-                } else if chat || promote {
-                    change["chatAuthored"] = json!(true);
                 }
             } else if edit["op"] != "remove" {
                 return Err(Error::Invalid);
             }
             seq += 1;
-            append(s, d, view, seq, &change, Some(&fingerprint), prior)?;
+            append(
+                s,
+                d,
+                view,
+                seq,
+                &change,
+                Some((&fingerprint, chat || promote)),
+                prior,
+            )?;
         }
         _ => return Err(Error::HeadConflict),
     }
@@ -923,7 +864,7 @@ fn verify_transition(
     epoch: i64,
     live: &impl Fn() -> bool,
 ) -> Result<()> {
-    let mut stmt=s.db.prepare("SELECT r.seq,r.body,r.checksum,p.pin FROM world_revision r LEFT JOIN world_pin p USING(destination,seq) WHERE r.destination=? ORDER BY r.seq")?;
+    let mut stmt=s.db.prepare("SELECT r.seq,r.body,r.checksum,p.pin,r.origin_taint_json,r.authority_rank FROM world_revision r LEFT JOIN world_pin p USING(destination,seq) WHERE r.destination=? ORDER BY r.seq")?;
     let mut rows = stmt.query([d])?;
     let mut count = 0;
     while let Some(row) = rows.next()? {
@@ -931,11 +872,18 @@ fn verify_transition(
             return Err(Error::Denied);
         }
         count += 1;
-        let body: String = row.get(1)?;
-        if row.get::<_, i64>(0)? != count || digest(body.as_bytes()) != row.get::<_, String>(2)? {
+        if row.get::<_, i64>(0)? != count {
             return Err(Error::Storage);
         }
-        let change: Value = serde_json::from_str(&body).map_err(|_| Error::Storage)?;
+        let trust = Trust::stored(row.get::<_, Option<String>>(4)?.as_deref(), row.get(5)?);
+        let (change, _) = access::read(
+            s,
+            d,
+            count,
+            &row.get::<_, String>(1)?,
+            &row.get::<_, String>(2)?,
+            trust,
+        )?;
         let stored = row.get::<_, Option<String>>(3)?;
         if change["edit"]["op"] == "remove" && stored.is_none() && change.get("pin").is_none() {
             continue;
@@ -969,7 +917,7 @@ fn reserve(s: &Session<'_>, d: &str, id: &str, hash: &str) -> Result<()> {
 }
 
 // The desktop may republish only the exact selected head, never an edited assertion or a raw batch.
-fn promote_legacy(
+fn promote_reviewed(
     s: &Session<'_>,
     d: &str,
     edit: &Value,
@@ -977,22 +925,24 @@ fn promote_legacy(
 ) -> Result<Option<Value>> {
     let id = field(edit, "previousRevisionId")?;
     let mut stmt = s.db.prepare(
-        "SELECT body,checksum,origin_taint_json,authority_rank FROM world_revision w
+        "SELECT body,checksum,origin_taint_json,authority_rank,seq FROM world_revision w
          WHERE destination=? AND revision=? AND withdrawn=0
          AND NOT EXISTS (SELECT 1 FROM world_revision n WHERE n.destination=w.destination AND n.predecessor=w.revision)"
     )?;
     let mut rows = stmt.query(params![d, id])?;
     let row = rows.next()?.ok_or(Error::Denied)?;
-    let body: String = row.get(0)?;
-    if digest(body.as_bytes()) != row.get::<_, String>(1)? {
-        return Err(Error::Storage);
-    }
-    let mut previous: Value = serde_json::from_str(&body).map_err(|_| Error::Storage)?;
+    let stored = Trust::stored(row.get::<_, Option<String>>(2)?.as_deref(), row.get(3)?);
+    let (mut previous, access) = access::read(
+        s,
+        d,
+        row.get(4)?,
+        &row.get::<_, String>(0)?,
+        &row.get::<_, String>(1)?,
+        stored,
+    )?;
     let pin = parse_pin(&previous["pin"])?;
     s.verify_author_pin(&pin)?;
-    let stored = Trust::stored(row.get::<_, Option<String>>(2)?.as_deref(), row.get(3)?);
-    let access = revision_access(&previous, stored, s.stored_trust(&pin.object)?);
-    if !access.legacy_private
+    if !access.can_review
         || previous["author"] != s.ctx.viewer_id
         || pin.object.revision != id
         || pin.selection != capture.selection
@@ -1011,43 +961,39 @@ fn revision_trust(
     s: &Session<'_>,
     d: &str,
     id: &str,
-    required: Option<&Visibility>,
+    required: Option<&Audience>,
     replacing: bool,
 ) -> Result<Trust> {
     let mut stmt = s.db.prepare(
-        "SELECT origin_taint_json,authority_rank,body,checksum FROM world_revision
+        "SELECT origin_taint_json,authority_rank,body,checksum,seq FROM world_revision
          WHERE destination=? AND revision=? AND withdrawn=0",
     )?;
     let mut rows = stmt.query(params![d, id])?;
     let row = rows.next()?.ok_or(Error::Denied)?;
     let stored = Trust::stored(row.get::<_, Option<String>>(0)?.as_deref(), row.get(1)?)
         .ok_or(Error::Denied)?;
-    if required.is_some() || replacing {
-        let body: String = row.get(2)?;
-        if digest(body.as_bytes()) != row.get::<_, String>(3)? {
-            return Err(Error::Storage);
-        }
-        let previous: Value = serde_json::from_str(&body).map_err(|_| Error::Storage)?;
-        if replacing && previous.get("figure").is_some() {
+    let (previous, access) = access::read(
+        s,
+        d,
+        row.get(4)?,
+        &row.get::<_, String>(2)?,
+        &row.get::<_, String>(3)?,
+        Some(stored.clone()),
+    )?;
+    if replacing && previous.get("figure").is_some() {
+        return Err(Error::Denied);
+    }
+    if let Some(required) = required {
+        let pin = parse_pin(&previous["pin"])?;
+        s.verify_author_pin(&pin)?;
+        if access.audience != *required
+            || stored.rank != Trust::restricted().rank
+            || !stored.origins.contains(&TaintClass::CustomConnection)
+        {
             return Err(Error::Denied);
         }
-        if let Some(required) = required {
-            let pin = parse_pin(&previous["pin"])?;
-            s.verify_author_pin(&pin)?;
-            let access = revision_access(
-                &previous,
-                Some(stored.clone()),
-                s.stored_trust(&pin.object)?,
-            );
-            if access.visibility != *required
-                || stored.rank != Trust::restricted().rank
-                || !stored.origins.contains(&TaintClass::CustomConnection)
-            {
-                return Err(Error::Denied);
-            }
-        }
     }
-    Ok(stored)
+    Ok(access.trust)
 }
 
 fn predecessor(edit: &Value) -> Result<Option<&str>> {
@@ -1064,9 +1010,14 @@ fn append(
     view: &str,
     seq: i64,
     change: &Value,
-    fingerprint: Option<&str>,
+    intent: Option<(&str, bool)>,
     prior: Option<Trust>,
 ) -> Result<()> {
+    let fingerprint = intent.map(|(id, _)| id);
+    let project = intent.is_some_and(|(_, project)| project);
+    if project && !matches!(s.ctx.scope.owner, crate::Owner::Project(_)) {
+        return Err(Error::Denied);
+    }
     let db = s.db;
     let edit = &change["edit"];
     let request = field(edit, "requestId")?;
@@ -1129,6 +1080,20 @@ fn append(
             rank
         ],
     )?;
+    let passage = if withdrawn {
+        None
+    } else {
+        s.stored_trust(&parse_pin(&change["pin"])?.object)?
+    };
+    Projection {
+        destination: d,
+        seq,
+        body: &body,
+        checksum: &digest(body.as_bytes()),
+        stored: Some(trust),
+        passage,
+    }
+    .write(db, change, project)?;
     if !withdrawn {
         for (endpoint, name) in ["from", "to"].iter().enumerate() {
             db.execute(
@@ -1189,29 +1154,28 @@ pub(crate) fn numeric(value: &Value) -> Result<String> {
 
 fn visible_figure(
     s: &Session<'_>,
+    d: &str,
     row: &rusqlite::Row<'_>,
     chat: bool,
 ) -> Result<Option<(Value, Trust)>> {
-    let body: String = row.get(0)?;
-    if digest(body.as_bytes()) != row.get::<_, String>(1)? {
-        return Err(Error::Storage);
-    }
-    let change: Value = serde_json::from_str(&body).map_err(|_| Error::Storage)?;
-    if change["author"] != s.ctx.viewer_id
-        || change["edit"]["available"] != true
-        || marked(&change["figure"]) != chat
-    {
+    let stored = Trust::stored(row.get::<_, Option<String>>(2)?.as_deref(), row.get(3)?);
+    let (change, access) = access::read(
+        s,
+        d,
+        row.get(4)?,
+        &row.get::<_, String>(0)?,
+        &row.get::<_, String>(1)?,
+        stored,
+    )?;
+    if change["edit"]["available"] != true || (access.audience == Audience::Project) != chat {
         return Ok(None);
     }
     let pin = parse_pin(&change["pin"])?;
     match s.verify_author_pin(&pin) {
-        Ok(()) => (),
-        Err(Error::Denied | Error::Missing | Error::Unavailable) => return Ok(None),
-        Err(e) => return Err(e),
+        Ok(()) => Ok(Some((change, access.trust))),
+        Err(Error::Denied | Error::Missing | Error::Unavailable) => Ok(None),
+        Err(e) => Err(e),
     }
-    let stored = Trust::stored(row.get::<_, Option<String>>(2)?.as_deref(), row.get(3)?);
-    let access = revision_access(&change, stored, s.stored_trust(&pin.object)?);
-    Ok((!chat || access.visibility == Visibility::ChatAuthored).then_some((change, access.trust)))
 }
 
 fn source_claims(
@@ -1221,7 +1185,7 @@ fn source_claims(
     live: &impl Fn() -> bool,
 ) -> Result<crate::ingest::Registry> {
     let mut registry = crate::ingest::Registry::default();
-    let mut stmt=s.db.prepare("SELECT body,checksum,origin_taint_json,authority_rank FROM world_revision w
+    let mut stmt=s.db.prepare("SELECT body,checksum,origin_taint_json,authority_rank,seq FROM world_revision w
         WHERE destination=?
         AND json_type(body,'$.figure.record.subject.claim')='object'
         AND NOT EXISTS(SELECT 1 FROM world_revision n WHERE n.destination=w.destination AND n.predecessor=w.revision)
@@ -1231,7 +1195,7 @@ fn source_claims(
         if !live() {
             return Err(Error::Denied);
         }
-        let Some((change, _)) = visible_figure(s, row, chat)? else {
+        let Some((change, _)) = visible_figure(s, d, row, chat)? else {
             continue;
         };
         let subject = &change["figure"]["record"]["subject"];
@@ -1534,35 +1498,16 @@ fn conflicts(
             existing: vec![],
         });
     }
-    let mut stmt=s.db.prepare("SELECT seq,revision,body,checksum,origin_taint_json,authority_rank FROM world_revision w
+    let mut stmt=s.db.prepare("SELECT body,checksum,origin_taint_json,authority_rank,seq,revision FROM world_revision w
         WHERE destination=? AND json_type(body,'$.figure')='object'
         AND NOT EXISTS(SELECT 1 FROM world_revision n WHERE n.destination=w.destination AND n.predecessor=w.revision)")?;
     let mut rows = stmt.query([d])?;
     while let Some(row) = rows.next()? {
-        let seq: i64 = row.get(0)?;
-        let revision: String = row.get(1)?;
-        let body: String = row.get(2)?;
-        if digest(body.as_bytes()) != row.get::<_, String>(3)? {
-            return Err(Error::Storage);
-        }
-        let change: Value = serde_json::from_str(&body).map_err(|_| Error::Storage)?;
-        if change["author"] != s.ctx.viewer_id
-            || change["edit"]["available"] != true
-            || marked(&change["figure"]) != chat
-        {
+        let seq: i64 = row.get(4)?;
+        let revision: String = row.get(5)?;
+        let Some((change, prior_trust)) = visible_figure(s, d, row, chat)? else {
             continue;
-        }
-        let pin = parse_pin(&change["pin"])?;
-        match s.verify_author_pin(&pin) {
-            Ok(()) => (),
-            Err(Error::Denied | Error::Missing | Error::Unavailable) => continue,
-            Err(e) => return Err(e),
-        }
-        let stored = Trust::stored(row.get::<_, Option<String>>(4)?.as_deref(), row.get(5)?);
-        let access = revision_access(&change, stored, s.stored_trust(&pin.object)?);
-        if chat && access.visibility != Visibility::ChatAuthored {
-            continue;
-        }
+        };
         let record = &change["figure"]["record"]["observation"];
         let key = json(&record["measurement"])?;
         let amount = numeric(&record["value"])?;
@@ -1583,7 +1528,7 @@ fn conflicts(
                     claim,
                 });
         }
-        insert(key, amount, access.trust);
+        insert(key, amount, prior_trust);
     }
     let incoming_canonical = input.url.as_deref().map(canonical_source_url);
     let incoming_title = input
@@ -1690,36 +1635,6 @@ fn conflicts(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn chat_visibility_requires_positive_trust_and_a_connectorless_source() {
-        let access =
-            |change: &Value, passage| revision_access(change, Some(Trust::restricted()), passage);
-        let mut change =
-            json!({"edit":{"op":"save","available":true},"figure":{"record":{},"connector":null}});
-        let private = access(&change, Some(Trust::restricted()));
-        assert!(private.legacy_private && private.visibility == Visibility::Private);
-        change["figure"]["chatScope"] = json!("a".repeat(64));
-        assert!(access(&change, Some(Trust::restricted())).visibility == Visibility::ChatAuthored);
-        change["figure"]
-            .as_object_mut()
-            .unwrap()
-            .remove("chatScope");
-        change["figure"]["chatAuthored"] = json!(true);
-        assert!(access(&change, Some(Trust::restricted())).visibility == Visibility::ChatAuthored);
-        assert!(access(&change, None).visibility == Visibility::Private);
-        assert!(
-            revision_access(&change, None, Some(Trust::restricted())).visibility
-                == Visibility::Private
-        );
-        change["figure"]["connector"] = json!("mcp:test");
-        assert!(access(&change, Some(Trust::restricted())).visibility == Visibility::Private);
-        change["figure"]
-            .as_object_mut()
-            .unwrap()
-            .remove("chatAuthored");
-        assert!(!access(&change, Some(Trust::restricted())).legacy_private);
-    }
 
     #[test]
     fn canonical_source_url_matches_decoded_query_parity() {

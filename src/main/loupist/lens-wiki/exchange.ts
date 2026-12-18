@@ -1,3 +1,4 @@
+import { isReservedLensId } from '../../../shared/loupist/lens-id'
 import { parseBundleJson, portableText } from '../portable-bundle'
 import { isPublicSourceUrl } from '../../../shared/loupist/public-source-url'
 import { z } from 'zod'
@@ -54,7 +55,7 @@ function validate(data: Payload) {
       ids.has(page.id) &&
         !page.restricted &&
         page.updatedBy !== 'legacy' &&
-        !page.id.startsWith('thesis/migrated-'),
+        !isReservedLensId(page.id),
       invalid
     )
     for (const id of citationRefs(page.body)) {

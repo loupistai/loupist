@@ -46,6 +46,7 @@ export function processingState(
   const receipt = reviewing ? snapshot.selected : snapshot.last
   const state = {
     mode: snapshot.mode,
+    ...(preference && !snapshot.backgroundGrant && { needsBackgroundApproval: true }),
     preference: preference?.route ?? null,
     choices,
     revision: processingRevision(snapshot, stamp)

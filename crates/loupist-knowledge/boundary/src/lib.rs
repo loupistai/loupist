@@ -198,6 +198,8 @@ fn identifier(value: &str) -> Result<(), Failure> {
 impl From<Error> for Failure {
     fn from(value: Error) -> Self {
         match value {
+            Error::UpgradeRequired => Self::UpgradeRequired,
+            Error::NewerData => Self::NewerData,
             Error::Denied => Self::Denied,
             Error::Invalid => Self::Invalid,
             Error::Unsupported => Self::Unsupported,

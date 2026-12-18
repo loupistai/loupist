@@ -25,37 +25,26 @@ const captured = lazyZodSchema(() =>
 )
 export type PassagePin = z.infer<typeof captured>
 
-type Head = z.infer<typeof header>
 type Save = Extract<WorldEdit, { op: 'save' }>
-export type Reservation = { requestId: string; fingerprint: string }
-export type Change = z.infer<typeof format>['changes'][number] & {
-  chatAuthored?: true
-  legacyPrivate?: true
-  promoted?: true
-}
-
-const format = lazyZodSchema(() => {
+export const journalEntry = lazyZodSchema(() => {
   const hash = z.string().regex(/^[a-f0-9]{64}$/)
   return z.strictObject({
-    schema: z.literal(1),
-    destination: hash,
-    config: header,
-    pending: z.array(z.strictObject({ requestId: z.uuidv4(), fingerprint: hash })).max(64),
-    changes: z
-      .array(
-        z.strictObject({
-          author: hash,
-          recordedAt: z.iso.datetime(),
-          edit: editSchema,
-          pin: captured.optional(),
-          importDigest: hash.optional(),
-          trace: proposalTrace.optional()
-        })
-      )
-      .max(128),
-    checksum: hash
+    author: hash,
+    recordedAt: z.iso.datetime(),
+    edit: editSchema,
+    pin: captured.optional(),
+    importDigest: hash.optional(),
+    trace: proposalTrace.optional()
   })
 })
+export const reservations = lazyZodSchema(() =>
+  z
+    .array(
+      z.strictObject({ requestId: z.uuidv4(), fingerprint: z.string().regex(/^[a-f0-9]{64}$/) })
+    )
+    .max(64)
+)
+export type Change = NonNullable<z.infer<typeof journalPage>>['changes'][number]
 
 export const journalPage = lazyZodSchema(() =>
   z
@@ -65,14 +54,14 @@ export const journalPage = lazyZodSchema(() =>
       sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
       changes: z
         .array(
-          format.shape.changes.element.extend({
-            chatAuthored: z.literal(true).optional(),
-            legacyPrivate: z.literal(true).optional(),
+          journalEntry.extend({
+            audience: z.enum(['public', 'desktop', 'project']).optional(),
+            canReview: z.literal(true).optional(),
             promoted: z.literal(true).optional()
           })
         )
         .max(16),
-      pending: format.shape.pending,
+      pending: reservations,
       origins: z
         .array(z.array(z.enum(['clean', 'third_party_text', 'custom_connection'])).min(1))
         .max(16)
@@ -80,45 +69,8 @@ export const journalPage = lazyZodSchema(() =>
     .nullable()
 )
 
-const payload = lazyZodSchema(() => format.omit({ checksum: true }))
-
 function digest(text: string) {
   return createHash('sha256').update(text).digest('hex')
-}
-
-export function encode(
-  destination: string,
-  config: Head,
-  changes: Change[],
-  pending: Reservation[]
-) {
-  const body = payload.parse({ schema: 1, destination, config, pending, changes })
-  return Buffer.from(JSON.stringify({ ...body, checksum: digest(JSON.stringify(body)) }))
-}
-
-export function decode(
-  bytes: Buffer | undefined,
-  destination: string,
-  config: Head
-): { changes: Change[]; pending: Reservation[] } {
-  if (!bytes) {
-    return { changes: [], pending: [] }
-  }
-  const stored = format.parse(JSON.parse(bytes.toString('utf8')))
-  requireThat(
-    stored.destination === destination &&
-      same(stored.config, config) &&
-      bytes.equals(encode(destination, config, stored.changes, stored.pending)),
-    'unsupported'
-  )
-  const ids = new Set(stored.pending.map(({ requestId }) => requestId))
-  requireThat(
-    ids.size === stored.pending.length &&
-      !stored.changes.some(({ edit }) => ids.has(edit.requestId)) &&
-      (stored.changes.length || stored.pending.length),
-    'invalid'
-  )
-  return stored
 }
 
 export function evidence(destination: string, edit: Save, trace?: Trace) {
@@ -188,6 +140,7 @@ export function replay(destination: string, author: string, changes: Change[]) {
     if (edit.op === 'remove') {
       requireThat(!pin && !trace && included, 'invalid')
       included.revision.available = false
+      delete included.revision.canReview
       visible.delete(root)
       receipts.set(edit.requestId, { edit, revisionId: edit.revisionId })
       return
@@ -208,8 +161,9 @@ export function replay(destination: string, author: string, changes: Change[]) {
     const prior = latest.get(root)
     if (prior) {
       prior.revision.current = false
+      delete prior.revision.canReview
     }
-    const revision = {
+    const revision: WorldRevision = {
       revisionId,
       recordedAt,
       current: true,
@@ -218,9 +172,9 @@ export function replay(destination: string, author: string, changes: Change[]) {
       title,
       ...(edit.url && { url: edit.url }),
       ...(edit.publisher && { publisher: edit.publisher }),
-      ...(change.chatAuthored && { chatAuthored: change.chatAuthored }),
+      ...(change.audience && { audience: change.audience }),
       ...(change.promoted && { promoted: change.promoted }),
-      ...(change.legacyPrivate && { legacyPrivate: change.legacyPrivate }),
+      ...(change.canReview && { canReview: change.canReview }),
       start,
       end,
       from,

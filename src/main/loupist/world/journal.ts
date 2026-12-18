@@ -4,16 +4,14 @@ import { checkedHistory } from './checkpoint'
 import { worldPage } from '../../../shared/loupist/world-query'
 import { recordDuplicateChatEdge, resolveDurableReceipt } from './journal-receipts'
 import { executeStructured, hasDuplicateEdge } from './structured'
-import { createHash } from 'node:crypto'
 import { isDeepStrictEqual as same } from 'node:util'
 import { isMainThread } from 'node:worker_threads'
 import { key, requireThat } from '../contract'
 import { graphScope } from '../graph/desktop'
 import { worldDestination } from '../investment-storage'
 import { identity } from '../knowledge-boundary'
-import { decode, evidence, header, replay } from './history'
+import { evidence, header } from './history'
 import type { AuthorResult, AuthorTurn, JournalOperation } from './operation'
-import { withLegacySnapshot } from './storage'
 import { review, verifyProposal } from './proposal'
 import { processingTurn } from '../processing/settings'
 
@@ -106,26 +104,9 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
   if (manifest && 'revisions' in manifest) {
     return manifest
   }
-  await withLegacySnapshot(
-    directory,
-    destination,
-    (bytes) => {
-      if (manifest && !bytes) {
-        return
-      }
-      const digest = createHash('sha256')
-        .update(bytes ?? '')
-        .digest('hex')
-      if (manifest) {
-        requireThat(manifest.digest === digest, 'conflict')
-        return
-      }
-      const legacy = decode(bytes, destination, config)
-      replay(destination, author, legacy.changes)
-      journal({ kind: 'import', source: bytes?.toString('utf8') ?? '', digest })
-    },
-    !!manifest
-  )
+  if (!manifest) {
+    journal({ kind: 'create' })
+  }
   if (purpose === 'graph' || value.retrieval) {
     requireThat(purpose === 'graph' && value.retrieval && !value.structured, 'denied')
     const page = worldPage.parse(journal({ kind: 'query', ...value.retrieval }))
@@ -162,7 +143,10 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
   if (edit) {
     if (previous) {
       requireThat(
-        same(previous.edit, edit) && previous.proposalId === approvalInput?.proposalId,
+        same(previous.edit, edit) &&
+          previous.proposalId === approvalInput?.proposalId &&
+          (!value.chat ||
+            history.records.get(previous.revisionId)?.revision.audience === 'project'),
         'conflict'
       )
     } else {
@@ -178,6 +162,13 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
         retain
       )
       if (durable) {
+        if (value.chat) {
+          requireThat(
+            durable.receipt &&
+              history.records.get(durable.receipt.revisionId)?.revision.audience === 'project',
+            'conflict'
+          )
+        }
         return durable
       }
       requireThat(

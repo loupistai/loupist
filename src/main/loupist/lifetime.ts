@@ -1,3 +1,4 @@
+import { admitWork } from './updates/drain'
 import { shutdownProfileReceipts } from './receipt-client'
 
 const lifetime = new AbortController()
@@ -10,7 +11,7 @@ export async function runDesktopKnowledge<T>(owner: string, start: () => Promise
   if (turns.size >= 32) {
     throw new Error('unavailable')
   }
-  const work = Promise.resolve().then(start)
+  const work = admitWork(() => Promise.resolve().then(start))
   turns.add(work)
   pending.set(owner, turns)
   try {

@@ -29492,6 +29492,23 @@
       "publicationNeedsHardLinks": "Dieser Speicherort muss Hardlinks unterstützen, und Orca benötigt die Berechtigung, sie zu erstellen.",
       "publicationMoveData": "Orca und orcad schließen, bevor die Ordnerberechtigungen geprüft werden oder das gesamte Orca-Datenverzeichnis auf ein beschreibbares lokales Dateisystem mit Hardlink-Unterstützung wie APFS, NTFS oder ext4 verschoben wird.",
       "publicationKeepFiles": "Das ursprüngliche Verzeichnis und alle Wiederherstellungsdateien aufbewahren."
+    },
+    "upgrade": {
+      "title": "Deine Loupist-Daten werden aktualisiert",
+      "backup": "Wiederherstellungskopie wird gespeichert…",
+      "restore": "Vorherige Dateien werden wiederhergestellt…",
+      "prepare": "Deine Dateien werden vorbereitet…",
+      "finish": "Aktualisierung wird abgeschlossen…",
+      "quit": "Beenden",
+      "retry": "Erneut versuchen",
+      "undo": "Unvollständige Aktualisierung rückgängig machen",
+      "newer": "Für diese Dateien ist eine neuere Version von Loupist erforderlich.",
+      "failed": "Loupist konnte die Aktualisierung deiner Dateien nicht abschließen.",
+      "reopen": "Öffne die Dateien mit der Version, mit der sie gespeichert wurden, oder einer neueren Version.",
+      "guidance": "Prüfe den freien Speicherplatz und schließe alle anderen Instanzen von Loupist, bevor du es erneut versuchst. Bewahre den Profilordner und die zugehörigen Wiederherstellungsdateien zusammen auf.",
+      "share": "Dürfen alle Arbeitsbereiche dieses Profils die Portfolios sehen?",
+      "portfolios": "Loupist führt ältere Portfolios und Vorschläge in diesem Profil zusammen. Beende Loupist, um sie privat zu halten und das Upgrade anzuhalten.",
+      "allow": "Erlauben und fortfahren"
     }
   },
   "startupFailure": {
@@ -35167,6 +35184,10 @@
     "pairing": {
       "repair": "Falls das dein Client war, kopple ihn unter Einstellungen → Entfernte Orca-Server erneut.",
       "openServers": "Servereinstellungen öffnen"
+    },
+    "updates": {
+      "deferred": "Der Neustart wurde angehalten. Schließe laufende Aufgaben ab und speichere deine Arbeit, bevor du es erneut versuchst.",
+      "uncertain": "Loupist konnte das Update nicht bestätigen. Es wird möglicherweise beim Beenden installiert. Speichere vorher deine Arbeit."
     }
   },
   "investment": {
@@ -35202,7 +35223,8 @@
       "chat": "Chat-Agent",
       "unsetHint": "Der Chat-Agent speichert Fakten direkt und kann ein eigenes Modell dafür vorschlagen.",
       "chatHint": "Der Chat-Agent speichert Fakten direkt, ohne dich daran zu erinnern.",
-      "connect": "Verbinde ein Konto, um ein eigenes Modell auszuwählen."
+      "connect": "Verbinde ein Konto, um ein eigenes Modell auszuwählen.",
+      "approveBackground": "Wähle erneut ein Modell aus, damit Chats mit aktiviertem Knowledge Textstellen an dieses Modell senden und Fakten automatisch speichern können. Es können Kosten anfallen."
     },
     "knowledgeHub": {
       "chatKnowledgeLabel": "Knowledge in Chats verwenden",

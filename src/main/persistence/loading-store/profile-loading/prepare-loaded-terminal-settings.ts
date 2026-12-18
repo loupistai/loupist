@@ -11,13 +11,8 @@ import {
   normalizeOsc52ClipboardDefaultOn,
   osc52ClipboardDefaultOnOverridesPersistedOff
 } from '../../../../shared/terminal/clipboard/osc52-clipboard-settings'
-import { splitLegacyTerminalColorOverrides } from '../../../../shared/terminal-themes/terminal-color-overrides'
+import { normalizeDesktopTerminalScrollbackRows } from '../../../../shared/terminal/replay/terminal-scrollback-policy'
 import { migrateWindowsTerminalFontWeight } from '../../../../shared/terminal/appearance/terminal-font-weight-windows-regular'
-import {
-  migrateTerminalScrollbackRows,
-  migrateTerminalTuiScrollSensitivityDefault
-} from '../../applying-settings/terminal-settings-migrations'
-import { migrateTerminalAttentionDeprecationNotice } from '../../applying-settings/terminal-attention-deprecation-notice'
 import {
   canonicalizePersistedFloatingWorkspaceDirectory,
   canonicalTrustedFloatingTerminalCwd,
@@ -31,24 +26,14 @@ export type PreparedLoadedTerminalSettings = {
     defaults: WorktreeVisibilityDefaults
     changed: boolean
   }
-  migratedTerminalScrollback: { rows: number; needsSave: boolean }
+  terminalScrollbackRows: number
   migratedTerminalFontWeight: ReturnType<typeof migrateWindowsTerminalFontWeight>
-  migratedTerminalAttentionNotice: ReturnType<typeof migrateTerminalAttentionDeprecationNotice>
-  migratedTerminalTuiScrollSensitivity: {
-    settings: Pick<
-      GlobalSettings,
-      'terminalTuiScrollSensitivity' | 'terminalTuiScrollSensitivityDefaultedToOne'
-    >
-    needsSave: boolean
-  }
   migratedSourceControlAi: NonNullable<GlobalSettings['sourceControlAi']>
-  migratedOptionAsAlt: GlobalSettings['terminalMacOptionAsAlt']
   migratedFloatingTerminalEnabled: GlobalSettings['floatingTerminalEnabled']
   migratedOsc52Clipboard: Pick<
     GlobalSettings,
     'terminalAllowOsc52Clipboard' | 'terminalAllowOsc52ClipboardDefaultedOnForAllUsers'
   >
-  migratedTerminalColorOverrides: ReturnType<typeof splitLegacyTerminalColorOverrides>
   migratedFloatingTerminalCwd: GlobalSettings['floatingTerminalCwd']
   migratedFloatingTerminalTrustedCwds: GlobalSettings['floatingTerminalTrustedCwds']
   osc52ClipboardNoticePending: boolean
@@ -67,15 +52,10 @@ export function prepareLoadedTerminalSettings(
   if (migratedExternalVisibility.changed) {
     markNeedsSave()
   }
-  const migratedTerminalScrollback = migrateTerminalScrollbackRows(parsed.settings)
-  if (migratedTerminalScrollback.needsSave) {
-    markNeedsSave()
-  }
-  if (
-    parsed.settings &&
-    typeof parsed.settings === 'object' &&
-    Object.hasOwn(parsed.settings, 'enableGitHubAttribution')
-  ) {
+  const terminalScrollbackRows = normalizeDesktopTerminalScrollbackRows(
+    parsed.settings?.terminalScrollbackRows
+  )
+  if (parsed.settings?.terminalScrollbackRows !== terminalScrollbackRows) {
     markNeedsSave()
   }
   const migratedTerminalFontWeight = migrateWindowsTerminalFontWeight(
@@ -85,15 +65,7 @@ export function prepareLoadedTerminalSettings(
   if (Object.keys(migratedTerminalFontWeight).length > 0) {
     markNeedsSave()
   }
-  // Read before normalization strips the retired key, and save so the marker outlives it.
-  const migratedTerminalAttentionNotice = migrateTerminalAttentionDeprecationNotice(parsed.settings)
-  if (Object.keys(migratedTerminalAttentionNotice).length > 0) {
-    markNeedsSave()
-  }
-  const migratedTerminalTuiScrollSensitivity = migrateTerminalTuiScrollSensitivityDefault(
-    parsed.settings
-  )
-  if (migratedTerminalTuiScrollSensitivity.needsSave) {
+  if (parsed.settings?.terminalTuiScrollSensitivity === undefined) {
     markNeedsSave()
   }
   const rawSourceControlAi = parsed.settings?.sourceControlAi
@@ -127,14 +99,6 @@ export function prepareLoadedTerminalSettings(
     markNeedsSave()
     return { ...repo, sourceControlAi: { ...repo.sourceControlAi, actionOverrides } }
   })
-  // Legacy Option-as-Alt true broke non-US characters; let the layout probe choose once.
-  const rawOptionAsAlt = parsed.settings?.terminalMacOptionAsAlt
-  const alreadyMigrated = parsed.settings?.terminalMacOptionAsAltMigrated === true
-  const migratedOptionAsAlt: 'auto' | 'true' | 'false' | 'left' | 'right' = alreadyMigrated
-    ? (rawOptionAsAlt ?? 'auto')
-    : rawOptionAsAlt === undefined || rawOptionAsAlt === 'true'
-      ? 'auto'
-      : rawOptionAsAlt
   const floatingTerminalDefaultedForAllUsers =
     parsed.settings?.floatingTerminalDefaultedForAllUsers === true
   // Existing profiles flip the old persisted off default once and keep later opt-outs; new ones start off.
@@ -148,10 +112,6 @@ export function prepareLoadedTerminalSettings(
     osc52ClipboardDefaultOnOverridesPersistedOff(parsed.settings) ||
     parsed.ui?.osc52ClipboardDefaultOnNoticePending === true
   if (parsed.settings?.terminalAllowOsc52ClipboardDefaultedOnForAllUsers !== true) {
-    markNeedsSave()
-  }
-  const migratedTerminalColorOverrides = splitLegacyTerminalColorOverrides(parsed.settings)
-  if (parsed.settings?.terminalColorOverridesSplit !== true) {
     markNeedsSave()
   }
   const floatingTerminalCwdMigrated =
@@ -207,15 +167,11 @@ export function prepareLoadedTerminalSettings(
   return {
     defaults,
     migratedExternalVisibility,
-    migratedTerminalScrollback,
+    terminalScrollbackRows,
     migratedTerminalFontWeight,
-    migratedTerminalAttentionNotice,
-    migratedTerminalTuiScrollSensitivity,
     migratedSourceControlAi,
-    migratedOptionAsAlt,
     migratedFloatingTerminalEnabled,
     migratedOsc52Clipboard,
-    migratedTerminalColorOverrides,
     migratedFloatingTerminalCwd,
     migratedFloatingTerminalTrustedCwds,
     osc52ClipboardNoticePending

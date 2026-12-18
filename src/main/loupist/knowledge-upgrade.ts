@@ -1,0 +1,52 @@
+import { randomUUID } from 'node:crypto'
+import { basename } from 'node:path'
+import { verify } from '../../shared/loupist/upgrade/compatibility'
+import formats from '../../shared/loupist/upgrade/formats.json'
+import { binaryEnvelope, loadKnowledgeAddon } from './knowledge-addon'
+import { pinKnowledgeFile } from './knowledge-files'
+import { inspectKnowledgeFiles } from './knowledge-provision'
+import { adoptJournals } from './world/upgrade'
+
+type Addon = { addonPath: string; addonSha256: string }
+
+export async function verifyKnowledgeAddon(addon?: Addon) {
+  verify(addon)
+  return loadKnowledgeAddon(addon.addonPath, addon.addonSha256)
+}
+
+export async function upgradeKnowledgeStage(
+  path: string,
+  directory: string,
+  addon?: Addon,
+  profileId = basename(directory)
+) {
+  const { dispatch, binary } = await verifyKnowledgeAddon(addon)
+  const original = await inspectKnowledgeFiles(path)
+  verify(original && formats.knowledgeInputs.includes(original.version))
+  const lease = pinKnowledgeFile(path)
+  const session = randomUUID()
+  const invoke = (command: object) => JSON.parse(dispatch(JSON.stringify({ session, command })))
+  try {
+    verify(original.ino === lease.ino)
+    try {
+      verify(invoke({ op: 'upgrade', path }).Ok === 1)
+      const word = new Int32Array(new SharedArrayBuffer(4))
+      adoptJournals(path, directory, profileId, (data) => {
+        const bytes = Buffer.from(JSON.stringify({ session, command: { op: 'adopt', ...data } }))
+        verify(JSON.parse(binary(binaryEnvelope(bytes), word)).Ok === 1)
+      })
+    } finally {
+      verify(invoke({ op: 'close' }).Ok === null)
+    }
+    lease.check()
+    const after = await inspectKnowledgeFiles(path)
+    verify(
+      after &&
+        after.version === formats.knowledge &&
+        after.ino === original.ino &&
+        after.dev === original.dev
+    )
+  } finally {
+    lease.close()
+  }
+}

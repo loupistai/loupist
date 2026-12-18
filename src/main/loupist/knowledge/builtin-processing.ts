@@ -188,6 +188,7 @@ export function describeProcessing(state: WorldProcessingState, operation: 'mode
     revision,
     preference,
     reason: state.reason,
+    ...(state.needsBackgroundApproval && { needsBackgroundApproval: true }),
     ...(operation === 'models' && { choices })
   }
 }

@@ -1,4 +1,12 @@
-const { existsSync, readdirSync, readFileSync, realpathSync } = require('node:fs')
+const { tmpdir } = require('node:os')
+const {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync
+} = require('node:fs')
 const { builtinModules, createRequire, isBuiltin } = require('node:module')
 const { dirname, isAbsolute, join, relative, resolve, sep } = require('node:path')
 const { spawnSync } = require('node:child_process')
@@ -177,16 +185,35 @@ function collectRuntimeClosure(outDir, artifactRoot = dirname(outDir)) {
 
 function runCli(outDir, args, timeoutMs = CLI_COMMAND_TIMEOUT_MS) {
   const entry = resolve(outDir, 'cli', 'index.js')
-  const env = { ...process.env, NODE_PATH: '' }
-  delete env.ORCA_CLI_CWD
-  const result = spawnSync(process.execPath, [entry, ...args], {
-    cwd: dirname(outDir),
-    encoding: 'utf8',
-    env,
-    killSignal: 'SIGKILL',
-    maxBuffer: 16 * 1024 * 1024,
-    timeout: timeoutMs
-  })
+  // Installed profiles may require maintenance. Verification owns only its disposable home.
+  const home = mkdtempSync(join(tmpdir(), 'loupist-skills-cli-'))
+  const env = {
+    ...process.env,
+    NODE_PATH: '',
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: join(home, 'AppData', 'Roaming'),
+    XDG_CONFIG_HOME: join(home, '.config'),
+    CODEX_HOME: join(home, '.codex')
+  }
+  for (const key of Object.keys(env)) {
+    if (/^(?:LOUPIST|ORCA)_/.test(key) && key !== 'ORCA_BACKGROUND_LAUNCH') {
+      delete env[key]
+    }
+  }
+  let result
+  try {
+    result = spawnSync(process.execPath, [entry, ...args], {
+      cwd: dirname(outDir),
+      encoding: 'utf8',
+      env,
+      killSignal: 'SIGKILL',
+      maxBuffer: 16 * 1024 * 1024,
+      timeout: timeoutMs
+    })
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
   if (result.error || result.signal || result.status !== 0) {
     const detail = [
       result.error?.message,

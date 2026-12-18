@@ -2,7 +2,6 @@ import { fixture, nativeTest } from '../cold-profile.test-fixture'
 import { importWorld } from '../world/publisher'
 import { builtin } from '../knowledge/builtin'
 import { createRequire } from 'node:module'
-import { createHash } from 'node:crypto'
 import Database from '../../sqlite/sync-database'
 import { importQueue } from '../knowledge/ingest'
 import { WorldBindingAdapter } from '../knowledge/world-binding-adapter'
@@ -210,11 +209,7 @@ it.skipIf(!binary)(
           action: 'journal',
           request: { destination: scope, view: 'world', operation }
         })
-      let generation = journal({
-        kind: 'import',
-        source: '',
-        digest: createHash('sha256').update('').digest('hex')
-      })
+      let generation = journal({ kind: 'create' })
       const queue = importQueue(storage, scope, () => {})
       const csv = async (...rows: string[]) => {
         const raw = ['symbol,period,metric,unit,currency,basis,scope,lang,value', ...rows].join(
@@ -263,7 +258,6 @@ it.skipIf(!binary)(
         {
           scopeKey: scope,
           actor: 'user',
-          legacy: { scope: owner, viewer: 'viewer', destination: scope },
           world: [subjects],
           request: {
             action: 'compare',

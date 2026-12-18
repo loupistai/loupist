@@ -1,5 +1,5 @@
 import Database from '../sqlite/sync-database'
-import { chartAndRecordTables } from './storage/table-schema'
+import { chartAndRecordTables, citationViews } from './storage/table-schema'
 import {
   chartCoverage,
   scopeChartCitation,
@@ -35,8 +35,11 @@ export class ChartStore {
       return
     }
     this.db.pragma('journal_mode = WAL')
-    for (const sql of Object.values(chartAndRecordTables)) {
-      this.db.exec(sql.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS '))
+    this.db.exec('PRAGMA foreign_keys=ON')
+    if (this.db.pragma('schema_version', { simple: true }) === 0) {
+      for (const sql of [...Object.values(chartAndRecordTables), citationViews]) {
+        this.db.exec(sql)
+      }
     }
   }
   close() {
@@ -91,7 +94,8 @@ export class ChartStore {
       let isNew = false
       const citation = (revision: string) => {
         const row = this.db
-          .prepare('SELECT data FROM citations WHERE scope=? AND id=? AND revision=?')
+          .prepare(`SELECT coalesce(v.data,c.data) AS data FROM citations c LEFT JOIN citation_views v
+             USING(scope,id,revision) WHERE scope=? AND id=? AND revision=?`)
           .get(scope, id, revision)
         requireThat(row, 'Unknown citation revision')
         const snapshot: CitationSnapshot = JSON.parse(String(row.data))
@@ -248,6 +252,7 @@ export class ChartStore {
           summary,
           !isNew &&
             c.action === 'stream' &&
+            state.mode === next.mode &&
             state.resolution === next.resolution &&
             state.bars.at(-1)?.timestamp === next.bars.at(-1)?.timestamp &&
             !c.frames.some((f) => f.type === 'correct')

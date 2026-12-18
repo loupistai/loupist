@@ -1,3 +1,4 @@
+import { requireCurrentRoot } from '../../../../shared/loupist/upgrade/inventory'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { getRuntimeMetadataPath } from '../../../../shared/remote-runtime/bootstrap/runtime-bootstrap'
 import { getActiveProfileStateLocation } from '../offline-access/profile-state-active-location'
@@ -30,6 +31,7 @@ export async function recoverProfileInWorker(
     const userDataPath = realpathSync(requestedRoot)
     const maintenance = acquireProfileStateMaintenance(userDataPath)
     try {
+      requireCurrentRoot(userDataPath)
       const indexPath = join(userDataPath, 'orca-profile-index.json')
       const copies = [indexPath, `${indexPath}.bak`].map((path) => [path, readCopy(path)] as const)
       const selected = getActiveProfileStateLocation(userDataPath, profileId)

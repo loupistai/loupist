@@ -9,7 +9,9 @@ import { requireThat } from '../contract'
 import { describe, inverse, previousBook, type Before } from './history'
 import type { BooksOperation, BooksResult } from '../storage/protocol'
 import { transact } from './transaction'
-import { portfolioScope as scope } from './migration'
+
+export const portfolioScope = 'profile'
+const scope = portfolioScope
 
 export const ledgerSchema = {
   books:
@@ -68,19 +70,20 @@ function ledger(
     }
     return previousBook(name, parse(row.before), current)
   }
-  // Delta undo and legacy history can depend on the live rows. Freeze them once before marking.
+  // Freeze an active inverse delta before marks change the live rows it depends on.
   function preserveHistory(prior: Book) {
     const revision = prior.undoRevision ?? prior.revision
     const row = db
-      .prepare(`SELECT before,request FROM commits WHERE scope=? AND book=? AND revision=?
-        AND (json_type(before,'$.delta') IS NOT NULL OR (revision=? AND json_type(before,'$.change') IS NULL))`)
-      .get(scope, prior.book, revision, prior.revision)
+      .prepare(`SELECT before FROM commits WHERE scope=? AND book=? AND revision=?
+        AND json_type(before,'$.delta') IS NOT NULL`)
+      .get(scope, prior.book, revision)
     if (!row) {
       return
     }
     const stored = parse<Before>(row.before)
     const before = previousBook(prior.book, stored, prior)
-    const change = stored.change ?? describe(before, prior, 'legacy', String(row.request))
+    const { change } = stored
+    requireThat(change, 'corrupt')
     db.prepare('UPDATE commits SET before=? WHERE scope=? AND book=? AND revision=?').run(
       JSON.stringify({ ...before, change }),
       scope,
@@ -108,19 +111,10 @@ function ledger(
     books,
     history(name: string, beforeRevision = Number.MAX_SAFE_INTEGER, limit = 50) {
       const rows = db
-        .prepare(`SELECT revision,request,json_extract(before,'$.change') AS metadata FROM commits
+        .prepare(`SELECT json_extract(before,'$.change') AS metadata FROM commits
          WHERE scope=? AND book=? AND revision<? ORDER BY revision DESC LIMIT ?`)
         .all(scope, name, beforeRevision, limit)
-      return rows.map((row) => {
-        if (row.metadata) {
-          return parse<PortfolioCommit>(row.metadata)
-        }
-        const revision = Number(row.revision)
-        const prior = previous(name, revision)
-        const after = previous(name, revision + 1) ?? books(name)[0]
-        requireThat(prior && after, 'corrupt')
-        return describe(prior, after, 'legacy', String(row.request))
-      })
+      return rows.map((row) => parse<PortfolioCommit>(row.metadata))
     },
     receipt(id: string) {
       const saved = record(

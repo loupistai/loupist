@@ -1,3 +1,4 @@
+import formats from '../../shared/loupist/upgrade/formats.json'
 import { randomUUID } from 'node:crypto'
 import {
   createDefaultLocalOrcaProfile,
@@ -26,6 +27,7 @@ export function createInitialProfileIndex(now = Date.now()): OrcaProfileIndex {
   const profile = createDefaultLocalOrcaProfile(now)
   return {
     schemaVersion: ORCA_PROFILE_INDEX_SCHEMA_VERSION,
+    generation: formats.generation,
     activeProfileId: profile.id,
     profiles: [profile]
   }

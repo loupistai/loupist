@@ -8,6 +8,7 @@ export {
   createStudy,
   instanceSpec,
   normalizeStudies,
+  savedStudies,
   patchStudy,
   supportsStudy
 } from './instances'

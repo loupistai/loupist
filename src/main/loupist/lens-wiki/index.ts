@@ -4,7 +4,7 @@ import { requireThat } from '../contract'
 import type { DatabaseSync } from 'node:sqlite'
 import type { LensPage, LensSuggestion } from '../../../shared/loupist/lens-page'
 import { digest } from './files'
-import { citationRefs } from './guards'
+import { citationForPage, citationRefs } from './guards'
 import { omitUserSections } from './markdown'
 import type { LensLibrary } from './store'
 
@@ -46,19 +46,22 @@ function starterAliases(terms: (string | undefined)[]): string[] {
 
 export function ensureIndex(
   db: DatabaseSync,
-  { pages, citations }: Pick<LensLibrary, 'pages' | 'citations'>,
-  citationText = `${JSON.stringify(citations)}\n`
+  { pages, citations }: Pick<LensLibrary, 'pages' | 'citations'>
 ) {
   db.exec('CREATE TABLE IF NOT EXISTS wiki_index (id TEXT PRIMARY KEY, fingerprint TEXT)')
-  const fingerprint = `v3:${digest(JSON.stringify(pages))}:${digest(citationText)}`
+  const indexed = pages
+    .map(({ updatedAt: _at, updatedBy: _by, revision: _revision, ...page }) => page)
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  const fingerprint = `v4:${digest(JSON.stringify(indexed))}:${digest(JSON.stringify(citations))}`
   if (
     db.prepare("SELECT fingerprint FROM wiki_index WHERE id='v1'").get()?.fingerprint ===
     fingerprint
   ) {
-    return
+    return false
   }
   rebuildIndex(db, { pages, citations }, true)
   db.prepare("INSERT OR REPLACE INTO wiki_index VALUES ('v1',?)").run(fingerprint)
+  return true
 }
 
 export function rebuildIndex(
@@ -92,7 +95,9 @@ export function rebuildIndex(
       const body = local ? page.body : omitUserSections(page.body)
       const evidence = citationRefs(body).flatMap((id) => {
         const item = sources.get(id)
-        return item?.pageIds.includes(page.id) ? [item.title, item.publisher, item.quote] : []
+        return item && citationForPage(item, page.id)
+          ? [item.title, item.publisher, item.quote]
+          : []
       })
       const names = [...page.entities, ...page.peers].flatMap((ref) => [
         ref.key,

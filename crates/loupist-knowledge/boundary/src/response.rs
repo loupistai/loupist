@@ -6,6 +6,14 @@ use serde::Serialize;
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Failure {
+    #[serde(rename = "upgrade_required")]
+    UpgradeRequired,
+    #[serde(rename = "newer_data")]
+    NewerData,
+    #[serde(rename = "upgrade_in_progress")]
+    UpgradeInProgress,
+    #[serde(rename = "recovery_required")]
+    RecoveryRequired,
     Invalid,
     Denied,
     Unsupported,

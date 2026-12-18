@@ -121,6 +121,7 @@ fn v1_upgrade_keeps_the_existing_scope_draft_and_confirmation() {
          DROP TABLE asset_source; DROP TABLE asset_identity; PRAGMA user_version=1;",
         )
         .unwrap();
+    Store::upgrade_stage(dir.path().join("store.db")).unwrap();
     let mut store = reopen(&dir);
     assert!(store
         .asset_candidates(&user, "공방", 100)

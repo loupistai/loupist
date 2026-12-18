@@ -1,3 +1,4 @@
+import { admitWork } from './updates/drain'
 import { isAbsolute, resolve } from 'node:path'
 import { getAppEnvironment, hasAppEnvironment } from '../../shared/app-lifecycle/app-environment'
 import { knowledgeReceiptWorker, spawnReceiptWorker } from './receipt-client-worker'
@@ -88,7 +89,7 @@ export class ReceiptClient {
     requireThat(this.calls < 257, 'unavailable')
     this.calls++
     try {
-      return await run()
+      return await admitWork(run)
     } finally {
       this.calls--
     }

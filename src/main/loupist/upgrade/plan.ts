@@ -1,0 +1,126 @@
+import { createHash } from 'node:crypto'
+import { lstatSync } from 'node:fs'
+import { join } from 'node:path'
+import knowledgeManifest from '../../../../crates/loupist-knowledge/schema-manifest.json'
+import formats from '../../../shared/loupist/upgrade/formats.json'
+import { indexFile, verify } from '../../../shared/loupist/upgrade/compatibility'
+import {
+  databases,
+  entry,
+  list,
+  type Inventory,
+  stores
+} from '../../../shared/loupist/upgrade/inventory'
+
+type Edge<T> = { from: number; to: number; apply(value: T): T; dirty?: string[] }
+
+export function compose<T>(version: number, target: number, edges: Edge<T>[]) {
+  const steps: Edge<T>[] = []
+  const dirty = new Set<string>()
+  while (version < target) {
+    const next = edges.filter((edge) => edge.from === version)
+    verify(next.length === 1 && next[0].to > version && next[0].to <= target)
+    steps.push(next[0])
+    for (const group of next[0].dirty ?? []) {
+      dirty.add(group)
+    }
+    version = next[0].to
+  }
+  verify(version === target)
+  return { dirty, transform: (value: T) => steps.reduce((v, step) => step.apply(v), value) }
+}
+
+export function digest(value: string) {
+  return createHash('sha256').update(value).digest('hex')
+}
+
+export const recipe = digest(
+  JSON.stringify([
+    formats,
+    knowledgeManifest,
+    'moves-2/keybindings-1/profile-4.2/investment-2/world-6/lens-2.1'
+  ])
+)
+
+export function tree(root: string, prefix: string, files: Set<string>) {
+  for (const name of list(join(root, prefix))) {
+    verify(!/[\\:]/.test(name))
+    const key = `${prefix}/${name}`
+    const path = join(root, key)
+    if (lstatSync(path).isDirectory()) {
+      tree(root, key, files)
+    } else {
+      entry(path)
+      if (!/\.(?:db|sqlite)-(?:wal|shm|journal)$/.test(key)) {
+        files.add(key)
+      } else {
+        verify(entry(path.replace(/-(?:wal|shm|journal)$/, '')))
+      }
+    }
+  }
+}
+
+export function resources(root: string, plan: Inventory) {
+  const files = new Set([indexFile, `${indexFile}.bak`])
+  if (plan.keybindings) {
+    files.add('.orca/keybindings.json')
+    files.add('.loupist/keybindings.json')
+  }
+  if (plan.profiles.some((p) => p.moving)) {
+    for (const name of list(join(root, 'profile-move-intents'))) {
+      if (/^[a-f0-9-]{36}\.json$/.test(name)) {
+        files.add(`profile-move-intents/${name}`)
+      }
+    }
+  }
+  for (const profile of plan.profiles) {
+    const base = `profiles/${profile.id}/`
+    const add = (key: string) => files.add(base + key)
+    for (const kind of stores) {
+      if (profile.stores[kind] !== undefined) {
+        add(databases[kind][0])
+      }
+    }
+    for (const dir of profile.legacy) {
+      tree(root, base + dir, files)
+      for (const path of files) {
+        if (path.startsWith(`${base + dir}/`)) {
+          files.add(base + path.slice(base.length).replace(/^aie/, 'loupist'))
+        }
+      }
+    }
+    if (profile.stores.core !== undefined || profile.moving) {
+      add('profile-state.db')
+      if (profile.json) {
+        files.add(profile.json)
+      }
+      add('orca-data.json')
+      add('profile-state.db.authority')
+      if (profile.json) {
+        add('orca-data.json.sqlite-export.1.json')
+      }
+    }
+    if (profile.stores.investment !== undefined || profile.stores.knowledge !== undefined) {
+      add('loupist.sqlite')
+      add('loupist/knowledge-v1.sqlite')
+      for (const name of list(join(root, base, 'loupist'))) {
+        if (/^world-[a-f0-9]{64}$/.test(name)) {
+          entry(join(root, base, 'loupist', name), true)
+          add(`loupist/${name}/changes.sqlite`)
+        }
+      }
+    }
+    if (profile.stores.investment !== undefined) {
+      add('charts-v1.sqlite')
+      for (const name of list(join(root, base, 'loupist-watchlists'))) {
+        if (/^[a-f0-9]{64}\.json$/.test(name)) {
+          add(`loupist-watchlists/${name}`)
+        }
+      }
+    }
+    for (const scope of profile.lens) {
+      tree(root, `${base}loupist/lens/${scope}`, files)
+    }
+  }
+  return [...files].sort()
+}

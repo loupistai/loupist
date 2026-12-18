@@ -3,7 +3,7 @@ import { exactDecimal } from '../../../shared/loupist/decimal-check'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
 import { requireThat } from '../contract'
 import { label } from '../../../shared/loupist/world-fields'
-import { journalPage, replay } from '../world/history'
+import { journalEntry, replay } from '../world/history'
 import { editSchema } from '../world/validation'
 
 // Only the v5 read adapter accepts the old condition and provenance fields.
@@ -35,9 +35,8 @@ export const legacyChange = lazyZodSchema(() => {
         !/[\d.+−-]$|\d(?:[eE][+-]?|[,_'])$/.test(source.slice(0, start)) &&
         !/^[\d.]|^[eE][+-]?\d|^[,_']\d/.test(source.slice(end))
     )
-  return journalPage
-    .unwrap()
-    .shape.changes.element.omit({ trace: true })
+  return journalEntry
+    .omit({ trace: true })
     .extend({
       edit: z.discriminatedUnion('op', [draft, remove]),
       provenance: z

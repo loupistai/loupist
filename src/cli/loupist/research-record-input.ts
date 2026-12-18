@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { citationSnapshot, pageDraft, pageId } from '../../shared/loupist/lens-page'
+import { isReservedLensId } from '../../shared/loupist/lens-id'
 import { omitUserSections } from '../../shared/loupist/lens-sections'
 import { publicSourceUrl } from '../../shared/loupist/public-source-url'
 import { mentionsEndpoints } from '../../shared/loupist/world-fields'
@@ -30,7 +31,7 @@ const record = lazyZodSchema(() => {
     quotes: z.array(citation.quote).max(128).default([]),
     lens: z
       .strictObject({
-        id: pageId.refine((s) => !s.startsWith('method/') && !s.startsWith('thesis/migrated-')),
+        id: pageId.refine((s) => !s.startsWith('method/') && !isReservedLensId(s)),
         title: pageDraft.shape.title,
         revision: z.int().nonnegative(),
         ...identityFields.shape,

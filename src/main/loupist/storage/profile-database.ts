@@ -1,6 +1,11 @@
-import { migrateBooks } from '../portfolio/migration'
-import { ledgerSchema, runBooks } from '../portfolio/ledger'
-import { createHash } from 'node:crypto'
+import formats from '../../../shared/loupist/upgrade/formats.json'
+import {
+  investmentSchema,
+  investmentId,
+  recordInvestmentFormat,
+  verifyInvestmentFormat
+} from './investment-schema'
+import { runBooks } from '../portfolio/ledger'
 import { open, realpath } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -16,77 +21,7 @@ import {
 import { pinKnowledgeFile } from '../knowledge-files'
 import type { ChartStore } from '../chart-store'
 import { chartReply } from '../chart-receipt'
-import type { Request, Reply, Row } from './protocol'
-import { chartAndRecordTables } from './table-schema'
-
-const schema = {
-  ...chartAndRecordTables,
-  imports:
-    'CREATE TABLE imports(family TEXT, scope TEXT, digest TEXT NOT NULL, PRIMARY KEY(family,scope)) STRICT',
-  ...ledgerSchema
-}
-async function importCharts(db: Database, directory: string) {
-  if (db.prepare("SELECT 1 FROM imports WHERE family='charts'").get()) {
-    return
-  }
-  const path = join(directory, 'charts-v1.sqlite')
-  checkDatabasePath(path)
-  const legacy = (await present(path))
-    ? new Database(path, { readonly: true, fileMustExist: true })
-    : null
-  try {
-    legacy?.exec('PRAGMA trusted_schema=OFF; BEGIN')
-    db.exec('BEGIN IMMEDIATE')
-    if (!db.prepare("SELECT 1 FROM imports WHERE family='charts'").get()) {
-      const hash = createHash('sha256')
-      if (legacy) {
-        checkFormat(legacy.pragma('integrity_check(1)', { simple: true }) === 'ok')
-        for (const name of ['charts', 'tails', 'citations'] as const) {
-          const definition = legacy
-            .prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?")
-            .get(name)
-          checkFormat(definition?.sql === schema[name])
-          const insert = db.prepare(
-            `INSERT INTO ${name} VALUES (${name === 'citations' ? '?,?,?,?' : '?,?,?'})`
-          )
-          for (const row of legacy.prepare(`SELECT * FROM ${name}`).iterate()) {
-            const { scope, id, data, revision } = row
-            checkFormat(
-              typeof scope === 'string' && typeof id === 'string' && typeof data === 'string'
-            )
-            const value = JSON.parse(data)
-            checkFormat(
-              name === 'charts'
-                ? value.objectRef.id === id && Array.isArray(value.bars)
-                : name === 'tails'
-                  ? value.last && Number.isSafeInteger(value.cursor)
-                  : value.id === revision
-            )
-            hash.update(JSON.stringify(row))
-            if (name === 'citations') {
-              insert.run(scope, id, String(revision), data)
-            } else {
-              insert.run(scope, id, data)
-            }
-          }
-        }
-        checkFormat(
-          !db
-            .prepare('SELECT 1 FROM tails LEFT JOIN charts USING(scope,id) WHERE charts.id IS NULL')
-            .get()
-        )
-      }
-      db.prepare("INSERT INTO imports VALUES ('charts','*',?)").run(hash.digest('hex'))
-    }
-    db.exec('COMMIT')
-  } finally {
-    if (db.isTransaction) {
-      db.exec('ROLLBACK')
-    }
-    legacy?.close()
-  }
-}
-
+import { recordFamilies, type Request, type Reply, type Row } from './protocol'
 // Concurrent journal-mode upgrades can return SQLITE_BUSY without invoking the busy handler.
 async function enableWal(db: Database) {
   const deadline = performance.now() + 5000
@@ -140,14 +75,22 @@ export async function openProfileDatabase(
   let db: Database | undefined
   try {
     db = new Database(path, { fileMustExist: true, timeout: 5000 })
-    initializeFormat(db, { application: 0x4c505354, schema, verify: () => {} })
+    initializeFormat(db, {
+      application: investmentId,
+      version: formats.investment,
+      schema: investmentSchema,
+      verify(db, present) {
+        if (present.size) {
+          verifyInvestmentFormat(db)
+        }
+      },
+      create: recordInvestmentFormat
+    })
     db.exec('PRAGMA foreign_keys=ON')
     await enableWal(db)
     await sides()
     let charts: ChartStore | undefined
     if (purpose !== 'journal') {
-      await importCharts(db, directory)
-      migrateBooks(db)
       charts = new purpose.ChartStore(db)
     }
     lease?.check()
@@ -177,17 +120,27 @@ class ProfileDatabase {
       this.lease?.close()
     }
   }
-  withJournalSnapshot<T>(scope: string, consume: (bytes: Buffer | null, version: number) => T): T {
+  private check() {
+    this.lease?.check()
+    checkFormat(
+      this.db.pragma('schema_version', { simple: true }) === this.schemaVersion &&
+        this.db.pragma('application_id', { simple: true }) === investmentId &&
+        this.db.pragma('user_version', { simple: true }) === formats.investment
+    )
+  }
+  processingTransaction<T>(write: boolean, action: (db: Database) => T): T {
     checkFormat(this.lease)
-    this.lease.check()
-    this.db.exec('BEGIN')
+    this.db.exec(write ? 'BEGIN IMMEDIATE' : 'BEGIN')
     try {
-      const row = this.run({ id: 0, op: 'read', family: 'journal', scope }).row
-      checkFormat(row)
-      this.lease?.check()
-      return consume(row.body ? Buffer.from(row.body) : null, row.version)
+      this.check()
+      const result = action(this.db)
+      this.check()
+      this.db.exec('COMMIT')
+      return result
     } finally {
-      this.db.exec('ROLLBACK')
+      if (this.db.isTransaction) {
+        this.db.exec('ROLLBACK')
+      }
     }
   }
   private version({ family, scope }: Row) {
@@ -196,19 +149,10 @@ class ProfileDatabase {
         ?.version ?? 0
     )
   }
-  run(
-    request: Exclude<Request, { op: 'close' | 'lens' }>,
-    live?: () => void,
-    archive?: ReadonlyMap<string, Buffer>
-  ): Reply {
+  run(request: Exclude<Request, { op: 'close' | 'lens' }>, live?: () => void): Reply {
     const { id } = request
     const check = () => {
-      this.lease?.check()
-      checkFormat(
-        this.db.pragma('schema_version', { simple: true }) === this.schemaVersion &&
-          this.db.pragma('application_id', { simple: true }) === 0x4c505354 &&
-          this.db.pragma('user_version', { simple: true }) === 1
-      )
+      this.check()
       live?.()
       if (request.cancelled && Atomics.load(request.cancelled, 0)) {
         throw new Error('denied')
@@ -245,6 +189,7 @@ class ProfileDatabase {
     }
     const { db } = this
     const { family } = request
+    checkFormat(recordFamilies.includes(family))
     if (request.op === 'read') {
       const row = db
         .prepare('SELECT version,body FROM records WHERE family=? AND scope=?')
@@ -256,6 +201,7 @@ class ProfileDatabase {
       return { id, row: { version: Number(row.version), body: row.body } }
     }
     const { body, expected, guard } = request
+    checkFormat(!guard || recordFamilies.includes(guard.family))
     checkFormat(body.length <= 32 * 1024 * 1024)
     db.exec('BEGIN IMMEDIATE')
     try {
@@ -263,20 +209,6 @@ class ProfileDatabase {
         throw new Error('conflict')
       }
       const version = expected + 1
-      if (archive?.size) {
-        checkFormat(family === 'journal')
-        const insert = db.prepare("INSERT OR REPLACE INTO records VALUES ('journal',?,1,?)")
-        for (const [key, bytes] of archive) {
-          insert.run(key, bytes)
-        }
-      }
-      if (request.legacy) {
-        db.prepare('INSERT INTO imports VALUES (?,?,?)').run(
-          family,
-          scope,
-          createHash('sha256').update(body).digest('hex')
-        )
-      }
       db.prepare('INSERT OR REPLACE INTO records VALUES (?,?,?,?)').run(
         family,
         scope,

@@ -1,3 +1,4 @@
+import formats from '../../../shared/loupist/upgrade/formats.json'
 import type Database from '../../sqlite/sync-database'
 import type { SqliteRow } from '../../sqlite/sqlite-statement'
 import { checkFormat, initializeFormat } from '../sqlite-format'
@@ -68,8 +69,10 @@ function verify(db: Database, present: ReadonlySet<string>) {
   }
 }
 
-export function initializeCache(db: Database) {
+export function initializeCache(db: Database, maintenance = false) {
   initializeFormat(db, {
+    version: formats.assetCache,
+    maintenance,
     application: 0x41494546, // Stable cache application ID
     schema,
     verify

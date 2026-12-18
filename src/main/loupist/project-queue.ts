@@ -1,3 +1,4 @@
+import { admitWork } from './updates/drain'
 import { requireThat } from './contract'
 
 type Turn<Meta> = {
@@ -16,6 +17,15 @@ export class ProjectQueue<Meta = void> {
   }
 
   async run<T>(owner: string, signal: AbortSignal, task: () => Promise<T>, meta: Meta): Promise<T> {
+    return admitWork(() => this.enqueue(owner, signal, task, meta))
+  }
+
+  private async enqueue<T>(
+    owner: string,
+    signal: AbortSignal,
+    task: () => Promise<T>,
+    meta: Meta
+  ): Promise<T> {
     signal.throwIfAborted()
     const queue = this.projects.get(owner) ?? []
     requireThat(queue.length < this.limit, 'queue_unavailable')

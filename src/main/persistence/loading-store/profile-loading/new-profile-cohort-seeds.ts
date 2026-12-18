@@ -1,4 +1,5 @@
 import { homedir } from 'node:os'
+import { DEFAULT_ON_STATUS_BAR_FLAGS } from '../../../../shared/status-bar/status-bar-defaults'
 import { NEW_PROFILE_CHAT_UI_LAUNCH_TIP_AUDIENCE } from '../../../../shared/feature-education/chat-ui-launch-tip-audience'
 import { getDefaultPersistedState } from '../../../../shared/orca-profiles/constants'
 import type { PersistedState } from '../../../../shared/orca-profiles/persisted-state-types'
@@ -45,6 +46,7 @@ export const EXISTING_PROFILE_ON_COHORT_KEYS = [
 export const ONE_SHOT_MIGRATION_MARKERS = {
   settings: { terminalMacOptionAsAltMigrated: true },
   ui: {
+    ...DEFAULT_ON_STATUS_BAR_FLAGS,
     _sortBySmartMigrated: true,
     _inlineAgentsDefaultedForAllUsers: true,
     _expandedWorktreeCardPropertiesDefaulted: true,

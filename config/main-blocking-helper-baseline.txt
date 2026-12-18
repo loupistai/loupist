@@ -645,7 +645,7 @@
 1 src/main/ipc/wsl/wsl-move-worktree-repair-handler.ts # runWslProcess for git worktree repair, once per user click on Repair (wsl.exe path lookup is cached)
 8 src/main/jcode/hook-service.ts
 1 src/main/jsonl-rpc/agent-connection.ts
-10 src/main/keybindings/keybinding-file.ts
+8 src/main/keybindings/keybinding-file.ts
 4 src/main/keybindings/keybinding-service.ts
 6 src/main/kimi/hook-service.ts
 8 src/main/kiro/hook-service.ts

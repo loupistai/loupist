@@ -1,3 +1,4 @@
+import { upgradeExecution } from './upgrade/investment'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -70,10 +71,11 @@ test('a full disk rolls back adoption and retry replays the same pending run and
   )
   const before = readFileSync(file)
   db.exec(`PRAGMA max_page_count=${Number(db.pragma('page_count', { simple: true })) + 3}`)
-  expect(() => initializeExecution(db, (value) => runReceipt.parse(value))).toThrow()
+  expect(() => initializeExecution(db, (value) => runReceipt.parse(value), true)).toThrow()
   db.close()
   expect(readFileSync(file).equals(before)).toBe(true)
-  new Receipts(file).close()
+  refused()
+  upgradeExecution(file)
   const store = new Receipts(file)
   try {
     const result = applyReceiptRequest(store, {
@@ -103,6 +105,7 @@ test('accepts a stopped initial installer, refuses damage once marked', () => {
   const db = new Database(file)
   db.exec(runs)
   db.close()
+  upgradeExecution(file)
   const store = new Receipts(file)
   store.transaction((db) => db.exec('DROP TABLE knowledge_resolution_versions'))
   store.close()
@@ -143,7 +146,16 @@ test('a concurrent first open waits for the original writer to commit its header
   const writer = new Database(file)
   try {
     writer.exec('BEGIN IMMEDIATE')
-    writer.exec(runs)
+    writer.exec('PRAGMA application_id=0x41494552; PRAGMA user_version=1')
+    const sample = join(dir, 'template.db')
+    new Receipts(sample).close()
+    const template = new Database(sample)
+    for (const row of template
+      .prepare('SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL')
+      .iterate()) {
+      writer.exec(String(row.sql))
+    }
+    template.close()
     expect(readFileSync(file).length).toBe(0)
     expect(existsSync(`${file}-journal`)).toBe(true)
     const pending = openAfterCreation(file, () => new Receipts(file))

@@ -1,0 +1,122 @@
+import { randomUUID } from 'node:crypto'
+import { readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, it } from 'vitest'
+import Database from '../../sqlite/sync-database'
+import { key } from '../contract'
+import { preventReplay, readReceipt, readSettings } from '../processing/store'
+import { connect } from '../storage/database'
+import { workerDirectory } from '../worker-directory.test-fixture'
+import { createInvestmentV1 } from './investment.test-fixture'
+import { upgradeInvestment } from './investment'
+
+it('keeps archived proposal placeholders separate from preferences and preserves all explicit session opt-outs', async () => {
+  const directory = workerDirectory('loupist-processing-')
+  const path = join(directory, 'loupist.sqlite')
+  const owner = 'a'.repeat(64)
+  const second = 'b'.repeat(64)
+  const record = {
+    requestId: randomUUID(),
+    runId: randomUUID(),
+    digest: owner,
+    caller: owner,
+    revision: second,
+    status: 'completed',
+    closed: true,
+    proposal: owner
+  }
+  const previous = randomUUID()
+  const failed = randomUUID()
+  const sessions = Object.fromEntries(Array.from({ length: 550 }, () => [randomUUID(), false]))
+  const settings = (owner: string, preference: string | null, receipts: unknown[]) => {
+    const json = JSON.stringify({ version: 2, owner, generation: 8, preference, receipts })
+    return Buffer.from(key('processing.settings', json) + json)
+  }
+  try {
+    const db = createInvestmentV1(path)
+    try {
+      const put = db.prepare("INSERT INTO records VALUES('journal',?,1,?)")
+      put.run(owner, settings(owner, 'auto', []))
+      put.run(second, settings(second, null, []))
+      put.run(key('processing.request.index', owner, record.requestId), Buffer.from(record.runId))
+      put.run(key('processing.run.index', owner, record.runId), settings(owner, null, [record]))
+      put.run(key('processing.request.index', owner, previous), Buffer.from(failed))
+      put.run(key('processing.run.index', owner, failed), Buffer.from('failed'))
+      db.prepare("INSERT INTO records VALUES('chat_knowledge','workspace',7,?)").run(
+        Buffer.from(JSON.stringify({ defaultEnabled: false, worldReuseScope: owner, sessions }))
+      )
+      db.prepare("INSERT INTO changes VALUES(123,'chat_knowledge','workspace',7)").run()
+    } finally {
+      db.close()
+    }
+    await expect(connect(directory)).rejects.toThrow('Unsupported or damaged database')
+    upgradeInvestment(path)
+    const after = readFileSync(path)
+    upgradeInvestment(path)
+    expect(readFileSync(path).equals(after)).toBe(true)
+    const target = new Database(path, { readonly: true })
+    try {
+      expect(readSettings(target, owner)).toMatchObject({
+        mode: 'unset',
+        backgroundGrant: false,
+        preference: null
+      })
+      expect(readSettings(target, second)).toMatchObject({
+        mode: 'chat',
+        backgroundGrant: false,
+        preference: null
+      })
+      expect(readReceipt(target, owner, record.runId)).toEqual(record)
+      expect(() => preventReplay(target, owner, previous, randomUUID())).toThrow('conflict')
+      expect(() => preventReplay(target, owner, randomUUID(), failed)).toThrow('conflict')
+      expect(() => preventReplay(target, second, previous, failed)).not.toThrow()
+      expect(
+        target
+          .prepare(
+            "SELECT version,CAST(body AS TEXT) AS contents FROM records WHERE family='chat_knowledge'"
+          )
+          .get()
+      ).toEqual({ version: 8, contents: JSON.stringify({ defaultEnabled: false, sessions }) })
+      expect(target.prepare('SELECT cursor,version FROM changes ORDER BY cursor').all()).toEqual([
+        { cursor: 123, version: 7 },
+        { cursor: 124, version: 8 }
+      ])
+    } finally {
+      target.close()
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+it('rolls back schema and record changes when a processing envelope has the wrong owner', () => {
+  const directory = workerDirectory('loupist-invalid-')
+  const path = join(directory, 'loupist.sqlite')
+  try {
+    const db = createInvestmentV1(path)
+    try {
+      const json = JSON.stringify({
+        version: 2,
+        owner: 'a'.repeat(64),
+        generation: 1,
+        preference: null,
+        receipts: []
+      })
+      db.prepare("INSERT INTO records VALUES('journal',?,1,?)").run(
+        'b'.repeat(64),
+        Buffer.from(key('processing.settings', json) + json)
+      )
+      db.prepare("INSERT INTO records VALUES('watch',?,1,?)").run(
+        'b'.repeat(64),
+        Buffer.from(JSON.stringify({ formatVersion: 1, scope: 'b'.repeat(64), rows: [] }))
+      )
+    } finally {
+      db.close()
+    }
+    const before = readFileSync(path)
+    expect(() => upgradeInvestment(path)).toThrow('Unsupported or damaged database')
+    expect(readFileSync(path).equals(before)).toBe(true)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})

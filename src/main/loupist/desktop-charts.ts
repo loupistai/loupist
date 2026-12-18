@@ -1,3 +1,4 @@
+import { admitWork } from './updates/drain'
 import { randomUUID } from 'node:crypto'
 import { workspaceObjectPlacement, type ChartPlacement } from '../../shared/chart-placement'
 import { translateMain } from '../i18n/main-i18n'
@@ -207,10 +208,12 @@ export function bindDesktopCharts(
     }
     return { ...result, scopeKey: scope }
   }
-  const removeCharts = registerChartControl((request) => chart(request, 'agent', () => true))
+  const removeCharts = registerChartControl((request) =>
+    admitWork(() => chart(request, 'agent', () => true))
+  )
   ipcMain.handle('assets:chart', (event, input: unknown) => {
     requireThat(trusted(event), 'Untrusted renderer')
-    return chart(ChartParams.parse(input), 'user', () => trusted(event))
+    return admitWork(() => chart(ChartParams.parse(input), 'user', () => trusted(event)))
   })
 
   return () => {

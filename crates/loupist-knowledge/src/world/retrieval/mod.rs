@@ -6,9 +6,10 @@ mod search;
 mod tests;
 
 use crate::{
+    access::{self, Audience},
     belief::{AuthorityTier, TaintClass, Trust},
     digest,
-    journal::{parse_pin, revision_access, Visibility},
+    journal::parse_pin,
     scope::Session,
     Error, ObservationRecord, Result,
 };
@@ -107,7 +108,7 @@ enum Origin {
 }
 
 struct Fact {
-    legacy_private: bool,
+    can_review: bool,
     promoted: bool,
     span: String,
     citation: Citation,
@@ -138,16 +139,16 @@ enum Reader {
 }
 
 impl Reader {
-    fn origins(&self, visibility: Visibility, trust: Trust) -> Option<BTreeSet<Origin>> {
+    fn origins(&self, visibility: Audience, trust: Trust) -> Option<BTreeSet<Origin>> {
         match visibility {
-            Visibility::ChatAuthored => {
+            Audience::Project => {
                 if *self != Self::Public {
                     Some(BTreeSet::from([Origin::ChatAuthored]))
                 } else {
                     None
                 }
             }
-            Visibility::Private if *self != Self::Desktop => None,
+            Audience::Desktop if *self != Self::Desktop => None,
             _ => Some(trust.origins.into_iter().map(Origin::Source).collect()),
         }
     }
@@ -282,13 +283,12 @@ impl Cut {
             let previous: Option<String> = row.get(2)?;
             let body: String = row.get(4)?;
             let checksum: String = row.get(5)?;
-            if seq != count || digest(body.as_bytes()) != checksum {
+            if seq != count {
                 return Err(Error::Storage);
             }
-            let change: Value = serde_json::from_str(&body).map_err(|_| Error::Storage)?;
-            if change["author"] != s.ctx.viewer_id {
-                return Err(Error::Denied);
-            }
+            let stored = Trust::stored(row.get::<_, Option<String>>(6)?.as_deref(), row.get(7)?);
+            let (change, access) =
+                access::read(s, &self.destination, seq, &body, &checksum, stored)?;
             if self.reader == Reader::Desktop {
                 if let Some(raw) = change["importSource"].as_str() {
                     batch = crate::ingest::SourceRows::read(raw)
@@ -321,7 +321,6 @@ impl Cut {
             // An inaccessible successor must still shadow the old assertion.
             heads.remove(&root);
             restricted.remove(&root);
-            let stored = Trust::stored(row.get::<_, Option<String>>(6)?.as_deref(), row.get(7)?);
             let pin = parse_pin(&change["pin"])?;
             if pin.object.revision != revision
                 || pin.object.author_route(pin.selection)? != pin.route_id
@@ -334,9 +333,8 @@ impl Cut {
                 Err(Error::Denied | Error::Missing | Error::Unavailable) => continue,
                 Err(e) => return Err(e),
             }
-            let access = revision_access(&change, stored, s.stored_trust(&pin.object)?);
             let rank = access.trust.rank;
-            let Some(origins) = self.reader.origins(access.visibility, access.trust) else {
+            let Some(origins) = self.reader.origins(access.audience, access.trust) else {
                 if self.reader == Reader::Public {
                     restricted.insert(
                         root,
@@ -421,7 +419,7 @@ impl Cut {
                     Fact {
                         origins,
                         rank,
-                        legacy_private: access.legacy_private
+                        can_review: access.can_review
                             && self.as_of.is_none()
                             && self.valid_at.is_none(),
                         promoted: change["promoted"] == true,

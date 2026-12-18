@@ -1,12 +1,13 @@
-// Schema 3 requires explicit automation storage metadata even when history is empty.
+import formats from '../../../../shared/loupist/upgrade/formats.json'
 
 import {
   PROFILE_STATE_AUTOMATION_RUNS_META_TABLE,
   PROFILE_STATE_AUTOMATION_RUNS_TABLE
 } from '../automation-runs/profile-state-automation-runs-model'
 
-export const PROFILE_STATE_DATABASE_SCHEMA_VERSION = 3
-export const PROFILE_STATE_DOCUMENT_VERSION = 1
+export const PROFILE_STATE_DATABASE_SCHEMA_VERSION = formats.core
+export const PROFILE_STATE_DOCUMENT_VERSION = formats.coreDocument
+export const PROFILE_STATE_GENERATION = String(formats.generation)
 
 export const PROFILE_STATE_META_PROFILE_ID = 'profile_id'
 export const PROFILE_STATE_META_REVISION = 'revision'

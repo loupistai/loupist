@@ -1,3 +1,4 @@
+import { admitWork } from './updates/drain'
 import { programView, readPrograms, type StoredProgram } from './program-view'
 import { randomUUID } from 'node:crypto'
 import { win32 } from 'node:path'
@@ -194,11 +195,12 @@ export function localPrograms(
     }
   }
   return {
-    restore: (owner: Owner) => enqueue(owner.scope, () => runtime.restore(owner)),
+    busy: () => queues.size > 0 || runtime.busy(),
+    restore: (owner: Owner) => admitWork(() => enqueue(owner.scope, () => runtime.restore(owner))),
     request: (owner: Owner, req: ProgramRequest) =>
-      enqueue(owner.scope, () => dispatch(owner, req)),
+      admitWork(() => enqueue(owner.scope, () => dispatch(owner, req))),
     control: (owner: Owner, req: ProgramControl, confirm: () => void) =>
-      enqueue(owner.scope, () => dispatch(owner, req, confirm)),
+      admitWork(() => enqueue(owner.scope, () => dispatch(owner, req, confirm))),
     tick: runtime.tick,
     async close() {
       closed = true

@@ -13,6 +13,7 @@ import {
   studyVisible,
   createStudy,
   normalizeStudies,
+  savedStudies,
   patchStudy,
   studySpec,
   type StudyInstance
@@ -82,9 +83,9 @@ export function paneLayout(input: ChartLayout, studies: StudyInstance[]): ChartL
 }
 
 export function normalizeLayout<T extends ChartView>(view: T): T {
-  const layoutRevision = view.layoutRevision ?? 0
+  const layoutRevision = view.layoutRevision
   requireThat(Number.isSafeInteger(layoutRevision) && layoutRevision >= 0, 'Invalid chart layout')
-  const studies = normalizeStudies(view.studies)
+  const studies = savedStudies(view.studies)
   return {
     ...view,
     layoutRevision,
@@ -260,7 +261,7 @@ export function readTemplates(db: Database, scope: string): Templates {
       typeof name === 'string' && name.length <= 64 && (author === 'agent' || author === 'user'),
       'Invalid chart layout'
     )
-    const normalized = normalizeStudies(studies)
+    const normalized = savedStudies(studies)
     return { name, author, studies: normalized, layout: layout && paneLayout(layout, normalized) }
   })
   return { templates, templateVersion: Number(row.version) }

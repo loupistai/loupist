@@ -106,6 +106,10 @@ export class KnowledgeFailure extends Error {
     code:
       | 'invalid'
       | 'denied'
+      | 'upgrade_required'
+      | 'newer_data'
+      | 'recovery_required'
+      | 'upgrade_in_progress'
       | 'unsupported'
       | 'missing'
       | 'entity_not_found'

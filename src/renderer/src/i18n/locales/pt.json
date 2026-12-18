@@ -29699,6 +29699,23 @@
       "publicationNeedsHardLinks": "Este local precisa oferecer suporte a links físicos, e o Orca precisa de permissão para criá-los.",
       "publicationMoveData": "Feche o Orca e o orcad antes de verificar as permissões da pasta ou mover todo o diretório de dados do Orca para um sistema de arquivos local gravável que ofereça suporte a links físicos, como APFS, NTFS ou ext4.",
       "publicationKeepFiles": "Mantenha o diretório original e todos os arquivos de recuperação."
+    },
+    "upgrade": {
+      "title": "Atualizando seus dados do Loupist",
+      "backup": "Salvando uma cópia de recuperação…",
+      "restore": "Restaurando os arquivos anteriores…",
+      "prepare": "Preparando seus arquivos…",
+      "finish": "Concluindo a atualização…",
+      "quit": "Sair",
+      "retry": "Tentar novamente",
+      "undo": "Desfazer a atualização incompleta",
+      "newer": "Estes arquivos exigem uma versão mais recente do Loupist.",
+      "failed": "O Loupist não conseguiu concluir a atualização dos seus arquivos.",
+      "reopen": "Abra os arquivos com a versão que os salvou ou com uma versão posterior.",
+      "guidance": "Verifique o espaço livre e feche as outras instâncias do Loupist antes de tentar novamente. Mantenha a pasta do perfil e os arquivos de recuperação juntos.",
+      "share": "Permitir que todos os espaços de trabalho deste perfil vejam suas carteiras?",
+      "portfolios": "O Loupist reunirá as carteiras e propostas anteriores neste perfil. Saia para mantê-las privadas e pausar a atualização.",
+      "allow": "Permitir e continuar"
     }
   },
   "startupFailure": {
@@ -35811,6 +35828,10 @@
     "pairing": {
       "repair": "Se esse era seu cliente, emparelhe-o novamente em Configurações → Servidores Orca Remotos.",
       "openServers": "Abrir configurações do servidor"
+    },
+    "updates": {
+      "deferred": "A reinicialização foi pausada. Conclua as tarefas em andamento e salve seu trabalho antes de tentar novamente.",
+      "uncertain": "O Loupist não conseguiu confirmar a atualização. Ela pode ser instalada quando você sair. Salve seu trabalho primeiro."
     }
   },
   "investment": {
@@ -35846,7 +35867,8 @@
       "chat": "Agente do chat",
       "unsetHint": "O agente do chat salva fatos diretamente e pode sugerir um modelo dedicado.",
       "chatHint": "O agente do chat salva fatos diretamente, sem lembretes.",
-      "connect": "Conecte uma conta para escolher um modelo dedicado."
+      "connect": "Conecte uma conta para escolher um modelo dedicado.",
+      "approveBackground": "Selecione um modelo novamente para que as conversas com o Knowledge ativado possam enviar trechos para ele e salvar fatos automaticamente. Pode haver cobrança."
     },
     "knowledgeHub": {
       "chatKnowledgeLabel": "Usar o Knowledge nas conversas",

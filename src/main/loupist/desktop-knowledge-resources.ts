@@ -23,6 +23,10 @@ export async function desktopKnowledgeResources(state: typeof mainProcessState) 
       (await realpath(directory)) === directory,
     'denied'
   )
+  return { profileId, directory, ...(await desktopKnowledgeAddon()) }
+}
+
+export async function desktopKnowledgeAddon() {
   const resources = process.resourcesPath
   const archive = join(resources, 'app.asar')
   const addonPath = app.isPackaged
@@ -50,5 +54,5 @@ export async function desktopKnowledgeResources(state: typeof mainProcessState) 
       /^[a-f0-9]{64}$/.test(metadata.loupistKnowledgeSha256),
     'unavailable'
   )
-  return { profileId, directory, addonPath, addonSha256: metadata.loupistKnowledgeSha256 }
+  return { addonPath, addonSha256: metadata.loupistKnowledgeSha256 }
 }

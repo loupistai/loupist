@@ -38,7 +38,7 @@ export type JournalOperation =
       }
     }
   | { kind: 'page'; after: number; generation?: number }
-  | { kind: 'import'; source: string; digest: string }
+  | { kind: 'create' }
   | {
       kind: 'commit'
       chat?: boolean
@@ -46,7 +46,7 @@ export type JournalOperation =
       restricted: boolean
       generation: number
       stamp: string
-      change: Omit<Change, 'pin' | 'chatAuthored' | 'legacyPrivate' | 'promoted'>
+      change: Omit<Change, 'pin' | 'audience' | 'canReview' | 'promoted'>
       fingerprint: string
       capture?: {
         object: PassagePin['object']

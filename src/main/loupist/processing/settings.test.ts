@@ -6,7 +6,9 @@ import { Worker } from 'node:worker_threads'
 import { build } from 'esbuild'
 import { expect, it } from 'vitest'
 import { workerDirectory } from '../worker-directory.test-fixture'
-import { connect } from '../storage/database'
+import Database from '../../sqlite/sync-database'
+import { createInvestmentV1 } from '../upgrade/investment.test-fixture'
+import { upgradeInvestment } from '../upgrade/investment'
 import { key } from '../contract'
 import type { Identity } from '../knowledge-boundary'
 import { sourceRevision, verifyProposal } from '../world/proposal'
@@ -49,20 +51,19 @@ it('compacts a full extraction journal without losing replay protection or unrev
     status: 'failed'
   }))
   const json = JSON.stringify({ version: 1, owner, generation: 2, preference, receipts })
-  const row = { id: 0, family: 'journal' as const, scope: owner }
+  const path = join(directory, 'loupist.sqlite')
   let worker: Worker | undefined
   try {
-    const db = await connect(directory)
+    const db = createInvestmentV1(path)
     try {
-      db.run({
-        ...row,
-        op: 'write',
-        expected: 0,
-        body: Buffer.from(key('processing.settings', json) + json)
-      })
+      db.prepare("INSERT INTO records VALUES('journal',?,1,?)").run(
+        owner,
+        Buffer.from(key('processing.settings', json) + json)
+      )
     } finally {
       db.close()
     }
+    upgradeInvestment(path)
     const outfile = join(directory, 'settings.cjs')
     await build({
       entryPoints: [join(__dirname, 'settings.ts')],
@@ -100,6 +101,7 @@ it('compacts a full extraction journal without losing replay protection or unrev
     const labels = { from: 'X', relation: 'makes', to: 'Y' }
     const head = 'b'.repeat(64)
     const initial = await turn({ op: 'read' })
+    expect(initial).toMatchObject({ mode: 'model', backgroundGrant: false, preference })
     const inputRevision = processingRevision(initial, stamp)
     const reserve = async () => {
       const runId = randomUUID()
@@ -154,11 +156,13 @@ it('compacts a full extraction journal without losing replay protection or unrev
         turn({ op: 'reserve', runId: randomUUID(), requestId, digest: stamp, revision })
       ).rejects.toThrow('conflict')
     }
-    await turn({ op: 'configure', revision, preference })
+    expect(
+      (await turn({ op: 'configure', mode: 'model', revision, preference })).backgroundGrant
+    ).toBe(true)
     expect((await turn(lookup, fresh)).selected).toBeUndefined()
-    const check = await connect(directory)
+    const check = new Database(path, { readonly: true })
     try {
-      expect(check.run({ ...row, op: 'read' }).row?.body?.byteLength).toBeLessThan(2048)
+      expect(check.prepare('SELECT count(*) AS n FROM processing_receipts').get()?.n).toBe(1026)
     } finally {
       check.close()
     }

@@ -1,4 +1,3 @@
-import { applyDefaultOnStatusBarItems } from '../../../../shared/status-bar/status-bar-defaults'
 import { withoutTeammateViewActivityMarkSeeds } from '../../../../shared/agent-status/activity-marks/activity-mark-seeds'
 import { normalizeGitGraphFilters } from '../../../../shared/git/history/git-graph-filters'
 import { resolveStatusBarCompactChangeNoticeDismissed } from '../../../../shared/status-bar/status-bar-compact-change-notice'
@@ -12,7 +11,7 @@ import {
 } from '../../../../shared/worktree/row-display/card-properties'
 import { isExistingPersistedProfile } from '../../../../shared/sidebar-list/sections/project-order-manual-default-notice'
 import { resolveUsagePercentageDisplayChangeNoticeDismissed } from '../../../../shared/status-bar/usage-percentage-display-change-notice'
-import { normalizePersistedWorkspaceStatuses } from '../../../../shared/workspace/status/workspace-statuses'
+import { normalizeWorkspaceStatuses } from '../../../../shared/workspace/status/workspace-statuses'
 import {
   normalizeNotificationsMutedByWorktree,
   normalizeRightSidebarExplorerView,
@@ -45,9 +44,6 @@ export function normalizeLoadedUiState(
   if (parsed.ui?._explorerDisplayRootMigrated !== true) {
     markNeedsSave()
   }
-  const rawSort = parsed.ui?.sortBy
-  const sort = normalizeSortBy(rawSort)
-  const migrate = !parsed.ui?._sortBySmartMigrated && rawSort === 'recent'
   const rightSidebarOpen =
     typeof parsed.ui?.rightSidebarOpen === 'boolean'
       ? parsed.ui.rightSidebarOpen
@@ -55,30 +51,6 @@ export function normalizeLoadedUiState(
         ? parsed.settings.rightSidebarOpenByDefault
         : defaults.ui.rightSidebarOpen
   if (typeof parsed.ui?.rightSidebarOpen !== 'boolean') {
-    markNeedsSave()
-  }
-  const workspaceStatusesDefaultOrderMigrated =
-    parsed.ui?._workspaceStatusesDefaultOrderMigrated === true
-  // Repair only the exact former status order, once; preserve user reorders.
-  const workspaceStatusesReorderedDefaultRepaired =
-    parsed.ui?._workspaceStatusesReorderedDefaultRepaired === true
-  // Preserve customized labels, colors, icons and ordering.
-  const workspaceStatusesDefaultWorkflowMigrated =
-    parsed.ui?._workspaceStatusesDefaultWorkflowMigrated === true
-  // Separate the visual migration guard so later choices of legacy visuals survive.
-  const workspaceStatusesDefaultVisualsMigrated =
-    parsed.ui?._workspaceStatusesDefaultVisualsMigrated === true
-  const workspaceStatuses = normalizePersistedWorkspaceStatuses(parsed.ui?.workspaceStatuses, {
-    migrateDefaultWorkflowStatuses: !workspaceStatusesDefaultWorkflowMigrated,
-    repairReorderedDefaultStatuses: !workspaceStatusesReorderedDefaultRepaired,
-    migrateLegacyDefaultStatusVisuals: !workspaceStatusesDefaultVisualsMigrated
-  })
-  if (
-    !workspaceStatusesDefaultOrderMigrated ||
-    !workspaceStatusesReorderedDefaultRepaired ||
-    !workspaceStatusesDefaultWorkflowMigrated ||
-    !workspaceStatusesDefaultVisualsMigrated
-  ) {
     markNeedsSave()
   }
   const rawCardProps = parsed.ui?.worktreeCardProperties
@@ -151,16 +123,8 @@ export function normalizeLoadedUiState(
     markNeedsSave()
   }
   const rawExplorerView = parsed.ui?.rightSidebarExplorerView
-  const rightSidebarExplorerView = normalizeRightSidebarExplorerView(
-    rawExplorerView,
-    parsed.ui?.rightSidebarTab
-  )
-  // Persist raw legacy Search-view repair before defaults hide its original shape.
-  if (
-    rawExplorerView === undefined
-      ? rightSidebarExplorerView !== defaults.ui.rightSidebarExplorerView
-      : rawExplorerView !== rightSidebarExplorerView
-  ) {
+  const rightSidebarExplorerView = normalizeRightSidebarExplorerView(rawExplorerView)
+  if (rawExplorerView !== undefined && rawExplorerView !== rightSidebarExplorerView) {
     markNeedsSave()
   }
   const setupGuideSidebarDismissed = resolveSetupGuideSidebarDismissedOnLoad(
@@ -204,11 +168,6 @@ export function normalizeLoadedUiState(
   ) {
     markNeedsSave()
   }
-  // Why here: a headless serve never runs the renderer, and its usage fetches read this list.
-  const statusBarDefaultOn = applyDefaultOnStatusBarItems(parsed.ui)
-  if (statusBarDefaultOn.needsSave) {
-    markNeedsSave()
-  }
   const cleanedActivityMarkSeeds = withoutTeammateViewActivityMarkSeeds(
     parsed.ui?.activityMarkSeeds
   )
@@ -239,7 +198,7 @@ export function normalizeLoadedUiState(
       parsed.ui?.setupGuideBrowserMilestoneLegacyComplete === true,
     // Persist pending notices before windows exist so a crash cannot discard them.
     osc52ClipboardDefaultOnNoticePending: osc52ClipboardNoticePending,
-    sortBy: migrate ? ('smart' as const) : sort,
+    sortBy: normalizeSortBy(parsed.ui?.sortBy),
     _explorerDisplayRootMigrated: true,
     explorerDisplayRootByWorktree,
     gitGraphFiltersByWorktree: normalizeGitGraphFilters(parsed.ui?.gitGraphFiltersByWorktree),
@@ -247,7 +206,7 @@ export function normalizeLoadedUiState(
     notificationsMutedByWorktree: normalizeNotificationsMutedByWorktree(
       parsed.ui?.notificationsMutedByWorktree
     ),
-    workspaceStatuses,
+    workspaceStatuses: normalizeWorkspaceStatuses(parsed.ui?.workspaceStatuses),
     _workspaceStatusesDefaultOrderMigrated: true,
     _workspaceStatusesReorderedDefaultRepaired: true,
     _workspaceStatusesDefaultWorkflowMigrated: true,
@@ -255,9 +214,6 @@ export function normalizeLoadedUiState(
     ...(migratedCardProps !== undefined ? { worktreeCardProperties: migratedCardProps } : {}),
     // Keep the old marker for rollback builds; the new marker gates migration.
     _inlineAgentsDefaultedForExperiment: true,
-    ...ONE_SHOT_MIGRATION_MARKERS.ui,
-    ...(statusBarDefaultOn.needsSave
-      ? { statusBarItems: statusBarDefaultOn.items, ...statusBarDefaultOn.flags }
-      : {})
+    ...ONE_SHOT_MIGRATION_MARKERS.ui
   }
 }

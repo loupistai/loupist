@@ -29679,6 +29679,23 @@
       "publicationNeedsHardLinks": "Cet emplacement doit prendre en charge les liens physiques, et Orca doit avoir l'autorisation de les créer.",
       "publicationMoveData": "Fermez Orca et orcad avant de vérifier les autorisations du dossier ou de déplacer tout le répertoire de données d'Orca vers un système de fichiers local accessible en écriture et prenant en charge les liens physiques, comme APFS, NTFS ou ext4.",
       "publicationKeepFiles": "Conservez le répertoire d'origine et tous les fichiers de récupération."
+    },
+    "upgrade": {
+      "title": "Mise à niveau de vos données Loupist",
+      "backup": "Enregistrement d’une copie de récupération…",
+      "restore": "Restauration des fichiers précédents…",
+      "prepare": "Préparation de vos fichiers…",
+      "finish": "Finalisation de la mise à niveau…",
+      "quit": "Quitter",
+      "retry": "Réessayer",
+      "undo": "Annuler la mise à niveau inachevée",
+      "newer": "Ces fichiers nécessitent une version plus récente de Loupist.",
+      "failed": "Loupist n’a pas pu terminer la mise à niveau de vos fichiers.",
+      "reopen": "Ouvrez-les avec la version qui les a enregistrés ou une version ultérieure.",
+      "guidance": "Vérifiez l’espace libre et fermez les autres instances de Loupist avant de réessayer. Conservez le dossier de votre profil et ses fichiers de récupération au même endroit.",
+      "share": "Autoriser tous les espaces de travail de ce profil à voir ses portefeuilles ?",
+      "portfolios": "Loupist regroupera les anciens portefeuilles et les propositions dans ce profil. Quittez pour les garder privés et suspendre la mise à niveau.",
+      "allow": "Autoriser et continuer"
     }
   },
   "startupFailure": {
@@ -35806,6 +35823,10 @@
     "pairing": {
       "repair": "S’il s’agissait de votre client, associez-le à nouveau dans Paramètres → Serveurs Orca distants.",
       "openServers": "Ouvrir les paramètres du serveur"
+    },
+    "updates": {
+      "deferred": "Le redémarrage a été suspendu. Terminez les tâches en cours et enregistrez votre travail avant de réessayer.",
+      "uncertain": "Loupist n’a pas pu confirmer la mise à jour. Elle pourrait s’installer lorsque vous quitterez l’application. Enregistrez d’abord votre travail."
     }
   },
   "investment": {
@@ -35841,7 +35862,8 @@
       "chat": "Agent de discussion",
       "unsetHint": "L’agent de discussion enregistre les faits directement et peut suggérer un modèle dédié.",
       "chatHint": "L’agent de discussion enregistre les faits directement, sans rappel.",
-      "connect": "Connectez un compte pour choisir un modèle dédié."
+      "connect": "Connectez un compte pour choisir un modèle dédié.",
+      "approveBackground": "Sélectionnez à nouveau un modèle pour que les discussions où Knowledge est activé puissent lui envoyer des extraits et enregistrer des faits automatiquement. Des frais peuvent s’appliquer."
     },
     "knowledgeHub": {
       "chatKnowledgeLabel": "Utiliser Knowledge dans les discussions",

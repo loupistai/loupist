@@ -13,15 +13,10 @@ function isValidSessionOverrideKey(value: string): boolean {
   return !FORBIDDEN_SESSION_KEYS.has(value) && isOrcaSessionId(value)
 }
 
-const ChatKnowledgeWorkspaceRecordSchema = lazyZodSchema(() =>
+export const ChatKnowledgeWorkspaceRecordSchema = lazyZodSchema(() =>
   z
     .object({
       defaultEnabled: z.boolean(),
-      // Read legacy records without carrying the retired setting into new writes.
-      worldReuseScope: z
-        .string()
-        .regex(/^[a-f0-9]{64}$/)
-        .optional(),
       sessions: z.record(
         z.string().refine(isValidSessionOverrideKey, 'invalid_session_id'),
         z.boolean()

@@ -168,6 +168,14 @@ const persisted = lazyZodSchema(() =>
     .max(24)
 )
 
+export function savedStudies(input: unknown): StudyInstance[] {
+  requireStudy(
+    Array.isArray(input) && input.every((item) => typeof item === 'object'),
+    'invalid saved study'
+  )
+  return normalizeStudies(input)
+}
+
 export function normalizeStudies(input: unknown): StudyInstance[] {
   const result = persisted.safeParse(input)
   requireStudy(result.success, 'unsupported saved settings or version')

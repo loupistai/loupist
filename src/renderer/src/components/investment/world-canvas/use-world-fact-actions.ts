@@ -231,7 +231,7 @@ export function useWorldFactActions({
 
   async function promoteFact(hit: WorldHit, details: React.ReactNode) {
     const api = window.api?.loupist
-    if (host !== 'local' || !hit.legacyPrivate || hit.historical || !api || pending.current) {
+    if (host !== 'local' || !hit.canReview || hit.historical || !api || pending.current) {
       return
     }
     const controller = new AbortController()

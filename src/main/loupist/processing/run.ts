@@ -42,6 +42,7 @@ export async function runExtraction<T>(
 ): Promise<WorldProcessingResult<T>> {
   const snapshot = await bound.access()
   lifetime.throwIfAborted()
+  requireThat(!background || snapshot.backgroundGrant, 'unavailable')
   const capability = await waitForPromiseWithSignal(
     resolve(context, false, snapshot.preference?.route),
     lifetime

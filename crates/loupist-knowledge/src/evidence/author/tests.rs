@@ -258,7 +258,11 @@ fn interrupted_lens_cutover_rolls_back_then_replays_exactly_once() {
         })
     };
     let page = store.journal(&ctx, (1, 1), read(), || true).unwrap();
-    assert_eq!(page["changes"], changes);
+    let mut projected = changes.clone();
+    for change in projected.as_array_mut().unwrap() {
+        change["audience"] = json!("desktop");
+    }
+    assert_eq!(page["changes"], projected);
     assert_eq!(page["pending"][0]["requestId"], "next");
     assert_eq!(
         page["origins"][1],
@@ -305,7 +309,7 @@ fn interrupted_lens_cutover_rolls_back_then_replays_exactly_once() {
         .unwrap();
     assert_eq!(
         store.journal(&ctx, (1, 2), read(), || true).unwrap()["changes"],
-        changes
+        projected
     );
     store.set_access(&ctx.scope, &ctx.viewer_id, false).unwrap();
     assert!(store.journal(&ctx, (2, 2), manifest(), || true).is_err());
@@ -332,7 +336,7 @@ fn interrupted_lens_cutover_rolls_back_then_replays_exactly_once() {
         .unwrap();
     assert_eq!(
         store.journal(&ctx, (3, 2), read(), || true).unwrap()["changes"],
-        changes
+        projected
     );
     store.remove_passage("local", &first.object).unwrap();
     assert!(store.journal(&ctx, (3, 2), read(), || true).is_err());

@@ -79,8 +79,7 @@ function fixture() {
         actor,
         passive,
         request,
-        world: world?.toSnapshot(),
-        legacy: { scope: '', viewer: '', destination: '' }
+        world: world?.toSnapshot()
       },
       () => {}
     )
@@ -206,12 +205,12 @@ it('preserves exact readings offline, redacts private dependencies and late bind
   )
 })
 
-it('keeps the wiki usable with a missing or unreadable legacy database', () => {
+it('does not require a Knowledge store to open an independent page', () => {
   const { run, dir } = fixture()
   run({ action: 'page.create', input: { id: page, kind: 'entity', title: '별', body: 'Text' } })
   writeFileSync(join(dir, 'loupist', 'knowledge-v1.sqlite'), 'unreadable', { mode: 0o600 })
   expect(run({ action: 'page.show', id: page })).toMatchObject({ page: { body: 'Text' } })
-  expect(run({ action: 'status' })).toMatchObject({ legacyUnavailable: true })
+  expect(run({ action: 'status' })).not.toHaveProperty('recoveryRequired')
 })
 
 it('uses exact signed cross-products for bounds and derived values and refuses mismatched units', () => {
@@ -263,10 +262,11 @@ it('reads passive Lens snapshots without initializing or repairing the target li
     input: { id: page, kind: 'entity', title: 'Aster', body: 'Report\n## My Notes\nPrivate' }
   })
   rmSync(join(root, '.local'), { recursive: true })
-  rmSync(join(root, 'manifest.json'))
   expect(lookup({ action: 'list' })).toMatchObject([{ id: page }])
   expect(lookup({ action: 'search', query: 'Report' })).toMatchObject([{ id: page }])
   expect(lookup({ action: 'search', query: 'Private' })).toEqual([])
+  rmSync(join(root, 'manifest.json'))
+  expect(() => lookup({ action: 'list' })).toThrow()
   expect(existsSync(join(root, 'manifest.json'))).toBe(false)
   expect(existsSync(join(root, '.local'))).toBe(false)
 })

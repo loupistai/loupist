@@ -12,7 +12,9 @@ import Database from '../sqlite/sync-database'
 import { requireThat } from './contract'
 import { openKnowledgeNative } from './knowledge-native'
 
+import formats from '../../shared/loupist/upgrade/formats.json'
 import manifest from '../../../crates/loupist-knowledge/schema-manifest.json'
+export const knowledgeVersion = formats.knowledge
 const layouts = new Map(manifest.map((row) => [row.version, row]))
 
 export function requireLayout(db: Database) {
@@ -97,34 +99,6 @@ async function createPrivate(path: string) {
   }
 }
 
-export async function backupBeforeMigration(path: string) {
-  const lease = pinKnowledgeFile(path)
-  try {
-    const version = readLayout(path)
-    if (version === 5) {
-      return
-    }
-    const target = `${path}.v${version}.${randomUUID()}.bak`
-    await createPrivate(target)
-    const backup = pinKnowledgeFile(target)
-    try {
-      const db = new Database(path, { readonly: true, fileMustExist: true })
-      try {
-        await db.backup(target)
-      } finally {
-        db.close()
-      }
-      backup.check()
-      requireThat(readLayout(target) === version, 'unsupported')
-      lease.check()
-    } finally {
-      backup.close()
-    }
-  } finally {
-    lease.close()
-  }
-}
-
 async function openAndClose(storePath: string, provision: Provision) {
   const owner = await openKnowledgeNative({
     addonPath: provision.addonPath,
@@ -135,9 +109,6 @@ async function openAndClose(storePath: string, provision: Provision) {
   owner.close()
 }
 
-// Earlier protocol-1 addons can open v3 files but create only v2. Verify the pinned worker once.
-let checkedAddon: string | undefined
-
 async function prepareStore(
   path: string,
   uid: number | undefined,
@@ -146,19 +117,16 @@ async function prepareStore(
 ) {
   const original = await inspectKnowledgeFiles(path, uid)
   requireThat(current(), 'denied')
-  if (!original || checkedAddon !== provision.addonSha256) {
+  if (!original) {
     const storePath = `${path}.${randomUUID()}`
     await createPrivate(storePath)
     try {
       requireThat(current(), 'denied')
       await openAndClose(storePath, provision)
       const created = await inspectKnowledgeFiles(storePath, uid)
-      requireThat(created?.version === 5, 'unavailable')
-      checkedAddon = provision.addonSha256
-      if (!original) {
-        requireThat(!(await inspectKnowledgeFiles(path, uid)) && current(), 'unavailable')
-        await link(storePath, path)
-      }
+      requireThat(created?.version === knowledgeVersion, 'unavailable')
+      requireThat(!(await inspectKnowledgeFiles(path, uid)) && current(), 'unavailable')
+      await link(storePath, path)
     } finally {
       await unlink(storePath)
     }
@@ -170,14 +138,11 @@ async function prepareStore(
   )
   const addon = await lstat(provision.addonPath, { bigint: true })
   requireThat(current(), 'denied')
-  if (before.version !== 5) {
-    await backupBeforeMigration(path)
-  }
-  requireThat(current(), 'denied')
+  requireThat(before.version === knowledgeVersion, 'unsupported')
   await openAndClose(path, provision)
   const file = await inspectKnowledgeFiles(path, uid)
   requireThat(file && file.dev === before.dev && file.ino === before.ino, 'unavailable')
-  return { addon, file, version: 5 }
+  return { addon, file, version: knowledgeVersion }
 }
 
 // Private worker hook for an expressly authorized first setup. The native handle must be closed.

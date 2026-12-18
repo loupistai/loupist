@@ -321,8 +321,8 @@ impl WorldCsr {
             "observation":f.observation, "authorityRank": f.rank as u8,
             "originTaintJson":f.origins,"contested":a.contested,"historical":a.historical,"score":score
         });
-        if f.legacy_private {
-            hit["legacyPrivate"] = json!(true);
+        if f.can_review {
+            hit["canReview"] = json!(true);
         }
         if f.promoted {
             hit["promoted"] = json!(true);

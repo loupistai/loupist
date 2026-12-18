@@ -1,3 +1,6 @@
+import { isDeepStrictEqual } from 'node:util'
+import formats from '../../shared/loupist/upgrade/formats.json' with { type: 'json' }
+import manifest from '../../../crates/loupist-knowledge/schema-manifest.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -93,5 +96,17 @@ async function verifiedAddon(addonPath: string, addonSha256: string) {
       ? addon.knowledgeBinaryV1
       : unavailable()
 
-  return { dispatch, binary, pin }
+  const capabilities = JSON.parse(
+    dispatch(JSON.stringify({ session: '', command: { op: 'capabilities' } }))
+  ).Ok
+  if (
+    !isDeepStrictEqual(capabilities, {
+      protocol: formats.protocol,
+      knowledge: formats.knowledge,
+      layouts: manifest
+    })
+  ) {
+    return unavailable()
+  }
+  return { dispatch, binary }
 }

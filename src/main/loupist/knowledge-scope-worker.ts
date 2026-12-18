@@ -5,7 +5,7 @@ import { KnowledgeFailure, type Identity } from './knowledge-boundary'
 import { pinKnowledgeFile } from './knowledge-files'
 import { loadKnowledgeAddon } from './knowledge-addon'
 import type { Begin, Permission, Provision } from './knowledge-operations'
-import { provisionKnowledgeScope, requireLayout } from './knowledge-provision'
+import { provisionKnowledgeScope, knowledgeVersion, requireLayout } from './knowledge-provision'
 
 export async function checkedStorePath(storePath: () => Promise<string>, provision: Provision) {
   try {
@@ -64,7 +64,7 @@ export function explainDeniedScope(directory: string, actor: Identity) {
     const db = new Database(path, { fileMustExist: true, readonly: true })
     try {
       db.exec('PRAGMA trusted_schema=OFF; BEGIN')
-      requireLayout(db)
+      requireThat(requireLayout(db) === knowledgeVersion, 'unsupported')
       const { hostId, projectId, viewerId } = actor.principal
       const scope = JSON.stringify({ hostId, owner: { [actor.ownerKind]: projectId } })
       const access = db

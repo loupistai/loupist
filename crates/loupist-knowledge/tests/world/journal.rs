@@ -1,10 +1,17 @@
-use super::fixture;
 use loupist_knowledge::{
     journal::{Approval, Capture, Journal, Operation, StructuredInput},
     ObjectRef, Selection,
 };
 use serde_json::json;
 use sha2::{Digest, Sha256};
+
+fn fixture() -> (
+    tempfile::TempDir,
+    loupist_knowledge::Store,
+    loupist_knowledge::world::Publication,
+) {
+    super::fixture_for(loupist_knowledge::Owner::Project("fixture".into()))
+}
 
 #[test]
 fn restricted_figures_join_only_the_authorized_relationship_graph() {
@@ -153,7 +160,7 @@ fn restricted_figures_join_only_the_authorized_relationship_graph() {
 }
 
 #[test]
-fn chat_cut_reads_both_authenticated_markers_but_never_private_or_withdrawn_roots() {
+fn project_saves_are_shared_but_historical_workspace_saves_require_review() {
     let (dir, mut store, input) = fixture();
     let ctx = &input.context;
     let head = store.author_head(ctx, || true).unwrap();
@@ -239,63 +246,57 @@ fn chat_cut_reads_both_authenticated_markers_but_never_private_or_withdrawn_root
         .unwrap();
     };
     let mut legacy = read(1);
-    assert_eq!(legacy["chatAuthored"], true);
-    assert!(legacy.get("chatScope").is_none());
-    legacy.as_object_mut().unwrap().remove("chatAuthored");
     legacy["chatScope"] = json!("a".repeat(64));
     replace(1, &legacy);
-    assert_eq!(run(query(true, cutoff)).unwrap()["hits"], chat["hits"]);
-    let manifest = run(Operation::Manifest {}).unwrap();
-    run(commit(&manifest, "2", Some("1"))).unwrap();
-    let original = read(2);
-    for key in [
-        "chatAuthored",
-        "chatScope",
-        "trace",
-        "figure",
-        "importDigest",
-        "importSource",
-        "lens",
-    ] {
-        let mut body = original.clone();
-        match key {
-            "chatAuthored" => {
-                body.as_object_mut().unwrap().remove(key);
-            }
-            "lens" => body["edit"][key] = json!({}),
-            _ => body[key] = json!({}),
-        }
-        replace(2, &body);
-        let page = run(Operation::Page {
-            after: 0,
-            generation: None,
-        })
-        .unwrap();
-        assert_eq!(page["changes"][0]["chatAuthored"], true);
-        assert!(page["changes"][1].get("chatAuthored").is_none(), "{key}");
-        assert_eq!(
-            page["changes"][1].get("legacyPrivate").is_some(),
-            key == "chatAuthored"
-        );
-        let result = run(query(true, None)).unwrap();
-        assert_eq!(result["hits"], json!([]));
-        assert_eq!(result["restrictedRefs"], json!([]));
-        let manifest = run(Operation::Manifest {}).unwrap();
-        assert!(
-            matches!(
-                run(commit(&manifest, "3", Some("2"))),
-                Err(loupist_knowledge::Error::Denied)
-            ),
-            "{key}"
-        );
-    }
-    let mut successor = original;
-    successor["recordedAt"] = json!("2025-02-01T00:00:00Z");
-    replace(2, &successor);
     assert_eq!(
-        run(query(true, cutoff)).unwrap()["hits"][0]["revisionId"],
-        "1".repeat(64)
+        run(query(true, cutoff)),
+        Err(loupist_knowledge::Error::Storage)
     );
+    let path = dir.path().join("world.db");
+    drop(store);
+    db.execute_batch("DROP TABLE revision_access; PRAGMA user_version=5")
+        .unwrap();
+    assert!(matches!(
+        loupist_knowledge::Store::open(&path),
+        Err(loupist_knowledge::Error::UpgradeRequired)
+    ));
+    let mut store = loupist_knowledge::Store::upgrade_stage(&path).unwrap();
+    assert_eq!(read(1), legacy);
+    let mut sibling = ctx.clone();
+    sibling.workspace_id = "sibling".to_string();
+    sibling.session_id = "another-session".to_string();
+    let mut run = |operation| {
+        store.journal(
+            &sibling,
+            head,
+            Journal {
+                destination: "d".repeat(64),
+                view: "world".into(),
+                operation,
+            },
+            || true,
+        )
+    };
+    for time in [None, cutoff] {
+        let result = run(query(true, time)).unwrap();
+        assert_eq!(result["hits"], json!([]));
+        assert_eq!(result["entityCount"], 0);
+        assert_eq!(result["restrictedRefs"], json!([]));
+    }
+    let page = run(Operation::Page {
+        after: 0,
+        generation: None,
+    })
+    .unwrap();
+    assert_eq!(page["changes"][0]["audience"], "desktop");
+    assert_eq!(page["changes"][0]["canReview"], true);
+    assert!(page["changes"][0].get("chatScope").is_none());
+    let manifest = run(Operation::Manifest {}).unwrap();
+    assert_eq!(
+        run(commit(&manifest, "2", Some("1"))),
+        Err(loupist_knowledge::Error::Denied)
+    );
+    run(commit(&manifest, "2", None)).unwrap();
     assert_eq!(
         run(query(true, None)).unwrap()["hits"][0]["revisionId"],
         "2".repeat(64)
@@ -315,7 +316,15 @@ fn chat_cut_reads_both_authenticated_markers_but_never_private_or_withdrawn_root
     })
     .unwrap();
     assert_eq!(run(query(true, cutoff)).unwrap()["hits"], json!([]));
-    assert_eq!(run(query(true, None)).unwrap()["hits"], json!([]));
+    db.execute(
+        "UPDATE revision_access SET audience='project', reviewable=0 WHERE seq=1",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        run(query(true, None)),
+        Err(loupist_knowledge::Error::Storage)
+    );
 }
 
 #[test]

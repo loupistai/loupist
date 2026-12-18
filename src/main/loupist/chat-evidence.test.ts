@@ -104,7 +104,7 @@ nativeTest(
       })
       await expect(run({ ...graph, from: 'Private' }, true)).rejects.toThrow('entity_not_found')
       const inventory = await authorizedWorldHits((_view, fn) => fn(ctx), ctx.signal, true)
-      const legacy = inventory.find((hit) => hit.legacyPrivate)
+      const legacy = inventory.find((hit) => hit.canReview)
       assert(legacy && legacy.from === 'Private')
       const promoted = await promoteWorld(ctx, legacy.revisionId, () => {})
       await expect(promoteWorld(ctx, legacy.revisionId, () => {})).rejects.toThrow('stale')

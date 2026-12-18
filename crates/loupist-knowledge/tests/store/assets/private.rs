@@ -82,7 +82,7 @@ fn populated_v2_upgrade_is_atomic_and_never_promotes_a_legacy_claim() {
     db.execute_batch("BEGIN; SELECT * FROM asset_identity;")
         .unwrap();
     let unchanged = std::fs::read(&path).unwrap();
-    assert!(matches!(Store::open(&path), Err(Error::Storage)));
+    assert!(matches!(Store::upgrade_stage(&path), Err(Error::Storage)));
     db.execute_batch("ROLLBACK;").unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), unchanged);
     assert_eq!(
@@ -91,11 +91,12 @@ fn populated_v2_upgrade_is_atomic_and_never_promotes_a_legacy_claim() {
         2
     );
     assert!(db.prepare("SELECT * FROM asset_record").is_err());
+    Store::upgrade_stage(&path).unwrap();
     let mut store = reopen(&dir);
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        5
+        6
     );
     assert_eq!(snapshot(), before);
     assert_eq!(

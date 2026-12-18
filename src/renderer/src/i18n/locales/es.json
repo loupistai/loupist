@@ -29679,6 +29679,23 @@
       "publicationNeedsHardLinks": "Esta ubicación debe admitir enlaces duros y Orca necesita permiso para crearlos.",
       "publicationMoveData": "Cierra Orca y orcad antes de comprobar los permisos de la carpeta o mover todo el directorio de datos de Orca a un sistema de archivos local que permita la escritura y admita enlaces duros, como APFS, NTFS o ext4.",
       "publicationKeepFiles": "Conserva el directorio original y todos los archivos de recuperación."
+    },
+    "upgrade": {
+      "title": "Actualizando tus datos de Loupist",
+      "backup": "Guardando una copia de recuperación…",
+      "restore": "Restaurando los archivos anteriores…",
+      "prepare": "Preparando tus archivos…",
+      "finish": "Finalizando la actualización…",
+      "quit": "Salir",
+      "retry": "Reintentar",
+      "undo": "Deshacer la actualización incompleta",
+      "newer": "Estos archivos requieren una versión más reciente de Loupist.",
+      "failed": "Loupist no pudo terminar de actualizar tus archivos.",
+      "reopen": "Ábrelos con la versión que los guardó o con una posterior.",
+      "guidance": "Comprueba el espacio libre y cierra las demás instancias de Loupist antes de volver a intentarlo. Mantén la carpeta del perfil y sus archivos de recuperación juntos.",
+      "share": "¿Permitir que todos los espacios de trabajo de este perfil vean sus carteras?",
+      "portfolios": "Loupist combinará las carteras y propuestas anteriores en este perfil. Sal para mantenerlas privadas y pausar la actualización.",
+      "allow": "Permitir y continuar"
     }
   },
   "startupFailure": {
@@ -35806,6 +35823,10 @@
     "pairing": {
       "repair": "Si era tu cliente, vuelve a vincularlo en Configuración → Servidores remotos de Orca.",
       "openServers": "Abrir la configuración del servidor"
+    },
+    "updates": {
+      "deferred": "Se ha pausado el reinicio. Termina las tareas en curso y guarda tu trabajo antes de volver a intentarlo.",
+      "uncertain": "Loupist no pudo confirmar la actualización. Es posible que se instale al salir. Guarda tu trabajo antes de salir."
     }
   },
   "investment": {
@@ -35841,7 +35862,8 @@
       "chat": "Agente del chat",
       "unsetHint": "El agente del chat guarda datos directamente y puede sugerir un modelo dedicado.",
       "chatHint": "El agente del chat guarda datos directamente sin enviar recordatorios.",
-      "connect": "Conecta una cuenta para elegir un modelo dedicado."
+      "connect": "Conecta una cuenta para elegir un modelo dedicado.",
+      "approveBackground": "Vuelve a seleccionar un modelo para que los chats con Knowledge activado puedan enviarle fragmentos y guardar datos automáticamente. Pueden aplicarse cargos."
     },
     "knowledgeHub": {
       "chatKnowledgeLabel": "Usar Knowledge en los chats",

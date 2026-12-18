@@ -29229,6 +29229,23 @@
       "publicationNeedsHardLinks": "Bu konum sabit bağlantıları desteklemeli ve Orca'nın bunları oluşturma izni olmalıdır.",
       "publicationMoveData": "Klasör izinlerini kontrol etmeden veya Orca veri dizininin tamamını APFS, NTFS ya da ext4 gibi sabit bağlantıları destekleyen yazılabilir bir yerel dosya sistemine taşımadan önce Orca ve orcad uygulamalarını kapatın.",
       "publicationKeepFiles": "Özgün dizini ve tüm kurtarma dosyalarını saklayın."
+    },
+    "upgrade": {
+      "title": "Loupist verilerin güncelleniyor",
+      "backup": "Kurtarma kopyası kaydediliyor…",
+      "restore": "Önceki dosyalar geri yükleniyor…",
+      "prepare": "Dosyaların hazırlanıyor…",
+      "finish": "Güncelleme tamamlanıyor…",
+      "quit": "Çık",
+      "retry": "Yeniden dene",
+      "undo": "Yarım kalan güncellemeyi geri al",
+      "newer": "Bu dosyalar için Loupist’in daha yeni bir sürümü gerekiyor.",
+      "failed": "Loupist dosyalarını güncellemeyi tamamlayamadı.",
+      "reopen": "Dosyaları kaydedildikleri sürümle veya daha yeni bir sürümle aç.",
+      "guidance": "Yeniden denemeden önce boş disk alanını kontrol et ve diğer açık Loupist uygulamalarını kapat. Profil klasörünü ve kurtarma dosyalarını bir arada tut.",
+      "share": "Bu profildeki tüm çalışma alanlarının portföyleri görmesine izin verilsin mi?",
+      "portfolios": "Loupist eski portföy ve önerileri bu profilde birleştirecek. Bunları gizli tutmak ve yükseltmeyi duraklatmak için çıkın.",
+      "allow": "İzin ver ve devam et"
     }
   },
   "startupFailure": {
@@ -35170,6 +35187,10 @@
     "pairing": {
       "repair": "Bu sizin istemcinizse Ayarlar → Uzak Orca Sunucuları bölümünde yeniden eşleştirin.",
       "openServers": "Sunucu ayarlarını aç"
+    },
+    "updates": {
+      "deferred": "Yeniden başlatma duraklatıldı. Yeniden denemeden önce devam eden görevleri tamamla ve çalışmalarını kaydet.",
+      "uncertain": "Loupist güncellemeyi doğrulayamadı. Çıkış yaptığında güncelleme yüklenebilir. Önce çalışmalarını kaydet."
     }
   },
   "investment": {
@@ -35205,7 +35226,8 @@
       "chat": "Sohbet ajanı",
       "unsetHint": "Sohbet ajanı bilgileri doğrudan kaydeder ve bu iş için ayrı bir model önerebilir.",
       "chatHint": "Sohbet ajanı hatırlatma yapmadan bilgileri doğrudan kaydeder.",
-      "connect": "Ayrı bir model seçmek için bir hesap bağla."
+      "connect": "Ayrı bir model seçmek için bir hesap bağla.",
+      "approveBackground": "Knowledge açık olan sohbetlerin modele alıntılar gönderebilmesi ve bilgileri otomatik olarak kaydedebilmesi için yeniden bir model seç. Ücret alınabilir."
     },
     "knowledgeHub": {
       "chatKnowledgeLabel": "Sohbetlerde Knowledge kullan",

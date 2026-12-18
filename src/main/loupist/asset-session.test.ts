@@ -1,3 +1,4 @@
+import { upgradeInvestment } from './upgrade/investment'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
@@ -53,6 +54,9 @@ it('retains a legacy digest and manual namesake when offline evidence is missing
       JSON.stringify({ formatVersion: 1, scope, rows: [{ id, entry, reference }] }),
       { mode: 0o600 }
     )
+    upgradeInvestment(join(directory, 'loupist.sqlite'), {
+      watchlists: [join(directory, 'aie-watchlists', `${scope}.json`)]
+    })
     expect(await session.request({ action: 'save', entry })).toMatchObject({
       entries: [
         { id, asset: entry, status: 'missing' },
@@ -190,24 +194,19 @@ it('withdraws pending work and refuses a forged scope or a revoked grant', async
 it('does not replace an unknown or damaged watchlist with an empty book', async () => {
   const directory = await mkdtemp(join(root, 'profile-'))
   const path = join(directory, 'loupist-watchlists', `${scope}.json`)
-  const session = open(directory)
-  try {
-    await mkdir(join(directory, 'loupist-watchlists'), { mode: 0o700 })
-    const saved = JSON.stringify({ formatVersion: 1, scope, rows: [] })
-    for (const text of [
-      saved.replace('"formatVersion":1', '"formatVersion":2'),
-      saved.slice(0, -1),
-      '{}'
-    ]) {
-      await writeFile(path, text, { mode: 0o600 })
-      expect(await session.request({ action: 'read' })).toMatchObject({ action: 'unavailable' })
-      expect(await session.request({ action: 'save', entry })).toMatchObject({
-        action: 'unavailable'
-      })
-      expect(await readFile(path, 'utf8')).toBe(text)
-    }
-  } finally {
-    await session.close()
+
+  await mkdir(join(directory, 'loupist-watchlists'), { mode: 0o700 })
+  const saved = JSON.stringify({ formatVersion: 1, scope, rows: [] })
+  for (const text of [
+    saved.replace('"formatVersion":1', '"formatVersion":2'),
+    saved.slice(0, -1),
+    '{}'
+  ]) {
+    await writeFile(path, text, { mode: 0o600 })
+    expect(() =>
+      upgradeInvestment(join(directory, 'loupist.sqlite'), { watchlists: [path] })
+    ).toThrow()
+    expect(await readFile(path, 'utf8')).toBe(text)
   }
 })
 

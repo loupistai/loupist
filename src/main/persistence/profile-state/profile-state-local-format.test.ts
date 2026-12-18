@@ -43,7 +43,12 @@ it('refuses a newer index before fallback or a cached write can replace either c
   root = mkdtempSync(join(tmpdir(), 'local-index-'))
   const path = join(root, 'orca-profile-index.json')
   const profile = createDefaultLocalOrcaProfile(1)
-  const index = { schemaVersion: 1, activeProfileId: profile.id, profiles: [profile] }
+  const index = {
+    schemaVersion: 2,
+    generation: 1,
+    activeProfileId: profile.id,
+    profiles: [profile]
+  }
   const original = JSON.stringify(index)
   const future = JSON.stringify({ ...index, schemaVersion: 99 })
   writeFileSync(path, original)

@@ -1,3 +1,4 @@
+import { checkUpgrade } from './upgrade-guard'
 import { homedir } from 'node:os'
 import {
   loupistAppData,
@@ -14,7 +15,7 @@ import { runtimeAccessDeniedError } from '../connection/runtime-access-denied'
 import { RuntimeClientError } from '../connection/types'
 
 export function readMetadata(userDataPath: string): RuntimeMetadata {
-  const metadataPath = getRuntimeMetadataPath(userDataPath)
+  const metadataPath = getRuntimeMetadataPath(checkUpgrade(userDataPath))
   try {
     const metadata = JSON.parse(readFileSync(metadataPath, 'utf8')) as RuntimeMetadata | null
     if (!metadata || !findTransport(metadata, 'unix', 'named-pipe') || !metadata.authToken) {
@@ -46,7 +47,7 @@ export function tryReadMetadata(
   userDataPath: string,
   { throwOnAccessDenied = false }: { throwOnAccessDenied?: boolean } = {}
 ): RuntimeMetadata | null {
-  const metadataPath = getRuntimeMetadataPath(userDataPath)
+  const metadataPath = getRuntimeMetadataPath(checkUpgrade(userDataPath))
   try {
     return JSON.parse(readFileSync(metadataPath, 'utf8')) as RuntimeMetadata | null
   } catch (error) {
@@ -79,7 +80,7 @@ export function getDefaultUserDataPath(
   platform: NodeJS.Platform = process.platform,
   homeDir = homedir()
 ): string {
-  return loupistCliProfile(lstatSync, process.env, loupistAppData(platform, homeDir))
+  return checkUpgrade(loupistCliProfile(lstatSync, process.env, loupistAppData(platform, homeDir)))
 }
 
 export function getPlatformUserDataPath(

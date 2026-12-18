@@ -113,16 +113,14 @@ export function createWorldProcessor(
       const snapshot = await bound.access({
         op: 'configure',
         revision: previous.revision,
-        preference:
-          input === 'unset'
-            ? 'auto'
-            : preference
-              ? {
-                  route: preference,
-                  stamp: capability.stampFor?.(preference) ?? capability.stamp,
-                  configuration: previous.configuration
-                }
-              : null
+        mode: input === 'unset' ? 'unset' : preference ? 'model' : 'chat',
+        preference: preference
+          ? {
+              route: preference,
+              stamp: capability.stampFor?.(preference) ?? capability.stamp,
+              configuration: previous.configuration
+            }
+          : null
       })
       return present(bound, snapshot, await resolve(context, false, snapshot.preference?.route))
     } finally {
@@ -184,6 +182,7 @@ export function createWorldProcessor(
       return bound.access()
     })
     requireThat(snapshot.preference, snapshot.mode)
+    requireThat(snapshot.backgroundGrant, 'unavailable')
     const { source, metadata } = article
     return schedule<WorldFact[]>(
       context,

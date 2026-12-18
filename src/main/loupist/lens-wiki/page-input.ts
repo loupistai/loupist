@@ -1,3 +1,4 @@
+import { isReservedLensId } from '../../../shared/loupist/lens-id'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { citationSnapshot, pageDraft, type LensPage } from '../../../shared/loupist/lens-page'
@@ -81,7 +82,7 @@ export function author(
       append = steps[0]
     }
   }
-  requireThat(!draft.id.startsWith('thesis/migrated-'), 'denied')
+  requireThat(!isReservedLensId(draft.id), 'denied')
   const input = citationInput.safeParse(citations)
   requireThat(input.success, 'invalid_citation')
   let items = input.data.map((item) =>

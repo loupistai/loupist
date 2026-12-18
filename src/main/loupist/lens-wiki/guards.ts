@@ -1,3 +1,4 @@
+import { isReservedLensId } from '../../../shared/loupist/lens-id'
 import type { CitationSnapshot, PageDraft } from '../../../shared/loupist/lens-page'
 import type { EntityRef } from '../../../shared/loupist/lens-wiki'
 import { canonicalSourceUrl } from '../../../shared/loupist/public-source-url'
@@ -74,6 +75,10 @@ export function citationRefs(body: string) {
   return [...new Set(Array.from(body.matchAll(/\[\^([a-zA-Z0-9_-]{1,96})\]/g), (m) => m[1]))]
 }
 
+export function citationForPage(citation: CitationSnapshot, id: string) {
+  return citation.pageIds.includes(id) && (citation.origin !== 'legacy' || isReservedLensId(id))
+}
+
 export function guardEvidence(
   library: LensLibrary,
   draft: PageDraft,
@@ -87,7 +92,7 @@ export function guardEvidence(
     : undefined
   const available = new Map(
     library.citations
-      .filter((item) => item.pageIds.includes(draft.id) && (!visible || visible.includes(item.id)))
+      .filter((item) => citationForPage(item, draft.id) && (!visible || visible.includes(item.id)))
       .map((item) => [item.id, item])
   )
   for (const item of incoming) {

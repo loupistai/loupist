@@ -21,6 +21,7 @@
     "src/main/loupist/loupist-receipts-worker-entry.ts",
     "src/main/loupist/asset-cache/asset-cache-worker-entry.ts",
     "src/main/loupist/storage/loupist-worker-entry.ts",
+    "src/main/loupist/upgrade/worker.ts",
     "src/main/runtime/orchestration/db/reader-worker/orchestration-reader-entry.ts",
     "src/main/ports/port-scan-command-worker-entry.ts",
     "src/main/plugins/panels/plugin-source-transpile-worker-entry.ts",

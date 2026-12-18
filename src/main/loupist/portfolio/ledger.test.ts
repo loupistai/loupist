@@ -1,10 +1,11 @@
+import { upgradeInvestment } from '../upgrade/investment'
+import { createInvestmentV1 } from '../upgrade/investment.test-fixture'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, afterEach, expect, it } from 'vitest'
 import { PortfolioParams, portfolioFrame } from '../../../shared/rpc-contract/loupist-params'
-import Database from '../../sqlite/sync-database'
 import { connect } from '../storage/database'
 
 let directory: string
@@ -273,7 +274,10 @@ it('keeps deletion reversible when restoring a book would exceed the active limi
 })
 
 it('migrates colliding project books once without merging positions, stream receipts or undo history', async () => {
-  const db = new Database(join(directory, 'loupist.sqlite'))
+  profile.close()
+  const path = join(directory, 'loupist.sqlite')
+  await rm(path)
+  const db = createInvestmentV1(path)
   try {
     for (const project of ['a', 'b']) {
       const head = {
@@ -321,7 +325,10 @@ it('migrates colliding project books once without merging positions, stream rece
   } finally {
     db.close()
   }
-  await reopen()
+  expect(() => upgradeInvestment(path)).toThrow('recovery_required')
+  upgradeInvestment(path, { approvedBookScopes: new Set(['a', 'b']) })
+  profile = await connect(directory)
+
   expect(run('list')).toMatchObject({
     books: [
       { book: 'demo', positions: [row('a')] },

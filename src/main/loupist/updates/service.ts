@@ -75,6 +75,7 @@ export class LoupistUpdates {
       this.checking ||
       status === 'downloading' ||
       status === 'ready' ||
+      status === 'uncertain' ||
       status === 'restarting' ||
       Date.now() < this.nextCheck
     ) {
@@ -191,7 +192,7 @@ export class LoupistUpdates {
         this.manual = true
         return this.checking
       }
-      if (status === 'restarting' || status === 'downloading') {
+      if (status === 'uncertain' || status === 'restarting' || status === 'downloading') {
         return this.state
       }
       if (Date.now() < this.nextCheck) {
@@ -238,7 +239,14 @@ export class LoupistUpdates {
           await install.restart(this.downloaded)
         }
       }
-    } catch {
+    } catch (error) {
+      if (action === 'restart') {
+        if (error instanceof Error && error.message === 'stage_uncertain') {
+          this.downloaded = null
+          return this.set('uncertain')
+        }
+        return this.set('ready')
+      }
       this.pending = null
       this.downloaded = null
       return this.set('error')

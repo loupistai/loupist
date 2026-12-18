@@ -1,3 +1,4 @@
+import { convertImportedFields } from '../../profile-state/upgrade/document-steps'
 import type { OnboardingAgentSurfaceCohort } from '../../../../shared/telemetry/telemetry-settings-types'
 import { homedir } from 'node:os'
 import { normalizeProxyUrl } from '../../../../shared/network/network-proxy'
@@ -188,6 +189,9 @@ export class LoadedStateParsingOperations {
           })
           .filter((record): record is SshPtyConsumerRecovery => record !== null)
 
+        convertImportedFields(parsed, () => {
+          this.runtime.loadNeedsSave = true
+        })
         const terminalSettings = prepareLoadedTerminalSettings(parsed, () => {
           this.runtime.loadNeedsSave = true
         })

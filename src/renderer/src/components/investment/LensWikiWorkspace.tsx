@@ -87,7 +87,7 @@ function Wiki({
   const drafts = model.workspace.lensDrafts?.get(model.tabId ?? '') ?? new Map<string, LensDraft>()
   const draft = drafts.get(key)
   const stale = !!draft && !!head && draft.revision !== head.revision
-  const readOnly = !!page && (page.archived || page.id.startsWith('thesis/migrated-'))
+  const readOnly = !!page && (page.archived || detail?.readOnly === true)
   function select(next: string, compare = false, direction?: 'back' | 'forward') {
     if (pending) {
       return

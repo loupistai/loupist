@@ -1,3 +1,4 @@
+import { pinKnowledgeFile } from './knowledge-files'
 import { randomUUID } from 'node:crypto'
 import { binaryEnvelope, loadKnowledgeAddon } from './knowledge-addon'
 import { extname, isAbsolute } from 'node:path'
@@ -30,6 +31,10 @@ function decode(result: unknown): unknown {
   }
   if ('Err' in reply) {
     switch (reply.Err) {
+      case 'upgrade_required':
+      case 'newer_data':
+      case 'recovery_required':
+      case 'upgrade_in_progress':
       case 'invalid':
       case 'unsupported':
       case 'missing':
@@ -59,18 +64,18 @@ export async function openKnowledgeNative(options: Options) {
   ) {
     return unavailable()
   }
-  const { dispatch, binary, pin } = await loadKnowledgeAddon(addonPath, addonSha256)
+  const { dispatch, binary } = await loadKnowledgeAddon(addonPath, addonSha256)
   for (const retry of pendingDisposals) {
     retry()
   }
-  const lease = pin?.(storePath)
+  const lease = pinKnowledgeFile(storePath)
   const session = randomUUID()
   let state: 'active' | 'disposing' | 'closed' = 'active'
 
   function exchange(command: object, revoked?: Int32Array, framed = false): unknown {
     try {
       if (state === 'active') {
-        lease?.check()
+        lease.check()
       }
       const bytes = JSON.stringify({ session, command })
       if (revoked && (framed || Buffer.byteLength(bytes) > 131072)) {
@@ -84,7 +89,7 @@ export async function openKnowledgeNative(options: Options) {
       return unavailable()
     } finally {
       if (state === 'active') {
-        lease?.check()
+        lease.check()
       }
     }
   }
@@ -120,7 +125,7 @@ export async function openKnowledgeNative(options: Options) {
       return unavailable()
     }
     pendingDisposals.delete(close)
-    lease?.close()
+    lease.close()
     state = 'closed'
   }
 
@@ -136,9 +141,12 @@ export async function openKnowledgeNative(options: Options) {
     if (send({ op: 'open', path: storePath }) !== 1) {
       return unavailable()
     }
-  } catch {
+  } catch (error) {
     // A failed reply may follow a successful open. Close only this generation.
     discardSession()
+    if (error instanceof KnowledgeFailure) {
+      throw error
+    }
     return unavailable()
   }
   return {

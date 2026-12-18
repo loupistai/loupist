@@ -22,6 +22,10 @@ export function useProcessingLabels() {
         'Chats with Knowledge on can send passages to this model and save facts automatically. Charges may apply.'
       )
     },
+    approveBackground: t(
+      'investment.processor.approveBackground',
+      'Select a model again to let chats with Knowledge on send passages and save facts automatically. Charges may apply.'
+    ),
     connect: t('investment.processor.connect', 'Connect an account to choose a dedicated model.'),
     unavailable: t('investment.processor.unavailable', 'Unavailable'),
     host: t('investment.processor.host', 'Check access to the local host and reopen settings.'),

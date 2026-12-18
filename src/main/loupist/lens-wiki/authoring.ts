@@ -1,3 +1,4 @@
+import { isReservedLensId } from '../../../shared/loupist/lens-id'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import {
@@ -103,6 +104,7 @@ export function savePage(
   const base = history.find((p) => p.revision === expectedRevision)
   const agent = actor === 'agent'
   if (
+    isReservedLensId(draft.id) ||
     (!head && (expectedRevision !== 0 || history.length)) ||
     (head && (!base || head.archived || (agent && head.restricted)))
   ) {
@@ -219,6 +221,8 @@ export function resolveSuggestion(
   const head = library.pages.find((p) => p.id === suggestion?.pageId)
   if (
     !suggestion ||
+    isReservedLensId(suggestion.pageId) ||
+    suggestion.pageId !== suggestion.draft.id ||
     !head ||
     head.revision !== expectedRevision ||
     (accept && suggestion.headRevision !== head.revision)

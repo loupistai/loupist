@@ -519,7 +519,7 @@ nativeTest(
           row.from,
           row.to,
           row.source.slice(row.start, row.end),
-          row.chatAuthored
+          row.audience === 'project'
         ])
       ).toEqual([
         ['Aster', 'Beryl', second, true],

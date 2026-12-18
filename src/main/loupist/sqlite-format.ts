@@ -4,6 +4,9 @@ import type Database from '../sqlite/sync-database'
 
 type Format = {
   application: number
+  version: number
+  maintenance?: boolean
+  create?: (db: Database) => void
   schema: Record<string, string>
   verify: (db: Database, present: ReadonlySet<string>) => void
 }
@@ -92,53 +95,59 @@ function declaration(sql: string) {
   return sql.match(/'[^']*'|\w+|[^\s]/g)?.join(' ')
 }
 
+export function verifyCatalog(db: Database, schema: Record<string, string>, partial: boolean) {
+  const pragma = (name: string) => db.pragma(name, { simple: true })
+  const present = new Set<string>()
+  for (const { name, sql, type, tbl_name } of db
+    .prepare('SELECT name,sql,type,tbl_name FROM sqlite_schema')
+    .iterate()) {
+    if (type === 'index' && sql === null && String(name).startsWith('sqlite_autoindex_')) {
+      continue
+    }
+    checkFormat(
+      typeof name === 'string' &&
+        Object.hasOwn(schema, name) &&
+        !present.has(name) &&
+        typeof sql === 'string' &&
+        declaration(sql) === declaration(schema[name]) &&
+        (type === 'table'
+          ? tbl_name === name && sql.startsWith('CREATE TABLE ')
+          : type === 'index' &&
+            typeof tbl_name === 'string' &&
+            schema[name].includes(` ON ${tbl_name}(`))
+    )
+    present.add(name)
+  }
+  checkFormat(partial || present.size === Object.keys(schema).length)
+  checkFormat(present.size || (pragma('schema_version') === 0 && Number(pragma('page_count')) <= 1))
+  checkFormat(pragma('integrity_check(1)') === 'ok')
+
+  return present
+}
+
 export function initializeFormat(db: Database, format: Format) {
-  const { application, schema, verify } = format
+  const { application, schema, verify, version } = format
   const pragma = (name: string) => db.pragma(name, { simple: true })
   db.exec('PRAGMA busy_timeout=5000; PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL')
-  // Only a new or legacy file needs a writer. Recheck the header under the lock.
   db.exec(pragma('application_id') === application ? 'BEGIN' : 'BEGIN IMMEDIATE')
   try {
     const family = pragma('application_id')
-    const version = pragma('user_version')
-    const legacy = family === 0 && version === 0
-    checkFormat(legacy || (family === application && version === 1))
-    const present = new Set<string>()
-    for (const { name, sql, type, tbl_name } of db
-      .prepare('SELECT name,sql,type,tbl_name FROM sqlite_schema')
-      .iterate()) {
-      if (type === 'index' && sql === null && String(name).startsWith('sqlite_autoindex_')) {
-        continue
-      }
-      checkFormat(
-        typeof name === 'string' &&
-          Object.hasOwn(schema, name) &&
-          !present.has(name) &&
-          typeof sql === 'string' &&
-          declaration(sql) === declaration(schema[name]) &&
-          (type === 'table'
-            ? tbl_name === name && sql.startsWith('CREATE TABLE ')
-            : type === 'index' &&
-              typeof tbl_name === 'string' &&
-              schema[name].includes(` ON ${tbl_name}(`))
-      )
-      present.add(name)
-    }
-    checkFormat(legacy || present.size === Object.keys(schema).length)
-    checkFormat(
-      present.size || (pragma('schema_version') === 0 && Number(pragma('page_count')) <= 1)
-    )
-    checkFormat(pragma('integrity_check(1)') === 'ok')
+    const current = pragma('user_version')
+    const creating = family === 0 && current === 0
+    checkFormat(creating || (family === application && current === version))
+    const present = verifyCatalog(db, schema, creating)
+    checkFormat(!creating || !present.size || format.maintenance)
     verify(db, present)
-    if (legacy) {
+    if (creating) {
       for (const [name, sql] of Object.entries(schema)) {
         if (!present.has(name)) {
           db.exec(sql)
         }
       }
       db.exec(`PRAGMA application_id=${application}`)
-      db.exec('PRAGMA user_version=1')
-      checkFormat(pragma('application_id') === application && pragma('user_version') === 1)
+      format.create?.(db)
+      db.exec(`PRAGMA user_version=${version}`)
+      checkFormat(pragma('application_id') === application && pragma('user_version') === version)
     }
     db.exec('COMMIT')
   } catch {

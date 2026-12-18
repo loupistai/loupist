@@ -91,7 +91,7 @@ export const worldPage = lazyZodSchema(() => {
     value: z.strictObject({ value: z.string(), scale: count })
   })
   const hit = ref.extend({
-    legacyPrivate: z.literal(true).optional(),
+    canReview: z.literal(true).optional(),
     promoted: z.literal(true).optional(),
     citation,
     identifiers: entityRef.shape.identifiers,

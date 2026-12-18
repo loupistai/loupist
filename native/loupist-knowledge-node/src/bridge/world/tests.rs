@@ -102,6 +102,8 @@ fn fixture() -> (Option<Session>, Context, Value) {
     });
     let owner = Session {
         id: SESSION.into(),
+        ledger: None,
+        maintenance: false,
         store,
         pages: None,
         reviews: Default::default(),
@@ -347,6 +349,11 @@ fn structured_preview_keeps_source_ids_untrusted_and_rejects_forged_resolution()
             "digest":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
         }
     });
+    assert_eq!(
+        call(&mut owner, &command, Some(&live)),
+        Err(Failure::Invalid)
+    );
+    command["request"]["operation"] = json!({"kind":"create"});
     call(&mut owner, &command, Some(&live)).unwrap();
     let raw="ticker,venue,period,metric,value,unit,currency,scope,basis\n036930.KQ,XKOS,2024,revenue,1,KRW,KRW,group,reported";
     command["request"]["operation"] =

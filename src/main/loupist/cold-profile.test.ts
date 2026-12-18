@@ -5,9 +5,11 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, expect } from 'vitest'
 import { key } from './contract'
-import { worldDestination } from './investment-storage'
+import { watchlistScope, worldDestination } from './investment-storage'
 import { createRequire } from 'node:module'
-import { encode, evidence } from './world/history'
+import { evidence } from './world/history'
+import { encode } from './world/upgrade-codec'
+import { upgradeKnowledgeStage } from './knowledge-upgrade'
 import { closeProfileReceipts } from './receipt-client'
 import { authorized, importWorld, initializeWorld } from './world/publisher'
 import { worldStorageState } from './knowledge/builtin-processing'
@@ -18,6 +20,9 @@ import { WorldBindingAdapter } from './knowledge/world-binding-adapter'
 import { watchEntityRef } from './asset-cache/entity-ref'
 import { lensCheck } from '../../shared/loupist/lens-wiki'
 import { evaluateCheck } from './lens-wiki/checks'
+import { discoverLensSources, upgradeLens } from './lens-wiki/upgrade'
+import { openWritableProfileStateDatabase } from '../persistence/profile-state/database/profile-state-database'
+import { importProfileStateJson } from '../persistence/profile-state/documents/profile-state-documents'
 import {
   encodeWorldHits,
   decodeWorldBundle,
@@ -306,7 +311,7 @@ test.skipIf(!existsSync(addonPath) || process.platform !== 'darwin')(
     const { directory, scope, start, prepare, close } = fixture()
     try {
       await prepare()
-      const ctx = start()
+      let ctx = start()
       const destination = worldDestination('local', 'test', 'a'.repeat(64), scope)
       const root = join(directory, 'loupist', `world-${destination}`)
       mkdirSync(root, { recursive: true, mode: 0o700 })
@@ -328,6 +333,26 @@ test.skipIf(!existsSync(addonPath) || process.platform !== 'darwin')(
       }
       chmodSync(path, 0o600)
       await initializeWorld(ctx, () => {})
+      await closeProfileReceipts(directory)
+      const store = join(directory, 'loupist', 'knowledge-v1.sqlite')
+      const prior = new Database(store)
+      try {
+        prior.exec(
+          'DELETE FROM journal_import; DELETE FROM world_head; DROP TABLE revision_access; PRAGMA user_version=5'
+        )
+      } finally {
+        prior.close()
+      }
+      await upgradeKnowledgeStage(
+        store,
+        directory,
+        {
+          addonPath,
+          addonSha256: createHash('sha256').update(readFileSync(addonPath)).digest('hex')
+        },
+        'test'
+      )
+      ctx = start()
       const editor = { purpose: 'editor', scope } as const
       const edit = {
         op: 'save',
@@ -350,7 +375,7 @@ test.skipIf(!existsSync(addonPath) || process.platform !== 'darwin')(
       } finally {
         divergent.close()
       }
-      await expect(authorized(ctx, editor, ctx.signal)).rejects.toThrow('conflict')
+      expect((await authorized(ctx, editor, ctx.signal)).revisions).toEqual(first.revisions)
       await closeProfileReceipts(directory)
       rmSync(path)
       const fresh = start()
@@ -415,12 +440,29 @@ nativeTest(
       await prepare()
       const storage = await openStorage(directory)
       const ctx = start()
+      const profile = { id: 'test', createdAt: 1 }
+      const project = { id: 'project', createdAt: 2 }
+      ctx.identity.principal.viewerId = key(
+        'knowledge.local.viewer',
+        profile.id,
+        profile.createdAt,
+        'local'
+      )
+      const corePath = join(directory, 'profile-state.db')
+      const { db: core } = openWritableProfileStateDatabase(corePath, profile.id)
+      try {
+        importProfileStateJson(core, JSON.stringify({ projects: [project] }))
+      } finally {
+        core.close()
+      }
       await initializeWorld(ctx, () => {})
       await closeProfileReceipts(directory)
       const path = join(directory, 'loupist', 'knowledge-v1.sqlite')
       const viewer = ctx.identity.principal.viewerId
       const destination = worldDestination('local', 'test', viewer, { ...ctx.scope, view: 'lens' })
-      const legacy = {
+      const scopeKey = watchlistScope('local', profile, 'project', project)
+      const source = {
+        scopeKey,
         scope: JSON.stringify({ hostId: 'local', owner: { project: 'project' } }),
         viewer,
         destination
@@ -441,7 +483,6 @@ nativeTest(
       } as const
       const { object, selection } = evidence(destination, edit)
       const ref = object.revision
-      // Seed v5 through the original native format. The World writer no longer accepts this edit.
       const addon = createRequire(import.meta.url)(addonPath)
       const session = randomUUID()
       const word = new Int32Array(new SharedArrayBuffer(4))
@@ -469,11 +510,7 @@ nativeTest(
         })
       invoke({ op: 'open', path })
       try {
-        journal({
-          kind: 'import',
-          source: '',
-          digest: createHash('sha256').update('').digest('hex')
-        })
+        journal({ kind: 'create' })
         const { generation, stamp } = journal({ kind: 'manifest' })
         journal({
           kind: 'commit',
@@ -484,21 +521,43 @@ nativeTest(
           change: {
             author: viewer,
             recordedAt: '2026-01-01T00:00:00Z',
-            edit,
-            provenance: { origin: 'user-entered', unitBasis: 'user-declared-literal' }
+            edit
           },
           capture: { object, selection }
         })
       } finally {
         invoke({ op: 'close' })
       }
+      const predecessor = new Database(path)
+      try {
+        const row = predecessor
+          .prepare('SELECT body FROM world_revision WHERE destination=?')
+          .get(destination)
+        const body = JSON.stringify({
+          ...JSON.parse(String(row?.body)),
+          provenance: { origin: 'user-entered', unitBasis: 'user-declared-literal' }
+        })
+        predecessor.exec('DROP TABLE revision_access; PRAGMA user_version=5')
+        predecessor
+          .prepare('UPDATE world_revision SET body=?, checksum=? WHERE destination=?')
+          .run(body, createHash('sha256').update(body).digest('hex'), destination)
+      } finally {
+        predecessor.close()
+      }
+      invoke({ op: 'upgrade', path })
+      invoke({ op: 'close' })
       const original = readFileSync(path)
+      const sources = discoverLensSources(path, profile, corePath)
+      expect(sources.get(scopeKey)).toEqual(source)
+      const root = join(directory, 'loupist', 'lens', scopeKey)
+      expect(upgradeLens(root, 1, path, source)).toEqual({ rebuilt: true })
+      expect(upgradeLens(root, 1, path, source)).toEqual({ rebuilt: false })
       const show = (actor: 'user' | 'agent') =>
         storage.lens(
           {
-            scopeKey: 'f'.repeat(64),
+            scopeKey,
             actor,
-            legacy,
+            source,
             request: { action: 'page.show', id: ref }
           },
           () => true,
@@ -506,6 +565,7 @@ nativeTest(
         )
       const migrated = await show('user')
       expect(migrated).toMatchObject({
+        readOnly: true,
         page: { revision: 1, restricted: true, body: expect.stringContaining('2.00 %') },
         citations: [{ quote: '2.00 %' }],
         checks: [

@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import type { WorldEdit } from '../../../shared/world-editor'
-import { decode, encode, evidence, replay } from './history'
+import { evidence, replay } from './history'
+import { decode, encode } from './upgrade-codec'
 import { editSchema } from './validation'
 
 const destination = 'a'.repeat(64)

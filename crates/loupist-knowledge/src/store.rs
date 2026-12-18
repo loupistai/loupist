@@ -18,6 +18,7 @@ pub struct Store {
     pub(crate) retrieval: crate::world::retrieval::Cache,
 }
 
+const VERSION: i64 = 6;
 const APPLICATION_ID: i64 = 0x41494531;
 
 fn header(db: &Connection) -> Result<(i64, i64)> {
@@ -69,12 +70,25 @@ fn require_compatible(db: &Connection, header: (i64, i64)) -> Result<()> {
 impl Store {
     /// Open only a host-owned path inside an isolated private profile.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let mut db = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE
-                | OpenFlags::SQLITE_OPEN_CREATE
-                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
+        Self::connect(path.as_ref(), false)
+    }
+
+    pub fn upgrade_stage(path: impl AsRef<Path>) -> Result<Self> {
+        Self::connect(path.as_ref(), true)
+    }
+
+    pub fn capabilities() -> serde_json::Value {
+        let layouts: serde_json::Value =
+            serde_json::from_str(include_str!("../schema-manifest.json")).expect("schema manifest");
+        serde_json::json!({"protocol":2,"knowledge":VERSION,"layouts":layouts})
+    }
+
+    fn connect(path: &Path, upgrading: bool) -> Result<Self> {
+        let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        if !upgrading {
+            flags |= OpenFlags::SQLITE_OPEN_CREATE;
+        }
+        let mut db = Connection::open_with_flags(path, flags)?;
         db.execute_batch(
             "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY;
              PRAGMA trusted_schema=OFF; PRAGMA secure_delete=ON;",
@@ -83,20 +97,33 @@ impl Store {
         let (app, version) = header(&tx)?;
         match (app, version) {
             (0, 0)
-                if !tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema)", [], |r| {
-                    r.get::<_, bool>(0)
-                })? =>
+                if !upgrading
+                    && !tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM sqlite_schema)",
+                        [],
+                        |r| r.get::<_, bool>(0),
+                    )? =>
             {
-                tx.execute_batch(include_str!("../migrations/0001.sql"))?;
                 tx.pragma_update(None, "application_id", APPLICATION_ID)?;
             }
-            _ => require_compatible(&tx, (app, version))?,
+            (APPLICATION_ID, VERSION) if !upgrading => require_compatible(&tx, (app, version))?,
+            (APPLICATION_ID, old) if upgrading && (1..VERSION).contains(&old) => {
+                require_compatible(&tx, (app, version))?
+            }
+            (APPLICATION_ID, old) if (1..VERSION).contains(&old) => {
+                require_compatible(&tx, (app, version))?;
+                return Err(Error::UpgradeRequired);
+            }
+            (APPLICATION_ID, newer) if newer > VERSION => return Err(Error::NewerData),
+            _ => return Err(Error::Unsupported),
         }
         for (next, sql) in [
+            (1, include_str!("../migrations/0001.sql")),
             (2, include_str!("../migrations/0002.sql")),
             (3, include_str!("../migrations/0003.sql")),
             (4, include_str!("../migrations/0004.sql")),
             (5, include_str!("../migrations/0005.sql")),
+            (6, include_str!("../migrations/0006.sql")),
         ] {
             if version < next {
                 tx.execute_batch(sql)?;
@@ -104,6 +131,9 @@ impl Store {
                     return Err(Error::Unsupported);
                 }
                 require_compatible(&tx, (APPLICATION_ID, next))?;
+                if next == 6 && upgrading {
+                    crate::access::backfill(&tx)?;
+                }
             }
         }
         tx.commit()?;
@@ -117,7 +147,7 @@ impl Store {
         let tx = self.db.transaction_with_behavior(mode)?;
         // A newer owner may have migrated the file since this handle opened.
         let (app, version) = header(&tx)?;
-        if version != 5 {
+        if version != VERSION {
             return Err(Error::Unsupported);
         }
         require_compatible(&tx, (app, version))?;

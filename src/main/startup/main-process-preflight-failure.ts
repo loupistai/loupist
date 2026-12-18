@@ -13,10 +13,13 @@ import { setJournalRetirementDesktop } from '../native-chat/agent-session-journa
 import { acquireDesktopProfileInstanceLock } from './profile-startup/desktop-profile-instance-lock'
 
 /** False when orcad holds the profile; unlike a second desktop, nothing else would say why. */
-export function acquireDesktopProfileLockOrExplain(userDataPath: string): boolean {
+export function acquireDesktopProfileLockOrExplain(userDataPath: string) {
   const profileLock = acquireDesktopProfileInstanceLock(userDataPath)
   if (isolatedDesktop && profileLock.state === 'unavailable') {
     throw new Error('Loupist could not acquire its profile lock')
+  }
+  if (profileLock.state === 'acquired' && isolatedDesktop) {
+    return profileLock.lock
   }
   if (profileLock.state === 'acquired') {
     // Until guest detection succeeds, retirement has no desktop permission.

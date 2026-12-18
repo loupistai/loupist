@@ -1,3 +1,4 @@
+import formats from '../../shared/loupist/upgrade/formats.json'
 import {
   ORCA_PROFILE_INDEX_SCHEMA_VERSION,
   type OrcaProfileIndex,
@@ -50,7 +51,7 @@ export function supportsProfileIndexVersion(raw: unknown): boolean {
       'This profile index needs a newer version of Loupist. Reopen it with the version that saved it or later.'
     )
   }
-  return version === ORCA_PROFILE_INDEX_SCHEMA_VERSION
+  return version === ORCA_PROFILE_INDEX_SCHEMA_VERSION && raw.generation === formats.generation
 }
 
 export function normalizeProfileIndex(raw: unknown): OrcaProfileIndex | null {
@@ -67,6 +68,7 @@ export function normalizeProfileIndex(raw: unknown): OrcaProfileIndex | null {
     return null
   }
   return {
+    ...raw,
     schemaVersion: ORCA_PROFILE_INDEX_SCHEMA_VERSION,
     activeProfileId,
     profiles

@@ -27,7 +27,7 @@ async function connect(directory: string) {
   if (!isAbsolute(directory)) {
     throw new Error('Missing profile directory')
   }
-  const folder = await profileFolder(directory, 'loupist-asset-cache')
+  const folder = profileFolder(directory, 'loupist-asset-cache')
   await mkdir(folder, { recursive: true, mode: 0o700 })
   await secure(folder, true)
   const path = join(folder, 'openfigi-v3.sqlite')

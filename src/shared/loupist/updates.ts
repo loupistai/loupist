@@ -8,6 +8,7 @@ export type LoupistUpdateState = {
     | 'downloading'
     | 'ready'
     | 'restarting'
+    | 'uncertain'
     | 'error'
   version?: string
   automatic?: boolean

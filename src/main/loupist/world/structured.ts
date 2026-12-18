@@ -29,7 +29,7 @@ export function hasDuplicateEdge(
 ): boolean {
   for (const { revision } of records.values()) {
     if (
-      (revision.chatAuthored || !isRestricted(origins[revision.revisionId])) &&
+      (revision.audience === 'project' || !isRestricted(origins[revision.revisionId])) &&
       revision.current &&
       revision.available &&
       normalize(revision.from) === normalize(edit.from) &&
@@ -48,7 +48,7 @@ export function findDuplicateChatEdge(records: ReplayRecords, edit: SaveEdit): s
   const incomingPublisher = edit.publisher ?? ''
   for (const { revision } of records.values()) {
     if (
-      revision.chatAuthored &&
+      revision.audience === 'project' &&
       revision.current &&
       revision.available &&
       normalize(revision.from) === normalize(edit.from) &&
@@ -222,7 +222,11 @@ export function executeStructured(
           to: f.amount
         } as const
         const object = evidence(destination, edit).object
-        if (prev.importDigest !== batch.digest || prev.revisionId !== object.revision) {
+        if (
+          prev.importDigest !== batch.digest ||
+          prev.revisionId !== object.revision ||
+          (chat && history.records.get(prev.revisionId)?.revision.audience !== 'project')
+        ) {
           allMatch = false
         }
         legacyRevisionIds.push(object.revision)

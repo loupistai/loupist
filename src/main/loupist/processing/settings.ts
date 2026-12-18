@@ -1,43 +1,30 @@
+import { isMainThread } from 'node:worker_threads'
 import { z } from 'zod'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
 import { key, requireThat } from '../contract'
 import type { Identity } from '../knowledge-boundary'
-import { processingOwner, processingSubject, route } from './contract'
-import { openJournal } from '../world/storage'
+import { processingOwner, processingSubject } from './contract'
+import { journalConnection } from '../world/storage'
+import type { receipt } from './store'
+import {
+  readSettings,
+  writeSettings,
+  writeReceipt,
+  readReceipt,
+  preventReplay,
+  preference,
+  status
+} from './store'
 
 const hash = lazyZodSchema(() => z.string().regex(/^[a-f0-9]{64}$/))
-const preference = lazyZodSchema(() =>
-  z.strictObject({
-    route,
-    stamp: hash,
-    configuration: hash
-  })
-)
-const choice = lazyZodSchema(() => z.union([preference, z.literal('auto')]).nullable())
-const status = lazyZodSchema(() =>
-  z.enum(['unknown', 'no_evidence', 'completed', 'failed', 'cancelled'])
-)
-const receipt = lazyZodSchema(() =>
-  z.strictObject({
-    requestId: z.uuidv4(),
-    runId: z.uuidv4(),
-    digest: hash,
-    caller: hash,
-    subject: hash.optional(),
-    revision: hash,
-    status,
-    closed: z.literal(true).optional(),
-    proposal: hash.optional(),
-    automatic: preference.optional()
-  })
-)
 const command = lazyZodSchema(() =>
   z.discriminatedUnion('op', [
     z.strictObject({ op: z.literal('read'), runId: z.uuidv4().optional() }),
     z.strictObject({
       op: z.literal('configure'),
       revision: hash,
-      preference: choice
+      mode: z.enum(['unset', 'chat', 'model']),
+      preference: preference.nullable()
     }),
     z.strictObject({
       op: z.literal('reserve'),
@@ -55,46 +42,16 @@ const command = lazyZodSchema(() =>
     })
   ])
 )
-const schema = lazyZodSchema(() =>
-  z.strictObject({
-    version: z.literal([1, 2]),
-    owner: hash,
-    generation: z.int().positive(),
-    preference: choice,
-    receipts: z.array(receipt).max(1024)
-  })
-)
 export type ProcessingCommand = z.infer<typeof command>
 export type ProcessingSnapshot = {
   generation: number
+  backgroundGrant: boolean
   mode: 'unset' | 'chat' | 'model'
   preference: z.infer<typeof preference> | null
   revision: string
   configuration: string
   last?: z.infer<typeof receipt>
   selected?: z.infer<typeof receipt>
-}
-
-function encode(state: z.infer<typeof schema>) {
-  const bytes = Buffer.from(JSON.stringify(schema.parse(state)))
-  return Buffer.concat([Buffer.from(key('processing.settings', bytes.toString())), bytes])
-}
-
-function decode(before: Buffer, owner: string) {
-  const state = schema.parse(JSON.parse(before.subarray(64).toString()))
-  const { receipts } = state
-  requireThat(
-    state.owner === owner &&
-      encode(state).equals(before) &&
-      (state.version === 1
-        ? receipts.every((row) => !row.subject && !row.closed)
-        : receipts.length <= 1) &&
-      receipts.every((row) => (row.status === 'completed') === !!row.proposal) &&
-      new Set(receipts.map((row) => row.requestId)).size === receipts.length &&
-      new Set(receipts.map((row) => row.runId)).size === receipts.length,
-    'unsupported'
-  )
-  return state
 }
 
 export async function processingTurn(
@@ -106,120 +63,92 @@ export async function processingTurn(
   verify: () => void,
   live: () => void
 ): Promise<ProcessingSnapshot> {
+  requireThat(!isMainThread, 'denied')
   const action = command.parse(input)
   const owner = processingOwner(profile, actor)
   const caller = key('processing.caller', actor)
   const subject = processingSubject(actor)
   const configuration = key('processing.configuration', config)
-  const byRequest = (id: string) => key('processing.request.index', owner, id)
-  const byRun = (id: string) => key('processing.run.index', owner, id)
-  const run = action.op === 'read' || action.op === 'finish' ? action.runId : undefined
-  const lookups =
-    action.op === 'reserve'
-      ? [byRequest(action.requestId), byRun(action.runId)]
-      : run
-        ? [byRun(run)]
-        : []
-  const journal = await openJournal(directory, owner, lookups)
-  verify()
-  const { before } = journal
-  const state: z.infer<typeof schema> = before
-    ? decode(before, owner)
-    : { version: 2, owner, generation: 1, preference: 'auto', receipts: [] }
-  const { receipts } = state
-  const revision = () =>
-    key('processing.preference', owner, state.generation, state.preference, configuration)
-  const bytes = run && journal.archived.get(byRun(run))
-  const selected =
-    receipts.find((candidate) => candidate.runId === run) ??
-    (bytes && bytes.length > 64 ? decode(bytes, owner).receipts[0] : undefined)
-  requireThat(!selected || selected.runId === run, 'unsupported')
-  if (action.op !== 'read') {
-    requireThat(revision() === action.revision, 'stale')
-    if (action.op === 'configure') {
-      requireThat(
-        action.preference === 'auto' ||
-          !action.preference ||
-          action.preference.configuration === configuration,
-        'stale'
+  const connection = await journalConnection(directory)
+  return connection.processingTransaction(action.op !== 'read', (db) => {
+    verify()
+    const state = readSettings(db, owner)
+    const revision = () =>
+      key(
+        'processing.preference',
+        owner,
+        state.generation,
+        state.preference ?? state.mode,
+        configuration
       )
-      state.generation++
-      state.preference = action.preference
-    } else {
-      requireThat(
-        state.preference &&
-          state.preference !== 'auto' &&
-          state.preference.configuration === configuration,
-        'stale'
-      )
-      if (action.op === 'reserve') {
-        const { requestId, runId, digest } = action
+    const run = action.op === 'read' || action.op === 'finish' ? action.runId : undefined
+    const selected = readReceipt(db, owner, run)
+    if (action.op !== 'read') {
+      requireThat(revision() === action.revision, 'stale')
+      if (action.op === 'configure') {
         requireThat(
-          !journal.archived.size &&
-            !receipts.some((row) => row.requestId === requestId || row.runId === runId),
-          'conflict'
-        )
-        receipts.push({
-          requestId,
-          runId,
-          digest,
-          caller,
-          subject,
-          revision: action.revision,
-          status: 'unknown'
-        })
-      } else {
-        const row = selected
-        requireThat(
-          row &&
-            row.revision === action.revision &&
-            row.caller === caller &&
-            row.runId === action.runId &&
-            row.status === 'unknown' &&
-            !row.closed,
+          (action.mode === 'model') === !!action.preference &&
+            (!action.preference || action.preference.configuration === configuration),
           'stale'
         )
-        requireThat((action.status === 'completed') === !!action.proposal, 'invalid')
-        row.status = action.status
-        row.closed = true
-        if (action.proposal) {
-          row.proposal = action.proposal
+        state.generation++
+        state.mode = action.mode
+        state.preference = action.preference
+        state.backgroundGrant = !!action.preference
+        writeSettings(db, state)
+      } else {
+        requireThat(state.preference?.configuration === configuration, 'stale')
+        if (action.op === 'reserve') {
+          const { requestId, runId, digest } = action
+          preventReplay(db, owner, requestId, runId)
+          writeReceipt(db, owner, {
+            requestId,
+            runId,
+            digest,
+            caller,
+            subject,
+            revision: action.revision,
+            status: 'unknown'
+          })
+          state.latest = runId
+          writeSettings(db, state)
+        } else {
+          requireThat(
+            selected &&
+              selected.revision === action.revision &&
+              selected.caller === caller &&
+              selected.status === 'unknown' &&
+              !selected.closed,
+            'stale'
+          )
+          requireThat((action.status === 'completed') === !!action.proposal, 'invalid')
+          selected.status = action.status
+          selected.closed = true
+          if (action.proposal) {
+            selected.proposal = action.proposal
+          }
+          writeReceipt(db, owner, selected, true)
         }
       }
+      verify()
+      live()
     }
-    // Retire previous runs atomically with the new head. Keep only idempotency keys for non-proposals.
-    state.version = 2
-    const archive = new Map<string, Buffer>()
-    const older = receipts.splice(0, Math.max(0, receipts.length - 1))
-    if (selected && !receipts.includes(selected) && !older.includes(selected)) {
-      older.push(selected)
+    const current = revision()
+    const last = readReceipt(db, owner, state.latest)
+    requireThat(!state.latest || last, 'unsupported')
+    const visible =
+      selected?.revision === current &&
+      (selected.caller === caller ||
+        (selected.status === 'completed' && selected.subject === subject))
+    return {
+      generation: state.generation,
+      mode: state.mode,
+      preference: state.preference,
+      backgroundGrant: state.backgroundGrant,
+      revision: current,
+      configuration,
+      last: last?.caller === caller && last.revision === current ? last : undefined,
+      selected: visible ? selected : undefined
     }
-    for (const row of older) {
-      archive.set(byRequest(row.requestId), Buffer.from(row.runId))
-      archive.set(
-        byRun(row.runId),
-        row.status === 'completed' || (row.status === 'unknown' && !row.closed)
-          ? encode({ ...state, preference: null, receipts: [row] })
-          : Buffer.from(row.status)
-      )
-    }
-    await journal.commit(encode(state), verify, live, archive)
-    verify()
-  }
-  const current = revision()
-  const last = receipts.findLast((row) => row.caller === caller && row.revision === current)
-  const visible =
-    selected?.revision === current &&
-    (selected.caller === caller ||
-      (selected.status === 'completed' && selected.subject === subject))
-  return {
-    generation: state.generation,
-    // Keep the v2 on-disk markers so older installs can still read these settings.
-    mode: state.preference === 'auto' ? 'unset' : state.preference ? 'model' : 'chat',
-    preference: state.preference === 'auto' ? null : state.preference,
-    revision: current,
-    configuration,
-    last,
-    selected: visible ? selected : undefined
-  }
+  })
 }

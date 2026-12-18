@@ -142,7 +142,8 @@
       "chat": "Chat agent",
       "unsetHint": "The chat agent saves facts directly and may suggest a dedicated model.",
       "chatHint": "The chat agent saves facts directly without reminders.",
-      "connect": "Connect an account to choose a dedicated model."
+      "connect": "Connect an account to choose a dedicated model.",
+      "approveBackground": "Select a model again to let chats with Knowledge on send passages and save facts automatically. Charges may apply."
     },
     "chart": {
       "syntheticData": "Synthetic data",
@@ -30818,6 +30819,23 @@
       "quitAll": "Quit Loupist completely (Command-Q in any other open copy). Wait for all processes using this profile to stop.",
       "locate": "In Finder, choose Go > Go to Folder and enter the path below.",
       "preserve": "Before recovery, copy the entire folder, including hidden files. Keep the original intact and keep Finder and QA copies separate."
+    },
+    "upgrade": {
+      "title": "Upgrading your Loupist data",
+      "backup": "Saving a recovery copy…",
+      "restore": "Restoring the previous files…",
+      "prepare": "Preparing your files…",
+      "finish": "Finishing the upgrade…",
+      "quit": "Quit",
+      "retry": "Retry",
+      "undo": "Undo the unfinished upgrade",
+      "newer": "These files need a newer version of Loupist.",
+      "failed": "Loupist could not finish upgrading your files.",
+      "reopen": "Open them with the version that saved them or later.",
+      "guidance": "Check free space and close other copies of Loupist before retrying. Keep your profile folder and its recovery files together.",
+      "share": "Allow all workspaces in this profile to see its portfolios?",
+      "portfolios": "Loupist will combine older portfolios and proposals in this profile. Quit to leave them private and pause the upgrade.",
+      "allow": "Allow and continue"
     }
   },
   "startupFailure": {
@@ -36614,7 +36632,9 @@
       "automatic": "Automatic update checks",
       "saveFailed": "Couldn’t save your update preference. Try again.",
       "frequency": "Check GitHub at launch and every 4 hours. Downloads are always manual.",
-      "snoozed": "This version is hidden for 24 hours. Newer releases can still appear."
+      "snoozed": "This version is hidden for 24 hours. Newer releases can still appear.",
+      "deferred": "Restart was paused. Finish active tasks and save your work before trying again.",
+      "uncertain": "Loupist could not confirm the update. It may install when you quit. Save your work first."
     }
   },
   "rightSidebar": {

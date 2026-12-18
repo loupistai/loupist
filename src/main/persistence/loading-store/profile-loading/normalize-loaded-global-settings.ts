@@ -54,15 +54,11 @@ export function normalizeLoadedGlobalSettings(
   const {
     defaults,
     migratedExternalVisibility,
-    migratedTerminalScrollback,
+    terminalScrollbackRows,
     migratedTerminalFontWeight,
-    migratedTerminalAttentionNotice,
-    migratedTerminalTuiScrollSensitivity,
     migratedSourceControlAi,
-    migratedOptionAsAlt,
     migratedFloatingTerminalEnabled,
     migratedOsc52Clipboard,
-    migratedTerminalColorOverrides,
     migratedFloatingTerminalCwd,
     migratedFloatingTerminalTrustedCwds
   } = terminal
@@ -145,7 +141,6 @@ export function normalizeLoadedGlobalSettings(
     ...migratedTerminalCursorStyle,
     terminalLineHeight: migratedTerminalLineHeight,
     ...migratedTerminalFontWeight,
-    ...migratedTerminalAttentionNotice,
     // False was always explicit; the old true default may be reset once.
     terminalRightClickToPaste: terminalRightClickToPasteDefaultedForPlatform
       ? (parsed.settings?.terminalRightClickToPaste ?? defaults.settings.terminalRightClickToPaste)
@@ -159,7 +154,8 @@ export function normalizeLoadedGlobalSettings(
     terminalRemotePredictiveEchoStyle: parsePredictiveEchoStyle(
       parsed.settings?.terminalRemotePredictiveEchoStyle
     ),
-    ...migratedTerminalTuiScrollSensitivity.settings,
+    terminalTuiScrollSensitivity: parsed.settings?.terminalTuiScrollSensitivity ?? 1,
+    terminalTuiScrollSensitivityDefaultedToOne: true,
     experimentalActivity: migratedExperimentalActivity,
     experimentalActivityDefaultedOffForAllUsers: true,
     agentsSidebarMigratedFromExperimental:
@@ -172,19 +168,19 @@ export function normalizeLoadedGlobalSettings(
       parsed.settings?.experimentalAgentDashboardMode === 'popout',
     compactWorktreeCards: loadedCompactWorktreeCards,
     experimentalCompactWorktreeCards: undefined,
-    terminalMacOptionAsAlt: migratedOptionAsAlt,
+    terminalMacOptionAsAlt: parsed.settings?.terminalMacOptionAsAlt ?? 'auto',
     ...ONE_SHOT_MIGRATION_MARKERS.settings,
     localWindowsRuntimeDefault: migratedWindowsRuntimeDefault,
     localAccountRuntime: migratedLocalAccountRuntime,
     localAccountRuntimeDefaultedToAutoForAllUsers: true,
     ...migratedOsc52Clipboard,
-    ...migratedTerminalColorOverrides,
+    terminalColorOverridesSplit: true,
     floatingTerminalEnabled: migratedFloatingTerminalEnabled,
     floatingTerminalDefaultedForAllUsers: true,
     floatingTerminalCwd: migratedFloatingTerminalCwd,
     floatingTerminalTrustedCwds: migratedFloatingTerminalTrustedCwds,
     floatingTerminalCwdMigratedToAppWorkspace: true,
-    terminalScrollbackRows: migratedTerminalScrollback.rows,
+    terminalScrollbackRows,
     terminalDefaultShell: normalizeTerminalDefaultShell(parsed.settings?.terminalDefaultShell),
     terminalQuickCommands: normalizeTerminalQuickCommands(parsed.settings?.terminalQuickCommands),
     newTabMenuLayout: normalizeNewTabMenuLayout(parsed.settings?.newTabMenuLayout),

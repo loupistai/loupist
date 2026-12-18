@@ -140,6 +140,7 @@ fn rollback_and_off_are_reviewed_successors_even_after_an_additive_migration() {
              PRAGMA user_version=4;",
         )
         .unwrap();
+    Store::upgrade_stage(dir.path().join("store.db")).unwrap();
     let mut store = reopen(&dir);
     let restore = review(&mut store, &user, "restore");
     assert_eq!(store.apply(&user, &restore), Err(Error::Unconfirmed));
@@ -189,7 +190,7 @@ fn rollback_and_off_are_reviewed_successors_even_after_an_additive_migration() {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(retained, (5, "future metadata".into()));
+    assert_eq!(retained, (6, "future metadata".into()));
 }
 
 #[test]
@@ -258,11 +259,11 @@ fn an_unrecognized_upgrade_fences_existing_and_new_handles_without_rewriting_the
         compatible.set_access(&user.scope, "alice", false),
         Err(Error::Unsupported)
     );
-    assert!(matches!(Store::open(&path), Err(Error::Unsupported)));
+    assert!(matches!(Store::open(&path), Err(Error::NewerData)));
     assert_eq!(std::fs::read(&path).unwrap(), before);
 
     db.execute_batch(
-        "PRAGMA user_version=5;
+        "PRAGMA user_version=6;
          ALTER TABLE config ADD COLUMN private_data BLOB;
          UPDATE config SET private_data=x'00ff';
          CREATE TABLE future_policy (writer INTEGER NOT NULL);

@@ -1,3 +1,4 @@
+import { upgradeInvestment } from '../upgrade/investment'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { unlinkSync } from 'node:fs'
@@ -131,7 +132,7 @@ it('preserves both workers’ writes across concurrent first open and last WAL c
       parentPort.postMessage(Buffer.from(body).toString())
     })
   `
-  const workers = ['watch', 'journal'].map(
+  const workers = ['watch', 'views'].map(
     (family) =>
       new Worker(source, {
         eval: true,
@@ -148,7 +149,7 @@ it('preserves both workers’ writes across concurrent first open and last WAL c
           return (await reply)[0]
         })
       )
-      expect(rows).toEqual(['watch', 'journal'])
+      expect(rows).toEqual(['watch', 'views'])
     }
   } finally {
     await Promise.all(workers.map((worker) => worker.terminate()))
@@ -614,9 +615,10 @@ it('isolates pending approvals and commits exactly one concurrent review per boo
     await retireStorage(directory)
   }
 })
-it('imports a WAL chart with its live tail, exact citation and private records once', async () => {
+it('imports a WAL chart with its live tail and exact citation', async () => {
   const directory = await mkdtemp(join(root, 'legacy-'))
-  const chart = new ChartStore(join(directory, 'charts-v1.sqlite'))
+  const path = join(directory, 'charts-v1.sqlite')
+  const chart = new ChartStore(path)
   const request = { selector, objectId: 'A' }
   try {
     chart.run(
@@ -648,24 +650,18 @@ it('imports a WAL chart with its live tail, exact citation and private records o
       },
       'agent'
     )
+    upgradeInvestment(join(directory, 'loupist.sqlite'), { charts: path })
     const storage = open(directory)
-    const result = await storage.chart(
-      scope,
-      { ...request, command: { action: 'read-selection', revision: citation.id } },
-      'user',
-      live
-    )
+    const command = { action: 'read-selection' as const, revision: citation.id }
+    const result = await storage.chart(scope, { ...request, command }, 'user', live)
     expect(result.state).toMatchObject({
       revision: 1,
       bars: [{ close: 1 }],
       selection: { bars: [{ close: 1 }] }
     })
-    const record = { family: 'journal' as const, scope }
-    await storage.write(record, 0, Buffer.from('previous'), live)
-    await expect(storage.write(record, 0, Buffer.from('replay'), live)).rejects.toThrow('conflict')
-    await retireStorage(directory)
-    const next = open(directory)
-    expect((await next.read(record, live)).body?.toString()).toBe('previous')
+    expect(
+      (await storage.chart(scope, { ...request, command: { action: 'open' } }, 'user', live)).state
+    ).toMatchObject({ bars: [{ close: 7 }], selection: { id: citation.id } })
   } finally {
     chart.close()
     await retireStorage(directory)

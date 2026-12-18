@@ -163,7 +163,9 @@ export function ModelChoice({
       : state.reason === 'account'
         ? labels.account
         : labels.model
-    : labels.hints[mode]
+    : state.needsBackgroundApproval
+      ? labels.approveBackground
+      : labels.hints[mode]
 
   const modes = (
     <div className="shrink-0 border-t border-border p-1">

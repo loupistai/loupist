@@ -1,3 +1,4 @@
+import formats from '../loupist/upgrade/formats.json'
 import './constants'
 import { ORCA_BROWSER_PARTITION } from '../browser/browser-session-partition'
 import type { ExecutionHostId } from '../execution-host/execution-host'
@@ -5,7 +6,7 @@ import type { HostCopyCode } from '../host-copy/host-copy'
 import type { OrcaCloudCapabilities } from './orca-cloud-capabilities'
 import type { OrcaManagedAuthGateState } from './orca-managed-policy'
 
-export const ORCA_PROFILE_INDEX_SCHEMA_VERSION = 1
+export const ORCA_PROFILE_INDEX_SCHEMA_VERSION = formats.index
 export const DEFAULT_LOCAL_ORCA_PROFILE_ID = 'local-default'
 export const DEFAULT_LOCAL_ORCA_PROFILE_NAME = 'Personal'
 export {
@@ -79,6 +80,8 @@ export type OrcaProfileSummary = {
 }
 
 export type OrcaProfileIndex = {
+  generation?: number
+  upgradeSession?: string
   schemaVersion: number
   activeProfileId: string
   profiles: OrcaProfileSummary[]

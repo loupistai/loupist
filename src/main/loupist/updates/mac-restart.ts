@@ -6,7 +6,8 @@ type NativeUpdater = NodeJS.EventEmitter & {
 }
 
 export type MacRestart = {
-  stage(): Promise<void>
+  version?: string
+  stage(beforeSubmit?: () => Promise<void>, onSubmit?: () => void): Promise<void>
   quitAndInstall(): void
 }
 
@@ -17,24 +18,35 @@ export function macRestart(
   install: () => void
 ): MacRestart {
   const feed = native.getFeedURL()
+  const assertFeed = () => {
+    if (native.getFeedURL() !== feed) {
+      throw new Error('Loupist update changed')
+    }
+  }
   let phase: 'downloaded' | 'staging' | 'ready' | 'finished' = 'downloaded'
   return {
-    async stage() {
+    async stage(beforeSubmit, onSubmit) {
       if (phase !== 'downloaded' || !/^http:\/\/127\.0\.0\.1:\d+\/?$/.test(feed)) {
         throw new Error('Loupist update cannot be staged')
       }
       phase = 'staging'
       await verify()
-      if (native.getFeedURL() !== feed) {
-        throw new Error('Loupist update changed')
-      }
+      assertFeed()
+      await beforeSubmit?.()
       const abort = new AbortController()
       const cancel = (): void => abort.abort()
       const timer = setTimeout(cancel, 120_000)
       native.once('update-not-available', cancel)
       try {
         const ready = once(native, 'update-downloaded', { signal: abort.signal })
-        await Promise.all([ready, Promise.resolve().then(() => native.checkForUpdates())])
+        await Promise.all([
+          ready,
+          Promise.resolve().then(() => {
+            assertFeed()
+            onSubmit?.()
+            native.checkForUpdates()
+          })
+        ])
         phase = 'ready'
       } finally {
         clearTimeout(timer)

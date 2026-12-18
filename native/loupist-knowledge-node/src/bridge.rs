@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::atomic::AtomicI32;
 
 mod author;
+mod compatibility;
 mod records;
 mod world;
 
@@ -125,6 +126,17 @@ pub struct Message {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Command {
+    Capabilities {},
+    Upgrade {
+        path: String,
+    },
+    Adopt {
+        identity: Identity,
+        destination: String,
+        view: String,
+        source: String,
+        digest: String,
+    },
     Open {
         path: String,
     },
@@ -163,6 +175,8 @@ enum Command {
 
 pub struct Session {
     id: String,
+    ledger: Option<std::path::PathBuf>,
+    maintenance: bool,
     store: Store,
     pages: Option<world::Page>,
     reviews: HashMap<String, (Identity, Box<Review>)>,
@@ -181,18 +195,30 @@ pub fn dispatch(
     let Message { session, command } = msg;
     if matches!(
         command,
-        Author(_) | World(_) | WorldPage(_) | Records { .. }
+        Author(_) | World(_) | WorldPage(_) | Records { .. } | Adopt { .. }
     ) != revoked.is_some()
     {
         return Err(Failure::Denied);
     }
-    if let Open { path } = command {
+    if let Capabilities {} = command {
+        return Ok(Store::capabilities());
+    }
+    let maintenance = matches!(command, Upgrade { .. });
+    if let Open { path } | Upgrade { path } = command {
         if owner.is_some() || session.len() != 36 || !std::path::Path::new(&path).is_absolute() {
             return Err(Failure::Unavailable);
         }
+        let ledger = compatibility::ledger(std::path::Path::new(&path));
+        compatibility::verify(ledger.as_deref())?;
         *owner = Some(Session {
             id: session,
-            store: Store::open(path)?,
+            ledger,
+            maintenance,
+            store: if maintenance {
+                Store::upgrade_stage(path)?
+            } else {
+                Store::open(path)?
+            },
             pages: None,
             reviews: HashMap::new(),
         });
@@ -209,9 +235,36 @@ pub fn dispatch(
         .as_mut()
         .filter(|s| s.id == session)
         .ok_or(Failure::Unavailable)?;
+    compatibility::verify(active.ledger.as_deref())?;
+    if matches!(command, Adopt { .. }) != active.maintenance {
+        return Err(Failure::Denied);
+    }
     let Session { store, reviews, .. } = active;
     match command {
-        Open { .. } | Close {} => Err(Failure::Unavailable),
+        Open { .. } | Close {} | Capabilities {} | Upgrade { .. } => Err(Failure::Unavailable),
+        Adopt {
+            identity,
+            destination,
+            view,
+            source,
+            digest,
+        } => {
+            use loupist_knowledge::journal::{Journal, Operation};
+            let word = revoked.ok_or(Failure::Denied)?;
+            let live = || word.load(std::sync::atomic::Ordering::SeqCst) == 0;
+            let ctx = identity.context();
+            let head = store.author_head(&ctx, live)?;
+            Ok(store.journal(
+                &ctx,
+                head,
+                Journal {
+                    destination,
+                    view,
+                    operation: Operation::Import { source, digest },
+                },
+                live,
+            )?)
+        }
         Stage {
             identity,
             request,

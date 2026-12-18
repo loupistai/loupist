@@ -2,7 +2,10 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
-import { z } from 'zod'
+import { lensAccess, type LensAccess } from './access'
+import { verify } from '../../../shared/loupist/upgrade/compatibility'
+import { isReservedLensId } from '../../../shared/loupist/lens-id'
+import { manifestFile, accessFile, readManifest, manifestText } from './probe'
 import {
   citationSnapshot,
   evolutionEntry,
@@ -17,8 +20,16 @@ import {
   type LensSuggestion
 } from '../../../shared/loupist/lens-page'
 import { lensCheck, type LensCheck } from '../../../shared/loupist/lens-wiki'
-import { checkDatabasePath } from '../sqlite-format'
-import { commit, digest, directory, lensRoot, readFile, type FileTree } from './files'
+import {
+  commit,
+  digest,
+  directory,
+  lensRoot,
+  readFile,
+  prepareLensDirectories,
+  pageKinds,
+  type FileTree
+} from './files'
 import { ensureIndex } from './index'
 import { formatPage, parsePage } from './markdown'
 
@@ -31,32 +42,14 @@ export type LensLibrary = {
   suggestions: LensSuggestion[]
   rules: LensRules
   receipts: string[]
-  legacy?: string[]
+  generation: number
+  access?: LensAccess
 }
 
-const manifestFile = 'manifest.json'
 const rulesFile = 'meta/rules.md'
-const legacyFile = 'meta/legacy.jsonl'
-const pageKinds = ['entity', 'theme', 'thesis', 'method', 'comparison', 'note']
 const sidecars = ['meta/citations.json', 'meta/checks.json', 'meta/evolution.jsonl']
 const historyFile = (id: string) => `meta/revisions/${digest(id)}.jsonl`
 const suggestionFile = (id: string) => `meta/suggestions/${digest(id)}.json`
-
-function readManifest(text: string | undefined) {
-  if (text === undefined) {
-    return { receipts: [], enabled: false, revision: 0, ruleHash: digest(''), hasContent: false }
-  }
-  return z
-    .strictObject({
-      format: z.literal('loupist.lens.v1'),
-      receipts: z.array(z.string()),
-      enabled: z.boolean(),
-      revision: z.int().nonnegative(),
-      ruleHash: z.string(),
-      hasContent: z.boolean()
-    })
-    .parse(JSON.parse(text))
-}
 
 function rulesFrom(manifest: ReturnType<typeof readManifest>, text: string | undefined): LensRules {
   const body = text ?? ''
@@ -85,8 +78,9 @@ export function lensExists(root: string, action: 'hasContent' | 'hasEnabledCheck
   if (!lensRoot(root, false)) {
     return false
   }
+  const manifest = readManifest(readFile(join(root, manifestFile)))
   if (action === 'hasContent') {
-    return readManifest(readFile(join(root, manifestFile))).hasContent
+    return manifest.hasContent
   }
   if (!directory(join(root, 'meta'), false)) {
     return false
@@ -101,7 +95,7 @@ export function lensExists(root: string, action: 'hasContent' | 'hasEnabledCheck
   )
 }
 
-function readTree(root: string, passive = false) {
+export function readTree(root: string, passive = false) {
   const tree: FileTree = new Map()
   const available = (path: string) => !passive || directory(join(root, path), false)
   const files = (path: string) => (available(path) ? readdirSync(join(root, path)).sort() : [])
@@ -113,7 +107,7 @@ function readTree(root: string, passive = false) {
   }
   load(manifestFile)
   const meta = available('meta')
-  for (const file of meta ? [rulesFile, legacyFile, ...sidecars] : []) {
+  for (const file of meta ? [rulesFile, accessFile, ...sidecars] : []) {
     load(file)
   }
   for (const kind of available('pages') ? pageKinds : []) {
@@ -142,8 +136,11 @@ function entries(text: string) {
     .map((row): unknown => JSON.parse(row))
 }
 
-function decode(tree: FileTree): LensLibrary {
+export function decode(tree: FileTree): LensLibrary {
+  verify(!tree.size || tree.has(manifestFile))
   const manifest = readManifest(tree.get(manifestFile))
+  const access = tree.get(accessFile)
+  verify(manifest.accessHash === (access === undefined ? undefined : digest(access)))
   const revisions: LensPage[] = []
   const pages: LensPage[] = []
   const suggestions: LensSuggestion[] = []
@@ -167,6 +164,7 @@ function decode(tree: FileTree): LensLibrary {
       suggestions.push(item)
     }
   }
+  const heads = new Map(revisions.map((page) => [page.id, page]))
   for (const [path, text] of tree) {
     if (!path.startsWith('pages/')) {
       continue
@@ -175,8 +173,8 @@ function decode(tree: FileTree): LensLibrary {
     if (`pages/${page.id}.md` !== path) {
       throw new Error('invalid_lens_page_path')
     }
-    const head = revisions.findLast((p) => p.id === page.id)
-    page.restricted = page.restricted || (head?.restricted ?? true)
+    const head = heads.get(page.id)
+    page.restricted = isReservedLensId(page.id) || page.restricted || (head?.restricted ?? true)
     if (
       head &&
       isDeepStrictEqual(head, {
@@ -202,7 +200,8 @@ function decode(tree: FileTree): LensLibrary {
     checks: lensCheck.array().parse(JSON.parse(tree.get(sidecars[1]) ?? '[]')),
     evolution: evolutionEntry.array().parse(entries(tree.get(sidecars[2]) ?? '')),
     rules: rulesFrom(manifest, tree.get(rulesFile)),
-    legacy: tree.get(legacyFile)?.split('\n').filter(Boolean),
+    generation: manifest.generation,
+    access: access === undefined ? undefined : lensAccess.parse(JSON.parse(access)),
     receipts: manifest.receipts
   }
 }
@@ -222,28 +221,29 @@ function recordHeads(library: LensLibrary) {
   }
 }
 
-function encode(library: LensLibrary, original: FileTree, observed: Map<string, LensPage>) {
+export function encode(library: LensLibrary, original: FileTree, observed: Map<string, LensPage>) {
   const tree: FileTree = new Map()
   const { rules } = library
+  const access = original.get(accessFile)
+  if (access !== undefined) {
+    tree.set(accessFile, access)
+  }
   tree.set(
     manifestFile,
-    json({
-      format: 'loupist.lens.v1',
-      receipts: library.receipts,
-      enabled: rules.enabled,
-      revision: rules.revision,
-      ruleHash: digest(rules.body),
-      hasContent:
-        library.pages.some((p) => !p.archived && !p.restricted) || (rules.enabled && !!rules.body)
-    })
+    manifestText(
+      library.generation,
+      {
+        receipts: library.receipts,
+        enabled: rules.enabled,
+        revision: rules.revision,
+        ruleHash: digest(rules.body),
+        hasContent:
+          library.pages.some((p) => !p.archived && !p.restricted) || (rules.enabled && !!rules.body)
+      },
+      access
+    )
   )
   tree.set(rulesFile, rules.body)
-  if (library.legacy) {
-    if (library.legacy.some((line) => /[\r\n]/.test(line))) {
-      throw new Error('invalid_legacy_row')
-    }
-    tree.set(legacyFile, `${library.legacy.join('\n')}\n`)
-  }
   tree.set(sidecars[0], json(library.citations))
   tree.set(sidecars[1], json(library.checks))
   tree.set(sidecars[2], library.evolution.map(json).join(''))
@@ -282,12 +282,8 @@ export function withLens<T>(
   beforeCommit?: () => void
 ): T {
   lensRoot(root)
-  const directories = ['.local', 'pages', 'meta', 'meta/revisions', 'meta/suggestions']
-  for (const path of [...directories, ...pageKinds.map((kind) => `pages/${kind}`)]) {
-    directory(join(root, path))
-  }
-  const path = join(root, '.local', 'index.sqlite')
-  checkDatabasePath(path)
+  readManifest(readFile(join(root, manifestFile)))
+  const path = prepareLensDirectories(root)
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
   const db = new DatabaseSync(path)
   try {
@@ -297,11 +293,11 @@ export function withLens<T>(
     const library = decode(original)
     recordHeads(library)
     const observed = new Map(library.revisions.map((p) => [p.id, p]))
-    ensureIndex(db, library, original.get(sidecars[0]))
+    ensureIndex(db, library)
     const result = fn(library, db)
     recordHeads(library)
     const next = encode(library, original, observed)
-    ensureIndex(db, library, next.get(sidecars[0]))
+    ensureIndex(db, library)
     beforeCommit?.()
     commit(root, original, next)
     db.exec('COMMIT')

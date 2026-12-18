@@ -205,7 +205,7 @@ export async function promoteWorld(context: WorldContext, id: string, assertFocu
   const { scope, signal } = context
   const { revisions } = await authorized(checked, { scope, purpose: 'editor' }, signal)
   const row = revisions.find((candidate) => candidate.revisionId === id)
-  requireThat(row?.legacyPrivate && row.current && row.available, 'stale')
+  requireThat(row?.canReview && row.current && row.available, 'stale')
   const { source, start, end, title, url, publisher, from, relation, to } = row
   const edit = editSchema.parse({
     op: 'save',

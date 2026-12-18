@@ -46,6 +46,7 @@ export const MAIN_BUILD_ENTRY_POINTS: Record<string, string> = {
   'loupist-receipts-worker-entry': resolve('src/main/loupist/loupist-receipts-worker-entry.ts'),
   'asset-cache-worker-entry': resolve('src/main/loupist/asset-cache/asset-cache-worker-entry.ts'),
   'loupist-worker-entry': resolve('src/main/loupist/storage/loupist-worker-entry.ts'),
+  'loupist-upgrade-worker-entry': resolve('src/main/loupist/upgrade/worker.ts'),
   'orchestration-reader-entry': resolve(
     'src/main/runtime/orchestration/db/reader-worker/orchestration-reader-entry.ts'
   ),

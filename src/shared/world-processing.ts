@@ -53,6 +53,7 @@ export type WorldStorageState =
   | 'empty'
   | 'ready'
 export type WorldProcessingState = {
+  needsBackgroundApproval?: boolean
   world?: WorldStorageState
   mode?: 'unset' | 'chat' | 'model'
   preference: WorldProcessingPreference

@@ -308,15 +308,19 @@ impl Session<'_> {
     }
 
     pub(crate) fn stored_trust(&self, object: &ObjectRef) -> Result<Option<crate::belief::Trust>> {
-        Ok(self.db.query_row(
-            "SELECT origin_taint_json,authority_rank FROM passage WHERE object_key=?",
-            [object.key(&self.ctx.scope.host_id)?],
-            |r| {
-                Ok(crate::belief::Trust::stored(
-                    r.get::<_, Option<String>>(0)?.as_deref(),
-                    r.get(1)?,
-                ))
-            },
-        )?)
+        Ok(self
+            .db
+            .query_row(
+                "SELECT origin_taint_json,authority_rank FROM passage WHERE object_key=?",
+                [object.key(&self.ctx.scope.host_id)?],
+                |r| {
+                    Ok(crate::belief::Trust::stored(
+                        r.get::<_, Option<String>>(0)?.as_deref(),
+                        r.get(1)?,
+                    ))
+                },
+            )
+            .optional()?
+            .flatten())
     }
 }

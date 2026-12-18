@@ -1,3 +1,4 @@
+import formats from '../../shared/loupist/upgrade/formats.json'
 import { z } from 'zod'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import { time } from '../../shared/rpc-contract/loupist-execution-params'
@@ -145,8 +146,14 @@ function verifyEvents(db: Database) {
   }
 }
 
-export function initializeExecution(db: Database, parse: (input: unknown) => Run) {
+export function initializeExecution(
+  db: Database,
+  parse: (input: unknown) => Run,
+  maintenance = false
+) {
   initializeFormat(db, {
+    version: formats.execution,
+    maintenance,
     application: 0x41494552, // Stable receipt application ID
     schema: { ...core, ...stages, ...resolutions },
     verify(db, present) {

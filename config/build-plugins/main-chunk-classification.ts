@@ -30,6 +30,7 @@ export type MainChunkGraphSets = {
   profileIndexIds: Set<string>
   unpackedWorkerIds: Set<string>
   packedWorkerIds: Set<string>
+  upgradeWorkerIds: Set<string>
   backendIds: Set<string>
   backendStaticIds: Set<string>
   backendUsageIds: Set<string>
@@ -183,6 +184,9 @@ export function classifyMainBuildModule(
       return 'packed-workers-pdf'
     }
     return isMainStatic ? 'packed-workers-startup' : 'packed-workers'
+  }
+  if (sets.upgradeWorkerIds.has(id)) {
+    return isMainStatic ? 'packed-workers-startup' : 'packed-worker-upgrade'
   }
   if (sets.backendIds.has(id)) {
     if (sets.backendStaticIds.has(id)) {

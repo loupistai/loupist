@@ -9,6 +9,7 @@ export const WORKER_THREAD_ENTRY_NAMES = [
   'loupist-receipts-worker-entry',
   'asset-cache-worker-entry',
   'loupist-worker-entry',
+  'loupist-upgrade-worker-entry',
   'orchestration-reader-entry',
   'session-search-worker-entry',
   'journal-sql-worker-entry',

@@ -102,7 +102,10 @@ export function WorldProcessingSettingsControl({
     if (
       direct
         ? choice === state.mode
-        : state.status !== 'unavailable' && state.preference && sameModel(choice, state.preference)
+        : !state.needsBackgroundApproval &&
+          state.status !== 'unavailable' &&
+          state.preference &&
+          sameModel(choice, state.preference)
     ) {
       return
     }

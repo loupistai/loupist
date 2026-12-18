@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
@@ -8,6 +8,8 @@ import { digest } from './files'
 import { searchPages, backlinks } from './index'
 import { omitUserSections } from './markdown'
 import { readRules, withLens } from './store'
+import { upgradeLens } from './upgrade'
+import { probeLens } from './probe'
 
 const profiles: string[] = []
 function setup() {
@@ -254,4 +256,82 @@ it('cannot promote a private citation by copying its marker into agent prose', (
       savePage(lib, { ...draft, body: `${draft.body}[^secret]` }, 1, [], 'agent')
     )
   ).toThrow('missing_citation')
+})
+
+it('finishes a v1 journal once, preserving authored bytes, restricted search and alert state', () => {
+  const root = setup()
+  const path = (file: string) => join(root, file)
+  const body =
+    'Source\r\n## My Notes\r\n비공개 🐳  \r\n### Detail\r\nsecret\r\n## End\r\n~~~\r\n## My Notes\r\n~~~\r\n## Final\r\n<!-- loupist:user-owned -->\r\nconfidential  '
+  withLens(root, (lib, db) => {
+    savePage(lib, { ...draft, body }, 0, [], 'user')
+    saveRules(lib, 'User text', true, 0)
+    db.exec(`CREATE TABLE lens_alerts(id TEXT PRIMARY KEY,state TEXT NOT NULL);
+      INSERT INTO lens_alerts VALUES('limit','triggered');
+      CREATE VIRTUAL TABLE public_pages USING fts5(id UNINDEXED,title,content,tokenize='trigram')`)
+  })
+  const file = path('.local/index.sqlite')
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
+  const previous = new DatabaseSync(file)
+  try {
+    previous.exec("UPDATE wiki_index SET fingerprint='earlier'")
+  } finally {
+    previous.close()
+  }
+  const page = path('pages/theme/ship.md')
+  function expectBytes(path: string, expected: Buffer) {
+    const actual = readFileSync(path)
+    expect(actual.length).toBe(expected.length)
+    expect(actual.equals(expected)).toBe(true)
+  }
+  const bytes = readFileSync(page)
+  const history = path(`meta/revisions/${digest('theme/ship')}.jsonl`)
+  const historyBytes = readFileSync(history)
+  const manifest = path('manifest.json')
+  writeFileSync(
+    manifest,
+    JSON.stringify({
+      format: 'loupist.lens.v1',
+      receipts: ['example'],
+      enabled: true,
+      revision: 1,
+      ruleHash: digest('User text'),
+      hasContent: true
+    })
+  )
+  const transaction = path('.transaction.json')
+  writeFileSync(
+    transaction,
+    JSON.stringify([{ path: 'meta/rules.md', before: digest('User text'), after: 'Changed\r\n' }])
+  )
+  expect(() => withLens(root, () => {})).toThrow(
+    expect.objectContaining({ code: 'upgrade_required' })
+  )
+  expect(probeLens(root)).toBe(1)
+  expect(upgradeLens(root, 1)).toEqual({ rebuilt: true })
+  const index = readFileSync(file)
+  expect(probeLens(root)).toBe(2)
+  expect(upgradeLens(root, 1)).toEqual({ rebuilt: false })
+  expectBytes(file, index)
+  expectBytes(page, bytes)
+  expectBytes(history, historyBytes)
+  expect(existsSync(transaction)).toBe(false)
+  withLens(root, (library, db) => {
+    expect(library.rules).toEqual({ body: 'Changed\r\n', enabled: false, revision: 2 })
+    expect(library.receipts).toEqual(['example'])
+    expect(library.pages[0].body).toBe(body)
+    expect(library.revisions).toHaveLength(1)
+    expect(searchPages(db, 'secret')).toEqual([])
+    expect(searchPages(db, 'confidential')).toEqual([])
+    expect(searchPages(db, '비공개', true)).toEqual(['theme/ship'])
+    expect(db.prepare('SELECT id,state FROM lens_alerts').all()).toEqual([
+      { id: 'limit', state: 'triggered' }
+    ])
+    expect(
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE name='public_pages'").get()
+    ).toBeUndefined()
+  })
+  expectBytes(page, bytes)
+  writeFileSync(manifest, JSON.stringify({ format: 'loupist.lens.v3' }))
+  expect(() => withLens(root, () => {})).toThrow(expect.objectContaining({ code: 'newer_data' }))
 })

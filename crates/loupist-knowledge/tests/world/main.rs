@@ -95,12 +95,16 @@ fn configure(store: &mut Store, ctx: &Context, base: i64, settings: Settings) {
 }
 
 fn fixture() -> (TempDir, Store, Publication) {
+    fixture_for(Owner::StandaloneBot("bot".into()))
+}
+
+fn fixture_for(owner: Owner) -> (TempDir, Store, Publication) {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(dir.path().join("world.db")).unwrap();
     let context = Context {
         scope: Scope {
             host_id: "remote".into(),
-            owner: Owner::StandaloneBot("bot".into()),
+            owner,
         },
         viewer_id: "reader".into(),
         workspace_id: "workspace".into(),

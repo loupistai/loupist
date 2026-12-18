@@ -1,3 +1,4 @@
+import { upgradeAssetCache } from '../upgrade/investment'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
@@ -339,6 +340,7 @@ it('keeps an evicted decision newer than late lookups, atomic snapshots after re
   const legacy = new Database(join(directory, 'loupist-asset-cache', 'openfigi-v3.sqlite'))
   legacy.exec('PRAGMA application_id=0; PRAGMA user_version=0')
   legacy.close()
+  upgradeAssetCache(join(directory, 'loupist-asset-cache', 'openfigi-v3.sqlite'))
   cache = new AssetCache(options)
   expect(await cache.lookup(grant, query)).toMatchObject({ status: 'pending' })
   expect(await cache.lookup(grant, other)).toMatchObject({ status: 'pending' })
@@ -379,9 +381,10 @@ it('adopts a populated R1 store atomically and retains its stale history across 
   )
   const bytes = await readFile(path)
   db.exec(`PRAGMA max_page_count=${Number(db.pragma('page_count', { simple: true })) + 1}`)
-  expect(() => initializeCache(db)).toThrow()
+  expect(() => initializeCache(db, true)).toThrow()
   db.close()
   expect((await readFile(path)).equals(bytes)).toBe(true)
+  upgradeAssetCache(path)
   const options = {
     worker: () => new Worker(join(root, 'worker.cjs'), { workerData: { directory } }),
     authorize: () => true,
@@ -430,7 +433,7 @@ it.each([
   }
   db.exec(sql)
   const before = await readFile(path)
-  expect(() => initializeCache(db)).toThrow()
+  expect(() => initializeCache(db, true)).toThrow()
   db.close()
   expect((await readFile(path)).equals(before)).toBe(true)
 })

@@ -29215,6 +29215,23 @@
       "publicationNeedsHardLinks": "此位置必须支持硬链接，且 Orca 需要创建硬链接的权限",
       "publicationMoveData": "在检查文件夹权限，或将整个 Orca 数据目录移动到支持硬链接的可写本地文件系统（如 APFS、NTFS 或 ext4）之前，请关闭 Orca 和 orcad",
       "publicationKeepFiles": "请保留原始目录和所有恢复文件"
+    },
+    "upgrade": {
+      "title": "正在升级你的 Loupist 数据",
+      "backup": "正在保存恢复副本…",
+      "restore": "正在恢复之前的文件…",
+      "prepare": "正在准备文件…",
+      "finish": "正在完成升级…",
+      "quit": "退出",
+      "retry": "重试",
+      "undo": "撤销未完成的升级",
+      "newer": "这些文件需要更高版本的 Loupist。",
+      "failed": "Loupist 未能完成文件升级。",
+      "reopen": "请使用保存这些文件时的版本或更高版本打开。",
+      "guidance": "请检查磁盘可用空间，关闭其他正在运行的 Loupist 实例后重试。请将配置文件夹和相应的恢复文件保存在一起。",
+      "share": "允许此配置文件中的所有工作区查看投资组合吗？",
+      "portfolios": "Loupist 会将以前的投资组合和提案合并到此配置文件中。退出即可保持私密并暂停升级。",
+      "allow": "允许并继续"
     }
   },
   "startupFailure": {
@@ -35170,6 +35187,10 @@
     "pairing": {
       "repair": "如果这是你的客户端，请在设置 → 远程 Orca 服务器中重新配对。",
       "openServers": "打开服务器设置"
+    },
+    "updates": {
+      "deferred": "重启已暂停。请完成正在进行的任务并保存工作进度后重试。",
+      "uncertain": "Loupist 无法确认更新状态。退出时可能会安装更新，请先保存工作进度。"
     }
   },
   "investment": {
@@ -35205,7 +35226,8 @@
       "chat": "聊天 Agent",
       "unsetHint": "聊天 Agent 会直接保存事实，也可能建议设置专用模型。",
       "chatHint": "聊天 Agent 会直接保存事实，不再提醒。",
-      "connect": "连接账号后即可选择专用模型。"
+      "connect": "连接账号后即可选择专用模型。",
+      "approveBackground": "请重新选择模型，让启用 Knowledge 的聊天可以将摘录发送给此模型并自动保存事实。可能会产生费用。"
     },
     "knowledgeHub": {
       "chatKnowledgeLabel": "在聊天中使用 Knowledge",

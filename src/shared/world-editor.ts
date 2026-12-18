@@ -26,8 +26,8 @@ export type WorldProposal = {
 
 export type WorldRevision = WorldFact & {
   proposal?: WorldProposal
-  chatAuthored?: true
-  legacyPrivate?: true
+  audience?: 'desktop' | 'public' | 'project'
+  canReview?: true
   promoted?: true
   revisionId: string
   previousRevisionId?: string

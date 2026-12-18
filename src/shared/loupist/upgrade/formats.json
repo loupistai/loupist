@@ -1,0 +1,15 @@
+{
+  "generation": 1,
+  "minAppVersion": "0.3.4",
+  "protocol": 2,
+  "index": 2,
+  "core": 4,
+  "coreDocument": 1,
+  "investment": 2,
+  "processing": 3,
+  "execution": 1,
+  "assetCache": 1,
+  "knowledge": 6,
+  "knowledgeInputs": [1, 2, 3, 4, 5],
+  "lens": 2
+}

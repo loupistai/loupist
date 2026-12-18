@@ -1,7 +1,6 @@
 import type { GlobalSettings } from '../../../../shared/settings/global-settings-types'
 import type { PersistedState } from '../../../../shared/orca-profiles/persisted-state-types'
 import type { ProjectGroup } from '../../../../shared/project/groups/project-group-types'
-import { deriveGlobalWindowsRuntimeDefaultFromLegacySettings } from '../../../../shared/execution-host/project-runtime-legacy-migration'
 import { normalizeTaskProviderSettings } from '../../../../shared/work-items/task-providers'
 import { normalizeAutoRenameBranchFromWorkDefaultOn } from '../../../../shared/source-control/ai/settings/auto-rename-branch-from-work-settings'
 import { normalizePluginSystemEnabledDefaultOn } from '../../../../shared/plugins/plugin-system-settings'
@@ -17,7 +16,7 @@ import { normalizeDisabledTuiAgents } from '../../../../shared/agent-launch/cata
 import { hasUnsupportedTuiAgentArgs } from '../../../../shared/agent-launch/choices/tui-agent-launch-defaults'
 import { normalizeTerminalCursorStyleDefault } from '../../../../shared/terminal/appearance/terminal-cursor-style-settings'
 import { normalizeTerminalLineHeight } from '../../../../shared/terminal/appearance/terminal-line-height-settings'
-import { migratePortugueseUiLanguageOnLoad } from '../../../../shared/i18n/portuguese-ui-language-migration'
+import { normalizeUiLanguage } from '../../../../shared/i18n/ui-language'
 import { migrateAgentYoloDefaults } from '../../applying-settings/terminal-settings-migrations'
 import { hasTypedAgentPermission } from '../../../../shared/agent-launch/permissions/tui-agent-permission-choice'
 import { migrateAgentPermissionChoice } from '../../../../shared/agent-launch/permissions/tui-agent-permission-lift'
@@ -72,7 +71,10 @@ export function prepareLoadedProfileSettings(
   defaults: PersistedState,
   markNeedsSave: () => void
 ): PreparedLoadedProfileSettings {
-  const migratedPortugueseUiLanguage = migratePortugueseUiLanguageOnLoad(parsed.settings)
+  const migratedPortugueseUiLanguage = {
+    uiLanguage: normalizeUiLanguage(parsed.settings?.uiLanguage),
+    uiLanguagePortugueseMigrationApplied: true
+  }
   if (
     parsed.settings?.uiLanguage !== migratedPortugueseUiLanguage.uiLanguage ||
     parsed.settings?.uiLanguagePortugueseMigrationApplied !== true
@@ -198,15 +200,7 @@ export function prepareLoadedProfileSettings(
     migratedDisabledTuiAgents.push('claude-agent-teams')
   }
   const migratedWindowsRuntimeDefault =
-    parsed.settings?.localWindowsRuntimeDefault === undefined
-      ? deriveGlobalWindowsRuntimeDefaultFromLegacySettings(parsed.settings).defaultRuntime
-      : parsed.settings.localWindowsRuntimeDefault
-  if (
-    parsed.settings?.localWindowsRuntimeDefault === undefined &&
-    migratedWindowsRuntimeDefault.kind === 'wsl'
-  ) {
-    markNeedsSave()
-  }
+    parsed.settings?.localWindowsRuntimeDefault ?? defaults.settings.localWindowsRuntimeDefault
   // Replace the ambiguous legacy host default once so WSL users follow their selected runtime.
   const localAccountRuntimeAlreadyMigrated =
     parsed.settings?.localAccountRuntimeDefaultedToAutoForAllUsers === true
@@ -231,9 +225,7 @@ export function prepareLoadedProfileSettings(
   }
   const normalizedProjectGroups = normalizeProjectGroups(parsed.projectGroups)
   const loadedCompactWorktreeCards =
-    parsed.settings?.compactWorktreeCards ??
-    parsed.settings?.experimentalCompactWorktreeCards ??
-    defaults.settings.compactWorktreeCards
+    parsed.settings?.compactWorktreeCards ?? defaults.settings.compactWorktreeCards
   const mobilePairingCustomAddress = normalizeMobilePairingCustomAddress(
     parsed.settings?.mobilePairingCustomAddress
   )

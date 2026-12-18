@@ -80,7 +80,8 @@ export function canCheckForLoupistUpdates({ channel, status }: LoupistUpdateStat
     (channel === 'nsis' || channel === 'mac') &&
     status !== 'checking' &&
     status !== 'downloading' &&
-    status !== 'restarting'
+    status !== 'restarting' &&
+    status !== 'uncertain'
   )
 }
 
@@ -108,7 +109,16 @@ export async function runLoupistUpdate(
   const result = await (
     command === 'check' ? api.command(command) : api.command(command, version)
   ).catch(() => null)
-  if (!result || result.status === 'error') {
+  if (result?.status === 'uncertain') {
+    toast.error(getLoupistUpdateLabel(result, translate))
+  } else if (command === 'restart' && result?.status === 'ready') {
+    toast.info(
+      translate(
+        'loupist.updates.deferred',
+        'Restart was paused. Finish active tasks and save your work before trying again.'
+      )
+    )
+  } else if (!result || result.status === 'error') {
     toast.error(
       translate(
         'loupist.updates.failed',
@@ -143,6 +153,11 @@ export function getLoupistUpdateLabel(
       return t(
         'loupist.updates.failed',
         'Loupist couldn’t complete the update request. Try again later.'
+      )
+    case 'uncertain':
+      return t(
+        'loupist.updates.uncertain',
+        'Loupist could not confirm the update. It may install when you quit. Save your work first.'
       )
     case 'restarting':
       return t('loupist.updates.restarting', 'Preparing to restart Loupist…')

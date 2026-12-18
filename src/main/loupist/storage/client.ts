@@ -1,3 +1,4 @@
+import { admitWork } from '../updates/drain'
 import { ProjectQueue } from '../project-queue'
 import type { LensWork } from '../lens-wiki/worker'
 import { captureActiveRpcCall } from '../../runtime/rpc/callers/active-call'
@@ -79,6 +80,9 @@ class StorageWorker {
     })
   }
   async call(operation: Operation, authorize: () => boolean, signal?: AbortSignal) {
+    return admitWork(() => this.dispatch(operation, authorize, signal))
+  }
+  private async dispatch(operation: Operation, authorize: () => boolean, signal?: AbortSignal) {
     // Worker callbacks may run in the RPC context that first started the shared worker.
     const withCaller = captureActiveRpcCall()
     const current = () => withCaller(authorize)
@@ -257,18 +261,12 @@ export class StorageClient {
     }
     return chart
   }
-  async read(row: Row, current: () => boolean, legacy?: () => Promise<Buffer | null>) {
+  async read(row: Row, current: () => boolean) {
     const result = await this.profile.call({ ...row, op: 'read' }, current)
     if (!result.row) {
       throw new Error('Storage unavailable')
     }
     const { version, body } = result.row
-    if (version === 0 && legacy) {
-      const prior = await legacy()
-      if (prior) {
-        return this.write(row, 0, prior, current, { legacy: true })
-      }
-    }
     return { version, body: body && Buffer.from(body) }
   }
   async write(
@@ -276,10 +274,10 @@ export class StorageClient {
     expected: number,
     body: Buffer,
     current: () => boolean,
-    opts?: { legacy?: boolean; signal?: AbortSignal; guard?: Row & { version: number } }
+    opts?: { signal?: AbortSignal; guard?: Row & { version: number } }
   ) {
     const result = await this.profile.call(
-      { ...row, op: 'write', expected, body, legacy: opts?.legacy, guard: opts?.guard },
+      { ...row, op: 'write', expected, body, guard: opts?.guard },
       current,
       opts?.signal
     )

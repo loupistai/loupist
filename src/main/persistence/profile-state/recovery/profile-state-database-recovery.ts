@@ -9,6 +9,9 @@ import {
   fsyncFileSync
 } from '../../../../shared/secure-storage/secure-file'
 import { openProfileStateDatabaseReadOnly } from '../database/profile-state-database'
+import Database from '../../../sqlite/sync-database'
+import { PROFILE_STATE_DATABASE_SCHEMA_VERSION } from '../database/profile-state-database-schema'
+import { upgradeCoreCopy } from '../upgrade/adapter'
 import { validateProfileStateSnapshot } from '../documents/profile-state-documents'
 import { copyProfileStateRecoveryFile } from './profile-state-recovery-copy'
 import {
@@ -70,6 +73,7 @@ export function restoreProfileStateDatabaseBackup(
   try {
     copyProfileStateRecoveryFile(options.backupPath, stagingPath)
     hardenSqliteDatabaseFiles(stagingPath)
+    upgradeRetainedCopy(stagingPath, options.profileId)
     const revision = validateRecoverySnapshot(stagingPath, options.profileId)
     fsyncFileSync(stagingPath)
     const recoveryFiles = [
@@ -111,6 +115,26 @@ export function restoreProfileStateDatabaseBackup(
     for (const path of profileStateDatabaseFiles(stagingPath)) {
       rmSync(path, { force: true })
     }
+  }
+}
+
+function upgradeRetainedCopy(path: string, profileId: string) {
+  const db = new Database(path, { fileMustExist: true })
+  try {
+    db.exec('PRAGMA trusted_schema=OFF')
+    const version = Number(db.pragma('user_version', { simple: true }))
+    if (version < 1 || version >= PROFILE_STATE_DATABASE_SCHEMA_VERSION) {
+      return
+    }
+    if (db.pragma('journal_mode', { simple: true }) !== 'delete') {
+      throw new Error('Profile state database backup must use a self-contained journal mode')
+    }
+    if (db.pragma('quick_check', { simple: true }) !== 'ok') {
+      throw new Error('Profile state database backup failed its integrity check')
+    }
+    upgradeCoreCopy(db, profileId, version, Date.now())
+  } finally {
+    db.close()
   }
 }
 

@@ -1,9 +1,9 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import Database from '../sqlite/sync-database'
-import { backupBeforeMigration, inspectKnowledgeFiles } from './knowledge-provision'
+import { inspectKnowledgeFiles } from './knowledge-provision'
 
 test.skipIf(process.platform !== 'darwin')(
   'an orphan SQLite sidecar prevents first setup without consuming its contents',
@@ -39,7 +39,7 @@ test.skipIf(process.platform !== 'darwin')(
           'PRAGMA application_id=0x41494531; PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0'
         )
         const inspect = () => inspectKnowledgeFiles(path, process.getuid!())
-        for (const version of ['0001', '0002', '0003', '0004', '0005']) {
+        for (const version of ['0001', '0002', '0003', '0004', '0005', '0006']) {
           const script = new URL(
             `../../../crates/loupist-knowledge/migrations/${version}.sql`,
             import.meta.url
@@ -47,20 +47,6 @@ test.skipIf(process.platform !== 'darwin')(
           db.exec(await readFile(script, 'utf8'))
           db.exec('ANALYZE; PRAGMA wal_checkpoint(TRUNCATE)')
           await expect(inspect()).resolves.toMatchObject({ version: Number(version) })
-          if (version === '0004') {
-            db.exec("INSERT INTO scope_access VALUES('kept','viewer',3,1)")
-            await backupBeforeMigration(path)
-            const file = (await readdir(folder)).find((name) => name.endsWith('.bak'))!
-            const backup = new Database(join(folder, file), { readonly: true })
-            try {
-              expect(backup.pragma('user_version', { simple: true })).toBe(4)
-              expect(
-                backup.prepare("SELECT epoch FROM scope_access WHERE scope='kept'").get()
-              ).toEqual({ epoch: 3 })
-            } finally {
-              backup.close()
-            }
-          }
         }
         const primary = await readFile(path)
         db.exec('CREATE TRIGGER extra AFTER INSERT ON scope_access BEGIN SELECT 1; END')

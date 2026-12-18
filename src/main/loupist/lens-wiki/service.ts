@@ -7,8 +7,8 @@ import {
 import type { Access } from '../workspace-access'
 import { isLensLookup } from '../context/knowledge-access-policy'
 import { withLensInstruction } from '../context/lens-instruction'
-import { key, requireThat } from '../contract'
-import { worldDestination } from '../investment-storage'
+import { requireThat } from '../contract'
+import { lensSource } from './source'
 import { profileStorage } from '../storage/client'
 import { configurationLifetime, worldReadLifetime } from '../world/publisher'
 import type { LensWork } from './worker'
@@ -38,24 +38,13 @@ async function dispatch(host: LensHost, request: LensWork['request'], instructed
   check(host)
   const { access, actor, scopeKey, passive } = host
   const { profile, installation, projectId } = access
-  const viewer = key('knowledge.local.viewer', profile.id, profile.createdAt, installation)
-  const scope = JSON.stringify({ hostId: installation, owner: { project: projectId } })
   const owner = JSON.stringify(['project', projectId])
-  const destination = worldDestination(installation, profile.id, viewer, {
-    owner,
-    viewer: JSON.stringify([profile.id, null, null, null]),
-    host: 'local',
-    kind: 'project',
-    view: 'lens',
-    workspace: access.workspace,
-    sessionId: key('knowledge.desktop', access.scope)
-  })
   const work = {
     scopeKey,
     actor,
     passive,
     instructed,
-    legacy: { viewer, scope, destination },
+    source: actor === 'user' ? lensSource(installation, profile, projectId, scopeKey) : undefined,
     request
   }
   const storage = profileStorage(host.profileDir)

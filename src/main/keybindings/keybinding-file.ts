@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { keybindingsPath, legacyKeybindings } from '../loupist/config'
+import { keybindingsPath } from '../loupist/config'
 import {
   findKeybindingConflicts,
   formatKeybindingWriteConflict
@@ -33,12 +33,6 @@ export function getUserKeybindingsPath(homePath: string): string {
   return keybindingsPath(homePath)
 }
 
-function readBindings(path: string) {
-  const result = readJsonDocument(path)
-  const fallback = !result.exists && result.document && legacyKeybindings(path)
-  return fallback ? readJsonDocument(fallback) : result
-}
-
 export type KeybindingReadOptions = {
   /** Absent = inactive: the floating actions stay inert until main says otherwise. */
   floatingWorkspaceShortcutsActive?: boolean
@@ -52,7 +46,7 @@ export function readKeybindingFile(
   options: KeybindingReadOptions = {}
 ): KeybindingFileSnapshot {
   return snapshotFrom(
-    readBindings(path),
+    readJsonDocument(path),
     path,
     platform,
     defaultOverrides,
@@ -61,7 +55,7 @@ export function readKeybindingFile(
   )
 }
 function snapshotFrom(
-  readResult: ReturnType<typeof readBindings>,
+  readResult: ReturnType<typeof readJsonDocument>,
   path: string,
   platform: NodeJS.Platform = process.platform,
   defaultOverrides: KeybindingOverrides = {},
@@ -133,7 +127,7 @@ export function ensureKeybindingFile(path: string): void {
   if (existsSync(path)) {
     return
   }
-  const { document, exists } = readBindings(path)
+  const { document, exists } = readJsonDocument(path)
   if (!document) {
     throw new Error('Could not read keybindings file.')
   }
@@ -149,7 +143,7 @@ export function migrateLegacyKeybindings(
   if (!legacyOverrides || Object.keys(legacyOverrides).length === 0) {
     return
   }
-  const readResult = readBindings(path)
+  const readResult = readJsonDocument(path)
   const { document, exists } = readResult
   if (!document) {
     throw new Error('Could not read keybindings file.')
@@ -181,7 +175,7 @@ export function migrateLegacyKeybindings(
 
 // Migration and Settings writes must use the same document assembly.
 function writeActivePlatformSection(
-  readResult: ReturnType<typeof readBindings>,
+  readResult: ReturnType<typeof readJsonDocument>,
   path: string,
   platform: NodeJS.Platform,
   fallbackCommonOverrides: KeybindingOverrides,
@@ -250,7 +244,7 @@ export function writeKeybindingOverride(
   const ignoredActionIds = inactiveFloatingWorkspaceActionIds(
     options.floatingWorkspaceShortcutsActive === true
   )
-  const readResult = readBindings(path)
+  const readResult = readJsonDocument(path)
   const currentSnapshot = snapshotFrom(readResult, path, platform, {}, {}, options)
   const normalizedBindings =
     bindings === null

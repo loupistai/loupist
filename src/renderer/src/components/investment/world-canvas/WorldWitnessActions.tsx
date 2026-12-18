@@ -50,7 +50,7 @@ export function WitnessActions({
           {t('investment.worldCanvas.sharedFact', 'Shared with project chats')}
         </Badge>
       )}
-      {hit.legacyPrivate && (
+      {hit.canReview && (
         <>
           <Badge variant="compactOutline">
             {t('investment.worldCanvas.legacyPrivate', 'Legacy · hidden from chats')}

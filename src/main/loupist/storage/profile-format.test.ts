@@ -11,7 +11,7 @@ it('rejects a profile write after a peer upgrades the open database', async () =
   const writer = await connect(directory)
   const peer = new Database(join(directory, 'loupist.sqlite'))
   try {
-    peer.exec('PRAGMA user_version=2')
+    peer.exec('PRAGMA user_version=3')
     expect(() =>
       writer.run({
         id: 1,
