@@ -154,17 +154,21 @@ export function headerUnits(quote: string): TokenUnit[] {
   return [...found]
 }
 
-export function detectPrefixUnit(prefix: string): TokenUnit | undefined {
+export function detectPrefixUnit(
+  prefix: string
+): { unit: TokenUnit; inferred: boolean } | undefined {
   if (
     /(?:주당|一株当たり|1株当たり|一株あたり|1株あたり|每股|per[- ]share\b|\/ *sh\b|\/ *share\b|por acción\b|je aktie\b|par action\b)[\s:：]*$/i.test(
       prefix
-    ) ||
-    /(?:주당|一株当たり|1株当たり|一株あたり|1株あたり|每股)[^0-9.,;!?()]{0,20}$/.test(prefix)
+    )
   ) {
-    return 'per_share'
+    return { unit: 'per_share', inferred: false }
+  }
+  if (/(?:주당|一株当たり|1株当たり|一株あたり|1株あたり|每股)[^0-9.,;!?()]{0,20}$/.test(prefix)) {
+    return { unit: 'per_share', inferred: true }
   }
   if (/(?<![0-9])%[\s:：]*$/.test(prefix)) {
-    return 'percent'
+    return { unit: 'percent', inferred: false }
   }
   return undefined
 }
@@ -199,15 +203,18 @@ export function matchesUnitAndCurrencyHeaders(
     expectedUnitKind: UnitKind
     expectedUnit: string
     expectedCurrency: string | undefined
-  }
+  },
+  inferredUnit = false
 ): boolean {
-  const quoteHeaderUnits = tokenUnit === undefined ? headerUnits(quote) : []
-  if (tokenUnit !== undefined) {
-    if (!unitMatchesExpected(tokenUnit, row.expectedUnitKind, row.expectedUnit)) {
+  const adjacentAfter = /^\s*\([^()]{1,80}\)/.exec(after)?.[0] ?? ''
+  const adjacentAfterUnit = inferredUnit ? headerUnits(adjacentAfter)[0] : undefined
+  const effectiveUnit = adjacentAfterUnit ?? tokenUnit
+  const quoteHeaderUnits = effectiveUnit === undefined ? headerUnits(quote) : []
+  if (effectiveUnit !== undefined) {
+    if (!unitMatchesExpected(effectiveUnit, row.expectedUnitKind, row.expectedUnit)) {
       return false
     }
   } else if (quoteHeaderUnits.length > 0) {
-    const adjacentAfter = /^\s*\([^()]{1,80}\)/.exec(after)?.[0] ?? ''
     const adjacentUnits = [...headerUnits(before), ...headerUnits(adjacentAfter)]
     const enforced =
       currencyChecks.length > 0
@@ -230,5 +237,5 @@ export function matchesUnitAndCurrencyHeaders(
   if (row.expectedCurrency) {
     return headers.length === 0 || headers.some((codes) => codes.includes(row.expectedCurrency!))
   }
-  return tokenUnit !== undefined || quoteHeaderUnits.length > 0 || headers.length === 0
+  return effectiveUnit !== undefined || quoteHeaderUnits.length > 0 || headers.length === 0
 }

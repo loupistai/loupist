@@ -8,7 +8,6 @@ import {
   canonicalDecimal,
   resolveScalePower,
   resolveUnitKind,
-  type TokenUnit,
   type UnitKind
 } from './research-record-figures-tables'
 import {
@@ -19,10 +18,8 @@ import {
 import {
   extractNumericTokens,
   matchCurrencyAtEnd,
-  matchCurrencyAtStart,
-  matchScaleAtStart,
-  matchUnitAtStart,
   normalizeQuoteChars,
+  scanTokenSuffix,
   stripTrailingSign,
   type NumericToken
 } from './research-record-figures-tokens'
@@ -80,59 +77,22 @@ function tokenMatchesRow(
   }
 ): boolean {
   const before = stripTrailingSign(quote.slice(0, token.start))
-  let after = quote.slice(token.end)
   const currencyChecks: (readonly string[])[] = []
-  let tokenScale: number | undefined
-  let tokenUnit: TokenUnit | undefined
+  let prefixUnit: ReturnType<typeof detectPrefixUnit>
 
   const prefixCurrency = matchCurrencyAtEnd(before)
   if (prefixCurrency) {
     currencyChecks.push(prefixCurrency.codes)
-    tokenUnit = detectPrefixUnit(before.slice(0, before.length - prefixCurrency.length))
+    prefixUnit = detectPrefixUnit(before.slice(0, before.length - prefixCurrency.length))
   } else {
-    tokenUnit = detectPrefixUnit(before)
+    prefixUnit = detectPrefixUnit(before)
   }
 
-  for (let i = 0; i < 3; i++) {
-    if (!after || /^[.,;:!?)\]]/.test(after.trimStart())) {
-      break
-    }
-    if (tokenScale === undefined) {
-      const scale = matchScaleAtStart(after, row.lang)
-      if (scale) {
-        tokenScale = scale.power
-        after = after.slice(scale.length)
-        continue
-      }
-    }
-    if (tokenUnit === undefined) {
-      const unit = matchUnitAtStart(after)
-      if (unit) {
-        tokenUnit = unit.unit
-        after = after.slice(unit.length)
-        continue
-      }
-    }
-    const curr = matchCurrencyAtStart(after)
-    if (curr) {
-      currencyChecks.push(curr.codes)
-      after = after.slice(curr.length)
-      continue
-    }
-    if (tokenScale !== undefined) {
-      const connector = /^ +(?:of|in)(?= +)/i.exec(after)
-      if (connector) {
-        const afterConn = after.slice(connector[0].length)
-        const connCurr = matchCurrencyAtStart(afterConn)
-        if (connCurr) {
-          currencyChecks.push(connCurr.codes)
-          after = afterConn.slice(connCurr.length)
-          continue
-        }
-      }
-    }
-    break
-  }
+  const suffix = scanTokenSuffix(quote.slice(token.end), row.lang)
+  currencyChecks.push(...suffix.currencies)
+  const tokenScale = suffix.scale
+  const tokenUnit = suffix.unit ?? prefixUnit?.unit
+  const after = suffix.rest
 
   if (tokenScale !== undefined) {
     if (tokenScale !== row.expectedPower) {
@@ -149,7 +109,15 @@ function tokenMatchesRow(
     }
   }
 
-  return matchesUnitAndCurrencyHeaders(quote, before, after, currencyChecks, tokenUnit, row)
+  return matchesUnitAndCurrencyHeaders(
+    quote,
+    before,
+    after,
+    currencyChecks,
+    tokenUnit,
+    row,
+    suffix.unit === undefined && Boolean(prefixUnit?.inferred)
+  )
 }
 
 export function quoteContainsNumber(quote: string, value: string, lang = 'en'): boolean {

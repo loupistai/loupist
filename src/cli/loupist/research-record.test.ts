@@ -402,7 +402,31 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     ['Gross margin (2025, %) was 42.5.', { scale: undefined }],
     ['Gross margin (Q1 %) was 42.5', { scale: undefined }],
     ['Spread (Q1, bps) was 42.5.', { scale: undefined }],
-    ['주당 42.5원', { scale: undefined, unit: 'KRW', currency: 'KRW', lang: 'ko' }]
+    ['주당 42.5원', { scale: undefined, unit: 'KRW', currency: 'KRW', lang: 'ko' }],
+    [
+      '주당순이익은 42.5% 증가했다.',
+      { scale: undefined, metric: 'eps', unit: 'per share', currency: 'KRW', lang: 'ko' }
+    ],
+    [
+      '주당순이익은 42.5% 증가한 123원이다.',
+      { scale: undefined, metric: 'eps', unit: 'per share', currency: 'KRW', lang: 'ko' }
+    ],
+    [
+      '주당순이익은 42.5 (%) 증가했다.',
+      { scale: undefined, metric: 'eps', unit: 'per share', currency: 'KRW', lang: 'ko' }
+    ],
+    [
+      '一株当たり利益は42.5%増加した。',
+      { scale: undefined, metric: 'eps', unit: 'per share', currency: 'JPY', lang: 'ja' }
+    ],
+    [
+      '每股收益同比增长42.5%。',
+      { scale: undefined, metric: 'eps', unit: 'per share', currency: 'CNY', lang: 'zh-Hans' }
+    ],
+    ['Operating loss: (1\u202f042.5 million in USD).', { value: '1042.5' }],
+    ['Operating loss: (.5 million in US dollars).', { value: '0.5' }],
+    ['Operating loss: (1042.5 million in USD).', { value: '1042.5' }],
+    ['Operating loss: (42.5 in USD).', { scale: undefined }]
   ]
   for (const [quote, override] of rejectCases) {
     expect(
@@ -440,7 +464,27 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     ['주당 42.5원', { scale: undefined, unit: 'per share', currency: 'KRW', lang: 'ko' }],
     ['주당 42.5원', { scale: undefined, unit: 'per_share', currency: 'KRW', lang: 'ko' }],
     ['(주)삼성전자 매출 42.5억원', { unit: 'KRW', currency: 'KRW', lang: 'ko', scale: '억' }],
-    ['Revenue was $42.5 million (up 12% YoY).', {}]
+    ['Revenue was $42.5 million (up 12% YoY).', {}],
+    [
+      '주당순이익은 42.5% 증가한 123원이다.',
+      {
+        value: '123',
+        scale: undefined,
+        metric: 'eps',
+        unit: 'per share',
+        currency: 'KRW',
+        lang: 'ko'
+      }
+    ],
+    [
+      '주당순이익은 42.5% 증가했다.',
+      { scale: undefined, metric: 'eps_growth', unit: '%', currency: undefined, lang: 'ko' }
+    ],
+    ['Operating loss: (1\u202f042.5 million in USD).', { value: '-1042.5' }],
+    ['Operating loss: (.5 million in US dollars).', { value: '-0.5' }],
+    ['Operating loss: (1042.5 million in USD).', { value: '-1042.5' }],
+    ['Operating loss: (1\u202f042.5 million USD).', { value: '-1042.5' }],
+    ['Operating loss: (42.5 in USD).', { value: '-42.5', scale: undefined }]
   ]
   for (const [quote, override] of acceptCases) {
     expect(

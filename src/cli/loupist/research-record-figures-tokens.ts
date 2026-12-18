@@ -113,7 +113,7 @@ export function matchCurrencyAtEnd(
   return undefined
 }
 
-export function matchCurrencyAtStart(
+function matchCurrencyAtStart(
   text: string
 ): { codes: readonly string[]; length: number } | undefined {
   const trimmedStart = text.replace(/^ +/, '')
@@ -166,7 +166,7 @@ function matchScaleInDict(
   return undefined
 }
 
-export function matchScaleAtStart(
+function matchScaleAtStart(
   text: string,
   lang: string
 ): { power: number; length: number } | undefined {
@@ -197,7 +197,7 @@ export function matchScaleAtStart(
   return undefined
 }
 
-export function matchUnitAtStart(text: string): { unit: TokenUnit; length: number } | undefined {
+function matchUnitAtStart(text: string): { unit: TokenUnit; length: number } | undefined {
   for (const [re, unit] of TOKEN_UNIT_PATTERNS) {
     const match = re.exec(text)
     if (match) {
@@ -211,6 +211,54 @@ export function stripTrailingSign(before: string): string {
   return before.replace(/(?<![0-9])[\u2212\u2013-] *$/, '')
 }
 
+export function scanTokenSuffix(after: string, lang: string) {
+  let rest = after
+  let scale: number | undefined
+  let unit: TokenUnit | undefined
+  const currencies: (readonly string[])[] = []
+
+  for (let i = 0; i < 3; i++) {
+    if (!rest || /^[.,;:!?)\]]/.test(rest.trimStart())) {
+      break
+    }
+    if (scale === undefined) {
+      const matchedScale = matchScaleAtStart(rest, lang)
+      if (matchedScale) {
+        scale = matchedScale.power
+        rest = rest.slice(matchedScale.length)
+        continue
+      }
+    }
+    if (unit === undefined) {
+      const matchedUnit = matchUnitAtStart(rest)
+      if (matchedUnit) {
+        unit = matchedUnit.unit
+        rest = rest.slice(matchedUnit.length)
+        continue
+      }
+    }
+    const matchedCurrency = matchCurrencyAtStart(rest)
+    if (matchedCurrency) {
+      currencies.push(matchedCurrency.codes)
+      rest = rest.slice(matchedCurrency.length)
+      continue
+    }
+    const connector = (scale !== undefined ? /^ +(?:of|in)(?= +)/i : /^ +in(?= +)/i).exec(rest)
+    if (connector) {
+      const afterConn = rest.slice(connector[0].length)
+      const connCurr = matchCurrencyAtStart(afterConn)
+      if (connCurr && !/^(?:\d|[.,]\d)/.test(afterConn.slice(connCurr.length))) {
+        currencies.push(connCurr.codes)
+        rest = afterConn.slice(connCurr.length)
+        continue
+      }
+    }
+    break
+  }
+
+  return { scale, unit, currencies, rest }
+}
+
 function isAccountingParenNegative(before: string, after: string, lang: string): boolean {
   const withoutSign = stripTrailingSign(before)
   const curr = matchCurrencyAtEnd(withoutSign)
@@ -218,30 +266,7 @@ function isAccountingParenNegative(before: string, after: string, lang: string):
   if (!/\( *$/.test(withoutPrefix)) {
     return false
   }
-  let rest = after
-  for (let i = 0; i < 3; i++) {
-    const trimmed = rest.trimStart()
-    if (trimmed.startsWith(')') || /^[,;][^()]{0,40}\)/.test(trimmed)) {
-      return true
-    }
-    const scale = matchScaleAtStart(rest, lang)
-    if (scale) {
-      rest = rest.slice(scale.length)
-      continue
-    }
-    const unit = matchUnitAtStart(rest)
-    if (unit) {
-      rest = rest.slice(unit.length)
-      continue
-    }
-    const suffixCurr = matchCurrencyAtStart(rest)
-    if (suffixCurr) {
-      rest = rest.slice(suffixCurr.length)
-      continue
-    }
-    return false
-  }
-  const tail = rest.trimStart()
+  const tail = scanTokenSuffix(after, lang).rest.trimStart()
   return tail.startsWith(')') || /^[,;][^()]{0,40}\)/.test(tail)
 }
 
