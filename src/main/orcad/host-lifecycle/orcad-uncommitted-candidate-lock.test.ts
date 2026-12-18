@@ -30,7 +30,7 @@ async function runAndStop(variables: Record<string, string>, at?: string): Promi
     () => {}
   )
   await host.stop()
-  return join(root, 'orcad.lock')
+  return join(root, 'loupist.lock')
 }
 
 describe('a server started while the supervisor reserves the profile', () => {
@@ -47,12 +47,12 @@ describe('a server started while the supervisor reserves the profile', () => {
       const candidate = runAndStop(CANDIDATE, root)
       // Holding the instance lock is what the supervisor waits for before it ends the reservation.
       await vi.waitFor(() =>
-        expect(JSON.parse(readFileSync(join(root, 'orcad.lock'), 'utf8'))).toMatchObject({
+        expect(JSON.parse(readFileSync(join(root, 'loupist.lock'), 'utf8'))).toMatchObject({
           pid: process.pid
         })
       )
       reservation.release()
-      await expect(candidate).resolves.toBe(join(root, 'orcad.lock'))
+      await expect(candidate).resolves.toBe(join(root, 'loupist.lock'))
     } finally {
       reservation.release()
     }
