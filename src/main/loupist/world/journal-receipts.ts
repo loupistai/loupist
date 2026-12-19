@@ -4,7 +4,6 @@ import type { WorldEdit } from '../../../shared/world-editor'
 import { key, requireThat } from '../contract'
 import type { replay } from './history'
 import type { AuthorResult, JournalOperation } from './operation'
-import type { Review } from './proposal'
 import { findDuplicateChatEdge } from './structured'
 import { completedImport, type Manifest } from './transition'
 
@@ -38,23 +37,19 @@ export function resolveDurableReceipt(
   history: ReturnType<typeof replay>,
   origins: Record<string, string[]>,
   reviewHead: () => string,
-  destination: string,
-  edit: WorldEdit,
-  approvalInput: Review | undefined,
+  requestId: string,
+  intent: string | undefined,
   authorize: () => void,
   retain: () => void
 ): AuthorResult | undefined {
-  const durable = storedReceipt.parse(journal({ kind: 'receipt', request: edit.requestId }))
+  const durable = storedReceipt.parse(journal({ kind: 'receipt', request: requestId }))
   if (!durable) {
     return undefined
   }
-  const intent = approvalInput?.trace
-    ? key('world.reviewed.intent', destination, edit, approvalInput.trace)
-    : key('world.intent', destination, edit)
-  requireThat(!approvalInput && durable.fingerprint === intent, 'conflict')
+  requireThat(intent && durable.fingerprint === intent, 'conflict')
   authorize()
   retain()
-  return replayResult(history, origins, reviewHead(), edit.requestId, durable.revisionId)
+  return replayResult(history, origins, reviewHead(), requestId, durable.revisionId)
 }
 
 export function recordDuplicateChatEdge(

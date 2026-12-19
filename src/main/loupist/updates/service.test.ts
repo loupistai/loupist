@@ -1,8 +1,11 @@
+import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { setMainHttpClient } from '../../network/http-client'
+import { verifyMacZip } from './mac-release'
+import { macRestart } from './mac-restart'
 import { updatePreferences } from './preferences'
 import { parseRelease } from './release'
 import { LoupistUpdates } from './service'
@@ -198,6 +201,57 @@ it('keeps two consent decisions independent and never prepares an install in the
   await Promise.all([updates.command('restart', '0.3.3'), updates.command('restart', '0.3.3')])
   expect(operations).toEqual(['download 0.3.3 410', 'stage', 'restart'])
   expect(await readFile(join(sentinel, 'ShipItState.plist'), 'utf8')).toBe('preserve')
+})
+
+it('retries a failed handoff but requires a fresh download if the ZIP then fails verification', async () => {
+  const native = Object.assign(new EventEmitter(), {
+    getFeedURL: () => 'http://127.0.0.1:8282',
+    checkForUpdates: () => {
+      native.emit('update-downloaded')
+    }
+  })
+  const path = join(home, 'update.zip')
+  let handoff = false
+  let installed = false
+  const updates = await create('mac', {
+    download: async (_version, artifact) => {
+      await writeFile(path, 'Loupist')
+      return macRestart(
+        native,
+        () =>
+          verifyMacZip(
+            path,
+            {
+              ...artifact,
+              size: 7,
+              sha256: 'c34934e8d72760daf4549c4bae4a474236f6bb0aca17631ea706beae856d762c'
+            },
+            '0b902iJo/xqTy5EpkXKsWFWEzwksF/QKQ+QSsmDM0x5dAbOCk7IJbLthRWZ/gcW3ESDDin6oPrFswjf4ctnkpA=='
+          ),
+        () => {
+          installed = true
+        }
+      )
+    },
+    restart: async (update) => {
+      await update.stage(async () => {
+        if (!handoff) {
+          throw new Error('Unable to write handoff')
+        }
+      })
+      update.quitAndInstall()
+    }
+  })
+  await updates.command('check')
+  await updates.command('download', '0.3.3')
+  expect((await updates.command('restart', '0.3.3')).status).toBe('ready')
+  handoff = true
+  await writeFile(path, 'LoupisX')
+  expect((await updates.command('restart', '0.3.3')).status).toBe('available')
+  expect(installed).toBe(false)
+  await updates.command('download', '0.3.3')
+  await updates.command('restart', '0.3.3')
+  expect(installed).toBe(true)
 })
 
 it('persists opt-out and rate limits across restarts without disabling manual checks', async () => {

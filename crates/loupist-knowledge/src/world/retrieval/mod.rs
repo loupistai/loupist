@@ -6,7 +6,7 @@ mod search;
 mod tests;
 
 use crate::{
-    access::{self, Audience},
+    access::{self, Audience, Reader},
     belief::{AuthorityTier, TaintClass, Trust},
     digest,
     journal::parse_pin,
@@ -131,13 +131,6 @@ struct Fact {
 type Facts = BTreeMap<i64, Fact>;
 type Head = ((i64, i64), i64, i64);
 
-#[derive(PartialEq)]
-enum Reader {
-    Desktop,
-    Chat,
-    Public,
-}
-
 impl Reader {
     fn origins(&self, visibility: Audience, trust: Trust) -> Option<BTreeSet<Origin>> {
         match visibility {
@@ -197,7 +190,7 @@ impl Cache {
         session: &Session<'_>,
         destination: &str,
         (config, sequence, generation): Head,
-        (desktop, chat): (bool, bool),
+        reader: Reader,
         request: Request,
         live: &impl Fn() -> bool,
     ) -> Result<Value> {
@@ -208,11 +201,7 @@ impl Cache {
             scope: session.scope.clone(),
             destination: destination.into(),
             config,
-            reader: match (desktop, chat) {
-                (true, _) => Reader::Desktop,
-                (_, true) => Reader::Chat,
-                _ => Reader::Public,
-            },
+            reader,
             as_of: request.as_of.as_deref().map(micros).transpose()?,
             valid_at: request.valid_at.as_deref().map(micros).transpose()?,
         };
@@ -422,7 +411,8 @@ impl Cut {
                         can_review: access.can_review
                             && self.as_of.is_none()
                             && self.valid_at.is_none(),
-                        promoted: change["promoted"] == true,
+                        promoted: access.audience == Audience::Project
+                            && change["promoted"] == true,
                         span: match &cell {
                             Some(c) => crate::json(c)?,
                             None => format!("{}:{byte_start}:{byte_end}", pin.digest),

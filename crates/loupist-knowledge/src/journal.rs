@@ -1,4 +1,4 @@
-use crate::access::{self, chat_save, Audience, Projection};
+use crate::access::{self, chat_save, Audience, Projection, Reader};
 use crate::belief::{TaintClass, Trust};
 use crate::world::retrieval::{Cache, Request};
 use crate::{digest, json, scope::Session, Context, Error, Pin, Result, Store};
@@ -39,7 +39,7 @@ pub enum Operation {
     },
     Structured {
         generation: i64,
-        #[serde(default)]
+        desktop: bool,
         chat: bool,
         #[serde(default)]
         request_id: Option<String>,
@@ -58,7 +58,7 @@ pub enum Operation {
     },
     Commit {
         generation: i64,
-        #[serde(default)]
+        desktop: bool,
         chat: bool,
         stamp: String,
         change: Value,
@@ -370,14 +370,11 @@ fn transact(
             desktop,
             chat,
         } if view == "world" => {
-            if desktop && chat {
-                return Err(Error::Invalid);
-            }
             return cache.query(
                 s,
                 d,
                 (head, seq, generation),
-                (desktop, chat),
+                Reader::new(desktop, chat)?,
                 request,
                 live,
             );
@@ -420,6 +417,9 @@ fn transact(
                 }
                 if let Some(o) = change.as_object_mut() {
                     o.insert("audience".into(), json!(access.audience));
+                    if access.audience != Audience::Project {
+                        o.remove("promoted");
+                    }
                     o.remove("canReview");
                     if access.can_review {
                         o.insert("canReview".into(), json!(true));
@@ -518,17 +518,19 @@ fn transact(
         }
         Operation::Structured {
             generation: expected,
+            desktop,
             chat,
             request_id,
             input,
             approval,
         } if generation == expected && view == "world" => {
+            let reader = Reader::new(desktop, chat)?;
             let trust = match input.connector.as_deref() {
                 Some(id) if id.starts_with("mcp:") && id.len() > 4 => Trust::custom(input.rank)?,
                 None if input.rank.is_none() => Trust::restricted(),
                 _ => return Err(Error::Invalid),
             };
-            if chat && input.connector.is_some() {
+            if !desktop && input.connector.is_some() {
                 return Err(Error::Invalid);
             }
             if let Some(req_id) = request_id.as_deref() {
@@ -566,7 +568,7 @@ fn transact(
                         let stored: BatchReceipt =
                             serde_json::from_str(&raw_fp).map_err(|_| Error::RequestConflict)?;
                         if stored.v != 1
-                            || stored.intent != structured_intent(d, chat, &raw_digest, &input)?
+                            || stored.intent != structured_intent(d, reader, &raw_digest, &input)?
                         {
                             return Err(Error::RequestConflict);
                         }
@@ -601,12 +603,12 @@ fn transact(
                     None => (),
                 }
             }
-            let registry = source_claims(s, d, chat, live)?;
-            let batch = crate::ingest::build(&input.raw, &trust, (!chat).then_some(s), registry)?;
+            let registry = source_claims(s, d, reader, live)?;
+            let batch = crate::ingest::build(&input.raw, &trust, desktop.then_some(s), registry)?;
             let ConflictScan {
                 conflicts,
                 existing: existing_revisions,
-            } = conflicts(s, d, &batch, &trust, chat, &input)?;
+            } = conflicts(s, d, &batch, &trust, reader, &input)?;
             let has_meta =
                 input.url.is_some() || input.publisher.is_some() || input.title.is_some();
             let review = if has_meta {
@@ -617,7 +619,7 @@ fn transact(
                         head,
                         generation,
                         &input.connector,
-                        chat.then_some(true),
+                        (desktop, chat),
                         &input.url,
                         &input.publisher,
                         &input.title,
@@ -633,7 +635,7 @@ fn transact(
                         head,
                         generation,
                         &input.connector,
-                        chat.then_some(true),
+                        (desktop, chat),
                         &batch,
                         &conflicts,
                     ),
@@ -743,7 +745,7 @@ fn transact(
                 let anchor_seq = first_seq.ok_or(Error::Invalid)?;
                 let receipt = BatchReceipt {
                     v: 1,
-                    intent: structured_intent(d, chat, &raw_digest, &input)?,
+                    intent: structured_intent(d, reader, &raw_digest, &input)?,
                     revision_ids: final_revision_ids,
                     existing: existing_indices,
                     conflicts,
@@ -757,6 +759,7 @@ fn transact(
         }
         Operation::Commit {
             generation: expected,
+            desktop,
             chat,
             stamp: checked,
             mut change,
@@ -765,8 +768,12 @@ fn transact(
             restricted,
             promote,
         } if generation == expected && stamp(s)? == checked => {
+            let reader = Reader::new(desktop, chat)?;
             let edit = &change["edit"];
             let request = field(edit, "requestId")?;
+            if !desktop && (!restricted || promote) {
+                return Err(Error::Denied);
+            }
             if fingerprint.len() != 64
                 || invalid_author_fields(&change)
                 || change.get("object").is_some()
@@ -780,23 +787,29 @@ fn transact(
             {
                 return Err(Error::Invalid);
             }
-            let required = restricted.then_some(if chat {
-                Audience::Project
-            } else {
-                Audience::Desktop
-            });
             let mut promoted_figure = None;
             let prior = if promote {
-                if chat || edit["op"] != "save" {
+                if edit["op"] != "save" {
                     return Err(Error::Denied);
                 }
                 promoted_figure =
                     promote_reviewed(s, d, edit, capture.as_ref().ok_or(Error::Invalid)?)?;
                 Some(Trust::restricted())
+            } else if let Some(id) = predecessor(edit)? {
+                let required = match reader {
+                    Reader::Desktop => restricted.then_some(Audience::Desktop),
+                    Reader::Chat => Some(Audience::Project),
+                    Reader::Public => return Err(Error::Denied),
+                };
+                Some(revision_trust(
+                    s,
+                    d,
+                    id,
+                    required.as_ref(),
+                    edit["op"] == "save",
+                )?)
             } else {
-                predecessor(edit)?
-                    .map(|id| revision_trust(s, d, id, required.as_ref(), edit["op"] == "save"))
-                    .transpose()?
+                None
             };
             if let Some(capture) = capture {
                 if edit["op"] != "save" {
@@ -1156,7 +1169,7 @@ fn visible_figure(
     s: &Session<'_>,
     d: &str,
     row: &rusqlite::Row<'_>,
-    chat: bool,
+    reader: Reader,
 ) -> Result<Option<(Value, Trust)>> {
     let stored = Trust::stored(row.get::<_, Option<String>>(2)?.as_deref(), row.get(3)?);
     let (change, access) = access::read(
@@ -1167,7 +1180,12 @@ fn visible_figure(
         &row.get::<_, String>(1)?,
         stored,
     )?;
-    if change["edit"]["available"] != true || (access.audience == Audience::Project) != chat {
+    let visible = match reader {
+        Reader::Desktop => true,
+        Reader::Chat => access.audience == Audience::Project,
+        Reader::Public => access.audience == Audience::Public,
+    };
+    if change["edit"]["available"] != true || !visible {
         return Ok(None);
     }
     let pin = parse_pin(&change["pin"])?;
@@ -1181,7 +1199,7 @@ fn visible_figure(
 fn source_claims(
     s: &Session<'_>,
     d: &str,
-    chat: bool,
+    reader: Reader,
     live: &impl Fn() -> bool,
 ) -> Result<crate::ingest::Registry> {
     let mut registry = crate::ingest::Registry::default();
@@ -1195,7 +1213,7 @@ fn source_claims(
         if !live() {
             return Err(Error::Denied);
         }
-        let Some((change, _)) = visible_figure(s, d, row, chat)? else {
+        let Some((change, _)) = visible_figure(s, d, row, reader)? else {
             continue;
         };
         let subject = &change["figure"]["record"]["subject"];
@@ -1235,15 +1253,19 @@ struct BatchReceipt {
 
 fn structured_intent(
     d: &str,
-    chat: bool,
+    reader: Reader,
     raw_digest: &str,
     input: &StructuredInput,
 ) -> Result<String> {
     crate::fingerprint(
-        "structured.request",
+        if reader == Reader::Public {
+            "structured.request.public"
+        } else {
+            "structured.request"
+        },
         (
             d,
-            chat,
+            reader == Reader::Chat,
             &input.connector,
             input.rank,
             raw_digest,
@@ -1475,11 +1497,12 @@ fn conflicts(
     d: &str,
     batch: &crate::ingest::Batch,
     trust: &Trust,
-    chat: bool,
+    reader: Reader,
     input: &StructuredInput,
 ) -> Result<ConflictScan> {
     use crate::belief::{evaluate, Regime, Witness};
     use std::collections::HashMap;
+    let chat = reader == Reader::Chat;
     let mut values: HashMap<String, HashMap<String, Trust>> = HashMap::new();
     let mut existing: ExistingFigures = HashMap::new();
     let mut insert = |key: String, amount: String, prior: Trust| {
@@ -1505,7 +1528,7 @@ fn conflicts(
     while let Some(row) = rows.next()? {
         let seq: i64 = row.get(4)?;
         let revision: String = row.get(5)?;
-        let Some((change, prior_trust)) = visible_figure(s, d, row, chat)? else {
+        let Some((change, prior_trust)) = visible_figure(s, d, row, reader)? else {
             continue;
         };
         let record = &change["figure"]["record"]["observation"];

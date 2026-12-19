@@ -67,7 +67,7 @@ nativeTest('keeps ownership and revision checks through overlapping chat saves',
             },
             fact(session),
             true,
-            { chat: true, expectedRevision }
+            { desktop: false, chat: true, expectedRevision }
           ),
         `chat-${session}`
       )
@@ -97,7 +97,7 @@ nativeTest(
       const raw = (year: number) =>
         `symbol,period,metric,unit,currency,basis,scope,lang,value\n005930,${year},Revenue,USD,USD,GAAP,group,en,12.50`
       const input = { raw: raw(2021) }
-      const { review } = await importWorld(ctx, { input })
+      const { review } = await importWorld(ctx, { desktop: true, chat: false, input })
       const ingest = (year: number) =>
         imports.run(
           {
@@ -106,17 +106,20 @@ nativeTest(
             requestId: `batch-${year}`,
             input: raw(year)
           },
-          (data, requestId) => importWorld(ctx, { input: data, requestId, immediate: true }),
+          false,
+          (structured) => importWorld(ctx, structured),
           () => true
         )
       const [first, second] = await Promise.all([
         ingest(2022),
         ingest(2023),
-        editWorld(ctx, fact('One'), true)
+        editWorld(ctx, fact('One'), true, { desktop: false, chat: false })
       ])
       expect(first).toMatchObject({ status: 'committed', saved: 1 })
       expect(second).toMatchObject({ status: 'committed', saved: 1 })
-      await expect(importWorld(ctx, { input, review })).rejects.toThrow('stale')
+      await expect(importWorld(ctx, { desktop: true, chat: false, input, review })).rejects.toThrow(
+        'stale'
+      )
       const { revisions } = await authorized(ctx, { scope, purpose: 'editor' }, ctx.signal)
       expect(revisions).toHaveLength(3)
     } finally {

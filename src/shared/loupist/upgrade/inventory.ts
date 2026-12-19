@@ -28,14 +28,18 @@ export const stores = Object.keys(databases).filter((name): name is Store =>
 )
 
 // A clean header needs no SQLite handle. A committed WAL can supersede page one.
-function databaseVersion(path: string, kind: Store) {
+export function databaseVersion(path: string, kind: Store) {
   const file = entry(path)
   const wal = entry(`${path}-wal`)
   const shm = entry(`${path}-shm`)
-  verify(!entry(`${path}-journal`)?.size)
+  const journal = entry(`${path}-journal`)
   if (!file) {
-    verify(!wal && !shm)
+    verify(!wal && !shm && !journal?.size)
     return
+  }
+  if (journal?.size) {
+    verify(file.size && !wal?.size)
+    return 'recover'
   }
   let version: number
   let application: number
@@ -46,7 +50,7 @@ function databaseVersion(path: string, kind: Store) {
     }
     const db = new sqlite.DatabaseSync(path, { readOnly: true })
     try {
-      db.exec('PRAGMA trusted_schema=OFF; BEGIN')
+      db.exec('PRAGMA busy_timeout=500; PRAGMA trusted_schema=OFF; BEGIN')
       version = Number(db.prepare('PRAGMA user_version').get()?.user_version)
       application = Number(db.prepare('PRAGMA application_id').get()?.application_id)
     } finally {
@@ -76,7 +80,7 @@ function databaseVersion(path: string, kind: Store) {
 export type ProfilePlan = {
   id: string
   createdAt: number
-  stores: Partial<Record<Store, number>>
+  stores: Partial<Record<Store, number | 'recover'>>
   lens: string[]
   legacy: string[]
   json?: string
@@ -177,7 +181,7 @@ function inspect(root: string): Inventory {
       const old = name.replace(/^loupist/, 'aie')
       return join(dir, plan.legacy.includes(old.split('/')[0]) ? old : name)
     }
-    const versions: Partial<Record<Store, number>> = {}
+    const versions: ProfilePlan['stores'] = {}
     for (const kind of stores) {
       const version = databaseVersion(source(databases[kind][0]), kind)
       if (version === undefined) {
@@ -187,7 +191,7 @@ function inspect(root: string): Inventory {
       if (kind === 'knowledge') {
         knowledge = true
       }
-      if (version < formats[kind]) {
+      if (version === 'recover' || version < formats[kind]) {
         plan.stores[kind] = version
       }
     }
@@ -248,7 +252,7 @@ function inspect(root: string): Inventory {
     }
     const dirty = !!(plan.legacy.length || plan.lens.length || Object.keys(plan.stores).length)
     if (moving.has(id)) {
-      verify(versions.core !== undefined && versions.core > 0)
+      verify(versions.core === 'recover' || (versions.core !== undefined && versions.core > 0))
       plan.moving = true
     }
     if (dirty || plan.moving) {

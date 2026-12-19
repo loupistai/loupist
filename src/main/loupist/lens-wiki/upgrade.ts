@@ -125,7 +125,8 @@ function upgradeTree(
   original: FileTree,
   generation: number,
   path?: string,
-  source?: LensSource
+  source?: LensSource,
+  scope = basename(root)
 ) {
   const next = new Map(original)
   const text = original.get(manifestFile)
@@ -139,7 +140,7 @@ function upgradeTree(
   let access: LensAccess | undefined
   if (source || (prior && prior !== '\n') || library.pages.some((p) => isReservedLensId(p.id))) {
     access = { state: 'held' }
-    if (path && source && source.scopeKey === basename(root)) {
+    if (path && source && source.scopeKey === scope) {
       const projection = verifiedProjection(path, source, library, prior ?? '', next)
       if (projection) {
         access = projection.access
@@ -218,11 +219,18 @@ export function upgradeLens(
   root: string,
   generation: number,
   knowledgePath?: string,
-  source?: LensSource
+  source?: LensSource,
+  staging?: { scope: string; deleted: Set<string> }
 ) {
   if (lensRoot(root, false) && readFile(join(root, '.transaction.json')) !== undefined) {
     prepareLensDirectories(root)
-    commit(root)
+    const deleted = commit(root)
+    if (staging) {
+      staging.deleted.add('.transaction.json')
+      for (const file of deleted) {
+        staging.deleted.add(file)
+      }
+    }
   }
   if (probeLens(root) === 2) {
     return { rebuilt: false }
@@ -230,7 +238,14 @@ export function upgradeLens(
   const path = prepareLensDirectories(root)
   const original = readTree(root)
   verify(!original.size || original.has(manifestFile))
-  const { next, library } = upgradeTree(root, original, generation, knowledgePath, source)
+  const { next, library } = upgradeTree(
+    root,
+    original,
+    generation,
+    knowledgePath,
+    source,
+    staging?.scope
+  )
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
   const db = new DatabaseSync(path)
   try {

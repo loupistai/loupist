@@ -1,10 +1,12 @@
 import { key, requireThat } from '../contract'
 import { ProjectQueue } from '../project-queue'
 import type { StorageClient } from '../storage/client'
+import { admitWork, onRestartCheck } from '../updates/drain'
 import type { Draft } from './builtin-processing'
 
 const mutations = new ProjectQueue(128)
 const approving = new Set<string>()
+onRestartCheck(() => approving.size > 0)
 
 export function draftStore(
   storage: StorageClient,
@@ -70,19 +72,22 @@ export function draftStore(
     })
   }
 
-  async function approve<T>(id: string, run: () => Promise<T>) {
-    requireThat(!approving.has(claim(id)), 'busy')
-    approving.add(claim(id))
-    try {
-      const { drafts } = await mutations.run(scope, signal, load)
-      requireThat(
-        drafts.some((d) => d.id === id),
-        'unknown_proposal'
-      )
-      return await run()
-    } finally {
-      approving.delete(claim(id))
-    }
+  function approve<T>(id: string, run: () => Promise<T>) {
+    return admitWork(async () => {
+      const token = claim(id)
+      requireThat(!approving.has(token), 'busy')
+      approving.add(token)
+      try {
+        const { drafts } = await mutations.run(scope, signal, load)
+        requireThat(
+          drafts.some((d) => d.id === id),
+          'unknown_proposal'
+        )
+        return await run()
+      } finally {
+        approving.delete(token)
+      }
+    })
   }
 
   return { list, stage, remove, approve }

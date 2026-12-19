@@ -103,20 +103,20 @@ export async function downloadMacUpdate(version: string, assets: MacAssets): Pro
     }
     const verify = (): Promise<void> => verifyMacZip(path, assets, info.files[0].sha512)
     await verify()
+    const restart = macRestart(autoUpdater, verify, install)
     return {
       version,
-      ...macRestart(
-        autoUpdater,
-        async () => {
-          await verify()
+      ...restart,
+      stage(beforeSubmit, onSubmit) {
+        return restart.stage(beforeSubmit, () => {
           if (attempt !== generation || nativeStarted) {
             throw new Error('Loupist update superseded')
           }
           // Squirrel has one process-wide feed and its asynchronous events have no attempt ID.
+          onSubmit?.()
           nativeStarted = true
-        },
-        install
-      )
+        })
+      }
     }
   } finally {
     asset = null

@@ -55,7 +55,10 @@ export async function runLoupistUpgradePreflight(
       const serve = mainProcessState.isServeMode
       if (reason) {
         admission.release()
-        await handleUpgrade(root, serve, reason, owner)
+        const result = await decideUpgrade(root, serve, reason, owner).finally(() =>
+          owner.release({ keepUnexpectedExit: true })
+        )
+        app.exit(result === 'relaunch' ? (relaunchWithoutNoNewPrivs() ? 0 : 1) : result)
         return false
       }
       await setJournalRetirementDesktop(owner, app.isPackaged, serve).catch(() => {})
@@ -224,77 +227,70 @@ async function execute(root: string, lock: OrcadInstanceLock, rollback: boolean,
   }
 }
 
-async function handleUpgrade(
+async function decideUpgrade(
   root: string,
   serve: boolean,
   reason: UpgradeReason,
   lock: OrcadInstanceLock
-) {
+): Promise<0 | 1 | 'relaunch'> {
   await app.whenReady()
   const quiet = serve || isBackgroundLaunch()
   if (!quiet) {
     await prepareEarlyMainUiLanguage()
   }
-  try {
-    if (!serve && (reason === 'upgrade_required' || reason === 'upgrade_in_progress')) {
-      const result = await execute(root, lock, false, quiet)
-      if (result === 'cancelled') {
-        return app.exit(0)
-      }
-      if (result) {
-        return app.exit(relaunchWithoutNoNewPrivs() ? 0 : 1)
-      }
+  if (!serve && (reason === 'upgrade_required' || reason === 'upgrade_in_progress')) {
+    const result = await execute(root, lock, false, quiet)
+    if (result === 'cancelled') {
+      return 0
     }
-    if (quiet) {
-      console.error('[Loupist]', reason)
-      return app.exit(1)
+    if (result) {
+      return 'relaunch'
     }
-    const newer = reason === 'newer_data'
-    const restore =
-      !newer &&
-      (await lstat(join(root, upgradeDirectory, 'active.json')).then(
-        (file) => file.isFile() && file.nlink === 1,
-        () => false
-      ))
-    const buttons = [translateMain('profileState.upgrade.quit', 'Quit')]
-    if (!newer) {
-      buttons.push(translateMain('profileState.upgrade.retry', 'Retry'))
-    }
-    if (restore) {
-      buttons.push(translateMain('profileState.upgrade.undo', 'Undo the unfinished upgrade'))
-    }
-    const { response } = await dialog.showMessageBox({
-      type: 'error',
-      buttons,
-      cancelId: 0,
-      defaultId: 0,
-      message: newer
-        ? translateMain(
-            'profileState.upgrade.newer',
-            'These files need a newer version of Loupist.'
-          )
-        : translateMain(
-            'profileState.upgrade.failed',
-            'Loupist could not finish upgrading your files.'
-          ),
-      detail: newer
-        ? translateMain(
-            'profileState.upgrade.reopen',
-            'Open them with the version that saved them or later.'
-          )
-        : translateMain(
-            'profileState.upgrade.guidance',
-            'Check free space and close other copies of Loupist before retrying. Keep your profile folder and its recovery files together.'
-          )
-    })
-    if (response === 1) {
-      return app.exit(relaunchWithoutNoNewPrivs() ? 0 : 1)
-    }
-    if (response === 2 && restore && (await execute(root, lock, true, false))) {
-      return app.exit(0)
-    }
-    app.exit(1)
-  } finally {
-    lock.release({ keepUnexpectedExit: true })
   }
+  if (quiet) {
+    console.error('[Loupist]', reason)
+    return 1
+  }
+  const newer = reason === 'newer_data'
+  const restore =
+    !newer &&
+    (await lstat(join(root, upgradeDirectory, 'active.json')).then(
+      (file) => file.isFile() && file.nlink === 1,
+      () => false
+    ))
+  const buttons = [translateMain('profileState.upgrade.quit', 'Quit')]
+  if (!newer) {
+    buttons.push(translateMain('profileState.upgrade.retry', 'Retry'))
+  }
+  if (restore) {
+    buttons.push(translateMain('profileState.upgrade.undo', 'Undo the unfinished upgrade'))
+  }
+  const { response } = await dialog.showMessageBox({
+    type: 'error',
+    buttons,
+    cancelId: 0,
+    defaultId: 0,
+    message: newer
+      ? translateMain('profileState.upgrade.newer', 'These files need a newer version of Loupist.')
+      : translateMain(
+          'profileState.upgrade.failed',
+          'Loupist could not finish upgrading your files.'
+        ),
+    detail: newer
+      ? translateMain(
+          'profileState.upgrade.reopen',
+          'Open them with the version that saved them or later.'
+        )
+      : translateMain(
+          'profileState.upgrade.guidance',
+          'Check free space and close other copies of Loupist before retrying. Keep your profile folder and its recovery files together.'
+        )
+  })
+  if (response === 1) {
+    return 'relaunch'
+  }
+  if (response === 2 && restore && (await execute(root, lock, true, false))) {
+    return 0
+  }
+  return 1
 }

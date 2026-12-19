@@ -150,10 +150,13 @@ async function verifyWorldQueries(invoke, author) {
     }
     const committed = journal({
       kind: 'commit',
+      desktop: true,
+      chat: false,
+      restricted,
       generation,
       stamp,
       fingerprint,
-      capture: { restricted, object, selection: { start: 0, end } },
+      capture: { object, selection: { start: 0, end } },
       change: {
         author,
         recordedAt: '2026-01-01T00:00:00Z',

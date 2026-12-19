@@ -362,7 +362,7 @@ fn structured_approval_binds_input_rank_and_generation_and_rolls_back_every_pin(
     )
     .unwrap();
     let prepare = |rank, approval| {
-        Operation::Structured{chat:false,request_id:None,generation:1,input:StructuredInput{raw:"symbol,period,metric,value,unit,currency,scope,basis\nGOOG,2024,revenue,1,USD,USD,group,GAAP\nGOOG,2024,revenue,2,USD,USD,group,GAAP".into(),connector:Some("mcp:fixture".into()),rank:Some(rank),url:None,publisher:None,title:None},approval}
+        Operation::Structured{desktop:true,chat:false,request_id:None,generation:1,input:StructuredInput{raw:"symbol,period,metric,value,unit,currency,scope,basis\nGOOG,2024,revenue,1,USD,USD,group,GAAP\nGOOG,2024,revenue,2,USD,USD,group,GAAP".into(),connector:Some("mcp:fixture".into()),rank:Some(rank),url:None,publisher:None,title:None},approval}
     };
     let preview = run(&mut store, prepare(40, None)).unwrap();
     assert_eq!(preview["conflicts"], json!(["contested", "contested"]));
@@ -398,6 +398,7 @@ fn structured_approval_binds_input_rank_and_generation_and_rolls_back_every_pin(
     }
     let manifest = run(&mut store, Operation::Manifest {}).unwrap();
     let remove = Operation::Commit {
+        desktop: true,
         promote: false,
         chat: false,
         generation: 2,
@@ -479,6 +480,7 @@ fn restricted_edits_cannot_replace_or_withdraw_desktop_pastes() {
                 edit["lens"] = json!({"requires":[]});
             }
             run(Operation::Commit {
+                desktop: true,
                 promote: false,
                 chat: false,
                 generation: head["generation"].as_i64().unwrap(),
@@ -578,6 +580,7 @@ fn hidden_hubs_revocation_and_recorded_cuts_are_isolated_on_a_warm_handle() {
         run(
             store,
             Operation::Commit {
+                desktop: true,
                 promote: false,
                 chat: false,
                 generation: i64::from(n),
@@ -660,6 +663,7 @@ fn atomic_commit_preserves_captured_intent_across_failed_retries() {
     let commit = |store: &mut Store, fingerprint: &str| {
         let head = run(store, Operation::Manifest {}).unwrap();
         Operation::Commit {
+            desktop: true,
             promote: false,
             chat: false,
             generation: 1,

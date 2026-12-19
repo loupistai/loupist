@@ -14,14 +14,29 @@ import {
   writeFileSync
 } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { removeFileWithWindowsRetry } from '../../../shared/file-write/windows-retry-file-operations'
 import { verify, indexFile, sessionKey } from '../../../shared/loupist/upgrade/compatibility'
 import { entry, list } from '../../../shared/loupist/upgrade/inventory'
 import { renameDurableSync, syncDirectoryDurablySync } from '../../filesystem/durable-file-write'
 import { writeProfileStateDatabaseSnapshotAsync } from '../../persistence/profile-state/database/profile-state-database-snapshot'
 import Database from '../../sqlite/sync-database'
 
-export type Image = { key: string; before: string | null; wal: string | null; saved: string | null }
+export type Image = {
+  key: string
+  before: string | null
+  wal: string | null
+  journal?: string
+  saved: string | null
+}
 export type Change = Image & { after: string | null }
+
+export function objectPath(root: string, key: string) {
+  return join(root, createHash('sha256').update(key).digest('hex').slice(0, 32))
+}
+
+export function temporaryPath(parent: string) {
+  return join(parent, `.${randomUUID().slice(0, 16)}.tmp`)
+}
 
 export function pathFor(root: string, key: string) {
   verify(
@@ -52,6 +67,17 @@ export function directory(path: string) {
   }
   verify(entry(path, true))
   return path
+}
+
+export async function secureDirectory(path: string) {
+  directory(path)
+  if (process.platform === 'win32') {
+    const { hardenWindowsCredentialPath } =
+      await import('../../../shared/secure-storage/windows-credential-file-io')
+    verify(await hardenWindowsCredentialPath(path, true))
+  } else {
+    verify((entry(path, true)!.mode & 0o077) === 0)
+  }
 }
 
 export function hash(path: string): string | null {
@@ -91,7 +117,7 @@ export function sealFile(path: string) {
 
 export function atomic(path: string, value: unknown) {
   directory(dirname(path))
-  const tmp = join(dirname(path), `${randomUUID()}.tmp`)
+  const tmp = temporaryPath(dirname(path))
   writeFileSync(tmp, JSON.stringify(value), { flag: 'wx', mode: 0o600, flush: true })
   renameDurableSync(tmp, path)
 }
@@ -120,23 +146,40 @@ export function validateDatabase(path: string, staged = false) {
   } finally {
     db.close()
   }
+  // SQLite may leave a zeroed PERSIST journal after a successful read.
+  if (staged && entry(`${path}-journal`)) {
+    const fd = openSync(`${path}-journal`, 'r')
+    try {
+      const header = Buffer.alloc(8)
+      readSync(fd, header)
+      verify(header.every((byte) => !byte))
+    } finally {
+      closeSync(fd)
+    }
+    removeFileWithWindowsRetry(`${path}-journal`)
+  }
   for (const suffix of ['-wal', '-shm', '-journal']) {
     verify(!entry(path + suffix))
   }
 }
 
-function walHash(path: string) {
-  verify(!entry(`${path}-journal`)?.size)
-  entry(`${path}-shm`)
-  return entry(`${path}-wal`)?.size ? hash(`${path}-wal`) : null
-}
-
 export function identify(root: string, key: string) {
   const path = pathFor(root, key)
   const before = hash(path)
-  const wal = sqlite(key) ? walHash(path) : null
-  verify(before || !wal)
-  return { key, before, wal }
+  let wal: string | null = null
+  let journal: string | undefined
+  if (sqlite(key)) {
+    entry(`${path}-shm`)
+    if (entry(`${path}-wal`)?.size) {
+      wal = hash(`${path}-wal`)
+      verify(before && wal)
+    }
+    if (entry(`${path}-journal`)?.size) {
+      journal = hash(`${path}-journal`) ?? undefined
+      verify(before && journal && !wal)
+    }
+  }
+  return { key, before, wal, journal }
 }
 
 export function reserveSpace(root: string, keys: string[]) {
@@ -147,6 +190,7 @@ export function reserveSpace(root: string, keys: string[]) {
     bytes += entry(path)?.size ?? 0
     if (sqlite(key)) {
       bytes += entry(`${path}-wal`)?.size ?? 0
+      bytes += entry(`${path}-journal`)?.size ?? 0
     }
   }
   verify(info.bavail * info.bsize >= bytes * 4 + 16 * 1024 * 1024)
@@ -155,7 +199,7 @@ export function reserveSpace(root: string, keys: string[]) {
 export async function backup(root: string, objects: string, key: string): Promise<Image> {
   const original = identify(root, key)
   const path = pathFor(root, key)
-  const target = pathFor(objects, key)
+  const target = objectPath(objects, key)
   if (original.before === null) {
     return { ...original, saved: null }
   }
@@ -171,11 +215,30 @@ export async function backup(root: string, objects: string, key: string): Promis
     verify(!(statSync(path).mode & 0o077))
   }
   directory(dirname(target))
-  if (sqlite(key) && statSync(path).size) {
+  if (original.journal) {
+    clone(path, target)
+    clone(`${path}-journal`, `${target}-journal`)
+    verify(hash(`${target}-journal`) === original.journal)
+  } else if (
+    sqlite(key) &&
+    statSync(path).size &&
+    process.platform === 'win32' &&
+    path.length >= 240
+  ) {
+    // SQLite's default Windows VFS cannot open some live MSIX paths.
+    clone(path, target)
+    if (original.wal) {
+      clone(`${path}-wal`, `${target}-wal`)
+      verify(hash(`${target}-wal`) === original.wal)
+    }
+    validateDatabase(target, true)
+    sealFile(target)
+  } else if (sqlite(key) && statSync(path).size) {
     const db = new Database(path, { readonly: true, fileMustExist: true })
     try {
       db.exec('PRAGMA trusted_schema=OFF')
       await writeProfileStateDatabaseSnapshotAsync(db, target, {
+        temporaryPath: temporaryPath(objects),
         validateStagedSnapshot: validateDatabase
       })
     } finally {
@@ -188,9 +251,10 @@ export async function backup(root: string, objects: string, key: string): Promis
   const latest = identify(root, key)
   verify(
     saved &&
-      (sqlite(key) || saved === original.before) &&
+      ((sqlite(key) && !original.journal) || saved === original.before) &&
       original.before === latest.before &&
-      original.wal === latest.wal
+      original.wal === latest.wal &&
+      original.journal === latest.journal
   )
   return { ...original, saved }
 }

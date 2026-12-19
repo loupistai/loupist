@@ -245,6 +245,10 @@ export class LoupistUpdates {
           this.downloaded = null
           return this.set('uncertain')
         }
+        if (error instanceof Error && error.message === 'stage_invalid') {
+          this.downloaded = null
+          return this.set('available')
+        }
         return this.set('ready')
       }
       this.pending = null

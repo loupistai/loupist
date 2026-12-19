@@ -141,12 +141,17 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
   let receipt: AuthorResult['receipt']
   const previous = edit && history.receipts.get(edit.requestId)
   if (edit) {
-    if (previous) {
+    requireThat(!(value.desktop && value.chat), 'denied')
+    const cli = !value.desktop && !value.chat
+    const intent = key(cli ? 'world.cli.intent' : 'world.intent', destination, edit)
+    const canReplay = (id: string) =>
+      !value.chat || history.records.get(id)?.revision.audience === 'project'
+    // A desktop-only row cannot prove which legacy caller submitted it.
+    if (previous && !cli) {
       requireThat(
         same(previous.edit, edit) &&
           previous.proposalId === approvalInput?.proposalId &&
-          (!value.chat ||
-            history.records.get(previous.revisionId)?.revision.audience === 'project'),
+          canReplay(previous.revisionId),
         'conflict'
       )
     } else {
@@ -155,20 +160,13 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
         history,
         origins,
         reviewHead,
-        destination,
-        edit,
-        approvalInput,
+        edit.requestId,
+        approvalInput ? undefined : intent,
         authorize,
         retain
       )
       if (durable) {
-        if (value.chat) {
-          requireThat(
-            durable.receipt &&
-              history.records.get(durable.receipt.revisionId)?.revision.audience === 'project',
-            'conflict'
-          )
-        }
+        requireThat(durable.receipt && canReplay(durable.receipt.revisionId), 'conflict')
         return durable
       }
       requireThat(
@@ -229,9 +227,7 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
         verifyProposal(actor, snapshot, trace, edit, currentHead)
         history.checkTrace(trace, edit)
       }
-      const fingerprint = trace
-        ? key('world.reviewed.intent', destination, edit, trace)
-        : key('world.intent', destination, edit)
+      const fingerprint = trace ? key('world.reviewed.intent', destination, edit, trace) : intent
       let capture
       if (edit.op === 'save') {
         const { object, selection } = evidence(destination, edit, trace)
@@ -246,6 +242,7 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
       const next = completedImport.parse(
         journal({
           kind: 'commit',
+          desktop: value.desktop,
           chat: value.chat,
           promote: value.promote,
           restricted: value.restricted === true,

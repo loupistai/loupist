@@ -44,6 +44,7 @@ fn restricted_figures_join_only_the_authorized_relationship_graph() {
         let manifest = run(Operation::Manifest {});
         let source = format!("{from} {relation} {to}.");
         run(Operation::Commit {
+            desktop: true,
             promote: false,
             chat: false,
             generation: manifest["generation"].as_i64().unwrap(),
@@ -75,6 +76,7 @@ fn restricted_figures_join_only_the_authorized_relationship_graph() {
         {"entity":"Solana","symbol":"SOL","instrument":"crypto","period":"2024-Q1","metric":"tvl","value":"13","unit":"USD","currency":"USD","scope":"network","basis":"reported"}
     ]"#;
     let ingest = |approval| Operation::Structured {
+        desktop: true,
         chat: false,
         request_id: None,
         generation: 3,
@@ -132,7 +134,7 @@ fn restricted_figures_join_only_the_authorized_relationship_graph() {
     assert_eq!(revenue["originTaintJson"], json!(["custom_connection"]));
 
     let follow_up = |ticker: &str| {
-        Operation::Structured {chat:false,
+        Operation::Structured {desktop:true,chat:false,
         request_id: None,
         generation: 4,
         input: StructuredInput {
@@ -188,6 +190,7 @@ fn project_saves_are_shared_but_historical_workspace_saves_require_review() {
             change["edit"]["previousRevisionId"] = json!(prior.repeat(64));
         }
         Operation::Commit {
+            desktop: false,
             promote: false,
             chat: true,
             generation: manifest["generation"].as_i64().unwrap(),
@@ -245,6 +248,11 @@ fn project_saves_are_shared_but_historical_workspace_saves_require_review() {
         )
         .unwrap();
     };
+    let manifest = run(Operation::Manifest {}).unwrap();
+    run(commit(&manifest, "c", None)).unwrap();
+    let mut forged = read(2);
+    forged["promoted"] = json!(true);
+    replace(2, &forged);
     let mut legacy = read(1);
     legacy["chatScope"] = json!("a".repeat(64));
     replace(1, &legacy);
@@ -262,6 +270,12 @@ fn project_saves_are_shared_but_historical_workspace_saves_require_review() {
     ));
     let mut store = loupist_knowledge::Store::upgrade_stage(&path).unwrap();
     assert_eq!(read(1), legacy);
+    assert_eq!(read(2), forged);
+    let normalized: bool = db.query_row(
+        "SELECT audience='desktop' AND NOT reviewable AND json_type(payload,'$.promoted') IS NULL
+        FROM revision_access WHERE seq=2", [], |row| row.get(0)
+    ).unwrap();
+    assert!(normalized);
     let mut sibling = ctx.clone();
     sibling.workspace_id = "sibling".to_string();
     sibling.session_id = "another-session".to_string();
@@ -303,6 +317,7 @@ fn project_saves_are_shared_but_historical_workspace_saves_require_review() {
     );
     let manifest = run(Operation::Manifest {}).unwrap();
     run(Operation::Commit {
+        desktop: false,
         chat: true,
         promote: false,
         restricted: true,
@@ -392,6 +407,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
                 title: title.map(str::to_owned),
             };
             let preview = run(Operation::Structured {
+                desktop: false,
                 chat: true,
                 request_id: req_id.map(str::to_owned),
                 generation,
@@ -452,6 +468,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
                 next += 1;
             }
             let result = run(Operation::Structured {
+                desktop: false,
                 chat: true,
                 request_id: req_id.map(str::to_owned),
                 generation,
@@ -510,6 +527,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
     // 2. Withdraw rev 1 and verify batch-4 (0-new-row dedup batch) still replays without reviving.
     let manifest = run(Operation::Manifest {}).unwrap();
     run(Operation::Commit {
+        desktop: false,
         chat: true,
         promote: false,
         restricted: true,
@@ -524,6 +542,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
     .unwrap();
     let manifest = run(Operation::Manifest {}).unwrap();
     let replayed = run(Operation::Structured {
+        desktop: false,
         chat: true,
         request_id: Some("batch-4".into()),
         generation: manifest["generation"].as_i64().unwrap(),
@@ -543,6 +562,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
     assert_eq!(replayed["existingRevisions"], json!(["1".repeat(64)]));
     assert_eq!(
         run(Operation::Structured {
+            desktop: false,
             chat: true,
             request_id: Some("batch-4".into()),
             generation: manifest["generation"].as_i64().unwrap(),
@@ -563,6 +583,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
     let manifest = run(Operation::Manifest {}).unwrap();
     let edge_source = "Samsung Electronics supplies Beryl";
     run(Operation::Commit {
+        desktop: false,
         chat: true,
         promote: false,
         restricted: true,
@@ -593,6 +614,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
     .unwrap();
     let manifest = run(Operation::Manifest {}).unwrap();
     run(Operation::Commit {
+        desktop: false,
         chat: true,
         promote: false,
         restricted: true,
@@ -638,6 +660,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
     );
     let manifest = run(Operation::Manifest {}).unwrap();
     let conflict = run(Operation::Structured {
+        desktop: false,
         chat: true,
         request_id: Some("lg-ko".into()),
         generation: manifest["generation"].as_i64().unwrap(),
@@ -691,6 +714,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
     assert_eq!(sk_url_dup["existingRevisions"], json!(["8".repeat(64)]));
     let manifest = run(Operation::Manifest {}).unwrap();
     let url_conflict = run(Operation::Structured {
+        desktop: false,
         chat: true,
         request_id: Some("lg-url-ko".into()),
         generation: manifest["generation"].as_i64().unwrap(),

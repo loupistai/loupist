@@ -18,6 +18,24 @@ pub(crate) enum Audience {
     Project,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Reader {
+    Desktop,
+    Chat,
+    Public,
+}
+
+impl Reader {
+    pub(crate) fn new(desktop: bool, chat: bool) -> Result<Self> {
+        match (desktop, chat) {
+            (true, true) => Err(Error::Invalid),
+            (true, false) => Ok(Self::Desktop),
+            (false, true) => Ok(Self::Chat),
+            (false, false) => Ok(Self::Public),
+        }
+    }
+}
+
 pub(crate) struct Access {
     pub trust: Trust,
     pub audience: Audience,
@@ -205,7 +223,7 @@ fn normalize_historical(change: &mut Value) -> Result<(bool, bool)> {
             &mut *change
         };
         let fields = value.as_object_mut().ok_or(Error::Storage)?;
-        for key in ["audience", "canReview", "legacyPrivate"] {
+        for key in ["audience", "canReview", "legacyPrivate", "promoted"] {
             if fields.remove(key).is_some() {
                 unambiguous = false;
                 marked = true;

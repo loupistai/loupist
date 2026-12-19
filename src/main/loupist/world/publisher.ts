@@ -223,14 +223,15 @@ export async function promoteWorld(context: WorldContext, id: string, assertFocu
     relation,
     to
   })
-  return editWorld(checked, edit, true, { promote: true })
+  return editWorld(checked, edit, true, { desktop: true, chat: false, promote: true })
 }
 
 type EditOptions = {
   promote?: true
   review?: Review
   recheck?: (context: WorldContext, trace: Trace) => Promise<void>
-  chat?: boolean
+  desktop: boolean
+  chat: boolean
   expectedRevision?: number
   freshExtraction?: true
 }
@@ -239,9 +240,9 @@ export function editWorld(
   context: WorldContext,
   edit: WorldEdit,
   restricted: boolean,
-  options: EditOptions = {}
+  options: EditOptions
 ) {
-  const { review, recheck, chat, expectedRevision, freshExtraction } = options
+  const { review, recheck, desktop, chat, expectedRevision, freshExtraction } = options
   return runDesktopKnowledge(context.scope.owner, async () => {
     context.check()
     if (review?.trace) {
@@ -264,7 +265,8 @@ export function editWorld(
           expectedRevision,
           freshExtraction,
           promote: options.promote,
-          ...(chat && { chat }),
+          desktop,
+          chat,
           ...(review ? { review } : {})
         },
         signal

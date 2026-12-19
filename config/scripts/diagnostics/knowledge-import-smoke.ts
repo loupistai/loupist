@@ -9,7 +9,9 @@ export function verifyImportPreviews(journal: (operation: JournalOperation) => u
   assert.equal(generation, 1)
   const preview = (data: object) => {
     const input = { raw: JSON.stringify(data) }
-    return importPreview.parse(journal({ kind: 'structured', generation, input })).batch
+    return importPreview.parse(
+      journal({ kind: 'structured', desktop: true, chat: false, generation, input })
+    ).batch
   }
 
   const dimensions = { symbol: 'GOOG', unit: 'USD', currency: 'USD', basis: 'GAAP', scope: 'group' }

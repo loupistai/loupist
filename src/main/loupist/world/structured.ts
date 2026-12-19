@@ -150,12 +150,13 @@ export function executeStructured(
   verify: () => void,
   retain: () => void
 ): AuthorResult {
-  const { input, requestId, chat, immediate } = structured
+  const { input, requestId, desktop, chat, immediate } = structured
   let { review } = structured
   const operation = {
     kind: 'structured' as const,
     generation,
     input,
+    desktop,
     chat,
     ...(requestId ? { requestId } : {})
   }
@@ -204,6 +205,7 @@ export function executeStructured(
         if (!prev) {
           continue
         }
+        requireThat(desktop || chat, 'conflict')
         priorCount++
         const source = bytes.subarray(f.start, f.end).toString()
         const edit = {

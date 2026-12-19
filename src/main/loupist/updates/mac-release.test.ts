@@ -131,6 +131,7 @@ it('requires a fresh native staging result and consumes restart consent once', a
   }
   const failed = macRestart(native, async () => {}, install)
   await expect(failed.stage()).rejects.toThrow('Invalid signature')
+  await expect(failed.stage()).rejects.toThrow('cannot be staged')
   native.emit('update-downloaded')
   expect(() => failed.quitAndInstall()).toThrow()
   native.checkForUpdates = () => {
@@ -138,6 +139,11 @@ it('requires a fresh native staging result and consumes restart consent once', a
   }
   const ready = macRestart(native, async () => {}, install)
   expect(() => ready.quitAndInstall()).toThrow()
+  await expect(
+    ready.stage(async () => {
+      throw new Error('Handoff failed')
+    })
+  ).rejects.toThrow('Handoff failed')
   await ready.stage()
   await expect(ready.stage()).rejects.toThrow()
   expect(installed).toBe(0)

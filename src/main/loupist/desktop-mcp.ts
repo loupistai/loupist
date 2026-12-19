@@ -12,11 +12,17 @@ import { mcpHostListFolder } from '../mcp-servers/mcp-host-list-folder'
 import { blockedUpstream } from '../network/upstream-policy'
 import { macLocalQa } from '../startup/mac-local-build'
 import { requireThat } from './contract'
+import { admitWork, onRestartCheck } from './updates/drain'
 import type { Access } from './workspace-access'
 
 let pending = false
+onRestartCheck(() => pending)
 
-export async function addWorkspaceMcpServer(
+export function addWorkspaceMcpServer(...args: Parameters<typeof reviewAndAdd>) {
+  return admitWork(() => reviewAndAdd(...args))
+}
+
+async function reviewAndAdd(
   request: McpServerAddRequest,
   access: Pick<Access, 'workspace' | 'cwd' | 'current'>,
   lifetime: AbortSignal,

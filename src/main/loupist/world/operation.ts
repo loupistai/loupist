@@ -23,7 +23,8 @@ export type JournalOperation =
     }
   | {
       kind: 'structured'
-      chat?: boolean
+      desktop: boolean
+      chat: boolean
       requestId?: string
       generation: number
       input: StructuredInput
@@ -41,7 +42,8 @@ export type JournalOperation =
   | { kind: 'create' }
   | {
       kind: 'commit'
-      chat?: boolean
+      desktop: boolean
+      chat: boolean
       promote?: true
       restricted: boolean
       generation: number
@@ -63,28 +65,30 @@ export type AuthorNativeCommand = { op: 'author'; version: 1; identity: Identity
     })
 )
 export type AuthorCommand = { scope: GraphDestination } & (
-  | {
+  | ({
       purpose: 'editor' | 'graph'
       passive?: true
       initialize?: true
       transition?: 'inspect' | { review: string }
-      chat?: boolean
       retrieval?: { request: WorldQuery; desktop: boolean; chat?: boolean }
       structured?: {
         input: StructuredInput
         review?: string
         requestId?: string
-        chat?: boolean
+        desktop: boolean
+        chat: boolean
         immediate?: true
       }
-      edit?: WorldEdit
       expectedRevision?: number
       deduplicate?: true
       freshExtraction?: true
       review?: Review
       promote?: true
       restricted?: boolean
-    }
+    } & (
+      | { edit: WorldEdit; desktop: boolean; chat: boolean }
+      | { edit?: never; desktop?: never; chat?: never }
+    ))
   | { purpose: 'processing'; edit?: never; command: ProcessingCommand }
 )
 export type AuthorResult = {

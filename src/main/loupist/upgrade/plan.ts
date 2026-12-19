@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { lstatSync } from 'node:fs'
+import { lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import knowledgeManifest from '../../../../crates/loupist-knowledge/schema-manifest.json'
 import formats from '../../../shared/loupist/upgrade/formats.json'
@@ -34,11 +34,18 @@ export function digest(value: string) {
   return createHash('sha256').update(value).digest('hex')
 }
 
+export function readVerified<T>(path: string, expected: string): T {
+  verify(entry(path))
+  const raw = readFileSync(path, 'utf8')
+  verify(digest(raw) === expected)
+  return JSON.parse(raw)
+}
+
 export const recipe = digest(
   JSON.stringify([
     formats,
     knowledgeManifest,
-    'moves-2/keybindings-1/profile-4.2/investment-2/world-6/lens-2.1'
+    'objects-2/moves-2/keybindings-1/profile-4.2/investment-2.1/world-6/lens-2.2'
   ])
 )
 

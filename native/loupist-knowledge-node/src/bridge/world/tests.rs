@@ -357,7 +357,12 @@ fn structured_preview_keeps_source_ids_untrusted_and_rejects_forged_resolution()
     call(&mut owner, &command, Some(&live)).unwrap();
     let raw="ticker,venue,period,metric,value,unit,currency,scope,basis\n036930.KQ,XKOS,2024,revenue,1,KRW,KRW,group,reported";
     command["request"]["operation"] =
-        json!({"kind":"structured","generation":1,"input":{"raw":raw}});
+        json!({"kind":"structured","desktop":true,"chat":true,"generation":1,"input":{"raw":raw}});
+    assert_eq!(
+        call(&mut owner, &command, Some(&live)),
+        Err(Failure::Invalid)
+    );
+    command["request"]["operation"]["chat"] = json!(false);
     let preview = call(&mut owner, &command, Some(&live)).unwrap();
     assert_eq!(preview["batch"]["authorityRank"], 10);
     assert_eq!(
@@ -378,4 +383,42 @@ fn structured_preview_keeps_source_ids_untrusted_and_rejects_forged_resolution()
         call(&mut owner, &command, Some(&live)),
         Err(Failure::Invalid)
     );
+}
+
+#[test]
+fn only_desktop_structured_previews_resolve_private_assets() {
+    let (mut owner, ctx, world) = fixture();
+    let store = &mut owner.as_mut().unwrap().store;
+    let pin = capture(
+        store,
+        &ctx,
+        "private",
+        r#"{"version":1,"name":"Aster","kind":{"individual":{"category":"collection"}}}"#,
+    );
+    let asset = store
+        .create_local_asset(&ctx, "local", &original(pin))
+        .unwrap();
+    let live = AtomicI32::new(0);
+    let mut command = json!({
+        "op":"author","version":1,"action":"journal","identity":world["current"]["identity"],
+        "scopeEpoch":"1","configRevision":"1","request":{
+            "destination":"a".repeat(64),"view":"world","operation":{"kind":"create"}
+        }
+    });
+    call(&mut owner, &command, Some(&live)).unwrap();
+    let raw = "entity,period,metric,value,unit,currency,scope,basis\nAster,2024,revenue,1,USD,USD,group,reported";
+    for (desktop, chat) in [(true, false), (false, false), (false, true)] {
+        command["request"]["operation"] = json!({
+            "kind":"structured","desktop":desktop,"chat":chat,"generation":1,"input":{"raw":raw}
+        });
+        let preview = call(&mut owner, &command, Some(&live)).unwrap();
+        let subject = &preview["batch"]["figures"][0]["subject"];
+        if desktop {
+            assert_eq!(subject["reference"], "local");
+            assert_eq!(subject["assetId"], asset.asset_id);
+        } else {
+            assert_eq!(subject["reference"], "source");
+            assert_ne!(subject["assetId"], asset.asset_id);
+        }
+    }
 }

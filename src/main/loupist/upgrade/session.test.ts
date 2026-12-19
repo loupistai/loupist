@@ -9,11 +9,13 @@ import {
   rmSync,
   writeFileSync
 } from 'node:fs'
+import { Worker } from 'node:worker_threads'
+import { once } from 'node:events'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, expect, it } from 'vitest'
 import { createDefaultLocalOrcaProfile } from '../../../shared/orca-profiles/orca-profiles'
-import { requireCurrentRoot } from '../../../shared/loupist/upgrade/inventory'
+import { databaseVersion, requireCurrentRoot } from '../../../shared/loupist/upgrade/inventory'
 import { openWritableProfileStateDatabase } from '../../persistence/profile-state/database/profile-state-database'
 import {
   importProfileStateJson,
@@ -21,7 +23,8 @@ import {
 } from '../../persistence/profile-state/documents/profile-state-documents'
 import Database from '../../sqlite/sync-database'
 import { maintainRoot } from './session'
-import { compose } from './plan'
+import { compose, digest } from './plan'
+import { objectPath } from './snapshot'
 
 const roots: string[] = []
 function fresh() {
@@ -156,7 +159,9 @@ it('never interprets a missing staged database after interruption as an intended
     })
   ).rejects.toMatchObject({ code: 'recovery_required' })
   const { id } = JSON.parse(readFileSync(join(control, 'active.json'), 'utf8'))
-  rmSync(join(control, 'sessions', id, 'stage', 'profiles', 'local-default', 'profile-state.db'))
+  rmSync(
+    objectPath(join(control, 'sessions', id, 'stage'), 'profiles/local-default/profile-state.db')
+  )
   await expect(maintainRoot(root)).rejects.toMatchObject({ code: 'recovery_required' })
   expect(readFileSync(index, 'utf8')).toBe(original)
   expect(readFileSync(path).equals(bytes)).toBe(true)
@@ -194,7 +199,10 @@ it('recovers a truncated index from its sibling without losing the private prede
   await maintainRoot(root)
   const { session } = JSON.parse(readFileSync(join(control, 'current.json'), 'utf8'))
   expect(
-    readFileSync(join(control, 'backups', session, 'objects', 'orca-profile-index.json'), 'utf8')
+    readFileSync(
+      objectPath(join(control, 'backups', session, 'objects'), 'orca-profile-index.json'),
+      'utf8'
+    )
   ).toBe('{')
   expect(readFileSync(join(dir, 'loupist', 'unrecognized', 'archive')).equals(bytes)).toBe(true)
   expect(await maintainRoot(root)).toEqual({ snapshots: 0, writes: 0, rebuilt: 0 })
@@ -213,4 +221,112 @@ it('copies root-local keybindings once and respects a later deletion', async () 
   expect(await maintainRoot(root)).toEqual({ snapshots: 0, writes: 0, rebuilt: 0 })
   expect(existsSync(current)).toBe(false)
   expect(readFileSync(original, 'utf8')).toBe(bindings)
+})
+
+it('publishes only the validated Lens v1 suggestion deletion after an interrupted dismissal', async () => {
+  const { root } = fixture()
+  const lens = join(root, 'profiles', 'local-default', 'loupist', 'lens')
+  const scope = join(lens, 'a'.repeat(64))
+  const other = join(lens, 'b'.repeat(64))
+  const name = `meta/suggestions/${'c'.repeat(64)}.json`
+  for (const folder of [scope, other]) {
+    mkdirSync(join(folder, 'meta/suggestions'), { recursive: true })
+    writeFileSync(join(folder, name), 'pending')
+  }
+  writeFileSync(
+    join(other, 'manifest.json'),
+    JSON.stringify({ format: 'loupist.lens.v2', generation: 1, minReader: 2 })
+  )
+  writeFileSync(
+    join(scope, 'manifest.json'),
+    JSON.stringify({
+      format: 'loupist.lens.v1',
+      receipts: [],
+      enabled: false,
+      revision: 1,
+      ruleHash: digest(''),
+      hasContent: false
+    })
+  )
+  const tx = join(scope, '.transaction.json')
+  writeFileSync(tx, JSON.stringify([{ path: name, before: digest('pending'), after: null }]))
+  await maintainRoot(root)
+  expect(existsSync(tx)).toBe(false)
+  expect(existsSync(join(scope, name))).toBe(false)
+  expect(readFileSync(join(other, name), 'utf8')).toBe('pending')
+  expect(JSON.parse(readFileSync(join(scope, 'manifest.json'), 'utf8')).format).toBe(
+    'loupist.lens.v2'
+  )
+  expect(existsSync(join(scope, '.local/index.sqlite'))).toBe(true)
+  expect(() => requireCurrentRoot(root)).not.toThrow()
+})
+
+it('recovers a hot rollback journal only in staging and restores the exact family on failure', async () => {
+  const { root, path } = fixture()
+  const journal = `${path}-journal`
+  const writer = new Database(path)
+  const mainCopy = join(root, 'main')
+  const sideCopy = join(root, 'journal')
+  try {
+    writer.exec(`PRAGMA journal_mode=DELETE; PRAGMA cache_size=1; BEGIN EXCLUSIVE;
+      PRAGMA user_version=92; DELETE FROM profile_state_documents;
+      CREATE TABLE spill(x BLOB); INSERT INTO spill VALUES(zeroblob(100000))`)
+    copyFileSync(path, mainCopy)
+    copyFileSync(journal, sideCopy)
+  } finally {
+    writer.close()
+  }
+  copyFileSync(mainCopy, path)
+  copyFileSync(sideCopy, journal)
+  const raw = readFileSync(path)
+  const side = readFileSync(journal)
+  expect(side.subarray(0, 8).toString('hex')).toBe('d9d505f920a163d7')
+  expect(() => requireCurrentRoot(root)).toThrow(
+    expect.objectContaining({ code: 'upgrade_required' })
+  )
+  let replaced = false
+  await expect(
+    maintainRoot(root, {
+      progress(phase, count, total) {
+        if (phase === 'replaced' && count === total) {
+          replaced = true
+          throw new Error('interrupted')
+        }
+      }
+    })
+  ).rejects.toMatchObject({ code: 'recovery_required' })
+  expect(replaced).toBe(true)
+  expect(readFileSync(path).equals(raw)).toBe(true)
+  expect(readFileSync(journal).equals(side)).toBe(true)
+  await maintainRoot(root)
+  expect(existsSync(journal)).toBe(false)
+  const db = new Database(path, { readonly: true })
+  try {
+    expect(db.pragma('user_version', { simple: true })).toBe(4)
+    expect(readProfileStateParsedSnapshot(db).state.settings).toEqual({ knowledgeEnabled: false })
+  } finally {
+    db.close()
+  }
+})
+
+it('reads a committed WAL version after a desktop writer releases an exclusive lock', async () => {
+  const path = join(fresh(), 'writer.db')
+  const writer = new Worker(
+    `
+    const { parentPort,workerData } = require('node:worker_threads')
+    const { DatabaseSync } = require('node:sqlite')
+    const db = new DatabaseSync(workerData)
+    db.exec('PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=WAL; PRAGMA user_version=3')
+    parentPort.postMessage('locked')
+    parentPort.once('message', () => setTimeout(() => db.close(), 50))
+  `,
+    { eval: true, workerData: path }
+  )
+  try {
+    await once(writer, 'message')
+    writer.postMessage('release')
+    expect(databaseVersion(path, 'core')).toBe(3)
+  } finally {
+    await writer.terminate()
+  }
 })

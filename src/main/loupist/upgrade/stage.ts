@@ -1,5 +1,7 @@
 import { join } from 'node:path'
-import { renameSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
+import { renameFileWithWindowsRetry } from '../../../shared/file-write/windows-retry-file-operations'
+import { protectDatabaseParents, workingTree } from './work'
 import {
   indexFile,
   scopeKey,
@@ -9,6 +11,8 @@ import {
 } from '../../../shared/loupist/upgrade/compatibility'
 import {
   databases,
+  stores as storeNames,
+  databaseVersion,
   entry,
   list,
   metadata,
@@ -17,15 +21,17 @@ import {
   type ProfilePlan
 } from '../../../shared/loupist/upgrade/inventory'
 import formats from '../../../shared/loupist/upgrade/formats.json'
+import { syncDirectoryDurablySync } from '../../filesystem/durable-file-write'
 import { normalizeProfileIndex } from '../../orca-profiles/profile-index-schema'
 import { createInitialProfileIndex } from '../../orca-profiles/profile-index-state'
 import { upgradeCore, finalizeDocuments } from '../../persistence/profile-state/upgrade/adapter'
-import { compose, tree } from './plan'
+import { compose } from './plan'
 import {
   atomic,
   clone,
   directory,
   hash,
+  objectPath,
   pathFor,
   sealFile,
   sqlite,
@@ -35,10 +41,16 @@ import {
 } from './snapshot'
 
 export type Addon = { addonPath: string; addonSha256: string }
-export type Plan = Inventory & { id: string; now: number; recipe: string; keys: string[] }
+export type Plan = Inventory & {
+  id: string
+  now: number
+  recipe: string
+  keys: string[]
+  flat?: true
+}
 
 async function transform(
-  stage: string,
+  work: ReturnType<typeof workingTree>,
   profile: ProfilePlan,
   now: number,
   addon?: Addon,
@@ -50,17 +62,29 @@ async function transform(
       profileKey.test(id) &&
       profile.lens.every((s) => typeof s === 'string' && scopeKey.test(s))
   )
-  const dir = directory(join(stage, 'profiles', id))
+  const dir = directory(work.profileDir(id))
   for (const old of profile.legacy) {
     verify(typeof old === 'string' && /^aie(?:-asset-cache|-watchlists)?$/.test(old))
     const previous = join(dir, old)
     if (entry(previous, true)) {
-      renameSync(previous, join(dir, old.replace(/^aie/, 'loupist')))
+      renameFileWithWindowsRetry(previous, join(dir, old.replace(/^aie/, 'loupist')))
     }
   }
-  if (stores.core !== undefined) {
+  await protectDatabaseParents(dir)
+  for (const kind of storeNames) {
+    if (stores[kind] === 'recover') {
+      const version = databaseVersion(join(dir, databases[kind][0]), kind)
+      verify(typeof version === 'number')
+      if (version === formats[kind]) {
+        delete stores[kind]
+      } else {
+        stores[kind] = version
+      }
+    }
+  }
+  if (typeof stores.core === 'number') {
     if (json === 'orca-data.json') {
-      clone(join(stage, json), join(dir, 'orca-data.json'))
+      clone(join(work.root, json), join(dir, 'orca-data.json'))
     }
     upgradeCore(dir, id, stores.core, now, !!json, profile.moving)
   }
@@ -105,13 +129,18 @@ async function transform(
   }
 }
 
-async function derive(stage: string, root: string, profile: ProfilePlan) {
+async function derive(
+  work: ReturnType<typeof workingTree>,
+  root: string,
+  profile: ProfilePlan,
+  deletions: Set<string>
+) {
   if (!profile.lens.length && profile.stores.knowledge === undefined) {
     return 0
   }
   const { discoverLensSources, upgradeLens } = await import('../lens-wiki/upgrade')
   const base = join('profiles', profile.id)
-  const dir = join(stage, base)
+  const dir = work.profileDir(profile.id)
   const source = (name: string) =>
     entry(join(dir, name)) ? join(dir, name) : join(root, base, name)
   const knowledge = source(databases.knowledge[0])
@@ -127,16 +156,22 @@ async function derive(stage: string, root: string, profile: ProfilePlan) {
   }
   let rebuilt = 0
   for (const scope of scopes) {
-    const target = join(dir, 'loupist', 'lens', scope)
+    const prefix = `profiles/${profile.id}/loupist/lens/${scope}/`
+    const target = work.path(prefix)
+    const deleted = new Set<string>()
     if (
       upgradeLens(
         target,
         formats.generation,
         entry(knowledge) ? knowledge : undefined,
-        sources.get(scope)
+        sources.get(scope),
+        { scope, deleted }
       ).rebuilt
     ) {
       rebuilt++
+    }
+    for (const file of deleted) {
+      deletions.add(prefix + file)
     }
   }
   return rebuilt
@@ -169,54 +204,69 @@ function upgradeIndex(root: string, stage: string, plan: Plan) {
 
 export async function prepare(
   root: string,
-  session: string,
+  scratch: string,
+  stage: string,
   objects: string,
   plan: Plan,
   images: Image[],
   addon?: Addon,
   approvePortfolios?: (profile: string) => boolean
 ) {
-  const stage = join(session, 'stage')
-
-  if (entry(stage, true)) {
-    rmSync(stage, { recursive: true })
+  for (const dir of [scratch, stage]) {
+    if (entry(dir, true)) {
+      rmSync(dir, { recursive: true })
+    }
+    directory(dir)
   }
-  directory(stage)
+  const work = workingTree(scratch, plan.profiles)
   for (const image of images) {
     if (image.saved) {
-      clone(pathFor(objects, image.key), pathFor(stage, image.key))
+      const source = objectPath(objects, image.key)
+      const target = work.path(image.key)
+      clone(source, target)
+      if (image.journal) {
+        clone(`${source}-journal`, `${target}-journal`)
+        validateDatabase(target, true)
+      }
     }
   }
   if (plan.keybindings) {
-    clone(pathFor(stage, '.orca/keybindings.json'), pathFor(stage, '.loupist/keybindings.json'))
+    clone(work.path('.orca/keybindings.json'), work.path('.loupist/keybindings.json'))
   }
-  const index = upgradeIndex(root, stage, plan)
+  const index = upgradeIndex(root, scratch, plan)
   for (const profile of plan.profiles) {
     const owner = index.profiles.find((p) => p.id === profile.id)
     verify(owner)
-    await transform(stage, profile, plan.now, addon, () => approvePortfolios?.(owner.name) === true)
+    await transform(work, profile, plan.now, addon, () => approvePortfolios?.(owner.name) === true)
   }
   const moving = plan.profiles.filter((p) => p.moving)
   if (moving.length) {
     const { recoverPendingProfileProjectMoves } =
       await import('../../orca-profiles/project-transfer/profile-project-move-intent')
-    verify(recoverPendingProfileProjectMoves(stage) > 0)
+    directory(join(scratch, 'profiles'))
+    for (const { id } of moving) {
+      renameFileWithWindowsRetry(work.profileDir(id), join(scratch, 'profiles', id))
+    }
+    verify(recoverPendingProfileProjectMoves(scratch) > 0)
     for (const { id, stores } of moving) {
       if (stores.core !== undefined) {
-        finalizeDocuments(join(stage, 'profiles', id), id, plan.now)
+        finalizeDocuments(join(scratch, 'profiles', id), id, plan.now)
       }
+      renameFileWithWindowsRetry(join(scratch, 'profiles', id), work.profileDir(id))
     }
   }
   let rebuilt = 0
+  const deletions = new Set<string>()
   for (const profile of plan.profiles) {
-    rebuilt += await derive(stage, root, profile)
+    rebuilt += await derive(work, root, profile, deletions)
   }
   const files = new Set(plan.keys)
-  tree(stage, 'profiles', files)
+  work.collect(files)
   const original = new Map(images.map((row) => [row.key, row]))
   const changes: Change[] = []
   for (const key of files) {
-    const path = pathFor(stage, key)
+    pathFor(root, key)
+    const path = work.path(key)
     if (sqlite(key) && entry(path)?.size) {
       validateDatabase(path, true)
     }
@@ -226,17 +276,19 @@ export async function prepare(
       verify(
         key.startsWith('profile-move-intents/') ||
           /^profiles\/[^/]+\/aie(?:-asset-cache|-watchlists)?\//.test(key) ||
-          (key.includes('/loupist/lens/') && key.endsWith('/.transaction.json'))
+          deletions.has(key)
       )
     }
-    if (image.saved === after) {
+    if (image.saved === after && !image.journal) {
       continue
     }
     if (after) {
       sealFile(path)
+      renameFileWithWindowsRetry(path, objectPath(stage, key))
     }
     changes.push({ ...image, after })
   }
+  syncDirectoryDurablySync(stage)
   changes.sort((a, b) => Number(b.key.startsWith(indexFile)) - Number(a.key.startsWith(indexFile)))
   return { changes, rebuilt }
 }

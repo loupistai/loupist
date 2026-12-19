@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { readFileSync, realpathSync, rmSync } from 'node:fs'
+import { realpathSync, rmSync } from 'node:fs'
 import {
   sessionKey,
   checkLedger,
@@ -12,7 +12,7 @@ import {
 import formats from '../../../shared/loupist/upgrade/formats.json'
 import { entry, inventory, metadata } from '../../../shared/loupist/upgrade/inventory'
 import { acquireProfileStateMaintenance } from '../../persistence/profile-state/access/profile-state-access'
-import { digest, recipe, resources } from './plan'
+import { digest, recipe, resources, readVerified } from './plan'
 import {
   atomic,
   backup,
@@ -20,12 +20,14 @@ import {
   hash,
   identify,
   pathFor,
+  objectPath,
   reserveSpace,
+  secureDirectory,
   retain,
   type Change,
   type Image
 } from './snapshot'
-import { remove, replace } from './publish'
+import { remove, replace, protectNewStore, verifyPublished } from './publish'
 import { prepare, type Addon, type Plan } from './stage'
 
 export type Phase =
@@ -54,13 +56,6 @@ export type MaintenanceOptions = {
   check?: () => void
 }
 type Publication = { changes: Change[]; rebuilt: number }
-
-function readVerified<T>(path: string, expected: string): T {
-  verify(entry(path))
-  const raw = readFileSync(path, 'utf8')
-  verify(digest(raw) === expected)
-  return JSON.parse(raw)
-}
 
 export async function maintainRoot(requested: string, options: MaintenanceOptions = {}) {
   const root = realpathSync(requested)
@@ -120,15 +115,8 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
       }
       const keys = resources(root, inputs)
       reserveSpace(root, keys)
-      plan = { ...inputs, keys, recipe, id: randomUUID(), now: Date.now() }
-      directory(control)
-      if (process.platform === 'win32') {
-        const { hardenWindowsCredentialPath } =
-          await import('../../../shared/secure-storage/windows-credential-file-io')
-        verify(await hardenWindowsCredentialPath(control, true))
-      } else {
-        verify((entry(control, true)!.mode & 0o077) === 0)
-      }
+      plan = { ...inputs, keys, recipe, flat: true, id: randomUUID(), now: Date.now() }
+      await secureDirectory(control)
       const folder = directory(join(directory(join(control, 'sessions')), plan.id))
       atomic(join(folder, 'plan.json'), plan)
       fence = { id: plan.id, planDigest: digest(JSON.stringify(plan)), protocol: formats.protocol }
@@ -139,6 +127,9 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
     const stage = join(session, 'stage')
     const recovery = directory(join(directory(join(control, 'backups')), plan.id))
     const objects = join(recovery, 'objects')
+    const savedPath = (key: string) =>
+      plan.flat ? objectPath(objects, key) : pathFor(objects, key)
+    const work = join(control, `w${plan.id.slice(0, 6)}`)
     const manifest = join(recovery, 'manifest.json')
     const publication = join(session, 'publication.json')
     const progress = (phase: Phase, completed = 0, total = plan.keys.length) => {
@@ -152,6 +143,7 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
       }
       remove(active)
       try {
+        rmSync(work, { recursive: true, force: true })
         rmSync(stage, { recursive: true, force: true })
         if (committed) {
           retain(control, plan.id)
@@ -166,10 +158,7 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
     if (metadata(current)?.session === plan.id) {
       verify(fence.publication && metadata(current)?.planDigest === fence.planDigest)
       const { changes } = readVerified<Publication>(publication, fence.publication)
-      for (const change of changes) {
-        const live = identify(root, change.key)
-        verify(live.before === change.after && !live.wal)
-      }
+      verifyPublished(root, changes)
       finish(true)
       return { snapshots: 0, writes: 0, rebuilt: 0 }
     }
@@ -211,12 +200,17 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
     const images = readVerified<Image[]>(manifest, fence.seal)
     verify(images.length === plan.keys.length)
     for (const [i, image] of images.entries()) {
-      verify(image.key === plan.keys[i] && hash(pathFor(objects, image.key)) === image.saved)
+      pathFor(root, image.key)
+      verify(image.key === plan.keys[i] && hash(savedPath(image.key)) === image.saved)
+      if (image.journal) {
+        verify(hash(`${savedPath(image.key)}-journal`) === image.journal)
+      }
     }
     if (!fence.publication) {
       const outcome = await prepare(
         root,
-        session,
+        work,
+        stage,
         objects,
         plan,
         images,
@@ -225,7 +219,9 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
       )
       for (const image of images) {
         const live = identify(root, image.key)
-        verify(live.before === image.before && live.wal === image.wal)
+        verify(
+          live.before === image.before && live.wal === image.wal && live.journal === image.journal
+        )
       }
       for (const change of outcome.changes) {
         if (change.before === null) {
@@ -249,7 +245,7 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
       let count = 0
       for (const change of changes.slice(0, fence.touched ?? 0).toReversed()) {
         progress('restoring', count++, changes.length)
-        replace(root, objects, change, true, check)
+        replace(root, savedPath(change.key), change, true, check)
       }
       finish(false)
     }
@@ -260,11 +256,12 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
     try {
       verify(entry(stage, true))
       for (const change of changes) {
-        verify(hash(pathFor(stage, change.key)) === change.after)
+        verify(hash(objectPath(stage, change.key)) === change.after)
       }
       progress('publishing', 0, changes.length)
       for (const [i, change] of changes.entries()) {
-        replace(root, stage, change, false, check, () => {
+        await protectNewStore(root, change)
+        replace(root, objectPath(stage, change.key), change, false, check, () => {
           if ((fence.touched ?? 0) <= i) {
             fence.touched = i + 1
             atomic(active, fence)
@@ -272,10 +269,7 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
         })
         progress('replaced', i + 1, changes.length)
       }
-      for (const change of changes) {
-        const live = identify(root, change.key)
-        verify(live.before === change.after && !live.wal)
-      }
+      verifyPublished(root, changes)
       check()
       atomic(current, {
         generation: formats.generation,

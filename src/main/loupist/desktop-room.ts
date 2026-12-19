@@ -96,10 +96,8 @@ export function createWorkspaceRoom(
       requireThat(!desktop, 'denied')
       return imports.run(
         req,
-        (input, requestId) =>
-          guarded('world', (context) =>
-            importWorld(context, { input, requestId, chat, immediate: true })
-          ),
+        chat,
+        (structured) => guarded('world', (context) => importWorld(context, structured)),
         live
       )
     }
@@ -213,7 +211,8 @@ export function createWorkspaceRoom(
           verb: action === 'accept' ? 'apply' : 'discard',
           ref: id
         },
-        focused()
+        focused(),
+        true
       )
       if (action === 'accept' && draft.operation === 'configure') {
         notifyProject()

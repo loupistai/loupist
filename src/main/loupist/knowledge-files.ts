@@ -24,6 +24,7 @@ export function pinWindowsDatabase(
     addon: { pinPath }
   } = security
   requireThat(pinPath && /^[a-z]:\\/i.test(path) && !path.slice(2).includes(':'), 'unavailable')
+  const nativePath = (name: string) => (name.length >= 260 ? win32.toNamespacedPath(name) : name)
   const held: Lease[] = []
   function close() {
     while (held.length) {
@@ -32,7 +33,7 @@ export function pinWindowsDatabase(
   }
   const parent = win32.dirname(path)
   function admit(name: string, directory: boolean, privatePath: boolean, required = true) {
-    const lease = pinPath!(name, directory, addon && !directory)
+    const lease = pinPath!(nativePath(name), directory, addon && !directory)
     requireThat(lease || !required, 'unavailable')
     if (lease) {
       held.push(lease)
@@ -63,7 +64,7 @@ export function pinWindowsDatabase(
         return
       }
       for (const suffix of suffixes) {
-        const side = pinPath!(path + suffix, false, false)
+        const side = pinPath!(nativePath(path + suffix), false, false)
         if (side) {
           try {
             requireThat(

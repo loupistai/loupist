@@ -1,29 +1,60 @@
-import { randomUUID } from 'node:crypto'
 import { join, dirname } from 'node:path'
-import { unlinkSync } from 'node:fs'
-import { verify } from '../../../shared/loupist/upgrade/compatibility'
+import { removeFileWithWindowsRetry } from '../../../shared/file-write/windows-retry-file-operations'
+import { upgradeDirectory, verify } from '../../../shared/loupist/upgrade/compatibility'
 import { entry } from '../../../shared/loupist/upgrade/inventory'
 import { renameDurableSync, syncDirectoryDurablySync } from '../../filesystem/durable-file-write'
-import { clone, directory, hash, identify, pathFor, sqlite, type Change } from './snapshot'
+import {
+  clone,
+  directory,
+  hash,
+  identify,
+  pathFor,
+  sqlite,
+  secureDirectory,
+  temporaryPath,
+  type Change
+} from './snapshot'
 
 export function remove(path: string) {
   if (entry(path)) {
-    unlinkSync(path)
+    removeFileWithWindowsRetry(path)
     syncDirectoryDurablySync(dirname(path))
   }
 }
 
 function state(root: string, change: Change) {
-  const { before, wal } = identify(root, change.key)
-  if (before === change.after && !wal) {
+  const { before, wal, journal } = identify(root, change.key)
+  if (before === change.after && !wal && !journal) {
     return 'published'
   }
-  if (before === change.saved && !wal) {
+  if (before === change.saved && !wal && !journal && !change.journal) {
     return 'restored'
   }
-  // An interruption can leave the old main after we retired its sealed WAL.
-  verify(before === change.before && (!wal || wal === change.wal))
-  return wal === change.wal ? 'original' : 'detached'
+  // An interruption can leave the old main after we retired its sealed sidecar.
+  verify(
+    before === change.before &&
+      (!wal || wal === change.wal) &&
+      (!journal || journal === change.journal)
+  )
+  return wal === change.wal && journal === change.journal ? 'original' : 'detached'
+}
+
+export function verifyPublished(root: string, changes: Change[]) {
+  for (const change of changes) {
+    const live = identify(root, change.key)
+    verify(live.before === change.after && !live.wal && !live.journal)
+  }
+}
+
+export async function protectNewStore(root: string, change: Change) {
+  if (
+    process.platform === 'win32' &&
+    !change.before &&
+    change.after &&
+    /\/(?:changes|knowledge-v1|loupist)\.sqlite$/.test(change.key)
+  ) {
+    await secureDirectory(dirname(pathFor(root, change.key)))
+  }
 }
 
 export function replace(
@@ -40,11 +71,19 @@ export function replace(
   }
   const path = pathFor(root, change.key)
   const expected = restore ? change.saved : change.after
-  const temporary = join(directory(dirname(path)), `.${randomUUID()}.upgrade`)
+  const parent = directory(dirname(path))
+  const temporary = temporaryPath(
+    process.platform === 'win32' && parent.length >= 220 ? join(root, upgradeDirectory) : parent
+  )
+  const journal = restore && change.journal
   try {
     if (expected) {
-      clone(pathFor(source, change.key), temporary)
+      clone(source, temporary)
       verify(hash(temporary) === expected)
+      if (journal) {
+        clone(`${source}-journal`, `${temporary}-journal`)
+        verify(hash(`${temporary}-journal`) === journal)
+      }
     }
     check()
     verify(state(root, change) === current)
@@ -56,11 +95,17 @@ export function replace(
     }
     if (expected) {
       renameDurableSync(temporary, path)
+      if (journal) {
+        renameDurableSync(`${temporary}-journal`, `${path}-journal`)
+      }
     } else {
       remove(path)
     }
     verify(hash(path) === expected)
   } finally {
     remove(temporary)
+    if (journal) {
+      remove(`${temporary}-journal`)
+    }
   }
 }

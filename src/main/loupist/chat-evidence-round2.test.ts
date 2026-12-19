@@ -48,14 +48,16 @@ nativeTest(
         )
         queue = importQueue(storage, 'fixture', () => {})
       }
-      const runWorld = (request: Parameters<typeof service.run>[1]) =>
-        service.run((_view, fn) => fn(ctx), request, undefined, false, true)
+      const runWorld = (request: Parameters<typeof service.run>[1], chat = true) =>
+        service.run((_view, fn) => fn(ctx), request, undefined, false, chat)
       const runIngest = (
-        request: Extract<ReturnType<typeof KnowledgeParams.parse>, { action: 'ingest' }>
+        request: Extract<ReturnType<typeof KnowledgeParams.parse>, { action: 'ingest' }>,
+        chat = true
       ) =>
         queue.run(
           request,
-          (input, requestId) => importWorld(ctx, { input, requestId, chat: true, immediate: true }),
+          chat,
+          (structured) => importWorld(ctx, structured),
           () => true
         )
       const base = { selector: 'id:fixture', action: 'world' } as const
@@ -177,16 +179,18 @@ nativeTest(
         scale: 'million'
       }
       const rowQ2 = { ...rowQ1, period: '2025-Q2' }
-      const batchA = await runIngest({
+      const requestA = {
         action: 'ingest',
         selector: 'id:fixture',
         requestId: 'batch-a',
         title: 'First',
         url: 'https://example.org/doc',
         input: JSON.stringify([rowQ1])
-      })
-      const batchAParsed = figReceipt.parse(batchA)
+      } as const
+      const batchAParsed = figReceipt.parse(await runIngest(requestA))
+      await expect(runIngest(requestA, false)).rejects.toThrow('request_conflict')
       queue.clear()
+      await expect(runIngest(requestA, false)).rejects.toThrow('conflict')
       await expect(
         runIngest({
           action: 'ingest',
@@ -271,6 +275,11 @@ nativeTest(
         await runWorld({ ...base, verb: 'propose', requestId: 'sam-edge-b', input: edgeInput })
       )
       expect(edgeB.revisionId).toBe(edgeA.revisionId)
+      for (const requestId of ['sam-edge-a', 'sam-edge-b']) {
+        await expect(
+          runWorld({ ...base, verb: 'propose', requestId, input: edgeInput }, false)
+        ).rejects.toThrow('conflict')
+      }
       await runWorld({ ...base, verb: 'withdraw', requestId: 'rm-sam-edge', ref: edgeA.revisionId })
       const edgeBRetry = edgeReceipt.parse(
         await runWorld({ ...base, verb: 'propose', requestId: 'sam-edge-b', input: edgeInput })

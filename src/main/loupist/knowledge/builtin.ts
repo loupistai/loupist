@@ -282,7 +282,8 @@ export function builtin(
               checkCompletion(await worldProcessor.state(ctx, t.runId), t)
               requireThat(draft && draft.expires > Date.now(), 'stale')
             },
-            chat: operation === 'propose' || operation === 'withdraw' ? chat : undefined,
+            desktop,
+            chat,
             expectedRevision: req.expectedRevision,
             freshExtraction: verb === 'extract' && !draft?.trace ? true : undefined
           })

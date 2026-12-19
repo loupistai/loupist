@@ -40,6 +40,7 @@ export function enqueueArticle(
             {
               scope: context.scope,
               purpose: 'editor',
+              desktop: false,
               chat: true,
               restricted: true,
               deduplicate: true,

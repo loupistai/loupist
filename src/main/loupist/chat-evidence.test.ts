@@ -52,7 +52,7 @@ nativeTest(
         'entity,ticker,venue,period,metric,unit,currency,basis,scope,value\n' +
         'Aster,ASTRSYN,XNAS,2024,revenue,USD,USD,reported,group,10\n' +
         'Beryl,BRLYSYN,XNAS,2024,revenue,USD,USD,reported,group,20'
-      const table = { input: { raw }, chat: true }
+      const table = { input: { raw }, desktop: false, chat: true }
       const preview = await importWorld(ctx, table)
       expect(preview.batch.figures).toHaveLength(2)
       const { revisionIds } = await importWorld(ctx, { ...table, review: preview.review })
@@ -137,8 +137,8 @@ nativeTest(
       const raw =
         'symbol,period,metric,value,unit,currency,scope,basis\nGOOG,2024,revenue,11,USD,USD,group,reported\nGOOG,2025,revenue,22,USD,USD,group,reported'
       const ingest = async (input: { raw: string; connector?: string; rank?: 40 }) => {
-        const { review } = await importWorld(ctx, { input })
-        return importWorld(ctx, { input, review })
+        const { review } = await importWorld(ctx, { desktop: true, chat: false, input })
+        return importWorld(ctx, { desktop: true, chat: false, input, review })
       }
       const { revisionIds } = await ingest({ raw })
       const connector = await ingest({ raw, connector: 'mcp:test', rank: 40 })
@@ -190,7 +190,8 @@ nativeTest(
       ) =>
         queue.run(
           request,
-          (input, requestId) => importWorld(ctx, { input, requestId, chat: true, immediate: true }),
+          true,
+          (structured) => importWorld(ctx, structured),
           () => true
         )
       const edgeReceipt = z.object({ status: z.string(), revisionId: z.string() })

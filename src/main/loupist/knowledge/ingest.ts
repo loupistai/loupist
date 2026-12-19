@@ -11,7 +11,13 @@ import type { StorageClient } from '../storage/client'
 import { journalRequestId } from '../world/structured'
 
 type ImportResult = (ImportPreview & { revisionIds?: string[]; replayed?: true }) | ReplayedImport
-type ProcessImport = (input: StructuredInput, requestId: string) => Promise<ImportResult>
+type ProcessImport = (structured: {
+  input: StructuredInput
+  requestId: string
+  desktop: false
+  chat: boolean
+  immediate: true
+}) => Promise<ImportResult>
 
 export function importQueue(
   storage: StorageClient,
@@ -23,6 +29,7 @@ export function importQueue(
   const active = new Set<string>()
   async function run(
     request: Extract<KnowledgeRequest, { action: 'ingest' }>,
+    chat: boolean,
     process: ProcessImport,
     current: () => boolean
   ) {
@@ -41,7 +48,13 @@ export function importQueue(
     const digest = createHash('sha256').update(input.raw).digest('hex')
     const requestDigest = createHash('sha256')
       .update(
-        JSON.stringify([digest, input.title ?? null, input.publisher ?? null, input.url ?? null])
+        JSON.stringify([
+          chat,
+          digest,
+          input.title ?? null,
+          input.publisher ?? null,
+          input.url ?? null
+        ])
       )
       .digest('hex')
     // Preserve the CLI channel in existing journal retry keys.
@@ -63,7 +76,7 @@ export function importQueue(
       return receipt
     }
     try {
-      const preview = await process(input, id)
+      const preview = await process({ input, requestId: id, desktop: false, chat, immediate: true })
       check()
       if ('replayed' in preview && preview.replayed && !('batch' in preview)) {
         requireThat(preview.digest === digest, 'stale')

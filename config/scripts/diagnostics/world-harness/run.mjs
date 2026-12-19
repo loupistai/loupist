@@ -131,7 +131,8 @@ async function profile(api, name, run) {
     const ingest = (input) =>
       imports.run(
         { selector: 'id:eval', action: 'ingest', input, requestId: randomUUID() },
-        (data, review, requestId) => api.importWorld(ctx, { input: data, review, requestId }),
+        false,
+        (structured) => api.importWorld(ctx, structured),
         () => true
       )
     const service = api.builtin(

@@ -19,36 +19,45 @@ export function macRestart(
 ): MacRestart {
   const feed = native.getFeedURL()
   const assertFeed = () => {
-    if (native.getFeedURL() !== feed) {
-      throw new Error('Loupist update changed')
+    if (!/^http:\/\/127\.0\.0\.1:\d+\/?$/.test(feed) || native.getFeedURL() !== feed) {
+      throw new Error('stage_invalid')
     }
   }
-  let phase: 'downloaded' | 'staging' | 'ready' | 'finished' = 'downloaded'
+  let phase: 'downloaded' | 'checking' | 'staging' | 'ready' | 'finished' = 'downloaded'
   return {
     async stage(beforeSubmit, onSubmit) {
-      if (phase !== 'downloaded' || !/^http:\/\/127\.0\.0\.1:\d+\/?$/.test(feed)) {
+      if (phase !== 'downloaded') {
         throw new Error('Loupist update cannot be staged')
       }
-      phase = 'staging'
-      await verify()
-      assertFeed()
-      await beforeSubmit?.()
+      phase = 'checking'
       const abort = new AbortController()
       const cancel = (): void => abort.abort()
-      const timer = setTimeout(cancel, 120_000)
-      native.once('update-not-available', cancel)
+      let timer: NodeJS.Timeout | undefined
       try {
+        try {
+          await verify()
+        } catch (cause) {
+          throw new Error('stage_invalid', { cause })
+        }
+        assertFeed()
+        await beforeSubmit?.()
+        timer = setTimeout(cancel, 120_000)
+        native.once('update-not-available', cancel)
         const ready = once(native, 'update-downloaded', { signal: abort.signal })
         await Promise.all([
           ready,
           Promise.resolve().then(() => {
             assertFeed()
             onSubmit?.()
+            phase = 'staging'
             native.checkForUpdates()
           })
         ])
         phase = 'ready'
       } finally {
+        if (phase === 'checking') {
+          phase = 'downloaded'
+        }
         clearTimeout(timer)
         native.removeListener('update-not-available', cancel)
         cancel()

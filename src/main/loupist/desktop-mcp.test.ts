@@ -9,6 +9,7 @@ import { InvalidArgumentError, type RpcContext } from '../runtime/rpc/core'
 import { MCP_SERVER_METHODS } from '../runtime/rpc/methods/mcp-servers'
 import { addWorkspaceMcpServer } from './desktop-mcp'
 import { runWorkspaceRequest } from './rpc'
+import { drainForRestart, restartBlocked } from './updates/drain'
 
 const desktop = vi.hoisted(() => ({
   focused: true,
@@ -112,6 +113,31 @@ test('only live desktop consent persists the reviewed argv, limited to this repo
       extras: { workspaces: { later: false, on: ['project'], off: [] } }
     }
   ])
+})
+
+test('MCP approval and restart exclude each other until the server has been saved', async () => {
+  const add = () =>
+    addWorkspaceMcpServer(
+      McpServerRequestAdd.parse(request),
+      access,
+      new AbortController().signal,
+      folder
+    )
+  const resume = await drainForRestart()
+  try {
+    await expect(add()).rejects.toThrow(/restart/)
+    expect((await readHostEntries(folder)).entries).toEqual([])
+  } finally {
+    resume()
+  }
+  desktop.answer = async () => {
+    expect(restartBlocked()).toBe(true)
+    await expect(drainForRestart()).rejects.toThrow()
+    return { response: 1 }
+  }
+  await add()
+  expect((await readHostEntries(folder)).entries).toHaveLength(1)
+  expect(restartBlocked()).toBe(false)
 })
 
 test('URL discovery waits for approval and a workspace revoked during discovery cannot save a server', async () => {

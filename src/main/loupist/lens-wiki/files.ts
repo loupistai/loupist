@@ -102,7 +102,7 @@ function target(root: string, path: string) {
   return join(root, path)
 }
 
-export function commit(root: string, original?: FileTree, changed?: FileTree) {
+export function commit(root: string, original?: FileTree, changed?: FileTree): string[] {
   const journal = join(root, '.transaction.json')
   const writes: Write[] = []
   if (original && changed) {
@@ -121,7 +121,7 @@ export function commit(root: string, original?: FileTree, changed?: FileTree) {
   } else {
     const recorded = readFile(journal)
     if (recorded === undefined) {
-      return
+      return []
     }
     writes.push(
       ...z
@@ -139,7 +139,7 @@ export function commit(root: string, original?: FileTree, changed?: FileTree) {
     if (!original) {
       throw new Error('invalid_lens_journal')
     }
-    return
+    return []
   }
   // A recorder survives process death. Never roll it over a subsequent external edit.
   const pending = writes.filter(({ path, before, after }) => {
@@ -168,4 +168,5 @@ export function commit(root: string, original?: FileTree, changed?: FileTree) {
     }
   }
   rmSync(journal)
+  return pending.filter((write) => write.after === null).map((write) => write.path)
 }

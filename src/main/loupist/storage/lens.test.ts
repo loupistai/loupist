@@ -217,8 +217,9 @@ it.skipIf(!binary)(
         )
         const result = await queue.run(
           { selector: 'id:fixture', requestId: randomUUID(), action: 'ingest', input: raw },
-          async (input) => {
-            const op = { kind: 'structured', generation, input }
+          false,
+          async ({ input, desktop, chat }) => {
+            const op = { kind: 'structured', desktop, chat, generation, input }
             const preview = importPreview.parse(journal(op))
             const changes = reviewedChanges(
               input,
@@ -297,7 +298,8 @@ nativeTest(
       const run = (input: string, requestId: string) =>
         queue.run(
           { selector, requestId, action: 'ingest', input },
-          (data, id) => importWorld(ctx, { input: data, requestId: id, immediate: true }),
+          false,
+          (structured) => importWorld(ctx, structured),
           live
         )
       for (const input of [

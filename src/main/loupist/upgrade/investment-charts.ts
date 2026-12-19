@@ -26,6 +26,15 @@ export function importCharts(db: Database, path: string) {
       true
     )
     const proof = db.prepare("SELECT digest FROM imports WHERE family='charts' AND scope='*'").get()
+    if (!proof) {
+      checkFormat(
+        !db
+          .prepare(
+            'SELECT 1 FROM charts UNION ALL SELECT 1 FROM tails UNION ALL SELECT 1 FROM citations LIMIT 1'
+          )
+          .get()
+      )
+    }
     const hash = createHash('sha256')
     for (const table of ['charts', 'tails', 'citations']) {
       checkFormat(tables.has(table))
@@ -44,24 +53,27 @@ export function importCharts(db: Database, path: string) {
         }
       }
     }
-    const digest = hash.digest('hex')
-    if (proof) {
-      checkFormat(proof.digest === digest)
-    } else {
-      db.prepare("INSERT INTO imports VALUES('charts','*',?)").run(digest)
+    // V1 proofs covered only chart rows. The target already owns any subsequent record edits.
+    if (proof && proof.digest === hash.copy().digest('hex')) {
+      return
     }
+    hash.update('records')
     if (tables.has('records')) {
       for (const { family, scope, version, body } of source
-        .prepare('SELECT * FROM records')
+        .prepare('SELECT * FROM records ORDER BY family,scope')
         .iterate()) {
         checkFormat(family === 'chart_templates' || family === 'chart_scripts')
+        checkFormat(body instanceof Uint8Array)
+        hash.update(JSON.stringify([family, scope, version, body.byteLength])).update(body)
+        if (proof) {
+          continue
+        }
         const prior = db
           .prepare('SELECT version,body FROM records WHERE family=? AND scope=?')
           .get(family, scope)
         if (prior) {
           checkFormat(
             prior.version === version &&
-              body instanceof Uint8Array &&
               prior.body instanceof Uint8Array &&
               Buffer.from(prior.body).equals(body)
           )
@@ -74,6 +86,12 @@ export function importCharts(db: Database, path: string) {
           )
         }
       }
+    }
+    const digest = hash.digest('hex')
+    if (proof) {
+      checkFormat(proof.digest === digest)
+    } else {
+      db.prepare("INSERT INTO imports VALUES('charts','*',?)").run(digest)
     }
   } finally {
     source.close()
@@ -137,6 +155,8 @@ export function convertCharts(db: Database) {
           scope,
           id
         )
+      } else {
+        checkFormat(Number.isSafeInteger(raw.layoutRevision) && raw.layoutRevision >= 0)
       }
       continue
     }

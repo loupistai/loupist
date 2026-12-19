@@ -32,6 +32,8 @@ import {
 } from './knowledge/world-exchange'
 import { retireStorage } from './storage/client'
 
+const desktopCaller = { desktop: true, chat: false } as const
+
 nativeTest(
   'binds verified World witnesses locally without exporting restricted rows or local identities',
   async () => {
@@ -53,12 +55,12 @@ nativeTest(
         start: 17,
         end: 37
       } as const
-      await authorized(ctx, { scope, purpose: 'editor', edit }, ctx.signal)
+      await authorized(ctx, { scope, purpose: 'editor', ...desktopCaller, edit }, ctx.signal)
       const input = {
         raw: 'symbol,period,metric,unit,currency,basis,scope,lang,scale,value\r\n005930,2024-Q1,매출액,통화,KRW,reported,group,ko,억,7.010\r\n'
       }
-      const preview = await importWorld(ctx, { input })
-      await importWorld(ctx, { input, review: preview.review })
+      const preview = await importWorld(ctx, { ...desktopCaller, input })
+      await importWorld(ctx, { ...desktopCaller, input, review: preview.review })
       const read = (desktop: boolean) =>
         authorizedWorldHits((_view, run) => run(ctx), ctx.signal, desktop)
       const hits = await read(true)
@@ -126,7 +128,7 @@ nativeTest(
         relation: 'supplies',
         to: 'SK하이닉스'
       } as const
-      await authorized(ctx, { scope, purpose: 'editor', edit }, ctx.signal)
+      await authorized(ctx, { scope, purpose: 'editor', ...desktopCaller, edit }, ctx.signal)
       const input = {
         raw: `[
           {"entity":"주성엔지니어링","ticker":"036930","venue":"XKOS","quoteCurrency":"KRW","terms":"ordinary","period":"2024","metric":"revenue","unit":"KRW","currency":"KRW","scope":"group","basis":"reported","value":"12"},
@@ -135,8 +137,8 @@ nativeTest(
           {"instrument":"crypto","symbol":"BTC","period":"2024","metric":"tvl","unit":"USDT","currency":"USDT","scope":"network","basis":"reported","value":"14"}
         ]`
       }
-      const preview = await importWorld(ctx, { input })
-      await importWorld(ctx, { input, review: preview.review })
+      const preview = await importWorld(ctx, { ...desktopCaller, input })
+      await importWorld(ctx, { ...desktopCaller, input, review: preview.review })
       await closeProfileReceipts(directory)
       const reopened = start()
       const hits = await authorizedWorldHits((_view, run) => run(reopened), reopened.signal, true)
@@ -238,15 +240,16 @@ nativeTest(
         relation: 'makes',
         to: 'Y'
       } as const
-      expect((await authorized(ctx, { ...editor, edit }, ctx.signal)).receipt?.requestId).toBe(
-        edit.requestId
-      )
+      expect(
+        (await authorized(ctx, { ...editor, ...desktopCaller, edit }, ctx.signal)).receipt
+          ?.requestId
+      ).toBe(edit.requestId)
       const input = {
         raw: 'symbol,period,metric,unit,currency,basis,scope,lang,scale,value\r\n005930,2024-Q1,매출액,통화,KRW,reported,group,ko,억,7.010\r\n'
       }
-      const preview = await importWorld(ctx, { input })
+      const preview = await importWorld(ctx, { ...desktopCaller, input })
       expect(preview.batch.figures).toHaveLength(1)
-      await importWorld(ctx, { input, review: preview.review })
+      await importWorld(ctx, { ...desktopCaller, input, review: preview.review })
       expect(await status()).toBe('ready')
       await closeProfileReceipts(directory)
       const next = start()
@@ -367,7 +370,7 @@ test.skipIf(!existsSync(addonPath) || process.platform !== 'darwin')(
         relation: 'makes',
         to: 'Y'
       } as const
-      const first = await authorized(ctx, { ...editor, edit }, ctx.signal)
+      const first = await authorized(ctx, { ...editor, ...desktopCaller, edit }, ctx.signal)
       expect(first.revisions).toHaveLength(1)
       const divergent = new Database(path)
       try {
@@ -379,7 +382,9 @@ test.skipIf(!existsSync(addonPath) || process.platform !== 'darwin')(
       await closeProfileReceipts(directory)
       rmSync(path)
       const fresh = start()
-      expect(await authorized(fresh, { ...editor, edit }, fresh.signal)).toEqual(first)
+      expect(await authorized(fresh, { ...editor, ...desktopCaller, edit }, fresh.signal)).toEqual(
+        first
+      )
       const db = new Database(join(directory, 'loupist', 'knowledge-v1.sqlite'))
       try {
         expect(
@@ -514,6 +519,7 @@ nativeTest(
         const { generation, stamp } = journal({ kind: 'manifest' })
         journal({
           kind: 'commit',
+          ...desktopCaller,
           generation,
           stamp,
           restricted: false,
@@ -707,8 +713,12 @@ nativeTest(
         connector: 'mcp:verified',
         rank: 40 as const
       }
-      const preview = await importWorld(ctx, { input: trusted })
-      const imported = await importWorld(ctx, { input: trusted, review: preview.review })
+      const preview = await importWorld(ctx, { ...desktopCaller, input: trusted })
+      const imported = await importWorld(ctx, {
+        ...desktopCaller,
+        input: trusted,
+        review: preview.review
+      })
       const ref = imported.revisionIds![0]
       const replace = {
         ...proposal,
@@ -723,7 +733,8 @@ nativeTest(
       const ingest = (input: string) =>
         importQueue(storage, 'fixture', () => {}).run(
           { selector, action: 'ingest', requestId: 'batch', input },
-          (input, requestId) => importWorld(ctx, { input, requestId, immediate: true }),
+          false,
+          (structured) => importWorld(ctx, structured),
           () => true
         )
       const invalid = raw.replace('symbol,', 'symbol,venue,').replace('005930,', '036930.KQ,XKRX,')
