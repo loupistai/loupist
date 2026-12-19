@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { verify } from '../../../shared/loupist/upgrade/compatibility'
 import { entry, list, type ProfilePlan } from '../../../shared/loupist/upgrade/inventory'
 import { tree } from './plan'
-import { pathFor, secureDirectory } from './snapshot'
+import { checkedPath, pathFor, secureDirectory } from './snapshot'
 
 // Keep adapter paths short without changing persisted profile IDs, scope keys or journal names.
 export function workingTree(root: string, profiles: ProfilePlan[]) {
@@ -22,7 +22,7 @@ export function workingTree(root: string, profiles: ProfilePlan[]) {
   function profileDir(id: string) {
     const index = ids.indexOf(id)
     verify(index !== -1)
-    return join(root, 'p', String(index))
+    return checkedPath(root, `p/${index}`)
   }
 
   function path(key: string) {
@@ -34,7 +34,7 @@ export function workingTree(root: string, profiles: ProfilePlan[]) {
       /^(aie|loupist)\/lens\/([^/]+)\//,
       (_, dir: string, scope: string) => `${dir}/lens/${scopeName(scope)}/`
     )
-    return join(profileDir(match[1]), rest)
+    return checkedPath(profileDir(match[1]), rest)
   }
 
   function collect(files: Set<string>) {

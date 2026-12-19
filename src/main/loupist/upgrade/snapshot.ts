@@ -50,6 +50,10 @@ export function pathFor(root: string, key: string) {
         key
       )
   )
+  return checkedPath(root, key)
+}
+
+export function checkedPath(root: string, key: string) {
   const parts = key.split('/')
   let parent = root
   for (const part of parts) {

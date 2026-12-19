@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { rmSync } from 'node:fs'
 import { renameFileWithWindowsRetry } from '../../../shared/file-write/windows-retry-file-operations'
 import { protectDatabaseParents, workingTree } from './work'
@@ -157,7 +157,7 @@ async function derive(
   let rebuilt = 0
   for (const scope of scopes) {
     const prefix = `profiles/${profile.id}/loupist/lens/${scope}/`
-    const target = work.path(prefix)
+    const target = dirname(work.path(`${prefix}manifest.json`))
     const deleted = new Set<string>()
     if (
       upgradeLens(
