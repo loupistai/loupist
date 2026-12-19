@@ -616,6 +616,12 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     ],
     ['Gross margin stayed in the 40%-42.5% range.', margin('42.5'), margin('-42.5')],
     ['Gross margin stayed in the 40%—42.5% range.', margin('42.5'), margin('-42.5')],
+    ['Gross margin—42.5%', margin('42.5'), margin('-42.5')],
+    [
+      'Total revenue — $5.2 billion, up 10%.',
+      { value: '5.2', scale: 'billion' },
+      { value: '-5.2', scale: 'billion' }
+    ],
     ['Sales growth was in the 3.0% – 4.5% m/m range.', r('4.5'), r('-4.5')],
     ['Sales growth was in the 3.0% m/m – 4.5% m/m range.', r('4.5'), r('-4.5')],
     [
@@ -697,6 +703,16 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
       { metric: 'revenue', value: '20', scale: undefined },
       { metric: 'revenue', value: '-20', scale: undefined }
     ],
+    [
+      'Analysts set a price target of $150 USD-$180.',
+      { value: '180', scale: undefined },
+      { value: '-180', scale: undefined }
+    ],
+    [
+      'Revenue guidance is 10 EUR-€12 million.',
+      { value: '12', unit: 'EUR', currency: 'EUR' },
+      { value: '-12', unit: 'EUR', currency: 'EUR' }
+    ],
     ['Metric\t2024\t2025\nEBIT\t-\t5 million USD', { value: '5' }, { value: '-5' }],
     ['Sales growth\nYear\tChange\n2025\t3.0%–4.5% m/m', r('4.5'), r('-4.5')],
     ['Margin\nYear\tRange\n2025\t40%–42.5%', margin('42.5'), margin('-42.5')],
@@ -742,6 +758,7 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     ['Operating income was in the $3 million\n– $5 million range.', '5'],
     ['Sales growth\n2024   2025\n3.0%   - 4.5%', '4.5', rate()],
     ['Operating income: 2024 USD + 10 million, 2025 USD - 5 million', '5'],
+    ['Operating income\nYear  Amount\n2024  USD+$10 million\n2025  USD-$5 million', '5'],
     ['Operating income was USD −\n\n5 million.', '5'],
     ['Metric\t2024\nEBIT\t-\n5 million USD', '5'],
     ['Sales growth was (3.0%–4.5% m/m).', '4.5', rate()],

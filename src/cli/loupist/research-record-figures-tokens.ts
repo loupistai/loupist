@@ -75,7 +75,7 @@ function markSeparatorLines(quote: string): string {
 }
 
 type Sign = 'none' | 'positive' | 'negative' | 'unresolved'
-type SignMarker = { left: string; symbol: string; space: string; hasPrefix: boolean }
+type SignMarker = NonNullable<ReturnType<typeof readTokenPrefix>['marker']>
 
 function readTokenPrefix(cell: string) {
   const curr = matchCurrencyAtEnd(cell.replace(/\n/g, ' '))
@@ -87,12 +87,16 @@ function readTokenPrefix(cell: string) {
     left: before.slice(0, match.index),
     symbol: match[1],
     space: match[2],
-    hasPrefix
+    hasPrefix,
+    hasCurrencyPrefix: Boolean(curr)
   }
   return { before, hasPrefix, marker }
 }
 
 function resolveUnarySign({ left, symbol, space, hasPrefix }: SignMarker): Sign {
+  if (symbol === '—' && !space.includes('\n') && /[\p{L}:)] *$/u.test(left)) {
+    return 'none'
+  }
   if (!/[+−–-]/.test(symbol) || TRAILING_SIGN_RE.test(left) || isDigit(left.at(-1) ?? '')) {
     return 'unresolved'
   }
@@ -117,7 +121,7 @@ function resolveAccountingParenSign(before: string, after: string, lang: string)
 
 type PrevTokenState = {
   end: number
-  magnitude: string
+  unprefixedYear: boolean
   atLineStart: boolean
   hasPrefix: boolean
   closedParen: boolean
@@ -186,10 +190,7 @@ function classifySingleDash(
     return leftWs === '' ? dashSign : dash === '–' ? 'unresolved' : 'none'
   }
   return leftWs === ' ' &&
-    ((!prev.hasPrefix &&
-      !meta.prevHasSuffix &&
-      /^(?:19|20)\d{2}$/.test(prev.magnitude) &&
-      (hasPrefix || meta.afterHasQual)) ||
+    ((prev.unprefixedYear && !meta.prevHasSuffix && (hasPrefix || meta.afterHasQual)) ||
       (meta.suffixCurrOnly && !meta.afterHasCurrency))
     ? 'unresolved'
     : dashSign
@@ -226,7 +227,7 @@ function matchRange(
   const afterHasCurrency = Boolean(
     afterSuffix.currencies.length || afterSuffix.reportingCurrencies.length
   )
-  if (hasSignedPrefix(gap, marker.symbol, afterHasCurrency)) {
+  if (hasSignedPrefix(gap, marker.symbol, marker.hasCurrencyPrefix || afterHasCurrency)) {
     return
   }
   const suffix = scanTokenSuffix(gap.replace(/\n/g, ' '), lang)
@@ -250,6 +251,11 @@ function matchRange(
   }
   if (rest.trim() || !/[−–—-]/.test(marker.symbol)) {
     return
+  }
+  // An unmarked year or aligned column can precede a signed amount such as USD-$5.
+  const currencyPair = !rest && suffixCurrOnly && marker.hasCurrencyPrefix && !afterHasCurrency
+  if (currencyPair && marker.symbol === '-' && (prev.unprefixedYear || gap.startsWith('  '))) {
+    return { sign: 'unresolved' as const, prefixEnd: signStart }
   }
   const sign = classifySingleDash(rest, marker, prev, {
     prevHasSuffix: gap.length > rest.length,
@@ -300,7 +306,7 @@ export function extractNumericTokens(normalizedQuote: string, lang: string): Num
     const prefixEnd = hasPrefix ? start : (range?.prefixEnd ?? signStart)
     prev = {
       end,
-      magnitude: parsed.magnitude,
+      unprefixedYear: !hasPrefix && /^(?:19|20)\d{2}$/.test(parsed.magnitude),
       atLineStart: /(?:^|[\n\t|]) *$/.test(before),
       hasPrefix,
       closedParen: parenSign === 'negative',
