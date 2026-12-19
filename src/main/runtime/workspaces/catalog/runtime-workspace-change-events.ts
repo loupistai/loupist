@@ -1,3 +1,4 @@
+import { automationEdited } from '../../../loupist/automation-background'
 import type { RuntimeWorktreeLifecycleEvent } from '../lifecycle/worktree-lifecycle-event'
 import type { AutomationsChangedPayload } from '../../../../shared/remote-runtime/session-graph/runtime-client-events'
 import type { WorkspaceCleanupRunFinishedEvent } from '../../../../shared/workspace-cleanup/workspace-cleanup-run'
@@ -71,6 +72,9 @@ export abstract class RuntimeWorkspaceChangeEvents extends NativeChatLaunchDraft
 
   // Automation/IPC writes need a public stream entry; older clients drop this unknown event without negotiation.
   notifyAutomationsChanged(payload: AutomationsChangedPayload = {}): void {
+    if (payload.reason === 'definition') {
+      automationEdited()
+    }
     this.notifier?.automationsChanged?.(payload)
     this.emitClientEvent({ type: 'automationsChanged', ...payload })
     this.botChangeNotices.changed({ kinds: ['automations'] })

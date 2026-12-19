@@ -20356,7 +20356,6 @@
           "5ad314118e": "Sesión"
         },
         "AutomationsPage": {
-          "295698292f": "Repetición",
           "0e110a3469": "Corre",
           "15e0bfb13b": "Borrar",
           "f4612e3f78": "Editar",
@@ -29431,15 +29430,11 @@
   },
   "quitAndStopAllSessions": {
     "title": "Salir por completo",
-    "message": "¿Detener todas las sesiones de terminal y salir de Orca?",
-    "detail": "Orca cierra todas las pestañas de terminal y detiene sus sesiones, incluidos los agentes que se ejecutan en terminales, y luego se cierra. Salir sin más las mantiene activas para que Orca se vuelva a conectar en el próximo inicio. Las sesiones de terminal en hosts remotos pueden seguir ejecutándose allí. Se pierde el trabajo de terminal no guardado y las pestañas cerradas no vuelven en el próximo inicio. Esta acción no se puede deshacer.",
     "confirm": "Detener y salir",
     "cancel": "Cancelar",
     "failed": "No se pudieron detener todas las sesiones de terminal, así que Orca sigue abierto.",
     "stopping": "Deteniendo las sesiones de terminal y saliendo…",
-    "ok": "Aceptar",
-    "unavailableMessage": "Orca no puede detener todas las sesiones de terminal en este momento.",
-    "unavailableDetail": "No se detuvo nada. Vuelve a intentarlo cuando se hayan abierto tus terminales. Si una terminal indica que se abrió en una versión más reciente de Orca, vuelve a abrirla primero. Si tus terminales ya están abiertas, cierra Orca, vuelve a abrirlo y vuelve a intentarlo."
+    "ok": "Aceptar"
   },
   "keybindings": {
     "title": {

@@ -1,7 +1,11 @@
 import { boundedInput, rawInput } from '../../shared/loupist/input'
 import { RuntimeClientError } from '../runtime/connection/types'
 
-export async function* readStdin(mode: 'source' | 'json' | 'jsonl', limit: number) {
+export async function* readStdin(
+  mode: 'source' | 'json' | 'jsonl',
+  limit: number,
+  isolateLines = false
+) {
   if (process.stdin.isTTY) {
     throw new RuntimeClientError('invalid_argument', 'Pipe UTF-8 input to stdin.')
   }
@@ -14,7 +18,7 @@ export async function* readStdin(mode: 'source' | 'json' | 'jsonl', limit: numbe
       }
       return
     }
-    yield* boundedInput(process.stdin, mode === 'jsonl', limit)
+    yield* boundedInput(process.stdin, mode === 'jsonl', limit, isolateLines)
   } catch (error) {
     if (error instanceof Error && error.message === 'frame_too_large') {
       const target = mode === 'jsonl' ? 'Each input line' : 'Input'

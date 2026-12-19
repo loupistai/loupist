@@ -35,6 +35,8 @@ export const position = lazyZodSchema(() => {
     })
     .refine((row) => !row.isCash || !!row.currency)
 })
+export const maxPortfolioPositions = 4096
+export const maxPortfolioFrameBytes = 2 * 1024 * 1024
 export const portfolioFrame = lazyZodSchema(() => {
   const header = {
     schema: z.literal('portfolio.v1'),
@@ -47,7 +49,7 @@ export const portfolioFrame = lazyZodSchema(() => {
       .nonnegative()
       .refine((time) => time <= (Date.now() + 300_000) * 1000, 'future_observation')
   }
-  const rows = z.array(position).max(1024)
+  const rows = z.array(position).max(maxPortfolioPositions)
   return z
     .discriminatedUnion('kind', [
       z.strictObject({
@@ -60,7 +62,7 @@ export const portfolioFrame = lazyZodSchema(() => {
         ...header,
         kind: z.literal('delta'),
         upserts: rows,
-        removed: z.array(text).max(1024)
+        removed: z.array(text).max(maxPortfolioPositions)
       })
     ])
     .refine((frame) => {
@@ -70,7 +72,7 @@ export const portfolioFrame = lazyZodSchema(() => {
         keys.push(...frame.removed)
       }
       return (
-        keys.length <= 1024 &&
+        keys.length <= maxPortfolioPositions &&
         new Set(keys).size === keys.length &&
         entries.every(
           (row) =>

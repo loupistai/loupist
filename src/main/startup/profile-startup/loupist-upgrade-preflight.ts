@@ -234,6 +234,12 @@ async function decideUpgrade(
   lock: OrcadInstanceLock
 ): Promise<0 | 1 | 'relaunch'> {
   await app.whenReady()
+  const { isLoginLaunch } = await import('../../loupist/program-login')
+  // A login restore cannot authorize migrations, restart into the full desktop or prompt for recovery.
+  if (isLoginLaunch()) {
+    console.warn('[Loupist] Open the desktop to complete the pending data upgrade.')
+    return 0
+  }
   const quiet = serve || isBackgroundLaunch()
   if (!quiet) {
     await prepareEarlyMainUiLanguage()

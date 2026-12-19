@@ -12,7 +12,9 @@ import { requireThat } from './contract'
 type Batch = Extract<ChartCommand, { action: 'stream' }>
 export function applyFrames(state: ChartState, batch: Batch, now: number): ChartState {
   const { seq, streamId, frames } = batch
-  const digest = createHash('sha256').update(JSON.stringify(frames)).digest('hex')
+  const digest = createHash('sha256')
+    .update(JSON.stringify(batch.recovery ? { recovery: true, frames } : frames))
+    .digest('hex')
   const prev = state.feed
   if (prev) {
     requireThat(prev.streamId === streamId, 'Load a fresh snapshot before switching feeds')
@@ -24,7 +26,15 @@ export function applyFrames(state: ChartState, batch: Batch, now: number): Chart
   if (seq !== (prev?.seq ?? 0) + 1) {
     return {
       ...state,
-      feed: { streamId, seq: 0, digest: '', received: now, ...prev, reconnecting: true }
+      feed: {
+        streamId,
+        seq: 0,
+        digest: '',
+        received: now,
+        ...prev,
+        reconnecting: true,
+        recoverySeq: Math.max(seq - 1, prev?.recoverySeq ?? 0)
+      }
     }
   }
   const feed: NonNullable<ChartState['feed']> = {
@@ -35,6 +45,10 @@ export function applyFrames(state: ChartState, batch: Batch, now: number): Chart
     reconnecting: false,
     synthetic: state.synthetic,
     quote: prev?.quote,
+    pricedAt: prev?.pricedAt ?? (prev?.quote ? prev.received : undefined),
+    recovering: batch.recovery || seq <= (prev?.recoverySeq ?? 0) || undefined,
+    recoverySeq: prev?.recoverySeq && prev.recoverySeq > seq ? prev.recoverySeq : undefined,
+    recoveredThrough: prev?.recoveredThrough,
     lastTick: prev?.lastTick
   }
   const bars = frames.some((f) => f.type !== 'heartbeat' && f.type !== 'reconnect')
@@ -44,7 +58,9 @@ export function applyFrames(state: ChartState, batch: Batch, now: number): Chart
   let quoted = false
   for (const frame of frames) {
     if (frame.type === 'heartbeat' || frame.type === 'reconnect') {
-      feed.reconnecting = frame.type === 'reconnect'
+      if (frame.type === 'reconnect' || (!quoted && prev?.reconnecting)) {
+        feed.reconnecting = true
+      }
       continue
     }
     const last = bars.at(-1)
@@ -117,6 +133,20 @@ export function applyFrames(state: ChartState, batch: Batch, now: number): Chart
     changed = true
   }
   const last = bars.at(-1)
+  if (!quoted && prev?.recovering) {
+    feed.recovering = true
+  }
+  if (quoted && last) {
+    feed.pricedAt = now
+    if (
+      batch.recovery ||
+      seq <= (prev?.recoverySeq ?? 0) ||
+      prev?.reconnecting ||
+      feed.reconnecting
+    ) {
+      feed.recoveredThrough = last.timestamp
+    }
+  }
   if (changed && last && (quoted || feed.quote)) {
     feed.quote = {
       price: last.close,
@@ -144,6 +174,7 @@ export function chartTail(
   }
   const { revision, tf, feed, bars } = after
   const base = {
+    signalLinks: before.signalLinks === after.signalLinks ? undefined : after.signalLinks,
     baseCursor: before.cursor,
     baseRevision: before.revision,
     revision,

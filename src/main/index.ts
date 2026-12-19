@@ -1,6 +1,7 @@
 import './startup/loupist-desktop-launch-check'
 import { app, clipboard, dialog, ipcMain } from 'electron'
 import { isRoutedOrcaDeepLink } from './startup/open-routing/orca-deep-link-url'
+import { isProgramBackground } from './loupist/program-mode'
 import { createMacAppActivationHandler } from './window/activation/macos-app-activation'
 import {
   isBackgroundLaunch,
@@ -255,7 +256,7 @@ if (preflightReady) {
       const message =
         formatProfileStateStartupFailure(error) ?? `Orca could not finish starting: ${detail}`
       console.error(`[profile-state] ${message}`)
-      if (!state.isServeMode && !isBackgroundLaunch()) {
+      if (!state.isServeMode && !isBackgroundLaunch() && !isProgramBackground()) {
         try {
           await prepareEarlyMainUiLanguage()
           const userDataPath = getProfileUserDataPath()

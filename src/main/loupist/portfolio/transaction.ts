@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
+  maxPortfolioFrameBytes,
+  maxPortfolioPositions,
   portfolioFrame,
   type PortfolioRequest,
   type PortfolioFrame
@@ -47,7 +49,7 @@ function preview(prior: Book, frame: PortfolioFrame) {
       next.set(row.positionId, row)
     }
   }
-  requireThat(next.size <= 1024, 'too_many_positions')
+  requireThat(next.size <= maxPortfolioPositions, 'too_many_positions')
   const marksOnly =
     prior.revision > 0 &&
     next.size === prior.positions.length &&
@@ -72,7 +74,7 @@ function resnapshotReason(
     return 'sequence_gap'
   }
   if (frame.kind !== 'delta') {
-    return
+    return frame.observedUs < prior.observedUs ? 'timestamp_regression' : undefined
   }
   if (!prior.stream) {
     return 'initial_snapshot_required'
@@ -218,7 +220,7 @@ export function transact(state: Ledger, req: PortfolioRequest) {
     }
   }
   const frame = portfolioFrame.parse('frame' in req ? req.frame : pending?.frame)
-  requireThat(Buffer.byteLength(JSON.stringify(frame)) <= 1048576, 'frame_too_large')
+  requireThat(Buffer.byteLength(JSON.stringify(frame)) <= maxPortfolioFrameBytes, 'frame_too_large')
   const exact = state.checkpoint(id, frame.stream, frame.seq)
   if (exact) {
     requireThat(
@@ -251,6 +253,9 @@ export function transact(state: Ledger, req: PortfolioRequest) {
       state.stale(prior)
     }
     return save('resnapshot_required')
+  }
+  if (action === 'stream' && frame.kind === 'snapshot' && prior.positions.length) {
+    requireThat(frame.holdings.length > 0, 'empty_snapshot_requires_explicit_removals')
   }
   const { draft, marksOnly } = preview(prior, frame)
   if ('marksOnly' in req && req.marksOnly) {

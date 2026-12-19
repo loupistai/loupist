@@ -1,3 +1,4 @@
+import { PROGRAM_LOGIN_FLAG } from '../../loupist/program-mode'
 import { app } from 'electron'
 import type { CrashReportBreadcrumbData } from '../../../shared/crash-reporting/crash-reporting'
 import { recordDurableCrashBreadcrumb } from '../../crash-reporting/breadcrumbs/durable-crash-breadcrumb'
@@ -104,11 +105,18 @@ export function scheduleAppRelaunchExit(
 // The user restarted Loupist, so the new window comes forward even when `loupist open` started this one.
 function defaultRelaunchOptions(): Electron.RelaunchOptions | undefined {
   const administrator = getWindowsAdministratorRelaunchOptions()
-  if (!administrator && !process.argv.includes(BACKGROUND_OPEN_ARG)) {
+  if (
+    !administrator &&
+    !process.argv.includes(BACKGROUND_OPEN_ARG) &&
+    !process.argv.includes(PROGRAM_LOGIN_FLAG)
+  ) {
     return undefined
   }
   const args = administrator?.args ?? process.argv.slice(1)
-  return { ...administrator, args: args.filter((arg) => arg !== BACKGROUND_OPEN_ARG) }
+  return {
+    ...administrator,
+    args: args.filter((arg) => arg !== BACKGROUND_OPEN_ARG && arg !== PROGRAM_LOGIN_FLAG)
+  }
 }
 
 /** Same-profile relaunches only: CLI callers in surviving terminals then wait instead of reopening Loupist. */

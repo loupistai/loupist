@@ -69,8 +69,12 @@ function withinStep<T>(work: Promise<T>, step: AutomationLaunchStep): Promise<T>
   return withinAwakeDeadline(work, step.limitMs, step.failure.error)
 }
 
-export function automaticPrecheck(automation: Automation, run: Pick<AutomationRun, 'trigger'>) {
-  return run.trigger === 'scheduled' || (run.trigger === 'event' && !automation.bot)
+export function automaticPrecheck(
+  automation: Automation,
+  run: Pick<AutomationRun, 'trigger' | 'retryOfRunId'>
+) {
+  return run.trigger === 'scheduled' ||
+    ((run.trigger === 'event' || run.retryOfRunId) && !automation.bot)
     ? automation.precheck
     : null
 }
@@ -119,7 +123,7 @@ export async function runAutomationLaunch<Target extends RunTarget>(
     // Its own limit, or a wait inside it on one (the chat host install), ran out.
     const expired = error instanceof AwakeDeadlineError
     // The agent already took the prompt; only optional lookups after that were slow.
-    const accepted = expired ? gate.accepted() : null
+    const accepted = expired || !('bot' in target) ? gate.accepted() : null
     if (!accepted) {
       if (expired) {
         gate.withdraw()
@@ -138,10 +142,9 @@ export async function runAutomationLaunch<Target extends RunTarget>(
         status: refusal ? 'skipped_unavailable' : 'dispatch_failed',
         workspaceId: automation.workspaceId,
         ...(error instanceof AutomationRunLaunchError ? error.target : {}),
-        // A partial start produced the agent's terminal or session before failing, so it
-        // counts as launched at the dispatch-start time.
-        ...(error instanceof AutomationRunLaunchError && openedAgent(error.target)
-          ? { launchedAt: dispatchedAt }
+        // A published surface with no prompt receipt must be reviewed before the next run.
+        ...(error instanceof AutomationRunLaunchError && error.target
+          ? { launchedAt: dispatchedAt, unconfirmed: true as const }
           : {}),
         ...(retryableStart
           ? { notStarted: true as const, retryableStartFailure: true as const }
@@ -167,12 +170,15 @@ export async function runAutomationLaunch<Target extends RunTarget>(
     linked.run.catch((error: unknown) => {
       console.warn('[automations] failed to record the opened run terminal:', error)
     })
-    const { error } = await launch.delivery
+    const { error } = await launch.delivery.catch((cause: unknown) => ({
+      error: describeDispatchError(cause)
+    }))
     if (error !== null) {
       return ctx.transition({
         status: 'dispatch_failed',
         ...launchRunTarget,
         launchedAt: dispatchedAt,
+        unconfirmed: true,
         error
       }).run
     }
@@ -222,6 +228,7 @@ export async function runAutomationLaunch<Target extends RunTarget>(
             runId: run.id,
             status: 'dispatch_failed',
             ...launchRunTarget,
+            unconfirmed: true,
             error: describeDispatchError(error)
           })
       )
@@ -238,13 +245,6 @@ function timedOut(
     ctx.onLaunchTimedOut?.()
   }
   return failed.run
-}
-
-/** The launch got as far as producing the agent's terminal or chat session. */
-function openedAgent(target: AutomationLaunch | undefined): boolean {
-  return Boolean(
-    target && (target.terminalPaneKey || target.terminalSessionId || target.chatSessionId)
-  )
 }
 
 function launchRunTargetOf(launch: AutomationLaunch) {

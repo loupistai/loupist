@@ -51,9 +51,9 @@ export function upgradeAssetCache(path: string) {
 export function verifyInvestmentSource(db: Database) {
   const id = db.pragma('application_id', { simple: true })
   const version = db.pragma('user_version', { simple: true })
-  if (id === investmentId && version === formats.investment) {
+  if (id === investmentId && (version === formats.investment || version === 2)) {
     const tables = verifyCatalog(db, investmentSchema, false)
-    verifyInvestmentFormat(db)
+    verifyInvestmentFormat(db, version)
     return tables
   }
   const partial = id === 0 && version === 0
@@ -139,6 +139,50 @@ function convertChat(bytes: Buffer) {
   return bytes
 }
 
+function convertPrograms(db: Database) {
+  const rows = db.prepare("SELECT scope,version,body FROM records WHERE family='programs'").all()
+  for (const { scope, version, body } of rows) {
+    checkFormat(
+      typeof scope === 'string' && typeof version === 'number' && body instanceof Uint8Array
+    )
+    const previous = decode(Buffer.from(body))
+    checkFormat(
+      (previous?.schemaVersion === undefined || previous.schemaVersion === 1) &&
+        Array.isArray(previous?.items)
+    )
+    for (const row of previous.items) {
+      checkFormat(
+        row &&
+          typeof row === 'object' &&
+          typeof row.id === 'string' &&
+          typeof row.revision === 'string'
+      )
+      for (const field of [
+        'background',
+        'pausedDigest',
+        'controllerDigest',
+        'processId',
+        'remoteSession',
+        'connection',
+        'connectionState',
+        'recovery'
+      ]) {
+        delete row[field]
+      }
+      if (row.canAutoStart === false) {
+        delete row.canAutoStart
+      }
+    }
+    save(
+      db,
+      'programs',
+      scope,
+      version + 1,
+      Buffer.from(JSON.stringify({ ...previous, schemaVersion: 2 }))
+    )
+  }
+}
+
 function convertRecords(db: Database) {
   for (const { family, scope, version, body } of db
     .prepare(`SELECT family,scope,version,body FROM records
@@ -170,7 +214,8 @@ export function upgradeInvestment(path: string, sources: Sources = {}) {
       db.exec('BEGIN IMMEDIATE')
       try {
         const present = verifyInvestmentSource(db)
-        if (db.pragma('user_version', { simple: true }) === formats.investment) {
+        const prior = db.pragma('user_version', { simple: true })
+        if (prior === formats.investment) {
           return
         }
         for (const [name, sql] of Object.entries(investmentSchema)) {
@@ -178,33 +223,40 @@ export function upgradeInvestment(path: string, sources: Sources = {}) {
             db.exec(sql)
           }
         }
-        if (sources.charts) {
-          importCharts(db, sources.charts)
-        }
-        for (const file of sources.watchlists ?? []) {
-          importWatch(db, file)
-        }
-        convertRecords(db)
-        const approved = new Set(sources.approvedBookScopes)
-        const scopes = db.prepare('SELECT scope FROM books UNION SELECT scope FROM proposals').all()
-        const pending = scopes.flatMap(({ scope }) => {
-          checkFormat(typeof scope === 'string')
-          return scope !== portfolioScope && !approved.has(scope) ? [scope] : []
-        })
-        if (
-          pending.length &&
-          !db
-            .prepare("SELECT 1 FROM imports WHERE family='portfolio' AND scope=?")
-            .get(portfolioScope) &&
-          sources.approvePortfolios?.()
-        ) {
-          for (const scope of pending) {
-            approved.add(scope)
+        if (prior === 2) {
+          db.exec("DELETE FROM imports WHERE family='investment' AND scope='*'")
+        } else {
+          if (sources.charts) {
+            importCharts(db, sources.charts)
           }
+          for (const file of sources.watchlists ?? []) {
+            importWatch(db, file)
+          }
+          convertRecords(db)
+          const approved = new Set(sources.approvedBookScopes)
+          const scopes = db
+            .prepare('SELECT scope FROM books UNION SELECT scope FROM proposals')
+            .all()
+          const pending = scopes.flatMap(({ scope }) => {
+            checkFormat(typeof scope === 'string')
+            return scope !== portfolioScope && !approved.has(scope) ? [scope] : []
+          })
+          if (
+            pending.length &&
+            !db
+              .prepare("SELECT 1 FROM imports WHERE family='portfolio' AND scope=?")
+              .get(portfolioScope) &&
+            sources.approvePortfolios?.()
+          ) {
+            for (const scope of pending) {
+              approved.add(scope)
+            }
+          }
+          migrateBooks(db, approved)
+          convertProcessing(db, sources.journals ?? [])
+          convertCharts(db)
         }
-        migrateBooks(db, approved)
-        convertProcessing(db, sources.journals ?? [])
-        convertCharts(db)
+        convertPrograms(db)
         recordInvestmentFormat(db)
         db.exec(`PRAGMA application_id=${investmentId}; PRAGMA user_version=${formats.investment}`)
         verifyInvestmentSource(db)

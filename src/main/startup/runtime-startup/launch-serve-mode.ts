@@ -1,6 +1,6 @@
+import { prepareHeadlessPty } from './prepare-headless-pty'
 import { placeUnshownLiveTerminalsBestEffort } from '../../runtime/terminal/adoption/unshown-live-terminal-placement'
 import type { OrcaRuntimeRpcServer } from '../../runtime/rpc/server/runtime-rpc'
-import { registerHeadlessPtyRuntime } from '../../ipc/pty/register-headless-runtime'
 import { publishHeadlessRuntimeGraph } from '../../runtime/session-graph/headless-runtime-graph'
 import { OffscreenBrowserBackend } from '../../browser/backends/offscreen-browser-backend'
 import { memorySaverIdleMs } from '../../browser/backends/offscreen-page-idle-freeing'
@@ -10,9 +10,6 @@ import { setGiteaApiBaseUrlResolver } from '../../gitea/auth-config'
 import { startMainProcessRelayService } from '../cloud-startup/main-process-relay-startup'
 import type { ServeOptions } from '../serve-launch/serve-options'
 import { printServeReady } from '../serve-launch/main-process-serve'
-import { handleCodexHomePtySpawned, handlePtyExit } from '../pty-startup/main-process-pty-startup'
-import { prepareCodexRuntimeHomeForLaunch } from '../agent-accounts/codex-launch-preparation'
-import { prepareCodexSessionResumeForLaunch } from '../agent-accounts/codex-session-resume-launch'
 import { installServeQuitHandling } from '../serve-launch/serve-quit-handling'
 import { registerHeadlessServeSshHandlers } from '../serve-launch/headless-serve-ssh-registration'
 import { registerCliForHeadlessServe } from '../serve-launch/serve-cli-registration'
@@ -52,18 +49,7 @@ export async function launchServeMode(
   logStartupMilestone('wsl-cli-barrier-resolved', {
     reconciliation: state.managedWslCliReconciliationStatus
   })
-  // Headless PTYs must not use fallback before desktop activation swaps providers.
-  await state.localPtyStartupReady
-  await state.localPtyProviderStartupReady
-  await registerHeadlessPtyRuntime(
-    runtime,
-    prepareCodexRuntimeHomeForLaunch,
-    () => state.store!.getSettings(),
-    (target) => state.core.claudeRuntimeAuth!.prepareForClaudeLaunch(target),
-    state.store!,
-    prepareCodexSessionResumeForLaunch,
-    { onCodexHomePtySpawned: handleCodexHomePtySpawned, onPtyExit: handlePtyExit }
-  )
+  await prepareHeadlessPty(runtime)
   await runtime.refreshRestoredOrchestrationAuthority()
   await runtime.reconcileLegacyWorkerTerminals()
   runtime.startupWorkerAuthority.finish()
@@ -85,7 +71,7 @@ export async function launchServeMode(
     // Tabs saved under a profile an older build deleted would otherwise stay listed but never load.
     void runtime.browserCloseServerPagesOfMissingProfiles()
   }
-  publishHeadlessRuntimeGraph(runtime)
+  await publishHeadlessRuntimeGraph(runtime)
   // Register SSH before binding RPC so the first paired client sees targets.
   await registerHeadlessServeSshHandlers(state.store!, runtime)
   await runtimeRpc.start().catch((error) => {

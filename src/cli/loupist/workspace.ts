@@ -3,11 +3,16 @@ import { validateWorldProposal } from '../../shared/loupist/world-relationship'
 import { ProgramParams } from '../../shared/rpc-contract/program-params'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
+import { PortfolioPages } from './portfolio-pages'
 import { submitPortfolio } from './portfolio'
 import { recallResearch } from './research-recall'
 import { recordResearch } from './research-record'
 import { readStdin } from './input'
-import { PortfolioParams, KnowledgeParams } from '../../shared/rpc-contract/loupist-params'
+import {
+  maxPortfolioFrameBytes,
+  PortfolioParams,
+  KnowledgeParams
+} from '../../shared/rpc-contract/loupist-params'
 import { getOptionalStringFlag, getPresentStringFlag } from '../arguments/flags'
 import {
   hasAnyChatCallerSignal,
@@ -93,7 +98,7 @@ function handler(path: string[]): CommandHandler {
     }
     if (action === 'program') {
       const arrays: Record<string, unknown> = {}
-      for (const field of ['args', 'targets']) {
+      for (const field of ['args', 'targets', 'connection']) {
         if (flags.has(field)) {
           try {
             arrays[field] = JSON.parse(flag(field) ?? '')
@@ -231,8 +236,33 @@ function handler(path: string[]): CommandHandler {
       return
     }
     const mode = streaming ? 'jsonl' : group === 'knowledge' ? 'source' : 'json'
-    for await (const line of readStdin(mode, 1048576)) {
-      const response = await submit(line)
+    const pages = group === 'portfolio' && streaming ? new PortfolioPages() : undefined
+    for await (const line of readStdin(
+      mode,
+      group === 'portfolio' ? maxPortfolioFrameBytes : 1048576
+    )) {
+      let payload = line
+      if (pages) {
+        let value: unknown
+        try {
+          value = JSON.parse(line)
+        } catch {
+          invalid()
+        }
+        const packet = pages.collect(value)
+        if (!('frame' in packet)) {
+          if (
+            !process.stdout.write(
+              `${JSON.stringify({ ok: true, result: { status: 'buffered', ...packet } })}\n`
+            )
+          ) {
+            await once(process.stdout, 'drain')
+          }
+          continue
+        }
+        payload = JSON.stringify(packet.frame)
+      }
+      const response = await submit(payload)
       if (
         streaming &&
         (!response ||
@@ -243,6 +273,7 @@ function handler(path: string[]): CommandHandler {
         break
       }
     }
+    pages?.finish()
     if (!count) {
       invalid()
     }

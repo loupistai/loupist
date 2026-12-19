@@ -112,7 +112,9 @@ async function launchChat(
         onSurfacePublished: (surface) => {
           published = publishedLaunchTarget(runtime, surface)
         },
-        signal: gate.signal
+        signal: gate.signal,
+        assertActive: gate.check,
+        beforeDelivery: gate.open
       }
     )
     if (result.prompt?.outcome !== 'journaled' && result.prompt?.outcome !== 'handed-to-terminal') {
@@ -123,7 +125,10 @@ async function launchChat(
     }
     return publishedLaunchTarget(runtime, result)
   } catch (error) {
-    gate.check()
+    // After publication only the receipt can tell us whether delivery already happened.
+    if (!published) {
+      gate.check()
+    }
     if (
       error instanceof Error &&
       ('code' in error

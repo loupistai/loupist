@@ -1,3 +1,4 @@
+import { rememberRequest, requestKey } from '../../automations/run-history/run-identity'
 import {
   isFinalAutomationRunStatus,
   type AutomationRun
@@ -69,7 +70,35 @@ export function foldOccurrence(
     previousRuns,
     nextRuns
   )
+  if (event) {
+    rememberRequest(operations.state, updated, requestKey({}, event.key))
+  }
   const touchedAutomations = touchAutomation(operations.state, run.automationId, Date.now())
   operations.flush({ touchedAutomations })
   return updated
+}
+
+/** With an event, folds only into an event row, which then carries that latest event. */
+export function recordRepeatedAutomationSkip(
+  operations: AutomationRunOperations,
+  automationId: string,
+  error: string,
+  scheduledFor: number,
+  event?: AutomationRunEvent
+): AutomationRun | null {
+  let latest: AutomationRun | null = null
+  for (const run of operations.state.automationRuns ?? []) {
+    if (run.automationId === automationId && (!latest || run.createdAt > latest.createdAt)) {
+      latest = run
+    }
+  }
+  if (
+    !latest ||
+    (latest.status !== 'skipped_unavailable' && latest.status !== 'skipped_missed') ||
+    latest.trigger !== (event ? 'event' : 'scheduled') ||
+    latest.error !== error
+  ) {
+    return null
+  }
+  return foldOccurrence(operations, latest, scheduledFor, event)
 }

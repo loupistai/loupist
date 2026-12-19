@@ -184,6 +184,7 @@ export async function sendToReusableSession(
 
   const delivered = await deliverTerminalAgentLaunchPrompt({
     signal: request.gate.signal,
+    assertBeforePromptWrite: request.gate.check,
     runtime,
     handle: session.handle,
     agent: automation.agentId,

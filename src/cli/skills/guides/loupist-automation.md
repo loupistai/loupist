@@ -7,7 +7,7 @@ description: Schedule recurring research and Lens reviews or manage local script
 
 Never install host OS jobs such as LaunchAgents, crontab entries, systemd timers or Windows scheduled tasks. Never substitute a persistent terminal loop.
 
-Choose a scheduled agent for recurring work that needs a model, such as a short briefing. Choose a local program for an existing script, account sync, quote feed or deterministic collector. Programs and scheduled jobs have separate lists and IDs.
+Choose a scheduled agent for recurring work that needs a model, such as a short briefing. Use My code to run a script or connect an existing program. A report writer, WebSocket collector, research tool, full account sync or user-defined execution program can use any language or API. Choose only the integrations the user needs. Programs and scheduled jobs have separate lists and IDs.
 
 ## Agent briefing
 
@@ -33,18 +33,18 @@ In the local project or folder workspace, write the requested script and verify 
 
 ```sh
 loupist automations program list --json
-loupist automations program register --name "Quote collector" --command python3 --args '["-u","collector.py","--stream"]' --kind daemon --mode data --targets '[{"kind":"chart","id":"ABC-tape"}]' --json
+loupist automations program register --name "Quote collector" --command python3 --args '["-B","-u","collector.py","--stream"]' --kind daemon --mode data --targets '[{"kind":"chart","id":"ABC-tape"}]' --json
 loupist automations program show "$program_id" --json
 loupist automations program logs "$program_id" --json
 ```
 
-Use `--kind daemon` for a continuous process or `--kind scheduled --schedule "*/5 * * * *"` for a short recurring script. Schedules accept local cron or an interval such as `15m` while Loupist is open. Paper, live, data and research are labels only. Keep secrets out of arguments and logs. Local execution uses no model tokens unless the code invokes a model.
+Use `--kind daemon` for a continuous process or `--kind scheduled --schedule "*/5 * * * *"` for a short recurring script. Schedules accept local cron or an interval such as `15m` while the selected host is running. Paper, live, data and research are labels only. Keep secrets out of arguments and logs. Local execution uses no model tokens unless the code invokes a model.
 
-Registration and edits leave a stopped draft. Verify the command, working folder, linked targets and status in the returned `result` array. After each registration or edit, include a normal Markdown link like `[Quote collector](loupist:programs/<id>)` in your reply. Use the verified program UUID and keep the link outside code blocks and quotes.
+Registration and execution changes leave a stopped draft. Name and shortcut edits preserve the current process, schedule and approval. Verify the command, working folder, linked targets and status in the returned `result` array. After each registration or edit, include a normal Markdown link like `[Quote collector](loupist:programs/<id>)` in your reply. Use the verified program UUID and keep the link outside code blocks and quotes.
 
-In local project chats Loupist shows the current My code card under your reply. Ask the user to review the command and **Open code** before clicking **Start**. The link also opens Automations → My code. Never start code for the user. **Auto-start on launch** needs separate approval. File changes may require approval again. Commands resolved through PATH and indirect dependencies need separate approval.
+In local project chats Loupist shows the current My code card under your reply. Explain the command, linked data and what will continue after quit on that card. The user can review the code and start once, start with auto-start or enable background operation where supported. Never start code for the user or request repeat approval for a recovered connection. Check the live status before asking anyone to click Start.
 
-Check `show` first. An edit or removal interrupts a running program, so confirm the interruption is intended. Use that program’s current revision UUID. On conflict, reread before deciding whether to retry.
+Check `show` first. Execution changes or removal interrupt a running program. Avoid changing the command to add a shortcut. Use that program’s current revision UUID. On conflict, reread before deciding whether to retry.
 
 ```sh
 loupist automations program edit "$program_id" --expected-revision "$revision" --args '["-u","collector.py","--stream","--interval","15"]' --json
@@ -56,15 +56,28 @@ For an explicit removal use `program remove "$program_id" --expected-revision "$
 ### Launch and recovery
 
 - Link one or more existing chart IDs or portfolio books with `--targets '[{"kind":"chart","id":"ABC-tape"},{"kind":"portfolio","id":"paper"}]'`. Read the IDs from `chart list` and `portfolio list` in the same workspace. Links are navigation only. The script must write to those targets. Use `--targets '[]'` on edit to unlink.
-- Quitting Loupist stops the process and schedule. **Auto-start on launch** is off by default. Only the user can approve it in My code. Use a direct workspace executable or a Node or Python script. At launch, an approved daemon starts and a schedule resumes at its next due time. Stop ends this session’s run or schedule. Turn off Auto-start to revoke future launches.
-- Loupist checks a SHA-256 digest covering the command, arguments, directory and identified local file bytes. A mismatch blocks the automatic run and shows **Changed · Review required** until reviewed. Edits clear approval. Imported dependencies may still change. Keep checkpoints and rotating logs in separate data files outside approved inputs. A changing file passed as an argument can invalidate approval.
+- **Auto-start on launch** is off by default. Use a workspace executable or a direct Node or Python script. The desktop checks the approved files before resuming. Stop pauses automatic starts until the user resumes. Turning off auto-start revokes it. Programs normally stop on quit. If available, the user may opt into continued background operation and login restoration per program.
+- Loupist checks a SHA-256 digest covering the command, arguments, directory and identified local file bytes. A mismatch blocks the automatic run and shows **Changed · Review required** until reviewed. Execution changes clear approval. Imported dependencies may still change. Keep checkpoints and rotating logs in separate data files outside approved inputs. A changing file passed as an argument can invalidate approval.
 - Launches use an allowlist of system, home, temporary directory and locale variables, absolute PATH entries and the managed launcher variables below. Secrets exported in `.zshrc` are unavailable. Have the user configure a protected credential source the program reads directly. Never print credentials.
-- A failed daemon stays down. Handle transient disconnects in the program with exponential backoff, for example 1, 2, 4 seconds up to 60 seconds plus jitter. Reset after a stable connection. Re-read `chart read-selection`, check `feed.streamId`, backfill missing bars in chronological order, and resume the same stream at `feed.seq + 1`. Checkpoint only acknowledged batches. Scheduled jobs should exit after one pass.
+- An approved background daemon can retry after failure. Treat every start as repeatable. Check durable results before repeating any external operation. Leave an uncertain result pending. Handle transient disconnects in the program with exponential backoff, for example 1, 2, 4 seconds up to 60 seconds plus jitter. Reset after a stable connection. Re-read `chart read-selection`, check `feed.streamId`, backfill missing bars in chronological order, and resume the same stream at `feed.seq + 1`. Checkpoint only acknowledged batches. Scheduled jobs should exit after one pass.
 - Handle SIGTERM on POSIX by stopping new work, saving a checkpoint, closing the feed and exiting promptly. Checkpoint regularly in case of forced termination, including Windows job shutdown. Use unbuffered logging (`python3 -u` or `flush=True`). Only the last 16 KiB of combined output is retained.
 
 ### Wake an agent from a chart
 
-The user can link a Chart Script signal to an enabled, recurring local Agent Automation in the same existing workspace. In the attached study’s settings, choose the signal and automation and apply the change. The saved prompt runs on eligible new signal edges and may consume model usage. Its schedule stays in effect. See `loupist skills get loupist-chart` for timing and limits.
+Use `--trigger signal` for a local project automation that should only run on signals. The user can also link a recurring automation if both triggers are wanted. Link in the same existing workspace. In the attached study’s settings, choose the signal and automation and apply the change. The saved prompt runs on eligible new signal edges and may consume model usage. Any existing schedule stays in effect. New repeated schedules keep only the latest eligible pending occurrence while another run is active. Preview future times with `loupist automations preview --trigger daily --time 09:00 --timezone Asia/Seoul --json`. See `loupist skills get loupist-chart` for timing and limits.
+
+## Optional program connections
+
+For an adapter that sends data directly to Loupist, add `"writes":{"price":{"chart":"ABC-tape","streamId":"price-1","tf":"1m"},"account":{"book":"paper","streamId":"account-1","marksOnly":true}}` inside `--connection`. Choose only requested destinations. Review them together on the My code card. Shortcuts in `--targets` never grant writes. Only set `marksOnly:false` for authorized full holdings sync, including removals. Use the same stable source ID on reconnect. The program still has its own OS access.
+
+Print `LOUPIST_DATA ` and one JSON object per stdout line (up to 1 MiB). Use the fan-out format below with one complete frame per account message. Read one JSON reply on stdin per target before advancing that target. Only `committed` acknowledges a write. Reconcile gaps, overload and uncertain replies against stored positions and sequences before resuming. Use stderr for non-sensitive logs. No general RPC or order command is accepted on this pipe.
+
+Inspect available outputs and existing connections first. Match the exact instrument, venue, price type, cadence and account. Reuse a matching feed if helpful. A separate subscription, API, library, file or user-written adapter is fine. Preserve an independent program's existing launcher. Do not require a particular SDK, strategy, trading method or simulation step. Order submission and reconciliation belong to the user's program. Loupist execution approval does not authorize other actions.
+
+- For an existing service register a local adapter with `--connection '{"location":"server","management":"independent","name":"Research feed","staleAfterSeconds":30}'`. Use `local` for another process on this computer. The adapter receives `LOUPIST_PROGRAM_ACTION=connect`. Disconnecting stops the adapter only. Keep access credentials on the executing host and out of the arguments, logs and status.
+- For a server that supports lifecycle control set `management` to `managed` and use a daemon adapter. Implement authenticated calls to an existing supervisor. Use `LOUPIST_PROGRAM_ID` as a persistent operation identity. On `start`, create or locate that job exactly once. On `attach`, look up its state without starting anything. On `stop`, stop that exact job, report `stopped` only after checking the result and exit successfully. Disconnects and adapter shutdown must leave the server job alone. Keep processing, checkpoints and any required subscriptions on the server for offline continuity.
+- Optional adapter status is a line on stdout beginning with `LOUPIST_STATUS ` followed by JSON. Set `id` to the exact environment ID and `status` to `connected`, `disconnected`, `unknown` or `stopped`. Include `observed` and `applied` in Unix milliseconds only when known. A heartbeat alone cannot advance market data time. The UI treats this as adapter-reported information.
+- For fan-out use `loupist chart stream --workspace "$workspace" --targets '{"price":{"chart":"ABC-tape","streamId":"price-1","tf":"1m"},"account":{"book":"paper","streamId":"account-1","marksOnly":true}}' --json`. Send each JSON line with `target` and either chart `seq` and `frames` or portfolio `frame`. Check receipts separately. For chart backfill send `recovery:true` on historical lines so missed signals are summarized. Set `marksOnly:false` only when holdings sync for that account was requested.
 
 ## Connect the script
 

@@ -20953,7 +20953,6 @@
           "5ad314118e": "Session"
         },
         "AutomationsPage": {
-          "295698292f": "Relancer",
           "0e110a3469": "Exécutions",
           "15e0bfb13b": "Supprimer",
           "f4612e3f78": "Édition",
@@ -29431,15 +29430,11 @@
   },
   "quitAndStopAllSessions": {
     "title": "Quitter complètement",
-    "message": "Arrêter toutes les sessions de terminal et quitter Orca ?",
-    "detail": "Orca ferme tous les onglets de terminal et arrête leurs sessions, y compris les agents qui tournent dans des terminaux, puis quitte. Quitter simplement les laisse tourner pour qu'Orca s'y reconnecte au prochain lancement. Les sessions de terminal sur des hôtes distants peuvent continuer d'y tourner. Tout travail non enregistré dans un terminal est perdu et les onglets fermés ne reviennent pas au prochain lancement. Cette action est irréversible.",
     "confirm": "Arrêter et quitter",
     "cancel": "Annuler",
     "failed": "Impossible d'arrêter toutes les sessions de terminal, Orca reste donc ouvert.",
     "stopping": "Arrêt des sessions de terminal, puis fermeture…",
-    "ok": "OK",
-    "unavailableMessage": "Orca ne peut pas arrêter toutes les sessions de terminal pour le moment.",
-    "unavailableDetail": "Rien n'a été arrêté. Réessayez une fois vos terminaux ouverts. Si un terminal indique qu'il a été ouvert dans une version plus récente d'Orca, rouvrez-le d'abord. Si vos terminaux sont déjà ouverts, quittez puis relancez Orca, et réessayez."
+    "ok": "OK"
   },
   "keybindings": {
     "title": {

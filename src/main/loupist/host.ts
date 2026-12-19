@@ -49,7 +49,11 @@ function bind(
   requireThat(account && directory, 'denied')
   const storage = profileStorage(directory)
   let lifetime = new AbortController()
-  const programs = desktopPrograms(state, storage, current, trusted)
+  const programs = desktopPrograms(state, storage, current, trusted, async (scope, req, valid) => {
+    const { a, target } = await resolve(req.selector)
+    requireThat(a.scope === scope && valid() && a.current(), 'denied')
+    return target.streamAccount(req, () => valid() && a.current())
+  })
   const removeCharts = bindDesktopCharts(state, quotes, current, trusted, programs.list)
   const rooms = new Map<string, ReturnType<typeof createWorkspaceRoom>>()
   let chatKnowledgeHost: ReturnType<typeof bindChatKnowledge>

@@ -1,3 +1,5 @@
+import type { ChartSignalLink } from './chart-signal'
+export type { ChartSignalLink } from './chart-signal'
 import type { ChartPlacement } from './chart-placement'
 import type { ScriptResult, ScriptDiagnostic } from './chart-script/contracts'
 import type { StudyInstance, PlotRow } from './chart-compute/model'
@@ -40,6 +42,10 @@ export type Feed = {
   seq: number
   received: number
   reconnecting: boolean
+  pricedAt?: number
+  recovering?: boolean
+  recoverySeq?: number
+  recoveredThrough?: number
   lastTick?: number
   quote?: { price: number; changePercent?: number; observedMs: number }
   digest: string
@@ -85,15 +91,6 @@ export type ChartTemplate = {
   studies: StudyInstance[]
   layout?: ChartLayout
 }
-export type ChartSignalLink = {
-  studyId: string
-  versionHash: string
-  key: string
-  automationId: string
-  tf: Timeframe
-  through: number
-  active: boolean
-}
 export type ChartState = ChartView & {
   signalLinks?: ChartSignalLink[]
   canUndo?: boolean
@@ -104,6 +101,7 @@ export type ChartState = ChartView & {
   templateVersion?: number
 }
 export type ChartTail = {
+  signalLinks?: ChartSignalLink[]
   baseCursor: number
   baseRevision: number
   revision: number
@@ -156,7 +154,7 @@ export type ChartNotice = {
 }
 export type ChartResult = {
   placement?: ChartPlacement
-  signals?: string[]
+  signals?: { automationId: string; signalId: string }[]
   summaries?: ChartSummary[]
   summary?: ChartSummary
   deleted?: { id: string; cursor: number }
@@ -180,10 +178,13 @@ export function feedStatus(feed: Feed | undefined, now: number) {
   if (!feed) {
     return 'Offline'
   }
-  if (feed.reconnecting) {
+  if (feed.reconnecting || feed.recovering) {
     return 'Reconnecting'
   }
-  return now - feed.received > 30000 ? 'Stale' : 'Live'
+  if (!feed.quote) {
+    return 'Waiting'
+  }
+  return now - (feed.pricedAt ?? feed.received) > 30000 ? 'Stale' : 'Live'
 }
 
 const step = {

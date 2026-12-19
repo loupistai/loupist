@@ -45,7 +45,7 @@ function cliInstructions(knowledgeEnabled: boolean, bot: boolean): string[] {
           'For schedules read `loupist-automation` and use `loupist automations create --bot <your name>`. Manage your own MCP servers via `loupist bot tools`. Point your owner to Bot Settings → Tools. Respect project access limits.'
         ]
       : [
-          'For live account sync read `loupist-portfolio` and `loupist-automation`. Use one live book per account and a local bridge in [My code](loupist:programs). The user starts it. Use [Automations](loupist:automations) for recurring briefs.',
+          'For live account sync read `loupist-portfolio` and `loupist-automation`. Keep accounts separate. Offer [My code](loupist:programs) for a program or connection when useful. Existing programs, APIs and tools remain usable. The user approves execution from the card. Use [Automations](loupist:automations) for recurring briefs.',
           'Use `loupist-execution` when a program needs an existing chat. For workspace MCP servers see `loupist-cli`.'
         ]),
     knowledgeEnabled ? recordKnowledge : knowledgeOff,

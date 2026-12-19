@@ -15,6 +15,7 @@ import { Button } from '../ui/button'
 import { Badge } from '../ui/badge'
 import { Switch } from '../ui/switch'
 import { labels } from './ProgramForm'
+import { ProgramConnection } from './ProgramConnection'
 
 const loadEditor = () => import('../file-actions/quick-open/quick-open-file-navigation')
 
@@ -64,7 +65,13 @@ export function ProgramStatus({ p }: { p: Program }) {
           p.status === 'error' && 'bg-destructive'
         )}
       />
-      {labels(t)[p.status]}
+      {p.connection
+        ? programIsRunning(p)
+          ? t('investment.programs.adapterRunning', 'Adapter running')
+          : t('investment.programs.adapterIdle', 'Adapter idle')
+        : p.paused
+          ? t('investment.programs.paused', 'Paused')
+          : labels(t)[p.status]}
     </span>
   )
 }
@@ -93,16 +100,19 @@ export function ProgramCommand({ p }: { p: Program }) {
           .join(' ')}
       </code>
       <p className="text-muted-foreground">
-        {p.mutable !== false
-          ? t(
-              'investment.programs.mutable',
-              'Command resolution or dependencies can change. Separate approval required.'
-            )
-          : t(
-              'investment.programs.pinned',
-              'Direct file changes require approval. Imported dependencies can change.'
-            )}
+        {p.autoStart
+          ? t('investment.programs.approved', 'Approved files are checked before each start.')
+          : p.mutable !== false
+            ? t(
+                'investment.programs.mutable',
+                'Command resolution or dependencies can change. Separate approval required.'
+              )
+            : t(
+                'investment.programs.pinned',
+                'Direct file changes require approval. Imported dependencies can change.'
+              )}
       </p>
+      <ProgramConnection p={p} />
     </div>
   )
 }
@@ -135,6 +145,34 @@ export function useProgramActions({ p, workspace }: ProgramProps) {
           t(
             'investment.programs.fileRequired',
             'Auto-start requires a workspace executable or a direct Node or Python script.'
+          )
+        )
+      } else if (message.endsWith('background_unavailable') || message.includes('at login')) {
+        toast.error(
+          t(
+            'investment.programs.backgroundUnavailable',
+            'Check whether this installation and profile can start at login.'
+          )
+        )
+      } else if (message.endsWith('writer_busy')) {
+        toast.error(
+          t(
+            'investment.programs.writerBusy',
+            'A connected program is already updating this chart or account. Stop it before switching.'
+          )
+        )
+      } else if (message.endsWith('unconfirmed')) {
+        toast.error(
+          t(
+            'investment.programs.unconfirmed',
+            'Stop not confirmed. Check the program before trying again.'
+          )
+        )
+      } else if (message.endsWith('server_connected')) {
+        toast.error(
+          t(
+            'investment.programs.serverConnected',
+            'Stop the server program before changing its command or removing it.'
           )
         )
       } else if (message.endsWith('stale')) {
@@ -189,23 +227,67 @@ export function ProgramActionBar({
   const t = useTranslate()
   const { busy, control, perform, open } = actions
   const canAutoStart = p.canAutoStart ?? !!p.file
+  const active = programIsRunning(p) || !!p.next
+  const independent = p.connection?.management === 'independent'
+  const uncertain = p.recovery === 'unconfirmed'
+  const detach = uncertain && p.connectionState?.status !== 'connected'
+  const startServer = p.connection?.location === 'server' && !independent && !p.remoteSession
   return (
     <>
       <div className="flex flex-wrap items-center gap-1.5 [&>button]:max-w-full [&>button]:whitespace-normal [&>button]:h-auto [&>button]:min-h-6">
-        {programIsRunning(p) || p.next ? (
+        {p.pendingLaunch ? (
+          <Button
+            variant="outline"
+            type="button"
+            size="xs"
+            disabled={busy}
+            onClick={control('confirm-stopped')}
+          >
+            {t('investment.programs.confirmStopped', 'I verified the previous local run stopped')}
+          </Button>
+        ) : active ? (
           <Button
             type="button"
             size="xs"
             variant="outline"
             disabled={busy}
             key="stop"
-            onClick={control('stop')}
+            onClick={control(independent || detach ? 'disconnect' : 'stop')}
           >
-            {t('investment.programs.stop', 'Stop')}
+            {independent || detach
+              ? t('investment.programs.disconnect', 'Disconnect')
+              : p.remoteSession
+                ? t('investment.programs.stopServer', 'Stop on server')
+                : t('investment.programs.stop', 'Stop')}
           </Button>
         ) : (
-          <Button key="start" type="button" size="xs" disabled={busy} onClick={control('start')}>
-            {t('investment.programs.start', 'Start')}
+          <Button
+            key="start"
+            type="button"
+            size="xs"
+            disabled={busy || (uncertain && !p.remoteSession)}
+            onClick={control('start')}
+          >
+            {p.remoteSession
+              ? t('investment.programs.checkServer', 'Reconnect')
+              : independent
+                ? t('investment.programs.connect', 'Connect')
+                : p.paused
+                  ? t('investment.programs.resume', 'Resume')
+                  : t('investment.programs.start', 'Start')}
+          </Button>
+        )}
+        {!active && !uncertain && !p.autoStart && canAutoStart && !p.remoteSession && (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={busy}
+            onClick={control('start-and-enable')}
+          >
+            {independent
+              ? t('investment.programs.connectAuto', 'Connect and auto-connect')
+              : t('investment.programs.startAuto', 'Start and enable auto-start')}
           </Button>
         )}
         {p.file && (
@@ -221,15 +303,37 @@ export function ProgramActionBar({
         )}
         {children}
         <label className="ml-auto flex items-center gap-2 text-xs wrap-anywhere">
-          {t('investment.programs.autoStart', 'Auto-start on launch')}
+          {independent
+            ? t('investment.programs.autoConnect', 'Connect on launch')
+            : startServer
+              ? t('investment.programs.startAuto', 'Start and enable auto-start')
+              : t('investment.programs.autoStart', 'Auto-start on launch')}
           <Switch
             className="shrink-0"
             size="compact"
             checked={!!p.autoStart}
-            disabled={busy || (!p.autoStart && !canAutoStart)}
-            onClick={control(p.autoStart ? 'disable-auto-start' : 'enable-auto-start')}
+            disabled={busy || (!p.autoStart && (!canAutoStart || uncertain))}
+            onClick={control(
+              p.autoStart
+                ? 'disable-auto-start'
+                : startServer
+                  ? 'start-and-enable'
+                  : 'enable-auto-start'
+            )}
           />
         </label>
+        {(p.background || (p.backgroundAvailable && canAutoStart)) && (
+          <label className="flex items-center gap-2 text-xs wrap-anywhere">
+            {t('investment.programs.runBackground', 'Keep running after quit and resume at login')}
+            <Switch
+              size="compact"
+              className="shrink-0"
+              disabled={busy || (!p.background && uncertain)}
+              checked={!!p.background}
+              onClick={control(p.background ? 'disable-background' : 'enable-background')}
+            />
+          </label>
+        )}
       </div>
       {!canAutoStart && (
         <p className="text-xs text-muted-foreground">

@@ -1,3 +1,4 @@
+import { restartBlocked, waitForIdle } from './drain'
 import type { LoupistUpdateState } from '../../../shared/loupist/updates'
 import { checkLatestRelease, type MacAssets, type Release, type ReleaseSnapshot } from './release'
 import type { MacRestart } from './mac-restart'
@@ -14,6 +15,7 @@ type Options = {
   install?: {
     download: (version: string, assets: MacAssets) => Promise<MacRestart>
     restart: (update: MacRestart) => Promise<void>
+    captureApproval?: () => () => boolean
   }
 }
 
@@ -23,6 +25,8 @@ export class LoupistUpdates {
   private latest?: ReleaseSnapshot
   private snooze?: Snooze
   private reminder?: NodeJS.Timeout
+  private cancelWait?: () => void
+  private deferredVersion?: string
   private downloaded: MacRestart | null = null
   private checking: Promise<LoupistUpdateState> | null = null
   private nextCheck = 0
@@ -41,12 +45,14 @@ export class LoupistUpdates {
     if (options.preferences && (options.channel === 'mac' || options.channel === 'nsis')) {
       this.nextCheck = options.preferences.retryAt
       this.snooze = options.preferences.snooze
+      this.deferredVersion = options.preferences.deferred?.version
       this.state.automatic = options.preferences.automatic
       this.schedule()
     }
   }
 
   stop(): void {
+    this.cancelWait?.()
     clearTimeout(this.timer)
     clearTimeout(this.reminder)
     this.request?.abort()
@@ -105,8 +111,46 @@ export class LoupistUpdates {
     this.reminder.unref()
   }
 
+  private clearDeferral() {
+    this.cancelWait?.()
+    this.cancelWait = undefined
+    if (this.deferredVersion) {
+      this.deferredVersion = undefined
+      void this.options.preferences?.save({ deferred: undefined }).catch(() => {})
+    }
+  }
+
+  private async deferRestart(version: string) {
+    this.clearDeferral()
+    this.deferredVersion = version
+    const approved = this.options.install?.captureApproval?.()
+    if (approved) {
+      this.cancelWait = waitForIdle(approved, (valid) => {
+        this.cancelWait = undefined
+        if (valid && this.state.restartDeferred === 'waiting') {
+          void this.command('restart', version)
+        } else {
+          this.set(this.state.status, this.state.dismissed)
+        }
+      })
+    }
+    this.set('ready')
+    await this.options.preferences
+      ?.save({ deferred: { version, reason: 'active-work' } })
+      .catch(() => {})
+    return this.state
+  }
+
   private set(status: LoupistUpdateState['status'], dismissed = false): LoupistUpdateState {
-    this.state = { ...this.state, status, version: this.pending?.version, dismissed }
+    const version = this.pending?.version
+    // A persisted deferral explains the pause. Only the original desktop may resume an approved restart.
+    const restartDeferred =
+      version && this.deferredVersion === version && this.options.install
+        ? this.cancelWait
+          ? 'waiting'
+          : 'review'
+        : undefined
+    this.state = { ...this.state, status, version, dismissed, restartDeferred }
     this.options.publish(this.state)
     return this.state
   }
@@ -138,6 +182,9 @@ export class LoupistUpdates {
             this.state.status === 'downloading'))
       ) {
         return this.state
+      }
+      if (release?.version !== this.deferredVersion) {
+        this.clearDeferral()
       }
       this.pending = release
       const dismissed =
@@ -210,6 +257,7 @@ export class LoupistUpdates {
       return this.state
     }
     if (action === 'dismiss') {
+      this.clearDeferral()
       const snooze = { version, until: Date.now() + 24 * hour }
       await this.options.preferences?.save({ snooze })
       if (this.pending?.version !== version || this.state.status !== status) {
@@ -235,6 +283,10 @@ export class LoupistUpdates {
           return this.set('ready')
         }
         if (action === 'restart' && status === 'ready' && this.downloaded) {
+          if (restartBlocked()) {
+            return await this.deferRestart(version)
+          }
+          this.clearDeferral()
           this.set('restarting')
           await install.restart(this.downloaded)
         }

@@ -1,6 +1,12 @@
+import {
+  definitionHash,
+  requestKey,
+  findPriorRequest,
+  rememberRequest
+} from '../../automations/run-history/run-identity'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { onceRunAllowsRetryRow } from '../../../shared/automation-once'
+
 import {
   AUTOMATION_RUN_CANCELLED_ERROR,
   isFinalAutomationRunStatus,
@@ -8,6 +14,7 @@ import {
   type AutomationDispatchResult,
   type AutomationRun,
   type AutomationRunStarter,
+  type AutomationRunOrigin,
   type AutomationRunTrigger,
   type ReadonlyAutomationRun
 } from '../../../shared/automations/history/automation-run'
@@ -17,7 +24,7 @@ import { normalizeSetupSkippedContent } from './automation-setup-skipped-content
 import { invalidateLocalWorktreeMetadataPruneInputsForOwners } from '../../workspaces/catalog/local-worktree-metadata-prune-gate'
 import type { Automation } from '../../../shared/automations/automation-definition'
 import type { PersistedState } from '../../../shared/orca-profiles/persisted-state-types'
-import { runHasEvent, type AutomationRunEvent } from '../../../shared/automation-event-triggers'
+import type { AutomationRunEvent } from '../../../shared/automation-event-triggers'
 import {
   nextAutomationRunNumber,
   pruneAutomationRuns
@@ -28,7 +35,7 @@ import {
 } from '../../../shared/automations/history/automation-run-cursor'
 import type { HostWorktreeTarget } from '../../../shared/worktree/host-qualified-identity'
 import { parseWorkspaceKey } from '../../../shared/workspace/identity/workspace-scope'
-import { foldOccurrence, touchAutomation } from './automation-run-occurrence-folding'
+import { touchAutomation } from './automation-run-occurrence-folding'
 import * as cm from './automation-context-migration'
 import * as runTracker from '../loading-store/automation-state/automation-runs-change-tracker'
 
@@ -93,16 +100,18 @@ export function createAutomationRun(
   event?: AutomationRunEvent,
   // Chosen ahead when something must name the run before it exists.
   id: string = randomUUID(),
-  startedBy?: AutomationRunStarter
+  startedBy?: AutomationRunStarter,
+  origin: AutomationRunOrigin = {}
 ): AutomationRun {
-  const existing = (operations.state.automationRuns ?? []).find(
-    (run) =>
-      run.automationId === automation.id &&
-      run.trigger === trigger &&
-      !(automation.once && onceRunAllowsRetryRow(run)) &&
-      (trigger === 'event'
-        ? event !== undefined && runHasEvent(run, event.key)
-        : run.scheduledFor === scheduledFor)
+  const key = requestKey(origin, trigger === 'event' && !automation.once ? event?.key : undefined)
+  const existing = findPriorRequest(
+    operations.state,
+    automation,
+    scheduledFor,
+    trigger,
+    event,
+    origin,
+    key
   )
   if (existing) {
     return existing
@@ -113,7 +122,10 @@ export function createAutomationRun(
     (operations.state.automationRuns ?? []).filter((run) => run.automationId === automation.id)
   )
   const run: AutomationRun = {
+    ...origin,
     id,
+    definitionHash: definitionHash(automation),
+    ...(automation.runInBackground ? { backgroundApproved: true as const } : {}),
     automationId: automation.id,
     runNumber,
     runContext: automation.runContext ?? null,
@@ -162,34 +174,11 @@ export function createAutomationRun(
   if (trigger === 'manual') {
     operations.recordManualRun()
   }
-  operations.flush({ touchedAutomations: false })
+  operations.flush({ touchedAutomations: rememberRequest(operations.state, run, key) })
   return run
 }
 
-/** With an event, folds only into an event row, which then carries that latest event. */
-export function recordRepeatedAutomationSkip(
-  operations: AutomationRunOperations,
-  automationId: string,
-  error: string,
-  scheduledFor: number,
-  event?: AutomationRunEvent
-): AutomationRun | null {
-  let latest: AutomationRun | null = null
-  for (const run of operations.state.automationRuns ?? []) {
-    if (run.automationId === automationId && (!latest || run.createdAt > latest.createdAt)) {
-      latest = run
-    }
-  }
-  if (
-    !latest ||
-    (latest.status !== 'skipped_unavailable' && latest.status !== 'skipped_missed') ||
-    latest.trigger !== (event ? 'event' : 'scheduled') ||
-    latest.error !== error
-  ) {
-    return null
-  }
-  return foldOccurrence(operations, latest, scheduledFor, event)
-}
+export { recordRepeatedAutomationSkip } from './automation-run-occurrence-folding'
 
 export function updateAutomationRun(
   operations: AutomationRunOperations,
@@ -242,6 +231,7 @@ export function updateAutomationRun(
         ? guarded.previous.error
         : (result.error ?? null),
     ...resultErrorCodeFields(result, guarded.previous),
+    ...(result.unconfirmed ? { unconfirmed: true as const } : {}),
     startedAt: current.startedAt ?? now,
     dispatchedAt:
       result.status === 'dispatched' ? (result.dispatchedAt ?? now) : current.dispatchedAt,

@@ -9,6 +9,7 @@ import {
 import { workspaceSelector } from './selector'
 import { once } from 'node:events'
 import { scriptInput, checkScriptResult } from './chart-script'
+import { streamTargets, verifyChartSequence } from './stream-targets'
 import { readStdin } from './input'
 import { RuntimeClientError } from '../runtime/connection/types'
 import { chartFlags, studyCommands } from '../specs/loupist-investment'
@@ -25,10 +26,17 @@ function decode(text: string): unknown {
   }
 }
 function handler(action: string): CommandHandler {
-  return async ({ client, cwd, flags, json }) => {
+  return async (context) => {
+    const { client, cwd, flags, json } = context
     const flag = (name: string) => getPresentNonBlankStringFlag(flags, name)
     const workspace = flag('workspace')
     const selector = await workspaceSelector(workspace, cwd, client)
+    if (action === 'stream' && flags.has('targets')) {
+      if (['object', 'tf', 'seq', 'stream-id', 'recovery'].some((name) => flags.has(name))) {
+        invalid('Configure each chart in --targets instead of using single-chart flags.')
+      }
+      return streamTargets(context, selector, decode(getRequiredStringFlag(flags, 'targets')))
+    }
     const objectId =
       flag('object') ??
       ([
@@ -60,25 +68,7 @@ function handler(action: string): CommandHandler {
         checkScriptResult(result.result)
       }
       if (parsed.data.command.action === 'stream') {
-        const { seq } = parsed.data.command
-        const receipt = result.result
-        const feed =
-          receipt && typeof receipt === 'object' && 'feed' in receipt ? receipt.feed : null
-        if (!feed || typeof feed !== 'object' || !('seq' in feed) || typeof feed.seq !== 'number') {
-          invalid('Missing chart sequence. Read the chart before resuming.')
-        }
-        // Do not acknowledge a rejected batch before the CLI prints its error.
-        if (feed.seq !== seq) {
-          throw new RuntimeClientError(
-            'invalid_argument',
-            `Sequence gap. Resume at ${feed.seq + 1}.`,
-            {
-              acknowledgedSequence: feed.seq,
-              expectedSequence: feed.seq + 1,
-              receivedSequence: seq
-            }
-          )
-        }
+        verifyChartSequence(result.result, parsed.data.command.seq)
       }
       if (
         !process.stdout.write(
@@ -237,7 +227,14 @@ function handler(action: string): CommandHandler {
         for await (const text of readStdin('jsonl', 65536)) {
           const line = decode(text)
           const frames = Array.isArray(line) ? line : [line]
-          await send({ action, seq, streamId, frames, tf: flag('tf') })
+          await send({
+            action,
+            seq,
+            streamId,
+            frames,
+            tf: flag('tf'),
+            recovery: flags.has('recovery') || undefined
+          })
           received = true
           seq++
         }

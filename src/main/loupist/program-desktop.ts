@@ -1,0 +1,99 @@
+import { app, powerMonitor, type Event } from 'electron'
+import { isMainWindowOpening } from '../startup/main-window/lazy-open-main-window'
+import { mainProcessState as state } from '../startup/main-process-state'
+import { isSystemSessionEnding } from '../crash-reporting/process-exits/expected-teardown-state'
+import {
+  isProcessQuitRequested,
+  markProcessQuitRequested,
+  quitProcess
+} from '../startup/quit/process-quit-request'
+import { isNativeUpdateInstallUnderWay, isQuittingForUpdate } from '../updater/updater-service-slot'
+import { applyBackgroundActivationPolicy } from '../window/activation/foreground-activation-policy'
+import { appWindows, mainWindow, onAppWindowsChanged } from '../window/app-window-registry'
+import { markUserQuitWindowClose } from '../window/main-window/user-quit-window-close'
+import { programMode } from './program-mode'
+import { monitorIdle } from './updates/drain'
+
+export function installProgramDesktopLifetime(): void {
+  let detaching = false
+
+  function detachWhenClosed() {
+    if (!detaching || appWindows().length > 0 || state.isQuitting) {
+      return
+    }
+    detaching = false
+    applyBackgroundActivationPolicy({ serveWithoutDesktopWindow: true, warn: console.warn })
+    void programMode.setBackground(true).catch(() => {
+      // A desktop-only process that could not be stopped must not run unattended.
+      if (programMode.isBackground()) {
+        quitProcess()
+      }
+    })
+  }
+
+  const unsubscribe = onAppWindowsChanged(({ type }) => {
+    if (type === 'unregistered') {
+      detachWhenClosed()
+    }
+  })
+  if (process.platform === 'darwin') {
+    powerMonitor.on('shutdown', markProcessQuitRequested)
+  }
+  function closeDesktop(event: Event) {
+    if (state.stopBackgroundOnQuit) {
+      state.stopBackgroundOnQuit = false
+      return
+    }
+    if (
+      event.defaultPrevented ||
+      state.isQuitting ||
+      isProcessQuitRequested() ||
+      isSystemSessionEnding() ||
+      isNativeUpdateInstallUnderWay() ||
+      isQuittingForUpdate() ||
+      !programMode.hasBackground()
+    ) {
+      return
+    }
+    event.preventDefault()
+    detaching = true
+    const main = mainWindow()
+    for (const { window } of appWindows()) {
+      if (window === main) {
+        markUserQuitWindowClose(window)
+      }
+      window.close()
+    }
+    detachWhenClosed()
+  }
+  // A program or a schedule can finish or be disabled by the CLI with no window left.
+  const stopIdle = monitorIdle(programMode.isBackground, () => {
+    if (
+      !programMode.isBackground() ||
+      state.isQuitting ||
+      state.desktopActivationGate?.getState() !== 'ready' ||
+      isMainWindowOpening() ||
+      appWindows().length ||
+      isQuittingForUpdate() ||
+      isNativeUpdateInstallUnderWay()
+    ) {
+      return
+    }
+    try {
+      if (programMode.canRetire()) {
+        quitProcess()
+      }
+    } catch {
+      console.warn('[Loupist] Could not verify that background work has stopped.')
+    }
+  })
+  app.prependListener('before-quit', closeDesktop)
+  app.once('will-quit', () => {
+    stopIdle()
+    unsubscribe()
+    app.off('before-quit', closeDesktop)
+    if (process.platform === 'darwin') {
+      powerMonitor.off('shutdown', markProcessQuitRequested)
+    }
+  })
+}

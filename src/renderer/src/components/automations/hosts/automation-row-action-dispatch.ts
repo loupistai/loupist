@@ -150,13 +150,14 @@ export async function dispatchAutomationDelete(
 export async function dispatchAutomationRunNow(
   context: AutomationDispatchContext,
   row: AutomationDispatchRow,
-  legacy: () => Promise<AutomationRun>
+  legacy: () => Promise<AutomationRun>,
+  retryOfRunId?: string
 ): Promise<AutomationDispatchResult<AutomationRun>> {
   return await dispatch(
     context,
     row,
     'run',
-    (availability) => runOwnedAutomationNow(availability, row.automationId),
+    (availability) => runOwnedAutomationNow(availability, row.automationId, retryOfRunId),
     legacy
   )
 }

@@ -63,6 +63,13 @@ export type Access = {
 export type WorkspaceApi = {
   lens?(request: LensWorkspaceRequest): Promise<unknown>
   programListings?(selector: string): Promise<{ chartId: string; asset: WatchEntry['asset'] }[]>
+  automationBackground?(input: {
+    id: string
+    updatedAt: number
+    enabled?: boolean
+    retryUnavailable?: boolean
+    reviewedRunId?: string
+  }): Promise<boolean>
   programWorkspaces(): Promise<string[]>
   programs(request: ProgramRequest | ProgramControl): Promise<Program[]>
   portfolio(request: PortfolioRequest & { action: 'list' }): Promise<PortfolioSnapshot>

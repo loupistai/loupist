@@ -45,7 +45,7 @@ export const recipe = digest(
   JSON.stringify([
     formats,
     knowledgeManifest,
-    'objects-2/moves-2/keybindings-1/profile-4.2/investment-2.1/world-6/lens-2.2'
+    'objects-2/moves-2/keybindings-1/profile-4.2/investment-3/world-6/lens-2.2'
   ])
 )
 

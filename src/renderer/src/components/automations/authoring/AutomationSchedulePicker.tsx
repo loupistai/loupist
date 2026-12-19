@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { cn } from '@/lib/class-names'
 import {
   Select,
@@ -7,6 +8,8 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import type { AutomationSchedulePreset } from '../../../../../shared/automations/automation-definition'
+import { buildDraftSchedule, parseDraftTime } from './automation-draft-model'
+import { previewOccurrences } from '../../../../../shared/automations/scheduling/automation-preview'
 import { buildAutomationCronSchedule } from '../../../../../shared/automations/scheduling/automation-schedule-occurrences'
 import { isValidAutomationSchedule } from '../../../../../shared/automations/scheduling/automation-schedule-parsing'
 import type { AutomationDraft } from './AutomationEditorDialog'
@@ -83,6 +86,7 @@ export function AutomationSchedulePicker({
   const t = useTranslate()
   const intlLocale = useIntlLocale()
   const customSchedule = draft.customSchedule.trim()
+  const chart = !draft.bot && draft.workspaceMode === 'existing'
   const hasEvents = Boolean(draft.savedBotAutomation?.on.length)
   const dayLabel = t('auto.components.automations.AutomationSchedulePicker.6b914c5fbb', 'Day')
   const weekdayNames = getUiWeekdayNames(intlLocale)
@@ -139,7 +143,11 @@ export function AutomationSchedulePicker({
             </SelectItem>
           ))}
           {/* Saved without a schedule and with every event removed, it runs on nothing. */}
-          {hasEvents || draft.eventsOnly ? (
+          {chart ? (
+            <SelectItem value={NO_SCHEDULE}>
+              {t('automations.chartOnly', 'Chart signal only')}
+            </SelectItem>
+          ) : hasEvents || draft.eventsOnly ? (
             <SelectItem value={NO_SCHEDULE}>
               {hasEvents
                 ? t('automations.botTarget.noSchedule', 'Only on events')
@@ -201,6 +209,45 @@ export function AutomationSchedulePicker({
           )}
         </>
       )}
+      {draft.eventsOnly && !draft.bot ? (
+        <p className="text-xs text-muted-foreground">
+          {t(
+            'automations.chartOnlyHint',
+            'Link this automation from a chart in the same workspace. It has no time schedule.'
+          )}
+        </p>
+      ) : !draft.eventsOnly && !customScheduleInvalid ? (
+        <NextOccurrences draft={draft} />
+      ) : null}
     </div>
+  )
+}
+
+function NextOccurrences({ draft }: { draft: AutomationDraft }) {
+  const t = useTranslate()
+  const locale = useIntlLocale()
+  const { rrule, timezone } = buildDraftSchedule(draft, parseDraftTime(draft.time))
+  const [now] = useState(Date.now)
+  const zone = draft.previewTimezone ?? timezone
+  let slots: string[]
+  try {
+    const format = new Intl.DateTimeFormat(locale, {
+      timeZone: zone,
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit'
+    })
+
+    slots = previewOccurrences({ rrule, dtstart: now }, zone, now).map((at) => format.format(at))
+  } catch {
+    return null
+  }
+  return (
+    <p className="text-xs text-muted-foreground">
+      {t('automations.nextThree', 'Upcoming times · {{zone}}', { zone })}
+      <br />
+      {slots.join(' · ')}
+    </p>
   )
 }

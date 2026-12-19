@@ -4,6 +4,10 @@ import type { MainWindowOpenOptions } from '../../window/main-window/main-window
 
 let openingMainWindow: Promise<BrowserWindow> | null = null
 
+export function isMainWindowOpening(): boolean {
+  return openingMainWindow !== null
+}
+
 /** Coalesces concurrent opens across the dynamic controller import so two activations cannot create duplicate windows. */
 export function openMainWindow(options: MainWindowOpenOptions = {}): Promise<BrowserWindow> {
   if (openingMainWindow) {

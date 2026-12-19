@@ -75,6 +75,7 @@ export type AutomationDraft = {
   dayOfWeek: string
   customSchedule: string
   // Validate new input strictly; do not re-judge a saved cadence that still runs.
+  previewTimezone?: string
   savedSchedule: string | null
   missedRunGraceMinutes: string
   scheduleWarning: string | null

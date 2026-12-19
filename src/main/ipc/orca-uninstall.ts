@@ -100,7 +100,13 @@ export function registerOrcaUninstallHandlers(
         return
       }
       if (action === 'quit') {
-        app.quit()
+        const { canProgramLogin, setProgramLogin } = await import('../loupist/program-login')
+        if (canProgramLogin()) {
+          await setProgramLogin(false, 'programs')
+          await setProgramLogin(false, 'automations')
+        }
+        const { quitProcess } = await import('../startup/quit/process-quit-request')
+        quitProcess()
       }
     }
   )

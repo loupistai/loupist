@@ -1,9 +1,11 @@
 import { useEffect, useId, useState } from 'react'
-import { useTranslate } from '@/i18n/use-translate'
+import { hasAutomationSchedule } from '../../../../shared/automation-event-triggers'
+import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { acceptsWorkspaceSignal } from '../../../../shared/automations/workspace-signal'
 import type { Automation } from '../../../../shared/automations/automation-definition'
 import type { ChartSignalLink } from '../../../../shared/chart'
 import { listAutomationsForTarget } from '../automations/hosts/automation-host-client'
+import { Button } from '../ui/button'
 import { Label } from '../ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 
@@ -19,10 +21,12 @@ export function ChartSignalSettings({
   workspace: string
   outputs: { key: string; label: string }[]
   tf: string
-  value?: SignalChoice | null
+  value?: (SignalChoice & { blocked?: boolean }) | null
   change: (value: SignalChoice | null) => void
 }) {
   const t = useTranslate()
+  const locale = useIntlLocale()
+  const [retry, setRetry] = useState(0)
   const signalId = useId()
   const targetId = useId()
   const [key, setKey] = useState(value?.key ?? outputs[0].key)
@@ -44,7 +48,7 @@ export function ChartSignalSettings({
     return () => {
       active = false
     }
-  }, [workspace])
+  }, [workspace, retry])
   const selected = targets?.find((item) => item.id === value?.automationId)
   return (
     <div className="space-y-3 py-3">
@@ -101,12 +105,20 @@ export function ChartSignalSettings({
           </SelectContent>
         </Select>
         {targets === null ? (
-          <p className="text-xs text-destructive">
-            {t(
-              'investment.study.signalError',
-              'Could not load automations. Reopen settings to retry.'
-            )}
-          </p>
+          <div className="flex items-center gap-2 text-xs text-destructive">
+            {t('investment.study.signalLoadFailure', 'Could not load automations.')}
+            <Button
+              variant="outline"
+              size="xs"
+              type="button"
+              onClick={() => {
+                setTargets(undefined)
+                setRetry((n) => n + 1)
+              }}
+            >
+              {t('investment.study.retrySignalList', 'Retry')}
+            </Button>
+          </div>
         ) : (
           targets?.length === 0 && (
             <p className="text-xs text-muted-foreground">
@@ -118,6 +130,35 @@ export function ChartSignalSettings({
           )
         )}
       </div>
+      {selected && value?.blocked && (
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          onClick={() => change({ key, automationId: selected.id })}
+        >
+          {t('investment.study.reconnectSignal', 'Use the current chart source')}
+        </Button>
+      )}
+      {selected && (
+        <p className="text-xs">
+          {hasAutomationSchedule(selected)
+            ? t(
+                'investment.study.timeAndSignal',
+                'Runs on signals and on schedule. Next scheduled run {{at}}.',
+                {
+                  at: new Date(selected.nextRunAt).toLocaleString(locale, {
+                    timeZone: selected.timezone,
+                    timeZoneName: 'short'
+                  })
+                }
+              )
+            : t('investment.study.signalOnly', 'Runs on signals only.')}{' '}
+          {selected.runInBackground
+            ? t('investment.study.signalBackground', 'Also runs in the background.')
+            : t('investment.study.signalForeground', 'Requires Loupist to be open.')}
+        </p>
+      )}
       {selected && (
         <p className="max-h-24 overflow-y-auto rounded-md border p-2 text-xs whitespace-pre-wrap wrap-anywhere scrollbar-sleek">
           {selected.prompt}
@@ -125,8 +166,8 @@ export function ChartSignalSettings({
       )}
       <p className="text-xs text-muted-foreground">
         {t(
-          'investment.study.signalHelp',
-          'When the signal switches on at the close of a new {{tf}} bar, the agent can run once every five minutes. Each run can count toward model usage. Scheduled runs continue. Editing the script disconnects it.',
+          'investment.study.signalRecoveryHelp',
+          'When the signal switches on at the close of a new {{tf}} bar, the agent can run once every five minutes. Each run can count toward model usage. Recovered signals are summarized without starting the agent. Editing the script disconnects it.',
           { tf }
         )}
       </p>

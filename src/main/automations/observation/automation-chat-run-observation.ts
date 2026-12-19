@@ -69,6 +69,7 @@ function observationForResolvedRun(
     return submission.dispatchState === 'rejected' || submission.dispatchState === 'unknown'
       ? {
           status: 'dispatch_failed',
+          ...(submission.dispatchState === 'unknown' ? { unconfirmed: true as const } : {}),
           ...automationRunFailure('agentCouldNotConfirmPromptOpenChatRunningItAgain', { agent })
         }
       : null

@@ -98,7 +98,9 @@ export function AutomationDetailActions({
               )}
               {isRunNowPending
                 ? t('auto.components.automations.AutomationDetail.runNowStarting', 'Starting…')
-                : t('auto.components.automations.AutomationDetail.2fb1605beb', 'Run Now')}
+                : automation.precheck
+                  ? t('automations.runWithoutCheck', 'Run without precheck')
+                  : t('auto.components.automations.AutomationDetail.2fb1605beb', 'Run Now')}
             </Button>
           </span>
         </TooltipTrigger>

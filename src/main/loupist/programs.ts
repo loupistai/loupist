@@ -1,8 +1,6 @@
-import { admitWork } from './updates/drain'
-import { programView, readPrograms, type StoredProgram } from './program-view'
 import { randomUUID } from 'node:crypto'
 import { win32 } from 'node:path'
-import { nextTime } from './program-schedule'
+import { admitWork } from './updates/drain'
 import type {
   Program,
   ProgramControl,
@@ -12,23 +10,44 @@ import { requireThat } from './contract'
 import type { StorageClient } from './storage/client'
 import { programTarget } from './program-process'
 import { programRuntime, type Owner } from './program-runtime'
+import { mayBeRunning } from './program-recovery'
+import { managedServer } from './program-connection'
+import { programControls, type Approve, type ProgramPolicy } from './program-controls'
+import { programView, readPrograms, type StoredProgram } from './program-view'
+import { revoke } from './program-approval'
+import { scriptInvocation } from './program-inputs'
+import { nextTime } from './program-schedule'
 
-function checkCommand(command: string) {
-  const executable = win32.basename(command.trim())
+function checkCommand(p: Program) {
+  const executable = win32.basename(p.command.trim())
   requireThat(
     !/^(?:launchctl|crontab|schtasks|systemctl)(?:\.exe)?$/i.test(executable),
     'Loupist cannot register a host scheduler. Use a scheduled program in Automations.'
   )
+  requireThat(!managedServer(p) || p.kind === 'daemon', 'invalid_schedule')
+  if (p.kind === 'daemon') {
+    delete p.schedule
+  }
+  nextTime(p, Date.now())
+}
+
+async function resolveFile(owner: Owner, p: Program) {
+  const target = await programTarget(owner.cwd, p, false)
+  p.file = target.file
+  p.mutable = target.mutable
+  p.canAutoStart = target.canAutoStart
 }
 
 export function localPrograms(
   storage: StorageClient,
   changed: (workspace: string) => void,
-  approve?: (program: Program, autoStart: boolean) => Promise<boolean>
+  approve?: Approve,
+  policy?: ProgramPolicy
 ) {
   const queues = new Map<string, Promise<unknown>>()
   let closed = false
   const runtime = programRuntime(load, enqueue, changed)
+  const control = programControls(runtime, load, enqueue, approve, policy, () => closed)
   function enqueue<T>(scope: string, work: () => Promise<T>) {
     const task = (queues.get(scope) ?? Promise.resolve()).then(work, work)
     queues.set(scope, task)
@@ -44,30 +63,41 @@ export function localPrograms(
     const row = { family: 'programs' as const, scope: owner.scope }
     const { version, body } = await storage.read(row, owner.current)
     const items = readPrograms(body)
+    const hasLogin = () => items.some((p) => p.background && p.approvedDigest)
+    const priorLogin = hasLogin()
     const save = async () => {
       await storage.write(
         row,
         version,
-        Buffer.from(JSON.stringify({ schemaVersion: 1, workspace: owner.workspace, items })),
+        Buffer.from(JSON.stringify({ schemaVersion: 2, workspace: owner.workspace, items })),
         owner.current
       )
       changed(owner.workspace)
+      if (priorLogin && !hasLogin()) {
+        policy?.reconcileLogin?.()
+      }
     }
     return { items, save }
   }
-  async function dispatch(
-    owner: Owner,
-    req: ProgramRequest | ProgramControl,
-    confirm?: () => void
-  ): Promise<Program[]> {
+  async function dispatch(owner: Owner, req: ProgramRequest): Promise<Program[]> {
     requireThat(!closed && owner.current(), 'denied')
     const { items, save } = await load(owner)
-    const view = (p: StoredProgram, log = false) => programView(p, runtime.get(owner, p.id), log)
+    const view = async (p: StoredProgram, log = false) => {
+      const output = programView(p, runtime.get(owner, p.id), log)
+      if (!p.canAutoStart && scriptInvocation(p)?.script) {
+        await resolveFile(owner, output).catch(() => {
+          output.canAutoStart = false
+        })
+      }
+      if (policy?.available()) {
+        output.backgroundAvailable = true
+      }
+      return output
+    }
     if (req.program === 'list') {
-      return items.map((p) => view(p))
+      return Promise.all(items.map((p) => view(p)))
     }
     if (req.program === 'register') {
-      checkCommand(req.definition.command)
       requireThat(items.length < 64, 'program_limit')
       const p: Program = {
         ...req.definition,
@@ -75,132 +105,76 @@ export function localPrograms(
         revision: randomUUID(),
         status: 'stopped'
       }
-      if (p.kind === 'daemon') {
-        delete p.schedule
-      }
-      nextTime(p, Date.now())
-      const target = await programTarget(owner.cwd, p, false)
-      p.file = target.file
-      p.mutable = target.mutable
-      p.canAutoStart = target.canAutoStart
+      checkCommand(p)
+      await resolveFile(owner, p)
       items.push(p)
       await save()
-      return [view(p)]
+      return [await view(p)]
     }
     const p = items.find((item) => item.id === req.id)
     requireThat(p, 'unknown_program')
+    if (!('expectedRevision' in req)) {
+      return [await view(p, req.program === 'logs')]
+    }
     const entry = runtime.get(owner, p.id)
-    if (req.program === 'edit' || req.program === 'remove' || req.program === 'stop') {
-      const expected = 'revision' in req ? req.revision : req.expectedRevision
-      requireThat(expected === p.revision && (!entry || entry.item.revision === expected), 'stale')
-    }
-    switch (req.program) {
-      case 'show':
-      case 'logs':
-        return [view(p, req.program === 'logs')]
-      case 'stop':
-        if (entry) {
-          await runtime.halt(entry)
-          p.last = entry.item.last
-          if (p.status !== 'modified') {
-            p.status = 'stopped'
-          }
-          await save()
-        }
-        return [view(p)]
-      case 'remove':
-        if (entry) {
-          await runtime.halt(entry)
-        }
-        items.splice(items.indexOf(p), 1)
-        await save()
-        runtime.unwatch(owner, p.id)
-        return []
-      case 'edit': {
-        checkCommand(req.changes.command ?? p.command)
-        Object.assign(p, req.changes, { revision: randomUUID(), status: 'stopped' })
-        if (p.kind === 'daemon') {
-          delete p.schedule
-        }
-        nextTime(p, Date.now())
-        const target = await programTarget(owner.cwd, p, false)
-        p.file = target.file
-        p.mutable = target.mutable
-        p.canAutoStart = target.canAutoStart
-        delete p.approvedDigest
-        if (entry) {
-          await runtime.halt(entry)
-        }
-        delete p.last
-        await save()
-        runtime.unwatch(owner, p.id)
-        return [view(p)]
+    requireThat(
+      req.expectedRevision === p.revision && (!entry || entry.item.revision === p.revision),
+      'stale'
+    )
+    if (
+      req.program === 'edit' &&
+      Object.keys(req.changes).every((key) => key === 'name' || key === 'targets')
+    ) {
+      Object.assign(p, req.changes, { revision: randomUUID() })
+      await save()
+      if (entry) {
+        entry.item.revision = p.revision
+        entry.item.targets = p.targets
+        entry.item.name = p.name
       }
-      case 'disable-auto-start':
-        requireThat(confirm && p.revision === req.revision, 'stale')
-        confirm()
-        delete p.approvedDigest
-        await save()
-        runtime.unwatch(owner, p.id)
-        return [view(p)]
-      case 'enable-auto-start':
-      case 'restart':
-      case 'run':
-      case 'start': {
-        requireThat(confirm && p.revision === req.revision, 'stale')
-        const autoStart = req.program === 'enable-auto-start'
-        requireThat(autoStart || !entry?.child || req.program === 'restart', 'running')
-        const target = await programTarget(owner.cwd, p, true)
-        confirm()
-        requireThat(!closed && owner.current(), 'denied')
-        requireThat(!autoStart || target.canAutoStart, 'file_required')
-        if (autoStart || target.mutable) {
-          requireThat(
-            approve && (await approve({ ...view(p), file: target.file }, autoStart)),
-            'approval_required'
-          )
-          requireThat((await programTarget(owner.cwd, p, true)).digest === target.digest, 'stale')
-          confirm()
-        }
-        requireThat(!closed && owner.current(), 'denied')
-        p.file = target.file
-        p.mutable = target.mutable
-        p.canAutoStart = target.canAutoStart
-        if (autoStart) {
-          p.approvedDigest = target.digest
-          if (p.status === 'modified') {
-            p.status = 'stopped'
-          }
-          await save()
-          runtime.watch(owner, p, target.files)
-          return [view(p)]
-        }
-        if (p.approvedDigest !== target.digest) {
-          delete p.approvedDigest
-        }
-        const armed = entry?.digest === target.digest ? entry.next : undefined
-        if (entry) {
-          await runtime.halt(entry)
-        }
-        const next = req.program === 'run' ? armed : nextTime(p, Date.now())
-        p.status = 'stopped'
-        await save()
-        confirm()
-        if (!p.approvedDigest) {
-          runtime.unwatch(owner, p.id)
-        }
-        runtime.arm(owner, p, target.digest, target.cwd, next, req.program === 'run')
-        return [view(p)]
-      }
+      return [await view(p)]
     }
+    requireThat(!p.remoteSession, 'server_connected')
+    requireThat(entry?.child || !mayBeRunning(p.processId), 'unconfirmed')
+    if (req.program === 'edit') {
+      Object.assign(p, req.changes, { revision: randomUUID(), status: 'stopped' })
+      checkCommand(p)
+      await resolveFile(owner, p)
+      revoke(p)
+      delete p.processId
+      delete p.last
+      delete p.connectionState
+      delete p.recovery
+    } else {
+      items.splice(items.indexOf(p), 1)
+    }
+    if (entry) {
+      await runtime.halt(entry)
+    }
+    await save()
+    runtime.unwatch(owner, p.id)
+    return req.program === 'edit' ? [await view(p)] : []
   }
+
   return {
     busy: () => queues.size > 0 || runtime.busy(),
-    restore: (owner: Owner) => admitWork(() => enqueue(owner.scope, () => runtime.restore(owner))),
+    hasBackground: runtime.hasBackground,
+    async enterBackground() {
+      await Promise.allSettled(queues.values())
+      await runtime.enterBackground()
+    },
+    restore: (owner: Owner, foregroundOnly = false) =>
+      admitWork(() =>
+        enqueue(owner.scope, () => runtime.restore(owner, policy?.backgroundOnly(), foregroundOnly))
+      ),
     request: (owner: Owner, req: ProgramRequest) =>
       admitWork(() => enqueue(owner.scope, () => dispatch(owner, req))),
     control: (owner: Owner, req: ProgramControl, confirm: () => void) =>
-      admitWork(() => enqueue(owner.scope, () => dispatch(owner, req, confirm))),
+      admitWork(() => control(owner, req, confirm)).finally(() => {
+        if (req.program === 'enable-background') {
+          policy?.reconcileLogin?.()
+        }
+      }),
     tick: runtime.tick,
     async close() {
       closed = true

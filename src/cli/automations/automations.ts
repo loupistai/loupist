@@ -1,3 +1,4 @@
+import { previewAutomation } from './automation-preview'
 import type {
   Automation,
   AutomationCreateInput,
@@ -7,20 +8,10 @@ import type { AutomationRun } from '../../shared/automations/history/automation-
 import type { WorkspaceRunContext } from '../../shared/work-items/task-source-context'
 import type { AutomationDestination } from '../../shared/automations/ownership/automation-owner-precondition'
 import type { CommandHandler } from '../dispatch/dispatch'
-import {
-  formatAutomationList,
-  formatAutomationRemoved,
-  formatAutomationRun,
-  formatAutomationRuns,
-  formatAutomationRunsPage,
-  formatAutomationShow,
-  printAutomationResult,
-  type AutomationListPayload,
-  type AutomationShowPayload
-} from './automation-format'
+import * as output from './automation-format'
 import { printResult } from '../output/command-result-output'
 import {
-  getOptionalPositiveIntegerFlag,
+  getPresentNonNegativeIntegerFlag,
   getOptionalPromptFlag,
   getOptionalStringFlag,
   getPresentStringFlag,
@@ -110,23 +101,28 @@ async function resolveDefaultTarget(
 async function resolveAutomationMutationState(
   client: Parameters<CommandHandler>[0]['client'],
   id: string
-): Promise<AutomationShowPayload> {
-  const result = await client.call<AutomationShowPayload>('automation.show', { id })
+): Promise<output.AutomationShowPayload> {
+  const result = await client.call<output.AutomationShowPayload>('automation.show', { id })
   return result.result
 }
 
 export const AUTOMATION_HANDLERS: Record<string, CommandHandler> = {
   ...AUTOMATION_EVENT_TRIGGER_HANDLERS,
   ...AUTOMATION_RUN_CANCEL_HANDLERS,
+  'automations preview': previewAutomation,
   'automations list': async ({ client, json }) => {
-    const listed = await client.call<AutomationListPayload>('automation.list')
-    printAutomationResult(await withWontFire(client, listed), json, formatAutomationList)
+    const listed = await client.call<output.AutomationListPayload>('automation.list')
+    output.printAutomationResult(
+      await withWontFire(client, listed),
+      json,
+      output.formatAutomationList
+    )
   },
   'automations show': async ({ flags, client, json }) => {
-    const result = await client.call<AutomationShowPayload>('automation.show', {
+    const result = await client.call<output.AutomationShowPayload>('automation.show', {
       id: getRequiredStringFlag(flags, 'id')
     })
-    printAutomationResult(result, json, formatAutomationShow)
+    output.printAutomationResult(result, json, output.formatAutomationShow)
   },
   'automations create': async ({ flags, client, cwd, json }) => {
     const setupDecision = getAutomationSetupFlag(flags)
@@ -164,7 +160,7 @@ export const AUTOMATION_HANDLERS: Record<string, CommandHandler> = {
       reuseSession: getReuseSessionFlag(flags),
       ...getTimezoneFlags(flags),
       enabled: getEnabledFlag(flags),
-      missedRunGraceMinutes: getOptionalPositiveIntegerFlag(flags, 'missed-run-grace-minutes'),
+      missedRunGraceMinutes: getPresentNonNegativeIntegerFlag(flags, 'missed-run-grace-minutes'),
       ...schedule
     } satisfies AutomationCreateParams
     await assertAutomationFieldsSupported(client, create)
@@ -177,7 +173,7 @@ export const AUTOMATION_HANDLERS: Record<string, CommandHandler> = {
       ...params,
       ...(writer === client ? callerChat() : {})
     })
-    printAutomationResult(result, json, formatAutomationShow)
+    output.printAutomationResult(result, json, output.formatAutomationShow)
   },
   // The same create, with the rules and deadline a pull request watch stands for.
   'automations watch-pr': async (context) => {
@@ -217,7 +213,7 @@ export const AUTOMATION_HANDLERS: Record<string, CommandHandler> = {
       reuseSession: getReuseSessionFlag(flags),
       ...getTimezoneFlags(flags),
       enabled: getEnabledFlag(flags),
-      missedRunGraceMinutes: getOptionalPositiveIntegerFlag(flags, 'missed-run-grace-minutes'),
+      missedRunGraceMinutes: getPresentNonNegativeIntegerFlag(flags, 'missed-run-grace-minutes'),
       ...(on ? { on } : {}),
       ...(once ? { once } : {}),
       ...schedule
@@ -269,13 +265,15 @@ export const AUTOMATION_HANDLERS: Record<string, CommandHandler> = {
       id,
       ...(expectedOwner ? { expectedOwner } : {})
     })
-    printResult(result, json, formatAutomationRemoved)
+    printResult(result, json, output.formatAutomationRemoved)
   },
   'automations run': async ({ flags, client, json }) => {
     const id = getRequiredStringFlag(flags, 'id')
     const { owner: expectedOwner } = await resolveAutomationMutationState(client, id)
+    const runId = getPresentStringFlag(flags, 'retry')
     const result = await client.call<{ run: AutomationRun }>('automation.runNow', {
-      id,
+      ...(runId ? { retry: { automationId: id, runId } } : { id }),
+      requestId: getPresentStringFlag(flags, 'request-id') ?? crypto.randomUUID(),
       ...(expectedOwner ? { expectedOwner } : {}),
       ...(client.isRemote ? {} : callerChat())
     })
@@ -286,7 +284,7 @@ export const AUTOMATION_HANDLERS: Record<string, CommandHandler> = {
     printResult(
       { ...result, result: { ...result.result, runId: result.result.run.id } },
       json,
-      (value) => formatAutomationRun(value, { environment, preserveConnectionSettings })
+      (value) => output.formatAutomationRun(value, { environment, preserveConnectionSettings })
     )
   },
   'automations runs': async ({ flags, client, json }) => {
@@ -297,7 +295,7 @@ export const AUTOMATION_HANDLERS: Record<string, CommandHandler> = {
       printResult(
         await readAllAutomationRuns(automationRunsRpc(client), automationId),
         json,
-        formatAutomationRuns
+        output.formatAutomationRuns
       )
       return
     }
@@ -309,7 +307,7 @@ export const AUTOMATION_HANDLERS: Record<string, CommandHandler> = {
     printResult(
       { ...page, result: { runs: page.result.runs, nextCursor: page.result.nextCursor ?? null } },
       json,
-      formatAutomationRunsPage
+      output.formatAutomationRunsPage
     )
   }
 }

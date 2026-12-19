@@ -1,89 +1,56 @@
+import { programRestore, recordExit } from './program-recovery'
 import { draining } from './updates/drain'
-import { watchFile, unwatchFile } from 'node:fs'
-import type { Program } from '../../shared/rpc-contract/program-params'
 import { requireThat } from './contract'
-import { launch, programTarget } from './program-process'
 import { nextTime, programClock } from './program-schedule'
+import {
+  inspect,
+  programKey,
+  programWatchers,
+  revoke,
+  type LoadPrograms,
+  type EnqueueProgram
+} from './program-approval'
+import { launchVerified, type Active } from './program-launch'
 import type { StoredProgram } from './program-view'
 import type { Access } from './workspace-access'
+import type { programWriters } from './program-data'
 
-export type Owner = Pick<Access, 'scope' | 'workspace' | 'cwd' | 'current'>
-type Active = {
-  owner: Owner
-  item: Program
-  digest: string
-  next?: number
-  child?: ReturnType<typeof launch>
+export type Owner = Pick<Access, 'scope' | 'workspace' | 'cwd' | 'current'> & {
+  writes?: ReturnType<ReturnType<typeof programWriters>>
 }
-
 export function programRuntime(
-  load: (owner: Owner) => Promise<{ items: StoredProgram[]; save: () => Promise<void> }>,
-  enqueue: <T>(scope: string, work: () => Promise<T>) => Promise<T>,
+  load: LoadPrograms,
+  enqueue: EnqueueProgram,
   changed: (workspace: string) => void
 ) {
   const active = new Map<string, Active>()
   let closed = false
   const clock = programClock(() => active.values(), tick)
-  const key = (owner: Owner, id: string) => `${owner.scope}:${id}`
-  const watchers = new Map<string, () => void>()
-  function unwatch(owner: Owner, id: string) {
-    const name = key(owner, id)
-    watchers.get(name)?.()
-    watchers.delete(name)
-  }
-  function disarm(entry: Active) {
-    entry.next = undefined
-    if (!entry.child) {
-      forget(entry)
+  const get = (owner: Owner, id: string) => active.get(programKey(owner, id))
+  const watchers = programWatchers(load, enqueue, (key) => {
+    const entry = active.get(key)
+    if (entry) {
+      revoke(entry.item)
+      entry.item.status = 'modified'
+      entry.next = undefined
+      if (!entry.child) {
+        forget(entry)
+      }
     }
-  }
-  function watch(owner: Owner, item: StoredProgram, files: Set<string>) {
-    const { id, approvedDigest, revision } = item
-    if (closed || !files.size || !approvedDigest) {
-      return
-    }
-    unwatch(owner, id)
-    const name = key(owner, id)
-    const entry = active.get(name)
-    if (entry && entry.digest !== approvedDigest) {
-      disarm(entry)
-    }
-    const dispose = () => files.forEach((file) => unwatchFile(file, check))
-    const check = () => {
-      void enqueue(owner.scope, async () => {
-        if (closed || watchers.get(name) !== dispose || !owner.current()) {
-          return
-        }
-        const target = await programTarget(owner.cwd, item, true).catch(() => null)
-        if (target?.digest === approvedDigest) {
-          return
-        }
-        const { items, save } = await load(owner)
-        const p = items.find((p) => p.id === id && p.revision === revision)
-        if (!p || p.approvedDigest !== approvedDigest) {
-          return
-        }
-        delete p.approvedDigest
-        p.status = 'modified'
-        const current = active.get(name)
-        if (current) {
-          disarm(current)
-        }
-        await save()
-        unwatch(owner, id)
-      }).catch(() => {})
-    }
-    files.forEach((file) => watchFile(file, { persistent: false }, check))
-    watchers.set(name, dispose)
-  }
+  })
   function forget(entry: Active) {
-    active.delete(key(entry.owner, entry.item.id))
-    clock.update()
+    const key = programKey(entry.owner, entry.item.id)
+    if (active.get(key) === entry) {
+      active.delete(key)
+      clock.update()
+    }
   }
   async function halt(entry: Active) {
     entry.next = undefined
+    entry.stopping = true
     const { child, item } = entry
     if (child) {
+      entry.recovery = 'unconfirmed'
       requireThat(await child.stop(), 'termination_failed')
       await child.done
       item.last = child.snapshot(true)
@@ -93,36 +60,51 @@ export function programRuntime(
     forget(entry)
     changed(entry.owner.workspace)
   }
-  async function record(entry: Active) {
-    const { items, save } = await load(entry.owner)
-    const p = items.find((p) => p.id === entry.item.id && p.revision === entry.item.revision)
-    requireThat(p, 'stale')
-    p.last = entry.item.last
-    if (p.status !== 'modified') {
-      p.status = entry.item.status
-    }
-    if (p.status === 'modified') {
-      delete p.approvedDigest
-      unwatch(entry.owner, p.id)
-    }
-    await save()
+  const record = (entry: Active) => recordExit(load, entry, watchers.unwatch)
+  function retry(entry: Active, reason: 'retrying' | 'unavailable', now: number) {
+    entry.failures++
+    entry.recovery = reason
+    entry.next = now + Math.min(60000, 1000 * 2 ** Math.min(6, entry.failures - 1))
+    clock.update()
+    changed(entry.owner.workspace)
   }
-  function run(entry: Active, cwd: string) {
-    const { owner, item } = entry
-    requireThat(!closed && owner.current(), 'denied')
-    const child = launch(item, cwd, owner.workspace)
-    entry.child = child
-    changed(owner.workspace)
+  async function run(entry: Active, cwd: string, startServer = false) {
+    const { owner } = entry
+    requireThat(!closed && !draining() && owner.current(), 'denied')
+    const child = await launchVerified(
+      entry,
+      cwd,
+      startServer,
+      load,
+      changed,
+      () => !closed && !draining() && owner.current()
+    )
     const finish = (failed: boolean) =>
       enqueue(owner.scope, async () => {
         if (entry.child !== child) {
           return
         }
+        const item = entry.item
+        entry.terminationFailed = failed
         entry.child = undefined
         item.last = child.snapshot(true)
         item.status = !failed && (closed || item.last.exitCode === 0) ? 'stopped' : 'error'
-        if (failed || closed) {
+        if (failed || closed || entry.stopping || entry.connectionState?.status === 'stopped') {
           entry.next = undefined
+        } else if (
+          item.kind === 'daemon' &&
+          item.background &&
+          item.approvedDigest === entry.digest &&
+          (item.status === 'error' || item.connection)
+        ) {
+          if (Date.now() - item.last.started >= 60000) {
+            entry.failures = 0
+          }
+          if (entry.failures < 5) {
+            retry(entry, 'retrying', Date.now())
+          } else {
+            entry.recovery = 'exhausted'
+          }
         }
         if (!entry.next) {
           forget(entry)
@@ -143,7 +125,7 @@ export function programRuntime(
   }
   async function due(entry: Active, now: number) {
     const { owner, item } = entry
-    if (active.get(key(owner, item.id)) !== entry || closed) {
+    if (get(owner, item.id) !== entry || closed || draining()) {
       return
     }
     if (!owner.current()) {
@@ -152,62 +134,78 @@ export function programRuntime(
     if (entry.child || !entry.next || entry.next > now) {
       return
     }
-    const target = await programTarget(owner.cwd, item, true).catch(() => null)
+    const target = await inspect(owner, item)
+    if (target === undefined) {
+      retry(entry, 'unavailable', now)
+      return
+    }
     if (!target || target.digest !== entry.digest) {
       forget(entry)
       item.status = 'modified'
       await record(entry)
       return
     }
+    if (entry.recovery) {
+      const { items } = await load(owner)
+      const current = items.find((row) => row.id === item.id)
+      if (
+        !current ||
+        current.revision !== item.revision ||
+        current.pausedDigest ||
+        (item.approvedDigest && current.approvedDigest !== entry.digest)
+      ) {
+        forget(entry)
+        return
+      }
+      if (item.approvedDigest) {
+        watchers.watch(owner, item, target.files)
+      }
+      if (item.kind === 'scheduled') {
+        entry.next = nextTime(item, now)
+        entry.recovery = undefined
+        changed(owner.workspace)
+        return
+      }
+    }
     entry.next = nextTime(item, now)
-    run(entry, target.cwd)
+    await run(entry, target.cwd)
   }
-  function arm(
+  async function arm(
     owner: Owner,
-    item: Program,
+    item: StoredProgram,
     digest: string,
     cwd: string,
     next?: number,
-    runNow = false
+    runNow = false,
+    startServer = false
   ) {
-    requireThat(!closed && owner.current(), 'denied')
-    const entry: Active = { owner, item, digest, next }
-    if (!next || runNow) {
-      run(entry, cwd)
+    requireThat(!closed && owner.current() && !get(owner, item.id), 'denied')
+    const entry: Active = { owner, item, digest, next, failures: 0 }
+    active.set(programKey(owner, item.id), entry)
+    try {
+      if (!next || runNow) {
+        await run(entry, cwd, startServer)
+      }
+    } catch (error) {
+      if (!entry.child) {
+        forget(entry)
+      }
+      throw error
     }
-    active.set(key(owner, item.id), entry)
     clock.update()
     changed(owner.workspace)
   }
-  async function restore(owner: Owner) {
-    const { items, save } = await load(owner)
-    let dirty = false
-    for (const p of items) {
-      if (!p.approvedDigest || active.has(key(owner, p.id))) {
-        continue
-      }
-      requireThat(!closed && owner.current(), 'denied')
-      const target = await programTarget(owner.cwd, p, true).catch(() => null)
-      if (p.status === 'modified' || !target?.canAutoStart || target.digest !== p.approvedDigest) {
-        delete p.approvedDigest
-        p.status = 'modified'
-        dirty = true
-        continue
-      }
-      watch(owner, p, target.files)
-      const previous = p.status
-      try {
-        p.status = 'stopped'
-        arm(owner, p, target.digest, target.cwd, nextTime(p, Date.now()))
-      } catch {
-        p.status = 'error'
-      }
-      dirty ||= previous !== p.status
+  const restore = programRestore(load, {
+    active: (owner, id) => !!get(owner, id),
+    closed: () => closed,
+    arm,
+    watch: watchers.watch,
+    retry(owner, item, digest) {
+      const pending = { owner, item, digest, failures: 0 }
+      active.set(programKey(owner, item.id), pending)
+      retry(pending, 'unavailable', Date.now())
     }
-    if (dirty) {
-      await save()
-    }
-  }
+  })
   let ticking = false
   async function tick(now = Date.now()) {
     if (ticking || closed || draining()) {
@@ -221,7 +219,7 @@ export function programRuntime(
             try {
               await due(entry, now)
             } catch {
-              if (active.get(key(entry.owner, entry.item.id)) === entry) {
+              if (get(entry.owner, entry.item.id) === entry) {
                 await halt(entry)
               }
             }
@@ -232,39 +230,48 @@ export function programRuntime(
       ticking = false
     }
   }
-
+  async function stopAll(foregroundOnly: boolean) {
+    await Promise.all(
+      [...active.values()].map((entry) =>
+        enqueue(entry.owner.scope, async () => {
+          if (
+            get(entry.owner, entry.item.id) !== entry ||
+            (foregroundOnly && entry.item.background)
+          ) {
+            return
+          }
+          await halt(entry)
+          if (entry.owner.current()) {
+            await record(entry)
+          }
+        })
+      )
+    )
+  }
   return {
-    busy: () => ticking || Array.from(active.values()).some((entry) => !!entry.child),
-    get: (owner: Owner, id: string) => active.get(key(owner, id)),
-    watch,
-    unwatch,
+    busy: () =>
+      ticking ||
+      Array.from(active.values()).some((entry) => !!entry.child || !!entry.item.background),
+    hasBackground: () =>
+      Array.from(active.values()).some((entry) => entry.item.background && entry.owner.current()),
+    enterBackground: () => stopAll(true),
+    get,
+    watch: watchers.watch,
+    unwatch: watchers.unwatch,
     halt,
     restore,
     arm,
     tick,
+    forget,
     async close(queues: Map<string, Promise<unknown>>) {
       closed = true
-      watchers.forEach((dispose) => dispose())
-      watchers.clear()
+      watchers.close()
       clock.close()
-      // Begin termination immediately, even if a storage request is still queued.
       for (const entry of active.values()) {
         void entry.child?.stop()
       }
       await Promise.allSettled(queues.values())
-      await Promise.all(
-        [...active.values()].map((entry) =>
-          enqueue(entry.owner.scope, async () => {
-            if (active.get(key(entry.owner, entry.item.id)) !== entry) {
-              return
-            }
-            await halt(entry)
-            if (entry.owner.current()) {
-              await record(entry)
-            }
-          })
-        )
-      )
+      await stopAll(false)
     }
   }
 }

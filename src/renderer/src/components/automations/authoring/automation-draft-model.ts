@@ -1,3 +1,8 @@
+import {
+  EVENT_ONLY_SCHEDULE,
+  chartSignalOnly
+} from '../../../../../shared/automation-event-triggers'
+import type { Automation } from '../../../../../shared/automations/automation-definition'
 import { buildAutomationRrule } from '../../../../../shared/automations/scheduling/automation-schedule-occurrences'
 import { automationLaunchInputs } from '../../../../../shared/automations/launch/automation-launch-choices'
 import { getAgentCatalog } from '@/lib/agent-catalog/agent-catalog'
@@ -111,4 +116,19 @@ export function draftExtraAgentArgsNeedFreshSession(
     (draft.surface !== 'chat' &&
       (draft.agentArgs !== undefined || hasExtraAgentArgs(draft.extraAgentArgs)))
   return consumed && draft.workspaceMode === 'existing' && draft.reuseSession
+}
+
+export function projectSchedulePatch(
+  eventsOnly: boolean | undefined,
+  current: Automation | null | undefined,
+  rrule: string,
+  edited: boolean,
+  now: number
+) {
+  if (eventsOnly) {
+    return current && chartSignalOnly(current) ? {} : EVENT_ONLY_SCHEDULE
+  }
+  return !current || chartSignalOnly(current) || (edited && current.rrule !== rrule)
+    ? { rrule, dtstart: now }
+    : {}
 }

@@ -1,3 +1,5 @@
+import { EVENT_ONLY_SCHEDULE } from '../../shared/automation-event-triggers'
+import { getAutomationDefinitionOperations } from '../persistence/loading-store/automation-state/automation-persistence'
 import { closeTestStores, createStore, testState } from '../persistence/persistence-test-harness'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -53,6 +55,136 @@ describe('a scheduler pass that outlasts the tick', () => {
     }
   })
 
+  it('retains only the latest waiting occurrence across restart and starts it once on completion', async () => {
+    vi.setSystemTime(new Date('2026-11-09T09:00:00Z'))
+    const store = createStore()
+    store.addRepo({ id: 'r1', path: '/repo', displayName: 'test', badgeColor: '#fff', addedAt: 1 })
+    const item = store.createAutomation({
+      name: 'Brief',
+      prompt: 'Check',
+      agentId: 'claude',
+      projectId: 'r1',
+      workspaceMode: 'existing',
+      workspaceId: 'r1::wt1',
+      timezone: 'UTC',
+      timezoneExplicit: true,
+      rrule: '*/5 * * * *',
+      dtstart: Date.now(),
+      missedRunGraceMinutes: 30
+    })
+    const active = store.createAutomationRun(item, Date.now(), 'scheduled')
+    store.updateAutomationRun({ runId: active.id, status: 'dispatched' })
+    await store.flushPendingOrThrowAsync()
+    await closeTestStores()
+    vi.setSystemTime(new Date('2026-11-09T09:12:00Z'))
+    const reopened = createStore()
+    const service = new AutomationService(reopened, {
+      terminalLauncher: {
+        launch: async () => ({ workspaceId: 'r1::wt1', terminalSessionId: 'tab-2' }),
+        available: () => true
+      }
+    })
+    service.start()
+    try {
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(reopened.listAutomationRuns(item.id)).toHaveLength(1)
+      await service.markDispatchResult({ runId: active.id, status: 'completed' })
+      await vi.waitFor(() =>
+        expect(reopened.listAutomationRuns(item.id)[0].status).toBe('dispatched')
+      )
+      await vi.advanceTimersByTimeAsync(TICK_MS)
+      expect(
+        reopened
+          .listAutomationRuns(item.id)
+          .map((r) => new Date(r.scheduledFor).toISOString().slice(11, 16))
+      ).toEqual(['09:10', '09:00'])
+    } finally {
+      service.stop()
+    }
+  })
+
+  it('persists signal-only runs and deduplicates the original request across restart', async () => {
+    vi.setSystemTime(new Date('2026-11-09T09:00:00Z'))
+    const store = createStore()
+    store.addRepo({ id: 'r1', path: '/repo', displayName: 'test', badgeColor: '#fff', addedAt: 1 })
+    const item = store.createAutomation({
+      name: 'Signals',
+      prompt: 'Check',
+      agentId: 'claude',
+      projectId: 'r1',
+      workspaceMode: 'existing',
+      workspaceId: 'r1::wt1',
+      timezone: 'UTC',
+      timezoneExplicit: true,
+      ...EVENT_ONLY_SCHEDULE,
+      missedRunGraceMinutes: 0
+    })
+    const signal = { signalId: 'signal-1' }
+    const service = new AutomationService(store)
+    const run = await service.runNow(item.id, undefined, 'event', signal)
+    await vi.waitFor(() =>
+      expect(store.listAutomationRuns(item.id)[0].status).toBe('skipped_unavailable')
+    )
+    service.stop()
+    await store.flushPendingOrThrowAsync()
+    await closeTestStores()
+    const reopened = createStore()
+    const reconnected = new AutomationService(reopened)
+    const duplicate = await reconnected.runNow(item.id, undefined, 'event', signal)
+    expect(duplicate.id).toBe(run.id)
+    expect(reopened.listAutomationRuns(item.id)).toHaveLength(1)
+    reconnected.stop()
+  })
+
+  it('retries an unavailable host just once after recovery with unchanged settings', async () => {
+    vi.setSystemTime(new Date('2026-11-09T09:00:00Z'))
+    const store = createStore()
+    store.addRepo({ id: 'r1', path: '/repo', displayName: 'test', badgeColor: '#fff', addedAt: 1 })
+    const item = store.createAutomation({
+      name: 'Brief',
+      prompt: 'Check',
+      agentId: 'claude',
+      projectId: 'r1',
+      workspaceMode: 'existing',
+      workspaceId: 'r1::wt1',
+      timezone: 'UTC',
+      timezoneExplicit: true,
+      rrule: '*/5 * * * *',
+      dtstart: Date.now(),
+      missedRunGraceMinutes: 30
+    })
+    const { state } = getAutomationDefinitionOperations(store)
+    state.automations = state.automations.map((a) => ({ ...a, retryUnavailable: true }))
+    let available = false
+    const service = new AutomationService(store, {
+      terminalLauncher: {
+        launch: async () => ({ workspaceId: 'r1::wt1', terminalSessionId: 'tab-2' }),
+        available: () => available
+      }
+    })
+    service.start()
+    try {
+      vi.setSystemTime(new Date('2026-11-09T09:05:00Z'))
+      await vi.advanceTimersByTimeAsync(TICK_MS)
+      await vi.waitFor(() =>
+        expect(store.listAutomationRuns(item.id)[0].status).toBe('skipped_unavailable')
+      )
+      const original = store.listAutomationRuns(item.id)[0]
+      available = true
+      await vi.advanceTimersByTimeAsync(TICK_MS * 2)
+      await vi.waitFor(() =>
+        expect(store.listAutomationRuns(item.id)[0]).toMatchObject({
+          status: 'dispatched',
+          attempt: 2,
+          retryOfRunId: original.id
+        })
+      )
+      expect(store.listAutomationRuns(item.id)).toHaveLength(2)
+    } finally {
+      service.stop()
+    }
+  })
+
   // Why several: the tick's offset in the minute and the stall decide whether the catch-up pass
   // ends before or after the next minute boundary.
   it.each([
@@ -82,6 +214,9 @@ describe('a scheduler pass that outlasts the tick', () => {
         rrule: '* * * * *',
         dtstart: new Date('2026-11-09T00:00:00Z').getTime()
       })
+      // Previously saved schedules keep their original overlap behavior.
+      const { state } = getAutomationDefinitionOperations(store)
+      state.automations = state.automations.map(({ overlap: _overlap, ...saved }) => saved)
       const flush = store.flushPendingOrThrowAsync.bind(store)
       let stallNextRunWrite = true
       const createRun = vi.spyOn(store, 'createAutomationRun')

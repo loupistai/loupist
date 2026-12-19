@@ -111,6 +111,8 @@ export async function runLoupistUpdate(
   ).catch(() => null)
   if (result?.status === 'uncertain') {
     toast.error(getLoupistUpdateLabel(result, translate))
+  } else if (command === 'restart' && result?.restartDeferred === 'waiting') {
+    toast.info(getLoupistUpdateLabel(result, translate))
   } else if (command === 'restart' && result?.status === 'ready') {
     toast.info(
       translate(
@@ -138,11 +140,21 @@ export async function runLoupistUpdate(
 }
 
 export function getLoupistUpdateLabel(
-  { channel, status, version }: LoupistUpdateState,
+  { channel, status, version, restartDeferred }: LoupistUpdateState,
   t: Translate
 ): string {
   if (channel === 'store') {
     return t('loupist.updates.store', 'Updates are managed by Microsoft Store.')
+  }
+  if (restartDeferred === 'waiting') {
+    return t('loupist.updates.waiting', 'Loupist will restart after active work finishes.')
+  }
+  if (restartDeferred === 'review' && (status === 'ready' || status === 'available')) {
+    return t(
+      'loupist.updates.pausedVersion',
+      'Update {{version}} was paused to keep your work running.',
+      { version }
+    )
   }
   switch (status) {
     case 'current':

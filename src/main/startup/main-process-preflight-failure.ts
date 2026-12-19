@@ -1,3 +1,4 @@
+import { isLoginLaunch } from '../loupist/program-login'
 import { isolatedDesktop, macLocalBuild, macLocalQa } from './mac-local-build'
 import { app, dialog } from 'electron'
 import { prepareEarlyMainUiLanguage, translateMain } from '../i18n/main-i18n'
@@ -129,7 +130,7 @@ export function quitAfterMacLocalStartupFailure(error: unknown, exitCode = 1): b
           reopen
         ].join('\n\n')
     console.error('[startup]', title, message)
-    if (macLocalQa || isBackgroundLaunch() || state.isServeMode) {
+    if (macLocalQa || isBackgroundLaunch() || state.isServeMode || isLoginLaunch()) {
       console.error(detail)
     } else if (app.isReady()) {
       dialog.showMessageBoxSync({
@@ -152,7 +153,7 @@ export function quitAfterMacLocalStartupFailure(error: unknown, exitCode = 1): b
 
 /** Ends a failed preflight without showing a Linux dialog before Electron is ready. */
 export function handleMainProcessPreflightFailure(error: unknown, exitCode = 1): void {
-  const shouldShowDialog = !state.isServeMode && !isBackgroundLaunch()
+  const shouldShowDialog = !state.isServeMode && !isBackgroundLaunch() && !isLoginLaunch()
   state.desktopActivationGate = null
   const admission = state.profileStateAdmission
   state.profileStateAdmission = undefined

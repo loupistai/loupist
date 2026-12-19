@@ -10,7 +10,12 @@ import {
 } from '../../../shared/automations/ownership/automation-owner-conflict'
 
 type RefusableAutomationService = {
-  runNow: (automationId: string, startedBy?: AutomationRunStarter) => Promise<AutomationRun>
+  runNow: (
+    automationId: string,
+    startedBy?: AutomationRunStarter,
+    trigger?: 'manual',
+    origin?: Pick<AutomationRun, 'requestId' | 'retryOfRunId'>
+  ) => Promise<AutomationRun>
   recordRefusedRun: (automationId: string) => void | Promise<void>
 }
 
@@ -19,6 +24,7 @@ export async function runAutomationNowFenced(input: {
   service: RefusableAutomationService
   automationId: string
   startedBy?: AutomationRunStarter
+  origin?: Pick<AutomationRun, 'requestId' | 'retryOfRunId'>
 }): Promise<AutomationRun> {
   try {
     input.fence()
@@ -31,5 +37,5 @@ export async function runAutomationNowFenced(input: {
     }
     throw error
   }
-  return await input.service.runNow(input.automationId, input.startedBy)
+  return await input.service.runNow(input.automationId, input.startedBy, 'manual', input.origin)
 }

@@ -253,6 +253,7 @@ export async function quitAfterRendererStoppedAllSessions(
     return false
   }
   // Why reveal: the window may have been hidden while Kill all ran, and a quit-time save prompt must show.
+  state.stopBackgroundOnQuit = true
   quitFromSystemTray()
   return true
 }

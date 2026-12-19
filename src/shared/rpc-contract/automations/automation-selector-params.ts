@@ -209,13 +209,29 @@ export const AutomationId = lazyZodSchema(() =>
   })
 )
 
-export const AutomationRunNow = lazyZodSchema(() =>
-  z.object({
-    id: requiredString('Missing automation id'),
+export const AutomationRunNow = lazyZodSchema(() => {
+  const common = {
     expectedOwner: ExpectedOwner,
-    callerSessionId: OptionalString
-  })
-)
+    callerSessionId: OptionalString,
+    requestId: z.uuid().optional()
+  }
+  // Older hosts require id. A retry must never degrade into Run Now there.
+  return z.union([
+    z.object({
+      ...common,
+      id: requiredString('Missing automation id'),
+      retry: z.never().optional()
+    }),
+    z.object({
+      ...common,
+      retry: z.strictObject({
+        automationId: requiredString('Missing automation id'),
+        runId: requiredString('Missing run id')
+      }),
+      id: z.never().optional()
+    })
+  ])
+})
 
 export const AutomationRunCancel = lazyZodSchema(() =>
   z.object({

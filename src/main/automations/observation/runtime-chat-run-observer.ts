@@ -62,18 +62,17 @@ export async function observeAutomationChatRun(
   if (!messageId) {
     return {
       status: 'dispatch_failed',
+      unconfirmed: true,
       ...automationRunFailure('agentCouldNotConfirmPromptOpenChat', { agent })
     }
   }
   const sessionId = run.chatSessionId
   const automation =
     options?.automation ??
-    (typeof runtime.requireStore === 'function'
-      ? runtime
-          .requireStore()
-          .listAutomations?.()
-          .find((entry) => entry.id === run.automationId)
-      : undefined)
+    runtime
+      .requireStore?.()
+      .listAutomations?.()
+      .find((entry) => entry.id === run.automationId)
   return new Promise((resolve, reject) => {
     let release: (() => void) | undefined
     let stopTurnEnds: (() => void) | undefined
@@ -123,6 +122,7 @@ export async function observeAutomationChatRun(
       () =>
         finish({
           status: 'dispatch_failed',
+          unconfirmed: true,
           ...automationRunFailure('agentNoResultWithin6h', { agent })
         }),
       Math.max(1, (run.dispatchedAt ?? run.createdAt) + 6 * 60 * 60 * 1000 - Date.now())

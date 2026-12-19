@@ -46,3 +46,22 @@ it('keeps a scheduled run distinct from a Run Now row at the same timestamp', ()
   expect(scheduled.trigger).toBe('scheduled')
   expect(createAutomationRun(operations, automation, slot, 'scheduled').id).toBe(scheduled.id)
 })
+
+it('does not admit a resent signal when its run has expired from visible history', () => {
+  const operations: AutomationRunOperations = {
+    state: { ...getDefaultPersistedState('/home/test'), automations: [automation] },
+    flush: () => {},
+    recordManualRun: () => {},
+    getWorkspaceDisplayName: () => null
+  }
+  const receive = (signalId: string, at: number) =>
+    createAutomationRun(operations, automation, at, 'event', undefined, undefined, undefined, {
+      signalId
+    })
+  const first = receive('s1', slot)
+  expect(receive('s1', slot + 1).id).toBe(first.id)
+  expect(receive('s2', slot).id).not.toBe(first.id)
+  operations.state = JSON.parse(JSON.stringify({ ...operations.state, automationRuns: [] }))
+  expect(() => receive('s1', slot + 2)).toThrow('history has expired')
+  expect(operations.state.automationRuns).toHaveLength(0)
+})

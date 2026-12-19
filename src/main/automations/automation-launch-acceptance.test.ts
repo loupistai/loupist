@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { programMode } from '../loupist/program-mode'
 import { AutomationService } from './automation-service'
 import { botChatSessions, type BotChatHost } from '../bots/bot-chat-session'
 import { launchAutomationChatAgent } from './launch/automation-chat-agent-launch'
@@ -68,7 +69,11 @@ vi.mock('./observation/runtime-terminal-run-observer', () => ({
 
 /** A reused chat whose host admits the prompt once `journal` frees, in the host's order: the queued
  *  mutation's check, the journal's own work, the check inside the admission write, its commit. */
-function reusedChatHost(journal: Promise<unknown>, afterCommit: Promise<unknown>) {
+function reusedChatHost(
+  journal: Promise<unknown>,
+  afterCommit: Promise<unknown>,
+  queued?: () => void
+) {
   const committed: string[] = []
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: chat reuse calls only send and revealSession on the host
   const host = {
@@ -77,6 +82,7 @@ function reusedChatHost(journal: Promise<unknown>, afterCommit: Promise<unknown>
       params: { beforeRun?: () => void; admitting?: () => void; admitted?: () => void }
     ) => {
       params.beforeRun?.()
+      queued?.()
       await journal
       params.admitting?.()
       committed.push('prompt')
@@ -95,15 +101,18 @@ async function reusedChatService() {
     launchSetupPatch: { surface: 'chat' },
     reuseSession: true
   })
-  const previous: AutomationRun = {
-    ...store.createAutomationRun(automation, Date.parse('2026-11-30T09:00:00Z'), 'scheduled'),
+  const previous: AutomationRun = store.updateAutomationRun({
+    runId: store.createAutomationRun(automation, Date.parse('2026-11-30T09:00:00Z'), 'scheduled')
+      .id,
+    status: 'completed',
     sessionKind: 'chat',
     chatSessionId: 'chat-1'
-  }
+  })
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: chat reuse reads only these before its send
   const runtime = {
     openAgentSessionRecordStore: async () => ({
       readOnly: false,
+      getOperationRow: () => null,
       selectWritableRecord: () => ({ kind: 'writable' }),
       isSessionUnreadable: () => false,
       getConversation: () => ({
@@ -237,6 +246,109 @@ describe('a launch counts as taken once its agent has the prompt', () => {
     vi.useRealTimers()
     vi.restoreAllMocks()
     rmSync(testState.dir, { recursive: true, force: true })
+  })
+
+  it('withdraws a queued prompt at final admission when the window closes without background permission', async () => {
+    const journal = hold(undefined)
+    const queued = hold(undefined)
+    const committed = reusedChatHost(journal.held, Promise.resolve(), queued.release)
+    const { store, automation, service } = await reusedChatService()
+    try {
+      const run = await service.runNow(automation.id)
+      await queued.held
+      await programMode.setBackground(true)
+      journal.release()
+      await vi.waitFor(() =>
+        expect(store.listAutomationRuns(automation.id).find((r) => r.id === run.id)?.status).toBe(
+          'dispatch_failed'
+        )
+      )
+      expect(committed).toEqual([])
+    } finally {
+      await programMode.setBackground(false)
+      service.stop()
+    }
+  })
+
+  it('preserves a committed prompt when the window closes before its reply fails', async () => {
+    const reply = hold(undefined)
+    const committed = reusedChatHost(
+      Promise.resolve(),
+      reply.held.then(() => {
+        throw new Error('Lost response')
+      })
+    )
+    const { store, automation, service } = await reusedChatService()
+    try {
+      const run = await service.runNow(automation.id)
+      await vi.waitFor(() => expect(committed).toEqual(['prompt']))
+      await programMode.setBackground(true)
+      reply.release()
+      await vi.waitFor(() =>
+        expect(store.listAutomationRuns(automation.id).find((r) => r.id === run.id)).toMatchObject({
+          status: 'dispatched',
+          chatSessionId: 'chat-1'
+        })
+      )
+    } finally {
+      await programMode.setBackground(false)
+      service.stop()
+    }
+  })
+
+  it('blocks the next launch when a chat send loses both its reply and its receipt', async () => {
+    const journal = hold(undefined)
+    const queued = hold(undefined)
+    reusedChatHost(
+      journal.held.then(() => {
+        throw new Error('Lost reply')
+      }),
+      Promise.resolve(),
+      queued.release
+    )
+    const { store, automation, service } = await reusedChatService()
+    try {
+      const run = await service.runNow(automation.id)
+      await queued.held
+      journal.release()
+      await vi.waitFor(() =>
+        expect(store.listAutomationRuns(automation.id).find((r) => r.id === run.id)).toMatchObject({
+          status: 'dispatch_failed',
+          chatSessionId: 'chat-1',
+          unconfirmed: true
+        })
+      )
+      await expect(service.runNow(automation.id)).rejects.toThrow('Wait for the previous run')
+    } finally {
+      service.stop()
+    }
+  })
+
+  it('holds a new schedule after a terminal opened but its prompt handoff failed', async () => {
+    const { store, automation } = await storeWith()
+    const service = new AutomationService(store, {
+      terminalLauncher: {
+        available: () => true,
+        launch: async () => ({
+          workspaceId: 'r1::wt1',
+          terminalSessionId: 'tab-1',
+          delivery: Promise.resolve({ error: 'Lost response' })
+        })
+      }
+    })
+    try {
+      await service.runNow(automation.id)
+      await vi.waitFor(() =>
+        expect(store.listAutomationRuns(automation.id)[0]).toMatchObject({
+          status: 'dispatch_failed',
+          terminalSessionId: 'tab-1',
+          unconfirmed: true
+        })
+      )
+      await expect(service.runNow(automation.id)).rejects.toThrow('Wait for the previous run')
+    } finally {
+      service.stop()
+    }
   })
 
   it("counts a reused chat's run as taken when its journal admitted the prompt just before the limit", async () => {

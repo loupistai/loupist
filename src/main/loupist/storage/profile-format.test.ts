@@ -11,7 +11,7 @@ it('rejects a profile write after a peer upgrades the open database', async () =
   const writer = await connect(directory)
   const peer = new Database(join(directory, 'loupist.sqlite'))
   try {
-    peer.exec('PRAGMA user_version=3')
+    peer.exec('PRAGMA user_version=4')
     expect(() =>
       writer.run({
         id: 1,
@@ -32,13 +32,15 @@ it('rejects a profile write after a peer upgrades the open database', async () =
   }
 })
 
-it('reads legacy programs but rejects a newer program format before editing', () => {
-  const legacy = {
+it('only reads the upgraded program format and refuses older or newer records', () => {
+  const record = {
     workspace: 'folder:sample',
     items: [{ id: 'one', revision: 'first', status: 'stopped' }]
   }
-  expect(readPrograms(Buffer.from(JSON.stringify(legacy)))).toEqual(legacy.items)
-  expect(() => readPrograms(Buffer.from(JSON.stringify({ ...legacy, schemaVersion: 2 })))).toThrow(
-    'invalid'
-  )
+  const read = (schemaVersion?: number) =>
+    readPrograms(Buffer.from(JSON.stringify({ ...record, schemaVersion })))
+  expect(read(2)).toEqual(record.items)
+  expect(() => read()).toThrow('invalid')
+  expect(() => read(1)).toThrow('invalid')
+  expect(() => read(3)).toThrow('invalid')
 })

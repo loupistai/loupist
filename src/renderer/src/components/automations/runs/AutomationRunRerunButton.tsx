@@ -12,7 +12,7 @@ export function AutomationRunRerunButton({
   onRerun: () => void
 }): React.JSX.Element {
   const t = useTranslate()
-  const label = t('auto.components.automations.AutomationsPage.295698292f', 'Rerun')
+  const label = t('automations.retryOriginal', 'Retry original run')
   const icon = <RefreshCw className={cn('size-3.5', pending && 'motion-safe:animate-spin')} />
   const compact = (
     <Button

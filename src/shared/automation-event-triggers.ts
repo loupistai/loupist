@@ -227,6 +227,10 @@ export const EVENT_ONLY_SCHEDULE = {
   dtstart: Date.UTC(9999, 0, 1)
 } as const
 
+export function chartSignalOnly(automation: Pick<Automation, 'dtstart' | 'once' | 'bot'>): boolean {
+  return !automation.once && !automation.bot && automation.dtstart === EVENT_ONLY_SCHEDULE.dtstart
+}
+
 export function hasAutomationSchedule(automation: Pick<Automation, 'dtstart'>): boolean {
   return automation.dtstart < EVENT_ONLY_SCHEDULE.dtstart
 }
@@ -238,7 +242,8 @@ export function webhookIsOnlyStart(
   return (
     !hasAutomationSchedule(automation) &&
     automation.once?.by === undefined &&
-    (automation.on ?? []).every((trigger) => isWebhookTrigger(trigger))
+    !!automation.on?.length &&
+    automation.on.every((trigger) => isWebhookTrigger(trigger))
   )
 }
 
@@ -297,6 +302,17 @@ export function assertAutomationEventTriggers(automation: Automation): void {
   const triggers = automation.on ?? []
   if (automation.once) {
     assertOnceStarts(automation)
+  } else if (chartSignalOnly(automation)) {
+    if (
+      automation.workspaceMode !== 'existing' ||
+      !automation.workspaceId ||
+      automation.executionTargetType !== 'local' ||
+      automation.schedulerOwner !== 'local_host_service' ||
+      automation.rrule !== EVENT_ONLY_SCHEDULE.rrule ||
+      triggers.length
+    ) {
+      throw new Error('Chart signals require an existing workspace on this computer.')
+    }
   } else if (!hasAutomationSchedule(automation) && triggers.length === 0) {
     throw new Error('An automation needs a schedule or an event to start it.')
   }

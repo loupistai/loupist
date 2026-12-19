@@ -209,6 +209,14 @@ export function mergeAutomationUpdate(
   }
   applyAutomationSetupTrust(merged, definedUpdates, current)
   delete merged.launchSetup
+  if (!current.retryUnavailable || Object.keys(definedUpdates).some((key) => key !== 'name')) {
+    delete merged.retryUnavailable
+  }
+  if (current.runInBackground && Object.keys(definedUpdates).some((key) => key !== 'name')) {
+    delete merged.runInBackground
+  } else if (!current.runInBackground) {
+    delete merged.runInBackground
+  }
   for (const key of ['surface', 'launchPreferences', 'agentArgs', 'extraAgentArgs'] as const) {
     delete merged[key]
   }

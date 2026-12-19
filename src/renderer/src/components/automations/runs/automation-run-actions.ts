@@ -141,7 +141,8 @@ export function createAutomationRunActions({
       const result = await dispatchAutomationRunNow(
         automationDispatchContext,
         { rowKey: row.key, automationId: row.automation.id },
-        () => runAutomationNowForTarget(row.automation, automationHostTargetFor(row))
+        () => runAutomationNowForTarget(row.automation, automationHostTargetFor(row), runId),
+        runId
       )
       reportOwnerAction(row.key, result.ok ? null : result.notice)
       if (!result.ok) {

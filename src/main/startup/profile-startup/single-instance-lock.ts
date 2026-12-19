@@ -1,3 +1,4 @@
+import { PROGRAM_LOGIN_FLAG } from '../../loupist/program-mode'
 import {
   PROFILE_STATE_DESKTOP_RECOVERY_FLAG,
   PROFILE_STATE_RECOVERY_FLAG
@@ -24,7 +25,11 @@ export function isProfileRecoveryLaunch(argv: readonly string[]): boolean {
 
 // Supervisor duplicate serve launches must not activate desktop; recognize CLI-form argv too (#12677, #11935). Missing argv preserves activation.
 export function shouldActivateDesktopForSecondInstance(argv: readonly string[] = []): boolean {
-  return !isProfileRecoveryLaunch(argv) && !argvRequestsServeMode(argv)
+  return (
+    !argv.includes(PROGRAM_LOGIN_FLAG) &&
+    !isProfileRecoveryLaunch(argv) &&
+    !argvRequestsServeMode(argv)
+  )
 }
 
 /** Duplicate mains clobber runtime/hook discovery files and leave stale_bootstrap after exit. Acquire after userData overrides so dev/packaged instances lock distinct profile namespaces. */

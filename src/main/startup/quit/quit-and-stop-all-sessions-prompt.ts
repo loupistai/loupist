@@ -21,12 +21,12 @@ export async function confirmQuitAndStopAllSessions(
     noLink: true,
     title: translateMain('quitAndStopAllSessions.title', 'Quit Completely'),
     message: translateMain(
-      'quitAndStopAllSessions.message',
-      'Stop all terminal sessions and quit Orca?'
+      'loupist.quitAll.message',
+      'Stop terminal sessions and background work, then quit Loupist?'
     ),
     detail: translateMain(
-      'quitAndStopAllSessions.detail',
-      "Orca closes every terminal tab and stops its session, including agents running in terminals, then quits. Plain Quit keeps them running so Orca reattaches on next launch. Terminal sessions on remote hosts may keep running there. Unsaved terminal work is lost, and the closed tabs don't come back on next launch. This can't be undone."
+      'loupist.quitAll.detail',
+      'This stops programs and automations managed by Loupist until the next launch. It also closes all terminal tabs and stops local terminal sessions, including agents. Unsaved terminal work is lost and closed tabs cannot be restored. Remote sessions and independent programs may keep running. Choose Quit to keep background work running.'
     )
   })
   return response === CONFIRM_BUTTON_INDEX
@@ -44,12 +44,12 @@ export async function explainStopAllSessionsUnavailable(
     noLink: true,
     title: translateMain('quitAndStopAllSessions.title', 'Quit Completely'),
     message: translateMain(
-      'quitAndStopAllSessions.unavailableMessage',
-      "Orca can't stop every terminal session right now."
+      'loupist.quitAll.unavailableMessage',
+      "Loupist can't stop every terminal session right now."
     ),
     detail: translateMain(
-      'quitAndStopAllSessions.unavailableDetail',
-      'Nothing was stopped. Try again once your terminals have opened. If a terminal says it was opened in a newer version of Orca, reopen it first. If your terminals are already open, quit and reopen Orca, then try again.'
+      'loupist.quitAll.unavailableDetail',
+      'Nothing was stopped. Wait for your terminals to open and try again. If a terminal was opened in a newer version of Loupist, reopen that terminal first.'
     )
   })
   return false

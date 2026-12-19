@@ -21093,7 +21093,6 @@
           "5ad314118e": "Oturum"
         },
         "AutomationsPage": {
-          "295698292f": "Yeniden çalıştır",
           "0e110a3469": "Çalıştırmalar",
           "15e0bfb13b": "Sil",
           "f4612e3f78": "Düzenle",
@@ -28969,13 +28968,9 @@
     "confirm": "Durdur ve çık",
     "cancel": "İptal",
     "title": "Tamamen çık",
-    "message": "Tüm terminal oturumları durdurulup Orca'dan çıkılsın mı?",
-    "detail": "Orca tüm terminal sekmelerini kapatır, bu oturumları ve terminallerde çalışan ajanları durdurur, ardından çıkar. Yalnızca Çık seçildiğinde oturumlar çalışmaya devam eder ve Orca bir sonraki açılışta yeniden bağlanır. Uzak sunuculardaki terminal oturumları orada çalışmaya devam edebilir. Terminaldeki kaydedilmemiş çalışmalar kaybolur ve kapatılan sekmeler bir sonraki açılışta geri gelmez. Bu işlem geri alınamaz.",
     "failed": "Tüm terminal oturumları durdurulamadığı için Orca açık kaldı.",
     "stopping": "Terminal oturumları durduruluyor, ardından çıkılacak…",
-    "ok": "Tamam",
-    "unavailableMessage": "Orca'da şu anda tüm terminal oturumları durdurulamıyor.",
-    "unavailableDetail": "Hiçbir oturum durdurulmadı. Terminalleriniz açıldıktan sonra yeniden deneyin. Bir terminal Orca'nın daha yeni bir sürümünde açıldığını belirtiyorsa önce terminali yeniden açın. Terminalleriniz zaten açıksa Orca'dan çıkıp yeniden açın, ardından yeniden deneyin."
+    "ok": "Tamam"
   },
   "keybindings": {
     "title": {

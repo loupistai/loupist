@@ -218,8 +218,11 @@ export class StorageClient {
     }
   }
 
-  async programWorkspaces(current: () => boolean) {
-    return (await this.profile.call({ op: 'programWorkspaces' }, current)).workspaces ?? []
+  async programWorkspaces(current: () => boolean, backgroundOnly = false) {
+    return (
+      (await this.profile.call({ op: 'programWorkspaces', backgroundOnly }, current)).workspaces ??
+      []
+    )
   }
   async books(
     scope: string,

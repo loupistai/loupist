@@ -103,6 +103,7 @@ function PortfolioDesk({ model, initialBookId }: PortfolioSurfaceProps): React.J
         >
           {selectedBook ? (
             <PortfolioBookDetail
+              scope={model.scope}
               book={selectedBook}
               busy={desk.data.busy}
               onRename={desk.renameBook}

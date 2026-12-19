@@ -9,6 +9,7 @@ export type HostLaunchContext = RpcContext & {
     signal?: AbortSignal
     deliverTerminalPromptAfterStart?: true
     assertActive?: () => void
+    beforeDelivery?: () => boolean
   }
 }
 

@@ -59,11 +59,22 @@ export function canRerunAutomationRun({
   automation: Automation | null
   run: AutomationRun
 }): boolean {
-  if (!automation || run.automationId !== automation.id) {
+  if (
+    !automation ||
+    run.automationId !== automation.id ||
+    !automation.enabled ||
+    automation.once ||
+    !run.definitionHash ||
+    run.signalId ||
+    run.unconfirmed ||
+    run.launchedAt != null ||
+    run.dispatchedAt != null ||
+    (run.occurrenceCount ?? 1) > 1
+  ) {
     return false
   }
   return (
-    run.status === 'dispatch_failed' ||
+    (run.status === 'dispatch_failed' && !!run.notStarted) ||
     run.status === 'skipped_unavailable' ||
     run.status === 'skipped_needs_interactive_auth'
   )

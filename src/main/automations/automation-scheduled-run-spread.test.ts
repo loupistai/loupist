@@ -137,11 +137,12 @@ function stubTriggerContext({
 describe('due pass after a missed tick', () => {
   it('waits for the selected occurrence spread when the saved next run points to an older slot', async () => {
     const automation = hourly(HOUR_START - 3_600_000)
-    const createRun = vi.fn<TriggerRuns['createRun']>(
-      async (_automation, scheduledFor) =>
-        // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: only scheduledFor is read by this fixture.
-        ({ scheduledFor }) as AutomationRun
-    )
+    const admitted: number[] = []
+    const createRun: TriggerRuns['createRun'] = async (_automation, scheduledFor) => {
+      admitted.push(scheduledFor)
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: only scheduledFor is read by this fixture.
+      return { scheduledFor } as AutomationRun
+    }
     const advanceNextRun = vi.fn<TriggerRuns['advanceNextRun']>(async () => automation)
     let advancing: Promise<unknown> | undefined
     const launch = vi.fn<AutomationTriggerRunContext['launch']>(
@@ -178,12 +179,12 @@ describe('due pass after a missed tick', () => {
     const eligibleAt = HOUR_START + hourlySpread(LATE_SPREAD_ID)
     await tick(HOUR_START + 30_000)
     await tick(eligibleAt - 1)
-    expect(createRun).not.toHaveBeenCalled()
+    expect(admitted).toEqual([])
     expect(advanceNextRun).not.toHaveBeenCalled()
     expect(launch).not.toHaveBeenCalled()
 
     await tick(eligibleAt)
-    expect(createRun).toHaveBeenCalledExactlyOnceWith(automation, HOUR_START)
+    expect(admitted).toEqual([HOUR_START])
     expect(advanceNextRun).toHaveBeenCalledExactlyOnceWith(automation.id, eligibleAt)
     expect(launch).toHaveBeenCalledTimes(1)
   })

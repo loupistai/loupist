@@ -1,3 +1,5 @@
+import { initializeProgramLogin, assertProgramLoginOwner } from '../loupist/program-login'
+import { isProgramBackground } from '../loupist/program-mode'
 import { app, session } from 'electron'
 import { configureMacMenuDeadKeyGuard } from '../menu/macos-menu-dead-key'
 import * as activation from '../window/activation/foreground-activation-policy'
@@ -56,10 +58,11 @@ import { startWslMoveStartupIfNeeded } from './wsl-move-startup-probe'
 
 export async function initializeReadyFoundation(): Promise<void> {
   logStartupMilestone('app-ready')
+  await initializeProgramLogin()
   configureMacMenuDeadKeyGuard()
   // Background automation and a windowless serve must not claim the macOS Dock/menu bar.
   const backgroundApplied = activation.applyBackgroundActivationPolicy({
-    serveWithoutDesktopWindow: state.isServeMode,
+    serveWithoutDesktopWindow: state.isServeMode || isProgramBackground(),
     warn: console.warn
   })
   if (macLocalQa && !backgroundApplied) {
@@ -142,6 +145,7 @@ export async function initializeReadyFoundation(): Promise<void> {
   }
   const profile = await ensureActiveOrcaProfileAsync()
   state.activeOrcaProfile = profile
+  await assertProgramLoginOwner()
   await initializeTeamCapabilities(getProfileUserDataPath(), profile.profile)
   // Read durable browser hosting ID before window argv stamps it or renderer and lease ownership diverge.
   initializeBrowserClientHostId(profile.profileDirectory)

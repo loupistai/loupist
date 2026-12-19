@@ -163,14 +163,16 @@ export function AutomationRunDetailsPage({
   const usage = run.usage?.status === 'known' ? run.usage : null
   const cost = usage?.estimatedCostUsd
   const tokens = usage?.totalTokens
-  const hasCost = cost != null
-  const hasTokens = tokens != null
-  const triggerLabel =
-    run.trigger === 'manual'
-      ? t('auto.components.automations.runIdentity.triggerManual', 'Run now')
-      : run.trigger === 'event'
-        ? sayAutomationRun(t)(automationRunEventSourceKey(run))
-        : t('auto.components.automations.runIdentity.triggerScheduled', 'Scheduled')
+
+  const triggerLabel = run.retryOfRunId
+    ? t('automations.retryNumber', 'Retry · attempt {{attempt}}', { attempt: run.attempt ?? 2 })
+    : run.signalId
+      ? t('automations.chartSignal', 'Chart signal')
+      : run.trigger === 'manual'
+        ? t('auto.components.automations.runIdentity.triggerManual', 'Run now')
+        : run.trigger === 'event'
+          ? sayAutomationRun(t)(automationRunEventSourceKey(run))
+          : t('auto.components.automations.runIdentity.triggerScheduled', 'Scheduled')
   // The nonbreaking space keeps each separator with the preceding item.
   const dot = <span aria-hidden="true">{'\u00a0· '}</span>
   const stepLabel = {
@@ -303,23 +305,23 @@ export function AutomationRunDetailsPage({
               <Monitor aria-hidden="true" className="mr-1 inline size-3.5 align-[-0.15em]" />
               {'\u2060'}
               {hostLabel}
-              {hasCost || hasTokens ? (
+              {cost != null || tokens != null ? (
                 <span aria-hidden="true" className="whitespace-pre">
                   {'\u00a0· '}
                 </span>
               ) : null}
             </span>
-            {hasCost ? (
+            {cost != null ? (
               <>
                 <span className="whitespace-nowrap">
                   {t('auto.components.automations.usage.spent', '{{spend}} spent', {
                     spend: formatAutomationCost(cost, t)
                   })}
                 </span>
-                {hasTokens ? dot : null}
+                {tokens != null ? dot : null}
               </>
             ) : null}
-            {hasTokens ? (
+            {tokens != null ? (
               <span className="whitespace-nowrap">
                 {t('auto.components.automations.usage.tokens', '{{tokens}} tokens', {
                   count: tokens,

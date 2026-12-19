@@ -1,4 +1,7 @@
+import { retryUnavailableHost } from './dispatch/automation-retry-unavailable'
 // One scheduler tick: each automation whose time came, a wait at its deadline or expiry included.
+import { mayRunHere } from './run-history/run-admission'
+import { hasAutomationSchedule } from '../../shared/automation-event-triggers'
 import type { Automation } from '../../shared/automations/automation-definition'
 import type { ReadonlyAutomationRun } from '../../shared/automations/history/automation-run'
 import {
@@ -33,6 +36,9 @@ export async function runDueAutomations(input: {
     if (!input.isActive()) {
       break
     }
+    if (!mayRunHere(automation) || (!automation.once && !hasAutomationSchedule(automation))) {
+      continue
+    }
     const onceRuns = automation.once
       ? waitRuns
         ? (waitRuns.get(automation.id) ?? [])
@@ -49,6 +55,18 @@ export async function runDueAutomations(input: {
           ctx.store.getAutomationScheduleSpreadMs(automation, occurrence)
         ))
     ) {
+      if (
+        automation.enabled &&
+        automation.retryUnavailable &&
+        !automation.once &&
+        !automation.bot
+      ) {
+        try {
+          await retryUnavailableHost(ctx, input.captureTarget(automation), now)
+        } catch (error) {
+          console.error('[automations] Could not retry unavailable host', error)
+        }
+      }
       continue
     }
     try {

@@ -1,3 +1,5 @@
+import { definitionHash } from '../run-history/run-identity'
+import { mayRunHere, hasUnsettledRun } from '../run-history/run-admission'
 import type { Automation } from '../../../shared/automations/automation-definition'
 import type { AutomationRun } from '../../../shared/automations/history/automation-run'
 import type { Store } from '../../persistence/loading-store/store'
@@ -54,7 +56,13 @@ export function restartCatchUpDecision(input: {
   if (!run || run.status !== 'pending') {
     return 'settled'
   }
-  if (!automation || !automation.enabled) {
+  if (
+    !automation ||
+    !automation.enabled ||
+    (run.definitionHash &&
+      automation.overlap === 'latest' &&
+      run.definitionHash !== definitionHash(automation))
+  ) {
     return 'strand'
   }
   if (automation.once) {
@@ -186,4 +194,29 @@ function heldRunDecision(
     console.error('[automations] could not evaluate a schedule held across restart', error)
     return run?.status === 'pending' ? 'strand' : 'settled'
   }
+}
+
+export function deferRestarts(
+  store: Pick<Store, 'listAutomations' | 'listAutomationRuns'>,
+  catchUp: RestartCatchUp | null
+): RestartCatchUp | null {
+  if (!catchUp?.held.size) {
+    return null
+  }
+  const held = new Map<string, AutomationRun>()
+  for (const item of store.listAutomations()) {
+    const run = catchUp.held.get(item.id)
+    if (!run) {
+      continue
+    }
+    if (
+      !mayRunHere(item) ||
+      (item.overlap === 'latest' &&
+        hasUnsettledRun(store.listAutomationRuns(item.id).filter((r) => r.id !== run.id)))
+    ) {
+      held.set(item.id, run)
+      catchUp.held.delete(item.id)
+    }
+  }
+  return held.size ? { held, stranded: new Set() } : null
 }

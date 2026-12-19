@@ -1,3 +1,5 @@
+import { mayRunHere } from '../run-history/run-admission'
+import { configuredAutomation as definition } from '../run-history/run-identity'
 import { failedPrecheckResult, runAutomationPrecheck } from './precheck-runner'
 import { isDeepStrictEqual } from 'node:util'
 import type { Automation } from '../../../shared/automations/automation-definition'
@@ -59,11 +61,6 @@ type DispatchContext = Pick<
   onRunRefused?(automation: Automation, error: string): void
 }
 
-function definition(automation: Automation) {
-  const { lastRunAt: _last, updatedAt: _updated, nextRunAt: _next, ...configured } = automation
-  return configured
-}
-
 function destination(target: RunTarget) {
   if ('bot' in target) {
     return { cwd: target.cwd, botId: target.bot.id, workspaceId: target.workspaceId }
@@ -106,7 +103,11 @@ export async function requestAutomationDispatch(
   }
   const resolveCurrentTarget = (): AutomationRunTargetResult => {
     const current = ctx.store.listAutomations().find((entry) => entry.id === automation.id)
-    if (!current || !isDeepStrictEqual(expectedDefinition, definition(current))) {
+    if (
+      !current ||
+      !mayRunHere(current) ||
+      !isDeepStrictEqual(expectedDefinition, definition(current))
+    ) {
       return { ok: false, ...automationRunFailure('automationChanged') }
     }
     const target = ctx.resolveTarget(current)
@@ -192,10 +193,10 @@ export async function requestAutomationDispatch(
           ? { applied: true, run: ctx.runs.updateRun({ runId: run.id, ...result }) }
           : { applied: false, run: returnDurable(current) }
       },
-      // A stopped service or a removed automation reads as no longer dispatching.
+      // A queued prompt can outlive the grant or the foreground window.
       isDispatching: () => {
         try {
-          return readRun().status === 'dispatching'
+          return readRun().status === 'dispatching' && resolveCurrentTarget().ok
         } catch {
           return false
         }

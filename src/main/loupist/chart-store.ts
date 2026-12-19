@@ -228,7 +228,7 @@ export class ChartStore {
         changed = update(state, command, author, saved?.templates ?? [])
       }
       const next = changed === state && isNew ? { ...state } : changed
-      const signals = advanceChartSignals(state, next, c, author)
+      const signals = advanceChartSignals(scope, state, next, c, author)
       if (next !== state) {
         next.cursor = state.cursor + 1
         next.updatedAt = Date.now()

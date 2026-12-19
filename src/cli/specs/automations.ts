@@ -23,6 +23,16 @@ const AUTOMATION_STATE_FLAGS = [...AUTOMATION_STATE_SWITCHES, 'missed-run-grace-
 
 export const AUTOMATION_COMMAND_SPECS: CommandSpec[] = [
   {
+    path: ['automations', 'preview'],
+    summary: 'Preview three scheduled times without creating or executing an automation',
+    usage:
+      'loupist automations preview --trigger <preset|cron|rrule|signal> [--timezone <zone>] [--json]',
+    allowedFlags: [...GLOBAL_FLAGS, ...AUTOMATION_SCHEDULE_FLAGS, 'missed-run-grace-minutes'],
+    examples: [
+      'loupist automations preview --trigger daily --time 09:00 --timezone Asia/Seoul --json'
+    ]
+  },
+  {
     path: ['automations', 'list'],
     summary: 'List scheduled Orca automations',
     usage: 'orca automations list [--json]',
@@ -41,7 +51,7 @@ export const AUTOMATION_COMMAND_SPECS: CommandSpec[] = [
     path: ['automations', 'create'],
     summary: 'Create a scheduled Orca automation',
     usage:
-      'orca automations create --name <name> (--trigger <preset|cron|rrule> | --on "<source>.<event> ..."... | --once --by <time> with --bot) --prompt <text> (--provider <agent> [--setup run|skip] [--repo <selector>|--workspace <selector>|--project <id-or-name> [--host <host>]|--project-host-setup <id>] | --bot <name> [--agent <agent> [--model <id>] [--effort <level>]] [--runs-in new|chat|chat:<id>] [--results-to chat|thread|none|channel:<channel>] [--once [--by <time>]] [--item <n>]) [--precheck <command>] [--json]',
+      'orca automations create --name <name> (--trigger <preset|cron|rrule|signal> | --on "<source>.<event> ..."... | --once --by <time> with --bot) --prompt <text> (--provider <agent> [--setup run|skip] [--repo <selector>|--workspace <selector>|--project <id-or-name> [--host <host>]|--project-host-setup <id>] | --bot <name> [--agent <agent> [--model <id>] [--effort <level>]] [--runs-in new|chat|chat:<id>] [--results-to chat|thread|none|channel:<channel>] [--once [--by <time>]] [--item <n>]) [--precheck <command>] [--json]',
     allowedFlags: [
       ...GLOBAL_FLAGS,
       'item',
@@ -73,9 +83,11 @@ export const AUTOMATION_COMMAND_SPECS: CommandSpec[] = [
       'Use --source-context with a JSON TaskSourceContext when task/provider data should come from a specific host/account; pass null on edit to clear it.',
       'Use --workspace to run in an existing worktree. With --repo or a project target, the automation creates a new worktree per run; with no target, a local create runs in the current Orca worktree unless you pass --workspace-mode new-per-run.',
       'Use --setup run|skip for repository setup on new-per-run automations. Explicit choices override the repository setup policy and need a host running current Orca. When omitted on create, no choice is saved; current Orca skips setup.',
-      'Use --precheck to run a command only before scheduled runs; exit code 0 continues, any other exit, error, or timeout skips the run.',
+      'Use --trigger signal with --workspace for a chart signal without a time schedule. Link it in the chart. Linking a scheduled automation keeps its schedule.',
+      'With --missed-run-grace-minutes 0 the scheduler still allows its normal two minutes of timing tolerance.',
+      'Use --precheck before scheduled runs, chart signals and explicit retries; exit code 0 continues, any other exit, error, or timeout skips the run.',
       'Use --precheck-timeout <seconds> to set the time limit (default 60 seconds). Skips appear in Orca run history and orca automations runs --id <automation-id> as skipped_precheck.',
-      'Run now in Orca and orca automations run intentionally bypass the precheck so you can test or override the scheduled condition.',
+      'Run now in Loupist and loupist automations run bypass the precheck so you can test or override the scheduled condition.',
       'Use --reuse-session only with existing-workspace automations to submit later runs to the previous live automation session when it is still available. Use --fresh-session to disable reuse.',
       "Use --bot <name> to run as a bot, in its folder with its agent; --provider and the project flags do not apply. --runs-in new (default) starts a new conversation each run, except that one made from a chat other than its Home Chat runs in that chat, so its results reach whoever asked there, and one made from a group room runs in that room as its owner's post (only the human owner, or that room seat's own bot from the room or its owner's chats, can create or edit one that runs in a group room); chat continues the bot's Chat; chat:<id> (from `orca bot chats`) continues that chat, and a run fails if it was closed. --results-to says where the result goes: chat (the default), thread, none, channel:<channel> (a #name, link or id), or linear:<issue> (a bot on Linear; ENG-123 or a link); keep the default unless asked for another place. thread answers in the Slack thread, pull request or issue the event happened on, where the run can also post updates with `orca bot reply`; it is the default for eligible event-only automations that start a new conversation, except for --once. create and show print where the result goes as `results to:`.",
       THREAD_RESULTS_NOTE,
@@ -200,13 +212,14 @@ export const AUTOMATION_COMMAND_SPECS: CommandSpec[] = [
   },
   {
     path: ['automations', 'run'],
-    summary: 'Run an Orca automation now',
-    usage: 'orca automations run <id> [--json]',
-    allowedFlags: [...GLOBAL_FLAGS, 'id'],
+    summary: 'Start or retry a Loupist automation',
+    usage: 'loupist automations run <id> [--retry <run-id>] [--request-id <uuid>] [--json]',
+    allowedFlags: [...GLOBAL_FLAGS, 'id', 'retry', 'request-id'],
     positionalArgs: ['id'],
     notes: [
       'Use the full automation UUID from orca automations list; shortened prefixes are not accepted.',
-      'Like Run now in Orca, this manually starts a run without executing the precheck; prechecks gate scheduled runs only.',
+      'Run now bypasses the precheck. Pass --retry with a failed run ID to recheck the original conditions before starting. Only confirmed failures before launch qualify.',
+      'Reuse a --request-id UUID when resending the same start request after an interrupted connection.',
       'A queued or dispatching run has been accepted but may not have a workspace or terminal yet. Use orca automations runs --id <automation-id> to follow its progress.'
     ],
     examples: [

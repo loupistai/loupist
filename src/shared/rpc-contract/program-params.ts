@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
+import { streamDestinations } from './stream-destinations'
 
 const fields = () => {
   const text = z
@@ -12,6 +13,15 @@ const fields = () => {
     name: text.max(100),
     kind: z.enum(['daemon', 'scheduled']),
     mode: z.enum(['paper', 'live', 'data', 'research']).optional(),
+    connection: z
+      .strictObject({
+        location: z.enum(['local', 'server']),
+        management: z.enum(['managed', 'independent']),
+        name: text.max(100),
+        writes: streamDestinations.optional(),
+        staleAfterSeconds: z.int().min(1).max(86400).optional()
+      })
+      .optional(),
     command: text,
     args: z
       .array(
@@ -63,7 +73,19 @@ export const ProgramParams = lazyZodSchema(() => {
 export const DesktopProgramControl = lazyZodSchema(() =>
   z.strictObject({
     selector: selector(),
-    program: z.enum(['start', 'restart', 'run', 'stop', 'enable-auto-start', 'disable-auto-start']),
+    program: z.enum([
+      'start',
+      'restart',
+      'run',
+      'stop',
+      'disconnect',
+      'confirm-stopped',
+      'enable-auto-start',
+      'disable-auto-start',
+      'start-and-enable',
+      'enable-background',
+      'disable-background'
+    ]),
     id: z.uuid(),
     revision: z.uuid()
   })
@@ -71,6 +93,16 @@ export const DesktopProgramControl = lazyZodSchema(() =>
 export type ProgramRequest = z.infer<typeof ProgramParams>
 export type ProgramControl = z.infer<typeof DesktopProgramControl>
 export type Definition = z.infer<ReturnType<typeof fields>>
+export function linksToProgram(p: Definition, kind: 'chart' | 'portfolio', id: string) {
+  return (
+    p.targets?.some((target) => target.kind === kind && target.id === id) ||
+    Object.values(p.connection?.writes ?? {}).some((route) =>
+      'chart' in route
+        ? kind === 'chart' && route.chart === id
+        : kind === 'portfolio' && route.book === id
+    )
+  )
+}
 export type ProgramRun = {
   started: number
   ended?: number
@@ -84,6 +116,18 @@ export type Program = Definition & {
   file?: string
   mutable?: boolean
   autoStart?: boolean
+  paused?: boolean
+  background?: boolean
+  backgroundAvailable?: boolean
+  remoteSession?: string
+  pendingLaunch?: boolean
+  recovery?: 'unavailable' | 'retrying' | 'exhausted' | 'unconfirmed'
+  connectionState?: {
+    status: 'connecting' | 'connected' | 'disconnected' | 'unknown' | 'stopped'
+    received?: number
+    applied?: number
+    observed?: number
+  }
   canAutoStart?: boolean
   status: 'stopped' | 'running' | 'waiting' | 'modified' | 'error'
   next?: number

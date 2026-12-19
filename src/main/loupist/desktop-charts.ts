@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { workspaceObjectPlacement, type ChartPlacement } from '../../shared/chart-placement'
 import { translateMain } from '../i18n/main-i18n'
 import { ChartParams, type ChartRequest } from '../../shared/rpc-contract/chart-params'
-import type { Program } from '../../shared/rpc-contract/program-params'
+import { linksToProgram, type Program } from '../../shared/rpc-contract/program-params'
 import { createChartSignals } from './desktop-chart-signals'
 import type { ChartNotice } from '../../shared/chart'
 import type { LiveQuotes } from './live-quotes'
@@ -145,6 +145,12 @@ export function bindDesktopCharts(
     requireThat(current(), 'Workspace unavailable')
     const { command } = request
     signals.publish(result.signals, binding.workspace, current)
+    if (author === 'user' && result.state) {
+      signals.reconcile(result.state.signalLinks)
+    }
+    if (result.stream?.tail) {
+      signals.reconcile(result.stream.tail.signalLinks)
+    }
     if (command.action === 'delete' && result.deleted) {
       const { id, cursor } = result.deleted
       const objectRef = { kind: 'chart', id } as const
@@ -167,9 +173,7 @@ export function bindDesktopCharts(
       const programs = await listPrograms(binding.workspace, scope).catch(() => [])
       requireThat(current(), 'Workspace unavailable')
       const link = (id: string) => {
-        const matches = programs.filter((p) =>
-          p.targets?.some((t) => t.kind === 'chart' && t.id === id)
-        )
+        const matches = programs.filter((p) => linksToProgram(p, 'chart', id))
         const p =
           matches.find((p) => p.status === 'running' || p.status === 'waiting') ?? matches[0]
         return p ? { programId: p.id, programStatus: p.status } : {}
@@ -208,8 +212,8 @@ export function bindDesktopCharts(
     }
     return { ...result, scopeKey: scope }
   }
-  const removeCharts = registerChartControl((request) =>
-    admitWork(() => chart(request, 'agent', () => true))
+  const removeCharts = registerChartControl((request, attached) =>
+    admitWork(() => chart(request, 'agent', attached))
   )
   ipcMain.handle('assets:chart', (event, input: unknown) => {
     requireThat(trusted(event), 'Untrusted renderer')

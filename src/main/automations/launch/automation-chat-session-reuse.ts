@@ -17,6 +17,7 @@ import {
   structuredAgentSessionMessageSendMutation,
   structuredAgentSessionSendBody
 } from '../../../shared/agent-session/requests/structured-agent-session-send-mutation'
+import { AutomationLaunchWithdrawnError } from './automation-launch-gate'
 import { automationRunAcceptedTarget } from './automation-agent-run-result'
 import { publishChatTabInBackground } from '../../runtime/session-tabs/chat/background-chat-tab-publication'
 
@@ -119,7 +120,9 @@ export async function reuseAutomationChat(
       }
       throw new Error('send refused')
     } catch (error) {
-      gate.check()
+      if (error instanceof AutomationLaunchWithdrawnError) {
+        throw error
+      }
       const accepted = await automationRunAcceptedTarget(
         runtime,
         run,
@@ -128,7 +131,7 @@ export async function reuseAutomationChat(
         automation.agentId
       )
       gate.accept({ ...accepted })
-      if (host && accepted.chatSessionId) {
+      if (host && accepted.chatSessionId && gate.open()) {
         await openReusedAutomationChat(runtime, host, accepted.chatSessionId)
       }
       return accepted
@@ -183,6 +186,7 @@ export async function observeRuntimeAutomationChatRun(
     const agent = tuiAgentDisplayName(automation?.agentId ?? 'Agent') ?? 'Agent'
     return {
       status: 'dispatch_failed',
+      unconfirmed: true,
       ...automationRunFailure('agentStoppedReporting', { agent })
     }
   }

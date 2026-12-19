@@ -120,3 +120,48 @@ it('rolls back schema and record changes when a processing envelope has the wron
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+it('upgrades existing program approvals once without granting login or server access', () => {
+  const directory = workerDirectory('loupist-program-upgrade-')
+  const path = join(directory, 'loupist.sqlite')
+  try {
+    createInvestmentV1(path).close()
+    upgradeInvestment(path)
+    const db = new Database(path)
+    const row = { id: randomUUID(), revision: randomUUID(), approvedDigest: 'd'.repeat(64) }
+    try {
+      db.exec(
+        "PRAGMA user_version=2;UPDATE imports SET digest='investment-v2' WHERE family='investment' AND scope='*'"
+      )
+      db.prepare("INSERT INTO records VALUES('programs','scope',7,?)").run(
+        Buffer.from(
+          JSON.stringify({
+            schemaVersion: 1,
+            workspace: 'folder:demo',
+            items: [{ ...row, background: true, remoteSession: 'invalid' }]
+          })
+        )
+      )
+    } finally {
+      db.close()
+    }
+    upgradeInvestment(path)
+    upgradeInvestment(path)
+    const fresh = new Database(path, { readonly: true })
+    try {
+      const result = fresh
+        .prepare("SELECT version,CAST(body AS TEXT) AS body FROM records WHERE family='programs'")
+        .get()
+      expect(result?.version).toBe(8)
+      expect(JSON.parse(String(result?.body))).toEqual({
+        schemaVersion: 2,
+        workspace: 'folder:demo',
+        items: [row]
+      })
+    } finally {
+      fresh.close()
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})

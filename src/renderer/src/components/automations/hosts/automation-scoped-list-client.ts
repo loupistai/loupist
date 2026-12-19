@@ -1,3 +1,4 @@
+import { createNonSecureContextUuid } from '../../../../../shared/identifiers/non-secure-context-uuid'
 /** Pin runtime pairing revisions and SSH registration generations to captured owners. Validate responses: an old host may ignore selectors and return other hosts’ rows. */
 
 import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
@@ -297,12 +298,14 @@ export async function listOrphanAutomationRunsPage(
 
 export async function runAutomationNowForOwner(
   owner: AutomationOwnerRef,
-  id: string
+  id: string,
+  retryOfRunId?: string
 ): Promise<AutomationRun> {
   await assertOwnerFencingSupported(owner.authority)
   const expectedOwner = ownerPrecondition(owner)
   const result = await callAuthority<{ run: AutomationRun }>(owner.authority, 'automation.runNow', {
-    id,
+    requestId: createNonSecureContextUuid(),
+    ...(retryOfRunId ? { retry: { automationId: id, runId: retryOfRunId } } : { id }),
     expectedOwner
   })
   return result.run

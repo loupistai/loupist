@@ -226,6 +226,20 @@ export function createWorkspaceRoom(
     worldOwner: JSON.stringify(['project', access.projectId]),
     project,
     manage,
+    streamAccount(req: PortfolioRequest, current: () => boolean) {
+      requireThat(req.action === 'stream' && current() && active(), 'denied')
+      return portfolio(
+        storage,
+        project,
+        req,
+        {
+          current: () => current() && active(),
+          signal,
+          workspace: scope
+        },
+        (receipt) => bookChange(receipt, req)
+      )
+    },
     async refreshChecks() {
       // Wait until the writer closes its previous World visibility epoch.
       await setImmediate()

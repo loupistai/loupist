@@ -68,6 +68,7 @@ export function agentLaunchSurfaceFactory(
       firstMessage,
       signal
     }) => {
+      assertActive?.()
       const sessionId = requested ?? createOrcaSessionId(randomUUID)
       const supported = supportedStructuredSeedOptions(
         agent,
@@ -124,7 +125,9 @@ export function agentLaunchSurfaceFactory(
         ...(seeded ? { options: seeded } : {}),
         ...(tabId ? { tabId } : {}),
         ...(atRest ? { atRest: true as const } : {}),
-        ...(firstMessage ? { firstMessage } : {}),
+        ...(firstMessage
+          ? { firstMessage, beforeDelivery: context.agentLaunchPolicy?.beforeDelivery }
+          : {}),
         ...(firstMessage && isPersonRpcCaller(context)
           ? {
               beforeFirstMessage: () =>

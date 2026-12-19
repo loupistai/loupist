@@ -1,11 +1,22 @@
 export async function* boundedInput(
   input: AsyncIterable<Uint8Array>,
   lines: boolean,
-  limit = 1048576
+  limit = 1048576,
+  isolateLines = false
 ) {
   const decoder = new TextDecoder('utf-8', { fatal: true })
   let size = 0
   let chunks: Buffer[] = []
+  const decode = () => {
+    try {
+      return size > limit ? '' : decoder.decode(Buffer.concat(chunks)).trim()
+    } catch (error) {
+      if (isolateLines && lines) {
+        return ''
+      }
+      throw error
+    }
+  }
   for await (const bytes of input) {
     let rest = Buffer.from(bytes)
     while (rest.length) {
@@ -13,14 +24,18 @@ export async function* boundedInput(
       const data = end < 0 ? rest : rest.subarray(0, end)
       size += data.length
       if (size > limit) {
-        throw new Error('frame_too_large')
+        if (!lines || !isolateLines) {
+          throw new Error('frame_too_large')
+        }
+        chunks = []
+      } else {
+        chunks.push(data)
       }
-      chunks.push(data)
       if (end < 0) {
         break
       }
-      const line = decoder.decode(Buffer.concat(chunks)).trim()
-      if (line) {
+      const line = decode()
+      if (line || (isolateLines && size)) {
         yield line
       }
       chunks = []
@@ -28,8 +43,8 @@ export async function* boundedInput(
       rest = rest.subarray(end + 1)
     }
   }
-  const tail = decoder.decode(Buffer.concat(chunks)).trim()
-  if (tail) {
+  const tail = decode()
+  if (tail || (isolateLines && size)) {
     yield tail
   }
 }

@@ -387,9 +387,8 @@ it('arms only reviewed versions, pins scheduled code and keeps bounded tails acr
       id,
       changes: { name: 'revised' }
     })
-    expect(edited.status).toBe('stopped')
+    expect(edited.status).toBe('waiting')
     await expect(programs.control(owner, start, notify)).rejects.toThrow('stale')
-    await programs.control(owner, { ...start, revision: edited.revision }, notify)
     await programs.tick((await read()).next)
     await vi.waitFor(async () => expect((await read()).last?.exitCode).toBe(99), { timeout: 5000 })
     await programs.close()

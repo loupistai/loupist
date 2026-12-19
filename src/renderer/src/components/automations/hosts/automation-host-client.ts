@@ -1,3 +1,4 @@
+import { createNonSecureContextUuid } from '../../../../../shared/identifiers/non-secure-context-uuid'
 import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
 import { getPairedWebClientEnvironmentId } from '@/app-shell/platform/paired-web-client-host'
 import { botTarget, type BotOnHost } from '@/lib/bot-hosts'
@@ -263,13 +264,19 @@ export async function deleteBotAutomation(
 
 export async function runAutomationNowForTarget(
   automation: Pick<Automation, 'id' | 'runContext'>,
-  sourceTarget?: AutomationHostTarget | null
+  sourceTarget?: AutomationHostTarget | null,
+  retryOfRunId?: string
 ): Promise<AutomationRun> {
   const target = getAutomationOwnerTarget(automation, sourceTarget)
   const result = await callRuntimeRpc<{ run: AutomationRun }>(
     target,
     'automation.runNow',
-    { id: automation.id },
+    {
+      requestId: createNonSecureContextUuid(),
+      ...(retryOfRunId
+        ? { retry: { automationId: automation.id, runId: retryOfRunId } }
+        : { id: automation.id })
+    },
     { timeoutMs: 15_000 }
   )
   return result.run

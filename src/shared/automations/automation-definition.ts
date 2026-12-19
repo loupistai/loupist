@@ -96,6 +96,10 @@ export type Automation = {
   dtstart: number
   enabled: boolean
   nextRunAt: number
+  overlap?: 'latest'
+  runInBackground?: boolean
+  retryUnavailable?: boolean
+  requestReceipts?: readonly { key: string; runId: string }[]
   lastRunAt?: number
   missedRunPolicy: AutomationMissedRunPolicy
   missedRunGraceMinutes: number

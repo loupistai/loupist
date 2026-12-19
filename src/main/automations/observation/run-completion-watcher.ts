@@ -10,6 +10,7 @@ import { RetainedRunReconciler } from './retained-run-reconciliation'
 
 export type AutomationRunCompletionObservation = {
   status: 'completed' | 'dispatch_failed'
+  unconfirmed?: true
   outputSnapshot?: AutomationRunOutputSnapshot | null
   error?: string | null
 } & AutomationRunFailureCodeFields
@@ -72,6 +73,7 @@ export class AutomationRunCompletionWatcher {
   private strand(run: AutomationRun): void {
     void this.finalize(run, {
       status: 'dispatch_failed',
+      ...(run.status !== 'pending' ? { unconfirmed: true as const } : {}),
       error: describeStrandedAutomationRun(run)
     }).catch((error) => {
       console.error('[automations] failed to reconcile stranded run:', error)
@@ -131,7 +133,11 @@ export class AutomationRunCompletionWatcher {
       if (controller.signal.aborted || this.isHostQuitting()) {
         return
       }
-      observation = { status: 'dispatch_failed', error: describeObservationError(error) }
+      observation = {
+        status: 'dispatch_failed',
+        unconfirmed: true,
+        error: describeObservationError(error)
+      }
     }
     try {
       await this.finalize(run, observation)
@@ -183,6 +189,7 @@ export class AutomationRunCompletionWatcher {
     await this.markDispatchResult({
       runId: run.id,
       status: observation.status,
+      ...(observation.unconfirmed ? { unconfirmed: true as const } : {}),
       workspaceId: current.workspaceId,
       sessionKind: current.sessionKind,
       chatSessionId: current.chatSessionId,

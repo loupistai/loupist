@@ -1,3 +1,4 @@
+import { programMode } from '../../loupist/program-mode'
 import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
 import { app, type BrowserWindow } from 'electron'
 import { createMainWindow, loadMainWindow } from '../../window/createMainWindow'
@@ -112,7 +113,7 @@ export async function openMainWindow(options: MainWindowOpenOptions = {}): Promi
       noteWindowsInstallDirAclProbePending()
     }
   }
-  if (state.isServeMode) {
+  if (state.isServeMode || programMode.isBackground()) {
     applyServeDesktopWindowActivationPolicy({ warn: console.warn, background: revealInBackground })
   }
   const window = createMainWindow(state.nativeSettings, {
@@ -306,5 +307,8 @@ export async function openMainWindow(options: MainWindowOpenOptions = {}): Promi
   logStartupMilestone('load-start')
   loadMainWindow(window, options.loadObserver)
   hostInitialization.resolve()
+  if (programMode.isBackground()) {
+    void programMode.setBackground(false)
+  }
   return window
 }

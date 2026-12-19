@@ -190,9 +190,14 @@ export const AUTOMATION_METHODS = [
       const caller = chatOfCaller(params.callerSessionId, context)
       return {
         run: await context.runtime.runAutomationNow(
-          params.id,
-          mutationOwner(params.id, params.expectedOwner, context),
-          caller ? { sessionId: caller } : undefined
+          params.retry ? params.retry.automationId : params.id,
+          mutationOwner(
+            params.retry ? params.retry.automationId : params.id,
+            params.expectedOwner,
+            context
+          ),
+          caller ? { sessionId: caller } : undefined,
+          { requestId: params.requestId, retryOfRunId: params.retry?.runId }
         )
       }
     }

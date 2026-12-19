@@ -180,7 +180,12 @@ export async function recordMissedRun(input: {
     automation,
     scheduledFor,
     event ? 'event' : 'scheduled',
-    event
+    event,
+    undefined,
+    undefined,
+    !event && automation.overlap === 'latest' && automation.nextRunAt < scheduledFor
+      ? { replacedFrom: automation.nextRunAt }
+      : undefined
   )
   if (missed.status !== 'pending') {
     return missed

@@ -162,9 +162,12 @@ class ProfileDatabase {
     if (request.op === 'programWorkspaces') {
       const workspaces = this.db
         .prepare(
-          "SELECT DISTINCT json_extract(CAST(body AS TEXT),'$.workspace') AS workspace FROM records WHERE family='programs' AND json_array_length(CAST(body AS TEXT),'$.items')>0"
+          `SELECT DISTINCT json_extract(CAST(body AS TEXT),'$.workspace') AS workspace FROM records
+          WHERE family='programs' AND json_array_length(CAST(body AS TEXT),'$.items')>0
+          AND (?=0 OR EXISTS(SELECT 1 FROM json_each(CAST(records.body AS TEXT),'$.items')
+            WHERE json_extract(value,'$.background')=1 AND json_type(value,'$.approvedDigest')='text'))`
         )
-        .all()
+        .all(request.backgroundOnly ? 1 : 0)
         .map((row) => String(row.workspace))
       return { id, workspaces }
     }

@@ -32,6 +32,16 @@ export function attachLoupistUpdates(hooks: Hooks): void {
       install:
         channel === 'mac' && signedUpgradeRehearsed
           ? {
+              captureApproval: () => {
+                const contents = mainWindow()?.webContents
+                const frame = contents?.mainFrame
+                return () =>
+                  !!contents &&
+                  !contents.isDestroyed() &&
+                  !contents.isCrashed() &&
+                  contents.mainFrame === frame &&
+                  mainWindow()?.webContents === contents
+              },
               download: async (version, assets) => {
                 const { downloadMacUpdate } = await import('./mac')
                 return downloadMacUpdate(version, assets)

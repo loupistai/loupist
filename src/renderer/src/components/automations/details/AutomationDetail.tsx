@@ -1,3 +1,5 @@
+import { DetailPropertySection, type DetailProperty } from './DetailPropertySection'
+import { AutomationBackground } from './AutomationBackground'
 import type { AutomationPageBack } from '../AutomationsPageFrame'
 import { AutomationWontFireNote } from './AutomationWontFireNote'
 import React from 'react'
@@ -9,10 +11,7 @@ import type { Automation } from '../../../../../shared/automations/automation-de
 import type { AutomationRun } from '../../../../../shared/automations/history/automation-run'
 import { automationCadenceLabel } from './automation-when-label'
 import { formatUiNarrowDuration } from '@/i18n/relative-time-format'
-import {
-  AUTOMATION_EDITOR_SECTION_LABEL_CLASS,
-  AutomationRunErrorNotice
-} from '../automation-page-parts'
+import { AutomationRunErrorNotice } from '../automation-page-parts'
 import { indexLatestAutomationRuns } from '../../../../../shared/automation-last-run'
 import type { AutomationTargetAvailability } from '../hosts/automation-target-availability-types'
 import type { AutomationHostCatalogEntry } from '../hosts/automation-host-catalog-types'
@@ -55,45 +54,6 @@ type AutomationDetailProps = {
   /** Moves a row its host's Orca server now serves onto that server. */
   onMigrate?: (automation: Automation) => void
   isMigrating?: boolean
-}
-
-type DetailProperty = {
-  key: string
-  label: string
-  value: React.ReactNode
-  title?: string
-  mono?: boolean
-}
-
-function DetailPropertySection({
-  title,
-  properties
-}: {
-  title: string
-  properties: DetailProperty[]
-}): React.JSX.Element {
-  return (
-    <section className="min-w-0 rounded-lg border border-border/60">
-      <h3
-        className={`border-b border-border/60 px-4 py-2.5 text-muted-foreground ${AUTOMATION_EDITOR_SECTION_LABEL_CLASS}`}
-      >
-        {title}
-      </h3>
-      <dl className="grid grid-cols-[minmax(6rem,auto)_minmax(0,1fr)] gap-x-6 gap-y-2.5 px-4 py-3 text-[13px]">
-        {properties.map((property) => (
-          <React.Fragment key={property.key}>
-            <dt className="text-muted-foreground">{property.label}</dt>
-            <dd
-              className={`min-w-0 break-words ${property.mono ? 'font-mono text-xs leading-5' : ''}`}
-              title={property.title}
-            >
-              {property.value}
-            </dd>
-          </React.Fragment>
-        ))}
-      </dl>
-    </section>
-  )
 }
 
 function formatGrace(minutes: number, t: Translate = translate): string {
@@ -334,6 +294,33 @@ export function AutomationDetail({
         </p>
       </header>
 
+      {hostEntry?.owner?.authority.kind === 'desktop' &&
+      hostEntry.owner.selector.kind === 'self' &&
+      !automation.bot &&
+      !automation.once &&
+      !needsMigration ? (
+        <AutomationBackground
+          key={automation.id}
+          automation={automation}
+          runs={runs}
+          onOpenRun={onOpenRun}
+        />
+      ) : null}
+      {automation.overlap === 'latest' &&
+      automation.enabled &&
+      automation.nextRunAt <= now &&
+      runs.some(
+        (r) =>
+          r.automationId === automation.id &&
+          ['pending', 'dispatching', 'dispatched'].includes(r.status)
+      ) ? (
+        <DetailNotice>
+          {t(
+            'automations.latestOnlyPending',
+            'Waiting for the current run. Only the latest eligible time will run next.'
+          )}
+        </DetailNotice>
+      ) : null}
       {automation.bot ? <AutomationWontFireNote automation={automation} /> : null}
       {needsMigration ? (
         <DetailNotice>

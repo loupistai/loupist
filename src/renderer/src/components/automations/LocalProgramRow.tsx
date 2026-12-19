@@ -59,7 +59,6 @@ export function LocalProgramRow({
   const selector = `id:${workspace}`
   const { id, revision, status } = p
   const running = programIsRunning(p)
-  const armed = !!p.next
   const logs = async () =>
     (await window.api.loupist!.programs({ program: 'logs', selector, id }))[0]?.last?.log ?? ''
   useEffect(() => {
@@ -228,7 +227,6 @@ export function LocalProgramRow({
                 selector={selector}
                 value={p.targets}
                 disabled={busy}
-                willStop={running || armed || p.autoStart}
                 onSave={(targets) =>
                   void perform(() =>
                     window.api.loupist!.programs({
@@ -243,7 +241,7 @@ export function LocalProgramRow({
               />
             </div>
             <ProgramActionBar p={p} actions={actions}>
-              {running && p.kind === 'daemon' && (
+              {running && p.kind === 'daemon' && !p.remoteSession && (
                 <Button size="xs" variant="outline" disabled={busy} onClick={control('restart')}>
                   {t('investment.programs.restart', 'Restart')}
                 </Button>

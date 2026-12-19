@@ -14,6 +14,8 @@ export function chartStatusLabel(t: Translate, rawStatus: string): string {
       return t('investment.chart.status.simulation', 'Simulation')
     case 'Live':
       return t('investment.chart.status.live', 'Live')
+    case 'Waiting':
+      return t('investment.chart.status.waitingForPrice', 'Waiting for price')
     case 'Stale':
       return t('investment.chart.status.stale', 'Delayed')
     case 'Reconnecting':

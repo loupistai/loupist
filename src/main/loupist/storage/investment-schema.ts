@@ -32,11 +32,11 @@ export const investmentSchema = {
   ) STRICT`
 }
 export function recordInvestmentFormat(db: Database) {
-  db.exec("INSERT INTO imports VALUES ('investment','*','investment-v2')")
+  db.exec("INSERT INTO imports VALUES ('investment','*','investment-v3')")
 }
-export function verifyInvestmentFormat(db: Database) {
+export function verifyInvestmentFormat(db: Database, version = 3) {
   checkFormat(
     db.prepare("SELECT digest FROM imports WHERE family='investment' AND scope='*'").get()
-      ?.digest === 'investment-v2'
+      ?.digest === `investment-v${version}`
   )
 }

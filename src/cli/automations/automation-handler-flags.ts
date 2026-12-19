@@ -138,7 +138,13 @@ export function getScheduleFlag(
     }
     return undefined
   }
-  if (allowEventOnly && raw === 'none') {
+  if (raw === 'signal' && ['bot', 'on', 'once', 'by'].some((name) => flags.has(name))) {
+    throw new RuntimeClientError(
+      'invalid_argument',
+      'Chart signals require an existing local workspace without bot events.'
+    )
+  }
+  if (raw === 'signal' || (allowEventOnly && raw === 'none')) {
     if (getScheduleModifierFlag(flags)) {
       throw new RuntimeClientError('invalid_argument', '--time and --day need a schedule')
     }

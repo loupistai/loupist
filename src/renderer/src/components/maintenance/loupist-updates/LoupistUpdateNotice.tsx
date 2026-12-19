@@ -34,22 +34,27 @@ export function LoupistUpdateNotice(): React.JSX.Element | null {
     return null
   }
   const description =
-    channel === 'nsis'
+    state.restartDeferred === 'waiting'
       ? t(
-          'loupist.updates.unsigned',
-          'The Windows installer is unsigned. Before running it, compare its SHA-256 checksum with SHA256SUMS on GitHub. A match checks the file, but can’t confirm who published it.'
+          'loupist.updates.waitingDetail',
+          'Save your work. Choose Later to cancel this restart and keep the update for another time.'
         )
-      : ready
+      : channel === 'nsis'
         ? t(
-            'loupist.updates.save',
-            'Save your work before restarting. Loupist will close all windows to install the update.'
+            'loupist.updates.unsigned',
+            'The Windows installer is unsigned. Before running it, compare its SHA-256 checksum with SHA256SUMS on GitHub. A match checks the file, but can’t confirm who published it.'
           )
-        : install
-          ? t('loupist.updates.consent', 'Download now and choose when to restart and install.')
-          : t(
-              'loupist.updates.manual',
-              'Download the disk image from GitHub to update Loupist manually.'
+        : ready
+          ? t(
+              'loupist.updates.save',
+              'Save your work before restarting. Loupist will close all windows to install the update.'
             )
+          : install
+            ? t('loupist.updates.consent', 'Download now and choose when to restart and install.')
+            : t(
+                'loupist.updates.manual',
+                'Download the disk image from GitHub to update Loupist manually.'
+              )
   return (
     <SecuritySurface>
       <Card size="notice">
@@ -68,7 +73,7 @@ export function LoupistUpdateNotice(): React.JSX.Element | null {
             >
               {t('updates.installBlock.later', 'Later')}
             </Button>
-            {ready ? (
+            {state.restartDeferred === 'waiting' ? null : ready ? (
               <Button
                 key="restart"
                 size="sm"

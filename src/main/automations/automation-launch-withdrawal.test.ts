@@ -221,11 +221,13 @@ describe('a launch step that timed out is withdrawn', () => {
       launchSetupPatch: { surface: 'chat' },
       reuseSession: true
     })
-    const previous: AutomationRun = {
-      ...store.createAutomationRun(automation, Date.parse('2026-11-30T09:00:00Z'), 'scheduled'),
+    const previous: AutomationRun = store.updateAutomationRun({
+      runId: store.createAutomationRun(automation, Date.parse('2026-11-30T09:00:00Z'), 'scheduled')
+        .id,
+      status: 'completed',
       sessionKind: 'chat',
       chatSessionId: 'chat-1'
-    }
+    })
     const opened = hold({
       readOnly: false,
       selectWritableRecord: () => ({ kind: 'writable' }),
@@ -643,11 +645,13 @@ describe('a launch step that timed out is withdrawn', () => {
       launchSetupPatch: { surface: 'chat' },
       reuseSession: true
     })
-    const previous: AutomationRun = {
-      ...store.createAutomationRun(automation, Date.parse('2026-11-30T09:00:00Z'), 'scheduled'),
+    const previous: AutomationRun = store.updateAutomationRun({
+      runId: store.createAutomationRun(automation, Date.parse('2026-11-30T09:00:00Z'), 'scheduled')
+        .id,
+      status: 'completed',
       sessionKind: 'chat',
       chatSessionId: 'chat-1'
-    }
+    })
     const send = vi.fn(async () => ({ ok: true }))
     // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: chat reuse calls only send and revealSession on the host
     const reuseHost = {

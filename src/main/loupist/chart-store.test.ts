@@ -69,9 +69,11 @@ it('rolls only contiguous batches, preserves unknown volume and resumes after ga
       close: 6,
       volume: null
     })
-    expect(feedStatus(next.feed, next.feed!.received)).toBe('Live')
-    expect(feedStatus(next.feed, next.feed!.received + 30001)).toBe('Stale')
-    expect(stream(4, 120001, 2).bars[2].volume).toBeNull()
+    expect(feedStatus(next.feed, next.feed!.received)).toBe('Reconnecting')
+    const resumed = stream(4, 120001, 2)
+    expect(feedStatus(resumed.feed, resumed.feed!.received)).toBe('Live')
+    expect(feedStatus(resumed.feed, resumed.feed!.received + 30001)).toBe('Stale')
+    expect(resumed.bars[2].volume).toBeNull()
     expect(aggregate(next.bars, '1D')).toEqual([{ timestamp: 0, close: 6, volume: null }])
   } finally {
     store.close()
@@ -340,5 +342,48 @@ it('keeps a Watchlist ID and immutable citation through rename and deletion, fen
     expect(run({ action: 'read-selection' }).state?.bars[0].close).toBe(67)
   } finally {
     store.close()
+  }
+})
+
+it('retains the last actual price time across heartbeats, gaps and restart', () => {
+  const root = mkdtempSync(join(tmpdir(), 'chart-heartbeat-'))
+  const path = join(root, 'bars.sqlite')
+  let store = new ChartStore(path)
+  const stream = (seq: number, kind: 'tick' | 'heartbeat', recovery = false) =>
+    store.run(
+      'book',
+      {
+        selector: 'id:book',
+        objectId: 'one',
+        command: {
+          action: 'stream',
+          streamId: 'source',
+          seq,
+          recovery,
+          frames: [
+            kind === 'tick'
+              ? { type: 'tick', atMs: seq * 60_000, price: seq }
+              : { type: 'heartbeat' }
+          ]
+        }
+      },
+      'agent'
+    ).state!.feed!
+  try {
+    const initial = stream(1, 'tick')
+    store.close()
+    store = new ChartStore(path)
+    const alive = stream(2, 'heartbeat')
+    expect(alive.pricedAt).toBe(initial.received)
+    expect(feedStatus(alive, initial.received + 30001)).toBe('Stale')
+    expect(stream(4, 'tick').reconnecting).toBe(true)
+    const recovered = stream(3, 'tick', true)
+    expect(feedStatus(recovered, recovered.received)).toBe('Reconnecting')
+    expect(stream(4, 'heartbeat').recovering).toBe(true)
+    const live = stream(5, 'tick')
+    expect(feedStatus(live, live.received)).toBe('Live')
+  } finally {
+    store.close()
+    rmSync(root, { recursive: true, force: true })
   }
 })

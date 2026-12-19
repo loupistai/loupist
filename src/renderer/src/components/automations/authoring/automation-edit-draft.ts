@@ -56,6 +56,10 @@ export function buildAutomationEditDraft(automation: Automation): AutomationDraf
         }
       : {}),
     eventsOnly: !scheduled,
+    previewTimezone:
+      automation.timezoneExplicit || automation.schedulerOwner === 'remote_host_service'
+        ? automation.timezone
+        : undefined,
     // Why: a preset with a dropped part (e.g. INTERVAL=2) opens as the cadence that runs, but still warns (#45519).
     scheduleWarning:
       !scheduled || hasCustomSchedule || (schedule && isValidAutomationSchedule(automation.rrule))

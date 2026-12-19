@@ -127,7 +127,23 @@ export type AutomationRunStarter = {
   sessionId: string
 }
 
-export type AutomationRun = {
+export type AutomationRequest = {
+  requestId?: string
+  retryOfRunId?: string
+  signalId?: string
+}
+
+export type AutomationRunOrigin = AutomationRequest & {
+  attempt?: number
+  originalScheduledFor?: number
+  replacedFrom?: number
+}
+
+export type AutomationRun = AutomationRunOrigin & {
+  definitionHash?: string
+  reviewedAt?: number
+  backgroundApproved?: true
+  unconfirmed?: true
   id: string
   automationId: string
   runContext?: WorkspaceRunContext | null
@@ -211,7 +227,7 @@ export type AutomationRunsPage = {
 
 export type AutomationDispatchResult = Pick<
   AutomationRun,
-  'handledInTurn' | 'notStarted' | 'retryableStartFailure'
+  'handledInTurn' | 'notStarted' | 'retryableStartFailure' | 'unconfirmed'
 > & {
   runId: string
   /** When set, the update requires the target run to belong to this automation. */

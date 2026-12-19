@@ -133,13 +133,11 @@ export function ProgramTargets({
   selector,
   value = empty,
   disabled,
-  willStop,
   onSave
 }: {
   selector: string
   value?: Targets
   disabled: boolean
-  willStop?: boolean
   onSave: (targets: Targets) => void
 }) {
   const t = useTranslate()
@@ -237,14 +235,12 @@ export function ProgramTargets({
                 })}
               </div>
             )}
-            {willStop && (
-              <p className="text-muted-foreground">
-                {t(
-                  'investment.programs.linkWarning',
-                  'Saving links stops the program and turns off Auto-start.'
-                )}
-              </p>
-            )}
+            <p className="text-muted-foreground">
+              {t(
+                'investment.programs.linkHint',
+                'Shortcuts keep the program running. Sending data requires a separate connection.'
+              )}
+            </p>
             <div className="flex justify-end gap-1">
               <Button type="button" size="xs" variant="ghost" onClick={() => setOpen(false)}>
                 {t('investment.programs.cancel', 'Cancel')}

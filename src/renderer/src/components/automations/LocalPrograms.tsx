@@ -3,7 +3,7 @@ import { ChevronRight, Folder, Plus } from 'lucide-react'
 import { useTranslate } from '@/i18n/use-translate'
 import type { TuiAgent } from '../../../../shared/agent-launch/catalog/tui-agent'
 import { Button } from '../ui/button'
-import { AddProgramDialog, labels } from './ProgramForm'
+import { AddProgramDialog } from './ProgramForm'
 import { LocalProgramRow } from './LocalProgramRow'
 import { programWorkspaceInfo } from './ProgramControls'
 import { ProgramTargetNames } from './ProgramTargets'
@@ -92,10 +92,7 @@ export function LocalPrograms({ scope, link, groups, agent, query }: Props) {
                       </span>
                     ) : null}
                     <span className="ml-1 hidden text-xs font-normal text-muted-foreground @3xl:inline">
-                      {t(
-                        'investment.programs.hint',
-                        'Runs locally while the app is open. Review code before starting.'
-                      )}
+                      {t('investment.programs.hint', 'Review the code and choose when it runs.')}
                     </span>
                   </span>
                 </CollapsibleTrigger>
@@ -139,13 +136,10 @@ export function LocalPrograms({ scope, link, groups, agent, query }: Props) {
                     ) : null}
                     <span>
                       {normalizedQuery
-                        ? t(
-                            'investment.programs.searchEmpty',
-                            'No local programs match your search.'
-                          )
+                        ? t('investment.programs.searchEmpty', 'No programs match your search.')
                         : t(
                             'investment.programs.empty',
-                            'No local programs registered in this workspace yet.'
+                            'No programs registered in this workspace yet.'
                           )}
                     </span>
                   </div>
@@ -157,7 +151,8 @@ export function LocalPrograms({ scope, link, groups, agent, query }: Props) {
                         (isActiveScoped ? scope?.workspaceName : undefined) ??
                         programWorkspaceInfo(group.workspace)?.name ??
                         group.workspace
-                      const showWorkspaceHeader = groups.length > 1 || !isActiveScoped
+                      const showWorkspaceHeader =
+                        !!group.workspace && (groups.length > 1 || !isActiveScoped)
                       return (
                         <div key={group.workspace} className="min-w-0 divide-y divide-border/60">
                           {showWorkspaceHeader ? (
@@ -167,8 +162,16 @@ export function LocalPrograms({ scope, link, groups, agent, query }: Props) {
                             </div>
                           ) : null}
                           {group.failed ? (
-                            <p role="alert" className="px-4 py-3 text-xs text-destructive">
-                              {labels(t).failed}
+                            <p
+                              role="alert"
+                              className="flex items-center gap-2 px-4 py-3 text-xs text-destructive"
+                            >
+                              {t('investment.programs.linkFailed', 'Could not load programs.')}
+                              {group.retry && (
+                                <Button variant="outline" size="xs" onClick={group.retry}>
+                                  {t('investment.programs.tryAgain', 'Try again')}
+                                </Button>
+                              )}
                             </p>
                           ) : null}
                           <ProgramTargetNames

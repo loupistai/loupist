@@ -23,16 +23,16 @@ import {
   dispatchAutomationReread,
   type AutomationDispatchResult
 } from '../hosts/automation-row-action-dispatch'
-import { buildDraftPrecheck, buildDraftSchedule, draftEdits } from './automation-draft-model'
+import {
+  buildDraftPrecheck,
+  buildDraftSchedule,
+  draftEdits,
+  projectSchedulePatch
+} from './automation-draft-model'
 import { buildAutomationRunContextForRepo } from './automation-run-context'
 import { resolveAutomationSetupDecisionForSave } from './automation-setup-decision'
 import { confirmAutomationSaveSetup } from './automation-setup-review'
-import {
-  createAutomationOnDestination,
-  moveAutomationToDestination,
-  resolveAutomationEditDestination,
-  saveExistingAutomation
-} from './automation-orca-save-operations'
+import * as operations from './automation-orca-save-operations'
 import type { AutomationSaveContext } from './automation-save-context'
 import { completeAutomationSave } from './automation-save-completion'
 
@@ -214,10 +214,10 @@ export async function saveOrcaAutomation(
       : {}),
     ...(edited('missedRunGraceMinutes') ? { missedRunGraceMinutes } : {})
   }
-  if (!currentAutomation || (scheduleEdited && currentAutomation.rrule !== rrule)) {
-    updates.rrule = rrule
-    updates.dtstart = time.now
-  }
+  Object.assign(
+    updates,
+    projectSchedulePatch(draft.eventsOnly, currentAutomation, rrule, scheduleEdited, time.now)
+  )
   const createInput: AutomationCreateInput = automationCopyLaunchSetup(currentAutomation, updates, {
     name: currentAutomation ? currentAutomation.name : draft.name,
     prompt: currentAutomation ? currentAutomation.prompt : draft.prompt,
@@ -243,7 +243,7 @@ export async function saveOrcaAutomation(
     ...updates
   })
 
-  const destinationResult = resolveAutomationEditDestination({
+  const destinationResult = operations.resolveAutomationEditDestination({
     currentAutomation,
     editingAutomationId,
     editingDestination,
@@ -263,7 +263,7 @@ export async function saveOrcaAutomation(
   let saved: AutomationDispatchResult<Automation>
   let originalRemoved = true
   if (moveTarget) {
-    const moved = await moveAutomationToDestination(
+    const moved = await operations.moveAutomationToDestination(
       {
         automationDispatchContext,
         editingRowKey,
@@ -283,7 +283,7 @@ export async function saveOrcaAutomation(
     saved = moved.saved
     originalRemoved = moved.originalRemoved
   } else if (editingAutomationId !== null) {
-    saved = await saveExistingAutomation(
+    saved = await operations.saveExistingAutomation(
       context,
       editingAutomationId,
       currentAutomation,
@@ -293,7 +293,7 @@ export async function saveOrcaAutomation(
       editingRowKey
     )
   } else {
-    saved = await createAutomationOnDestination(
+    saved = await operations.createAutomationOnDestination(
       createCheck!.destination.authority,
       createInput,
       createCheck!.destination,

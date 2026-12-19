@@ -125,6 +125,7 @@ export class LiveQuotes {
       !feed?.quote ||
       feed.synthetic ||
       feed.reconnecting ||
+      feed.recovering ||
       state.sample ||
       state.source === replaySource
     ) {
@@ -135,7 +136,7 @@ export class LiveQuotes {
     }
     this.charts.set(id, {
       quote: { ...feed.quote, source: 'chart' },
-      expires: feed.received + 30000
+      expires: (feed.pricedAt ?? feed.received) + 30000
     })
     this.publish()
   }

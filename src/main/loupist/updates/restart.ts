@@ -57,7 +57,10 @@ export async function restartForMacUpdate(
     await confirmReady()
     // Squirrel can install on any later quit once staging submits the ShipIt job.
     await update.stage(
-      () => handoff('requested'),
+      async () => {
+        await handoff('requested')
+        await confirmReady()
+      },
       () => {
         submitted = true
       }

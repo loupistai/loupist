@@ -362,3 +362,34 @@ it('migrates colliding project books once without merging positions, stream rece
     ]
   })
 })
+
+it('keeps the latest full account when empty or older snapshots arrive after a price change', async () => {
+  const holdings = Array.from({ length: 1025 }, (_, index) => row(String(index)))
+  const initial = run('stream', { frame: { ...first, holdings } })
+  expect(initial).toMatchObject({ status: 'committed', revision: 1 })
+  const newer = {
+    ...header,
+    kind: 'delta',
+    baseRevision: 1,
+    seq: 2,
+    observedUs: 43,
+    upserts: [{ ...row('0'), quote: { price: 7 } }],
+    removed: []
+  }
+  expect(run('stream', { frame: newer })).toMatchObject({ status: 'committed', revision: 1 })
+  const stale = { ...first, baseRevision: 1, seq: 3 }
+  expect(() => run('stream', { frame: { ...stale, observedUs: 44, holdings: [] } })).toThrow(
+    'empty_snapshot_requires_explicit_removals'
+  )
+  expect(run('stream', { frame: { ...stale, holdings: [row('0')] } })).toMatchObject({
+    status: 'resnapshot_required',
+    reason: 'timestamp_regression'
+  })
+  await reopen()
+  const snapshot = run('list')
+  if (!('books' in snapshot)) {
+    throw new Error('missing book')
+  }
+  expect(snapshot.books[0].positions).toHaveLength(1025)
+  expect(snapshot.books[0].positions[0].quote?.price).toBe(7)
+})

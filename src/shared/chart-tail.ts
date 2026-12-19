@@ -18,6 +18,9 @@ export function applyChartTail(
     return
   }
   const { feed, revision, coverage, from, baseRevision } = tail
+  if (tail.signalLinks) {
+    state = { ...state, signalLinks: tail.signalLinks }
+  }
   if (summary) {
     state = { ...state, mode: summary.mode, updatedAt: summary.updatedAt }
   }

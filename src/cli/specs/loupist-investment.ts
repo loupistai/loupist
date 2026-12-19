@@ -72,7 +72,7 @@ export const chartFlags = {
   clear: [],
   'read-selection': ['revision'],
   load: ['tf', 'source', 'symbol', 'mode'],
-  stream: ['stream-id', 'seq', 'tf']
+  stream: ['stream-id', 'seq', 'tf', 'targets']
 }
 const patchFlags = ['params', 'styles', 'label', 'visible', 'timeframes']
 export const studyCommands = [
@@ -209,7 +209,7 @@ const chartHelp: Record<string, string> = {
 
 function chart(action: string, extra: string[]): CommandSpec {
   const values = ['workspace', 'object', ...extra]
-  const booleanFlags = action === 'load' ? ['synthetic'] : []
+  const booleanFlags = action === 'load' ? ['synthetic'] : action === 'stream' ? ['recovery'] : []
   return {
     path: ['chart', action],
     summary:
@@ -224,16 +224,20 @@ function chart(action: string, extra: string[]): CommandSpec {
     usage: [
       'loupist chart',
       action,
-      action !== 'list' && '--object <id>',
+      action !== 'list' && action !== 'stream' && '--object <id>',
       action === 'load' && '[--synthetic]',
-      ...(action === 'indicator'
-        ? ['(--add <study> | --remove <study>)']
-        : extra.map((f) =>
-            ['stream-id', 'points', 'kind', 'source'].includes(f) ||
-            ['timeframe', 'rename', 'delete', 'mode'].includes(action)
-              ? `--${f} <value>`
-              : `[--${f} <value>]`
-          )),
+      ...(action === 'stream'
+        ? [
+            '(--object <id> --stream-id <value> [--seq <n>] [--tf <interval>] [--recovery] | --targets <json>)'
+          ]
+        : action === 'indicator'
+          ? ['(--add <study> | --remove <study>)']
+          : extra.map((f) =>
+              ['stream-id', 'points', 'kind', 'source'].includes(f) ||
+              ['timeframe', 'rename', 'delete', 'mode'].includes(action)
+                ? `--${f} <value>`
+                : `[--${f} <value>]`
+            )),
       '[--workspace <id>] [--json]'
     ]
       .filter(Boolean)
@@ -241,6 +245,9 @@ function chart(action: string, extra: string[]): CommandSpec {
     notes: [
       ...(action === 'stream'
         ? [
+            'Use --recovery while backfilling to summarize completed signals without starting automations.',
+            'Use --targets with a JSON map such as {"btc":{"chart":"btc","streamId":"prices","tf":"1m"},"cash":{"book":"demo","streamId":"account","marksOnly":true}}. Each line supplies target and either seq plus frames (optional recovery) or frame (portfolio.v1).',
+            'Each destination has its own queue. Match replies by target and row. Check ok and result.status, retry busy rows in order and verify uncertain results before resuming. Account changes require marksOnly set to false.',
             'Pass --tf to choose a stored resolution on the first frame and guard it on later frames. Start at 1. Backfill missing bars and resume at feed.seq + 1 after chart read-selection. Use exponential backoff on disconnect.'
           ]
         : []),

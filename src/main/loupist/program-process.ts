@@ -1,8 +1,8 @@
-import { indirectFiles, hashPath } from './program-inputs'
+import { indirectFiles, hashPath, scriptInvocation } from './program-inputs'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
-import { basename, dirname, join, delimiter, isAbsolute, relative, resolve, sep } from 'node:path'
+import { basename, isAbsolute, relative, resolve, sep } from 'node:path'
 import { spawnProcess } from '@orca/process-host'
 import { createPosixGroupTermination } from '@orca/process-host/posix-group-termination'
 import { parseShellArgs } from '../../shared/shell-args'
@@ -13,56 +13,11 @@ import {
 } from '../../shared/shell/launch/cli-runtime-pairing-inputs'
 import { windowsJobObjectApi } from '../windows/windows-job-object'
 import { spawnSuspendedChildInJob } from '../windows/windows-job-suspended-child'
-import { getAppEnvironment, hasAppEnvironment } from '../../shared/app-lifecycle/app-environment'
-import { getBundledLauncherPath } from '../cli/packaged-assets/bundled-cli-launcher-path'
-import { DEV_COMMAND_NAME, DEV_LAUNCHER_DIR } from '../cli/installation/cli-install-constants'
+import { environment } from './program-environment'
 import type { Definition, ProgramRun } from '../../shared/rpc-contract/program-params'
+import { connectionReporter, type ProgramSession } from './program-connection'
 import { redactSecretLike } from '../../shared/crash-reporting/crash-report-redaction'
 import { requireThat } from './contract'
-
-function environment() {
-  const env: Record<string, string> = {}
-  for (const name of [
-    'HOME',
-    'USER',
-    'USERPROFILE',
-    'SystemRoot',
-    'ComSpec',
-    'PATHEXT',
-    'LOCALAPPDATA',
-    'APPDATA',
-    'TEMP',
-    'TMP',
-    'TMPDIR',
-    'LANG',
-    'LC_ALL',
-    'TZ',
-    'ORCA_BACKGROUND_LAUNCH'
-  ]) {
-    const value = process.env[name]
-    if (value) {
-      env[name] = value
-    }
-  }
-  env.PATH = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute).join(delimiter)
-  if (hasAppEnvironment()) {
-    const app = getAppEnvironment()
-    const launcher =
-      app.getCliLauncherPath?.() ??
-      (app.isPackaged()
-        ? getBundledLauncherPath(process.platform, process.resourcesPath)
-        : join(
-            app.getPath('userData'),
-            ...DEV_LAUNCHER_DIR,
-            process.platform === 'win32' ? `${DEV_COMMAND_NAME}.cmd` : DEV_COMMAND_NAME
-          ))
-    if (launcher) {
-      env.LOUPIST_CLI_COMMAND = launcher
-      env.PATH = [dirname(launcher), env.PATH].filter(Boolean).join(delimiter)
-    }
-  }
-  return env
-}
 
 function within(root: string, path: string) {
   const part = relative(root, path)
@@ -123,11 +78,16 @@ export async function programTarget(workspace: string, p: Definition, approve: b
   const cwd = await realpath(resolve(workspace, p.cwd))
   requireThat(within(root, cwd) && (await stat(cwd)).isDirectory(), 'invalid_directory')
   const hash = createHash('sha256').update(JSON.stringify([cwd, p.command, p.args]))
+  if (p.connection) {
+    hash.update(JSON.stringify(p.connection))
+  }
   const files = new Set<string>()
   let file: string | undefined
   const commandPath =
     p.command.includes('/') || (process.platform === 'win32' && /[\\:]/.test(p.command))
-  const indirect = indirectFiles(cwd, root, p)
+  const invocation = scriptInvocation(p)
+  const indirect = indirectFiles(cwd, root, p, invocation?.module)
+  let script: string | undefined
   const candidates = [...programArguments(p), ...indirect]
   if (!commandPath) {
     await hashPath(hash, p, environment().PATH)
@@ -139,7 +99,9 @@ export async function programTarget(workspace: string, p: Definition, approve: b
   for (const [index, raw] of candidates.entries()) {
     const command = commandPath && index === 0
     const arg =
-      !command && raw.startsWith('-') && raw.includes('=') ? raw.slice(raw.indexOf('=') + 1) : raw
+      !command && raw !== invocation?.script && raw.startsWith('-') && raw.includes('=')
+        ? raw.slice(raw.indexOf('=') + 1)
+        : raw
     if (!arg) {
       continue
     }
@@ -168,6 +130,9 @@ export async function programTarget(workspace: string, p: Definition, approve: b
     }
     requireThat(within(root, target), 'invalid_script')
     files.add(path)
+    if (!command && raw === invocation?.script) {
+      script = target
+    }
     file ??= target
     if (!approve) {
       continue
@@ -189,16 +154,12 @@ export async function programTarget(workspace: string, p: Definition, approve: b
     }
   }
   const executable = basename(p.command)
-  const script = p.args[/^python[\d.]*(\.exe)?$/i.test(executable) && p.args[0] === '-u' ? 1 : 0]
+  file = script ?? file
   const canAutoStart = !!(
     file &&
     !indirect.length &&
     !shell.test(executable) &&
-    ((commandPath && within(root, resolve(cwd, p.command))) ||
-      (/^(node|python[\d.]*)(\.exe)?$/i.test(executable) &&
-        script &&
-        !script.startsWith('-') &&
-        (await realpath(resolve(cwd, script)).catch(() => undefined)) === file))
+    (invocation ? script : commandPath && within(root, resolve(cwd, p.command)))
   )
   return {
     cwd,
@@ -206,17 +167,26 @@ export async function programTarget(workspace: string, p: Definition, approve: b
     files,
     mutable: !commandPath || !canAutoStart,
     canAutoStart,
+    missingScript: !!invocation?.script && !script,
     digest: hash.digest('hex')
   }
 }
 
-function spawnProgram(p: Definition, cwd: string, workspace?: string) {
+function spawnProgram(p: Definition, cwd: string, workspace?: string, session?: ProgramSession) {
   const spec = { program: p.command, args: p.args, cwd, env: environment() }
   if (workspace) {
     spec.env.LOUPIST_WORKSPACE_ID = workspace
   }
+  if (session) {
+    spec.env.LOUPIST_PROGRAM_ACTION = session.action
+    spec.env.LOUPIST_PROGRAM_ID = session.id
+  }
   if (process.platform !== 'win32') {
-    const child = spawnProcess({ ...spec, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawnProcess({
+      ...spec,
+      detached: true,
+      stdio: [session?.data ? 'pipe' : 'ignore', 'pipe', 'pipe']
+    })
     return { child, ...createPosixGroupTermination(child, () => {}) }
   }
   // Assign before resume, so even a short-lived root cannot leave an unowned tree.
@@ -228,7 +198,9 @@ function spawnProgram(p: Definition, cwd: string, workspace?: string) {
     requireThat(started?.assigned, 'launch_failed')
     const { child } = started
     child.stdin?.on('error', () => {})
-    child.once('spawn', () => child.stdin?.end())
+    if (!session?.data) {
+      child.once('spawn', () => child.stdin?.end())
+    }
     return { child, stop: async () => api.terminateJob(job), close: () => {} }
   } catch (error) {
     api.terminateJob(job)
@@ -237,9 +209,15 @@ function spawnProgram(p: Definition, cwd: string, workspace?: string) {
 }
 
 const LOG_BYTES = 16384
-export function launch(p: Definition, cwd: string, workspace?: string) {
-  const tree = spawnProgram(p, cwd, workspace)
+export function launch(p: Definition, cwd: string, workspace?: string, session?: ProgramSession) {
+  const tree = spawnProgram(p, cwd, workspace, session)
   const { child } = tree
+  if (session) {
+    child.stdout?.on('data', connectionReporter(session))
+    if (session.data && child.stdout && child.stdin) {
+      session.data.attach(child.stdout, child.stdin)
+    }
+  }
   const ring = Buffer.alloc(LOG_BYTES)
   let cursor = 0
   let length = 0
@@ -261,10 +239,13 @@ export function launch(p: Definition, cwd: string, workspace?: string) {
       resolve()
     })
     for (const stream of [child.stdout, child.stderr]) {
-      stream?.on('data', append)
+      if (stream !== child.stdout || !p.connection?.writes) {
+        stream?.on('data', append)
+      }
       stream?.on('error', () => void stop())
     }
   }).then(async () => {
+    await session?.data?.close()
     if (cleanup) {
       requireThat(await cleanup, 'termination_failed')
     }
@@ -291,5 +272,5 @@ export function launch(p: Definition, cwd: string, workspace?: string) {
       ...(finished ? { ended: Date.now(), exitCode: child.exitCode, signal: child.signalCode } : {})
     }
   }
-  return { snapshot, done, stop }
+  return { snapshot, done, stop, pid: child.pid }
 }

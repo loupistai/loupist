@@ -24,7 +24,12 @@ export function inWorkspace(a: Automation, scope: Context) {
     : !host.startsWith('ssh:')
 }
 
-export type ProgramGroup = { workspace: string; items?: Program[]; failed?: boolean }
+export type ProgramGroup = {
+  workspace: string
+  items?: Program[]
+  failed?: boolean
+  retry?: () => void
+}
 export function usePrograms(active?: string, all = false) {
   const [snapshot, set] = useState<{ active?: string; all: boolean; groups: ProgramGroup[] }>()
   useEffect(() => {
@@ -43,22 +48,30 @@ export function usePrograms(active?: string, all = false) {
       if (groups.get(workspace) !== group) {
         return
       }
-      groups.set(workspace, { workspace, items, failed: items === undefined })
-      if (workspace !== active && !items?.length) {
+      groups.set(workspace, {
+        workspace,
+        items,
+        failed: items === undefined,
+        retry: () => void refresh(workspace)
+      })
+      if (workspace !== active && items?.length === 0) {
         groups.delete(workspace)
       }
       set({ active, all, groups: [...groups.values()] })
     }
     async function load() {
       const id = ++request.version
-      const others = all ? await api!.programWorkspaces().catch(() => []) : []
+      const others = all ? await api!.programWorkspaces().catch(() => undefined) : []
       if (id !== request.version) {
         return
       }
-      const keys = new Set(active ? [active, ...others] : others)
+      const keys = new Set(active ? [active, ...(others ?? [])] : others)
       groups.clear()
+      if (!others) {
+        groups.set('', { workspace: '', failed: true, retry: () => void load() })
+      }
       if (!keys.size) {
-        set({ active, all, groups: [] })
+        set({ active, all, groups: [...groups.values()] })
       }
       for (const workspace of keys) {
         void refresh(workspace)

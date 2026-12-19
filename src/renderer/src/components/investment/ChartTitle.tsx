@@ -1,7 +1,6 @@
-import { ArrowUpRight, Copy, FileSpreadsheet } from 'lucide-react'
+import { Copy, FileSpreadsheet } from 'lucide-react'
 import { useEffect, useMemo, useRef } from 'react'
 import { useAppStore } from '@/store'
-import { cn } from '@/lib/class-names'
 import { toast } from 'sonner'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import type { BoundChart, ChartView } from '../../../../shared/chart'
@@ -9,8 +8,9 @@ import { watchChartId } from '../../../../shared/watch-listing'
 import { Button } from '../ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { isChartReplay } from '../../../../shared/chart-sample'
-import { openWorkspaceAutomations } from '../automations/open-workspace-automations'
-import { labels as programLabels } from '../automations/ProgramForm'
+import { LinkedPrograms } from '../automations/LinkedPrograms'
+import { ChartActivity } from './ChartActivity'
+import { formatWatchQuote } from './watch-quote-format'
 import { ChartActions } from './ChartActions'
 import { ChartModeTag } from './ChartModeTag'
 import { objectEntityId } from './workspace-object-ref'
@@ -27,8 +27,17 @@ function ChartTitle({ model, data }: { model: InvestmentModel; data: ChartView }
   const locale = useIntlLocale()
   const symbol = data.objectRef.id
   const watch = useProjectWatch(model.scope)
-  const entries = watch && typeof watch === 'object' ? watch.entries : model.assets
-  const entry = entries.find((item) => watchChartId(item) === symbol)
+  const entries = watch && typeof watch === 'object' ? watch.entries : undefined
+  const current = entries?.find((item) => watchChartId(item) === symbol)
+  const entry = entries ? current : model.assets.find((item) => watchChartId(item) === symbol)
+  const position =
+    !('id' in data) &&
+    !data.sample &&
+    !data.synthetic &&
+    data.mode === 'live' &&
+    current?.quote?.source === 'portfolio'
+      ? current.quote
+      : undefined
   const watched = entry && resolveWatchDisplay(entry.asset, locale, entry.id)
   const ticker = data.symbol ?? symbol
   const catalog = useMemo(() => lookupChartCatalogMeta(ticker, locale), [locale, ticker])
@@ -69,6 +78,14 @@ function ChartTitle({ model, data }: { model: InvestmentModel; data: ChartView }
       {listing && (
         <span className="max-w-32 shrink-0 truncate text-xs text-muted-foreground" title={listing}>
           {listing}
+        </span>
+      )}
+      {position && (
+        <span className="max-w-56 truncate text-xs text-muted-foreground">
+          {t('investment.chart.sourcePortfolio', 'Portfolio · {{price}} at {{time}}', {
+            price: formatWatchQuote(position, locale)?.priceText ?? '',
+            time: new Date(position.observedMs).toLocaleTimeString(locale)
+          })}
         </span>
       )}
       {name !== symbol && (
@@ -136,44 +153,18 @@ export function ChartHeader({
         ? 'Sample'
         : undefined
   const tag = <ChartModeTag mode={mode} feed={state.feed} />
-  const status = program?.programStatus
   const workspace = model.scope.workspace
   return (
     <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
       <ChartTitle model={model} data={data} />
       {!pinned && program?.programId ? (
-        <Button
-          variant="ghost"
-          size="toolbar"
-          className="max-w-full"
-          onClick={() =>
-            openWorkspaceAutomations({
-              page: 'list',
-              programs: { workspace, id: program.programId }
-            })
-          }
-        >
+        <LinkedPrograms scope={model.scope} target={{ kind: 'chart', id: state.objectRef.id }}>
           {tag}
-          <span className="truncate">
-            {t('investment.programs.title', 'My code')}
-            {status && (
-              <span
-                className={cn(
-                  status === 'error' && 'text-destructive',
-                  status === 'modified' && 'text-status-warning-text',
-                  status === 'running' && 'text-status-success'
-                )}
-              >
-                {' '}
-                · {programLabels(t)[status]}
-              </span>
-            )}
-          </span>
-          <ArrowUpRight className="size-3.5" />
-        </Button>
+        </LinkedPrograms>
       ) : (
         tag
       )}
+      {!pinned && !state.sample && <ChartActivity state={state} />}
       {rawStatus && (
         <span className="text-2xs text-muted-foreground">
           {pinned && isChartReplay(data)

@@ -14,6 +14,7 @@ export type LoupistUpdateState = {
   automatic?: boolean
   canInstall?: boolean
   dismissed?: boolean
+  restartDeferred?: 'waiting' | 'review'
 }
 
 export type LoupistUpdateCommand =

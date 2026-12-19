@@ -186,9 +186,10 @@ export async function deleteOwnedAutomation(
 
 export async function runOwnedAutomationNow(
   availability: AutomationActionAvailability,
-  id: string
+  id: string,
+  retryOfRunId?: string
 ): Promise<AutomationActionResult<AutomationRun>> {
-  return await attempt(availability, (owner) => runAutomationNowForOwner(owner, id))
+  return await attempt(availability, (owner) => runAutomationNowForOwner(owner, id, retryOfRunId))
 }
 
 /** Re-read edit data within its captured scope so a moved row cannot silently become another authority’s same-ID record. */

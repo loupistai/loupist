@@ -204,6 +204,7 @@ export const ChartParams = lazyZodSchema(() => {
       }),
       z.strictObject({
         action: z.literal('stream'),
+        recovery: z.boolean().optional(),
         tf: interval.optional(),
         seq: z.int().positive(),
         streamId: label,

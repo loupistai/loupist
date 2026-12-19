@@ -1,3 +1,4 @@
+import { getAutomationDefinitionOperations } from '../persistence/loading-store/automation-state/automation-persistence'
 import { closeTestStores, createStore, testState } from '../persistence/persistence-test-harness'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -167,6 +168,8 @@ describe('a run that never launches', () => {
 
   it('fails at the terminal start limit, names the step, alerts, and lets the next run launch', async () => {
     const { store, automation } = await storeWithAutomation()
+    const { state } = getAutomationDefinitionOperations(store)
+    state.automations = state.automations.map(({ overlap: _overlap, ...saved }) => saved)
     const launch = vi
       .fn<() => Promise<AutomationLaunch>>()
       .mockImplementationOnce(() => new Promise(() => {}))
@@ -266,6 +269,8 @@ describe('a run that never launches', () => {
   it('keeps at most one scheduled run queued behind one still starting', async () => {
     vi.setSystemTime(new Date('2026-11-30T09:59:00Z'))
     const { store, automation } = await storeWithAutomation()
+    const { state } = getAutomationDefinitionOperations(store)
+    state.automations = state.automations.map(({ overlap: _overlap, ...saved }) => saved)
     // Its setup script holds delivery, which is never timed.
     const launch = vi.fn(async () => ({
       workspaceId: 'r1::wt1',

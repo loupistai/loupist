@@ -1,0 +1,326 @@
+import { mkdtemp, readFile, rm, writeFile, rename } from 'node:fs/promises'
+import { join } from 'node:path'
+import { Worker } from 'node:worker_threads'
+import { build } from 'esbuild'
+import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { localPrograms } from './programs'
+import { programWriters } from './program-data'
+import { portfolio } from './portfolio/books'
+import { profileStorage, retireStorage } from './storage/client'
+import { workerDirectory } from './worker-directory.test-fixture'
+
+const root = workerDirectory('loupist-resume-')
+const current = () => true
+const selector = 'id:folder:resume'
+const definition = {
+  name: 'counter',
+  command: process.execPath,
+  args: ['count.cjs'],
+  kind: 'daemon' as const,
+  cwd: '.'
+}
+const source = "require('node:fs').appendFileSync('count','x');setInterval(()=>{},1000)"
+beforeAll(async () => {
+  await build({
+    entryPoints: {
+      worker: join(__dirname, 'storage/loupist-worker-entry.ts'),
+      database: join(__dirname, 'storage/database.ts')
+    },
+    outdir: root,
+    outExtension: { '.js': '.cjs' },
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    logLevel: 'silent'
+  })
+})
+afterAll(() => rm(root, { recursive: true, force: true }))
+
+async function setup(approve = async () => true) {
+  const cwd = await mkdtemp(join(root, 'profile-'))
+  const file = join(cwd, 'count.cjs')
+  await writeFile(file, source)
+  const owner = { cwd, workspace: selector, scope: 'a'.repeat(64), current }
+  const storage = () =>
+    profileStorage(
+      cwd,
+      () => new Worker(join(root, 'worker.cjs'), { workerData: { directory: cwd } })
+    )
+  const open = () =>
+    localPrograms(storage(), () => {}, approve, {
+      available: current,
+      login: async () => {},
+      backgroundOnly: () => false
+    })
+  let jobs = open()
+  const [row] = await jobs.request(owner, { program: 'register', selector, definition })
+  const { id, revision } = row
+  const control = { selector, id, revision }
+  const close = async () => {
+    await jobs.close()
+    await retireStorage(cwd)
+  }
+  return {
+    control,
+    owner,
+    file,
+    storage,
+    close,
+    restart: async () => {
+      await close()
+      jobs = open()
+      await jobs.restore(owner)
+    },
+    read: async () => (await jobs.request(owner, { program: 'show', selector, id }))[0],
+    count: () => readFile(join(cwd, 'count'), 'utf8'),
+    get jobs() {
+      return jobs
+    }
+  }
+}
+
+it('preserves a running approval on a link edit and keeps an explicit pause across two restores', async () => {
+  const s = await setup()
+  try {
+    const [started] = await s.jobs.control(
+      s.owner,
+      { ...s.control, program: 'enable-background' },
+      current
+    )
+    expect(await s.storage().programWorkspaces(current, true)).toEqual([selector])
+    await vi.waitFor(async () => expect(await s.count()).toBe('x'), { timeout: 5000 })
+    const [linked] = await s.jobs.request(s.owner, {
+      selector,
+      id: started.id,
+      program: 'edit',
+      expectedRevision: started.revision,
+      changes: { targets: [{ kind: 'chart', id: 'daily' }] }
+    })
+    await s.jobs.enterBackground()
+    expect(await s.read()).toMatchObject({
+      status: 'running',
+      autoStart: true,
+      last: { started: started.last!.started }
+    })
+    await s.jobs.control(
+      s.owner,
+      { ...s.control, revision: linked.revision, program: 'stop' },
+      current
+    )
+    await s.restart()
+    await s.restart()
+    expect(await s.read()).toMatchObject({ paused: true, status: 'stopped' })
+    expect(await s.count()).toBe('x')
+    expect(await s.storage().programWorkspaces(current, true)).toEqual([])
+  } finally {
+    await s.close()
+  }
+})
+
+it('does not let a late approval override a stop saved without a child', async () => {
+  const entered = Promise.withResolvers<void>()
+  const reply = Promise.withResolvers<boolean>()
+  const s = await setup(() => {
+    entered.resolve()
+    return reply.promise
+  })
+  try {
+    const pending = s.jobs.control(s.owner, { ...s.control, program: 'start-and-enable' }, current)
+    await entered.promise
+    await s.jobs.control(s.owner, { ...s.control, program: 'stop' }, current)
+    reply.resolve(true)
+    await expect(pending).rejects.toThrow('stale')
+    await s.restart()
+    expect(await s.read()).toMatchObject({ autoStart: false, status: 'stopped' })
+    expect((await s.read()).last).toBeUndefined()
+  } finally {
+    reply.resolve(false)
+    await s.close()
+  }
+})
+
+it('holds approval while a volume is unavailable and rechecks the bytes before resuming', async () => {
+  const s = await setup()
+  try {
+    await s.jobs.control(s.owner, { ...s.control, program: 'enable-auto-start' }, current)
+    await rename(s.file, `${s.file}.moved`)
+    await s.restart()
+    expect(await s.read()).toMatchObject({ autoStart: true, recovery: 'unavailable' })
+    await writeFile(s.file, `${source} `)
+    const retry = (await s.read()).next
+    expect(retry).toBeDefined()
+    await s.jobs.tick(retry)
+    expect(await s.read()).toMatchObject({ autoStart: false, status: 'modified' })
+    expect((await s.read()).last).toBeUndefined()
+  } finally {
+    await s.close()
+  }
+})
+
+it('reattaches to one managed server session and never repeats a stop with a missing reply', async () => {
+  const s = await setup()
+  try {
+    await writeFile(
+      s.file,
+      `
+      const { LOUPIST_PROGRAM_ACTION:action, LOUPIST_PROGRAM_ID:id } = process.env
+      require('node:fs').appendFileSync('count',action+' '+id+'\\n')
+      if (action!=='stop') {
+        console.log('LOUPIST_STATUS '+JSON.stringify({id,status:'connected'}))
+        setInterval(()=>{},1000)
+      }
+    `
+    )
+    const [linked] = await s.jobs.request(s.owner, {
+      program: 'edit',
+      id: s.control.id,
+      selector,
+      expectedRevision: s.control.revision,
+      changes: { connection: { location: 'server', management: 'managed', name: 'Synthetic' } }
+    })
+    const control = { ...s.control, revision: linked.revision }
+    const [started] = await s.jobs.control(
+      s.owner,
+      { ...control, program: 'start-and-enable' },
+      current
+    )
+    const id = started.remoteSession
+    expect(id).toBeTruthy()
+    const connected = () =>
+      vi.waitFor(async () => expect((await s.read()).connectionState?.status).toBe('connected'), {
+        timeout: 5000
+      })
+    await connected()
+    await s.restart()
+    await connected()
+    const [held] = await s.jobs.control(s.owner, { ...control, program: 'stop' }, current)
+    expect(held.recovery).toBe('unconfirmed')
+    await s.restart()
+    await s.restart()
+    expect(await s.count()).toBe(`start ${id}\nattach ${id}\nstop ${id}\n`)
+    expect((await s.read()).recovery).toBe('unconfirmed')
+    await s.jobs.control(
+      s.owner,
+      { ...control, revision: held.revision, program: 'start' },
+      current
+    )
+    await connected()
+    expect(await s.read()).toMatchObject({ paused: true, recovery: 'unconfirmed' })
+    await s.jobs.control(
+      s.owner,
+      { ...control, revision: held.revision, program: 'disconnect' },
+      current
+    )
+    await s.restart()
+    expect(await s.count()).toBe(`start ${id}\nattach ${id}\nstop ${id}\nattach ${id}\n`)
+  } finally {
+    await s.close()
+  }
+})
+
+it('keeps an unresolved launch marker across edits, removal and relaunch', async () => {
+  const s = await setup()
+  try {
+    const row = { family: 'programs' as const, scope: s.owner.scope }
+    const db = s.storage()
+    const record = await db.read(row, current)
+    const saved = JSON.parse(record.body!.toString())
+    saved.items[0].processId = 0
+    await db.write(row, record.version, Buffer.from(JSON.stringify(saved)), current)
+    await s.restart()
+    const expected = { selector, id: s.control.id, expectedRevision: s.control.revision }
+    await expect(
+      s.jobs.request(s.owner, { ...expected, program: 'edit', changes: { mode: 'data' } })
+    ).rejects.toThrow('unconfirmed')
+    await expect(s.jobs.request(s.owner, { ...expected, program: 'remove' })).rejects.toThrow(
+      'unconfirmed'
+    )
+    await expect(
+      s.jobs.control(s.owner, { ...s.control, program: 'start' }, current)
+    ).rejects.toThrow('unconfirmed')
+    expect(await s.read()).toMatchObject({ recovery: 'unconfirmed', pendingLaunch: true })
+    await s.jobs.control(s.owner, { ...s.control, program: 'confirm-stopped' }, current)
+    await s.restart()
+    expect(await s.read()).toMatchObject({
+      pendingLaunch: false,
+      status: 'stopped',
+      autoStart: false
+    })
+    expect((await s.read()).last).toBeUndefined()
+  } finally {
+    await s.close()
+  }
+})
+
+it('binds adapter writes to an approved account even if a different book is linked', async () => {
+  let approvals = 0
+  const s = await setup(async () => {
+    approvals++
+    return true
+  })
+  try {
+    const stream = programWriters((_scope, req, valid) =>
+      portfolio(
+        s.storage(),
+        'project',
+        req,
+        { current: valid, signal: new AbortController().signal },
+        () => {}
+      )
+    )
+    const owner = {
+      ...s.owner,
+      writes: stream({ ...s.owner, project: 'project', instance: undefined })
+    }
+    const writes = { account: { book: 'demo', streamId: 'demo-data', marksOnly: false } }
+    await writeFile(
+      s.file,
+      `
+      const {appendFileSync}=require('node:fs')
+      const input=require('node:readline').createInterface({input:process.stdin})
+      input.on('line',s=>appendFileSync('count',JSON.parse(s).status+' '))
+      process.stdout.write(Buffer.concat([Buffer.from('LOUPIST_DATA {"target":"account","frame":{"book":"'),Buffer.of(255),Buffer.from('"}}\\n')]))
+      for(const book of ['other','demo']) {
+        const frame={schema:'portfolio.v1',book,kind:'snapshot',complete:true,stream:'demo-data',seq:1,baseRevision:0,observedUs:10,holdings:[{positionId:'BTC',name:'BTC',unit:'coin',quantity:{value:'1',scale:0}}]}
+        console.log('LOUPIST_DATA '+JSON.stringify({target:'account',frame}))
+      }
+    `
+    )
+    const [draft] = await s.jobs.request(owner, {
+      program: 'edit',
+      id: s.control.id,
+      selector,
+      expectedRevision: s.control.revision,
+      changes: {
+        targets: [{ kind: 'portfolio', id: 'other' }],
+        connection: { name: 'Demo', location: 'local', management: 'independent', writes }
+      }
+    })
+    await s.jobs.control(
+      owner,
+      { ...s.control, revision: draft.revision, program: 'start' },
+      current
+    )
+    await vi.waitFor(async () => expect(await s.count()).toBe('rejected unconfirmed committed '), {
+      timeout: 5000
+    })
+    expect(approvals).toBe(1)
+    expect(() => owner.writes(writes, current)).toThrow('writer_busy')
+    const stored = await portfolio(
+      s.storage(),
+      'project',
+      { selector, action: 'list', requestId: 'read' },
+      { current, signal: new AbortController().signal },
+      () => {}
+    )
+    expect(stored).toMatchObject({ books: [{ book: 'demo', seq: 1 }] })
+    await s.jobs.control(
+      owner,
+      { ...s.control, revision: draft.revision, program: 'stop' },
+      current
+    )
+    await owner.writes(writes, current).close()
+  } finally {
+    await s.close()
+  }
+})

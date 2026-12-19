@@ -47,7 +47,7 @@ For a valuation-only writer, add `--marks-only` to either command (RPC `investme
 
 ## Wire format
 
-These synthetic lines assume a newly created book. The second line refreshes the valuation at revision 2. The third changes the quantity and creates revision 3. Replace the times and revisions. Use Unix microseconds for `observedUs`. Supply decimals as strings with matching fractional scale. Each frame allows at most 1 MiB and 1,024 changes, with at most 1,024 open positions per book.
+These synthetic lines assume a newly created book. The second line refreshes the valuation at revision 2. The third changes the quantity and creates revision 3. Replace the times and revisions. Use Unix microseconds for `observedUs`. Supply decimals as strings with matching fractional scale. Each assembled frame allows at most 2 MiB and 4,096 changes, with at most 4,096 open positions per book. For paged accounts use `portfolio stream` with `kind: "snapshot-page"`, one-based `page`, total `pages`, nonempty `holdings` and identical header, sequence and observation time across pages. Omit `complete` on pages. Hold deltas until the final receipt commits the full account. Do not send partial snapshots or clear an account on an empty response.
 
 ```jsonl
 {"schema":"portfolio.v1","book":"broker-b","stream":"broker-b-1","seq":1,"baseRevision":1,"observedUs":1700000000000000,"kind":"snapshot","complete":true,"holdings":[{"positionId":"p1","name":"Example","unit":"shares","quantity":{"value":"2.50","scale":2},"currency":"USD"}]}

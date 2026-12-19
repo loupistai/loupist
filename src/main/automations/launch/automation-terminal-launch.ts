@@ -174,7 +174,7 @@ export async function launchAutomationTerminalAgent(
         return runtime.deliverStartupFollowup(
           handle,
           { agent, prompt: prompt.text },
-          { terminalCreation, signal: gate.signal }
+          { terminalCreation, signal: gate.signal, assertBeforePromptWrite: gate.check }
         )
       }
     }

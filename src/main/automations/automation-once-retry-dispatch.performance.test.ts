@@ -141,7 +141,11 @@ describe('retried one-time bot event wait dispatch isolation (STA-25465)', () =>
       terminalLauncher: {
         launch: vi.fn(async () => {
           scheduledLaunches += 1
-          return { workspaceId: 'r1::wt1', terminalSessionId: `tab-${scheduledLaunches}` }
+          return {
+            workspaceId: 'r1::wt1',
+            terminalSessionId: `tab-${scheduledLaunches}`,
+            completion: Promise.resolve({ status: 'completed' as const })
+          }
         }),
         available: () => true
       },
@@ -215,7 +219,11 @@ describe('retried one-time bot event wait dispatch isolation (STA-25465)', () =>
       terminalLauncher: {
         launch: vi.fn(async () => {
           scheduledLaunches += 1
-          return { workspaceId: 'r1::wt1', terminalSessionId: `tab-${scheduledLaunches}` }
+          return {
+            workspaceId: 'r1::wt1',
+            terminalSessionId: `tab-${scheduledLaunches}`,
+            completion: Promise.resolve({ status: 'completed' as const })
+          }
         }),
         available: () => true
       },

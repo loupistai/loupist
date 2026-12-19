@@ -238,10 +238,7 @@ export function AddProgramDialog({
         <DialogHeader>
           <DialogTitle size="compact">{t('investment.programs.add', 'Add code')}</DialogTitle>
           <DialogDescription size="compact">
-            {t(
-              'investment.programs.hint',
-              'Runs locally while the app is open. Review code before starting.'
-            )}
+            {t('investment.programs.hint', 'Review the code and choose when it runs.')}
           </DialogDescription>
           {workspaceName ? (
             <div className="pt-1">

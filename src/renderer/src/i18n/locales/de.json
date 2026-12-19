@@ -21090,7 +21090,6 @@
           "5ad314118e": "Sitzung"
         },
         "AutomationsPage": {
-          "295698292f": "Erneut ausführen",
           "0e110a3469": "Ausführungen",
           "15e0bfb13b": "Löschen",
           "f4612e3f78": "Bearbeiten",
@@ -29232,13 +29231,9 @@
     "confirm": "Stoppen und beenden",
     "cancel": "Abbrechen",
     "title": "Vollständig beenden",
-    "message": "Alle Terminal-Sitzungen stoppen und Orca beenden?",
-    "detail": "Orca schließt alle Terminal-Tabs und stoppt ihre Sitzungen, einschließlich der in Terminals laufenden Agenten, und beendet sich dann. Beim normalen Beenden laufen die Sitzungen weiter, sodass Orca beim nächsten Start die Verbindung wiederherstellt. Terminal-Sitzungen auf entfernten Hosts laufen dort möglicherweise weiter. Nicht gespeicherte Arbeit in Terminals geht verloren, und die geschlossenen Tabs werden beim nächsten Start nicht wiederhergestellt. Dies kann nicht rückgängig gemacht werden.",
     "failed": "Nicht alle Terminal-Sitzungen konnten gestoppt werden, daher blieb Orca geöffnet.",
     "stopping": "Terminal-Sitzungen werden gestoppt, anschließend wird Orca beendet…",
-    "ok": "OK",
-    "unavailableMessage": "Orca kann derzeit nicht alle Terminal-Sitzungen stoppen.",
-    "unavailableDetail": "Es wurde nichts gestoppt. Erneut versuchen, sobald die Terminals geöffnet sind. Wenn ein Terminal meldet, dass es in einer neueren Version von Orca geöffnet wurde, das Terminal zuerst erneut öffnen. Wenn die Terminals bereits geöffnet sind, Orca beenden und erneut öffnen, anschließend erneut versuchen."
+    "ok": "OK"
   },
   "keybindings": {
     "title": {

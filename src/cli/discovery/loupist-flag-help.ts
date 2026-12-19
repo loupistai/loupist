@@ -21,6 +21,8 @@ const PROGRAM_FLAG_HELP: Record<string, string> = {
   'expected-revision': '--expected-revision <uuid> Current revision from program show',
   command: '--command <executable> Local executable, such as python3 or node',
   targets: '--targets <json>        Array of chart or portfolio targets with kind and id',
+  connection:
+    '--connection <json>    Adapter location, management, name and optional staleAfterSeconds',
   args: '--args <json>          JSON array of literal string arguments',
   kind: '--kind <kind>          daemon or scheduled',
   mode: '--mode <label>         paper, live, data or research (label only)',

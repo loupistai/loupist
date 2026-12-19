@@ -1,3 +1,4 @@
+import { formatListItemSelector, formatOwnerSelector } from './automation-host-label'
 // Use authority-projected owners: stored target fields survive host removal and re-registration.
 
 import type { Automation } from '../../shared/automations/automation-definition'
@@ -7,7 +8,7 @@ import type { AutomationOwnerPrecondition } from '../../shared/automations/owner
 import { getAutomationLegacyRepoId } from '../../shared/automations/history/automation-run-identity'
 import { formatAutomationPrecheckTimeout } from '../../shared/automations/launch/automation-precheck'
 import { formatAutomationSchedule } from '../../shared/automations/scheduling/automation-schedules'
-import { hasAutomationSchedule } from '../../shared/automation-event-triggers'
+import { chartSignalOnly, hasAutomationSchedule } from '../../shared/automation-event-triggers'
 import {
   describeAutomationEventTrigger,
   formatAutomationEventTrigger
@@ -46,9 +47,16 @@ export type AutomationShowPayload = {
 
 /** An event-only automation stores a placeholder schedule so older Orcas never run it; JSON shows none. */
 export function automationJson(automation: Automation) {
+  const { requestReceipts: _requests, ...visible } = automation
   return hasAutomationSchedule(automation)
-    ? automation
-    : { ...automation, rrule: null, dtstart: null, nextRunAt: null }
+    ? visible
+    : {
+        ...visible,
+        ...(chartSignalOnly(automation) ? { chartSignalOnly: true } : {}),
+        rrule: null,
+        dtstart: null,
+        nextRunAt: null
+      }
 }
 
 /** printResult for automation payloads, whose JSON shows an event-only automation with no schedule. */
@@ -95,6 +103,9 @@ function formatWhen(automation: Automation): string {
   if (automation.once) {
     return `${formatOnce(automation)}${events.length > 0 ? `: ${events.join('; ')}` : ''}`
   }
+  if (chartSignalOnly(automation)) {
+    return 'chart signal only'
+  }
   if (!hasAutomationSchedule(automation)) {
     return events.length > 0 ? `runs on events: ${events.join('; ')}` : 'never runs'
   }
@@ -122,23 +133,6 @@ function formatRunsInChat(automation: Automation): string | null {
   return chat
     ? `runs in: ${BOT_CHAT_ID_PREFIX}${chat.sessionId}${chat.title ? `  ${JSON.stringify(chat.title)}` : ''}`
     : null
-}
-
-const ORPHAN_HOST_LABEL = 'orphan (no host can run this automation)'
-
-function formatOwnerSelector(selector: AutomationOwnerPrecondition['selector']): string {
-  if (selector.kind === 'ssh') {
-    return `ssh:${selector.targetId} (generation ${selector.targetGeneration})`
-  }
-  return selector.kind === 'orphan' ? ORPHAN_HOST_LABEL : 'self'
-}
-
-function formatListItemSelector(item: AutomationListItem): string {
-  const selector = item.selector
-  if (selector.kind === 'ssh') {
-    return `ssh:${selector.targetId} (generation ${selector.targetGeneration})`
-  }
-  return selector.kind === 'orphan' ? `orphan — ${selector.issue}` : 'self'
 }
 
 export function formatAutomationList(result: AutomationListPayload): string {
@@ -192,7 +186,9 @@ export function formatAutomationShow(result: AutomationShowPayload): string {
     ...(automation.once ? [`once: ${formatOnce(automation)}`] : []),
     ...(hasAutomationSchedule(automation)
       ? [`schedule: ${formatAutomationSchedule(automation.rrule)}`, `rrule: ${automation.rrule}`]
-      : [`schedule: none${automation.on?.length ? ' (runs on events)' : ''}`]),
+      : chartSignalOnly(automation)
+        ? ['schedule: chart signal only']
+        : [`schedule: none${automation.on?.length ? ' (runs on events)' : ''}`]),
     // The --on value to keep it, then what it means.
     ...(automation.on ?? []).map(
       (trigger) =>

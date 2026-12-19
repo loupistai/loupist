@@ -9,6 +9,7 @@ import { macRestart } from './mac-restart'
 import { updatePreferences } from './preferences'
 import { parseRelease } from './release'
 import { LoupistUpdates } from './service'
+import { createProgramMode } from '../program-mode'
 
 const assets = [
   'SHA256SUMS',
@@ -321,4 +322,42 @@ it('keeps a verified offer offline and lets a manual refresh supersede it while 
     dismissed: false,
     automatic: false
   })
+})
+
+it('defers before staging and never carries restart consent across a process restart', async () => {
+  const mode = createProgramMode()
+  const unregister = mode.registerAutomations(() => true)
+  let installed = 0
+  const installation = {
+    download: async () => ({
+      stage: async () => {},
+      quitAndInstall: () => {
+        installed++
+      }
+    }),
+    captureApproval: () => () => true,
+    restart: async (update: { quitAndInstall(): void }) => update.quitAndInstall()
+  }
+  try {
+    const session = await create('mac', installation)
+    await session.command('check')
+    await session.command('download', '0.3.3')
+    await session.command('restart', '0.3.3')
+    expect(session.snapshot().restartDeferred).toBe('waiting')
+    expect((await updatePreferences(home)).deferred).toEqual({
+      version: '0.3.3',
+      reason: 'active-work'
+    })
+    session.stop()
+    unregister()
+    const reopened = await create('mac', installation)
+    await reopened.command('check')
+    expect(reopened.snapshot().restartDeferred).toBe('review')
+    expect(installed).toBe(0)
+    await reopened.command('download', '0.3.3')
+    await reopened.command('restart', '0.3.3')
+    expect(installed).toBe(1)
+  } finally {
+    unregister()
+  }
 })

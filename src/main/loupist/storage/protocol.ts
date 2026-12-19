@@ -41,7 +41,7 @@ export type BooksResult = {
 }
 export type Operation =
   | { op: 'lens'; work: LensWork }
-  | { op: 'programWorkspaces' }
+  | { op: 'programWorkspaces'; backgroundOnly?: boolean }
   | { op: 'watchCharts'; scope: string; ids: string[] }
   | BooksOperation
   | { op: 'close' }

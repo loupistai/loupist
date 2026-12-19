@@ -1,10 +1,10 @@
-import type { ChartSignalLink } from '../../shared/chart'
+import { bucket, type ChartResult, type ChartSignalLink } from '../../shared/chart'
 import type { ChartCommand } from '../../shared/rpc-contract/chart-params'
 import { view } from './chart-commands'
 import type { StoredChart } from './chart-drawings'
 import type { Actor } from './chart-layout'
 import { checkedScriptRows } from './chart-script-run'
-import { requireThat } from './contract'
+import { key, requireThat } from './contract'
 
 function linkSignal(
   next: StoredChart,
@@ -28,6 +28,7 @@ function linkSignal(
     )
     links.push({
       ...signal,
+      generation: next.cursor + 1,
       studyId: id,
       versionHash: study.origin.versionHash,
       tf: next.tf,
@@ -40,11 +41,12 @@ function linkSignal(
 
 // Persist the watermark with the bars, before offering a wake to the desktop.
 export function advanceChartSignals(
+  scope: string,
   previous: StoredChart,
   next: StoredChart,
   command: ChartCommand,
   author: Actor
-): string[] | undefined {
+): ChartResult['signals'] {
   if (next === previous) {
     return
   }
@@ -66,41 +68,109 @@ export function advanceChartSignals(
     )
   }
   const streaming = command.action === 'stream'
-  if (
-    next.sample ||
-    (streaming
-      ? view(previous, next.resolution).bars.at(-1)?.timestamp === next.bars.at(-1)?.timestamp
-      : command.action !== 'load' || next.mode !== 'batch')
-  ) {
+  if (next.sample || (!streaming && command.action !== 'load')) {
+    return
+  }
+  if (streaming && previous.bars.at(-1)?.timestamp === next.bars.at(-1)?.timestamp) {
     return
   }
   const incoming = command.action === 'load' ? command.tf : next.resolution
-  const wake = new Set<string>()
+  const groups = new Map<string, ChartSignalLink[]>()
   next.signalLinks = next.signalLinks.map((link): ChartSignalLink => {
     const display = view(next, link.tf)
-    if (display.synthetic || display.resolution !== incoming) {
+    const original = view(previous, link.tf)
+    if (
+      display.source !== original.source ||
+      display.symbol !== original.symbol ||
+      display.synthetic
+    ) {
+      return { ...link, blocked: true }
+    }
+    if (link.blocked || display.resolution !== incoming) {
       return link
     }
-    const index = display.bars.length - (streaming ? 2 : 1)
-    const through = display.bars[index]?.timestamp
+    const { bars } = display
+    if (!streaming && next.mode === 'live') {
+      link = { ...link, restoredThrough: bars.at(-1)?.timestamp }
+    }
+    const end = bars.length - (streaming || next.mode === 'live' ? 2 : 1)
+    const through = bars[end]?.timestamp
     if (through === undefined || through <= link.through) {
       return link
     }
     const study = next.studies.find((s) => s.id === link.studyId)
+    const advanced: ChartSignalLink = { ...link, through }
     if (study?.origin.kind === 'script' && study.origin.versionHash === link.versionHash) {
       try {
-        const rows = checkedScriptRows(study, display.bars)
-        const active = !!rows[index][link.key]
-        const prior = index > 0 ? !!rows[index - 1][link.key] : link.active
-        if (active && !prior) {
-          wake.add(link.automationId)
+        const rows = checkedScriptRows(study, bars)
+        const restored = streaming ? next.feed?.recoveredThrough : undefined
+        const lastRecovered = Math.max(
+          link.restoredThrough ?? -1,
+          restored === undefined ? -1 : bucket(restored, link.tf)
+        )
+        let from = end
+        while (from > 0 && bars[from - 1].timestamp > link.through) {
+          from--
         }
-        return { ...link, through, active }
+        let prior = from > 0 ? !!rows[from - 1][link.key] : link.active
+        for (let index = from; index <= end; index++) {
+          const at = bars[index].timestamp
+          const active = !!rows[index][link.key]
+          const previousAt = bars[index - 1]?.timestamp ?? link.through
+          const lateClose = streaming && bucket(bars[index + 1].timestamp - 1, link.tf) !== at
+          if (lateClose) {
+            advanced.unresolvedThrough = at
+          }
+          if (bucket(at - 1, link.tf) !== previousAt && streaming) {
+            advanced.unresolvedThrough = at
+          } else if (active && !prior) {
+            if (
+              lateClose ||
+              index !== end ||
+              (streaming ? at <= lastRecovered || from !== end : next.mode !== 'batch')
+            ) {
+              advanced.missed = (advanced.missed ?? 0) + 1
+              advanced.lastMissed = at
+            } else {
+              const group = groups.get(link.automationId) ?? []
+              group.push(advanced)
+              groups.set(link.automationId, group)
+            }
+          }
+          prior = active
+        }
+        advanced.active = prior
+        return advanced
       } catch {
-        // A study error must not reject market data or replay on the next correction.
+        // Don't replay an indeterminate edge on a later correction.
       }
     }
-    return { ...link, through }
+    return { ...link, through, unresolvedThrough: through }
   })
-  return wake.size ? [...wake] : undefined
+
+  if (!groups.size) {
+    return
+  }
+  return Array.from(groups, ([automationId, links]) => {
+    const members = links
+      .map(({ generation, studyId, versionHash, key, tf, through }) =>
+        JSON.stringify([generation, studyId, versionHash, key, tf, through, view(next, tf).source])
+      )
+      .sort()
+    const signalId = key(
+      'chart-signal',
+      scope,
+      next.objectRef.id,
+      next.symbol,
+      automationId,
+      members
+    )
+    for (const link of links) {
+      if (link.lastWake) {
+        link.earlierWakes = [link.lastWake, ...(link.earlierWakes ?? [])].slice(0, 7)
+      }
+      link.lastWake = { signalId, at: link.through }
+    }
+    return { automationId, signalId }
+  })
 }
