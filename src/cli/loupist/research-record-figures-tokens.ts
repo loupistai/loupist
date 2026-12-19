@@ -1,5 +1,10 @@
 import { matchCurrencyAtEnd, scanTokenSuffix } from './research-record-figures-suffix'
-import { COMMA_DECIMAL_LANGS, canonicalDecimal } from './research-record-figures-tables'
+import {
+  COMMA_DECIMAL_LANGS,
+  SYMBOL_PREFIX_CHARS,
+  canonicalDecimal,
+  isRateTokenUnit
+} from './research-record-figures-tables'
 
 export type NumericToken = {
   magnitude: string
@@ -105,8 +110,65 @@ function resolveAccountingParenSign(
   return 'unresolved'
 }
 
+type RangeSeparatorSign = 'none' | 'positive' | 'unresolved'
+type PrevTokenState = {
+  end: number
+  closedParen: boolean
+  openUnresolvedParen: boolean
+}
+
+const RATE_CADENCE_RE = /^ *(?:[mqy]\/[mqy]|[mqy]-o-[mqy]|[mqy]o[mqy]|p\.a\.)(?![a-z0-9])/i
+
+// Keep space-preceded currency/% prefix glued to a minus (e.g. `10M $-5M`) attached to the next token.
+function splitTrailingGluedPrefixSign(gap: string): { head: string; tail: string } {
+  const beforeSign = gap.replace(/[\u2212-] *$/, '')
+  if (beforeSign === gap || beforeSign.endsWith(' ')) {
+    return { head: gap, tail: '' }
+  }
+  const curr = matchCurrencyAtEnd(beforeSign)
+  if (
+    curr &&
+    SYMBOL_PREFIX_CHARS.has(beforeSign.at(-1) ?? '') &&
+    beforeSign[beforeSign.length - curr.length - 1] === ' '
+  ) {
+    const splitAt = beforeSign.length - curr.length
+    return { head: gap.slice(0, splitAt), tail: gap.slice(splitAt) }
+  }
+  if (beforeSign.endsWith(' %')) {
+    const splitAt = beforeSign.length - 1
+    return { head: gap.slice(0, splitAt), tail: gap.slice(splitAt) }
+  }
+  return { head: gap, tail: '' }
+}
+
+function resolveRangeSeparatorSign(
+  gap: string,
+  lang: string,
+  prev: PrevTokenState
+): RangeSeparatorSign {
+  const { head, tail } = splitTrailingGluedPrefixSign(gap)
+  const suffix = scanTokenSuffix(head, lang)
+  let rest = suffix.rest
+  if (prev.closedParen) {
+    rest = rest.replace(/^ *\)/, '')
+  }
+  if (isRateTokenUnit(suffix.unit)) {
+    rest = rest.replace(RATE_CADENCE_RE, '')
+  }
+  rest += tail
+  const separator = stripOpeningTokenPrefix(rest)
+  if (/^(?:[-\u2013\u2014] *| +[-\u2013\u2014] +| +-- +)$/.test(separator)) {
+    return prev.openUnresolvedParen ? 'unresolved' : 'positive'
+  }
+  if (/^(?:\u2212 *| +\u2212 +| +\u2013| *(?:--+|\u2013\u2013+) *)$/.test(separator)) {
+    return 'unresolved'
+  }
+  return 'none'
+}
+
 export function extractNumericTokens(normalizedQuote: string, lang: string): NumericToken[] {
   const tokens: NumericToken[] = []
+  let prev: PrevTokenState | undefined
   for (const match of normalizedQuote.matchAll(/(?:[.,]\d+|\d+)(?:[.,\u202f]\d+)*/g)) {
     const span = match[0]
     const start = match.index
@@ -135,15 +197,30 @@ export function extractNumericTokens(normalizedQuote: string, lang: string): Num
     if (!parsed) {
       continue
     }
-    const withoutPrefix = stripOpeningTokenPrefix(before)
-    const hasExplicitMinus =
-      stripTrailingSign(before) !== before || stripTrailingSign(withoutPrefix) !== withoutPrefix
-    const parenSign =
-      parsed.magnitude !== '0' && !hasExplicitMinus
-        ? resolveAccountingParenSign(before, after, lang)
-        : 'none'
-    const negative = parsed.magnitude !== '0' && (hasExplicitMinus || parenSign === 'negative')
-    const unresolvedSign = parenSign === 'unresolved'
+    const rangeSign = prev
+      ? resolveRangeSeparatorSign(normalizedQuote.slice(prev.end, start), lang, prev)
+      : 'none'
+    let negative = false
+    let unresolvedSign = false
+    let closedParen = false
+    let openUnresolvedParen = false
+    if (rangeSign === 'positive') {
+      negative = false
+      unresolvedSign = false
+    } else if (rangeSign === 'unresolved') {
+      unresolvedSign = parsed.magnitude !== '0'
+      openUnresolvedParen = Boolean(prev?.openUnresolvedParen && unresolvedSign)
+    } else {
+      const withoutPrefix = stripOpeningTokenPrefix(before)
+      const hasExplicitMinus =
+        stripTrailingSign(before) !== before || stripTrailingSign(withoutPrefix) !== withoutPrefix
+      const parenSign = !hasExplicitMinus ? resolveAccountingParenSign(before, after, lang) : 'none'
+      negative = parsed.magnitude !== '0' && (hasExplicitMinus || parenSign === 'negative')
+      unresolvedSign = parsed.magnitude !== '0' && parenSign === 'unresolved'
+      closedParen = parenSign === 'negative'
+      openUnresolvedParen = parenSign === 'unresolved'
+    }
+    prev = { end, closedParen, openUnresolvedParen }
     tokens.push({ magnitude: parsed.magnitude, negative, unresolvedSign, start, end })
   }
   return tokens
