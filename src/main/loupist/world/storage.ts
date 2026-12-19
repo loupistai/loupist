@@ -4,7 +4,7 @@ import { requireThat } from '../contract'
 // The receipts worker serializes turns for one profile and retires the handle after its last turn.
 let profile: { directory: string; connection: ReturnType<typeof openProfileDatabase> } | undefined
 
-export function journalConnection(directory: string) {
+export function journalConnection(directory: string): ReturnType<typeof openProfileDatabase> {
   if (!profile) {
     profile = {
       directory,

@@ -1,7 +1,7 @@
 import { CHAT_KNOWLEDGE_DISABLED_ERROR } from '../../shared/rpc-contract/loupist-params'
-import type { HandlerContext } from '../dispatch/dispatch'
 import { hasNoEffects, isRequestUnsent } from '../runtime/connection/client-error-recovery'
 import { RuntimeClientError, RuntimeRpcFailureError } from '../runtime/connection/types'
+import type { ResearchClient } from './research-client'
 import { prepareResearch } from './research-record-input'
 
 type Receipt = { status: string; error?: string }
@@ -66,7 +66,7 @@ function refusal(error: unknown): string | undefined {
 }
 
 export async function recordResearch(
-  client: Pick<HandlerContext['client'], 'call'>,
+  client: ResearchClient,
   selector: string,
   requestId: string,
   input: string

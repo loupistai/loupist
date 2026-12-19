@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { forecastPreview } from '../../shared/loupist/forecast-history'
 import type { CitationSnapshot, EvolutionEntry, LensPage } from '../../shared/loupist/lens-page'
-import type { HandlerContext } from '../dispatch/dispatch'
 import { RuntimeClientError } from '../runtime/connection/types'
+import type { ResearchClient } from './research-client'
 import {
   briefBody,
   evidenceLinks,
@@ -14,13 +14,16 @@ import {
   type PageRef
 } from './research-recall-format'
 
-type Client = Pick<HandlerContext['client'], 'call'>
 type Page = { page: LensPage; citations: CitationSnapshot[]; evolution: EvolutionEntry[] }
 type Search = { hits: { data?: string }[]; truncated: boolean }
 type WorldResult = { hits: string[]; status?: string; timeBasis: string; truncated: boolean }
 type LensResult = { pages: Excerpt[]; otherPages?: PageRef[]; otherMatches?: PageRef[] }
 
-async function recallLensIds(client: Client, selector: string, query: string): Promise<PageRef[]> {
+async function recallLensIds(
+  client: ResearchClient,
+  selector: string,
+  query: string
+): Promise<PageRef[]> {
   return (
     await client.call<PageRef[]>('investment.lens', {
       selector,
@@ -30,7 +33,7 @@ async function recallLensIds(client: Client, selector: string, query: string): P
 }
 
 async function loadLensExcerpts(
-  client: Client,
+  client: ResearchClient,
   selector: string,
   matches: PageRef[],
   brief: boolean,
@@ -108,7 +111,7 @@ async function loadLensExcerpts(
 }
 
 async function recallLens(
-  client: Client,
+  client: ResearchClient,
   selector: string,
   query: string,
   brief: boolean
@@ -128,7 +131,7 @@ async function recallLens(
 }
 
 async function recallWorld(
-  client: Client,
+  client: ResearchClient,
   selector: string,
   query: string,
   brief: boolean
@@ -181,7 +184,7 @@ async function available<T>(result: Promise<T>) {
 }
 
 export async function recallResearch(
-  client: Client,
+  client: ResearchClient,
   selector: string,
   query: string,
   library?: string,

@@ -36,7 +36,8 @@ let queue: WorkerThreadRequestQueue<GitHubCacheWriterRequest, GitHubCacheWriterR
 function createWorker(): Worker {
   return spawnWorkerThread(
     resolveWorkerThreadEntryPath(currentWorkerEntryLayout(__dirname), WORKER_FILENAME),
-    { name: 'orca-github-cache-writer' }
+    // Inheriting --inspect-brk pauses the first cache save behind the shutdown barrier.
+    { name: 'orca-github-cache-writer', execArgv: [] }
   )
 }
 
