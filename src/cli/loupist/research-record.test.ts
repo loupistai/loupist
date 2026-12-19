@@ -358,7 +358,6 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     ['Operating income was \uff0d 42.5 million USD.', {}],
     ['Operating income was \u201342.5 million USD.', {}],
     ['Operating income was ($42.5 million).', {}],
-    ['Operating income was (USD 42.5 million, restated).', {}],
     ['Operating income was +42.5 million USD.', { value: '-42.5' }],
     ['Operating income was USD 42.5 million.', { scale: 'billion' }],
     ['Operating income was USD 42.5 million.', { scale: undefined }],
@@ -370,6 +369,9 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     ['Operating income was EUR\u00a042.5\u00a0million.', { scale: undefined }],
     ['Operating income was EUR\n42.5 million.', {}],
     ['Operating income was EUR -42.5 million.', { value: '-42.5' }],
+    ['Operating income was in the 10 million EUR–20 million range.', { value: '20' }],
+    ['Operating income was in the 10 million EUR–−20 million range.', { value: '-20' }],
+    ['Revenue was 10€–20.', rate({ value: '20' })],
     ['Gross margin was 42.5%.', {}],
     ['Gross margin was 42.5\u00a0%.', { scale: undefined }],
     ['The values were 4, 2.5 and 9.', {}],
@@ -436,100 +438,44 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     ['Operating loss: (42.5 in USD).', { scale: undefined }],
     ['영업이익 3천만 원', { value: '3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
     ['영업손실 (3천 원)', { value: '3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
-    [
-      'Revenue grew 42.5% in USD.',
-      { metric: 'revenue_growth', scale: undefined, unit: '%', currency: 'EUR' }
-    ],
+    ['Revenue grew 42.5% in USD.', rate({ currency: 'EUR' })],
     [
       'Revenue grew 42.5% in USD.',
       { metric: 'revenue', scale: undefined, unit: 'USD', currency: 'USD' }
     ],
+    ['Revenue change: (42.5% in USD).', rate()],
     [
-      'Revenue change: (42.5% in USD).',
-      { metric: 'revenue_growth', scale: undefined, unit: '%', currency: undefined }
+      'Revenue grew 42.5% in USD. Operating income (in millions) was 50.',
+      rate({ scale: 'million' })
     ],
     [
       'Revenue grew 42.5% in USD. Operating income (in millions) was 50.',
-      { metric: 'revenue_growth', unit: '%', currency: undefined, scale: 'million' }
+      rate({ currency: 'USD', scale: 'million' })
     ],
     [
       'Revenue grew 42.5% in USD. Operating income (in millions) was 50.',
-      { metric: 'revenue_growth', unit: '%', currency: 'USD', scale: 'million' }
+      rate({ currency: 'EUR' })
     ],
-    [
-      'Revenue grew 42.5% in USD. Operating income (in millions) was 50.',
-      { metric: 'revenue_growth', unit: '%', currency: 'EUR', scale: undefined }
-    ],
-    [
-      'Revenue grew 42.5%. Operating income (in millions) was 50.',
-      { metric: 'revenue_growth', unit: '%', currency: undefined, scale: 'million' }
-    ],
+    ['Revenue grew 42.5%. Operating income (in millions) was 50.', rate({ scale: 'million' })],
     [
       'Revenue grew 42.5 percent. Operating income (in millions) was 50.',
-      { metric: 'revenue_growth', unit: 'percent', currency: undefined, scale: 'million' }
+      rate({ unit: 'percent', scale: 'million' })
     ],
     [
       'Spread tightened 42.5 bps. Operating income (in millions) was 50.',
       { metric: 'spread', unit: 'bps', currency: undefined, scale: 'million' }
     ],
-    [
-      '단위: 백만 원, 영업이익 50, 매출 성장률 42.5%',
-      { metric: 'revenue_growth', unit: '%', currency: undefined, lang: 'ko', scale: '백만' }
-    ],
-    [
-      'Revenue grew 42.5% m/m.',
-      { metric: 'revenue_growth', unit: '%', currency: undefined, scale: 'million' }
-    ],
-    [
-      'Revenue grew 42.5 million%.',
-      { metric: 'revenue_growth', unit: '%', currency: undefined, scale: 'million' }
-    ],
-    [
-      'Revenue grew 42.5 million%.',
-      { metric: 'revenue_growth', unit: '%', currency: undefined, scale: undefined }
-    ],
+    ['단위: 백만 원, 영업이익 50, 매출 성장률 42.5%', rate({ lang: 'ko', scale: '백만' })],
+    ['Revenue grew 42.5% m/m.', rate({ scale: 'million' })],
+    ['Revenue grew 42.5 million%.', rate({ scale: 'million' })],
+    ['Revenue grew 42.5 million%.', rate()],
     [
       'Gross margin (%) was 42.5. Operating income (in millions) was 50.',
-      { metric: 'gross_margin', unit: '%', currency: undefined, scale: 'million' }
+      rate({ metric: 'gross_margin', scale: 'million' })
     ],
     [
       'Revenue change: (42.5% in USD). Operating income (in millions) was 50.',
       rate({ value: '-42.5', scale: 'million' })
-    ],
-    [
-      'Revenue growth: (42.5% in USD terms). Parentheses indicate negative values.',
-      rate({ value: '42.5' })
-    ],
-    [
-      'Revenue growth: (42.5% in USD terms). Parentheses indicate negative values.',
-      rate({ value: '-42.5' })
-    ],
-    [
-      'Revenue growth: (42.5% in USD terms). Parentheses indicate negative values.',
-      rate({ value: '42.5', currency: 'USD' })
-    ],
-    [
-      'Revenue growth: (42.5% in USD terms). Parentheses indicate negative values.',
-      rate({ value: '-42.5', currency: 'USD' })
-    ],
-    ['Revenue growth: (42.5% YoY).', rate({ value: '42.5' })],
-    ['Revenue growth: (42.5% YoY).', rate({ value: '-42.5' })],
-    ['Operating income was (USD 42.5 million, restated).', { value: '-42.5' }],
-    ['Operating loss: ($42.5 million adjusted).', { value: '42.5' }],
-    ['Operating loss: ($42.5 million adjusted).', { value: '-42.5' }],
-    ['Operating loss: ($42.5 million (pro forma)).', { value: '42.5' }],
-    ['Operating loss: ($42.5 million (pro forma)).', { value: '-42.5' }],
-    ['Operating loss: ($42.5 million', { value: '42.5' }],
-    ['Operating loss: ($42.5 million', { value: '-42.5' }],
-    ['매출 성장률: （42.5% 달러 기준）', rate({ value: '42.5', lang: 'ko' })],
-    ['매출 성장률: （42.5% 달러 기준）', rate({ value: '-42.5', lang: 'ko' })],
-    [
-      '영업손실 (3천 원 기준)',
-      { value: '3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }
-    ],
-    [
-      '영업손실 (3천 원 기준)',
-      { value: '-3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }
     ],
     ['Sales growth was in the 3.0%–4.5% m/m range.', rate({ value: '4.5', scale: 'million' })],
     [
@@ -562,6 +508,14 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
   const acceptCases: [string, Partial<typeof baseRow>][] = [
     ['Operating income was \u221242.5 million USD.', { value: '-42.5' }],
     ['Operating income was ($42.5 million).', { value: '-42.5' }],
+    [
+      'Operating income was in the 10 million EUR–20 million range.',
+      { value: '20', currency: 'EUR', unit: 'EUR' }
+    ],
+    [
+      'Operating income was in the 10 million EUR–−20 million range.',
+      { value: '-20', currency: 'EUR', unit: 'EUR' }
+    ],
     ['Revenue was $1,234.5 million.', { value: '1234.5' }],
     [
       'Operating income was 104.6조원.',
@@ -689,6 +643,16 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
       { metric: 'revenue', value: '-5' },
       { metric: 'revenue', value: '5' }
     ],
+    ['Operating income was in the −$10M-−$5M range.', { value: '-5' }, { value: '5' }],
+    ['Sales growth was in the −4.5%-−3.0% m/m range.', r('-3.0'), r('3.0')],
+    ['Sales growth was in the −4.5%–−\n3.0% m/m range.', r('-3.0'), r('3.0')],
+    ['Operating income=−\n5 million USD.', { value: '-5' }, { value: '5' }],
+    ['Operating income was in the −$10M–−\n$5M range.', { value: '-5' }, { value: '5' }],
+    ['Operating income was in the -$10M—-\n$5M range.', { value: '-5' }, { value: '5' }],
+    ['Sales growth was 3.0% -- 4.5% m/m.', r('4.5'), r('-4.5')],
+    ['Operating income=−\n$5M.', { value: '-5' }, { value: '5' }],
+    ['Operating income=-\n5 million USD.', { value: '-5' }, { value: '5' }],
+    ['Gross margin\n:_ | —\n42.5%', margin('42.5'), margin('-42.5')],
     ['Q1: 3.0%\n\u22124.5% m/m', r('-4.5'), r('4.5')],
     [
       'Operating income\nYear\tAmount\n2024\tUSD+10 million\n2025\tUSD-5 million',
@@ -750,31 +714,44 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     expect(check('req-accept', quote, ok), `${quote} / ${JSON.stringify(ok)}`).not.toThrow()
     reject(quote, bad)
   }
-  const ambiguous: [string, Partial<typeof baseRow>, Partial<typeof baseRow>][] = [
-    ['Operating income was \u2212\n$5 million.', { value: '5' }, { value: '-5' }],
-    ['Operating income\n-\n5 million USD', { value: '5' }, { value: '-5' }],
-    ['Gross margin stayed in the 40%  –  42.5% range.', margin('42.5'), margin('-42.5')],
+  const ambiguous: [string, string, Partial<typeof baseRow>?][] = [
+    ['Revenue growth: (42.5% in USD terms). Parentheses indicate negative values.', '42.5', rate()],
     [
-      'Operating income was in the $3 million\n– $5 million range.',
-      { value: '5' },
-      { value: '-5' }
+      'Revenue growth: (42.5% in USD terms). Parentheses indicate negative values.',
+      '42.5',
+      rate({ currency: 'USD' })
     ],
-    ['Sales growth\n2024   2025\n3.0%   - 4.5%', rate({ value: '4.5' }), rate({ value: '-4.5' })],
-    [
-      'Operating income: 2024 USD + 10 million, 2025 USD - 5 million',
-      { value: '5' },
-      { value: '-5' }
-    ],
-    ['Operating income was USD \u2212\n\n5 million.', { value: '5' }, { value: '-5' }],
-    ['Metric\t2024\nEBIT\t-\n5 million USD', { value: '5' }, { value: '-5' }],
-    ['Sales growth was (3.0%–4.5% m/m).', rate({ value: '4.5' }), rate({ value: '-4.5' })],
-    ['Sales growth was 3.0%--4.5% m/m.', rate({ value: '4.5' }), rate({ value: '-4.5' })],
-    ['Sales growth was 3.0% \u2212 4.5% m/m.', rate({ value: '4.5' }), rate({ value: '-4.5' })],
-    ['Sales growth was 3.0% –4.5% m/m.', rate({ value: '4.5' }), rate({ value: '-4.5' })]
+    ['Revenue growth: (42.5% YoY).', '42.5', rate()],
+    ['Operating income was (USD 42.5 million, restated).', '42.5'],
+    ['Operating loss: ($42.5 million adjusted).', '42.5'],
+    ['Operating loss: ($42.5 million (pro forma)).', '42.5'],
+    ['Operating loss: ($42.5 million', '42.5'],
+    ['매출 성장률: （42.5% 달러 기준）', '42.5', rate({ lang: 'ko' })],
+    ['영업손실 (3천 원 기준)', '3', { scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
+    ['Operating income was −\n$5 million.', '5'],
+    ['Operating income was --5 million USD.', '5'],
+    ['Sales growth was −−4.5% m/m.', '4.5', rate()],
+    ['Sales growth was ±4.5% m/m.', '4.5', rate()],
+    ['Sales growth was 3.0%‒4.5% m/m.', '4.5', rate()],
+    ['Sales growth was --0% m/m.', '0', rate()],
+    ['Sales growth was —\n4.5% m/m.', '4.5', rate()],
+    ['Sales growth\n−−\n4.5% m/m.', '4.5', rate()],
+    ['Sales growth\n: | -\n4.5%', '4.5', rate()],
+    ['Operating income\n-\n5 million USD', '5'],
+    ['Gross margin stayed in the 40%  –  42.5% range.', '42.5', rate({ metric: 'gross_margin' })],
+    ['Operating income was in the $3 million\n– $5 million range.', '5'],
+    ['Sales growth\n2024   2025\n3.0%   - 4.5%', '4.5', rate()],
+    ['Operating income: 2024 USD + 10 million, 2025 USD - 5 million', '5'],
+    ['Operating income was USD −\n\n5 million.', '5'],
+    ['Metric\t2024\nEBIT\t-\n5 million USD', '5'],
+    ['Sales growth was (3.0%–4.5% m/m).', '4.5', rate()],
+    ['Sales growth was 3.0%--4.5% m/m.', '4.5', rate()],
+    ['Sales growth was 3.0% − 4.5% m/m.', '4.5', rate()],
+    ['Sales growth was 3.0% –4.5% m/m.', '4.5', rate()]
   ]
-  for (const [quote, pos, neg] of ambiguous) {
-    reject(quote, pos)
-    reject(quote, neg)
+  for (const [quote, magnitude, fields] of ambiguous) {
+    reject(quote, { ...fields, value: magnitude })
+    reject(quote, { ...fields, value: `-${magnitude}` })
   }
   const cjkAmbiguous: [string, string, string, string][] = [
     ['영업손실 (3천만 원)', '천', 'KRW', 'ko'],

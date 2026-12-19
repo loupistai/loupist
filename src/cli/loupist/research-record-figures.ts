@@ -22,7 +22,6 @@ import { matchCurrencyAtEnd, scanTokenSuffix } from './research-record-figures-s
 import {
   extractNumericTokens,
   normalizeQuoteChars,
-  stripTrailingSign,
   type NumericToken
 } from './research-record-figures-tokens'
 
@@ -81,7 +80,7 @@ function tokenMatchesRow(
   if (token.unresolvedSign) {
     return false
   }
-  const before = stripTrailingSign(quote.slice(0, token.start))
+  const before = quote.slice(0, token.prefixEnd)
   const currencyChecks: (readonly string[])[] = []
   let prefixUnit: ReturnType<typeof detectPrefixUnit>
 
