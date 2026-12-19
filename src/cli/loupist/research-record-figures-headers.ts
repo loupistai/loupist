@@ -2,6 +2,7 @@ import {
   CJK_CHAR_RE,
   SORTED_CURRENCY_MARKERS,
   SYMBOL_PREFIX_CHARS,
+  isRateTokenUnit,
   type TokenUnit,
   type UnitKind
 } from './research-record-figures-tables'
@@ -194,6 +195,26 @@ export function unitMatchesExpected(
   return expectedUnitKind === 'custom'
 }
 
+export function isExpectedRateUnit(expectedUnitKind: UnitKind, expectedUnit: string): boolean {
+  return (
+    expectedUnitKind === 'percent' ||
+    (expectedUnitKind === 'custom' &&
+      /^(?:bps?|b\.p\.s\.?|basis\s+points?|pct\.?|per\s+cent|percentage|퍼센트|베이시스\s*포인트)$/i.test(
+        expectedUnit.normalize('NFKC').trim()
+      ))
+  )
+}
+
+export function resolveEffectiveTokenUnit(
+  after: string,
+  tokenUnit: TokenUnit | undefined,
+  inferredUnit = false
+): { effectiveUnit: TokenUnit | undefined; adjacentAfter: string } {
+  const adjacentAfter = /^\s*\([^()]{1,80}\)/.exec(after)?.[0] ?? ''
+  const adjacentAfterUnit = inferredUnit ? headerUnits(adjacentAfter)[0] : undefined
+  return { effectiveUnit: adjacentAfterUnit ?? tokenUnit, adjacentAfter }
+}
+
 export function matchesUnitAndCurrencyHeaders(
   quote: string,
   before: string,
@@ -208,10 +229,8 @@ export function matchesUnitAndCurrencyHeaders(
   inferredUnit = false,
   reportingCurrencies: readonly (readonly string[])[] = []
 ): boolean {
-  const adjacentAfter = /^\s*\([^()]{1,80}\)/.exec(after)?.[0] ?? ''
-  const adjacentAfterUnit = inferredUnit ? headerUnits(adjacentAfter)[0] : undefined
-  const effectiveUnit = adjacentAfterUnit ?? tokenUnit
-  const isRateUnit = effectiveUnit === 'percent' || effectiveUnit === 'bps'
+  const { effectiveUnit, adjacentAfter } = resolveEffectiveTokenUnit(after, tokenUnit, inferredUnit)
+  const isRateUnit = isRateTokenUnit(effectiveUnit)
   const effectiveCurrencyChecks = isRateUnit
     ? currencyChecks
     : [...currencyChecks, ...reportingCurrencies]

@@ -4,6 +4,7 @@ import { COMMA_DECIMAL_LANGS, canonicalDecimal } from './research-record-figures
 export type NumericToken = {
   magnitude: string
   negative: boolean
+  unresolvedSign: boolean
   start: number
   end: number
 }
@@ -80,15 +81,28 @@ export function stripTrailingSign(before: string): string {
   return before.replace(/(?<![0-9])[\u2212\u2013-] *$/, '')
 }
 
-function isAccountingParenNegative(before: string, after: string, lang: string): boolean {
-  const withoutSign = stripTrailingSign(before)
-  const curr = matchCurrencyAtEnd(withoutSign)
-  const withoutPrefix = curr ? withoutSign.slice(0, withoutSign.length - curr.length) : withoutSign
+type AccountingParenSign = 'none' | 'negative' | 'unresolved'
+
+function stripOpeningTokenPrefix(before: string): string {
+  const curr = matchCurrencyAtEnd(before)
+  const withoutCurr = curr ? before.slice(0, before.length - curr.length) : before
+  return withoutCurr.replace(/(?<![0-9])% *$/, '')
+}
+
+function resolveAccountingParenSign(
+  before: string,
+  after: string,
+  lang: string
+): AccountingParenSign {
+  const withoutPrefix = stripOpeningTokenPrefix(before)
   if (!/\( *$/.test(withoutPrefix)) {
-    return false
+    return 'none'
   }
-  const tail = scanTokenSuffix(after, lang).rest.trimStart()
-  return tail.startsWith(')') || /^[,;][^()]{0,40}\)/.test(tail)
+  const suffix = scanTokenSuffix(after, lang)
+  if (!suffix.unresolvedScale && suffix.rest.trimStart().startsWith(')')) {
+    return 'negative'
+  }
+  return 'unresolved'
 }
 
 export function extractNumericTokens(normalizedQuote: string, lang: string): NumericToken[] {
@@ -121,14 +135,16 @@ export function extractNumericTokens(normalizedQuote: string, lang: string): Num
     if (!parsed) {
       continue
     }
-    const matched = matchCurrencyAtEnd(before)
-    const withoutPrefix = matched ? before.slice(0, before.length - matched.length) : before
-    const negative =
-      parsed.magnitude !== '0' &&
-      (stripTrailingSign(before) !== before ||
-        stripTrailingSign(withoutPrefix) !== withoutPrefix ||
-        isAccountingParenNegative(before, after, lang))
-    tokens.push({ magnitude: parsed.magnitude, negative, start, end })
+    const withoutPrefix = stripOpeningTokenPrefix(before)
+    const hasExplicitMinus =
+      stripTrailingSign(before) !== before || stripTrailingSign(withoutPrefix) !== withoutPrefix
+    const parenSign =
+      parsed.magnitude !== '0' && !hasExplicitMinus
+        ? resolveAccountingParenSign(before, after, lang)
+        : 'none'
+    const negative = parsed.magnitude !== '0' && (hasExplicitMinus || parenSign === 'negative')
+    const unresolvedSign = parenSign === 'unresolved'
+    tokens.push({ magnitude: parsed.magnitude, negative, unresolvedSign, start, end })
   }
   return tokens
 }

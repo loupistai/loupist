@@ -478,6 +478,169 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     [
       'Revenue change: (42.5% in USD).',
       { metric: 'revenue_growth', scale: undefined, unit: '%', currency: undefined }
+    ],
+    [
+      'Revenue grew 42.5% in USD. Operating income (in millions) was 50.',
+      { metric: 'revenue_growth', unit: '%', currency: undefined, scale: 'million' }
+    ],
+    [
+      'Revenue grew 42.5% in USD. Operating income (in millions) was 50.',
+      { metric: 'revenue_growth', unit: '%', currency: 'USD', scale: 'million' }
+    ],
+    [
+      'Revenue grew 42.5% in USD. Operating income (in millions) was 50.',
+      { metric: 'revenue_growth', unit: '%', currency: 'EUR', scale: undefined }
+    ],
+    [
+      'Revenue grew 42.5%. Operating income (in millions) was 50.',
+      { metric: 'revenue_growth', unit: '%', currency: undefined, scale: 'million' }
+    ],
+    [
+      'Revenue grew 42.5 percent. Operating income (in millions) was 50.',
+      { metric: 'revenue_growth', unit: 'percent', currency: undefined, scale: 'million' }
+    ],
+    [
+      'Spread tightened 42.5 bps. Operating income (in millions) was 50.',
+      { metric: 'spread', unit: 'bps', currency: undefined, scale: 'million' }
+    ],
+    [
+      '단위: 백만 원, 영업이익 50, 매출 성장률 42.5%',
+      { metric: 'revenue_growth', unit: '%', currency: undefined, lang: 'ko', scale: '백만' }
+    ],
+    [
+      'Revenue grew 42.5% m/m.',
+      { metric: 'revenue_growth', unit: '%', currency: undefined, scale: 'million' }
+    ],
+    [
+      'Revenue grew 42.5 million%.',
+      { metric: 'revenue_growth', unit: '%', currency: undefined, scale: 'million' }
+    ],
+    [
+      'Revenue grew 42.5 million%.',
+      { metric: 'revenue_growth', unit: '%', currency: undefined, scale: undefined }
+    ],
+    [
+      'Gross margin (%) was 42.5. Operating income (in millions) was 50.',
+      { metric: 'gross_margin', unit: '%', currency: undefined, scale: 'million' }
+    ],
+    [
+      'Revenue change: (42.5% in USD). Operating income (in millions) was 50.',
+      { metric: 'revenue_growth', value: '-42.5', unit: '%', currency: undefined, scale: 'million' }
+    ],
+    [
+      'Revenue growth: (42.5% in USD terms). Parentheses indicate negative values.',
+      {
+        metric: 'revenue_growth',
+        value: '42.5',
+        unit: '%',
+        currency: undefined,
+        scale: undefined
+      }
+    ],
+    [
+      'Revenue growth: (42.5% in USD terms). Parentheses indicate negative values.',
+      {
+        metric: 'revenue_growth',
+        value: '-42.5',
+        unit: '%',
+        currency: undefined,
+        scale: undefined
+      }
+    ],
+    [
+      'Revenue growth: (42.5% in USD terms). Parentheses indicate negative values.',
+      { metric: 'revenue_growth', value: '42.5', unit: '%', currency: 'USD', scale: undefined }
+    ],
+    [
+      'Revenue growth: (42.5% in USD terms). Parentheses indicate negative values.',
+      { metric: 'revenue_growth', value: '-42.5', unit: '%', currency: 'USD', scale: undefined }
+    ],
+    [
+      'Revenue growth: (42.5% YoY).',
+      {
+        metric: 'revenue_growth',
+        value: '42.5',
+        unit: '%',
+        currency: undefined,
+        scale: undefined
+      }
+    ],
+    [
+      'Revenue growth: (42.5% YoY).',
+      {
+        metric: 'revenue_growth',
+        value: '-42.5',
+        unit: '%',
+        currency: undefined,
+        scale: undefined
+      }
+    ],
+    ['Operating income was (USD 42.5 million, restated).', { value: '-42.5' }],
+    ['Operating loss: ($42.5 million adjusted).', { value: '42.5' }],
+    ['Operating loss: ($42.5 million adjusted).', { value: '-42.5' }],
+    ['Operating loss: ($42.5 million (pro forma)).', { value: '42.5' }],
+    ['Operating loss: ($42.5 million (pro forma)).', { value: '-42.5' }],
+    ['Operating loss: ($42.5 million', { value: '42.5' }],
+    ['Operating loss: ($42.5 million', { value: '-42.5' }],
+    [
+      '매출 성장률: （42.5% 달러 기준）',
+      {
+        metric: 'revenue_growth',
+        value: '42.5',
+        unit: '%',
+        currency: undefined,
+        lang: 'ko',
+        scale: undefined
+      }
+    ],
+    [
+      '매출 성장률: （42.5% 달러 기준）',
+      {
+        metric: 'revenue_growth',
+        value: '-42.5',
+        unit: '%',
+        currency: undefined,
+        lang: 'ko',
+        scale: undefined
+      }
+    ],
+    [
+      '영업손실 (3천 원 기준)',
+      { value: '3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }
+    ],
+    [
+      '영업손실 (3천 원 기준)',
+      { value: '-3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }
+    ],
+    [
+      'Revenue change: （42.5% in USD）.',
+      {
+        metric: 'revenue_growth',
+        value: '42.5',
+        unit: '%',
+        currency: undefined,
+        scale: undefined
+      }
+    ],
+    [
+      'Revenue declined (-42.5% in USD terms).',
+      {
+        metric: 'revenue_growth',
+        value: '42.5',
+        unit: '%',
+        currency: undefined,
+        scale: undefined
+      }
+    ],
+    [
+      'Revenue rose (+42.5% in USD terms).',
+      {
+        metric: 'revenue_growth',
+        value: '-42.5',
+        unit: '%',
+        currency: undefined,
+        scale: undefined
+      }
     ]
   ]
   for (const [quote, override] of rejectCases) {
@@ -553,6 +716,72 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     [
       'Revenue change: (42.5% in USD).',
       { metric: 'revenue_growth', value: '-42.5', scale: undefined, unit: '%', currency: undefined }
+    ],
+    [
+      'Revenue grew 42.5% in USD. Operating income (in millions) was 50.',
+      { metric: 'revenue_growth', unit: '%', currency: undefined, scale: undefined }
+    ],
+    [
+      'Revenue grew 42.5% in USD. Operating income (in millions) was 50.',
+      { metric: 'revenue_growth', unit: '%', currency: 'USD', scale: undefined }
+    ],
+    [
+      'Revenue grew 42.5% in USD. Operating income (in millions) was 50.',
+      { value: '50', unit: 'USD', currency: 'USD', scale: 'million' }
+    ],
+    [
+      'Revenue grew 42.5%. Operating income (in millions) was 50.',
+      { metric: 'revenue_growth', unit: '%', currency: undefined, scale: undefined }
+    ],
+    [
+      'Revenue grew 42.5 percent. Operating income (in millions) was 50.',
+      { metric: 'revenue_growth', unit: 'percent', currency: undefined, scale: undefined }
+    ],
+    [
+      'Spread tightened 42.5 bps. Operating income (in millions) was 50.',
+      { metric: 'spread', unit: 'bps', currency: undefined, scale: undefined }
+    ],
+    [
+      '단위: 백만 원, 영업이익 50, 매출 성장률 42.5%',
+      { metric: 'revenue_growth', unit: '%', currency: undefined, lang: 'ko', scale: undefined }
+    ],
+    [
+      'Revenue grew 42.5% m/m.',
+      { metric: 'revenue_growth', unit: '%', currency: undefined, scale: undefined }
+    ],
+    [
+      'Revenue change: (42.5% in USD). Operating income (in millions) was 50.',
+      { metric: 'revenue_growth', value: '-42.5', unit: '%', currency: undefined, scale: undefined }
+    ],
+    [
+      'Revenue change: （42.5% in USD）.',
+      {
+        metric: 'revenue_growth',
+        value: '-42.5',
+        unit: '%',
+        currency: undefined,
+        scale: undefined
+      }
+    ],
+    [
+      'Revenue declined (-42.5% in USD terms).',
+      {
+        metric: 'revenue_growth',
+        value: '-42.5',
+        unit: '%',
+        currency: undefined,
+        scale: undefined
+      }
+    ],
+    [
+      'Revenue rose (+42.5% in USD terms).',
+      {
+        metric: 'revenue_growth',
+        value: '42.5',
+        unit: '%',
+        currency: undefined,
+        scale: undefined
+      }
     ]
   ]
   for (const [quote, override] of acceptCases) {

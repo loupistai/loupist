@@ -6,6 +6,7 @@ import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import { RuntimeClientError } from '../runtime/connection/types'
 import {
   canonicalDecimal,
+  isRateTokenUnit,
   resolveScalePower,
   resolveUnitKind,
   type UnitKind
@@ -13,7 +14,9 @@ import {
 import {
   detectPrefixUnit,
   headerScales,
-  matchesUnitAndCurrencyHeaders
+  isExpectedRateUnit,
+  matchesUnitAndCurrencyHeaders,
+  resolveEffectiveTokenUnit
 } from './research-record-figures-headers'
 import { matchCurrencyAtEnd, scanTokenSuffix } from './research-record-figures-suffix'
 import {
@@ -75,6 +78,9 @@ function tokenMatchesRow(
     expectedCurrency: string | undefined
   }
 ): boolean {
+  if (token.unresolvedSign) {
+    return false
+  }
   const before = stripTrailingSign(quote.slice(0, token.start))
   const currencyChecks: (readonly string[])[] = []
   let prefixUnit: ReturnType<typeof detectPrefixUnit>
@@ -96,7 +102,14 @@ function tokenMatchesRow(
   const tokenUnit = suffix.unit ?? prefixUnit?.unit
   const after = suffix.rest
 
-  if (tokenScale !== undefined) {
+  const inferredUnit = suffix.unit === undefined && Boolean(prefixUnit?.inferred)
+  const { effectiveUnit } = resolveEffectiveTokenUnit(after, tokenUnit, inferredUnit)
+
+  if (isRateTokenUnit(effectiveUnit)) {
+    if (row.expectedPower !== 0 || tokenScale !== undefined) {
+      return false
+    }
+  } else if (tokenScale !== undefined) {
     if (tokenScale !== row.expectedPower) {
       return false
     }
@@ -118,7 +131,7 @@ function tokenMatchesRow(
     currencyChecks,
     tokenUnit,
     row,
-    suffix.unit === undefined && Boolean(prefixUnit?.inferred),
+    inferredUnit,
     suffix.reportingCurrencies
   )
 }
@@ -130,6 +143,7 @@ export function quoteContainsNumber(quote: string, value: string, lang = 'en'): 
   }
   return extractNumericTokens(normalizeQuoteChars(quote), lang).some(
     (token) =>
+      !token.unresolvedSign &&
       token.magnitude === expected.magnitude &&
       (expected.magnitude === '0' || token.negative === expected.negative)
   )
@@ -150,9 +164,13 @@ export function quoteMatchesFigure(
   }
   const expectedCurrency = row.currency?.trim().toUpperCase()
   const expectedUnitKind = resolveUnitKind(row.unit, expectedCurrency)
+  if (expectedPower > 0 && isExpectedRateUnit(expectedUnitKind, row.unit)) {
+    return false
+  }
   const normalizedQuote = normalizeQuoteChars(quote)
   return extractNumericTokens(normalizedQuote, lang).some(
     (token) =>
+      !token.unresolvedSign &&
       token.magnitude === expected.magnitude &&
       (expected.magnitude === '0' || token.negative === expected.negative) &&
       tokenMatchesRow(normalizedQuote, token, {

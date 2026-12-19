@@ -288,3 +288,7 @@ export function resolveUnitKind(unit: string, currency: string | undefined): Uni
   }
   return 'custom'
 }
+
+export function isRateTokenUnit(unit: TokenUnit | undefined): boolean {
+  return unit === 'percent' || unit === 'bps'
+}

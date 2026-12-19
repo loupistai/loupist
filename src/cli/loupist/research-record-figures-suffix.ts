@@ -5,6 +5,7 @@ import {
   SCALE_ABBR_SPACED,
   SORTED_CURRENCY_MARKERS,
   TOKEN_UNIT_PATTERNS,
+  isRateTokenUnit,
   type TokenUnit
 } from './research-record-figures-tables'
 
@@ -191,7 +192,7 @@ export function scanTokenSuffix(after: string, lang: string) {
     if (!rest || /^[.,;:!?)\]]/.test(rest.trimStart())) {
       break
     }
-    if (scale === undefined && !unresolvedScale) {
+    if (scale === undefined && !unresolvedScale && !isRateTokenUnit(unit)) {
       const matchedScale = matchScaleAtStart(rest, lang)
       if (matchedScale) {
         scale = matchedScale.power
