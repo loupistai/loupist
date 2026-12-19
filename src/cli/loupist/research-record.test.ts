@@ -434,45 +434,7 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     ['Operating loss: (.5 million in US dollars).', { value: '0.5' }],
     ['Operating loss: (1042.5 million in USD).', { value: '1042.5' }],
     ['Operating loss: (42.5 in USD).', { scale: undefined }],
-    ['영업손실 (3천만 원)', { value: '3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
-    ['영업손실 (3천만 원)', { value: '-3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
-    ['영업손실 (3천억 원)', { value: '3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
-    ['영업손실 (3천억 원)', { value: '-3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
-    ['영업손실 (3천조 원)', { value: '3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
-    ['영업손실 (3천조 원)', { value: '-3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
     ['영업이익 3천만 원', { value: '3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
-    ['영업손실 (3십만 원)', { value: '3', scale: '만', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
-    ['영업손실 (3십만 원)', { value: '-3', scale: '만', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
-    ['営業損益（3千万円）', { value: '3', scale: '千', unit: 'JPY', currency: 'JPY', lang: 'ja' }],
-    ['営業損益（3千万円）', { value: '-3', scale: '千', unit: 'JPY', currency: 'JPY', lang: 'ja' }],
-    ['営業損益（3千億円）', { value: '3', scale: '千', unit: 'JPY', currency: 'JPY', lang: 'ja' }],
-    ['営業損益（3千億円）', { value: '-3', scale: '千', unit: 'JPY', currency: 'JPY', lang: 'ja' }],
-    ['営業損益（3千兆円）', { value: '3', scale: '千', unit: 'JPY', currency: 'JPY', lang: 'ja' }],
-    ['営業損益（3千兆円）', { value: '-3', scale: '千', unit: 'JPY', currency: 'JPY', lang: 'ja' }],
-    [
-      '营业利润（3千万元）',
-      { value: '3', scale: '千', unit: 'CNY', currency: 'CNY', lang: 'zh-Hans' }
-    ],
-    [
-      '营业利润（3千万元）',
-      { value: '-3', scale: '千', unit: 'CNY', currency: 'CNY', lang: 'zh-Hans' }
-    ],
-    [
-      '营业利润（3千亿元）',
-      { value: '3', scale: '千', unit: 'CNY', currency: 'CNY', lang: 'zh-Hans' }
-    ],
-    [
-      '营业利润（3千亿元）',
-      { value: '-3', scale: '千', unit: 'CNY', currency: 'CNY', lang: 'zh-Hans' }
-    ],
-    [
-      '營業損益（3千萬元）',
-      { value: '3', scale: '千', unit: 'HKD', currency: 'HKD', lang: 'zh-Hant' }
-    ],
-    [
-      '營業損益（3千萬元）',
-      { value: '-3', scale: '千', unit: 'HKD', currency: 'HKD', lang: 'zh-Hant' }
-    ],
     ['영업손실 (3천 원)', { value: '3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }],
     [
       'Revenue grew 42.5% in USD.',
@@ -593,37 +555,17 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     ],
     ['Sales growth was in the 3.0% – 4.5% m/m range.', rate({ value: '-4.5' })],
     ['Sales growth was in the 3.0% m/m – 4.5% m/m range.', rate({ value: '-4.5' })],
-    [
-      'Revenue was $10M-$20M.',
-      { metric: 'revenue', value: '-20', unit: 'USD', currency: 'USD', scale: 'million' }
-    ],
-    [
-      'Revenue was $10M – $20M.',
-      { metric: 'revenue', value: '-20', unit: 'USD', currency: 'USD', scale: 'million' }
-    ],
+    ['Revenue was $10M-$20M.', { metric: 'revenue', value: '-20' }],
+    ['Revenue was $10M – $20M.', { metric: 'revenue', value: '-20' }],
     ['Sales growth was \u22124.5% m/m.', rate({ value: '4.5' })],
     ['Sales growth was \u22124.5% m/m.', rate({ value: '-4.5', scale: 'million' })],
     ['Sales growth was \u22124.5%–\u22123.0% m/m.', rate({ value: '4.5' })],
     ['Sales growth was \u22124.5%–\u22123.0% m/m.', rate({ value: '3.0' })],
     ['Sales growth was \u22124.5%–3.0% m/m.', rate({ value: '4.5' })],
     ['Sales growth was \u22124.5%–3.0% m/m.', rate({ value: '-3.0' })],
-    [
-      'Revenue was $10M–-$5M.',
-      { metric: 'revenue', value: '5', unit: 'USD', currency: 'USD', scale: 'million' }
-    ],
-    [
-      'Revenue was $10M $-5M.',
-      { metric: 'revenue', value: '5', unit: 'USD', currency: 'USD', scale: 'million' }
-    ],
+    ['Revenue was $10M–-$5M.', { metric: 'revenue', value: '5' }],
+    ['Revenue was $10M $-5M.', { metric: 'revenue', value: '5' }],
     ['Q1: 3.0%\n\u22124.5% m/m', rate({ value: '4.5' })],
-    ['Sales growth was (3.0%–4.5% m/m).', rate({ value: '4.5' })],
-    ['Sales growth was (3.0%–4.5% m/m).', rate({ value: '-4.5' })],
-    ['Sales growth was 3.0%--4.5% m/m.', rate({ value: '4.5' })],
-    ['Sales growth was 3.0%--4.5% m/m.', rate({ value: '-4.5' })],
-    ['Sales growth was 3.0% \u2212 4.5% m/m.', rate({ value: '4.5' })],
-    ['Sales growth was 3.0% \u2212 4.5% m/m.', rate({ value: '-4.5' })],
-    ['Sales growth was 3.0% –4.5% m/m.', rate({ value: '4.5' })],
-    ['Sales growth was 3.0% –4.5% m/m.', rate({ value: '-4.5' })],
     ['Operating income\nYear\tAmount\n2024\tUSD+10 million\n2025\tUSD-5 million', { value: '5' }],
     [
       'Operating income\nYear\tAmount\n2024\tUSD+10 million\n2025\tUSD-5 million',
@@ -642,22 +584,21 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     ['Sales growth\nYear\tChange\n2025\t3.0%–4.5% m/m', rate({ value: '-4.5' })],
     ['Margin\nYear\tRange\n2025\t40%–42.5%', rate({ metric: 'gross_margin', value: '-42.5' })]
   ]
-  for (const [quote, override] of rejectCases) {
+  const check = (req: string, quote: string, override: Partial<typeof baseRow>) => () =>
+    prepareResearch(
+      'id:test',
+      req,
+      JSON.stringify({ title: 'Check', quotes: [quote], figures: [{ ...baseRow, ...override }] })
+    )
+  const reject = (quote: string, override: Partial<typeof baseRow>) =>
     expect(
-      () =>
-        prepareResearch(
-          'id:test',
-          'req-reject',
-          JSON.stringify({
-            title: 'Check',
-            quotes: [quote],
-            figures: [{ ...baseRow, ...override }]
-          })
-        ),
+      check('req-reject', quote, override),
       `${quote} / ${JSON.stringify(override)}`
     ).toThrowError(
       expect.objectContaining({ data: expect.objectContaining({ reason: 'ungrounded_figure' }) })
     )
+  for (const [quote, override] of rejectCases) {
+    reject(quote, override)
   }
 
   const acceptCases: [string, Partial<typeof baseRow>][] = [
@@ -786,17 +727,77 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
   ]
   for (const [quote, override] of acceptCases) {
     expect(
-      () =>
-        prepareResearch(
-          'id:test',
-          'req-accept',
-          JSON.stringify({
-            title: 'Check',
-            quotes: [quote],
-            figures: [{ ...baseRow, ...override }]
-          })
-        ),
+      check('req-accept', quote, override),
       `${quote} / ${JSON.stringify(override)}`
     ).not.toThrow()
+  }
+  const margin = (value: string) => rate({ metric: 'gross_margin', value })
+  const signedPairs: [string, Partial<typeof baseRow>, Partial<typeof baseRow>][] = [
+    ['Gross margin stayed in the 40% –  42.5% range.', margin('42.5'), margin('-42.5')],
+    [
+      'Operating income was in the $3\nmillion – $5 million range.',
+      { value: '5' },
+      { value: '-5' }
+    ],
+    ['Operating income was USD \u2212\n5 million.', { value: '-5' }, { value: '5' }],
+    [
+      'Operating income was in the $3\r\nmillion – $5 million range.',
+      { value: '5' },
+      { value: '-5' }
+    ],
+    [
+      'Operating income was in the $3 million –\n$5 million range.',
+      { value: '5' },
+      { value: '-5' }
+    ],
+    ['Operating income was USD \u2212\r\n5 million.', { value: '-5' }, { value: '5' }],
+    ['Operating income was USD -\n5 million.', { value: '-5' }, { value: '5' }],
+    ['Operating income was \u2212\n$5 million.', { value: '-5' }, { value: '5' }],
+    ['Operating income\n2025\nUSD - 5 million', { value: '-5' }, { value: '5' }],
+    ['Operating income\n2025\nUSD \u2212\n5 million', { value: '-5' }, { value: '5' }]
+  ]
+  for (const [quote, ok, bad] of signedPairs) {
+    expect(check('req-accept', quote, ok), `${quote} / ${JSON.stringify(ok)}`).not.toThrow()
+    reject(quote, bad)
+  }
+  const ambiguous: [string, Partial<typeof baseRow>, Partial<typeof baseRow>][] = [
+    ['Gross margin stayed in the 40%  –  42.5% range.', margin('42.5'), margin('-42.5')],
+    [
+      'Operating income was in the $3 million\n– $5 million range.',
+      { value: '5' },
+      { value: '-5' }
+    ],
+    ['Sales growth\n2024   2025\n3.0%   - 4.5%', rate({ value: '4.5' }), rate({ value: '-4.5' })],
+    [
+      'Operating income: 2024 USD + 10 million, 2025 USD - 5 million',
+      { value: '5' },
+      { value: '-5' }
+    ],
+    ['Operating income was USD \u2212\n\n5 million.', { value: '5' }, { value: '-5' }],
+    ['Metric\t2024\nEBIT\t-\n5 million USD', { value: '5' }, { value: '-5' }],
+    ['Sales growth was (3.0%–4.5% m/m).', rate({ value: '4.5' }), rate({ value: '-4.5' })],
+    ['Sales growth was 3.0%--4.5% m/m.', rate({ value: '4.5' }), rate({ value: '-4.5' })],
+    ['Sales growth was 3.0% \u2212 4.5% m/m.', rate({ value: '4.5' }), rate({ value: '-4.5' })],
+    ['Sales growth was 3.0% –4.5% m/m.', rate({ value: '4.5' }), rate({ value: '-4.5' })]
+  ]
+  for (const [quote, pos, neg] of ambiguous) {
+    reject(quote, pos)
+    reject(quote, neg)
+  }
+  const cjkAmbiguous: [string, string, string, string][] = [
+    ['영업손실 (3천만 원)', '천', 'KRW', 'ko'],
+    ['영업손실 (3천억 원)', '천', 'KRW', 'ko'],
+    ['영업손실 (3천조 원)', '천', 'KRW', 'ko'],
+    ['영업손실 (3십만 원)', '만', 'KRW', 'ko'],
+    ['営業損益（3千万円）', '千', 'JPY', 'ja'],
+    ['営業損益（3千億円）', '千', 'JPY', 'ja'],
+    ['営業損益（3千兆円）', '千', 'JPY', 'ja'],
+    ['营业利润（3千万元）', '千', 'CNY', 'zh-Hans'],
+    ['营业利润（3千亿元）', '千', 'CNY', 'zh-Hans'],
+    ['營業損益（3千萬元）', '千', 'HKD', 'zh-Hant']
+  ]
+  for (const [quote, scale, currency, lang] of cjkAmbiguous) {
+    reject(quote, { value: '3', scale, unit: currency, currency, lang })
+    reject(quote, { value: '-3', scale, unit: currency, currency, lang })
   }
 })
