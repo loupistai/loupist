@@ -19,6 +19,8 @@ export function escapeRegex(value: string): string {
 }
 
 const GROUPING_SPACES = new Set(['\u00a0', '\u202f', '\u2009', '\u2007'])
+const LINE_BREAK_CHARS = new Set(['\n', '\r', '\v', '\f', '\u0085', '\u2028', '\u2029'])
+const CELL_OR_LINE_BOUNDARY_RE = /[\t\n|]| {2,}/
 
 function isAsciiDigit(ch: string): boolean {
   return ch >= '0' && ch <= '9'
@@ -45,6 +47,10 @@ export function normalizeQuoteChars(quote: string): string {
       const betweenDigits =
         i > 0 && i + 1 < mapped.length && isAsciiDigit(mapped[i - 1]) && isAsciiDigit(mapped[i + 1])
       out += betweenDigits ? '\u202f' : ' '
+    } else if (ch === '\t') {
+      out += '\t'
+    } else if (LINE_BREAK_CHARS.has(ch)) {
+      out += '\n'
     } else if (/\s/u.test(ch)) {
       out += ' '
     } else {
@@ -89,7 +95,7 @@ export function stripTrailingSign(before: string): string {
 type AccountingParenSign = 'none' | 'negative' | 'unresolved'
 
 function stripOpeningTokenPrefix(before: string): string {
-  const curr = matchCurrencyAtEnd(before)
+  const curr = matchCurrencyAtEnd(before.replace(/\n/g, ' '))
   const withoutCurr = curr ? before.slice(0, before.length - curr.length) : before
   return withoutCurr.replace(/(?<![0-9])% *$/, '')
 }
@@ -100,10 +106,10 @@ function resolveAccountingParenSign(
   lang: string
 ): AccountingParenSign {
   const withoutPrefix = stripOpeningTokenPrefix(before)
-  if (!/\( *$/.test(withoutPrefix)) {
+  if (!/\([ \n]*$/.test(withoutPrefix)) {
     return 'none'
   }
-  const suffix = scanTokenSuffix(after, lang)
+  const suffix = scanTokenSuffix(after.replace(/\n/g, ' '), lang)
   if (!suffix.unresolvedScale && suffix.rest.trimStart().startsWith(')')) {
     return 'negative'
   }
@@ -119,20 +125,29 @@ type PrevTokenState = {
 
 const RATE_CADENCE_RE = /^ *(?:[mqy]\/[mqy]|[mqy]-o-[mqy]|[mqy]o[mqy]|p\.a\.)(?![a-z0-9])/i
 
-// Keep space-preceded currency/% prefix glued to a minus (e.g. `10M $-5M`) attached to the next token.
-function splitTrailingGluedPrefixSign(gap: string): { head: string; tail: string } {
+// Keep space-preceded currency/% prefix glued to a minus (e.g. `10M $-5M`, `2025 USD-5`) attached to the next token.
+function splitTrailingGluedPrefixSign(
+  gap: string,
+  after: string,
+  lang: string
+): { head: string; tail: string } {
   const beforeSign = gap.replace(/[\u2212-] *$/, '')
   if (beforeSign === gap || beforeSign.endsWith(' ')) {
     return { head: gap, tail: '' }
   }
   const curr = matchCurrencyAtEnd(beforeSign)
-  if (
-    curr &&
-    SYMBOL_PREFIX_CHARS.has(beforeSign.at(-1) ?? '') &&
-    beforeSign[beforeSign.length - curr.length - 1] === ' '
-  ) {
+  if (curr && beforeSign[beforeSign.length - curr.length - 1] === ' ') {
     const splitAt = beforeSign.length - curr.length
-    return { head: gap.slice(0, splitAt), tail: gap.slice(splitAt) }
+    const isSymbolPrefix = SYMBOL_PREFIX_CHARS.has(beforeSign.at(-1) ?? '')
+    let isIsoPrefix = false
+    if (!isSymbolPrefix && splitAt === 1 && /^[A-Z]{3,4}$/.test(beforeSign.slice(splitAt))) {
+      const afterSuffix = scanTokenSuffix(after, lang)
+      isIsoPrefix =
+        afterSuffix.currencies.length === 0 && afterSuffix.reportingCurrencies.length === 0
+    }
+    if (isSymbolPrefix || isIsoPrefix) {
+      return { head: gap.slice(0, splitAt), tail: gap.slice(splitAt) }
+    }
   }
   if (beforeSign.endsWith(' %')) {
     const splitAt = beforeSign.length - 1
@@ -143,10 +158,14 @@ function splitTrailingGluedPrefixSign(gap: string): { head: string; tail: string
 
 function resolveRangeSeparatorSign(
   gap: string,
+  after: string,
   lang: string,
   prev: PrevTokenState
 ): RangeSeparatorSign {
-  const { head, tail } = splitTrailingGluedPrefixSign(gap)
+  if (CELL_OR_LINE_BOUNDARY_RE.test(gap)) {
+    return 'none'
+  }
+  const { head, tail } = splitTrailingGluedPrefixSign(gap, after, lang)
   const suffix = scanTokenSuffix(head, lang)
   let rest = suffix.rest
   if (prev.closedParen) {
@@ -198,7 +217,7 @@ export function extractNumericTokens(normalizedQuote: string, lang: string): Num
       continue
     }
     const rangeSign = prev
-      ? resolveRangeSeparatorSign(normalizedQuote.slice(prev.end, start), lang, prev)
+      ? resolveRangeSeparatorSign(normalizedQuote.slice(prev.end, start), after, lang, prev)
       : 'none'
     let negative = false
     let unresolvedSign = false

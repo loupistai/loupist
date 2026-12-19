@@ -168,12 +168,13 @@ export function quoteMatchesFigure(
     return false
   }
   const normalizedQuote = normalizeQuoteChars(quote)
+  const flatQuote = normalizedQuote.replace(/[\t\n]/g, ' ')
   return extractNumericTokens(normalizedQuote, lang).some(
     (token) =>
       !token.unresolvedSign &&
       token.magnitude === expected.magnitude &&
       (expected.magnitude === '0' || token.negative === expected.negative) &&
-      tokenMatchesRow(normalizedQuote, token, {
+      tokenMatchesRow(flatQuote, token, {
         lang,
         expectedPower,
         expectedUnitKind,
