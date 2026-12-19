@@ -2,6 +2,12 @@
 import * as z from 'zod'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 
+// All Loupist faces have the same silhouette. Reuse one fit from the existing outfit sheets.
+export const LOUPIST_OUTFIT_FIT = 'H2'
+
+// Fit the full 25:44 tie sprite below the smile, centered on the face of the 128 px tile.
+export const LOUPIST_TIE_AT = [49, 96, 18, (18 * 44) / 25] as const
+
 /** In the picker's order; ids are never renamed, since bots store them. */
 export const BOT_AVATAR_OUTFITS = [
   'tie',

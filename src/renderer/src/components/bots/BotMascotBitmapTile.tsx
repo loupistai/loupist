@@ -1,7 +1,6 @@
-// A mascot drawn from its bundled bitmap on a tile of its color, as mobile draws it. The SVG's blur
-// filters cost new GPU programs at each size drawn, which desktop tiles and carousels avoid here.
 import { useCallback, useState } from 'react'
 import type React from 'react'
+import { LoupistMark } from '@/components/icons/LoupistLogo'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 import { cn } from '@/lib/class-names'
 import {
@@ -12,80 +11,12 @@ import {
 } from './bot-mascot-look'
 import { peekDecodedMascotLook } from './bot-mascot-look-cache'
 import { observeMascotTileSizeCategory, type MascotTileSizeCategory } from './bot-mascot-look-scale'
-import {
-  reportMascotAssetError,
-  reportMascotAssetLoaded,
-  useOutfitSheetAttempt
-} from './bot-mascot-look-sheet'
 import { mascotLookSignature, type MascotImageSlot } from './bot-mascot-look-stage-state'
 import { useMascotTileLayers } from './bot-mascot-look-stage'
 import type { BotOutfitSprite } from './bot-outfit-art'
 import type { BotMascotId } from '../../../../shared/bot-avatar'
 import type { BotAvatarOutfit } from '../../../../shared/bots/bot-avatar-outfit'
-import {
-  DEFAULT_BOT_AVATAR_COLOR,
-  isDarkBotAvatarColor
-} from '../../../../shared/bots/bot-avatar-color'
-
-const BITMAPS = import.meta.glob<string>('../../../../shared/bot-mascots/*.webp', {
-  query: '?url',
-  import: 'default',
-  eager: true
-})
-
-function bitmap(name: string): string | undefined {
-  return BITMAPS[`../../../../shared/bot-mascots/${name}.webp`]
-}
-
-/** Renders a bundled mascot base/rim WebP with zero-delay initial paint, bounded reconnect retries
- *  on failure, and instant remount recovery when another instance loads the same URL cleanly. */
-function MascotAssetImage({ src }: { src: string | undefined }): React.JSX.Element | null {
-  const [assetState, setAssetState] = useState<{
-    src: string | undefined
-    failed: boolean
-    settledAttempt: number | null
-  }>({ src, failed: false, settledAttempt: null })
-
-  const current = assetState.src === src ? assetState : { src, failed: false, settledAttempt: null }
-  if (assetState.src !== src) {
-    setAssetState(current)
-  }
-
-  const retryAttempt = useOutfitSheetAttempt(current.failed && src ? src : null, 'failed-asset')
-  if (!src) {
-    return null
-  }
-  if (current.failed && (retryAttempt === null || retryAttempt <= 0)) {
-    return null
-  }
-  const activeAttempt = current.failed ? retryAttempt : null
-  const imageKey =
-    activeAttempt !== null
-      ? `${src}:${activeAttempt}`
-      : current.settledAttempt !== null
-        ? `${src}:${current.settledAttempt}`
-        : src
-  return (
-    <img
-      key={imageKey}
-      src={src}
-      alt=""
-      decoding="async"
-      draggable={false}
-      onLoad={() => {
-        if (activeAttempt !== null) {
-          setAssetState({ src, failed: false, settledAttempt: activeAttempt })
-        }
-        reportMascotAssetLoaded(src)
-      }}
-      onError={() => {
-        setAssetState({ src, failed: true, settledAttempt: null })
-        reportMascotAssetError(src, activeAttempt)
-      }}
-      className="absolute inset-0 size-full"
-    />
-  )
-}
+import { DEFAULT_BOT_AVATAR_COLOR, botFaceColor } from '../../../../shared/bots/bot-avatar-color'
 
 /** Over a picture being replaced by one still being made. */
 export function BotPictureGeneratingVeil(): React.JSX.Element {
@@ -233,7 +164,6 @@ export function BotMascotBitmapTile({
   generating?: boolean
 }): React.JSX.Element {
   const tile = color ?? DEFAULT_BOT_AVATAR_COLOR
-  const rim = isDarkBotAvatarColor(tile) ? bitmap(`${id}-rim`) : undefined
   const primaryTarget: BotMascotTileLook | null =
     face || outfit ? { face: face ?? null, outfit: outfit ?? null, cacheKey } : null
   const primarySignature = primaryTarget ? mascotLookSignature(primaryTarget) : null
@@ -251,18 +181,19 @@ export function BotMascotBitmapTile({
     onStageSlotError,
     onVisibleSlotError
   } = useMascotTileLayers({ identityKey, primaryTarget, fallbackTarget })
-  const hideBase = Boolean(visible?.look.face)
 
   return (
     <span
       ref={ref}
       aria-hidden
-      // Preserve decorative mascot tile color & rim contrast in forced-colors mode; controls sit outside.
+      // Preserve decorative mascot contrast in forced-colors mode; controls sit outside.
       style={{ ...style, backgroundColor: tile, forcedColorAdjust: 'none' }}
       className={cn('relative block shrink-0 overflow-hidden', className)}
     >
-      {rim ? <MascotAssetImage src={rim} /> : null}
-      {!hideBase ? <MascotAssetImage src={bitmap(id)} /> : null}
+      <LoupistMark
+        className="absolute inset-0 size-full"
+        style={{ color: botFaceColor(id, tile) }}
+      />
       {renderedLayers.map((layer) => {
         const activeStage = layer.stage
         return (
@@ -293,7 +224,7 @@ export function BotMascotBitmapTile({
   )
 }
 
-/** A mascot bitmap tile that resolves its own outfit layers and upgrades to the large bake when
+/** A mascot tile that resolves its own outfit layers and upgrades to the large bake when
  *  rendered device pixels exceed 96 px (Retina + zoom), suspending work while hidden/0×0. */
 export function DressedBotMascotTile({
   id,

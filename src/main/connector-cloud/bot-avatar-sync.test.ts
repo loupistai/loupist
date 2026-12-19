@@ -101,8 +101,8 @@ it('publishes a compatible icon until the preferred drawing is available, then k
   })
   const stop = icons.onStored((id) => sync.iconStored(id))
   try {
-    const oldLook = 'v1-G1-ffffff-hard-hat'
-    const newLook = 'v2-G1-ffffff-hard-hat'
+    const oldLook = 'v2-G1-ffffff-hard-hat'
+    const newLook = 'v3-G1-ffffff-hard-hat'
     const oldPng = squarePng(512)
     const newPng = squarePng(520)
     expect(await icons.wanted(bot.id, oldLook)).toEqual({ current: true, wanted: true })
@@ -114,7 +114,7 @@ it('publishes a compatible icon until the preferred drawing is available, then k
     expect(await icons.store(bot.id, newLook, newPng)).toBe(true)
     expect(await icons.wanted(bot.id, oldLook)).toEqual({ current: true, wanted: false })
     expect(await icons.store(bot.id, oldLook, oldPng)).toBe(true)
-    expect(await icons.store(bot.id, 'v1-G1-plain-hard-hat', oldPng)).toBe(false)
+    expect(await icons.store(bot.id, 'v2-G1-plain-hard-hat', oldPng)).toBe(false)
     await vi.waitFor(() =>
       expect(sent.at(-1)).toMatchObject({ kind: 'upload', png: newPng.toString('base64') })
     )

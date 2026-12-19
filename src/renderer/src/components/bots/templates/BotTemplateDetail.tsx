@@ -16,7 +16,9 @@ const SECTION_TITLE = 'mb-1.5 text-xs font-medium text-muted-foreground'
 
 export function BotTemplateNeedsSetupBadge(): React.JSX.Element {
   const t = useTranslate()
-  return <Badge variant="referenceLabel">{t('bots.templates.needsSetup', 'Needs setup')}</Badge>
+  return (
+    <Badge variant="referenceLabel">{t('bots.templates.eventUpdates', 'Optional alerts')}</Badge>
+  )
 }
 
 export function BotTemplateDetail({
@@ -82,12 +84,12 @@ export function BotTemplateDetail({
           ))}
         </div>
         <section>
-          <h3 className={SECTION_TITLE}>{t('bots.templates.firstChat', 'What it does first')}</h3>
+          <h3 className={SECTION_TITLE}>{t('bots.templates.firstQuestion', 'First question')}</h3>
           <p className="text-sm text-foreground">{botTemplateWord(template, 'firstChat', t)}</p>
         </section>
         {template.needsSetup ? (
           <section className="rounded-md border border-border bg-muted/40 p-3">
-            <h3 className={SECTION_TITLE}>{t('bots.templates.needsSetup', 'Needs setup')}</h3>
+            <h3 className={SECTION_TITLE}>{t('bots.templates.eventUpdates', 'Optional alerts')}</h3>
             <p className="text-sm text-foreground">{botTemplateWord(template, 'needsSetup', t)}</p>
           </section>
         ) : null}

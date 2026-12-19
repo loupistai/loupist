@@ -4,6 +4,7 @@
 // before its Create.
 import { useEffect, useRef, useState } from 'react'
 import {
+  BriefcaseBusiness,
   ChevronLeft,
   ChartLine,
   NotebookPen,
@@ -46,7 +47,8 @@ const DETAIL_COLUMN_MIN_WIDTH = 896
 
 const CATEGORY_ICONS = {
   markets: ChartLine,
-  research: NotebookPen
+  research: NotebookPen,
+  portfolio: BriefcaseBusiness
 }
 
 /** Mounted only while `activeModal` is 'bot-templates', so search, scroll and the in-place detail start fresh. */
@@ -172,7 +174,7 @@ function BotTemplatesDialogContent({ onClose }: { onClose: () => void }): React.
       >
         <div className="flex items-center gap-2 border-b border-border py-3.5 pr-4 pl-6">
           <DialogTitle className="min-w-0 flex-1">
-            {t('bots.templates.title', 'Bot templates')}
+            {t('bots.templates.teamTitle', 'Build your investment team')}
           </DialogTitle>
           {product.hostedServicesEnabled && (
             <Button

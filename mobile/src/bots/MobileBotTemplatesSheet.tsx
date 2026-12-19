@@ -87,7 +87,10 @@ export function MobileBotTemplatesSheet(props: {
 
   const main = (
     <View style={styles.page}>
-      <SheetHeader title={t('bots.templates.title', 'Bot templates')} onClose={props.onClose} />
+      <SheetHeader
+        title={t('bots.templates.teamTitle', 'Build your investment team')}
+        onClose={props.onClose}
+      />
       <MobileSearchField
         value={query}
         onChangeText={setQuery}

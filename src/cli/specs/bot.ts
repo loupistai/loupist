@@ -5,6 +5,7 @@ import {
 } from '../../shared/connector-action-contract'
 import type { CommandSpec } from '../discovery/command-spec'
 import { CLI_GLOBAL_FLAGS as GLOBAL_FLAGS } from '../../shared/cli/cli-argument-boundary'
+import { LOUPIST_BOT_TEMPLATES } from '../../shared/bots/bot-template-catalog/loupist'
 import { SLACK_MARKDOWN, SLACK_MENTION, TEXT_FILE } from './slack'
 
 const BOT_NOTES = ['A bot lives in the active Loupist profile on the computer that runs it.']
@@ -35,8 +36,8 @@ export const BOT_COMMAND_SPECS: CommandSpec[] = [
     booleanFlags: ['offer'],
     notes: [
       "Run it from a bot's chat when your owner asks for a new bot, or work fits no bot `orca bot list` shows. Nothing is created until they press Create bot (or Edit it first).",
-      '--on names the saved Orca server where the bot would live. Omit it to propose a bot on this chat’s computer. --environment still selects the runtime receiving the command. A remote offer requires remote creation support to accept and cannot include --worktree.',
-      '--template fills in missing values for --name, --purpose, --watches, --does and --reports. Choose thesis-tracker, watchlist-brief, portfolio-snapshot, research-notes or open-items. Without a template, supply --name and --purpose. The bot starts by reading and reporting only.',
+      '--on names the saved Loupist server where the bot would live. Omit it to propose a bot on this chat’s computer. --environment still selects the runtime receiving the command. A remote offer requires remote creation support to accept and cannot include --worktree.',
+      `--template fills in missing values for --name, --purpose, --watches, --does and --reports. Choose from ${LOUPIST_BOT_TEMPLATES.map(({ id }) => id).join(', ')}. Without a template, supply --name and --purpose. The bot starts by reading and reporting only.`,
       "--worktree takes id:<id> or name:<workspace name>, as `orca worktree ps` shows them; the new bot's first turn takes each over. Repeat it for several.",
       '--agent: the agent the new bot runs on (claude, codex…; a wrong id lists them all). Your owner sees it on the card and can change it. Default: the agent you run on.',
       '--model and --effort propose a model id and reasoning effort for that agent.'

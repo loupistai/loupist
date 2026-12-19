@@ -2031,6 +2031,10 @@
         }
       }
     },
+    "templates": {
+      "firstChat": "What it does first",
+      "needsSetup": "Needs setup"
+    },
     "upNext": {
       "newSuggestions": "{{count}} new suggestions · click to see",
       "newSuggestions_one": "{{count}} new suggestion · click to see",

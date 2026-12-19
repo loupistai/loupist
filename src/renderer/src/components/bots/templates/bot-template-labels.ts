@@ -4,9 +4,11 @@ import type { BotTemplateCategory } from '../../../../../shared/bots/bot-templat
 export function botTemplateCategoryLabel(category: BotTemplateCategory, t: Translate): string {
   switch (category) {
     case 'markets':
-      return t('bots.templates.category.markets', 'Markets')
+      return t('bots.templates.category.markets', 'Markets team')
     case 'research':
-      return t('bots.templates.category.research', 'Research & follow-up')
+      return t('bots.templates.category.research', 'Research team')
+    case 'portfolio':
+      return t('bots.templates.category.portfolio', 'Portfolio team')
     case 'coding':
       return t('bots.templates.category.coding', 'Coding')
     case 'releases':

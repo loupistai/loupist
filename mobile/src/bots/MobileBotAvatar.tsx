@@ -1,20 +1,21 @@
 import { Image, StyleSheet, Text, View } from 'react-native'
+import Svg, { Path } from 'react-native-svg'
 import { themedStyleSheet, useThemedStyles } from '../theme/themed-styles'
 import type { MobileBotAvatarSource } from './host-bot-row-facts'
 import { useBotAvatarUpload } from './bot-avatar-uploads'
-import { mobileBotMascotAsset, mobileBotMascotRimAsset } from './mobile-bot-mascot-assets'
+import { LOUPIST_MARK_PATH } from '../../../src/shared/loupist/mark'
 import {
   mobileBotOutfitAsset,
   mobileBotOutfitReplacesPicture,
   OUTFIT_SHEET_COLUMNS,
   OUTFIT_SHEET_ROWS
 } from './mobile-bot-outfit-assets'
-import type { BotMascotId } from '../../../src/shared/bot-avatar'
-import type { BotAvatarOutfit } from '../../../src/shared/bots/bot-avatar-outfit'
 import {
-  DEFAULT_BOT_AVATAR_COLOR,
-  isDarkBotAvatarColor
-} from '../../../src/shared/bots/bot-avatar-color'
+  LOUPIST_OUTFIT_FIT,
+  LOUPIST_TIE_AT,
+  type BotAvatarOutfit
+} from '../../../src/shared/bots/bot-avatar-outfit'
+import { DEFAULT_BOT_AVATAR_COLOR, botFaceColor } from '../../../src/shared/bots/bot-avatar-color'
 
 /** A bot at the top of a page (create, identity, import, share); an inline one, beside rows, takes 48. */
 export const BOT_HERO_FACE = 72
@@ -53,44 +54,63 @@ export function MobileBotAvatar({
       </View>
     )
   }
-  // The mascot pictures are transparent: their tile color goes behind, on a dark one the light rim, and
-  // any outfit on top.
   const color = avatar.color ?? DEFAULT_BOT_AVATAR_COLOR
-  // A bundled picture keeps its own pixel size unless told otherwise.
-  const layer = { width: size, height: size }
   return (
     <View style={[styles.tile, frame, { backgroundColor: color }]}>
-      {isDarkBotAvatarColor(color) ? (
-        <Image
-          source={mobileBotMascotRimAsset(avatar.id)}
-          style={[StyleSheet.absoluteFill, layer]}
-          accessibilityIgnoresInvertColors
-        />
-      ) : null}
-      {avatar.outfit && mobileBotOutfitReplacesPicture(avatar.outfit) ? null : (
-        <Image
-          source={mobileBotMascotAsset(avatar.id)}
-          style={[StyleSheet.absoluteFill, layer]}
-          accessibilityIgnoresInvertColors
-        />
-      )}
-      {avatar.outfit ? <OutfitLayer outfit={avatar.outfit} id={avatar.id} size={size} /> : null}
+      <Svg width={size} height={size} viewBox="0 0 64 64">
+        <Path d={LOUPIST_MARK_PATH} fillRule="evenodd" fill={botFaceColor(avatar.id, color)} />
+      </Svg>
+      {avatar.outfit ? <OutfitLayer outfit={avatar.outfit} size={size} /> : null}
     </View>
   )
 }
 
 /** The mascot's cell of its outfit's sheet: the sheet drawn at `size` per cell, shifted under a `size` window. */
-function OutfitLayer({
-  outfit,
-  id,
-  size
-}: {
-  outfit: BotAvatarOutfit
-  id: BotMascotId
-  size: number
-}) {
+function OutfitLayer({ outfit, size }: { outfit: BotAvatarOutfit; size: number }) {
   const styles = useThemedStyles(stylesSheet)
-  const { sheet, left, top } = mobileBotOutfitAsset(outfit, id)
+  if (outfit === 'tie' || mobileBotOutfitReplacesPicture(outfit)) {
+    // Use desktop accessory crops for the repositioned tie and the reviewer without its original face.
+    const art =
+      outfit === 'tie'
+        ? require('../../../src/shared/bot-mascots/outfits/tie.json')
+        : require('../../../src/shared/bot-mascots/outfits/reviewer.json')
+    const layer = art.layers[LOUPIST_OUTFIT_FIT]
+    const at = outfit === 'tie' ? LOUPIST_TIE_AT : layer.at
+    const rect = layer.rect
+    const scale = size / 128
+    const pixel = (at[2] * scale) / rect[2]
+    return (
+      <View
+        style={[
+          styles.window,
+          {
+            position: 'absolute',
+            left: at[0] * scale,
+            top: at[1] * scale,
+            width: at[2] * scale,
+            height: at[3] * scale
+          }
+        ]}
+      >
+        <Image
+          source={
+            outfit === 'tie'
+              ? require('../../../src/shared/bot-mascots/outfits/small/tie.webp')
+              : require('../../../src/shared/bot-mascots/outfits/small/reviewer.webp')
+          }
+          style={{
+            position: 'absolute',
+            left: -rect[0] * pixel,
+            top: -rect[1] * pixel,
+            width: art.sheet[0] * pixel,
+            height: art.sheet[1] * pixel
+          }}
+          accessibilityIgnoresInvertColors
+        />
+      </View>
+    )
+  }
+  const { sheet, left, top } = mobileBotOutfitAsset(outfit, LOUPIST_OUTFIT_FIT)
   return (
     <View style={[StyleSheet.absoluteFill, styles.window]}>
       <Image
