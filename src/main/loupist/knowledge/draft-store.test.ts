@@ -21,7 +21,7 @@ it('blocks restart across draft confirmation and removal of the committed propos
       id,
       request: { selector, action: 'world', verb: 'extract', requestId: id, input: 'Aster' },
       head: 'review',
-      expires: Date.now() + 900000
+      expires: Number.MAX_SAFE_INTEGER
     })
     await store.approve(id, async () => {
       expect(restartBlocked()).toBe(true)
