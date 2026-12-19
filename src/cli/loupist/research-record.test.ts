@@ -531,58 +531,16 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
       '영업손실 (3천 원 기준)',
       { value: '-3', scale: '천', unit: 'KRW', currency: 'KRW', lang: 'ko' }
     ],
-    ['Revenue change: （42.5% in USD）.', rate({ value: '42.5' })],
-    ['Revenue declined (-42.5% in USD terms).', rate({ value: '42.5' })],
-    ['Revenue rose (+42.5% in USD terms).', rate({ value: '-42.5' })],
-    ['Sales growth was in the 3.0%–4.5% m/m range.', rate({ value: '-4.5' })],
-    ['Sales growth was in the 3.0%–4.5% m/m range.', rate({ value: '-3.0' })],
     ['Sales growth was in the 3.0%–4.5% m/m range.', rate({ value: '4.5', scale: 'million' })],
-    [
-      'Gross margin stayed in the 40%–42.5% range. Operating income (in millions) was 50.',
-      rate({ metric: 'gross_margin', value: '-42.5' })
-    ],
     [
       'Gross margin stayed in the 40%–42.5% range. Operating income (in millions) was 50.',
       rate({ metric: 'gross_margin', value: '42.5', scale: 'million' })
     ],
-    [
-      'Gross margin stayed in the 40%-42.5% range.',
-      rate({ metric: 'gross_margin', value: '-42.5' })
-    ],
-    [
-      'Gross margin stayed in the 40%—42.5% range.',
-      rate({ metric: 'gross_margin', value: '-42.5' })
-    ],
-    ['Sales growth was in the 3.0% – 4.5% m/m range.', rate({ value: '-4.5' })],
-    ['Sales growth was in the 3.0% m/m – 4.5% m/m range.', rate({ value: '-4.5' })],
-    ['Revenue was $10M-$20M.', { metric: 'revenue', value: '-20' }],
-    ['Revenue was $10M – $20M.', { metric: 'revenue', value: '-20' }],
-    ['Sales growth was \u22124.5% m/m.', rate({ value: '4.5' })],
     ['Sales growth was \u22124.5% m/m.', rate({ value: '-4.5', scale: 'million' })],
-    ['Sales growth was \u22124.5%–\u22123.0% m/m.', rate({ value: '4.5' })],
-    ['Sales growth was \u22124.5%–\u22123.0% m/m.', rate({ value: '3.0' })],
-    ['Sales growth was \u22124.5%–3.0% m/m.', rate({ value: '4.5' })],
-    ['Sales growth was \u22124.5%–3.0% m/m.', rate({ value: '-3.0' })],
-    ['Revenue was $10M–-$5M.', { metric: 'revenue', value: '5' }],
-    ['Revenue was $10M $-5M.', { metric: 'revenue', value: '5' }],
-    ['Q1: 3.0%\n\u22124.5% m/m', rate({ value: '4.5' })],
-    ['Operating income\nYear\tAmount\n2024\tUSD+10 million\n2025\tUSD-5 million', { value: '5' }],
     [
       'Operating income\nYear\tAmount\n2024\tUSD+10 million\n2025\tUSD-5 million',
       { value: '-5', unit: 'EUR', currency: 'EUR' }
-    ],
-    ['Sales growth\nYear\tChange\n2024\t+ 3.0%\n2025\t- 4.5%', rate({ value: '4.5' })],
-    ['Operating income\r\n2025\r\nUSD-5 million', { value: '5' }],
-    ['Sales growth\r\n2025\r\n- 4.5%', rate({ value: '4.5' })],
-    ['Year | Amount\n2024 | USD+10 million\n2025 | USD-5 million', { value: '5' }],
-    ['Year | Change\n2024 | + 3.0%\n2025 | - 4.5%', rate({ value: '4.5' })],
-    ['Operating income\nYear  Amount\n2024  USD+10 million\n2025  USD-5 million', { value: '5' }],
-    ['Sales growth\nYear  Change\n2024  + 3.0%\n2025  - 4.5%', rate({ value: '4.5' })],
-    ['Operating income: 2024 USD+10 million, 2025 USD-5 million', { value: '5' }],
-    ['Revenue was 10 USD-20 USD.', { metric: 'revenue', value: '-20', scale: undefined }],
-    ['Metric\t2024\t2025\nEBIT\t-\t5 million USD', { value: '-5' }],
-    ['Sales growth\nYear\tChange\n2025\t3.0%–4.5% m/m', rate({ value: '-4.5' })],
-    ['Margin\nYear\tRange\n2025\t40%–42.5%', rate({ metric: 'gross_margin', value: '-42.5' })]
+    ]
   ]
   const check = (req: string, quote: string, override: Partial<typeof baseRow>) => () =>
     prepareResearch(
@@ -672,58 +630,16 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
       'Revenue change: (42.5% in USD). Operating income (in millions) was 50.',
       rate({ value: '-42.5' })
     ],
-    ['Revenue change: （42.5% in USD）.', rate({ value: '-42.5' })],
-    ['Revenue declined (-42.5% in USD terms).', rate({ value: '-42.5' })],
-    ['Revenue rose (+42.5% in USD terms).', rate({ value: '42.5' })],
-    ['Sales growth was in the 3.0%–4.5% m/m range.', rate({ value: '3.0' })],
-    ['Sales growth was in the 3.0%–4.5% m/m range.', rate({ value: '4.5' })],
     [
       'Gross margin stayed in the 40%–42.5% range. Operating income (in millions) was 50.',
       rate({ metric: 'gross_margin', value: '40' })
     ],
     [
       'Gross margin stayed in the 40%–42.5% range. Operating income (in millions) was 50.',
-      rate({ metric: 'gross_margin', value: '42.5' })
-    ],
-    [
-      'Gross margin stayed in the 40%–42.5% range. Operating income (in millions) was 50.',
       { value: '50' }
     ],
-    [
-      'Gross margin stayed in the 40%-42.5% range.',
-      rate({ metric: 'gross_margin', value: '42.5' })
-    ],
-    [
-      'Gross margin stayed in the 40%—42.5% range.',
-      rate({ metric: 'gross_margin', value: '42.5' })
-    ],
-    ['Sales growth was in the 3.0% – 4.5% m/m range.', rate({ value: '4.5' })],
-    ['Sales growth was in the 3.0% m/m – 4.5% m/m range.', rate({ value: '4.5' })],
-    ['Revenue was $10M-$20M.', { metric: 'revenue', value: '20' }],
-    ['Revenue was $10M – $20M.', { metric: 'revenue', value: '20' }],
     ['Sales growth was (3.0%)–4.5% m/m.', rate({ value: '-3.0' })],
-    ['Sales growth was (3.0%)–4.5% m/m.', rate({ value: '4.5' })],
-    ['Sales growth was \u22124.5% m/m.', rate({ value: '-4.5' })],
-    ['Sales growth was \u22124.5%–\u22123.0% m/m.', rate({ value: '-4.5' })],
-    ['Sales growth was \u22124.5%–\u22123.0% m/m.', rate({ value: '-3.0' })],
-    ['Sales growth was \u22124.5%–3.0% m/m.', rate({ value: '-4.5' })],
-    ['Sales growth was \u22124.5%–3.0% m/m.', rate({ value: '3.0' })],
-    ['Revenue was $10M–-$5M.', { metric: 'revenue', value: '-5' }],
-    ['Revenue was $10M $-5M.', { metric: 'revenue', value: '-5' }],
-    ['Q1: 3.0%\n\u22124.5% m/m', rate({ value: '-4.5' })],
-    ['Operating income\nYear\tAmount\n2024\tUSD+10 million\n2025\tUSD-5 million', { value: '-5' }],
-    ['Sales growth\nYear\tChange\n2024\t+ 3.0%\n2025\t- 4.5%', rate({ value: '-4.5' })],
-    ['Operating income\r\n2025\r\nUSD-5 million', { value: '-5' }],
-    ['Sales growth\r\n2025\r\n- 4.5%', rate({ value: '-4.5' })],
-    ['Year | Amount\n2024 | USD+10 million\n2025 | USD-5 million', { value: '-5' }],
-    ['Year | Change\n2024 | + 3.0%\n2025 | - 4.5%', rate({ value: '-4.5' })],
-    ['Operating income\nYear  Amount\n2024  USD+10 million\n2025  USD-5 million', { value: '-5' }],
-    ['Sales growth\nYear  Change\n2024  + 3.0%\n2025  - 4.5%', rate({ value: '-4.5' })],
-    ['Operating income: 2024 USD+10 million, 2025 USD-5 million', { value: '-5' }],
-    ['Revenue was 10 USD-20 USD.', { metric: 'revenue', value: '20', scale: undefined }],
-    ['Metric\t2024\t2025\nEBIT\t-\t5 million USD', { value: '5' }],
-    ['Sales growth\nYear\tChange\n2025\t3.0%–4.5% m/m', rate({ value: '4.5' })],
-    ['Margin\nYear\tRange\n2025\t40%–42.5%', rate({ metric: 'gross_margin', value: '42.5' })]
+    ['Sales growth was (3.0%)–4.5% m/m.', rate({ value: '4.5' })]
   ]
   for (const [quote, override] of acceptCases) {
     expect(
@@ -732,7 +648,53 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     ).not.toThrow()
   }
   const margin = (value: string) => rate({ metric: 'gross_margin', value })
+  const r = (value: string) => rate({ value })
   const signedPairs: [string, Partial<typeof baseRow>, Partial<typeof baseRow>][] = [
+    ['Revenue change: （42.5% in USD）.', r('-42.5'), r('42.5')],
+    ['Revenue declined (-42.5% in USD terms).', r('-42.5'), r('42.5')],
+    ['Revenue rose (+42.5% in USD terms).', r('42.5'), r('-42.5')],
+    ['Sales growth was in the 3.0%–4.5% m/m range.', r('3.0'), r('-3.0')],
+    ['Sales growth was in the 3.0%–4.5% m/m range.', r('4.5'), r('-4.5')],
+    [
+      'Gross margin stayed in the 40%–42.5% range. Operating income (in millions) was 50.',
+      margin('42.5'),
+      margin('-42.5')
+    ],
+    ['Gross margin stayed in the 40%-42.5% range.', margin('42.5'), margin('-42.5')],
+    ['Gross margin stayed in the 40%—42.5% range.', margin('42.5'), margin('-42.5')],
+    ['Sales growth was in the 3.0% – 4.5% m/m range.', r('4.5'), r('-4.5')],
+    ['Sales growth was in the 3.0% m/m – 4.5% m/m range.', r('4.5'), r('-4.5')],
+    [
+      'Revenue was $10M-$20M.',
+      { metric: 'revenue', value: '20' },
+      { metric: 'revenue', value: '-20' }
+    ],
+    [
+      'Revenue was $10M – $20M.',
+      { metric: 'revenue', value: '20' },
+      { metric: 'revenue', value: '-20' }
+    ],
+    ['Sales growth was \u22124.5% m/m.', r('-4.5'), r('4.5')],
+    ['Sales growth was \u22124.5%–\u22123.0% m/m.', r('-4.5'), r('4.5')],
+    ['Sales growth was \u22124.5%–\u22123.0% m/m.', r('-3.0'), r('3.0')],
+    ['Sales growth was \u22124.5%–3.0% m/m.', r('-4.5'), r('4.5')],
+    ['Sales growth was \u22124.5%–3.0% m/m.', r('3.0'), r('-3.0')],
+    [
+      'Revenue was $10M–-$5M.',
+      { metric: 'revenue', value: '-5' },
+      { metric: 'revenue', value: '5' }
+    ],
+    [
+      'Revenue was $10M $-5M.',
+      { metric: 'revenue', value: '-5' },
+      { metric: 'revenue', value: '5' }
+    ],
+    ['Q1: 3.0%\n\u22124.5% m/m', r('-4.5'), r('4.5')],
+    [
+      'Operating income\nYear\tAmount\n2024\tUSD+10 million\n2025\tUSD-5 million',
+      { value: '-5' },
+      { value: '5' }
+    ],
     ['Gross margin stayed in the 40% –  42.5% range.', margin('42.5'), margin('-42.5')],
     [
       'Operating income was in the $3\nmillion – $5 million range.',
@@ -752,15 +714,45 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     ],
     ['Operating income was USD \u2212\r\n5 million.', { value: '-5' }, { value: '5' }],
     ['Operating income was USD -\n5 million.', { value: '-5' }, { value: '5' }],
-    ['Operating income was \u2212\n$5 million.', { value: '-5' }, { value: '5' }],
     ['Operating income\n2025\nUSD - 5 million', { value: '-5' }, { value: '5' }],
-    ['Operating income\n2025\nUSD \u2212\n5 million', { value: '-5' }, { value: '5' }]
+    ['Operating income\n2025\nUSD \u2212\n5 million', { value: '-5' }, { value: '5' }],
+    ['Sales growth\nYear\tChange\n2024\t+ 3.0%\n2025\t- 4.5%', r('-4.5'), r('4.5')],
+    ['Operating income\r\n2025\r\nUSD-5 million', { value: '-5' }, { value: '5' }],
+    ['Sales growth\r\n2025\r\n- 4.5%', r('-4.5'), r('4.5')],
+    ['Year | Amount\n2024 | USD+10 million\n2025 | USD-5 million', { value: '-5' }, { value: '5' }],
+    ['Year | Change\n2024 | + 3.0%\n2025 | - 4.5%', r('-4.5'), r('4.5')],
+    [
+      'Operating income\nYear  Amount\n2024  USD+10 million\n2025  USD-5 million',
+      { value: '-5' },
+      { value: '5' }
+    ],
+    ['Sales growth\nYear  Change\n2024  + 3.0%\n2025  - 4.5%', r('-4.5'), r('4.5')],
+    ['Operating income: 2024 USD+10 million, 2025 USD-5 million', { value: '-5' }, { value: '5' }],
+    [
+      'Revenue was 10 USD-20 USD.',
+      { metric: 'revenue', value: '20', scale: undefined },
+      { metric: 'revenue', value: '-20', scale: undefined }
+    ],
+    ['Metric\t2024\t2025\nEBIT\t-\t5 million USD', { value: '5' }, { value: '-5' }],
+    ['Sales growth\nYear\tChange\n2025\t3.0%–4.5% m/m', r('4.5'), r('-4.5')],
+    ['Margin\nYear\tRange\n2025\t40%–42.5%', margin('42.5'), margin('-42.5')],
+    ['Gross margin | Year\n--- | ---\n42.5% | 2025', margin('42.5'), margin('-42.5')],
+    ['Operating income | Year\n--- | ---\n$5 million | 2025', { value: '5' }, { value: '-5' }],
+    ['Gross margin\n------------\n42.5%', margin('42.5'), margin('-42.5')],
+    ['Sales growth\n2024   2025\n-----  -----\n3.0%   4.5%', r('3.0'), r('-3.0')],
+    ['Sales growth\n2024   2025\n-----  -----\n3.0%   4.5%', r('4.5'), r('-4.5')],
+    ['Gross margin | Year\n- | -\n42.5% | 2025', margin('42.5'), margin('-42.5')],
+    ['Operating income | Year\n--- | ---\n-$5 million | 2025', { value: '-5' }, { value: '5' }],
+    ['Operating income\n---\n$5 million', { value: '5' }, { value: '-5' }],
+    ['Gross margin\n------------\n\n42.5%', margin('42.5'), margin('-42.5')]
   ]
   for (const [quote, ok, bad] of signedPairs) {
     expect(check('req-accept', quote, ok), `${quote} / ${JSON.stringify(ok)}`).not.toThrow()
     reject(quote, bad)
   }
   const ambiguous: [string, Partial<typeof baseRow>, Partial<typeof baseRow>][] = [
+    ['Operating income was \u2212\n$5 million.', { value: '5' }, { value: '-5' }],
+    ['Operating income\n-\n5 million USD', { value: '5' }, { value: '-5' }],
     ['Gross margin stayed in the 40%  –  42.5% range.', margin('42.5'), margin('-42.5')],
     [
       'Operating income was in the $3 million\n– $5 million range.',

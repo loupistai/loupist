@@ -14,33 +14,25 @@ export type NumericToken = {
   end: number
 }
 
-export function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
+export const escapeRegex = (v: string): string => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 const GROUPING_SPACES = new Set(['\u00a0', '\u202f', '\u2009', '\u2007'])
 const LINE_BREAK_CHARS = new Set(['\n', '\r', '\v', '\f', '\u0085', '\u2028', '\u2029'])
-const HARD_CELL_BOUNDARY_RE = /[\t|]/
-const TRAILING_SIGN_RE = /(?<![0-9])[\u2212\u2013-] *(?:\n *)?$/
+const SAME_LINE_SIGN_RE = /(?<![0-9])(?:(?<![-\u2212])[\u2212-]|(?<!\u2013)\u2013) *$/
+const WRAPPED_SIGN_RE = /(?<![0-9\-=\u2013\u2014\u2212_])[\u2212\u2013-] *\n *$/
+const SEPARATOR_LINE_RE = /^[ \t|:+\-=_\u2013\u2014\u2212]+$/
+const LONE_SIGN_LINE_RE = /^[ \t]*[\u2212\u2013-][ \t]*$/
 const BLANK_LINE_RE = /\n *\n/
-const BLANK_LINE_AFTER_SIGN_RE = /(?<![0-9])[\u2212\u2013-] *\n *\n[ \n]*$/
+const BLANK_LINE_AFTER_SIGN_RE = /(?<![0-9\-=\u2013\u2014\u2212_])[\u2212\u2013-] *\n *\n[ \n]*$/
 const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
-const hasCurrency = (s: ReturnType<typeof scanTokenSuffix>): boolean =>
-  s.currencies.length > 0 || s.reportingCurrencies.length > 0
 
 export function normalizeQuoteChars(quote: string): string {
-  let mapped = ''
-  for (const ch of quote) {
+  const mapped = Array.from(quote, (ch) => {
     const code = ch.codePointAt(0)!
-    mapped +=
-      code >= 0xff01 && code <= 0xff5e
-        ? String.fromCodePoint(code - 0xfee0)
-        : code === 0xffe5
-          ? '¥'
-          : code === 0xffe6
-            ? '₩'
-            : ch
-  }
+    return code >= 0xff01 && code <= 0xff5e
+      ? String.fromCodePoint(code - 0xfee0)
+      : ({ 0xffe5: '¥', 0xffe6: '₩' }[code] ?? ch)
+  }).join('')
   let out = ''
   for (let i = 0; i < mapped.length; i++) {
     const ch = mapped[i]
@@ -76,12 +68,22 @@ function parseGroupedSpan(span: string, lang: string) {
   return hit ? canonicalDecimal(hit[1](span)) : undefined
 }
 
-function currentCellPrefix(before: string): string {
-  const cut = Math.max(before.lastIndexOf('\t'), before.lastIndexOf('|'))
-  return cut >= 0 ? before.slice(cut + 1) : before
+const currentCellPrefix = (before: string): string =>
+  before.slice(Math.max(before.lastIndexOf('\t'), before.lastIndexOf('|')) + 1)
+
+const trailingWrappedLine = (text: string): string | undefined => {
+  const stripped = /\n *$/.test(text) ? text.replace(/(?:\n *)+$/, '') : undefined
+  return stripped === undefined ? undefined : stripped.slice(stripped.lastIndexOf('\n') + 1)
 }
 
-export const stripTrailingSign = (before: string): string => before.replace(TRAILING_SIGN_RE, '')
+export function stripTrailingSign(before: string): string {
+  const same = before.replace(SAME_LINE_SIGN_RE, '')
+  if (same !== before) {
+    return same
+  }
+  const line = trailingWrappedLine(before)
+  return line && SEPARATOR_LINE_RE.test(line) ? before : before.replace(WRAPPED_SIGN_RE, '')
+}
 
 function stripOpeningTokenPrefix(before: string): string {
   const cell = currentCellPrefix(before)
@@ -90,11 +92,7 @@ function stripOpeningTokenPrefix(before: string): string {
   return withoutCurr.replace(/(?<![0-9])% *(?:\n *)?$/, '')
 }
 
-function resolveAccountingParenSign(
-  before: string,
-  after: string,
-  lang: string
-): 'none' | 'negative' | 'unresolved' {
+function resolveAccountingParenSign(before: string, after: string, lang: string) {
   if (!/\([ \n]*$/.test(stripOpeningTokenPrefix(before))) {
     return 'none'
   }
@@ -117,10 +115,7 @@ type PrevTokenState = {
 const RATE_CADENCE_RE = /^ *(?:\n *)?(?:[mqy]\/[mqy]|[mqy]-o-[mqy]|[mqy]o[mqy]|p\.a\.)(?![a-z0-9])/i
 
 // Keep currency/% prefixes bound to a trailing minus attached to the next token.
-function splitTrailingPrefixSign(
-  gap: string,
-  afterHasCurrency: boolean
-): { head: string; tail: string } {
+function splitTrailingPrefixSign(gap: string, afterHasCurrency: boolean) {
   const signMatch = /([\u2212-]) *(?:\n *)?$/.exec(gap)
   if (!signMatch) {
     return { head: gap, tail: '' }
@@ -186,25 +181,24 @@ function classifySingleDash(
   if (rightEmpty) {
     return leftWs === '' ? dashSign : dash === '\u2013' ? 'unresolved' : 'none'
   }
-  const bareYear = !prev.hasPrefix && !meta.prevHasSuffix && /^(?:19|20)\d{2}$/.test(prev.magnitude)
-  const ambiguous =
-    leftWs === ' ' &&
-    ((bareYear && (meta.currHasPrefix || meta.afterHasQual)) ||
+  return leftWs === ' ' &&
+    ((!prev.hasPrefix &&
+      !meta.prevHasSuffix &&
+      /^(?:19|20)\d{2}$/.test(prev.magnitude) &&
+      (meta.currHasPrefix || meta.afterHasQual)) ||
       (meta.suffixCurrOnly && !meta.afterHasCurrency))
-  return ambiguous ? 'unresolved' : dashSign
+    ? 'unresolved'
+    : dashSign
 }
 
-function resolveRangeSeparatorSign(
-  gap: string,
-  after: string,
-  lang: string,
-  prev: PrevTokenState
-): RangeSeparatorSign {
-  if (HARD_CELL_BOUNDARY_RE.test(gap)) {
+function resolveRangeSeparatorSign(gap: string, after: string, lang: string, prev: PrevTokenState) {
+  if (/[\t|]/.test(gap)) {
     return 'none'
   }
   const afterSuffix = scanTokenSuffix(after.replace(/\n/g, ' '), lang)
-  const afterHasCurrency = hasCurrency(afterSuffix)
+  const afterHasCurrency = Boolean(
+    afterSuffix.currencies.length || afterSuffix.reportingCurrencies.length
+  )
   const { head, tail } = splitTrailingPrefixSign(gap, afterHasCurrency)
   if (tail) {
     return 'none'
@@ -250,7 +244,7 @@ export function extractNumericTokens(normalizedQuote: string, lang: string): Num
     const before = normalizedQuote.slice(0, start)
     const after = normalizedQuote.slice(end)
     const charBefore = start > 0 ? normalizedQuote[start - 1] : ''
-    const badAnchor =
+    const parsed =
       /0[xX]$/.test(before) ||
       /\d[eE][+\-\u2212\u2013]?$/.test(before) ||
       /^[eE][+\-\u2212\u2013]?\d/.test(after) ||
@@ -259,7 +253,8 @@ export function extractNumericTokens(normalizedQuote: string, lang: string): Num
       (span[0] === '.' || span[0] === ','
         ? /[a-zA-Z0-9]/.test(charBefore)
         : /[a-zA-Z]/.test(charBefore) && !matchCurrencyAtEnd(before))
-    const parsed = badAnchor ? undefined : parseGroupedSpan(span, lang)
+        ? undefined
+        : parseGroupedSpan(span, lang)
     if (!parsed) {
       continue
     }
@@ -269,34 +264,42 @@ export function extractNumericTokens(normalizedQuote: string, lang: string): Num
     const rangeSign = prev
       ? resolveRangeSeparatorSign(normalizedQuote.slice(prev.end, start), after, lang, prev)
       : 'none'
-    let negative = false
-    let unresolvedSign = false
-    let closedParen = false
-    let openUnresolvedParen = false
+    let [negative, unresolvedSign, closedParen, openUnresolvedParen] = [false, false, false, false]
     if (rangeSign === 'unresolved') {
       unresolvedSign = nonZero
       openUnresolvedParen = Boolean(prev?.openUnresolvedParen && unresolvedSign)
     } else if (rangeSign === 'none') {
-      const boundary =
-        before.length > cellBefore.length ? before[before.length - cellBefore.length - 1] : ''
+      const prefixLen = cellBefore.length - withoutPrefix.length
+      const wrappedLine = trailingWrappedLine(
+        prefixLen > 0 ? before.slice(0, before.length - prefixLen) : before
+      )
+      const sepLine = Boolean(
+        wrappedLine && SEPARATOR_LINE_RE.test(wrappedLine) && !LONE_SIGN_LINE_RE.test(wrappedLine)
+      )
       const cellEndDash = (s: string) =>
-        (boundary === '\t' || boundary === '|') && /^ *[-\u2013] *\n *$/.test(s)
+        before.length > cellBefore.length && /^ *[-\u2013] *\n *$/.test(s)
       if (
-        BLANK_LINE_AFTER_SIGN_RE.test(cellBefore) ||
-        BLANK_LINE_AFTER_SIGN_RE.test(withoutPrefix) ||
-        cellEndDash(cellBefore) ||
-        cellEndDash(withoutPrefix)
+        !sepLine &&
+        (BLANK_LINE_AFTER_SIGN_RE.test(cellBefore) ||
+          BLANK_LINE_AFTER_SIGN_RE.test(withoutPrefix) ||
+          cellEndDash(cellBefore) ||
+          cellEndDash(withoutPrefix) ||
+          (prefixLen > 0 && WRAPPED_SIGN_RE.test(withoutPrefix)) ||
+          Boolean(wrappedLine && LONE_SIGN_LINE_RE.test(wrappedLine)))
       ) {
         unresolvedSign = nonZero
       } else {
         const hasMinus =
-          stripTrailingSign(cellBefore) !== cellBefore ||
-          stripTrailingSign(withoutPrefix) !== withoutPrefix
+          SAME_LINE_SIGN_RE.test(cellBefore) ||
+          SAME_LINE_SIGN_RE.test(withoutPrefix) ||
+          (!sepLine && prefixLen === 0 && WRAPPED_SIGN_RE.test(cellBefore))
         const parenSign = hasMinus ? 'none' : resolveAccountingParenSign(cellBefore, after, lang)
-        negative = nonZero && (hasMinus || parenSign === 'negative')
-        unresolvedSign = nonZero && parenSign === 'unresolved'
-        closedParen = parenSign === 'negative'
-        openUnresolvedParen = parenSign === 'unresolved'
+        ;[negative, unresolvedSign, closedParen, openUnresolvedParen] = [
+          nonZero && (hasMinus || parenSign === 'negative'),
+          nonZero && parenSign === 'unresolved',
+          parenSign === 'negative',
+          parenSign === 'unresolved'
+        ]
       }
     }
     prev = {
