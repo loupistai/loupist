@@ -224,6 +224,7 @@ export function configureDevUserDataPath(isDev: boolean): void {
     process.env.LOUPIST_USER_DATA_PATH
   )
   if (isDev) {
+    process.env.LOUPIST_DEV_APP_DATA = app.getPath('appData')
     configureDevProfileHome(profile)
   }
   app.setPath('userData', profile)

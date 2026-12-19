@@ -63,8 +63,15 @@ export function captureAutomationRunMessage(
     return undefined
   }
   const wait = onceRunEnding(automation, run)
+  const target = automation.bot
+  const privateResults =
+    target &&
+    !target.home &&
+    !target.chat?.toConversation &&
+    (target.resultsTo === 'chat' || target.resultsTo === 'none')
   return {
     runId: run.id,
+    ...(privateResults ? { privateResults: true as const } : {}),
     automation: botAutomationFacts(automation),
     trigger: run.trigger,
     ...(automation.bot?.home ? { home: automation.bot.home } : {}),

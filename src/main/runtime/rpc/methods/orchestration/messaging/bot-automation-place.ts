@@ -10,7 +10,7 @@ import type { AutomationRunMessage } from '../../../../../../shared/automations/
  *  automation's runs alone by a bare read with no owner to fence; else (an older prompt) the only
  *  one in progress. Where its event happened, never whom the chat acts for, which the
  *  conversation's own record says. */
-function runningAutomationRun(
+export function runningAutomationRun(
   runtime: OrcaRuntimeService,
   sessionId: string,
   recorded?: { automationId: string; runId: string }

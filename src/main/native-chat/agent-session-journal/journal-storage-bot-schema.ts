@@ -184,6 +184,7 @@ export const storedWaitEnded = {
 export const storedAutomationRun = lazyZodSchema(() =>
   z.object({
     runId: z.string(),
+    privateResults: z.literal(true).optional(),
     automation: storedAutomationSaved.automation,
     trigger: z.string(),
     scheduledFor: z.number().optional(),

@@ -30,6 +30,8 @@ export type AutomationRunMessageEvent = {
 
 export type AutomationRunMessage = {
   runId: string
+  /** The owner kept results private when this run launched, regardless of later edits. */
+  privateResults?: true
   /** As saved when it ran: a wait is deleted after, and a recurring one may be edited. */
   automation: BotAutomationFacts
   trigger: AutomationRunTrigger
@@ -115,6 +117,7 @@ const EventSchema = lazyZodSchema(() =>
 export const AutomationRunMessageSchema = lazyZodSchema(() =>
   z.object({
     runId: z.string().min(1),
+    privateResults: z.literal(true).optional(),
     automation: AutomationFactsSchema,
     trigger: z.enum(['scheduled', 'event', 'manual']),
     scheduledFor: finite.optional(),

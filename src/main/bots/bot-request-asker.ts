@@ -66,6 +66,8 @@ export type BotActingTurn = {
   typedByAnother?: true
   /** An automation's run opened it: it acts for the owner, whomever its conversation acts for. */
   automationRun?: true
+  /** Only a single, host-recorded run with private results can read for the owner. */
+  privateRunId?: string
   /** Its newest turn only a worker's report opened, so this is the earlier turn it read back to. */
   readBack?: true
   /** Who did the event behind the automation prompt that opened the turn, for the record only. */

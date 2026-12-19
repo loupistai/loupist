@@ -189,6 +189,10 @@ export function readTurnWindow(
           : lookups.conversationActsFor
     )
     const ran = openers.some((entry) => entry.reading.kind === 'conversation' && entry.reading.run)
+    const run =
+      openers.length === 1 && opener.item.body.kind === 'message'
+        ? opener.item.body.automationRun
+        : undefined
     // Only the newest turn: one a worker's report reads back to is not the turn now running.
     const typedByOwner = index === 0 && window.every((item) => typedInOrcaByOwner(item, sends))
     // An unstamped message is the owner's own; a paired device Orca can't place as the owner asked
@@ -221,6 +225,7 @@ export function readTurnWindow(
       ...(typedByOwner ? { typedByOwner: true as const } : {}),
       ...(typedByAnother ? { typedByAnother: true as const } : {}),
       ...(ran ? { automationRun: true as const } : {}),
+      ...(ran && run?.privateResults ? { privateRunId: run.runId } : {}),
       ...(index > 0 ? { readBack: true as const } : {}),
       ...(opener.reading.kind === 'conversation' && opener.reading.triggeredBy
         ? { triggeredBy: opener.reading.triggeredBy }

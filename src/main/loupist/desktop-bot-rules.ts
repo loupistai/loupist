@@ -17,9 +17,7 @@ import { admitWork } from './updates/drain'
 import type { desktopPrograms } from './desktop-programs'
 import type { bindChatKnowledge } from './desktop-chat-knowledge'
 
-function privateBot(bot: Bot) {
-  return !bot.paused && !bot.shares?.length && !bot.members.length && !bot.telegramMirror
-}
+import { privateBot } from './investment-bot'
 
 export function registerBotRules(
   state: typeof mainProcessState,

@@ -59,7 +59,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly BotTemplate[] = [
         what: 'New readings and revisions',
         rrule: '0 8 * * 1',
         prompt:
-          'Check only the economic series my owner chose. Use accessible releases or World when enabled. Compare with the last verified release, cite the publisher and label revisions. If no series was chosen, ask which one to follow. Skip unchanged results and report any gap in coverage.'
+          'Use the economic series and source restrictions saved in MEMORY.md. Use accessible releases or World when enabled. Compare with the last verified release, cite the publisher and label revisions. If no series was chosen, ask which one to follow. Skip unchanged results and report any gap in coverage.'
       }
     ],
     events: [],
@@ -127,7 +127,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly BotTemplate[] = [
         what: 'Crypto pair update',
         rrule: '0 9 * * *',
         prompt:
-          'Use Watchlist or Charts in the workspace my owner chose. Pass its ID with --workspace. If the workspace, pair or venue is unclear, ask before checking prices. Compare the requested interval and include timestamps, quote currency and a chart link. Flag gaps instead of substituting another venue.'
+          'Read the workspace, pair, venue and interval from MEMORY.md. Check the latest saved bars in Watchlist or Charts in that workspace. If the workspace, pair or venue is unclear, ask before checking prices. Compare the requested interval and include timestamps, quote currency and the chart’s workspace. Link only charts in your own workspace. Flag gaps instead of substituting another venue.'
       }
     ],
     events: [],
@@ -157,7 +157,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly BotTemplate[] = [
         what: 'Watchlist matches',
         rrule: '0 9 * * 1-5',
         prompt:
-          'Use the Watchlist in the workspace my owner chose. Pass its ID with --workspace. If the workspace or condition is unclear, ask before scanning. Check only the selected listings. Link matching charts with observation times, name any listings that could not be checked and skip the message if all were checked and none matched.'
+          'Use the workspace, listings and condition saved in MEMORY.md to read the current Watchlist. If the workspace or condition is unclear, ask before scanning. Check only the selected listings. Identify matching charts with their workspace and observation times, name any listings that could not be checked and skip the message if all were checked and none matched.'
       }
     ],
     events: [],
@@ -185,7 +185,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly BotTemplate[] = [
         what: 'Holdings and open decisions',
         rrule: '0 16 * * 5',
         prompt:
-          'Review only the saved portfolio my owner chose. Link to it, identify live or paper, separate values by currency and unit and flag missing marks. Include unresolved questions from this bot’s items or updates my owner shared. If the portfolio is unclear, ask which one to use. Keep this review private and read-only.'
+          'Review only the portfolio my owner chose in MEMORY.md. Link to it, identify live or paper, separate values by currency and unit and flag missing marks. Include unresolved questions from this bot’s items or updates my owner shared. If the portfolio is unclear, ask which one to use. Keep this review private and read-only.'
       }
     ],
     events: [],

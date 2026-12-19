@@ -85,6 +85,19 @@ it('starts from empty Loupist roots regardless of prior Orca and Loupist profile
   expect(readdirSync(old)).toEqual(['state.db'])
 })
 
+it('keeps a nested dev shell in the launching app’s worktree profile under a disposable home', () => {
+  const requested = join(appData, 'loupist-dev-wt', '0123456789')
+  vi.stubEnv('HOME', join(requested, 'home'))
+  vi.stubEnv('USERPROFILE', join(requested, 'home'))
+  vi.stubEnv('ORCA_DEV_CLI_INVOCATION', '1')
+  vi.stubEnv('ORCA_USER_DATA_PATH', requested)
+  vi.stubEnv('LOUPIST_USER_DATA_PATH', requested)
+  vi.stubEnv('LOUPIST_DEV_APP_DATA', appData)
+  expect(getDefaultUserDataPath()).toBe(requested)
+  vi.stubEnv('LOUPIST_DEV_APP_DATA', join(appData, 'foreign'))
+  expect(() => getDefaultUserDataPath()).toThrow(/outside/)
+})
+
 it('refuses a foreign override, an escaping worktree profile and a linked root', async () => {
   const old = join(appData, 'orca')
   mkdirSync(old)

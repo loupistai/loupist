@@ -18,6 +18,7 @@ import type { TurnEndedVerdict } from '../native-chat/agent-session-wire/structu
 import type { BotChatJournal } from './bot-turn-rows'
 import type { BotRecentChatsSection } from './bot-recent-chats'
 import { botSessionAgent } from './bot-preamble'
+import { investmentBotNote } from '../loupist/investment-bot'
 import { botFirstRun } from './bot-first-run'
 import { botOwnSkillFolders, linkBotOwnSkills } from './bot-own-skills'
 import { botSessionInstructions } from './bot-session-instructions'
@@ -52,7 +53,7 @@ export function botStructuredSessionWiring(
     store: () => {
       getBots?: () => readonly Bot[]
       getRepos: () => readonly Repo[]
-      getSettings?: () => Parameters<typeof botEffectiveLaunchOptions>[0]
+      getSettings?: () => Parameters<typeof botEffectiveLaunchOptions>[0] & { uiLanguage?: string }
     } & BotProjectStore
     /** First-run setup's end, each bot's MEMORY.md, and owner Home Chat composer-switch default sync. */
     bots: Pick<BotController, 'endFirstRun' | 'memory' | 'setHome'>
@@ -145,7 +146,15 @@ export function botStructuredSessionWiring(
     },
     deps.recentChats,
     deps.unansweredQuestionNote,
-    (botId) => botById(botId)?.name ?? null
+    (botId) => botById(botId)?.name ?? null,
+    undefined,
+    (botId, sessionId, message) =>
+      investmentBotNote(
+        botById(botId),
+        sessionId,
+        message,
+        message.origin === 'bot-created' ? deps.store().getSettings?.().uiLanguage : undefined
+      )
   )
   // The host's bots at install move their saved values out now, not when each next launches.
   deps.botsAtInstall?.forEach((bot) => {

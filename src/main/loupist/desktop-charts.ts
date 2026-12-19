@@ -1,3 +1,4 @@
+import type { MarketReader } from './bot-market-read'
 import { admitWork } from './updates/drain'
 import { randomUUID } from 'node:crypto'
 import { workspaceObjectPlacement, type ChartPlacement } from '../../shared/chart-placement'
@@ -84,10 +85,11 @@ export function bindDesktopCharts(
   const chart = async (
     request: ChartRequest,
     author: 'user' | 'agent',
-    attached: () => boolean
+    attached: () => boolean,
+    reader?: MarketReader
   ) => {
     requireThat(profileCurrent() && attached(), 'Profile unavailable')
-    const binding = await resolveWatchOwner(runtime, store, request.selector)
+    const binding = await resolveWatchOwner(runtime, store, request.selector, reader)
     const installation = await readStoreInstallationId(
       runtime.getRuntimeId(),
       getCanonicalUserDataPath()
@@ -212,8 +214,8 @@ export function bindDesktopCharts(
     }
     return { ...result, scopeKey: scope }
   }
-  const removeCharts = registerChartControl((request, attached) =>
-    admitWork(() => chart(request, 'agent', attached))
+  const removeCharts = registerChartControl((request, attached, reader) =>
+    admitWork(() => chart(request, 'agent', attached, reader))
   )
   ipcMain.handle('assets:chart', (event, input: unknown) => {
     requireThat(trusted(event), 'Untrusted renderer')

@@ -5,35 +5,8 @@ import { InvestmentParams } from '../../../../shared/rpc-contract/investment-par
 import { runInvestmentRequest } from '../../../loupist/watchlist-control'
 import { LoupistExecutionParams } from '../../../../shared/rpc-contract/loupist-execution-params'
 import { executeNative } from '../../../loupist/native-host'
-import { botOfHomeWorkspace } from '../../../../shared/bots/bot-homes'
-import { defineMethod, type RpcContext } from '../core'
-
-function requireLocalAssetAccess(ctx: RpcContext, selector?: string) {
-  const caller = ctx.orchestrationCaller
-  if (
-    ctx.plugin ||
-    ctx.caller?.kind !== 'local-cli' ||
-    (ctx.callerScope && ctx.callerScope.kind !== 'owner') ||
-    caller?.kind === 'peer' ||
-    (caller && !caller.verifiedLaunch)
-  ) {
-    throw new Error('Local owner access required')
-  }
-  if (
-    !caller ||
-    !selector ||
-    selector === caller.workspaceId ||
-    selector === `id:${caller.workspaceId}`
-  ) {
-    return
-  }
-  if (
-    ctx.runtime.bots.enabled() &&
-    botOfHomeWorkspace(ctx.runtime.bots.list(), caller.workspaceId)
-  ) {
-    throw new Error('Use this bot’s own workspace for charts and watchlists.')
-  }
-}
+import { marketReader } from '../../../loupist/bot-market-read'
+import { defineMethod } from '../core'
 
 export const LOUPIST_EXECUTION_METHODS = [
   ...workspaceMethods,
@@ -43,8 +16,8 @@ export const LOUPIST_EXECUTION_METHODS = [
     share: 'not-shared',
     params: ChartParams,
     handler: async (request, ctx) => {
-      requireLocalAssetAccess(ctx, request.selector)
-      return runChartRequest(request)
+      const reader = await marketReader(ctx, request)
+      return runChartRequest(request, reader?.current, reader)
     }
   }),
   defineMethod({
@@ -53,8 +26,7 @@ export const LOUPIST_EXECUTION_METHODS = [
     share: 'not-shared',
     params: InvestmentParams,
     handler: async (request, ctx) => {
-      requireLocalAssetAccess(ctx, 'selector' in request ? request.selector : undefined)
-      return runInvestmentRequest(request)
+      return runInvestmentRequest(request, await marketReader(ctx, request))
     }
   }),
   defineMethod({

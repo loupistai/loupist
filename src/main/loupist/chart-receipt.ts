@@ -222,6 +222,7 @@ export function chartReceipt(
     selectionId: state.selection?.id,
     ...(command.action === 'read-selection'
       ? {
+          previous: bars.at(-2),
           selection: evidence(state.selection),
           drawings: view.drawings,
           events: view.events,

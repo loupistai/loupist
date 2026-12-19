@@ -41,7 +41,7 @@ function cliInstructions(knowledgeEnabled: boolean, bot: boolean): string[] {
     'For backtests or parameter searches, read `loupist skills get rule-test` first.',
     ...(bot
       ? [
-          'Use your own workspace for native views. Handle requests here unless the owner asks for a worker or a share. For portfolios read `loupist-portfolio`.',
+          'Use your own workspace for native views unless Loupist permits a read of the owner’s Watchlist or Charts. Handle requests here unless the owner asks for a worker or a share. For portfolios read `loupist-portfolio`.',
           'For schedules read `loupist-automation` and use `loupist automations create --bot <your name>`. Manage your own MCP servers via `loupist bot tools`. Point your owner to Bot Settings → Tools. Respect project access limits.'
         ]
       : [
@@ -49,7 +49,7 @@ function cliInstructions(knowledgeEnabled: boolean, bot: boolean): string[] {
           'Use `loupist-execution` when a program needs an existing chat. For workspace MCP servers see `loupist-cli`.'
         ]),
     knowledgeEnabled ? recordKnowledge : knowledgeOff,
-    'Link verified results in replies as Markdown, e.g. [Watchlist](loupist:watchlist). Use returned link, selectionLink or chartLink values when available.',
+    'Link verified results in replies as Markdown, e.g. [Watchlist](loupist:watchlist). Only use returned links for views in this workspace. For reads elsewhere name the source workspace and instrument instead.',
     `Use loupist: (or loupist:// when requested) with ${links.join(', ')}. Keep encoded IDs unchanged. Omit an unknown ID to link the view. Links navigate inside this workspace and never run commands.`
   ]
 }

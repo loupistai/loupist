@@ -1,3 +1,4 @@
+import type { MarketReader } from './bot-market-read'
 import { profileStorage } from './storage/client'
 import { resolveWatchOwner } from './watchlist-owner'
 import { registerInvestmentControl, runWatchCommand } from './watchlist-control'
@@ -47,10 +48,11 @@ export function bindWorkspaceAssets(
     attached: () => boolean,
     controller: AbortController,
     close: () => void,
-    desktop = false
+    desktop = false,
+    reader?: MarketReader
   ) => {
     requireThat(attached(), 'Profile unavailable')
-    const binding = selector ? await resolveWatchOwner(runtime, store, selector) : undefined
+    const binding = selector ? await resolveWatchOwner(runtime, store, selector, reader) : undefined
     const installation = await readStoreInstallationId(
       runtime.getRuntimeId(),
       getCanonicalUserDataPath()
@@ -75,13 +77,15 @@ export function bindWorkspaceAssets(
     })
     return session && { ...session, chartScope: chart }
   }
-  const unregister = registerInvestmentControl(async (command) => {
+  const unregister = registerInvestmentControl(async (command, reader) => {
     const controller = new AbortController()
     const session = await workspaceSession(
       command.action === 'search' ? undefined : command.selector,
       profileCurrent,
       controller,
-      () => controller.abort()
+      () => controller.abort(),
+      false,
+      reader
     )
     requireThat(session, 'Investment service unavailable')
     try {

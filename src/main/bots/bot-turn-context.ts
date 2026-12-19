@@ -65,7 +65,8 @@ export function createBotTurnContext(
   unansweredQuestionNote: BotTurnNoteRead = async () => null,
   /** Current metadata, so a rename also reaches an already-running chat. */
   currentBotName: (botId: string) => string | null = () => null,
-  turnEndWaitMs?: number
+  turnEndWaitMs?: number,
+  roleNote?: (botId: string, sessionId: string, message: AgentJournalMessageItem) => string | null
 ): BotTurnContext {
   const readTopics = (folder: string): Promise<BotMemoryTopics> => readBotMemoryTopics(fs, folder)
   // Per session, in memory: after a host restart, `launched` says what the relaunched agent read.
@@ -161,7 +162,13 @@ export function createBotTurnContext(
       const home = botTurnHomeUpdate(entry, files, topics, receiptVersion, false)
       const rules = await botTurnFirstRunRules(fs, firstRun, sessionId, entry, files.soul)
       const skillsNow = skillsUpdate(entry)
-      const text = [rules, ...home.updates, skillsNow?.text, unanswered?.text].filter(Boolean)
+      const text = [
+        rules,
+        ...home.updates,
+        skillsNow?.text,
+        unanswered?.text,
+        roleNote?.(entry.botId, sessionId, message)
+      ].filter(Boolean)
       const taken = withNoteGiven(unanswered, () =>
         update(sessionId, { ...home.given(), ...(skillsNow ? { skills: skillsNow.skills } : {}) })
       )
@@ -196,7 +203,11 @@ export function createBotTurnContext(
       const skillsNow = skillsUpdate(entry)
       const rules = await botTurnFirstRunRules(fs, firstRun, sessionId, entry, files.soul)
       const others = recent && recent.key !== entry.recentChats ? recent.text : null
-      const workNotes = [work, unanswered?.text].filter(Boolean)
+      const workNotes = [
+        work,
+        unanswered?.text,
+        roleNote?.(entry.botId, sessionId, message)
+      ].filter(Boolean)
       const updates = [...home.updates, skillsNow?.text, others].filter(Boolean)
       if (updates.length === 0 && !rules && workNotes.length === 0) {
         return withOrcaRules(sessionId, entry, held, null)

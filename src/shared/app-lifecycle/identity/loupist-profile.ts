@@ -133,8 +133,9 @@ function cliProfileEntries(env: NodeJS.ProcessEnv, appData: string) {
   }
   // A shell in a dev window has a private HOME. Keep the outer profile namespace pinned.
   const inside = dev && requested && homedir() === join(requested, 'home')
+  const outer = inside && requested === env.ORCA_USER_DATA_PATH && env.LOUPIST_DEV_APP_DATA
   return profileEntries(
-    inside ? loupistAppData(process.platform, userInfo().homedir, {}) : appData,
+    outer || (inside ? loupistAppData(process.platform, userInfo().homedir, {}) : appData),
     dev ? 'dev' : 'desktop',
     env.LOUPIST_USER_DATA_PATH
   )

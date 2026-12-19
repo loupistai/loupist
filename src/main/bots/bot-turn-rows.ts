@@ -2,6 +2,7 @@
 
 import type {
   AgentJournalItemBody,
+  AgentJournalMessageItem,
   AgentJournalRenderItem
 } from '../../shared/agent-session/journal/agent-session-journal-types'
 import { agentJournalSubmissionKey } from '../../shared/agent-session/journal/agent-session-journal-item-key'
@@ -33,8 +34,11 @@ export function ownerOpened(
   )
   const opener = turn?.body.kind === 'turn' ? turn.body.userItemId : undefined
   const body = opener ? agentJournalTurnOpener(journal, opener)?.body : undefined
+  return body?.kind === 'message' && ownerMessage(body, bot)
+}
+
+export function ownerMessage(body: AgentJournalMessageItem, bot: Pick<Bot, 'shares'>) {
   return (
-    body?.kind === 'message' &&
     body.role === 'user' &&
     !body.from &&
     !body.memorySource &&

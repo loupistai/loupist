@@ -12,12 +12,15 @@ export type AccountSettings = Partial<Pick<GlobalSettings, (typeof LOCAL_ACCOUNT
 
 export function localAccount(
   agent: string,
-  settings: AccountSettings
+  settings: AccountSettings & Partial<Pick<GlobalSettings, 'agentCmdOverrides'>>
 ): 'sign-in-required' | 'unverified' {
   if (agent === 'codex') {
     const id = settings.activeCodexManagedAccountIdsByRuntime
       ? settings.activeCodexManagedAccountIdsByRuntime.host
       : settings.activeCodexManagedAccountId
+    if (!id && settings.agentCmdOverrides?.codex?.trim()) {
+      return 'unverified'
+    }
     return settings.codexManagedAccounts?.some(
       (row) => row.id === id && row.managedHomeRuntime !== 'wsl' && row.signedOutAt === undefined
     )

@@ -1,3 +1,6 @@
+import type { MarketReader } from './bot-market-read'
+import { botOwnerOf } from '../bots/bot-workspace-place'
+import { isBotsProjectGroup } from '../bots/bot-home'
 import type { mainProcessState } from '../startup/main-process-state'
 import { requireThat } from './contract'
 
@@ -6,7 +9,8 @@ type Core = typeof mainProcessState.core
 export async function resolveWatchOwner(
   runtime: NonNullable<Core['runtime']>,
   store: NonNullable<typeof mainProcessState.store>,
-  selector: string
+  selector: string,
+  reader?: MarketReader
 ) {
   const workspace = await runtime.resolveTerminalWorkspaceLaunchScope(selector, undefined, {
     readOnly: true
@@ -64,7 +68,31 @@ export async function resolveWatchOwner(
   const instance = repo
     ? store.peekWorktreeMetaForHost(workspace.id, 'local')?.instanceId
     : undefined
+  const accessible = () => {
+    if (!reader) {
+      return true
+    }
+    if (repo && store.peekWorktreeMetaForHost(workspace.id, 'local')?.isArchived) {
+      return false
+    }
+    if (!reader.current() || botOwnerOf(store, { workspaceId: workspace.id })) {
+      return false
+    }
+    if (folder) {
+      const group = store
+        .getProjectGroups()
+        .find((g) => g.id === store.getFolderWorkspace(folder.id)?.projectGroupId)
+      if (!group || isBotsProjectGroup(group)) {
+        return false
+      }
+    }
+    return true
+  }
   const owner = resolve()
+  requireThat(
+    accessible() && (!reader?.projectId || owner?.id === reader.projectId),
+    'This workspace is outside the bot’s reading scope.'
+  )
   requireThat(owner, 'Local workspace owner unavailable')
   return {
     owner,
@@ -72,6 +100,9 @@ export async function resolveWatchOwner(
     directory: workspace.path,
     instance,
     current: () => {
+      if (!accessible()) {
+        return false
+      }
       const live = resolve()
       return (
         (!repo || store.peekWorktreeMetaForHost(workspace.id, 'local')?.instanceId === instance) &&

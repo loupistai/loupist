@@ -1,3 +1,4 @@
+import type { MarketReader } from './bot-market-read'
 import type { ChartSummary } from '../../shared/chart'
 import { chartLink } from '../../shared/loupist/object-link'
 import { watchChartId } from '../../shared/watch-listing'
@@ -8,7 +9,10 @@ import { candidateRef, watchEntityRef } from './asset-cache/entity-ref'
 import { requireThat } from './contract'
 
 type Session = NonNullable<ReturnType<ReturnType<typeof createAssetProfile>['connect']>>
-type Control = (request: InvestmentRequest) => ReturnType<typeof runWatchCommand>
+type Control = (
+  request: InvestmentRequest,
+  reader?: MarketReader
+) => ReturnType<typeof runWatchCommand>
 let control: Control | undefined
 
 export function registerInvestmentControl(handler: Control) {
@@ -20,9 +24,9 @@ export function registerInvestmentControl(handler: Control) {
   }
 }
 
-export async function runInvestmentRequest(request: InvestmentRequest) {
+export async function runInvestmentRequest(request: InvestmentRequest, reader?: MarketReader) {
   requireThat(control, 'Desktop investment service unavailable')
-  return control(request)
+  return control(request, reader)
 }
 
 export async function runWatchCommand(
