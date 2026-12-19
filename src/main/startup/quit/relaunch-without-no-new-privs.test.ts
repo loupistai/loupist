@@ -1,4 +1,4 @@
-import type { ChildProcess } from 'node:child_process'
+import { execFileSync, type ChildProcess } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -8,12 +8,12 @@ import {
   rmSync,
   writeFileSync
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as ProcessHost from '@orca/process-host'
 import { FD_CLOSING_EXEC_ARGS } from '../../daemon/launch/daemon-fd-closing-exec'
-import { relaunchWithoutNoNewPrivs } from './relaunch-without-no-new-privs'
+import { relaunchAfterUpgrade, relaunchWithoutNoNewPrivs } from './relaunch-without-no-new-privs'
 
 const { relaunch, spawnProcess, spawned } = vi.hoisted(() => {
   const children: ChildProcess[] = []
@@ -24,6 +24,8 @@ const { relaunch, spawnProcess, spawned } = vi.hoisted(() => {
   }
 })
 
+const target = vi.hoisted(() => ({ macLocalBuild: false, macLocalQa: false }))
+vi.mock('../mac-local-build', () => target)
 vi.mock('electron', () => ({ app: { relaunch } }))
 vi.mock('@orca/process-host', async (importActual) => {
   const actual = await importActual<typeof ProcessHost>()
@@ -58,6 +60,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  target.macLocalBuild = target.macLocalQa = false
   for (const child of spawned.splice(0)) {
     // A failed spawn has no pid, and kill() would then signal the test runner's process group.
     if (child.pid !== undefined) {
@@ -75,6 +78,43 @@ afterEach(() => {
   process.env = { ...original.env }
   rmSync(scratch, { recursive: true, force: true })
 })
+
+it.skipIf(process.platform === 'win32')(
+  're-enters local Mac QA admission with only clean launch inputs',
+  () => {
+    target.macLocalBuild = target.macLocalQa = true
+    const env = { HOME: scratch, LOUPIST_USER_DATA_PATH: scratch }
+    simulate('darwin', '/usr/bin/env', env)
+    process.argv = [process.execPath, '--remote-debugging-pipe']
+    let received: string[] = []
+    relaunch.mockImplementation(({ execPath, args }: Required<Electron.RelaunchOptions>) => {
+      received = execFileSync(execPath, args, { encoding: 'utf8', env }).trim().split('\n')
+    })
+
+    expect(relaunchAfterUpgrade()).toBe(true)
+    expect(received.sort()).toEqual([
+      `HOME=${userInfo().homedir}`,
+      'ORCA_BACKGROUND_LAUNCH=1',
+      'PATH=/usr/bin:/bin'
+    ])
+    expect(process.env.HOME).toBe(scratch)
+  }
+)
+
+it.each([
+  ['darwin', false, true],
+  ['darwin', true, false],
+  ['win32', false, false]
+] as const)(
+  'preserves the original upgrade launch on %s (local=%s, QA=%s)',
+  (platform, local, qa) => {
+    target.macLocalBuild = local
+    target.macLocalQa = qa
+    simulate(platform, original.execPath, { HOME: scratch })
+    relaunch.mockImplementation((options) => options === undefined && process.env.HOME === scratch)
+    expect(relaunchAfterUpgrade()).toBe(true)
+  }
+)
 
 it.each<[NodeJS.Platform, Electron.RelaunchOptions?]>([
   ['darwin'],

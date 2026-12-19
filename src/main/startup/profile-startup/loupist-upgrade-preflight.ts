@@ -15,7 +15,7 @@ import {
   resolveWorkerThreadEntryPath
 } from '../../worker-threads/worker-thread-entry-path'
 import { spawnWorkerThread } from '../../worker-threads/worker-thread-spawn'
-import { relaunchWithoutNoNewPrivs } from '../quit/relaunch-without-no-new-privs'
+import { relaunchAfterUpgrade } from '../quit/relaunch-without-no-new-privs'
 
 function workerFile() {
   return resolveWorkerThreadEntryPath(
@@ -58,7 +58,7 @@ export async function runLoupistUpgradePreflight(
         const result = await decideUpgrade(root, serve, reason, owner).finally(() =>
           owner.release({ keepUnexpectedExit: true })
         )
-        app.exit(result === 'relaunch' ? (relaunchWithoutNoNewPrivs() ? 0 : 1) : result)
+        app.exit(result === 'relaunch' ? (relaunchAfterUpgrade() ? 0 : 1) : result)
         return false
       }
       await setJournalRetirementDesktop(owner, app.isPackaged, serve).catch(() => {})

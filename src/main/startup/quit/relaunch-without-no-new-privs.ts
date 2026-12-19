@@ -1,5 +1,6 @@
 import { spawnProcess } from '@orca/process-host'
 import { app } from 'electron'
+import { userInfo } from 'node:os'
 import { appImageEphemeralRootOf } from '../../../shared/desktop-distribution/appimage/appimage-ephemeral-root'
 import {
   envWithoutNodeChannelFd,
@@ -7,6 +8,24 @@ import {
 } from '../../daemon/launch/daemon-fd-closing-exec'
 import { packagedLinuxProviderExecPath } from '../../provider-process/provider-exec-path'
 import { envWithoutAppImageRuntime } from '../../pty/shell-startup/appimage-terminal-env'
+import { macLocalBuild, macLocalQa } from '../mac-local-build'
+
+export function relaunchAfterUpgrade(): boolean {
+  if (!macLocalBuild || !macLocalQa) {
+    return relaunchWithoutNoNewPrivs()
+  }
+  // Re-enter local admission with the native home, leaving the parent's QA environment intact.
+  return relaunchWithoutNoNewPrivs({
+    execPath: '/usr/bin/env',
+    args: [
+      '-i',
+      `HOME=${userInfo().homedir}`,
+      'PATH=/usr/bin:/bin',
+      'ORCA_BACKGROUND_LAUNCH=1',
+      process.execPath
+    ]
+  })
+}
 
 // stdin reaches EOF when Electron tears down Node during quit, but Chromium may still hold profile
 // files such as the LevelDB and Cookies locks. So, like Electron's relauncher, also wait for this
