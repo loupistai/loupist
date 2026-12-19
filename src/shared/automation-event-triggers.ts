@@ -1,3 +1,11 @@
+import {
+  chartSignalOnly,
+  EVENT_ONLY_SCHEDULE,
+  hasAutomationSchedule,
+  isSignalTrigger,
+  validSignalAutomation,
+  type AutomationSignalTrigger
+} from './automation-signals'
 import type { Automation } from './automations/automation-definition'
 import type { AutomationRun } from './automations/history/automation-run'
 import { hookIdOfRule, type WebhookFilters } from './connector-webhook-contract'
@@ -7,15 +15,17 @@ import { assertGitHubFilters, assertWorkflowWait } from './automation-github-tri
 import {
   assertGoogleTrigger,
   isGoogleTrigger,
-  type AutomationGoogleTrigger,
-  type GoogleEventSource
+  type AutomationGoogleTrigger
 } from './automation-google-triggers'
+
+export * from './automation-signals'
 
 /**
  * What each source can start a bot automation on. Anyone in a place the bot and its owner are in may
  * fire one, unless its `from` names people; Who can ask gates only asking the bot.
  */
 export const AUTOMATION_EVENT_KINDS = {
+  loupist: ['signal'],
   slack: ['mentioned', 'message', 'reaction'],
   github: [
     'issue_opened',
@@ -84,23 +94,24 @@ export function automationEventKind(source: string, event: string): AutomationEv
 }
 
 /** The sources Orca Cloud delivers: a connector app's events. */
-export type ConnectorEventSource = Exclude<AutomationEventSource, 'webhook' | GoogleEventSource>
+export type ConnectorEventSource = 'github' | 'slack' | 'linear'
 
 /** One rule that starts the automation; the filters narrow where it listens. */
 export type AutomationEventTrigger =
   | AutomationConnectorEventTrigger
   | AutomationWebhookTrigger
   | AutomationGoogleTrigger
+  | AutomationSignalTrigger
 
 export function isConnectorSource(source: AutomationEventSource): source is ConnectorEventSource {
-  return source !== 'webhook' && !isGoogleTrigger({ source })
+  return source === 'github' || source === 'slack' || source === 'linear'
 }
 
 /** A Slack, GitHub or Linear rule: the ones Orca Cloud matches. */
 export function isConnectorTrigger(
   trigger: AutomationEventTrigger
 ): trigger is AutomationConnectorEventTrigger {
-  return !isWebhookTrigger(trigger) && !isGoogleTrigger(trigger)
+  return isConnectorSource(trigger.source)
 }
 
 /** A Slack, GitHub or Linear rule. */
@@ -221,20 +232,6 @@ export const MAX_AUTOMATION_EVENT_TRIGGERS = 20
 const MAX_RUN_EVENT_KEYS = 50
 export const MAX_AUTOMATION_EVENT_TEXT_LENGTH = 4096
 
-/** An automation that starts only on events keeps a schedule no Orca reaches, so an older Orca never runs it. */
-export const EVENT_ONLY_SCHEDULE = {
-  rrule: 'FREQ=DAILY;BYHOUR=0;BYMINUTE=0',
-  dtstart: Date.UTC(9999, 0, 1)
-} as const
-
-export function chartSignalOnly(automation: Pick<Automation, 'dtstart' | 'once' | 'bot'>): boolean {
-  return !automation.once && !automation.bot && automation.dtstart === EVENT_ONLY_SCHEDULE.dtstart
-}
-
-export function hasAutomationSchedule(automation: Pick<Automation, 'dtstart'>): boolean {
-  return automation.dtstart < EVENT_ONLY_SCHEDULE.dtstart
-}
-
 /** Nothing but its webhook starts it, so the automation can't outlive the webhook. */
 export function webhookIsOnlyStart(
   automation: Pick<Automation, 'on' | 'dtstart' | 'once'>
@@ -341,6 +338,12 @@ export function assertAutomationEventTriggers(automation: Automation): void {
     }
     if (isGoogleTrigger(trigger)) {
       assertGoogleTrigger(trigger)
+      continue
+    }
+    if (isSignalTrigger(trigger)) {
+      if (!validSignalAutomation(automation, trigger)) {
+        throw new Error('A Loupist signal requires its own local bot automation.')
+      }
       continue
     }
     assertTriggerFilters(trigger)

@@ -74,6 +74,8 @@ function triggerFacts(trigger: AutomationEventTrigger): BotAutomationTrigger {
         event: trigger.event,
         ...placeFacts(trigger)
       }
+    case 'loupist':
+      return { id: trigger.id, source: trigger.source, event: trigger.event }
     case 'webhook':
       return { id: trigger.id, source: trigger.source, event: trigger.event }
     case 'gmail':

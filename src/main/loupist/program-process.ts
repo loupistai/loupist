@@ -18,6 +18,7 @@ import type { Definition, ProgramRun } from '../../shared/rpc-contract/program-p
 import { connectionReporter, type ProgramSession } from './program-connection'
 import { redactSecretLike } from '../../shared/crash-reporting/crash-report-redaction'
 import { requireThat } from './contract'
+import { readData } from './program-output'
 
 function within(root: string, path: string) {
   const part = relative(root, path)
@@ -209,9 +210,18 @@ function spawnProgram(p: Definition, cwd: string, workspace?: string, session?: 
 }
 
 const LOG_BYTES = 16384
-export function launch(p: Definition, cwd: string, workspace?: string, session?: ProgramSession) {
+export function launch(
+  p: Definition,
+  cwd: string,
+  workspace?: string,
+  session?: ProgramSession,
+  onEvent?: (packet: unknown) => void
+) {
   const tree = spawnProgram(p, cwd, workspace, session)
   const { child } = tree
+  if (child.stdout && onEvent) {
+    readData(child.stdout, onEvent, 'LOUPIST_EVENT ', 8192)
+  }
   if (session) {
     child.stdout?.on('data', connectionReporter(session))
     if (session.data && child.stdout && child.stdin) {

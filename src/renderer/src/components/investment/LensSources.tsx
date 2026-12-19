@@ -13,6 +13,7 @@ import { SourceLink } from './SourceLink'
 export type LensInspectorTab = 'outline' | 'sources' | 'links' | 'checks' | 'history'
 
 type Props = {
+  botWorkspace?: string
   detail: LensDetail
   request: LensCall
   refresh: () => void
@@ -30,6 +31,7 @@ type Props = {
 }
 
 export function LensSources({
+  botWorkspace,
   detail,
   request,
   refresh,
@@ -136,7 +138,7 @@ export function LensSources({
               <LensLinkGraph page={detail.page} {...{ body, pages, backlinks, select }} />
             )}
             {id === 'checks' && (
-              <LensChecks {...{ detail, request, refresh, readOnly, onCompare }} />
+              <LensChecks {...{ botWorkspace, detail, request, refresh, readOnly, onCompare }} />
             )}
             {id === 'history' && (
               <>

@@ -1218,6 +1218,48 @@
       "worldSummary": "{{entities}} entities · {{facts}} facts · {{observations}} figures",
       "contents": "View file contents",
       "collections": "Imported collections"
+    },
+    "botRules": {
+      "chart": "Apply the indicator settings to notify the bot when the signal turns on at a bar close. Share the bar interval and start time.",
+      "program": "Share up to 1,024 characters from matching events. Keep secrets out of events. Run the program separately. If its code changes, replace the automation.",
+      "watchlist": "Notify the bot when you add a listing here. Share its verified ticker when available.",
+      "portfolio": "Notify the bot of a new holding after the initial live sync. Share the portfolio ID without quantities or values.",
+      "world": "Notify the bot when you save public evidence in World. The notification omits the source text.",
+      "lens": "Share the check ID when a public update in World or a manual check changes the result from clear to triggered. The notification omits page contents.",
+      "unavailable": "Bot unavailable",
+      "used": "Completed",
+      "enabled": "Enabled",
+      "paused": "Paused",
+      "once": "Run on the next event only",
+      "last": "Last run {{time}}",
+      "cancel": "Cancel",
+      "confirm": "Delete automation",
+      "pause": "Pause",
+      "enable": "Enable",
+      "remove": "Delete",
+      "assign": "Assign to bot",
+      "failed": "Could not confirm the current automations. Reload the list before making another change.",
+      "loading": "Loading automations…",
+      "disclosure": "While Loupist is open, each matching event can start a new bot chat, use tools and count toward model usage. Results go to the bot’s Home Chat.",
+      "noBots": "Create or resume a private bot on this computer, then reopen this dialog. Shared bots and bots with chat mirroring are unavailable.",
+      "done": "Done",
+      "add": "New automation",
+      "templates": "Browse bot templates",
+      "check": "Check now",
+      "checkHelp": "Checking now can wake linked bots if public figures change the result from clear to triggered.",
+      "bot": "Bot",
+      "choose": "Choose a bot on this computer",
+      "topic": "Event name",
+      "topicHelp": "Match the name sent by the program exactly. Use English letters, numbers, periods, underscores or hyphens.",
+      "name": "Automation name",
+      "task": "What should the bot do?",
+      "create": "Create and enable",
+      "target": "Run an automation",
+      "apply": "Apply the indicator settings to connect this signal. The bot can use tools and sends results to its Home Chat.",
+      "reconnect": "The program changed or is unavailable. Check the program and replace this automation to receive events.",
+      "home": "View bot chat",
+      "example": "Show a Python example",
+      "format": "Print one line for each new event. Use a stable ID and the time it happened in milliseconds. Events older than two minutes are ignored."
     }
   },
   "queueBatch": {
@@ -25978,7 +26020,10 @@
           "calendar": {
             "starting_soon": "Meeting starting soon"
           },
-          "other": "Event"
+          "other": "Event",
+          "loupist": {
+            "signal": "Signal received"
+          }
         },
         "afterThirtyDays": "After 30 days",
         "cancel": "Cancel",
@@ -26000,7 +26045,8 @@
         "until": "Until {{time}}",
         "updatedAutomation": "Updated automation",
         "waiting": "Waiting",
-        "waitsFor": "Waits for"
+        "waitsFor": "Waits for",
+        "loupist": "Loupist"
       },
       "slackMirror": {
         "ownDm": "Also posts to your DM with {{bot}}",
@@ -31455,7 +31501,8 @@
     "nextThree": "Upcoming times · {{zone}}",
     "retryOriginal": "Retry original run",
     "retryNumber": "Retry · attempt {{attempt}}",
-    "chartSignal": "Chart signal"
+    "chartSignal": "Chart signal",
+    "signalOnlyBot": "Only a new Loupist signal can start this bot."
   },
   "codeHost": {
     "errors": {
@@ -32623,7 +32670,8 @@
         "linearIssueMoved": "When a Linear issue moves",
         "webhookCall": "When its webhook is called",
         "gmailNewEmail": "On a new email",
-        "calendarStartingSoon": "Before a meeting starts"
+        "calendarStartingSoon": "Before a meeting starts",
+        "loupistSignal": "On a Loupist signal"
       },
       "google": {
         "minutesBefore": "{{count}} min before",
@@ -34101,6 +34149,17 @@
             "what": "Open item reminder"
           }
         }
+      },
+      "thesis-tracker": {
+        "name": "Thesis tracker",
+        "line": "Checks a question you choose when a linked event arrives.",
+        "firstChat": "Asks what you want to verify and which evidence to use.",
+        "watches": "Events you link in Loupist",
+        "does": "Reports what changed, cites the available evidence and identifies what is still unknown. Ask before updating records.",
+        "reports": "In this chat when you connect a signal and it fires",
+        "example1": "The new notice changes the opening date from March to May.",
+        "example2": "The notice does not say whether the project budget changed.",
+        "needsSetup": "After creating the bot, choose Assign to bot in Watchlist, Charts, Portfolio, World, Lens or My code. Only the signals you connect will wake it."
       }
     },
     "options": {

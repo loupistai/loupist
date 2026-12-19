@@ -9,7 +9,9 @@ type Lifetime = {
 }
 
 const lifetimes = new Map<string, Lifetime>()
-const committed = new Set<(scope: WorldContext['scope']) => void>()
+export type PublicWorldCommit = { id: string; at: number }
+type Listener = (scope: WorldContext['scope'], cause?: PublicWorldCommit) => void
+const committed = new Set<Listener>()
 
 export function lifetime(owner: string) {
   let active = lifetimes.get(owner)
@@ -24,14 +26,14 @@ export function lifetime(owner: string) {
   return active
 }
 
-export function onKnowledgeCommit(listener: (scope: WorldContext['scope']) => void) {
+export function onKnowledgeCommit(listener: Listener) {
   committed.add(listener)
   return () => committed.delete(listener)
 }
 
-export function notifyKnowledgeCommit(scope: WorldContext['scope']) {
+export function notifyKnowledgeCommit(scope: WorldContext['scope'], cause?: PublicWorldCommit) {
   for (const listener of committed) {
-    listener(scope)
+    listener(scope, cause)
   }
 }
 

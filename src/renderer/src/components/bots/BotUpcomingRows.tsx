@@ -17,7 +17,10 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { uiDateTimeFormat } from '@/i18n/ui-intl-formatters'
 import { useTranslate } from '@/i18n/use-translate'
-import { hasAutomationSchedule } from '../../../../shared/automation-event-triggers'
+import {
+  hasAutomationSchedule,
+  hasSignalTrigger
+} from '../../../../shared/automation-event-triggers'
 import type { Bot } from '../../../../shared/bot-types'
 import type { BotAutomationRow } from '../../../../shared/bots/bot-automation-rows'
 import type { UpNextState } from '../../../../shared/bots/bot-look-around'
@@ -239,7 +242,7 @@ function AutomationRow({
                   icon: <CirclePlay />,
                   label: t('bots.automations.runNow', 'Run now'),
                   onSelect: runNow,
-                  disabled: starting || pending
+                  disabled: starting || pending || hasSignalTrigger(automation)
                 },
                 toggle
               ],

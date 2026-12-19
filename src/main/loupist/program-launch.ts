@@ -6,6 +6,7 @@ import { markLaunch } from './program-recovery'
 import { launch, programTarget } from './program-process'
 import type { LoadPrograms } from './program-approval'
 import { managedServer, type ProgramSession } from './program-connection'
+import { programEvents } from './program-events'
 
 export type Active = {
   owner: Owner
@@ -60,6 +61,18 @@ export async function launchVerified(
   }
 
   await markLaunch(load, owner, item, 0)
+  const events = programEvents(
+    owner.workspace,
+    item.id,
+    entry.digest,
+    () =>
+      current() &&
+      !entry.stopping &&
+      entry.item.status !== 'modified' &&
+      entry.recovery !== 'unconfirmed' &&
+      item.recovery !== 'unconfirmed'
+  )
+  let pending: unknown[] | undefined = []
   const spawn = async () => {
     const final = await programTarget(owner.cwd, item, true)
     requireThat(current() && final.cwd === cwd && entry.digest === final.digest, 'stale')
@@ -70,7 +83,18 @@ export async function launchVerified(
         () => current() && !entry.stopping && entry.item.status !== 'modified' && !!entry.child
       )
     }
-    return launch(item, cwd, owner.workspace, session)
+    return launch(item, cwd, owner.workspace, session, (packet) => {
+      if (item.remoteSession) {
+        return
+      }
+      if (pending) {
+        if (packet && pending.length < 32) {
+          pending.push(packet)
+        }
+      } else {
+        events(packet)
+      }
+    })
   }
   const child = await spawn().catch(async (error) => {
     await session?.data?.close()
@@ -89,6 +113,10 @@ export async function launchVerified(
       await markLaunch(load, owner, item, child.pid)
     }
     requireThat(current(), 'denied')
+    for (const packet of pending) {
+      events(packet)
+    }
+    pending = undefined
   } catch (error) {
     entry.recovery = 'unconfirmed'
     await child.stop()

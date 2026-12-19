@@ -23,6 +23,7 @@ import {
   ProgramTargets,
   type ProgramTarget
 } from './ProgramTargets'
+import { BotRuleButton } from '../investment/BotRuleButton'
 import { resolveInvestmentContextSnapshot } from '../investment/investment-context'
 import { openWorkspaceObject } from '../investment/workspace-object-opener'
 import { labels } from './ProgramForm'
@@ -223,6 +224,14 @@ export function LocalProgramRow({
                 disabled={busy}
                 open={(target, label) => void perform(() => openTarget(target, label))}
               />
+              {!p.remoteSession && (
+                <BotRuleButton
+                  workspace={workspace}
+                  source={{ kind: 'program', target: id }}
+                  label={p.name}
+                  disabled={busy}
+                />
+              )}
               <ProgramTargets
                 selector={selector}
                 value={p.targets}

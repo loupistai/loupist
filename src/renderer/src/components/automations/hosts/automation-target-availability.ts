@@ -1,3 +1,4 @@
+import { hasSignalTrigger } from '../../../../../shared/automation-event-triggers'
 import {
   automationHostReselectionMessage,
   type AutomationCapturedOwner
@@ -53,6 +54,12 @@ export function getAutomationTargetAvailability(
   }: AutomationTargetAvailabilityArgs,
   t: Translate = translate
 ): AutomationTargetAvailability {
+  if (hasSignalTrigger(automation)) {
+    return unavailable(
+      'signal-only',
+      t('automations.signalOnlyBot', 'Only a new Loupist signal can start this bot.')
+    )
+  }
   // A bot run needs no project; the host checks the bot itself and refuses a deleted or paused one.
   if (automation.bot) {
     return { canRunNow: true, reason: 'available', message: null }

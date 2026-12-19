@@ -144,6 +144,11 @@ export function WatchEditor({
   return (
     <div className="space-y-4">
       <WatchlistControls
+        botWorkspace={
+          saved && model.scope.host === 'local' && model.scope.kind === 'project'
+            ? model.scope.workspace
+            : undefined
+        }
         count={assets.length}
         query={query}
         setQuery={(next) => {

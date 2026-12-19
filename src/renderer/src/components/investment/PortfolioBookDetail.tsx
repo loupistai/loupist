@@ -7,6 +7,7 @@ import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
 import type { Book, BookInfo, PortfolioCommit } from '../../../../shared/loupist/portfolio'
 import type { Position } from '../../../../shared/rpc-contract/loupist-params'
+import { BotRuleButton } from './BotRuleButton'
 import { LinkedPrograms } from '../automations/LinkedPrograms'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
@@ -222,6 +223,14 @@ export function PortfolioBookDetail({
               : t('investment.chart.status.live', 'Live')}
           </Badge>
           <Badge variant="outline">r{book.revision}</Badge>
+          {scope.kind === 'project' && scope.host === 'local' && book.mode === 'live' && (
+            <BotRuleButton
+              workspace={scope.workspace}
+              source={{ kind: 'portfolio', target: book.book }}
+              label={book.name}
+              disabled={busy}
+            />
+          )}
           <LinkedPrograms scope={scope} target={{ kind: 'portfolio', id: book.book }} />
           {book.stale ? (
             <Badge variant="warning">{t('investment.data.stale', 'Snapshot required')}</Badge>

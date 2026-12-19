@@ -1,0 +1,57 @@
+import { z } from 'zod'
+import { lazyZodSchema } from '../schema/lazy-zod-schema'
+
+export const botTopic = lazyZodSchema(() => z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/))
+
+export const botRuleRequest = lazyZodSchema(() => {
+  const token = z
+    .string()
+    .trim()
+    .min(1)
+    .max(256)
+    .refine((s) => !/[\p{Cc}\p{Cf}]/u.test(s))
+  const source = z.strictObject({
+    kind: z.enum(['chart', 'program', 'watchlist', 'portfolio', 'lens', 'world']),
+    target: token,
+    sourceCreatedAt: z.iso.datetime().optional()
+  })
+  const base = { selector: z.string().min(1).max(4096), source }
+  return z.discriminatedUnion('action', [
+    z.strictObject({ ...base, action: z.literal('list') }),
+    z.strictObject({
+      ...base,
+      action: z.literal('create'),
+      name: token.max(100),
+      botId: token,
+      prompt: z.string().trim().min(1).max(4096),
+      once: z.boolean(),
+      topic: botTopic.optional()
+    }),
+    z.strictObject({
+      ...base,
+      action: z.enum(['enable', 'pause', 'remove']),
+      id: token,
+      updatedAt: z.int().nonnegative()
+    })
+  ])
+})
+
+export type BotRuleRequest = z.infer<typeof botRuleRequest>
+export type BotSource = BotRuleRequest['source']
+export type BotRuleView = {
+  bots: { id: string; name: string }[]
+  rules: {
+    id: string
+    name: string
+    botId: string
+    prompt: string
+    enabled: boolean
+    consumed: boolean
+    reconnect?: boolean
+    updatedAt: number
+    once: boolean
+    topic?: string
+    lastRunAt?: number
+  }[]
+  createdId?: string
+}

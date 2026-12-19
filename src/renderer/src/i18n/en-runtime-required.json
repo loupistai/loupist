@@ -2330,6 +2330,7 @@
         "happened": "Happened",
         "instructions": "Instructions",
         "linear": "Linear",
+        "loupist": "Loupist",
         "memberAccess": "{{name}} was on Who can ask when this ran.",
         "noDeadline": "No deadline",
         "noReplyBy": "No reply by {{time}}",
@@ -2405,6 +2406,9 @@
             "issue_created": "Issue created",
             "issue_moved": "Issue moved",
             "mentioned": "Mention"
+          },
+          "loupist": {
+            "signal": "Signal received"
           },
           "other": "Event",
           "slack": {

@@ -15,7 +15,7 @@ import { requireThat } from '../contract'
 import { WorldBindingAdapter } from '../knowledge/world-binding-adapter'
 import { archivePage, resolveSuggestion } from './authoring'
 import { handleComparison } from './compare'
-import { evaluateChecks } from './checks'
+import { evaluateCheck, evaluateChecks } from './checks'
 import { exportLens, importLens } from './exchange'
 import { addEvolution, readForecasts, visibleEvolution } from './forecasts'
 import { citationForPage, citationRefs } from './guards'
@@ -33,7 +33,7 @@ export type LensWork = {
   passive?: true
   request:
     | LensRequest
-    | { action: 'worldCommit' }
+    | { action: 'worldCommit'; collectTriggers?: true | { pageId: string; id: string } }
     | { action: 'hasContent' }
     | { action: 'hasEnabledChecks' }
     | { action: 'activeRules' }
@@ -59,12 +59,31 @@ function runRequest(
   const checks = lib.checks.filter((c) => visible.has(c.pageId))
   if (request.action === 'worldCommit') {
     const active = new Set(pages.filter((p) => !p.archived).map((p) => p.id))
-    return evaluateChecks(
-      db,
-      checks.filter((c) => c.enabled && active.has(c.pageId)),
-      world,
-      true
-    ).some((r) => r.fresh)
+    const publicPages = new Set(
+      pages
+        .filter((p) => !p.restricted && p.updatedBy !== 'import' && !isReservedLensId(p.id))
+        .map((p) => p.id)
+    )
+    const selected = request.collectTriggers === true ? undefined : request.collectTriggers
+    const enabled = checks.filter((c) => c.enabled && active.has(c.pageId))
+    const targets = selected
+      ? enabled.filter(
+          (c) =>
+            desktop &&
+            c.pageId === selected.pageId &&
+            c.id === selected.id &&
+            c.createdBy === 'user' &&
+            publicPages.has(c.pageId) &&
+            evaluateCheck(c, world).save
+        )
+      : enabled
+    const triggered: { id: string; createdAt: string }[] = []
+    const alert = evaluateChecks(db, targets, world, true, (check) => {
+      if (desktop && request.collectTriggers && publicPages.has(check.pageId)) {
+        triggered.push({ id: check.id, createdAt: check.createdAt })
+      }
+    }).some((r) => r.fresh)
+    return request.collectTriggers ? { alert, triggered } : alert
   }
   if (
     request.action === 'activeRules' ||
@@ -168,15 +187,16 @@ function runRequest(
         predicate.op !== 'between' || compareDecimals(predicate.min, predicate.max) <= 0n,
         'invalid_range'
       )
+      const sameCheck =
+        previous &&
+        previous.createdBy === actor &&
+        isDeepStrictEqual(previous.target, definition.target) &&
+        isDeepStrictEqual(previous.triggerWhen, definition.triggerWhen)
       const item = lensCheck.parse({
         ...definition,
         pageId: id,
-        ...(previous &&
-          isDeepStrictEqual(previous.target, definition.target) &&
-          isDeepStrictEqual(previous.triggerWhen, definition.triggerWhen) && {
-            lastSnapshot: previous.lastSnapshot
-          }),
-        createdAt: new Date().toISOString(),
+        ...(sameCheck && { lastSnapshot: previous.lastSnapshot }),
+        createdAt: sameCheck ? previous.createdAt : new Date().toISOString(),
         createdBy: actor
       })
       lib.checks = lib.checks.filter((c) => c.id !== item.id)

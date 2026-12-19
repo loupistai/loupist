@@ -43,7 +43,7 @@ const check = {
   target: { kind: 'metric', entity, dimension },
   triggerWhen: { op: '>', decimal: '9007199254740993' }
 }
-function native(value: string) {
+function native(value: string, restricted = false, contested = false) {
   return new WorldBindingAdapter([
     {
       localWorldId: 'host-private',
@@ -56,8 +56,8 @@ function native(value: string) {
           dimension,
           sourceTitle: 'Report',
           excerpt: value,
-          restricted: false,
-          contested: false
+          restricted,
+          contested
         }
       ]
     }
@@ -85,6 +85,37 @@ function fixture() {
     )
   return { run, dir }
 }
+
+it('reports a selected public check transition once without exposing a private reading', () => {
+  const { run } = fixture()
+  run({
+    action: 'page.create',
+    input: { id: page, kind: 'entity', title: 'Aster', entities: [entity], body: 'Research' }
+  })
+  run({ action: 'check.upsert', id: page, input: check }, native('0'))
+  const observe = { action: 'worldCommit', collectTriggers: { pageId: page, id: 'rate' } } as const
+  expect(run(observe, native(number, true))).toEqual({ alert: false, triggered: [] })
+  expect(run(observe, native(number))).toEqual({
+    alert: true,
+    triggered: [{ id: 'rate', createdAt: expect.any(String) }]
+  })
+  expect(run(observe, native(number))).toEqual({ alert: false, triggered: [] })
+})
+
+it('delivers a public conflict only to the selected conflict predicate', () => {
+  const { run } = fixture()
+  run({
+    action: 'page.create',
+    input: { id: page, kind: 'entity', title: 'Aster', entities: [entity], body: 'Research' }
+  })
+  run(
+    { action: 'check.upsert', id: page, input: { ...check, triggerWhen: { op: 'contested' } } },
+    native('0')
+  )
+  const observe = { action: 'worldCommit', collectTriggers: true } as const
+  expect(run(observe, native('1', false, true))).toMatchObject({ triggered: [{ id: 'rate' }] })
+  expect(run(observe, native('1', false, true))).toMatchObject({ triggered: [] })
+})
 
 it('preserves exact readings offline, redacts private dependencies and late binds in both orders', () => {
   const { run } = fixture()

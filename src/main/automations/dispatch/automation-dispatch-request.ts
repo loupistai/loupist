@@ -1,3 +1,4 @@
+import { signalLaunchAllowed } from '../bot-signal'
 import { mayRunHere } from '../run-history/run-admission'
 import { configuredAutomation as definition } from '../run-history/run-identity'
 import { failedPrecheckResult, runAutomationPrecheck } from './precheck-runner'
@@ -50,6 +51,7 @@ type DispatchContext = Pick<
   'runPrecheck' | 'markDispatchResult' | 'watchRun' | 'onLaunchTimedOut'
 > & {
   store: Store
+  signalCurrent?: () => boolean
   runs: AutomationRunWriter
   isActive(): boolean
   /** Read at each check: a window graph can close while the claim is acknowledged. */
@@ -106,6 +108,7 @@ export async function requestAutomationDispatch(
     if (
       !current ||
       !mayRunHere(current) ||
+      !signalLaunchAllowed(current, run, ctx.signalCurrent) ||
       !isDeepStrictEqual(expectedDefinition, definition(current))
     ) {
       return { ok: false, ...automationRunFailure('automationChanged') }

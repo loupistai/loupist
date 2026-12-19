@@ -7,6 +7,7 @@ export type AutomationTargetAvailability =
   | {
       canRunNow: false
       reason:
+        | 'signal-only'
         | 'host-reselection'
         | 'missing-project'
         | 'missing-project-host-setup'

@@ -20,6 +20,7 @@ export type AutomationRowMark =
   | 'event'
 
 const SOURCE_MARKS = {
+  loupist: 'event',
   github: 'github',
   slack: 'slack',
   linear: 'linear',

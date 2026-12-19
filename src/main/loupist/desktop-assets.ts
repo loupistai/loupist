@@ -134,7 +134,13 @@ export function registerDesktopAssets(state: typeof mainProcessState) {
       cleanup.push(account.onSignOutStarted(close))
       const controller = new AbortController()
       cleanup.push(() => controller.abort())
-      const session = await workspaceSession(`id:${target.workspace}`, attached, controller, close)
+      const session = await workspaceSession(
+        `id:${target.workspace}`,
+        attached,
+        controller,
+        close,
+        true
+      )
       if (!session) {
         return null
       }

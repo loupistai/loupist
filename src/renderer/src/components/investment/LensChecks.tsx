@@ -1,12 +1,14 @@
 // @protected-copy scope=file
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Plus } from 'lucide-react'
+import { useBotsEnabled } from '@/lib/bot-catalog'
 import { useIntlLocale, useTranslate, type Translate } from '@/i18n/use-translate'
 import type {
   DecimalPredicate,
   LensCheck,
   PortableDimension
 } from '../../../../shared/loupist/lens-wiki'
+import { BotRuleButton } from './BotRuleButton'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import {
@@ -22,6 +24,7 @@ import { Switch } from '../ui/switch'
 import type { LensCall, LensDetail } from './lens-api'
 
 type Props = {
+  botWorkspace?: string
   detail: LensDetail
   request: LensCall
   refresh: () => void
@@ -66,12 +69,13 @@ function predicateLabel(predicate: DecimalPredicate, t: Translate) {
 }
 
 function CheckRow({
+  botWorkspace,
   check,
   reading,
   readOnly,
   request,
   refresh
-}: Pick<Props, 'request' | 'refresh' | 'readOnly'> & {
+}: Pick<Props, 'botWorkspace' | 'request' | 'refresh' | 'readOnly'> & {
   check: LensCheck
   reading?: LensDetail['readings'][number]
 }) {
@@ -97,18 +101,23 @@ function CheckRow({
     'investment.lens.checkFailed',
     'Could not update the check. Refresh and try again.'
   )
-  async function update(remove: boolean) {
+  const checkHelp = useId()
+  const canCheck =
+    botWorkspace && enabled && check.createdBy === 'user' && !readOnly && !reading?.imported
+  async function update(action: 'remove' | 'toggle' | 'evaluate') {
     setBusy(true)
     setFailed(false)
     try {
       await request(
-        remove
-          ? { action: 'check.remove', id }
-          : {
-              action: 'check.upsert',
-              id: check.pageId,
-              input: { id, label, target, triggerWhen, alertOnContested, enabled: !enabled }
-            }
+        action === 'evaluate'
+          ? { action: 'check.evaluate', id: check.pageId, input: { observeCheck: id } }
+          : action === 'remove'
+            ? { action: 'check.remove', id }
+            : {
+                action: 'check.upsert',
+                id: check.pageId,
+                input: { id, label, target, triggerWhen, alertOnContested, enabled: !enabled }
+              }
       )
       setConfirm(false)
       refresh()
@@ -126,7 +135,7 @@ function CheckRow({
           checked={enabled}
           disabled={readOnly || busy || (reading?.imported && !enabled)}
           aria-label={t('investment.lens.enableCheck', 'Enable {{label}}', { label })}
-          onCheckedChange={() => void update(false)}
+          onCheckedChange={() => void update('toggle')}
         />
       </div>
       <p className="tabular-nums">{predicateLabel(triggerWhen, t)}</p>
@@ -166,6 +175,27 @@ function CheckRow({
         {reading?.imported && (
           <Badge variant="compactOutline">{t('investment.lens.imported', 'Imported')}</Badge>
         )}
+        {canCheck && (
+          <>
+            <Button
+              type="button"
+              aria-describedby={checkHelp}
+              size="xs"
+              variant="ghost-inset"
+              disabled={busy}
+              onClick={() => void update('evaluate')}
+            >
+              {t('investment.botRules.check', 'Check now')}
+            </Button>
+            <BotRuleButton
+              compact
+              workspace={botWorkspace}
+              source={{ kind: 'lens', target: id, sourceCreatedAt: check.createdAt }}
+              label={label}
+              disabled={busy}
+            />
+          </>
+        )}
         {!enabled && <Badge variant="compactMuted">{t('investment.lens.off', 'Off')}</Badge>}
         {!readOnly && (
           <Button
@@ -182,6 +212,14 @@ function CheckRow({
           </Button>
         )}
       </div>
+      {canCheck && (
+        <p className="text-2xs text-muted-foreground" id={checkHelp}>
+          {t(
+            'investment.botRules.checkHelp',
+            'Checking now can wake linked bots if public figures change the result from clear to triggered.'
+          )}
+        </p>
+      )}
       {reading?.imported && (
         <p className="text-2xs text-muted-foreground">
           {t('investment.lens.noImportAlerts', 'Alerts are unavailable for imported figures.')}
@@ -213,7 +251,7 @@ function CheckRow({
           {failed && <DialogError>{error}</DialogError>}
           <DialogFooter>
             <DialogCancel variant="ghost" />
-            <Button variant="destructive" disabled={busy} onClick={() => void update(true)}>
+            <Button variant="destructive" disabled={busy} onClick={() => void update('remove')}>
               {t('investment.lens.remove', 'Remove')}
             </Button>
           </DialogFooter>
@@ -223,8 +261,9 @@ function CheckRow({
   )
 }
 
-export function LensChecks({ detail, request, refresh, readOnly, onCompare }: Props) {
+export function LensChecks({ botWorkspace, detail, request, refresh, readOnly, onCompare }: Props) {
   const t = useTranslate()
+  const botsEnabled = useBotsEnabled()
   const readings = new Map(detail.readings.map((reading) => [reading.id, reading]))
   return (
     <section className="space-y-1">
@@ -250,6 +289,7 @@ export function LensChecks({ detail, request, refresh, readOnly, onCompare }: Pr
         <div className="divide-y divide-border">
           {detail.checks.map((check) => (
             <CheckRow
+              botWorkspace={botsEnabled && window.api?.loupist?.botRules ? botWorkspace : undefined}
               key={check.id}
               check={check}
               reading={readings.get(check.id)}

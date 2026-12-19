@@ -44,6 +44,7 @@ const WEBHOOKS_OFF = "This host doesn't support webhooks"
 /** The sources whose events can start this bot's automations. */
 export function botEventSources(bot: BotConnectors): AutomationEventSource[] {
   const connected: Record<AutomationEventSource, unknown> = {
+    loupist: false,
     slack: bot.slack,
     github: bot.github,
     linear: bot.linear,
@@ -67,7 +68,9 @@ export function unheardEventTriggers<Rule extends EventRule>(
   triggers: readonly Rule[]
 ): Rule[] {
   const heard = botEventSources(bot)
-  return triggers.filter((trigger) => !heard.includes(trigger.source))
+  return triggers.filter(
+    (trigger) => trigger.source !== 'loupist' && !heard.includes(trigger.source)
+  )
 }
 
 const googleOff = (bot: BotConnectors) =>

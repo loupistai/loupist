@@ -69,7 +69,7 @@ function placeOf(subject: string): string {
 }
 
 function triggerMatches(actual: AutomationEventTrigger, expected: ExpectedTrigger): boolean {
-  if (isGoogleTrigger(actual)) {
+  if (isGoogleTrigger(actual) || actual.source === 'loupist') {
     return false
   }
   const listensIn = actual.source === 'webhook' ? [] : (actual.in ?? [])

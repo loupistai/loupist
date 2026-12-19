@@ -4,6 +4,8 @@ export const AUTOMATION_RUN_COPY = {
   waitOver: 'Wait over',
   scheduled: 'Scheduled',
   runNow: 'Run now',
+  loupist: 'Loupist',
+  'what.loupist.signal': 'Signal received',
   github: 'GitHub',
   slack: 'Slack',
   linear: 'Linear',

@@ -115,6 +115,9 @@ function readAutomations(
       continue
     }
     for (const trigger of automation.on) {
+      if (trigger.source === 'loupist') {
+        continue
+      }
       if (!isConnectorTrigger(trigger) && !isGoogleTrigger(trigger)) {
         leftOut.push({ kind: 'automation', name: automation.name, why: 'webhook' })
         continue

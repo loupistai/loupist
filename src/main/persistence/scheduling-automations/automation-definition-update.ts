@@ -1,3 +1,4 @@
+import { hasSignalTrigger, isSignalTrigger } from '../../../shared/automation-event-triggers'
 import { retainAutomationReselectionContexts } from './automation-host-reselection'
 import { getRepoSshConnectionId } from '../../../shared/execution-host/execution-host'
 import type { Repo } from '../../../shared/repository/repo-types'
@@ -122,6 +123,26 @@ export function mergeAutomationUpdate(
     assertAutomationDestination(options.destination, projectionContext)
   }
   assertAutomationWorkspaceModePrecondition(current, options?.expectedWorkspaceMode)
+  if (
+    updates.on?.some(isSignalTrigger) ||
+    (hasSignalTrigger(current) &&
+      Object.entries(updates).some(
+        ([key, value]) =>
+          value !== undefined &&
+          key !== 'enabled' &&
+          key !== 'agentId' &&
+          !(key === 'workspaceId' && value === current.workspaceId)
+      ))
+  ) {
+    throw new Error('To change what this bot does, replace its Loupist signal.')
+  }
+  if (
+    updates.enabled &&
+    current.on?.find(isSignalTrigger)?.single &&
+    current.requestReceipts?.length
+  ) {
+    throw new Error('This one-time Loupist signal has already fired.')
+  }
   const retainContexts = retainAutomationReselectionContexts(
     operations.state,
     current,

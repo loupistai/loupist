@@ -32,6 +32,7 @@ export type BooksOperation = {
   policy: Omit<Authority, 'current' | 'signal'>
 }
 export type BooksResult = {
+  newPositionAt?: number
   result:
     | PortfolioSnapshot
     | PortfolioHistory

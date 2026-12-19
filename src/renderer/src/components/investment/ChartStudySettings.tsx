@@ -166,6 +166,7 @@ function StudyVisibility({
 
 export default function ChartStudySettings({
   study,
+  chartId,
   workspace,
   signalLink,
   timeframe,
@@ -177,6 +178,7 @@ export default function ChartStudySettings({
   close
 }: {
   study: StudyInstance
+  chartId?: string
   workspace: string
   signalLink?: ChartSignalLink
   timeframe?: string
@@ -352,6 +354,8 @@ export default function ChartStudySettings({
               {outputs.length > 0 && timeframe && (
                 <TabsContent value="signals">
                   <ChartSignalSettings
+                    key={JSON.stringify([workspace, chartId])}
+                    chartId={chartId}
                     workspace={workspace}
                     outputs={outputs}
                     tf={signal === undefined ? (signalLink?.tf ?? timeframe) : timeframe}

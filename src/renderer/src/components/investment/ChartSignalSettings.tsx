@@ -3,6 +3,9 @@ import { hasAutomationSchedule } from '../../../../shared/automation-event-trigg
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { acceptsWorkspaceSignal } from '../../../../shared/automations/workspace-signal'
 import type { Automation } from '../../../../shared/automations/automation-definition'
+import { useBotsEnabled } from '@/lib/bot-catalog'
+import type { BotRuleView } from '../../../../shared/loupist/bot-rules'
+import { BotRuleButton } from './BotRuleButton'
 import type { ChartSignalLink } from '../../../../shared/chart'
 import { listAutomationsForTarget } from '../automations/hosts/automation-host-client'
 import { Button } from '../ui/button'
@@ -13,12 +16,14 @@ export type SignalChoice = Pick<ChartSignalLink, 'key' | 'automationId'>
 
 export function ChartSignalSettings({
   workspace,
+  chartId,
   outputs,
   tf,
   value,
   change
 }: {
   workspace: string
+  chartId?: string
   outputs: { key: string; label: string }[]
   tf: string
   value?: (SignalChoice & { blocked?: boolean }) | null
@@ -49,7 +54,46 @@ export function ChartSignalSettings({
       active = false
     }
   }, [workspace, retry])
+  const botsEnabled = useBotsEnabled()
+  const post = botsEnabled && chartId ? window.api?.loupist?.botRules : undefined
+  const [botView, setBotView] = useState<BotRuleView | null>()
+  useEffect(() => {
+    if (!post || !chartId) {
+      return
+    }
+    let active = true
+    void post({
+      selector: `id:${workspace}`,
+      source: { kind: 'chart', target: chartId },
+      action: 'list'
+    }).then(
+      (view) => {
+        if (active) {
+          setBotView(view)
+        }
+      },
+      () => {
+        if (active) {
+          setBotView(null)
+        }
+      }
+    )
+    return () => {
+      active = false
+    }
+  }, [chartId, workspace, retry, post])
+  const botTargets =
+    post && botView
+      ? botView.rules.flatMap((rule) => {
+          const bot = botView.bots.find((b) => b.id === rule.botId)
+          return bot && rule.enabled && !rule.consumed
+            ? [{ ...rule, name: `${bot.name} · ${rule.name}` }]
+            : []
+        })
+      : []
+  const selectedBot = botTargets.find((rule) => rule.id === value?.automationId)
   const selected = targets?.find((item) => item.id === value?.automationId)
+  const linked = selected ?? selectedBot
   return (
     <div className="space-y-3 py-3">
       <div className="space-y-2">
@@ -79,7 +123,9 @@ export function ChartSignalSettings({
       </div>
       <div className="space-y-2">
         <Label htmlFor={targetId} variant="dialog-field">
-          {t('investment.study.signalTarget', 'Run an Agent Automation')}
+          {post
+            ? t('investment.botRules.target', 'Run an automation')
+            : t('investment.study.signalTarget', 'Run an Agent Automation')}
         </Label>
         <Select
           value={value?.automationId ?? 'off'}
@@ -90,21 +136,35 @@ export function ChartSignalSettings({
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="off">{t('investment.study.signalOff', 'Off')}</SelectItem>
-            {value && !selected && (
+            {value && !linked && (
               <SelectItem value={value.automationId} disabled>
-                {targets === undefined
+                {targets === undefined || (post && botView === undefined)
                   ? t('investment.study.signalLoading', 'Loading automations…')
                   : t('investment.study.signalMissing', 'Paused or unavailable')}
               </SelectItem>
             )}
-            {targets?.map((item) => (
+            {[...(targets ?? []), ...botTargets].map((item) => (
               <SelectItem key={item.id} value={item.id}>
                 {item.name}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
-        {targets === null ? (
+        {chartId && post && (
+          <BotRuleButton
+            workspace={workspace}
+            disabled={botView === undefined}
+            source={{ kind: 'chart', target: chartId }}
+            label={outputs.find((plot) => plot.key === key)?.label || key}
+            onChanged={(view) => {
+              setBotView(view)
+              if (view.createdId) {
+                change({ key, automationId: view.createdId })
+              }
+            }}
+          />
+        )}
+        {targets === null || (post && botView === null) ? (
           <div className="flex items-center gap-2 text-xs text-destructive">
             {t('investment.study.signalLoadFailure', 'Could not load automations.')}
             <Button
@@ -113,6 +173,7 @@ export function ChartSignalSettings({
               type="button"
               onClick={() => {
                 setTargets(undefined)
+                setBotView(undefined)
                 setRetry((n) => n + 1)
               }}
             >
@@ -120,6 +181,7 @@ export function ChartSignalSettings({
             </Button>
           </div>
         ) : (
+          !post &&
           targets?.length === 0 && (
             <p className="text-xs text-muted-foreground">
               {t(
@@ -130,12 +192,12 @@ export function ChartSignalSettings({
           )
         )}
       </div>
-      {selected && value?.blocked && (
+      {linked && value?.blocked && (
         <Button
           type="button"
           size="xs"
           variant="outline"
-          onClick={() => change({ key, automationId: selected.id })}
+          onClick={() => change({ key, automationId: linked.id })}
         >
           {t('investment.study.reconnectSignal', 'Use the current chart source')}
         </Button>
@@ -159,9 +221,17 @@ export function ChartSignalSettings({
             : t('investment.study.signalForeground', 'Requires Loupist to be open.')}
         </p>
       )}
-      {selected && (
+      {selectedBot && (
+        <p className="text-xs">
+          {t(
+            'investment.botRules.apply',
+            'Apply the indicator settings to connect this signal. The bot can use tools and sends results to its Home Chat.'
+          )}
+        </p>
+      )}
+      {linked && (
         <p className="max-h-24 overflow-y-auto rounded-md border p-2 text-xs whitespace-pre-wrap wrap-anywhere scrollbar-sleek">
-          {selected.prompt}
+          {linked.prompt}
         </p>
       )}
       <p className="text-xs text-muted-foreground">

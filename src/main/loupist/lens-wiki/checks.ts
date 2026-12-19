@@ -219,7 +219,8 @@ export function evaluateChecks(
   db: DatabaseSync,
   checks: LensCheck[],
   world: WorldBindingPort,
-  persist: boolean
+  persist: boolean,
+  onTriggered?: (check: LensCheck) => void
 ) {
   db.exec('CREATE TABLE IF NOT EXISTS lens_alerts(id TEXT PRIMARY KEY,state TEXT NOT NULL)')
   const get = db.prepare('SELECT state FROM lens_alerts WHERE id=?')
@@ -228,6 +229,18 @@ export function evaluateChecks(
     const { save, ...result } = evaluateCheck(check, world)
     const previous = get.get(check.id)?.state
     const fresh = persist && result.alert && previous !== result.state
+    if (
+      fresh &&
+      previous === 'ok' &&
+      check.lastSnapshot?.state === 'ok' &&
+      (result.state === 'triggered' ||
+        (result.state === 'stale' && check.triggerWhen.op === 'stale') ||
+        (result.state === 'contested' && check.triggerWhen.op === 'contested')) &&
+      save &&
+      check.createdBy === 'user'
+    ) {
+      onTriggered?.(check)
+    }
     if (persist && result.source === 'live') {
       set.run(check.id, result.alert ? result.state : 'ok')
       if (save) {

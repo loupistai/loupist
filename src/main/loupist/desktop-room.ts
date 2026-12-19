@@ -4,8 +4,11 @@ import { chartSummary } from './chart-summary'
 import { publishChart } from './desktop-charts'
 import { chartScope } from './investment-storage'
 import { requireThat } from './contract'
+import { hasBotEvent } from './bot-events'
+import { investmentEvents } from './investment-events'
 import { isLensLookup } from './context/knowledge-access-policy'
 import { importWorld, initializeWorld, promoteWorld } from './world/publisher'
+import type { PublicWorldCommit } from './world/lifetime'
 import type { RpcContext } from '../runtime/rpc/core'
 import type {
   KnowledgeRequest,
@@ -67,8 +70,13 @@ export function createWorkspaceRoom(
     })
   )
   const active = () => access.current() && !signal.aborted
+  const events = investmentEvents(workspace, active)
   const research = builtin(storage, scope, active, signal, publish)
-  const bookChange = (receipt: PortfolioReceipt, request: PortfolioRequest) => {
+  const bookChange = (
+    receipt: PortfolioReceipt,
+    request: PortfolioRequest,
+    newPositionAt?: number
+  ) => {
     deps.quotes.portfolio(request, receipt)
     for (const target of deps.rooms()) {
       if (target.current()) {
@@ -80,6 +88,7 @@ export function createWorkspaceRoom(
         })
       }
     }
+    events.portfolio(receipt, newPositionAt)
   }
 
   async function knowledge(
@@ -126,9 +135,22 @@ export function createWorkspaceRoom(
     const valid = () => !live.aborted && a.current() && access.current()
     requireThat(valid(), 'denied')
     if ('lens' in req) {
-      const { executeLens } = await import('./lens-wiki/service')
+      const { executeLens, collectLensAlerts } = await import('./lens-wiki/service')
       requireThat(valid(), 'denied')
       const { action } = req.lens
+      const id = req.lens.input?.observeCheck
+      if (action === 'check.evaluate' && id !== undefined) {
+        requireThat(!ctx && req.lens.id && typeof id === 'string', 'denied')
+        focused()
+        const result = await collectLensAlerts(lensHost(a, live, 'user', valid), {
+          pageId: req.lens.id,
+          id
+        })
+        requireThat(valid(), 'denied')
+        events.lens(result.triggered, { id: randomUUID(), at: Date.now() })
+        notifyProject(result.alert)
+        return result
+      }
       const read =
         isLensLookup(req.lens) ||
         ['status', 'rules.get', 'suggestion.list', 'world.imports'].includes(action)
@@ -176,7 +198,8 @@ export function createWorkspaceRoom(
               workspace: scope,
               signal: live
             },
-            (receipt) => bookChange(receipt, req)
+            (receipt, at) =>
+              bookChange(receipt, req, !caller && !a.session && valid() ? at : undefined)
           )
     requireThat(valid(), 'denied')
     return result
@@ -237,14 +260,24 @@ export function createWorkspaceRoom(
           signal,
           workspace: scope
         },
-        (receipt) => bookChange(receipt, req)
+        (receipt, at) => bookChange(receipt, req, current() ? at : undefined)
       )
     },
-    async refreshChecks() {
+    async refreshChecks(cause?: PublicWorldCommit) {
+      events.world(cause)
       // Wait until the writer closes its previous World visibility epoch.
       await setImmediate()
-      const { onWorldCommit } = await import('./lens-wiki/service')
-      return active() && (await onWorldCommit(lensHost(access, signal, 'user')))
+      const { onWorldCommit, collectLensAlerts } = await import('./lens-wiki/service')
+      if (!active()) {
+        return false
+      }
+      const host = lensHost(access, signal, 'user')
+      if (!cause || !hasBotEvent(workspace, 'lens')) {
+        return onWorldCommit(host)
+      }
+      const result = await collectLensAlerts(host)
+      events.lens(result.triggered, cause)
+      return result.alert
     },
     dispatch,
     current: access.current,

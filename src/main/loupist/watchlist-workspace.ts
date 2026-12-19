@@ -1,6 +1,7 @@
 import { profileStorage } from './storage/client'
 import { resolveWatchOwner } from './watchlist-owner'
 import { registerInvestmentControl, runWatchCommand } from './watchlist-control'
+import { investmentEvents } from './investment-events'
 import { requireThat } from './contract'
 import type { LiveQuotes } from './live-quotes'
 import { chartScope, watchlistScope } from './investment-storage'
@@ -45,7 +46,8 @@ export function bindWorkspaceAssets(
     selector: string | undefined,
     attached: () => boolean,
     controller: AbortController,
-    close: () => void
+    close: () => void,
+    desktop = false
   ) => {
     requireThat(attached(), 'Profile unavailable')
     const binding = selector ? await resolveWatchOwner(runtime, store, selector) : undefined
@@ -61,6 +63,11 @@ export function bindWorkspaceAssets(
       binding && chartScope(scope, binding.workspace, binding.instance, binding.directory)
     const session = assets.connect({
       scope,
+      onAdded:
+        desktop && binding
+          ? investmentEvents(binding.workspace, () => profileCurrent() && binding.current())
+              .watchlist
+          : undefined,
       quotes: chart ? (entries) => quotes.snapshot(chart, entries) : undefined,
       signal: controller.signal,
       current: () => attached() && (!binding || binding.current()),

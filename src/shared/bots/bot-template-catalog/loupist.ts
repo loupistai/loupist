@@ -2,6 +2,27 @@ import type { BotTemplate } from '../bot-templates'
 
 export const LOUPIST_BOT_TEMPLATES: readonly BotTemplate[] = [
   {
+    id: 'thesis-tracker',
+    category: 'markets',
+    name: 'Thesis tracker',
+    line: 'Checks a question you choose when a linked event arrives.',
+    firstChat: 'Asks what you want to verify and which evidence to use.',
+    watches: 'Events you link in Loupist',
+    does: 'Reports what changed, cites the available evidence and identifies what is still unknown. Ask before updating records.',
+    reports: 'In this chat when you connect a signal and it fires',
+    needsSetup:
+      'After creating the bot, choose Assign to bot in Watchlist, Charts, Portfolio, World, Lens or My code. Only the signals you connect will wake it.',
+    mascot: 'T1',
+    connectors: [],
+    schedules: [],
+    events: [],
+    skills: [],
+    example: [
+      'The new notice changes the opening date from March to May.',
+      'The notice does not say whether the project budget changed.'
+    ]
+  },
+  {
     id: 'watchlist-brief',
     category: 'markets',
     name: 'Watchlist brief',

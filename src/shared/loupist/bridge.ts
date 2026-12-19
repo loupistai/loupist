@@ -1,4 +1,5 @@
 import type { WatchEntry } from '../desktop-assets'
+import type { BotRuleRequest, BotRuleView } from './bot-rules'
 import type { WorldPage, WorldQuery } from './world-query'
 export type { WorldPage, WorldQuery, WorldHit, WorldNode, WorldEdge } from './world-query'
 import type { Program, ProgramRequest, ProgramControl } from '../rpc-contract/program-params'
@@ -61,6 +62,7 @@ export type Access = {
   pending: ResearchDraft[]
 }
 export type WorkspaceApi = {
+  botRules?(request: BotRuleRequest): Promise<BotRuleView>
   lens?(request: LensWorkspaceRequest): Promise<unknown>
   programListings?(selector: string): Promise<{ chartId: string; asset: WatchEntry['asset'] }[]>
   automationBackground?(input: {

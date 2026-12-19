@@ -121,6 +121,9 @@ export function formatAutomationEventTrigger(trigger: AutomationEventTrigger): s
   if (isGoogleTrigger(trigger)) {
     return formatGoogleTrigger(trigger)
   }
+  if (trigger.source === 'loupist') {
+    return 'Loupist signal'
+  }
   return [
     `${trigger.source}.${trigger.event}`,
     ...(trigger.in?.length ? [`in=${quoteValue(trigger.in.join(','))}`] : []),
@@ -245,6 +248,9 @@ export function describeAutomationEventTrigger(trigger: AutomationEventTrigger):
   }
   if (isGoogleTrigger(trigger)) {
     return describeGoogleTrigger(trigger)
+  }
+  if (trigger.source === 'loupist') {
+    return EVENT_WORDS.loupist.signal
   }
   const words: Record<string, string> = EVENT_WORDS[trigger.source]
   return [

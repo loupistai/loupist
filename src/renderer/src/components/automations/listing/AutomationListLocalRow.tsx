@@ -218,7 +218,7 @@ export const AutomationListLocalRow = React.memo(function AutomationListLocalRow
         onSelect={() => onRunNow(row)}
       />
       <MenuItem
-        disabled={!allows(row, 'edit')}
+        disabled={automationRunAvailability.reason === 'signal-only' || !allows(row, 'edit')}
         icon={<Pencil className="size-3.5" />}
         label={t('auto.components.automations.AutomationsPage.f4612e3f78', 'Edit')}
         onSelect={() => onEdit(row)}
@@ -350,7 +350,12 @@ export const AutomationListLocalRow = React.memo(function AutomationListLocalRow
               ) : (
                 <div title={automationRunAvailability.message}>{dropdownRunItem}</div>
               )}
-              <DropdownMenuItem disabled={!allows(row, 'edit')} onSelect={() => onEdit(row)}>
+              <DropdownMenuItem
+                disabled={
+                  automationRunAvailability.reason === 'signal-only' || !allows(row, 'edit')
+                }
+                onSelect={() => onEdit(row)}
+              >
                 <Pencil className="size-3.5" />
                 {t('auto.components.automations.AutomationsPage.f4612e3f78', 'Edit')}
               </DropdownMenuItem>

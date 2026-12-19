@@ -91,10 +91,14 @@ export function BotTemplateDetail({
             <p className="text-sm text-foreground">{botTemplateWord(template, 'needsSetup', t)}</p>
           </section>
         ) : null}
-        <section>
-          <BotTemplateComesWithHeading />
-          <BotTemplateComesWith template={template} />
-        </section>
+        {[template.schedules, template.events, template.skills, template.connectors].some(
+          (parts) => parts.length > 0
+        ) && (
+          <section>
+            <BotTemplateComesWithHeading />
+            <BotTemplateComesWith template={template} />
+          </section>
+        )}
       </div>
     </div>
   )

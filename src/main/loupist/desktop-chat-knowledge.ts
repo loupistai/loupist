@@ -276,6 +276,17 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
 
   return {
     dispatchRpc,
+    async botKnowledge(source: string, home: string, current: () => boolean) {
+      const enabled = () =>
+        current() && store.isEnabledCached(source) === true && store.isEnabledCached(home) === true
+      if (
+        !(await store.isEnabled(source, undefined, current)) ||
+        !(await store.isEnabled(home, undefined, current))
+      ) {
+        return () => false
+      }
+      return enabled
+    },
     invalidateContent,
     dispose: () => {
       clearLensInstruction()

@@ -11,9 +11,11 @@ import type { WatchlistViewPrefs } from './investment-view-prefs'
 import { resolveWatchDisplay } from './watch-display'
 import type { WatchSession } from './watch-session'
 import { isValidWatchField } from '../../../../shared/watch-listing'
+import { BotRuleButton } from './BotRuleButton'
 import { WatchlistCustomFormPopover } from './WatchlistCustomFormPopover'
 
 export function WatchlistControls({
+  botWorkspace,
   count,
   query,
   setQuery,
@@ -25,6 +27,7 @@ export function WatchlistControls({
   onSelectCandidate,
   onAddCustom
 }: {
+  botWorkspace?: string
   count: number
   query: string
   setQuery: (next: string) => void
@@ -119,6 +122,12 @@ export function WatchlistControls({
           <span className="font-mono text-xs tabular-nums text-muted-foreground">{count}</span>
         </div>
         <div className="flex items-center gap-1.5">
+          <BotRuleButton
+            workspace={botWorkspace}
+            source={{ kind: 'watchlist', target: '*' }}
+            label={t('investment.watch', 'Watchlist')}
+            disabled={busy}
+          />
           <WatchlistCustomFormPopover
             disabled={disabled}
             busy={busy}

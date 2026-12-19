@@ -110,6 +110,8 @@ export function eventLabel(trigger: AutomationEventKind): string {
       return githubLabel(trigger.event)
     case 'linear':
       return linearLabel(trigger.event)
+    case 'loupist':
+      return translate('bots.automations.on.loupistSignal', 'On a Loupist signal')
     case 'webhook':
       return translate('bots.automations.on.webhookCall', 'When its webhook is called')
     case 'gmail':

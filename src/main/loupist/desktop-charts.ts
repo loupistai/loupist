@@ -140,11 +140,11 @@ export function bindDesktopCharts(
         return { ...result, scopeKey: scope }
       }
     }
-    signals.check(request, author, binding.workspace)
+    signals.check(request, author, binding.workspace, scope)
     const result = await charts.chart(scope, request, author, current, legacy)
     requireThat(current(), 'Workspace unavailable')
     const { command } = request
-    signals.publish(result.signals, binding.workspace, current)
+    signals.publish(result, binding.workspace, request.objectId, current)
     if (author === 'user' && result.state) {
       signals.reconcile(result.state.signalLinks)
     }

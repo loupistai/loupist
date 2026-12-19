@@ -39,11 +39,27 @@ function record(row: Record<string, unknown> | undefined) {
   const { originalBook, ...receipt } = parse<PortfolioReceipt & { originalBook?: string }>(row.body)
   return { digest: row.digest, receipt, originalBook }
 }
+
+function addsPosition(prior: Book, book: Book) {
+  if (
+    prior.stale ||
+    !prior.stream ||
+    prior.stream !== book.stream ||
+    prior.seq + 1 !== book.seq ||
+    book.mode !== 'live'
+  ) {
+    return false
+  }
+  const held = (row: Book['positions'][number]) => !row.isCash && /[1-9]/.test(row.quantity.value)
+  const existing = new Set(prior.positions.filter(held).map((row) => row.positionId))
+  return book.positions.some((row) => held(row) && !existing.has(row.positionId))
+}
+
 function ledger(
   db: Database,
   project: string,
   workspace: string,
-  changed: (receipt: PortfolioReceipt) => void
+  effect: Omit<BooksResult, 'result'>
 ) {
   const latest = db
     .prepare("SELECT max(version) AS n FROM changes WHERE family='portfolio' AND scope=?")
@@ -145,7 +161,7 @@ function ledger(
         receipt.cursor
       )
       db.prepare('DELETE FROM proposals WHERE expires<=?').run(Date.now())
-      changed(receipt)
+      effect.change = receipt
     },
     previous,
     checkpoint(name: string, stream: string, seq: number) {
@@ -255,6 +271,9 @@ function ledger(
           draft.digest,
           JSON.stringify(receipt)
         )
+        if ((action === 'snapshot' || action === 'delta') && addsPosition(prior, book)) {
+          effect.newPositionAt = Math.floor(book.observedUs / 1000)
+        }
       }
     }
   }
@@ -267,14 +286,12 @@ export function runBooks(
 ): BooksResult {
   db.exec(['list', 'summary', 'history'].includes(request.action) ? 'BEGIN' : 'BEGIN IMMEDIATE')
   try {
-    let change: PortfolioReceipt | undefined
-    const state = ledger(db, scope, policy.workspace ?? scope, (receipt) => {
-      change = receipt
-    })
+    const effect: Omit<BooksResult, 'result'> = { change: undefined }
+    const state = ledger(db, scope, policy.workspace ?? scope, effect)
     const result = transact(state, request)
     check()
     db.exec('COMMIT')
-    return { result, change }
+    return request.action === 'stream' ? { result, ...effect } : { result, change: effect.change }
   } finally {
     if (db.isTransaction) {
       db.exec('ROLLBACK')

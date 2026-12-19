@@ -21,6 +21,7 @@ export type AutomationRunRowState = 'ran' | 'queued' | 'not-started'
 export type AutomationRunResend = 'offer' | 'sent' | 'none'
 
 const SOURCE_LABELS = {
+  loupist: 'loupist',
   github: 'github',
   slack: 'slack',
   linear: 'linear',

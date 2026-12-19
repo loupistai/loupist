@@ -222,6 +222,11 @@ function Wiki({
   )
   const details = detail && backlinks && (
     <LensSources
+      botWorkspace={
+        scope.host === 'local' && scope.kind === 'project' && !detail.page.restricted && !readOnly
+          ? scope.workspace
+          : undefined
+      }
       key={key}
       {...{ detail, request, refresh, readOnly, backlinks, select, citation }}
       body={draft?.body ?? detail.page.body}

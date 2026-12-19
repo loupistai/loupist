@@ -58,6 +58,23 @@ const first = {
   complete: true
 }
 
+it('reports new live positions once across replay and stream recovery', async () => {
+  const initial = { ...first, holdings: [row('a')] }
+  expect(send('stream', { frame: initial }).newPositionAt).toBeUndefined()
+  const frame = {
+    ...initial,
+    seq: 2,
+    baseRevision: 1,
+    observedUs: 12000,
+    holdings: [row('a'), row('b')]
+  }
+  expect(send('stream', { frame }).newPositionAt).toBe(12)
+  await reopen()
+  expect(send('stream', { frame }).newPositionAt).toBeUndefined()
+  const recovery = { ...frame, seq: 4, baseRevision: 2, holdings: [row('b'), row('c')] }
+  expect(send('stream', { frame: recovery }).newPositionAt).toBeUndefined()
+})
+
 it('replays the original resnapshot decision after a replacement stream advances the book', async () => {
   await reopen()
   const book = first.book

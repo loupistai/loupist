@@ -1,3 +1,4 @@
+import { hasSignalTrigger } from '../../../shared/automation-event-triggers'
 import { AutomationDispatchCancelledError } from '../dispatch/automation-dispatch-cancelled-error'
 import type { Store } from '../../persistence/loading-store/store'
 import type { AutomationRunWriter } from './run-writer'
@@ -57,6 +58,9 @@ export function admitRunNow(
   input: AutomationRequest,
   now: number
 ) {
+  if (hasSignalTrigger(automation)) {
+    throw new Error('Only a new Loupist signal can start this bot automation.')
+  }
   if (!mayRunHere(automation)) {
     throw new Error('Open Loupist to run this automation.')
   }
@@ -152,6 +156,9 @@ export async function admitImmediate(
   const now = Date.now()
   const retry = admitRunNow(automation, runs, origin, now)
   const event = retry ? retry.event : latestAutomationEvent(store, automation)
+  if (event?.source === 'loupist') {
+    throw new Error('A Loupist signal cannot be replayed.')
+  }
   const run = await writer.createRun(
     automation,
     now,

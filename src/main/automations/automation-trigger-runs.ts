@@ -1,8 +1,13 @@
+import { admitBotSignal } from './bot-signal'
 import { hasUnsettledRun, mayRunHere } from './run-history/run-admission'
 import { requestKey } from './run-history/run-identity'
 import type { Automation } from '../../shared/automations/automation-definition'
 import type { AutomationRun } from '../../shared/automations/history/automation-run'
-import { runHasEvent, type AutomationRunEvent } from '../../shared/automation-event-triggers'
+import {
+  runHasEvent,
+  hasSignalTrigger,
+  type AutomationRunEvent
+} from '../../shared/automation-event-triggers'
 import type { Store } from '../persistence/loading-store/store'
 import type { AutomationRunWriter } from './run-history/run-writer'
 import type { AutomationRunTargetResult } from './ownership/run-target-resolution'
@@ -181,6 +186,7 @@ async function recordQueuedSkip(
  * created sees the run before it is launched.
  */
 export type EventStartGate = {
+  current?: () => boolean
   reserve(
     automation: Automation
   ): Promise<{ retryAt: number } | { refused: true } | { event: AutomationRunEvent; runId: string }>
@@ -192,7 +198,7 @@ export type EventInTurn = { inTurn: { worktreeId: string; sessionId: string } | 
 
 export type EventRunOptions = EventStartGate | EventInTurn
 
-type EventAdmission = {
+export type EventAdmission = {
   run: AutomationRun
   launch?: { automation: Automation; target: AutomationRunTargetResult }
 }
@@ -205,6 +211,9 @@ export async function runForEvent(
   gate?: EventRunOptions
 ): Promise<AutomationRun | null> {
   if (gate && 'inTurn' in gate) {
+    if (event.source === 'loupist') {
+      return null
+    }
     return await recordRunInTurn(ctx, automationId, event, gate.inTurn)
   }
   // Admit one event at a time, so two on one subject cannot both miss the run to fold into.
@@ -232,6 +241,11 @@ async function admitEvent(
   }
   const key = requestKey({}, event.key)
   const prior = !automation.once && automation.requestReceipts?.find((entry) => entry.key === key)
+  if (event.source === 'loupist') {
+    return prior || eventRun(ctx.store, automationId, event)
+      ? null
+      : admitBotSignal(ctx, automation, event, gate)
+  }
   if (prior) {
     const run = ctx.store.listAutomationRuns(automationId).find((r) => r.id === prior.runId)
     return run ? { run } : null
@@ -280,6 +294,7 @@ export function takingAutomation(
   const automation = store.listAutomations().find((entry) => entry.id === automationId)
   return automation?.enabled &&
     event.occurredAt >= automation.createdAt &&
+    hasSignalTrigger(automation) === (event.source === 'loupist') &&
     automation.on?.some((trigger) => trigger.id === event.triggerId)
     ? automation
     : null

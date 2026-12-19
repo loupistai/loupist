@@ -171,7 +171,8 @@ export class AutomationService {
     if (isProgramBackground()) {
       return Promise.resolve(null)
     }
-    return Triggers.runForEvent(this.triggerRunContext(), automationId, event, gate)
+    const signalCurrent = gate && 'current' in gate ? gate.current : undefined
+    return Triggers.runForEvent(this.triggerRunContext(0, signalCurrent), automationId, event, gate)
   }
 
   async recordRefusedRun(automationId: string): Promise<void> {
@@ -255,7 +256,10 @@ export class AutomationService {
   }
 
   /** Captures the dispatch generation, so a stop() while it waits cancels the launch. */
-  private triggerRunContext(wakeGateDelayMs = 0): Triggers.AutomationTriggerRunContext {
+  private triggerRunContext(
+    wakeGateDelayMs = 0,
+    signalCurrent?: () => boolean
+  ): Triggers.AutomationTriggerRunContext {
     const generation = this.dispatchGeneration
     return {
       store: this.store,
@@ -271,7 +275,7 @@ export class AutomationService {
       },
       resolveTarget: (automation) => this.resolveTarget(automation),
       dispatch: (automation, run, target) =>
-        this.requestDispatch(automation, run, target, generation),
+        this.requestDispatch(automation, run, target, generation, signalCurrent),
       launch: (automation, run, target, afterCreate) =>
         this.launchInLane(automation, run, target, generation, afterCreate),
       once: this.once
@@ -298,13 +302,15 @@ export class AutomationService {
     automation: Automation,
     run: History.AutomationRun,
     target: Targets.AutomationRunTargetResult,
-    generation: number
+    generation: number,
+    signalCurrent?: () => boolean
   ): Promise<History.AutomationRun> {
     return this.runInAutomationLane(automation.id, async () => {
       const { requestAutomationDispatch } = await import('./dispatch/automation-dispatch-request')
       return requestAutomationDispatch(
         {
           store: this.store,
+          signalCurrent,
           runs: this.runs,
           isActive: () => !this.stopped && generation === this.dispatchGeneration,
           launcher: () => this.availableLauncher(),

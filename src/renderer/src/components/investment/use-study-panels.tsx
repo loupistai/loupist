@@ -72,6 +72,11 @@ export function useStudyPanels({
         <StudySettings
           {...editing}
           workspace={workspace}
+          chartId={
+            model.scope.kind === 'project' && model.scope.host === 'local'
+              ? state.objectRef.id
+              : undefined
+          }
           timeframe={state.sample ? undefined : state.tf}
           signalLink={state.signalLinks?.find((link) => link.studyId === editing.study.id)}
           coverage={coverage}

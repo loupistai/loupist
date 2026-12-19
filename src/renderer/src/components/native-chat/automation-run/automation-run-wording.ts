@@ -18,6 +18,8 @@ const KEYS: Record<AutomationRunCopyKey, string> = {
   waitOver: 'components.native-chat.automationRun.waitOver',
   scheduled: 'components.native-chat.automationRun.scheduled',
   runNow: 'components.native-chat.automationRun.runNow',
+  loupist: 'components.native-chat.automationRun.loupist',
+  'what.loupist.signal': 'components.native-chat.automationRun.what.loupist.signal',
   github: 'components.native-chat.automationRun.github',
   slack: 'components.native-chat.automationRun.slack',
   linear: 'components.native-chat.automationRun.linear',

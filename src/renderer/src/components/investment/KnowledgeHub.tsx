@@ -1,6 +1,7 @@
 import { toast } from 'sonner'
 import { useEffect, useLayoutEffect, useReducer, useState } from 'react'
 import { Settings2 } from 'lucide-react'
+import { BotRuleButton } from './BotRuleButton'
 import { useTranslate } from '@/i18n/use-translate'
 
 import { Button } from '../ui/button'
@@ -117,6 +118,14 @@ export function KnowledgeHub({
     <div className="flex items-center gap-1">
       {tab === 'world' && model.scope.host === 'local' && (
         <>
+          {scope.kind === 'project' && (
+            <BotRuleButton
+              compact
+              workspace={scope.workspace}
+              source={{ kind: 'world', target: '*' }}
+              label={labels.world}
+            />
+          )}
           <WorldQueue
             workspace={model.scope.workspace}
             open={queueOpen}

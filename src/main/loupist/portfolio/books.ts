@@ -13,12 +13,12 @@ export async function portfolio(
   scope: string,
   req: PortfolioRequest,
   auth: Authority,
-  notify: (receipt: PortfolioReceipt) => void
+  notify: (receipt: PortfolioReceipt, newPositionAt?: number) => void
 ) {
   const { signal, current, ...policy } = auth
-  const { result, change } = await storage.books(scope, req, policy, current, signal)
+  const { result, change, newPositionAt } = await storage.books(scope, req, policy, current, signal)
   if (change) {
-    notify(change)
+    notify(change, newPositionAt)
   }
   return result
 }

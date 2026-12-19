@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual as same } from 'node:util'
 import type { ImportPreview, ReplayedImport } from '../../../shared/loupist/import'
 import type { WorldEdit } from '../../../shared/world-editor'
+import { restricted as restrictedOrigins } from '../../../shared/loupist/world-disclosure'
 import { requireThat } from '../contract'
 import type { WorldContext } from '../desktop-knowledge-graph'
 import { runDesktopKnowledge } from '../lifetime'
@@ -25,6 +26,33 @@ export { configurationLifetime, invalidateWorldConfiguration, onKnowledgeCommit,
 
 function supersedes(edit: WorldEdit) {
   return edit.op === 'remove' || !!edit.previousRevisionId
+}
+
+function publicSave(input: AuthorCommand, result: AuthorResult) {
+  if (
+    input.purpose !== 'editor' ||
+    input.edit?.op !== 'save' ||
+    !input.desktop ||
+    input.chat ||
+    input.restricted !== false ||
+    input.review ||
+    input.promote ||
+    result.replayed ||
+    result.receipt?.requestId !== input.edit.requestId
+  ) {
+    return
+  }
+  const id = result.receipt.revisionId
+  const row = result.revisions.find((entry) => entry.revisionId === id)
+  if (
+    row?.audience !== 'public' ||
+    !row.current ||
+    !row.available ||
+    restrictedOrigins(result.origins?.[id])
+  ) {
+    return
+  }
+  return { id, at: Date.parse(row.recordedAt) }
 }
 
 async function authorizeTurn(context: WorldContext, input: AuthorCommand, signal: AbortSignal) {
@@ -103,7 +131,7 @@ async function authorizeTurn(context: WorldContext, input: AuthorCommand, signal
     if (additive) {
       withdraw(scope.owner)
     }
-    notifyKnowledgeCommit(scope)
+    notifyKnowledgeCommit(scope, publicSave(value, answer))
     if (requestId) {
       published.set(client, requestId)
     }

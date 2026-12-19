@@ -66,6 +66,7 @@ export function canRerunAutomationRun({
     automation.once ||
     !run.definitionHash ||
     run.signalId ||
+    run.event?.source === 'loupist' ||
     run.unconfirmed ||
     run.launchedAt != null ||
     run.dispatchedAt != null ||
