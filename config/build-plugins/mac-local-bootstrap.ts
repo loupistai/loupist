@@ -39,6 +39,7 @@ async function prepareDesktop(): Promise<void> {
   }
   if (background) {
     app.commandLine.appendSwitch('password-store', 'basic')
+    app.commandLine.appendSwitch('use-mock-keychain')
     Object.assign(process.env, {
       PATH: '/usr/bin:/bin',
       HOME: paths.home,
@@ -69,8 +70,7 @@ async function prepareDesktop(): Promise<void> {
     'disable-background-networking',
     'disable-component-update',
     'disable-sync',
-    'no-first-run',
-    'use-mock-keychain'
+    'no-first-run'
   ]) {
     app.commandLine.appendSwitch(flag)
   }

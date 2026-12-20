@@ -5,6 +5,7 @@ import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
 import { Button } from '../ui/button'
 import { useInvestment, type Context } from './investment-context'
+import { useProjectWorkspaceCount } from './investment-bot-project'
 import { viewLabels } from './investment-labels'
 import { useSidebarTreePrefs } from './investment-view-prefs'
 import { useSavedCharts } from './use-saved-charts'
@@ -35,6 +36,13 @@ export function WorkspaceObjectTree({
   const model = useInvestment(scope)
   const { active, sessions, assets } = model
   const labels = viewLabels(t)
+  const workspaceCount = useProjectWorkspaceCount(
+    scope.host === 'local' && !linked?.projectOnly && scope.title !== scope.workspaceName
+      ? scope.projectId
+      : undefined
+  )
+  const projectOnly =
+    linked?.projectOnly || workspaceCount === 1 || scope.title === scope.workspaceName
   const treeRef = useRef<HTMLDivElement>(null)
   const [treeOpen, setTreeOpen] = useState(true)
   const [treePrefs, setTreePrefs] = useSidebarTreePrefs()
@@ -166,7 +174,7 @@ export function WorkspaceObjectTree({
         : undefined,
     automationsCount: count,
     automationsActive: !linked && automationsActive,
-    hiddenSections: treePrefs,
+    hiddenSections: linked ? { ...treePrefs, hideSessions: true } : treePrefs,
     expandedSections,
     toggleSection,
     openRef,
@@ -222,11 +230,7 @@ export function WorkspaceObjectTree({
       <WorkspaceObjectTreeHeader
         workspacePicker={linked?.picker}
         onOpenWorkspace={linked ? () => onOpen() : undefined}
-        scopeTitle={
-          linked?.projectOnly || scope.title === scope.workspaceName
-            ? scope.title
-            : `${scope.title} › ${scope.workspaceName}`
-        }
+        scopeTitle={projectOnly ? scope.title : `${scope.title} › ${scope.workspaceName}`}
         setupLabel={labels.setup}
         treeOpen={treeOpen}
         onToggleTreeOpen={() => setTreeOpen((prev) => !prev)}

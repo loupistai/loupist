@@ -1,8 +1,8 @@
 import { readFetchResponseJsonWithinLimit } from '../../../shared/network/fetch-response-body'
 import { getMainHttpClient } from '../../network/http-client'
-import { limits } from './limits'
+import { limits, RateLimit } from './limits'
 import type { Connection } from './index'
-import type { Context } from './types'
+import { VerificationError, type Context } from './types'
 
 export function protection(values: Record<string, string>, token?: string) {
   const secrets = new Set<string>()
@@ -76,31 +76,65 @@ export function context(
       if (new URL(url).protocol !== 'https:') {
         throw new Error('HTTPS required.')
       }
-      const response = await getMainHttpClient().fetch(url, {
-        ...init,
-        beforeSend: gate.before,
-        credentials: 'omit',
-        redirect: 'error',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)])
-      })
+      const timeout = AbortSignal.timeout(25_000)
+      const response = await getMainHttpClient()
+        .fetch(url, {
+          ...init,
+          beforeSend: gate.before,
+          credentials: 'omit',
+          redirect: 'error',
+          signal: AbortSignal.any([signal, timeout])
+        })
+        .catch((error: unknown) => {
+          if (error instanceof RateLimit) {
+            throw error
+          }
+          throw new VerificationError('NETWORK')
+        })
       gate.response(response)
       if (response.status === 401) {
         await response.body?.cancel()
         throw new Error('Unauthorized')
       }
-      const result = await readFetchResponseJsonWithinLimit<unknown>(response, 32 * 1024 * 1024)
+      const result = await readFetchResponseJsonWithinLimit<unknown>(
+        response,
+        32 * 1024 * 1024
+      ).catch(() => {
+        if (timeout.aborted) {
+          throw new VerificationError('NETWORK')
+        }
+        if (response.ok) {
+          throw new VerificationError('SERVICE')
+        }
+        return null
+      })
       if (result && typeof result === 'object') {
         if (c.app.id === 'dart' && 'status' in result && result.status === '020') {
           gate.quota()
         }
         const code =
           'error_code' in result ? result.error_code : 'msg_cd' in result ? result.msg_cd : null
+        if (
+          c.app.id === 'fred' &&
+          code === 400 &&
+          'error_message' in result &&
+          typeof result.error_message === 'string' &&
+          /\bapi_key\b/i.test(result.error_message)
+        ) {
+          throw new VerificationError('AUTH')
+        }
         if (code === 'EGW00133') {
           throw new Error('EGW00133')
         }
         if (code === 'EGW00123') {
           throw new Error('Unauthorized')
         }
+      }
+      if (response.status === 403) {
+        throw new VerificationError('ACCESS')
+      }
+      if (response.status >= 500) {
+        throw new VerificationError('SERVICE')
       }
       if (!response.ok) {
         throw new Error('Request failed.')

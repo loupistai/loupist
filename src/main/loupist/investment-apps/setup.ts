@@ -19,6 +19,15 @@ import { addBotTool, botToolNameTaken, type BotToolsHome } from '../../bots/bot-
 import { connection, connections } from './index'
 import { RateLimit } from './limits'
 import { verify } from './server'
+import { VerificationError } from './types'
+import { ToolCredentialSealingError } from '../../bots/bot-tool-credential-envelope'
+
+function credentialFailure(error: unknown): never {
+  if (error instanceof ToolCredentialSealingError) {
+    throw new Error('INVESTMENT_KEYRING')
+  }
+  throw error
+}
 
 export function parseSetup(input: ManagedBotToolInput) {
   const app = INVESTMENT_APPS.find((a) => a.id === input.id)
@@ -77,6 +86,12 @@ export async function registerProfile(
     try {
       await verify(c, fields, signal ?? new AbortController().signal)
     } catch (error) {
+      if (error instanceof VerificationError) {
+        throw error
+      }
+      if (error instanceof Error && error.message === 'Unauthorized') {
+        throw new VerificationError('AUTH')
+      }
       if (error instanceof RateLimit) {
         throw new Error('INVESTMENT_QUOTA')
       }
@@ -111,7 +126,7 @@ export async function registerProfile(
       return [...entries, { id, server, extras: { id, ...(workspaces ? { workspaces } : {}) } }]
     },
     { credentials: new Map([[credential, entry]]) }
-  )
+  ).catch(credentialFailure)
   return storedView(folder, id)
 }
 
@@ -144,7 +159,7 @@ export async function addInvestmentApp(
         server,
         new Map([[credential, { url: c.url, source: 'investment', headers: {} }]]),
         { signal }
-      )
+      ).catch(credentialFailure)
       return (await listedBotOwnTools([server], home.folder))[0]!
     }
     const taken = await botToolNameTaken(home, name, input.replace ? name : undefined)
@@ -190,6 +205,6 @@ export async function addInvestmentApp(
   await addBotTool(home, server, new Map([[credential, link]]), {
     replaceIf: input.replace ? (previous) => managedTool(previous)?.id === name : undefined,
     signal
-  })
+  }).catch(credentialFailure)
   return (await listedBotOwnTools([server], home.folder))[0]!
 }

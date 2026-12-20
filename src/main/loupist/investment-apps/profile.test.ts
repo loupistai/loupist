@@ -10,7 +10,11 @@ import { mcpServerConnection } from '../../mcp-servers/mcp-server-connection'
 import { setAppEnvironment } from '../../../shared/app-lifecycle/app-environment'
 import type { BotToolServer } from '../../../shared/bot-tools'
 import { removeTreeSync } from '../../../shared/file-write/windows-transient-lock-removal'
-import { _resetSecretStoreForTests } from '../../../shared/secure-storage/secret-store'
+import {
+  _resetSecretStoreForTests,
+  getSecretStore,
+  setSecretStore
+} from '../../../shared/secure-storage/secret-store'
 import {
   botToolCredentialsPath,
   readBotToolCredential,
@@ -155,9 +159,94 @@ it('reuses one sealed secret with independent project and bot revocation across 
   expect((await post(fresh.url, fresh.headers)).body).not.toContain('filing')
 })
 
+it('accepts an empty OpenDART day and seals the verified key for reuse', async () => {
+  setMainHttpClient({
+    proxySession: () => null,
+    fetch: async () => Response.json({ status: '013', message: '조회된 데이타가 없습니다.' })
+  })
+  const profile = await registerProfile(dart)
+  expect(profile.keyMissing).toBeUndefined()
+  const folder = mcpHostListFolder()
+  const saved = http((await readBotToolServers(folder))[0]!)
+  expect(readBotToolCredential(folder, saved.credential!)?.headers).toEqual({ DART_API_KEY: key })
+  expect(readFileSync(botToolCredentialsPath(folder), 'utf8')).toContain('sealed:')
+})
+
+it.each([
+  ['010', 'INVESTMENT_AUTH'],
+  ['011', 'INVESTMENT_AUTH'],
+  ['012', 'INVESTMENT_ACCESS'],
+  ['020', 'INVESTMENT_QUOTA'],
+  ['800', 'INVESTMENT_SERVICE'],
+  ['901', 'INVESTMENT_AUTH'],
+  ['unexpected', 'INVESTMENT_VERIFY']
+])(
+  'reports OpenDART status %s without disclosing the query or saving a profile',
+  async (status, reason) => {
+    setMainHttpClient({
+      proxySession: () => null,
+      fetch: async (url) => Response.json({ status, message: url })
+    })
+    await expect(registerProfile(dart)).rejects.toMatchObject({ message: reason })
+    expect(await readBotToolServers(mcpHostListFolder())).toEqual([])
+  }
+)
+
+it('recognizes credential rejections in provider responses even when the HTTP status varies', async () => {
+  const failed = async (
+    id: string,
+    fields: Record<string, string>,
+    status: number,
+    body: unknown
+  ) => {
+    setMainHttpClient({
+      proxySession: () => null,
+      fetch: async () => Response.json(body, { status })
+    })
+    await expect(registerProfile({ ...dart, id, fields })).rejects.toMatchObject({
+      message: 'INVESTMENT_AUTH'
+    })
+  }
+  await failed('ecos', { ECOS_API_KEY: key }, 200, {
+    RESULT: { CODE: 'INFO-100', MESSAGE: '인증키가 유효하지 않습니다.' }
+  })
+  await failed('krx', { KRX_API_KEY: key }, 401, { respCode: '401', respMsg: 'Unauthorized Key' })
+  await failed('fred', { FRED_API_KEY: 'a'.repeat(32) }, 400, {
+    error_code: 400,
+    error_message: 'Bad Request.  The value for variable api_key is not registered.'
+  })
+  expect(await readBotToolServers(mcpHostListFolder())).toEqual([])
+})
+
+it('redacts connection and keyring failures and leaves the previous credential intact', async () => {
+  await registerProfile(dart)
+  const path = botToolCredentialsPath(mcpHostListFolder())
+  const before = readFileSync(path)
+  const replace = { ...dart, replace: true }
+  setMainHttpClient({
+    proxySession: () => null,
+    fetch: async (url) => {
+      throw new Error(url)
+    }
+  })
+  await expect(registerProfile(replace)).rejects.toMatchObject({ message: 'INVESTMENT_NETWORK' })
+  setMainHttpClient({
+    proxySession: () => null,
+    fetch: async () => Response.json({ status: '013' })
+  })
+  setSecretStore({
+    ...getSecretStore(),
+    encryptString: (value) => {
+      throw new Error(value)
+    }
+  })
+  await expect(registerProfile(replace)).rejects.toMatchObject({ message: 'INVESTMENT_KEYRING' })
+  expect(readFileSync(path)).toEqual(before)
+})
+
 it('bot registration defaults to no workspace access and refuses unsealable values', async () => {
   _resetSecretStoreForTests()
-  await expect(registerProfile(dart)).rejects.toThrow(/keyring/)
+  await expect(registerProfile(dart)).rejects.toMatchObject({ message: 'INVESTMENT_KEYRING' })
   installFakeSealingStore()
   await addInvestmentApp(home('first'), dart, true)
   const { listMcpServers } = await import('../../mcp-servers/mcp-host-list')

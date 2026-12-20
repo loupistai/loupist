@@ -58,6 +58,7 @@ function bookFor(scope: InvestmentScope) {
 
 export type Context = SessionScope & {
   agent?: Bot
+  projectId?: string
   chartDirectory?: string
   title: string
   workspaceName: string
@@ -213,6 +214,7 @@ function resolveContext(
   return {
     ...base,
     kind: 'project' as const,
+    projectId,
     owner,
     title,
     workspaceName: folder?.name ?? worktree?.displayName ?? title,

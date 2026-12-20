@@ -10,7 +10,7 @@ const nativeHome = '/home/test'
 const contents = join('/Applications', 'Loupist.app', 'Contents')
 vi.mock('electron', () => ({
   app: {
-    getName: () => 'Loupist',
+    getName: () => 'Loupist Local',
     getAppPath: () => join(contents, 'Resources', 'app.asar'),
     isPackaged: true,
     getPath: (name: string) => paths.get(name),
@@ -20,6 +20,10 @@ vi.mock('electron', () => ({
     once() {},
     commandLine: { appendSwitch: (name: string) => switches.add(name) }
   }
+}))
+vi.mock(import('../../../../src/main/startup/mac-local-build'), async (original) => ({
+  ...(await original()),
+  macLocalBuild: true
 }))
 vi.mock('node:os', () => ({
   homedir: () => process.env.HOME,
@@ -101,7 +105,12 @@ it.each([false, true])(
       crashDumps: join(root, 'Library/CrashDumps'),
       logs: join(root, 'Library/Logs')
     })
-    expect(switches.has('use-mock-keychain')).toBe(true)
+    expect(switches.has('use-mock-keychain')).toBe(background)
+    vi.resetModules()
+    await import('../../../../src/main/startup/loupist-desktop-launch-check')
+    const { safeStorageWithheldReason } =
+      await import('../../../../src/main/host/safe-storage-availability')
+    expect(safeStorageWithheldReason() !== null).toBe(background)
     expect(env).toEqual({
       ...(background
         ? {

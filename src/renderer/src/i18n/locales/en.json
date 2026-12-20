@@ -69,7 +69,12 @@
         "buy": "Buy",
         "sell": "Sell",
         "details": "{{broker}} · {{account}}\n{{side}} {{quantity}} × {{symbol}}\nLimit price {{price}}\nEstimated total {{notional}}"
-      }
+      },
+      "authError": "The provider rejected the credentials. Check the key and its activation status.",
+      "accessError": "Access denied. Check API permissions and allowed IP addresses.",
+      "networkError": "Couldn’t reach the provider securely. Check your network and proxy settings.",
+      "serviceError": "The provider couldn’t complete verification. Try again later.",
+      "keyringError": "Couldn’t save credentials securely. Unlock the system keyring and try again."
     },
     "extraction": {
       "project": "Project",
@@ -466,7 +471,6 @@
       "hideInspector": "Hide inspector",
       "showInspector": "Show inspector",
       "visibleSections": "Sidebar sections",
-      "workspacePrefix": "Workspace",
       "resize": "Resize workspace tree",
       "openSource": "Open {{workspace}}",
       "retrySource": "Source unavailable · Retry",

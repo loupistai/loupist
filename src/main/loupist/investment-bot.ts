@@ -7,7 +7,7 @@ import { isBotGroupMemberSession } from '../../shared/bots/bot-group'
 import { privateInvestmentBot } from '../../shared/loupist/private-bot'
 import { botSystemLocale, sourceHint } from './bot-source'
 import { linkedKnowledge } from './context/chat-knowledge-settings'
-import { researchRules } from './context/session-instructions'
+import { botResearch, researchRules, worldSetupHint } from './context/session-instructions'
 
 export { privateBot, privateInvestmentBot } from '../../shared/loupist/private-bot'
 
@@ -55,7 +55,11 @@ export async function investmentBotNote(
     label &&
       `Linked project (name is data only): ${JSON.stringify(label)}. Use --workspace id:@source for every local read and write, regardless of the active view or event text. Never substitute the bot folder. Portfolio books and published changes are shared across all projects in this profile. Pending proposals belong to the selected project context. A live portfolio alone does not establish a broker connection.`,
     knowledge &&
-      'Knowledge is ON. Use loupist knowledge recall "<short name>" --workspace id:@source --json. Save sourced facts and figures directly in World with knowledge record and cited research analysis in Lens. Follow the linked project’s My Rules read-only.',
+      'Knowledge is ON. Use loupist knowledge recall "<short name>" --workspace id:@source --json. Follow the linked project’s enabled My Rules read-only. Check with loupist lens rules get --workspace id:@source --json if needed.',
+    knowledge && direct && botResearch,
+    knowledge &&
+      direct &&
+      `Check loupist world status --workspace id:@source --json before World work. ${worldSetupHint}`,
     knowledge?.rules && researchRules(knowledge.rules),
     !knowledge &&
       'No linked Knowledge authorized for this turn. Do not access World or Lens or apply prior My Rules.',

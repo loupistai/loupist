@@ -16,6 +16,7 @@ export function isLensLookup(request: {
       'list',
       'search',
       'page.show',
+      'rules.get',
       'backlinks',
       'check.list',
       'forecast.history',
@@ -27,7 +28,10 @@ export function isLensLookup(request: {
 
 export function isKnowledgeLookup(req: KnowledgeRequest | LensWorkspaceRequest): boolean {
   if ('lens' in req) {
-    return isLensLookup(req.lens)
+    // Project preferences are private to this workspace and its explicit bot link.
+    return (
+      (req.lens.action !== 'rules.get' || req.selector === 'id:@source') && isLensLookup(req.lens)
+    )
   }
   return (
     req.action === 'world' &&

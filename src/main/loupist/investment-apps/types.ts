@@ -1,3 +1,9 @@
+export class VerificationError extends Error {
+  constructor(reason: 'AUTH' | 'ACCESS' | 'NETWORK' | 'SERVICE') {
+    super(`INVESTMENT_${reason}`)
+  }
+}
+
 export type Context = {
   id: string
   environment: 'paper' | 'live'

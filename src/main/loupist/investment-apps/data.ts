@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { cryptoDataTools } from './crypto-data'
-import { isResponseObject, type Context } from './types'
+import { isResponseObject, VerificationError, type Context } from './types'
 
 import { tool, type AdapterTool } from './adapter-tool'
 function record(value: unknown) {
@@ -157,10 +157,23 @@ export function dataTools(ctx: Context): AdapterTool[] {
             const data = record(
               await ctx.request(`https://opendart.fss.or.kr/api/list.json?${params}`)
             )
-            if (data.status !== '000' && data.status !== '013') {
-              throw new Error('Disclosures unavailable.')
+            switch (data.status) {
+              case '000':
+              case '013':
+                return data
+              case '010':
+              case '011':
+              case '901':
+                throw new VerificationError('AUTH')
+              case '012':
+              case '101':
+                throw new VerificationError('ACCESS')
+              case '800':
+              case '900':
+                throw new VerificationError('SERVICE')
+              default:
+                throw new Error('Disclosures unavailable.')
             }
-            return data
           }
         )
       ]
@@ -193,8 +206,14 @@ export function dataTools(ctx: Context): AdapterTool[] {
             const data = record(
               await ctx.request(`https://ecos.bok.or.kr/api/StatisticSearch/${path.join('/')}`)
             )
-            if (!data.StatisticSearch && record(data.RESULT).CODE !== 'INFO-200') {
-              throw new Error('Series unavailable.')
+            if (!data.StatisticSearch) {
+              const code = record(data.RESULT).CODE
+              if (code === 'INFO-100') {
+                throw new VerificationError('AUTH')
+              }
+              if (code !== 'INFO-200') {
+                throw new Error('Series unavailable.')
+              }
             }
             return data
           }

@@ -15,7 +15,7 @@ import {
   revokeSessionCallerToken
 } from '../runtime/agent-session/environment/session-caller-tokens'
 import { matchesSignalOrigin } from './bot-events'
-import { linkedKnowledgeAction } from './context/knowledge-access-policy'
+import { isKnowledgeLookup, linkedKnowledgeAction } from './context/knowledge-access-policy'
 import { workspaceRoomAccess } from './workspace-access'
 import { resolveWatchOwner } from './watchlist-owner'
 import { marketReader, ownerMarketAccess } from './bot-market-read'
@@ -223,6 +223,9 @@ it('separates linked research writes from settings, rule changes and destructive
   expect(
     linkedKnowledgeAction({ ...base, lens: { ...patch, id: 'method/research' } })
   ).toBeUndefined()
+  const rules = { ...base, lens: { action: 'rules.get' as const } }
+  expect(linkedKnowledgeAction(rules)).toBe('source-lookup')
+  expect(isKnowledgeLookup({ ...rules, selector: 'id:other' })).toBe(false)
   expect(linkedKnowledgeAction({ ...base, lens: { action: 'rules.set' } })).toBeUndefined()
   expect(linkedKnowledgeAction({ ...base, lens: { action: 'rules.toggle' } })).toBeUndefined()
 })

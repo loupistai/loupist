@@ -53,14 +53,49 @@ export type StoredFile = {
   olderLayout: OlderCredentialsLayout | null
 }
 
-const canSeal = (): boolean => hasSecretStore() && getSecretStore().isEncryptionAvailable()
-
-function seal(value: string): string {
-  if (canSeal()) {
-    return `sealed:${getSecretStore().encryptString(value).toString('base64')}`
+export class ToolCredentialSealingError extends Error {
+  constructor() {
+    super(
+      'Loupist can’t lock saved tool values because no system keyring is available. Unlock it and try again.'
+    )
   }
-  // No OS keyring: owner-only plaintext, which holds no saved secret (see refuseUnsealedSecrets).
-  return `plain:${Buffer.from(value, 'utf8').toString('base64')}`
+}
+
+function canSeal(): boolean {
+  try {
+    return hasSecretStore() && getSecretStore().isEncryptionAvailable()
+  } catch {
+    throw new ToolCredentialSealingError()
+  }
+}
+
+type WritableEntry = Exclude<Entry, { kind: 'oauth' }> | ({ kind: 'oauth' } & BotToolOAuthEntry)
+
+function seal(value: string, entry: WritableEntry): string {
+  const hasSecret =
+    entry.kind === 'oauth'
+      ? Boolean(entry.record.tokens || entry.record.client?.client_secret)
+      : Object.keys(entry.headers).length > 0
+  if (!canSeal()) {
+    // Availability can change between validation and publication.
+    if (hasSecret) {
+      throw new ToolCredentialSealingError()
+    }
+    return `plain:${Buffer.from(value, 'utf8').toString('base64')}`
+  }
+  try {
+    const store = getSecretStore()
+    if (hasSecret && (store.mockKeychain?.() || store.describeSealing?.().kind === 'none')) {
+      throw new ToolCredentialSealingError()
+    }
+    const sealed = store.encryptString(value)
+    if (sealed.length) {
+      return `sealed:${sealed.toString('base64')}`
+    }
+  } catch {
+    // Native errors can include the unsealed input.
+  }
+  throw new ToolCredentialSealingError()
 }
 
 /** An envelope's text; a `plain:` one only where nothing can be sealed, since anyone can write one. */
@@ -79,14 +114,12 @@ function unseal(envelope: string): string {
 /** Without an OS keyring a sealed value would sit in plaintext the bot's agent can read: refuse it. */
 export function refuseUnsealedSecrets(hasSecret: boolean): void {
   if (hasSecret && !canSeal()) {
-    throw new Error(
-      'Loupist can’t lock saved tool values on this computer because it has no system keyring, so it won’t save them.'
-    )
+    throw new ToolCredentialSealingError()
   }
 }
 
-export function sealEntry(folder: string, id: string, entry: Entry): Slot {
-  return { envelope: seal(JSON.stringify({ folder: resolve(folder), id, entry })), entry }
+export function sealEntry(folder: string, id: string, entry: WritableEntry): Slot {
+  return { envelope: seal(JSON.stringify({ folder: resolve(folder), id, entry }), entry), entry }
 }
 
 const parseJson = (text: string): unknown => {

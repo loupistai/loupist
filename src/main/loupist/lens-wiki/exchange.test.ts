@@ -86,6 +86,17 @@ function fixture() {
   return { run, dir }
 }
 
+it('reads enabled rules through a passive agent snapshot without revealing disabled text or allowing changes', () => {
+  const { run } = fixture()
+  const read = () => run({ action: 'rules.get' }, undefined, 'agent', true)
+  run({ action: 'rules.set', input: { expectedRevision: 0, enabled: true, markdown: 'Use dates' } })
+  expect(read()).toMatchObject({ enabled: true, body: 'Use dates' })
+  const toggle = { action: 'rules.toggle' as const, input: { expectedRevision: 1, enabled: false } }
+  expect(() => run(toggle, undefined, 'agent', true)).toThrow('denied')
+  run(toggle)
+  expect(read()).toEqual({ enabled: false, revision: 2 })
+})
+
 it('reports a selected public check transition once without exposing a private reading', () => {
   const { run } = fixture()
   run({

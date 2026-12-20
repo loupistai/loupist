@@ -153,6 +153,22 @@ describe("a bot's sealed tool credentials", () => {
     expect(readBotToolCredential(folder, 'cred-3')).toMatchObject({ source: 'composio' })
   })
 
+  it('never falls back to plaintext if sealing is lost during a save or uses a mock keychain', () => {
+    const folder = tempDir('bot-')
+    const store = getSecretStore()
+    let available = true
+    store.isEncryptionAvailable = () => {
+      const result = available
+      available = false
+      return result
+    }
+    expect(() => saveLinear(folder)).toThrow('keyring')
+    store.isEncryptionAvailable = () => true
+    store.mockKeychain = () => true
+    expect(() => saveLinear(folder)).toThrow('keyring')
+    expect(existsSync(botToolCredentialsPath(folder))).toBe(false)
+  })
+
   it('keep older-layout entries on disk untouched when another tool is removed', async () => {
     const folder = tempDir('agent-tools-')
     const context7Url = 'https://mcp.context7.com/mcp'

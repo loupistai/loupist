@@ -48,6 +48,36 @@ function setupError(error: unknown, t: Translate): string {
       'The provider’s request limit blocked verification. Check your quota and reset time before trying again.'
     )
   }
+  if (message.includes('INVESTMENT_AUTH')) {
+    return t(
+      'investment.apps.authError',
+      'The provider rejected the credentials. Check the key and its activation status.'
+    )
+  }
+  if (message.includes('INVESTMENT_ACCESS')) {
+    return t(
+      'investment.apps.accessError',
+      'Access denied. Check API permissions and allowed IP addresses.'
+    )
+  }
+  if (message.includes('INVESTMENT_NETWORK')) {
+    return t(
+      'investment.apps.networkError',
+      'Couldn’t reach the provider securely. Check your network and proxy settings.'
+    )
+  }
+  if (message.includes('INVESTMENT_SERVICE')) {
+    return t(
+      'investment.apps.serviceError',
+      'The provider couldn’t complete verification. Try again later.'
+    )
+  }
+  if (message.includes('INVESTMENT_KEYRING')) {
+    return t(
+      'investment.apps.keyringError',
+      'Couldn’t save credentials securely. Unlock the system keyring and try again.'
+    )
+  }
   if (message.includes('INVESTMENT_VERIFY')) {
     return t(
       'investment.apps.verifyError',
