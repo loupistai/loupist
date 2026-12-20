@@ -603,7 +603,10 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
   }
   const margin = (value: string) => rate({ metric: 'gross_margin', value })
   const r = (value: string) => rate({ value })
+  const power = (value: string) => rate({ metric: 'capacity', unit: 'gigawatt', value })
   const signedPairs: [string, Partial<typeof baseRow>, Partial<typeof baseRow>][] = [
+    ['Purchase the initial one (1) gigawatt of capacity.', power('1'), power('-1')],
+    ['Capacity change (1) gigawatt.', power('-1'), power('1')],
     ['Revenue change: （42.5% in USD）.', r('-42.5'), r('42.5')],
     ['Revenue declined (-42.5% in USD terms).', r('-42.5'), r('42.5')],
     ['Revenue rose (+42.5% in USD terms).', r('42.5'), r('-42.5')],
@@ -786,4 +789,18 @@ it('rejects ungrounded signs, scales, currencies, units, and split numbers while
     reject(quote, { value: '3', scale, unit: currency, currency, lang })
     reject(quote, { value: '-3', scale, unit: currency, currency, lang })
   }
+})
+
+it('catches invalid figure dimensions before a combined record can partially save', () => {
+  const row = { symbol: 'ABC', metric: 'hbm', value: '1', unit: 'GB', scope: 'die', basis: 'spec' }
+  const prepare = (fields: Record<string, string>) => {
+    const record = { ...JSON.parse(input), figures: [{ ...row, ...fields }] }
+    return prepareResearch('id:test', 'req', JSON.stringify(record))
+  }
+  for (const [field, value] of Object.entries({ period: '2026-10-25', scope: 'HBM4, Seoul' })) {
+    const invalid = { period: '2026-Q4', [field]: value }
+    const data = expect.objectContaining({ path: `figures.0.${field}`, writes: 0 })
+    expect(() => prepare(invalid)).toThrowError(expect.objectContaining({ data }))
+  }
+  expect(prepare({ date: '2026-10-25' }).ingestRequest?.input).toContain('"date":"2026-10-25"')
 })

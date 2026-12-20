@@ -1,5 +1,6 @@
 import { useTranslate, type Translate } from '@/i18n/use-translate'
 import { Button } from '@/components/ui/button'
+import { AppMark } from '@/components/investment/bot-apps/investment-app-presentation'
 import { Switch } from '@/components/ui/switch'
 import type { MarketScope } from '../../../../../shared/bots/bot-template-connectors'
 import type { useTemplateSources } from './use-template-sources'
@@ -54,7 +55,10 @@ export function TemplateSources({ sources }: { sources: ReturnType<typeof useTem
             <h4 className="mb-1 font-medium text-muted-foreground">{label}</h4>
             {rows.map(({ app, checked, available }) => (
               <label key={app.id} className="flex items-center justify-between gap-2 py-1">
-                {app.name}
+                <span className="flex min-w-0 items-center gap-2">
+                  <AppMark app={app} size="sm" />
+                  {app.name}
+                </span>
                 {available ? (
                   <Switch
                     size="compact"

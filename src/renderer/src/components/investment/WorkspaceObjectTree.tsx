@@ -212,9 +212,7 @@ export function WorkspaceObjectTree({
   return (
     <nav
       ref={containerRef}
-      aria-label={
-        linked?.projectOnly ? scope.title : t('investment.inThisWorkspace', 'In this workspace')
-      }
+      aria-label={projectOnly ? scope.title : t('investment.inThisWorkspace', 'In this workspace')}
       data-workspace-object-tree=""
       className="relative flex shrink-0 flex-col border-t border-worktree-sidebar-section-divider px-2 py-2 text-worktree-sidebar-foreground"
     >

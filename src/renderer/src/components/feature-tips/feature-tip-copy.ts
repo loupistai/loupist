@@ -18,7 +18,7 @@ const FEATURE_TIP_COPY: Record<
     description: () =>
       translate(
         'loupist.whatsNew.team',
-        'Choose a template and a project for each bot. You can also choose “Link project” in the sidebar later.'
+        'Choose a starter desk to create a team of bots and a shared room in one step. Or start with a single bot template.'
       ),
     ctaLabel: () => translate('investment.botRules.templates', 'Browse bot templates')
   },

@@ -26,6 +26,7 @@ import {
 } from './research-record-figures-tokens'
 
 const figureField = lazyZodSchema(() => z.string().trim().min(1).max(256))
+const figureDate = lazyZodSchema(() => z.iso.date())
 
 export const figureInput = lazyZodSchema(() =>
   z.strictObject({
@@ -148,6 +149,24 @@ export function quoteContainsNumber(quote: string, value: string, lang = 'en'): 
   )
 }
 
+const smallCounts = 'zero one two three four five six seven eight nine ten'.split(' ')
+
+// Legal prose may repeat a count as “one (1) gigawatt”. Keep accounting parentheses elsewhere.
+function repeatedCount(quote: string, unit: string) {
+  return quote.replace(
+    /\b([a-z]+) +\(([1-9]|10)\) +([a-z]+)\b/gi,
+    (match, word: string, count: string, label: string, offset: number) => {
+      if (label !== unit || smallCounts[Number(count)] !== word.toLowerCase()) {
+        return match
+      }
+      if (/(?:\bminus|\bnegative|[−-]) *$/i.test(quote.slice(0, offset))) {
+        return match
+      }
+      return match.replace(/[()]/g, ' ')
+    }
+  )
+}
+
 export function quoteMatchesFigure(
   quote: string,
   row: Pick<z.infer<typeof figureInput>, 'value' | 'unit' | 'currency' | 'lang' | 'scale'>
@@ -166,7 +185,11 @@ export function quoteMatchesFigure(
   if (expectedPower > 0 && isExpectedRateUnit(expectedUnitKind, row.unit)) {
     return false
   }
-  const normalizedQuote = normalizeQuoteChars(quote)
+  const normalized = normalizeQuoteChars(quote)
+  const normalizedQuote =
+    expectedUnitKind === 'custom' && !expectedCurrency && lang === 'en'
+      ? repeatedCount(normalized, row.unit)
+      : normalized
   const flatQuote = normalizedQuote.replace(/[\t\n]/g, ' ')
   return extractNumericTokens(normalizedQuote, lang).some(
     (token) =>
@@ -216,6 +239,27 @@ export function prepareFigures(
   }
   const figureRows = figures.map((row, index) => {
     const { quote, ...fields } = row
+    const { period, date } = fields
+    if (
+      period !== undefined
+        ? date !== undefined || !/^\d{4}(?:-Q[1-4]|-0[1-9]|-1[0-2])?$/.test(period)
+        : !figureDate.safeParse(date).success
+    ) {
+      const path = `figures.${index}.${period === undefined && date !== undefined ? 'date' : 'period'}`
+      invalid(
+        `${path}: Use exactly one field. Set "period" to a calendar year, quarter or month (YYYY, YYYY-Q1 through YYYY-Q4, YYYY-MM). For a specific day use "date": "YYYY-MM-DD" and omit "period". Keep fiscal labels in scope.`,
+        { path, reason: 'invalid_figure_time' }
+      )
+    }
+    for (const field of ['scope', 'basis'] as const) {
+      if (/[|/;,]/.test(fields[field])) {
+        const path = `figures.${index}.${field}`
+        invalid(`${path}: Use a single ${field} without commas, slashes, semicolons or pipes.`, {
+          path,
+          reason: 'invalid_figure_dimension'
+        })
+      }
+    }
     if (quote !== undefined && quotes[quote - 1] === undefined) {
       const path = `figures.${index}.quote`
       invalid(`${path}: Select a quote from 1 to ${quotes.length}.`, {

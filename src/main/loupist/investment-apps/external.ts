@@ -17,6 +17,7 @@ import { McpPeer } from '../../mcp-servers/shared-process/shared-mcp-peer'
 import { getMainHttpClient } from '../../network/http-client'
 import type { Connection } from './index'
 import { limits, RateLimit } from './limits'
+import { VerificationError } from './types'
 
 type ToolCall = { name: string; arguments: Record<string, unknown> }
 
@@ -162,18 +163,31 @@ function remote(
       const timeout =
         init?.method === 'DELETE' ? AbortSignal.timeout(TERMINATE_SESSION_TIMEOUT_MS) : signal
       gate.before()
-      const response = await getMainHttpClient().fetch(endpoint.href, {
-        ...init,
-        beforeSend: gate.before,
-        credentials: 'omit',
-        redirect: 'error',
-        signal: init?.signal ? AbortSignal.any([timeout, init.signal]) : timeout
-      })
+      const response = await getMainHttpClient()
+        .fetch(endpoint.href, {
+          ...init,
+          beforeSend: gate.before,
+          credentials: 'omit',
+          redirect: 'error',
+          signal: init?.signal ? AbortSignal.any([timeout, init.signal]) : timeout
+        })
+        .catch((error: unknown) => {
+          if (error instanceof RateLimit) {
+            throw error
+          }
+          throw new VerificationError('NETWORK')
+        })
       gate.response(response)
       if (!response.ok || response.redirected) {
         await response.body?.cancel().catch(() => {})
         if (response.status === 401) {
           throw new Unauthorized()
+        }
+        if (response.status === 403) {
+          throw new VerificationError('ACCESS')
+        }
+        if (response.status >= 500) {
+          throw new VerificationError('SERVICE')
         }
         throw new Error('Request failed')
       }
@@ -273,7 +287,7 @@ export async function external(
       await terminateSessionWithTimeout(transport, TERMINATE_SESSION_TIMEOUT_MS)
     }
   } catch (error) {
-    if (error instanceof RateLimit) {
+    if (error instanceof RateLimit || error instanceof VerificationError) {
       throw error
     }
     throw new Error(

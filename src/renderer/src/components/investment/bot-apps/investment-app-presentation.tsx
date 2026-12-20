@@ -1,4 +1,6 @@
 import React from 'react'
+import { Landmark } from 'lucide-react'
+import { getBrandIcon } from './brand-icons'
 import { Badge } from '@/components/ui/badge'
 import { BotAppLogo } from '@/components/bots/apps/BotAppRow'
 import type { Translate } from '@/i18n/use-translate'
@@ -52,31 +54,6 @@ export function appLine(app: InvestmentApp, t: Translate): string {
   }
 }
 
-const MARKS: Readonly<Record<string, string>> = {
-  coingecko: 'CG',
-  'binance-public': 'BN',
-  'defillama-public': 'DL',
-  binance: 'BN',
-  defillama: 'DL',
-  eodhd: 'EO',
-  alphavantage: 'AV',
-  fmp: 'FM',
-  quartr: 'Q',
-  ibkr: 'IB',
-  sec: 'SE',
-  fred: 'FR',
-  alpaca: 'A',
-  ccxt: 'CX',
-  dart: 'D',
-  ecos: 'EC',
-  krx: 'KR',
-  toss: 'T',
-  kis: 'KI',
-  kiwoom: 'KW',
-  upbit: 'U',
-  bithumb: 'B'
-}
-
 export function AppMark({
   app,
   size
@@ -84,17 +61,21 @@ export function AppMark({
   app: InvestmentApp
   size: 'sm' | 'md' | 'lg' | 'catalog'
 }): React.JSX.Element {
+  const src = getBrandIcon(app.id)
   return (
     <BotAppLogo
       size={size}
-      plain
       icon={
-        <span
-          aria-hidden
-          className={size === 'sm' ? 'text-3xs font-semibold' : 'text-sm font-semibold'}
-        >
-          {MARKS[app.id] ?? app.name.slice(0, 2)}
-        </span>
+        src ? (
+          <img
+            src={src}
+            alt=""
+            draggable={false}
+            className="size-4/5 rounded-sm bg-brand-mark object-contain"
+          />
+        ) : (
+          <Landmark aria-hidden className="size-4" />
+        )
       }
     />
   )

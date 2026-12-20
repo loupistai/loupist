@@ -1,3 +1,5 @@
+import { restricted as restrictedOrigins } from '../../../shared/loupist/world-disclosure'
+import type { AuthorCommand, AuthorResult } from './operation'
 import { key } from '../contract'
 import type { WorldContext } from '../desktop-knowledge-graph'
 import type { Scope } from '../knowledge-operations'
@@ -24,6 +26,33 @@ export function lifetime(owner: string) {
     lifetimes.set(owner, active)
   }
   return active
+}
+
+export function publicSave(input: AuthorCommand, result: AuthorResult) {
+  if (
+    input.purpose !== 'editor' ||
+    input.edit?.op !== 'save' ||
+    !input.desktop ||
+    input.chat ||
+    input.restricted !== false ||
+    input.review ||
+    input.promote ||
+    result.replayed ||
+    result.receipt?.requestId !== input.edit.requestId
+  ) {
+    return
+  }
+  const id = result.receipt.revisionId
+  const row = result.revisions.find((entry) => entry.revisionId === id)
+  if (
+    row?.audience !== 'public' ||
+    !row.current ||
+    !row.available ||
+    restrictedOrigins(result.origins?.[id])
+  ) {
+    return
+  }
+  return { id, at: Date.parse(row.recordedAt) }
 }
 
 export function onKnowledgeCommit(listener: Listener) {

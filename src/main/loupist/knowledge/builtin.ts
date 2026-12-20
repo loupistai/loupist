@@ -13,6 +13,7 @@ import type { BrowserWindow } from 'electron'
 import { requireThat } from '../contract'
 import { journalRequestId } from '../world/structured'
 import { authorized, editWorld, inspectWorld } from '../world/publisher'
+import { readWorldPage } from '../world/refresh'
 import { validateWorldFact } from '../../../shared/loupist/world-relationship'
 import { parseInput } from '../../../shared/loupist/input-issue'
 import { editSchema } from '../world/validation'
@@ -73,12 +74,7 @@ export function builtin(
         ...pageOptions
       } as const
       return reader('world', async (context) => {
-        const retrieval = { desktop, request: options, chat }
-        const { page } = await authorized(
-          context,
-          { scope: context.scope, purpose: 'graph', retrieval, ...(passive && { passive }) },
-          context.signal
-        )
+        const page = await readWorldPage(context, { desktop, request: options, chat }, passive)
         context.check()
         requireThat(page, 'unavailable')
         return discloseWorldPage(page, desktop)

@@ -435,7 +435,7 @@ fn figures(
             let Some((measurement, value, power)) =
                 metrics::measurement(row, raw, subject.asset_id.clone(), (label, field), times)
             else {
-                issue("value","Check the metric, decimal value, unit, currency, scope, basis and scale. Use an explicit instrument for custom metric codes.");
+                issue("value","Check the metric, decimal value, unit, currency and scale. Use a single scope and basis without commas, slashes, semicolons or pipes. Use snake_case for custom metrics.");
                 continue 'rows;
             };
             let cell = &row.cells[field];

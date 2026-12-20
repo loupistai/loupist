@@ -390,3 +390,26 @@ it('installs public feeds without account credentials, profile setup or a networ
     expect(readBotToolCredential(bot.folder, http(entry).credential!)?.headers).toEqual({})
   }
 })
+
+it('reports remote MCP setup failures without exposing the API key or saving the connection', async () => {
+  const input = { ...dart, id: 'eodhd', fields: { EODHD_API_KEY: key } }
+  for (const [status, message] of [
+    [403, 'INVESTMENT_ACCESS'],
+    [503, 'INVESTMENT_SERVICE'],
+    [0, 'INVESTMENT_NETWORK'],
+    [401, 'INVESTMENT_AUTH'],
+    [429, 'INVESTMENT_QUOTA']
+  ] as const) {
+    setMainHttpClient({
+      proxySession: () => null,
+      fetch: async (url) => {
+        if (!status) {
+          throw new Error(url)
+        }
+        return new Response(url, { status })
+      }
+    })
+    await expect(registerProfile(input)).rejects.toMatchObject({ message })
+  }
+  expect(await readBotToolServers(mcpHostListFolder())).toEqual([])
+})

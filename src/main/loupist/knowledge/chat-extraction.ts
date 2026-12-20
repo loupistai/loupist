@@ -4,7 +4,7 @@ import { key, requireThat } from '../contract'
 import { runDesktopKnowledge } from '../lifetime'
 import { prepareArticle } from '../processing/article'
 import { journalRequestId } from '../world/structured'
-import { authorized } from '../world/publisher'
+import { publishArticleFacts } from '../world/refresh'
 import type { desktopReader } from '../workspace-access'
 import { worldProcessor } from './desktop-processor'
 
@@ -32,33 +32,9 @@ export function enqueueArticle(
     )
     const progress = { origin, accepted: admission.resolve, added: 0 }
     await worldProcessor.processArticle(context, article, requestId, progress, (facts, check) =>
-      runDesktopKnowledge(context.scope.owner, async () => {
-        for (const [index, fact] of facts.entries()) {
-          check()
-          const { receipt } = await authorized(
-            context,
-            {
-              scope: context.scope,
-              purpose: 'editor',
-              desktop: false,
-              chat: true,
-              restricted: true,
-              deduplicate: true,
-              edit: {
-                ...fact,
-                op: 'save',
-                available: true,
-                reviewed: true,
-                requestId: journalRequestId('article.fact', requestId, index)
-              }
-            },
-            context.signal
-          )
-          if (receipt) {
-            progress.added++
-          }
-        }
-      })
+      runDesktopKnowledge(context.scope.owner, () =>
+        publishArticleFacts(context, facts, requestId, progress, check)
+      )
     )
   })
   // The reader and its revocation subscription outlive the submitting RPC.

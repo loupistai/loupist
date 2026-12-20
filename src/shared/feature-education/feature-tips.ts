@@ -104,7 +104,7 @@ export const FEATURE_TIPS = [
     priority: 'new',
     title: 'Build your investment team',
     description:
-      'Choose a template and a project for each bot. You can also choose “Link project” in the sidebar later.',
+      'Choose a starter desk to create a team of bots and a shared room in one step. Or start with a single bot template.',
     action: 'browse-bot-templates',
     ctaLabel: 'Browse bot templates',
     completedByFeatureInteractions: []
