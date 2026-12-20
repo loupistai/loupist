@@ -814,7 +814,7 @@
       "pathFrom": "Start entity",
       "pathTo": "Target entity",
       "tracePath": "Trace path",
-      "entityTotal": "{{count}} entities in World",
+      "entityTotal": "Entities in World · {{count}}",
       "updating": "Updating graph…",
       "retry": "Retry",
       "queryFailed": "Could not load matching World records.",

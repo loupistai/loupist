@@ -60,26 +60,30 @@ export function useTemplateMarket(
       setData(undefined)
       return
     }
-    let generation = 0
+    let latest: symbol | undefined
     const load = async () => {
-      const request = ++generation
+      const request = Symbol()
+      latest = request
       setData(undefined)
       const servers = await readMcpServerList(botHostTarget(hostId)).then(
         (list) => list.servers,
         () => []
       )
+      if (request !== latest) {
+        return
+      }
       const assets =
         workspace && !servers.some((s) => s.managed?.provider === 'investment')
           ? await projectMarkets(workspace)
           : []
-      if (request === generation) {
+      if (request === latest) {
         setData({ hostId, workspace, servers, assets })
       }
     }
     void load()
     const stop = onMcpServersChanged(() => void load(), hostId)
     return () => {
-      generation++
+      latest = undefined
       stop()
     }
   }, [hostId, workspace, enabled])

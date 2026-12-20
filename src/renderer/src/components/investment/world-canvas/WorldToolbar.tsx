@@ -346,7 +346,7 @@ export function WorldToolbar({
       <div className="flex flex-wrap items-center justify-between gap-2 px-1.5 text-2xs text-muted-foreground">
         <div className="flex flex-wrap items-center gap-2">
           <span>
-            {t('investment.worldCanvas.entityTotal', '{{count}} entities in World', {
+            {t('investment.worldCanvas.entityTotal', 'Entities in World · {{count}}', {
               count: totalEntities
             })}
           </span>
