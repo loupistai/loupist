@@ -159,7 +159,7 @@ export function BotStarterDesksStrip({
           </div>
           {project ? (
             <p className="text-muted-foreground">
-              {project.displayName} · {marketLabel(market.scope, t)} ·{' '}
+              {project.displayName} · {market.ready && <>{marketLabel(market.scope, t)} · </>}
               {t('bots.desk.reuse', 'Reuses existing private bots. No broker connections added.')}
             </p>
           ) : (

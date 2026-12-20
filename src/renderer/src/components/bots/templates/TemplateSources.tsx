@@ -19,6 +19,13 @@ export function marketLabel(scope: MarketScope, t: Translate) {
 
 export function TemplateSources({ sources }: { sources: ReturnType<typeof useTemplateSources> }) {
   const t = useTranslate()
+  if (!sources.ready) {
+    return (
+      <li className="p-2 text-xs text-muted-foreground" aria-busy="true">
+        {t('components.native-chat.mcp.loading', 'Loading…')}
+      </li>
+    )
+  }
   const tiers = [
     t('bots.desk.public', 'Public feeds'),
     t('bots.desk.optional', 'Optional sources'),
