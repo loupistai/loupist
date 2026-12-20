@@ -4,7 +4,11 @@
 import type { InvestmentSlot } from '../loupist/investment-apps'
 import type { AutomationEventSource } from '../automation-event-triggers'
 import type { BotMascotId } from '../bot-avatar'
-import { BOT_CREATED_KICKOFF } from '../bot-created-kickoff'
+import {
+  BOT_CREATED_KICKOFF,
+  BOT_INVESTMENT_KICKOFF,
+  botKickoffVersions
+} from '../bot-created-kickoff'
 import type { BotPackageConnector } from './bot-package'
 import { BOT_SHARED_SETUP_FILE } from './bot-shared-from'
 import { LOUPIST_BOT_TEMPLATES } from './bot-template-catalog/loupist'
@@ -144,6 +148,23 @@ export function isLegacyBotTemplateId(id: string): boolean {
 }
 
 export function botTemplateKickoff(template: BotTemplate): string {
+  if (isLoupistInvestmentTemplateId(template.id)) {
+    return `${BOT_INVESTMENT_KICKOFF} Respond with just this opening in their language, respecting their edits to your role: “${template.firstChat}”`
+  }
+  return originalTemplateKickoff(template)
+}
+
+export function templateKickoffVersions(text: string): string[] {
+  if (!text.startsWith(BOT_INVESTMENT_KICKOFF)) {
+    return botKickoffVersions(text)
+  }
+  const template = [...BOT_TEMPLATE_GALLERY, ...PREVIOUS_LOUPIST_BOT_TEMPLATES].find(
+    (entry) => botTemplateKickoff(entry) === text
+  )
+  return template ? [text, ...botKickoffVersions(originalTemplateKickoff(template))] : [text]
+}
+
+function originalTemplateKickoff(template: BotTemplate): string {
   if (BOT_TEMPLATE_GALLERY.some((entry) => entry.id === template.id)) {
     return [
       BOT_CREATED_KICKOFF,

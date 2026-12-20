@@ -1,5 +1,4 @@
 import type { AgentJournalMessageItem } from '../../shared/agent-session/journal/agent-session-journal-types'
-import { botTemplate } from '../../shared/bots/bot-templates'
 import type { Bot } from '../../shared/bot-types'
 import { UI_LANGUAGE_NATIVE_NAMES } from '../../shared/i18n/ui-language'
 import { normalizeSupportedUiLocale } from '../../shared/i18n/ui-locale'
@@ -31,7 +30,7 @@ export async function investmentBotNote(
             : locale
         )
       ]
-    return `[Loupist investment team] Reply in ${language} with one short greeting ending in a question about the investment input for this mission: ${botTemplate(bot.templateId)?.firstChat} No project or setup questions, placeholder text, tools or changes.`
+    return `[Loupist investment team] Use ${language} for this greeting. No commands, tools, or changes.`
   }
   const direct =
     home &&

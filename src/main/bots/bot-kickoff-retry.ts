@@ -1,7 +1,8 @@
 // A new bot speaks first. When that first turn ends before it says anything (stopped, a crash, a
 // restart), Orca sends it once more the next time the bot's page opens, so a new bot never sits silent.
 import type { AgentJournalSnapshot } from '../../shared/agent-session/journal/agent-session-journal-types'
-import { BOT_CREATED_KICKOFF, botKickoffVersions } from '../../shared/bot-created-kickoff'
+import { BOT_CREATED_KICKOFF } from '../../shared/bot-created-kickoff'
+import { templateKickoffVersions } from '../../shared/bots/bot-templates'
 import { botFirstKickoff } from '../../shared/bots/bot-import'
 import { agentSessionSendBodyFingerprint } from '../../shared/agent-session/requests/structured-agent-session-send-mutation'
 import { isUnansweredStructuredAgentSessionDispatch } from '../../shared/agent-session/requests/structured-agent-session-unanswered-dispatch'
@@ -16,7 +17,7 @@ export function botKickoffFingerprint(sessionId: string, kickoff = BOT_CREATED_K
 }
 
 function kickoffFingerprints(sessionId: string, kickoff: string): string[] {
-  return botKickoffVersions(kickoff).map((text) => botKickoffFingerprint(sessionId, text))
+  return templateKickoffVersions(kickoff).map((text) => botKickoffFingerprint(sessionId, text))
 }
 
 /** True when the Chat holds the kickoff and nothing that reached the agent from its owner, its turn
