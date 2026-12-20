@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import type React from 'react'
-import { LoupistMark } from '@/components/icons/LoupistLogo'
+import { botIconLayers } from '../../../../shared/bots/bot-icon-paths'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 import { cn } from '@/lib/class-names'
 import {
@@ -16,7 +16,7 @@ import { useMascotTileLayers } from './bot-mascot-look-stage'
 import type { BotOutfitSprite } from './bot-outfit-art'
 import type { BotMascotId } from '../../../../shared/bot-avatar'
 import type { BotAvatarOutfit } from '../../../../shared/bots/bot-avatar-outfit'
-import { DEFAULT_BOT_AVATAR_COLOR, botFaceColor } from '../../../../shared/bots/bot-avatar-color'
+import { DEFAULT_BOT_AVATAR_COLOR } from '../../../../shared/bots/bot-avatar-color'
 
 /** Over a picture being replaced by one still being made. */
 export function BotPictureGeneratingVeil(): React.JSX.Element {
@@ -190,10 +190,11 @@ export function BotMascotBitmapTile({
       style={{ ...style, backgroundColor: tile, forcedColorAdjust: 'none' }}
       className={cn('relative block shrink-0 overflow-hidden', className)}
     >
-      <LoupistMark
-        className="absolute inset-0 size-full"
-        style={{ color: botFaceColor(id, tile) }}
-      />
+      <svg className="absolute inset-0 size-full" viewBox="0 0 64 64">
+        {botIconLayers(id, tile).map((layer) => (
+          <path key={layer.d} fillRule="evenodd" {...layer} />
+        ))}
+      </svg>
       {renderedLayers.map((layer) => {
         const activeStage = layer.stage
         return (

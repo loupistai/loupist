@@ -3,7 +3,7 @@ import Svg, { Path } from 'react-native-svg'
 import { themedStyleSheet, useThemedStyles } from '../theme/themed-styles'
 import type { MobileBotAvatarSource } from './host-bot-row-facts'
 import { useBotAvatarUpload } from './bot-avatar-uploads'
-import { LOUPIST_MARK_PATH } from '../../../src/shared/loupist/mark'
+import { botIconLayers } from '../../../src/shared/bots/bot-icon-paths'
 import {
   mobileBotOutfitAsset,
   mobileBotOutfitReplacesPicture,
@@ -15,7 +15,7 @@ import {
   LOUPIST_TIE_AT,
   type BotAvatarOutfit
 } from '../../../src/shared/bots/bot-avatar-outfit'
-import { DEFAULT_BOT_AVATAR_COLOR, botFaceColor } from '../../../src/shared/bots/bot-avatar-color'
+import { DEFAULT_BOT_AVATAR_COLOR } from '../../../src/shared/bots/bot-avatar-color'
 
 /** A bot at the top of a page (create, identity, import, share); an inline one, beside rows, takes 48. */
 export const BOT_HERO_FACE = 72
@@ -58,7 +58,9 @@ export function MobileBotAvatar({
   return (
     <View style={[styles.tile, frame, { backgroundColor: color }]}>
       <Svg width={size} height={size} viewBox="0 0 64 64">
-        <Path d={LOUPIST_MARK_PATH} fillRule="evenodd" fill={botFaceColor(avatar.id, color)} />
+        {botIconLayers(avatar.id, color).map((layer) => (
+          <Path key={layer.d} fillRule="evenodd" {...layer} />
+        ))}
       </Svg>
       {avatar.outfit ? <OutfitLayer outfit={avatar.outfit} size={size} /> : null}
     </View>
