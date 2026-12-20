@@ -25,9 +25,9 @@ type Request =
   | ChartRequest
   | InvestmentRequest
   | InvestmentSourceRequest
-  | { action: 'knowledge-lookup'; selector: string }
+  | { action: 'source-lookup'; selector: string }
 
-export function ownerMarketRead(request: Request, turn: BotActingTurn, home: boolean) {
+export function ownerMarketAccess(request: Request, turn: BotActingTurn, home: boolean) {
   if (
     (turn.automationRun ? !turn.privateRunId : !home) ||
     turn.wokenAt ||
@@ -36,18 +36,25 @@ export function ownerMarketRead(request: Request, turn: BotActingTurn, home: boo
   ) {
     return false
   }
+  const direct = home && !turn.automationRun && !!turn.typedByPerson
   if (!('command' in request)) {
     if (
       request.action === 'source-set' ||
       request.action === 'source-clear' ||
       request.action === 'source-list'
     ) {
-      return home && !turn.automationRun && !!turn.typedByPerson
+      return direct
     }
-    return request.action === 'list' || request.action === 'knowledge-lookup'
+    if (request.action === 'add' || request.action === 'remove') {
+      return direct && request.selector === 'id:@source'
+    }
+    return request.action === 'list' || request.action === 'source-lookup'
   }
   const cmd = request.command
   return (
+    (direct &&
+      request.selector === 'id:@source' &&
+      (cmd.action === 'load' || cmd.action === 'stream')) ||
     (cmd.action === 'list' && !cmd.recoverLegacy) ||
     cmd.action === 'read-selection' ||
     cmd.action === 'study-list' ||
@@ -100,7 +107,7 @@ export async function marketReader(
     return
   }
   const denied =
-    'Use the private investment bot’s home chat to choose a source. Only private owner runs can read it.'
+    'Use the private investment bot’s home chat to choose a source. Use the selected workspace for direct changes. Automated runs can read it.'
   const saved = 'selector' in request && request.selector === 'id:@source'
   const source = bot.investmentSource
   if (saved) {
@@ -131,7 +138,7 @@ export async function marketReader(
   )
   requireThat(
     !conversation &&
-      ownerMarketRead(request, turn, bot.chatSessionId === caller.sessionId) &&
+      ownerMarketAccess(request, turn, bot.chatSessionId === caller.sessionId) &&
       current(),
     denied
   )

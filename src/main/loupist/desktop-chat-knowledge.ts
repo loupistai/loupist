@@ -3,7 +3,6 @@ import type {
   KnowledgeRequest,
   LensWorkspaceRequest
 } from '../../shared/rpc-contract/loupist-params'
-import { isRecordedStructuredWorkerSession } from '../runtime/orchestration/terminal-authority/structured-sessions/structured-worker-authority'
 import { LOCAL_EXECUTION_HOST_ID } from '../../shared/execution-host/execution-host'
 import { isOrcaSessionId } from '../../shared/agent-session/identity/orca-session-address'
 import { requireThat } from './contract'
@@ -26,6 +25,7 @@ import {
   lensHost,
   workspaceAccess,
   workspaceRoomAccess,
+  workspaceSessionCheck,
   type Access
 } from './workspace-access'
 
@@ -100,21 +100,20 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
       const liveSignal = signal()
       const a = await workspaceRoomAccess(state, `id:${workspaceId}`, () => checkAccess())
       const { readLensRules } = await import('./lens-wiki/service')
+      const runtime = state.core.runtime
+      if (!runtime || !isOrcaSessionId(sessionId)) {
+        return
+      }
+      const authorized = workspaceSessionCheck(runtime, workspaceId, sessionId)
       const allowed = () => {
-        const runtime = state.core.runtime
-        const db = runtime?.getOrchestrationDb()
         const row = getStructuredAgentSessionHost()?.deps.store.getConversation(sessionId)
         return Boolean(
-          runtime &&
-          db &&
+          state.core.runtime === runtime &&
           a.current() &&
           !liveSignal.aborted &&
-          isOrcaSessionId(sessionId) &&
           row?.location.workspaceId === workspaceId &&
           row.location.executionHostId === LOCAL_EXECUTION_HOST_ID &&
-          runtime.chatTabPersonOf(sessionId) === 'owner' &&
-          !runtime.teammateChatTabSessionIds().has(sessionId) &&
-          !isRecordedStructuredWorkerSession(sessionId, db) &&
+          authorized() &&
           store.isEnabledCached(workspaceId, sessionId)
         )
       }
@@ -221,6 +220,7 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
     if (cross) {
       requireThat(
         session &&
+          !caller?.terminalHandle &&
           source.sessionAuthenticated() &&
           destination.installation === source.installation &&
           destination.directory === source.directory &&

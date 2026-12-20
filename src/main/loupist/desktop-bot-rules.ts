@@ -69,6 +69,7 @@ export function registerBotRules(
           privateInvestmentBot(live) &&
           live.createdAt === bot?.createdAt &&
           live.investmentSource?.fingerprint === source?.fingerprint &&
+          live.investmentSource?.selectedAt === source?.selectedAt &&
           current() &&
           trusted(sender)
         return {
@@ -78,6 +79,7 @@ export function registerBotRules(
             valid && source && label
               ? {
                   workspace: source.workspace,
+                  selectedAt: source.selectedAt,
                   name:
                     label.project && label.project !== label.workspace
                       ? `${label.project} › ${label.workspace}`

@@ -69,15 +69,18 @@ function bind(
 
   async function resolve(selector: string, event?: IpcMainInvokeEvent, ctx?: RpcContext) {
     const active = lifetime
-    const a = await workspaceAccess(
-      state,
-      selector,
-      () => active === lifetime && current() && (!event || trusted(event)),
-      ctx
-    )
+    const attached = () => active === lifetime && current() && (!event || trusted(event))
+    const a =
+      ctx && selector === 'id:@source'
+        ? await workspaceRoomAccess(state, selector, attached, ctx)
+        : await workspaceAccess(state, selector, attached, ctx)
     const owner =
       ctx && !rooms.get(a.scope)?.current()
-        ? await workspaceRoomAccess(state, selector, () => active === lifetime && current())
+        ? await workspaceRoomAccess(
+            state,
+            `id:${a.workspace}`,
+            () => active === lifetime && current()
+          )
         : a
     requireThat(a.current() && owner.scope === a.scope, 'denied')
     let target = rooms.get(a.scope)
@@ -131,6 +134,12 @@ function bind(
     }
     if ('lens' in req || 'verb' in req || 'input' in req) {
       return chatKnowledgeHost.dispatchRpc(req, ctx)
+    }
+    if (req.selector === 'id:@source') {
+      requireThat(
+        req.action === 'list' || req.action === 'summary' || req.action === 'history',
+        'Use a worker in the selected workspace for requested portfolio changes.'
+      )
     }
     const { a, target } = await resolve(req.selector, undefined, ctx)
     return target.dispatch(req, a, ctx)

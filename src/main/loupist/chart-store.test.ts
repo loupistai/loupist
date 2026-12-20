@@ -381,6 +381,7 @@ it('retains the last actual price time across heartbeats, gaps and restart', () 
     expect(feedStatus(recovered, recovered.received)).toBe('Reconnecting')
     expect(stream(4, 'heartbeat').recovering).toBe(true)
     const live = stream(5, 'tick')
+    expect(live.recovering).toBe(false)
     expect(feedStatus(live, live.received)).toBe('Live')
   } finally {
     store.close()

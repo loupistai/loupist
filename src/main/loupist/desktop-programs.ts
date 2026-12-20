@@ -275,7 +275,9 @@ export function desktopPrograms(
     },
     async request(req: ProgramRequest, ctx: RpcContext) {
       const owner = await programOwner(req.selector, undefined, ctx)
-      return programs.request(owner, req)
+      const result = await programs.request(owner, req)
+      requireThat(owner.current(), 'denied')
+      return result
     },
     async retire() {
       cancelPending()

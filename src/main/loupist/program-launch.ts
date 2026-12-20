@@ -17,6 +17,7 @@ export type Active = {
   recovery?: Program['recovery']
   connectionState?: Program['connectionState']
   failures: number
+  fileChecks: number
   stopping?: boolean
   terminationFailed?: boolean
 }

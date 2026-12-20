@@ -62,9 +62,9 @@ export function programRuntime(
   }
   const record = (entry: Active) => recordExit(load, entry, watchers.unwatch)
   function retry(entry: Active, reason: 'retrying' | 'unavailable', now: number) {
-    entry.failures++
+    const attempt = reason === 'retrying' ? entry.failures++ : entry.fileChecks++
     entry.recovery = reason
-    entry.next = now + Math.min(60000, 1000 * 2 ** Math.min(6, entry.failures - 1))
+    entry.next = now + Math.min(60000, 1000 * 2 ** Math.min(6, attempt))
     clock.update()
     changed(entry.owner.workspace)
   }
@@ -145,6 +145,7 @@ export function programRuntime(
       await record(entry)
       return
     }
+    entry.fileChecks = 0
     if (entry.recovery) {
       const { items } = await load(owner)
       const current = items.find((row) => row.id === item.id)
@@ -180,7 +181,7 @@ export function programRuntime(
     startServer = false
   ) {
     requireThat(!closed && owner.current() && !get(owner, item.id), 'denied')
-    const entry: Active = { owner, item, digest, next, failures: 0 }
+    const entry: Active = { owner, item, digest, next, failures: 0, fileChecks: 0 }
     active.set(programKey(owner, item.id), entry)
     try {
       if (!next || runNow) {
@@ -201,7 +202,7 @@ export function programRuntime(
     arm,
     watch: watchers.watch,
     retry(owner, item, digest) {
-      const pending = { owner, item, digest, failures: 0 }
+      const pending = { owner, item, digest, failures: 0, fileChecks: 0 }
       active.set(programKey(owner, item.id), pending)
       retry(pending, 'unavailable', Date.now())
     }

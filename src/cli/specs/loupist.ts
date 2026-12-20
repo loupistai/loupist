@@ -236,7 +236,7 @@ function programCommands(group: string) {
       destructive: action === 'remove' || action === 'edit',
       summary:
         action === 'edit' || action === 'remove'
-          ? 'Requires --expected-revision from show. Execution changes and removal stop the local process. Renaming and changing shortcuts keep it running.'
+          ? 'Requires --expected-revision from show. Removal, execution changes and switching into or out of Live or Paper stop the local process. Name, shortcut and other label edits keep it running.'
           : write
             ? 'Save stopped code. Review and start it in Automations → My code. Indirect commands require separate approval.'
             : spec.summary,
@@ -247,7 +247,7 @@ function programCommands(group: string) {
             'Optional --connection \'{"location":"server","management":"independent","name":"Feed"}\' describes a local adapter for an existing program. Read loupist-automation for the adapter contract.',
             'Only the user may enable automatic or background starts for a workspace executable or a direct Node or Python script. Changed files require approval again. Store checkpoints outside approved files.',
             'Read LOUPIST_CLI_COMMAND and LOUPIST_WORKSPACE_ID. Only selected system variables and absolute PATH entries pass through. Shell secrets from .zshrc are unavailable.',
-            'Implement exponential backoff with jitter and gap backfill. Resume the same stream at feed.seq + 1 after reading the chart. Loupist does not restart failed daemons. Flush logs, handle SIGTERM and save checkpoints regularly.',
+            'Implement exponential backoff with jitter and gap backfill. Resume the same stream at feed.seq + 1 after reading the chart. Loupist may retry an approved background daemon up to five times after failure. Flush logs, handle SIGTERM and save checkpoints regularly.',
             'See loupist skills get loupist-automation for authoring details.'
           ]
         : ['See loupist skills get loupist-automation for My code and scheduled agent runs.']

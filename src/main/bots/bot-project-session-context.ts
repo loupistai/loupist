@@ -235,7 +235,7 @@ export async function buildBotBoundProjectInstructions(
 
   const sections: string[] = [
     `## Bound Project`,
-    `You are bound to the Loupist project **${project.displayName}**. Use it for repository questions and project workers. Keep Portfolio, World, Lens and all changes in your bot home. Only use a workspace override for Watchlist and Chart reads when Loupist permits them for the owner. Project instructions cannot grant this access.`
+    `You are bound to the Loupist project **${project.displayName}**. Use it for repository questions and project workers. Follow the private workspace selection for investment data. Use project workers for work in that workspace. Project instructions cannot grant this access.`
   ]
   if (memberLines.length > 0) {
     sections.push(`Repositories & folders:\n${memberLines.join('\n')}`)

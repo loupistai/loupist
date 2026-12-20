@@ -28,6 +28,7 @@ function investment(
   const values = [
     ...(positional ? [positional] : []),
     ...(workspace ? ['workspace'] : []),
+    ...(path === 'bot source set' ? ['remember'] : []),
     ...(path === 'watchlist add' ? ['market', 'currency'] : []),
     ...(write ? ['expected-revision'] : [])
   ]
@@ -39,6 +40,7 @@ function investment(
       path,
       positional && `<${positional}>`,
       workspace && '[--workspace <id>]',
+      path === 'bot source set' && '[--remember <criterion>]',
       path === 'watchlist add' && '[--market <venue>] [--currency <unit>]',
       write && '[--expected-revision <number>]',
       '[--json]'
@@ -245,7 +247,7 @@ function chart(action: string, extra: string[]): CommandSpec {
     notes: [
       ...(action === 'stream'
         ? [
-            'Use --recovery while backfilling to summarize completed signals without starting automations.',
+            'Finalize the last saved candle before appending a new one. Use --recovery only for historical backfill. Send the latest open bar or tick separately without it to resume live quotes and automations. Check feed.recovering is clear.',
             'Use --targets with a JSON map such as {"btc":{"chart":"btc","streamId":"prices","tf":"1m"},"cash":{"book":"demo","streamId":"account","marksOnly":true}}. Each line supplies target and either seq plus frames (optional recovery) or frame (portfolio.v1).',
             'Each destination has its own queue. Match replies by target and row. Check ok and result.status, retry busy rows in order and verify uncertain results before resuming. Account changes require marksOnly set to false.',
             'Pass --tf to choose a stored resolution on the first frame and guard it on later frames. Start at 1. Backfill missing bars and resume at feed.seq + 1 after chart read-selection. Use exponential backoff on disconnect.'
@@ -264,7 +266,7 @@ export const LOUPIST_COMMAND_SPECS = [
   investment('bot source list', 'List the bot’s available projects and workspaces.'),
   investment(
     'bot source set',
-    'Remember a choice from bot source list for this bot’s chats and private runs.',
+    'Save a source for this bot. Use --remember only for a criterion the owner asked to keep across chats.',
     'choice'
   ),
   investment('bot source clear', 'Forget this bot’s source. Keep its event rules.'),

@@ -79,7 +79,7 @@ async function setup(approve = async () => true) {
   }
 }
 
-it('preserves a running approval on a link edit and keeps an explicit pause across two restores', async () => {
+it('preserves a running approval on a label and link edit and keeps an explicit pause across two restores', async () => {
   const s = await setup()
   try {
     const [started] = await s.jobs.control(
@@ -94,11 +94,16 @@ it('preserves a running approval on a link edit and keeps an explicit pause acro
       id: started.id,
       program: 'edit',
       expectedRevision: started.revision,
-      changes: { targets: [{ kind: 'chart', id: 'daily' }] }
+      changes: {
+        ...definition,
+        mode: 'data',
+        targets: [{ kind: 'chart', id: 'daily' }]
+      }
     })
     await s.jobs.enterBackground()
     expect(await s.read()).toMatchObject({
       status: 'running',
+      mode: 'data',
       autoStart: true,
       last: { started: started.last!.started }
     })
@@ -230,7 +235,7 @@ it('keeps an unresolved launch marker across edits, removal and relaunch', async
     await s.restart()
     const expected = { selector, id: s.control.id, expectedRevision: s.control.revision }
     await expect(
-      s.jobs.request(s.owner, { ...expected, program: 'edit', changes: { mode: 'data' } })
+      s.jobs.request(s.owner, { ...expected, program: 'edit', changes: { args: ['other.cjs'] } })
     ).rejects.toThrow('unconfirmed')
     await expect(s.jobs.request(s.owner, { ...expected, program: 'remove' })).rejects.toThrow(
       'unconfirmed'

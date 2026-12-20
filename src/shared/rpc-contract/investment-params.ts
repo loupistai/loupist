@@ -29,7 +29,11 @@ export const InvestmentCommandParams = lazyZodSchema(() =>
   z.union([
     InvestmentParams,
     z.strictObject({ action: z.literal('source-list') }),
-    z.strictObject({ action: z.literal('source-set'), choice: z.string().regex(/^[a-f0-9]{16}$/) }),
+    z.strictObject({
+      action: z.literal('source-set'),
+      choice: z.string().regex(/^[a-f0-9]{16}$/),
+      remember: z.string().trim().min(1).optional()
+    }),
     z.strictObject({ action: z.literal('source-clear') })
   ])
 )

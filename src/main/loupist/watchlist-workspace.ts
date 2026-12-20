@@ -1,3 +1,4 @@
+import { getMainSystemLocale } from '../i18n/main-i18n'
 import type { MarketReader } from './bot-market-read'
 import { profileStorage } from './storage/client'
 import { resolveWatchOwner } from './watchlist-owner'
@@ -82,7 +83,7 @@ export function bindWorkspaceAssets(
     })
     return session && { ...session, chartScope: chart }
   }
-  const stopSources = registerBotSources(runtime, store, profileCurrent)
+  const stopSources = registerBotSources(runtime, store, profileCurrent, getMainSystemLocale())
   const stopControl = registerInvestmentControl(async (command, reader, ownerAdd) => {
     const controller = new AbortController()
     const session = await workspaceSession(
@@ -95,10 +96,15 @@ export function bindWorkspaceAssets(
     )
     requireThat(session, 'Investment service unavailable')
     try {
-      return await runWatchCommand(session, command, (ids) => {
-        requireThat(session.chartScope, 'Workspace unavailable')
-        return profileStorage(directory).watchCharts(session.chartScope, ids, session.current)
-      })
+      return await runWatchCommand(
+        session,
+        command,
+        (ids) => {
+          requireThat(session.chartScope, 'Workspace unavailable')
+          return profileStorage(directory).watchCharts(session.chartScope, ids, session.current)
+        },
+        !reader || Boolean(reader.source)
+      )
     } finally {
       session.close()
     }

@@ -113,14 +113,19 @@ export function useInvestmentContext(includeAutomations = false): Context | null
   )
 }
 
+export function resolveReferencedProject(
+  state: Pick<AppState, (typeof contextKeys)[number]>,
+  workspace: string
+) {
+  return activeHost(state) === 'local' && isOwnWorkspaceKey(workspace)
+    ? resolveContext(state, null, true, workspace)
+    : null
+}
+
 export function useReferencedProject(workspace: string) {
   return useAppStoreFields(
     contextKeys,
-    useShallow((state) =>
-      activeHost(state) === 'local' && isOwnWorkspaceKey(workspace)
-        ? resolveContext(state, null, true, workspace)
-        : null
-    )
+    useShallow((state) => resolveReferencedProject(state, workspace))
   )
 }
 

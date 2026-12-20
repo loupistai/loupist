@@ -82,8 +82,8 @@ export default function NativeChatProgramCards({ markdown }: { markdown: string 
                     type="button"
                     variant="ghost"
                     size="xs"
-                    onClick={() => {
-                      if (!openChatObject(`loupist:programs/${p.id}`, source)) {
+                    onClick={async () => {
+                      if (!(await openChatObject(`loupist:programs/${p.id}`, source))) {
                         toast.error(
                           t(
                             'investment.unavailable',

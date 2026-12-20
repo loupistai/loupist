@@ -37,7 +37,8 @@ export async function runInvestmentRequest(
 export async function runWatchCommand(
   session: Session,
   command: InvestmentRequest,
-  readCharts: (ids: string[]) => Promise<Map<string, ChartSummary>>
+  readCharts: (ids: string[]) => Promise<Map<string, ChartSummary>>,
+  localLinks: boolean
 ) {
   const { grantId } = session
   const requestId = 'requestId' in command ? command.requestId : randomUUID()
@@ -94,7 +95,6 @@ export async function runWatchCommand(
     revision,
     requestId: result.requestId,
     entries: entries.map((entry) => {
-      const localLinks = command.selector !== 'id:@source'
       const chartId = watchChartId(entry)
       const chart = charts?.get(chartId)
       return {

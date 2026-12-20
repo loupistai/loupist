@@ -1,5 +1,7 @@
 import { openMcpServersSettings } from '../settings/navigation/open-mcp-servers-settings'
 import { useAppStore } from '@/store'
+import { activateAndRevealWorkspaceWithOutcome } from '@/lib/workspace/activation/worktree-activation'
+import { LOUPIST_BOT_TEMPLATES } from '../../../../shared/bots/bot-template-catalog/loupist'
 import {
   parseLoupistObjectLink,
   type LoupistObjectLink
@@ -9,7 +11,11 @@ import {
   toSshExecutionHostId
 } from '../../../../shared/execution-host/execution-host'
 import { workspaceKey } from './investment-state'
-import { resolveInvestmentContextSnapshot, type Context } from './investment-context'
+import {
+  resolveInvestmentContextSnapshot,
+  resolveReferencedProject,
+  type Context
+} from './investment-context'
 import { investmentSessionTabs, matchesWorkspaceHost } from './investment-sessions'
 import { openWorkspaceObject } from './workspace-object-opener'
 import { defaultChartRef, type WorkspaceObjectRef } from './workspace-object-ref'
@@ -22,8 +28,60 @@ type Source = {
   sshConnectionId?: string
 }
 
-export function openChatObject(url: string, source: Source): boolean {
-  return openObject(url, source, 'chat')
+export async function openChatObject(url: string, source: Source, replyAt?: number) {
+  const link = parseLoupistObjectLink(url)
+  const origin = resolveSource(source, 'chat')
+  if (!link || !origin) {
+    return false
+  }
+  const { scope, tab } = origin
+  const bot = scope.agent
+  if (
+    !bot ||
+    !LOUPIST_BOT_TEMPLATES.some((role) => role.id === bot.templateId) ||
+    !['chart', 'programs', 'watchlist', 'portfolio', 'world', 'lens'].includes(link.kind)
+  ) {
+    return routeObject(link, scope, source.runtimeEnvironmentId, tab.groupId)
+  }
+  const saved = bot.investmentSource
+  if (
+    scope.host !== 'local' ||
+    tab.entityId !== bot.chatSessionId ||
+    !saved ||
+    !replyAt ||
+    replyAt < saved.selectedAt
+  ) {
+    return false
+  }
+  const view = await window.api.loupist?.botRules?.({ action: 'reference', botId: bot.id })
+  const live = resolveSource(source, 'chat')
+  const current = live?.scope.agent
+  if (
+    view?.reference?.workspace !== saved.workspace ||
+    view.reference.selectedAt !== saved.selectedAt ||
+    !live ||
+    workspaceKey(live.scope) !== workspaceKey(scope) ||
+    live.tab.id !== tab.id ||
+    live.tab.entityId !== tab.entityId ||
+    current?.createdAt !== bot.createdAt ||
+    current.chatSessionId !== tab.entityId ||
+    current.investmentSource?.workspace !== saved.workspace ||
+    current.investmentSource.fingerprint !== saved.fingerprint ||
+    current.investmentSource.selectedAt !== saved.selectedAt
+  ) {
+    return false
+  }
+  const project = resolveReferencedProject(useAppStore.getState(), saved.workspace)
+  if (!project) {
+    return false
+  }
+  const outcome = activateAndRevealWorkspaceWithOutcome(saved.workspace, {
+    executionHostId: 'local',
+    navigationIntent: 'user-open',
+    providesInitialSurface: true,
+    showWorkspaceList: true
+  })
+  return 'opened' in outcome && openWikiObject(url, project)
 }
 
 export function openTerminalObject(url: string, source: Source): boolean {
@@ -44,12 +102,20 @@ export function openEditorObject(
   )
 }
 
-function openObject(url: string, source: Source, origin: 'chat' | 'editor' | 'terminal') {
+function openObject(url: string, source: Source, origin: 'editor' | 'terminal') {
   const link = parseLoupistObjectLink(url)
+  const context = resolveSource(source, origin)
+  return (
+    !!link &&
+    !!context &&
+    routeObject(link, context.scope, source.runtimeEnvironmentId, context.tab.groupId)
+  )
+}
+
+function resolveSource(source: Source, origin: 'chat' | 'editor' | 'terminal') {
   const state = useAppStore.getState()
   const scope = resolveInvestmentContextSnapshot(state)
   if (
-    !link ||
     !scope ||
     scope.workspace !== source.worktreeId ||
     !source.sourceTabId ||
@@ -61,7 +127,7 @@ function openObject(url: string, source: Source, origin: 'chat' | 'editor' | 'te
       ? toRuntimeExecutionHostId(source.runtimeEnvironmentId) !== scope.host
       : scope.host.startsWith('runtime:'))
   ) {
-    return false
+    return null
   }
   const candidates =
     origin === 'chat'
@@ -100,10 +166,7 @@ function openObject(url: string, source: Source, origin: 'chat' | 'editor' | 'te
       (group) => group.id === item.groupId && group.activeTabId === item.id
     )
   )
-  if (!tab) {
-    return false
-  }
-  return routeObject(link, scope, source.runtimeEnvironmentId, tab.groupId)
+  return tab ? { scope, tab } : null
 }
 
 export function openWikiObject(url: string, expected: Context) {

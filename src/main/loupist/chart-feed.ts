@@ -46,7 +46,7 @@ export function applyFrames(state: ChartState, batch: Batch, now: number): Chart
     synthetic: state.synthetic,
     quote: prev?.quote,
     pricedAt: prev?.pricedAt ?? (prev?.quote ? prev.received : undefined),
-    recovering: batch.recovery || seq <= (prev?.recoverySeq ?? 0) || undefined,
+    recovering: batch.recovery || seq <= (prev?.recoverySeq ?? 0),
     recoverySeq: prev?.recoverySeq && prev.recoverySeq > seq ? prev.recoverySeq : undefined,
     recoveredThrough: prev?.recoveredThrough,
     lastTick: prev?.lastTick

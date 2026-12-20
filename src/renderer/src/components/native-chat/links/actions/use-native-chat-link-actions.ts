@@ -76,9 +76,13 @@ export function useNativeChatLinkActions(
   }
 }
 
-async function followLoupistLink(href: string, context: NativeChatFileLinkContext) {
+async function followLoupistLink(
+  href: string,
+  context: NativeChatFileLinkContext,
+  replyAt: number
+) {
   const opened = await import('@/components/investment/open-chat-object')
-    .then(({ openChatObject }) => openChatObject(href.slice(1), context))
+    .then(({ openChatObject }) => openChatObject(href.slice(1), context, replyAt))
     .catch(() => false)
   if (!opened) {
     toast.error(
@@ -104,7 +108,8 @@ export function useNativeChatLinkClick(
       if (href?.startsWith(LOUPIST_CHAT_HREF_PREFIX)) {
         event.preventDefault()
         event.stopPropagation()
-        void followLoupistLink(href, context)
+        const row = event.currentTarget.closest<HTMLElement>('[data-native-chat-bot-reply-at]')
+        void followLoupistLink(href, context, Number(row?.dataset.nativeChatBotReplyAt))
         return
       }
       const route = routeNativeChatHref(href)

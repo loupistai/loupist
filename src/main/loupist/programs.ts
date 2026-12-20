@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { win32 } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { admitWork } from './updates/drain'
 import type {
   Program,
@@ -121,18 +122,34 @@ export function localPrograms(
       req.expectedRevision === p.revision && (!entry || entry.item.revision === p.revision),
       'stale'
     )
-    if (
-      req.program === 'edit' &&
-      Object.keys(req.changes).every((key) => key === 'name' || key === 'targets')
-    ) {
-      Object.assign(p, req.changes, { revision: randomUUID() })
-      await save()
-      if (entry) {
-        entry.item.revision = p.revision
-        entry.item.targets = p.targets
-        entry.item.name = p.name
+    if (req.program === 'edit') {
+      const previous: Record<string, unknown> = p
+      const changes: Record<string, unknown> = { ...req.changes }
+      for (const key of Object.keys(changes)) {
+        if (isDeepStrictEqual(changes[key], previous[key])) {
+          delete changes[key]
+        }
       }
-      return [await view(p)]
+      const fields = Object.keys(changes)
+      if (!fields.length) {
+        return [await view(p)]
+      }
+      const tradingLabel = [p.mode, changes.mode].some(
+        (mode) => mode === 'live' || mode === 'paper'
+      )
+      if (
+        fields.every(
+          (key) => key === 'name' || key === 'targets' || (key === 'mode' && !tradingLabel)
+        )
+      ) {
+        const revision = randomUUID()
+        Object.assign(p, changes, { revision })
+        await save()
+        if (entry) {
+          Object.assign(entry.item, changes, { revision })
+        }
+        return [await view(p)]
+      }
     }
     requireThat(!p.remoteSession, 'server_connected')
     requireThat(entry?.child || !mayBeRunning(p.processId), 'unconfirmed')

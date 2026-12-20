@@ -14,6 +14,7 @@ export function environment() {
     'PATHEXT',
     'LOCALAPPDATA',
     'APPDATA',
+    'XDG_CONFIG_HOME',
     'TEMP',
     'TMP',
     'TMPDIR',
@@ -30,6 +31,9 @@ export function environment() {
   env.PATH = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute).join(delimiter)
   if (hasAppEnvironment()) {
     const app = getAppEnvironment()
+    if (!app.isPackaged() && process.env.LOUPIST_DEV_APP_DATA) {
+      env.LOUPIST_DEV_APP_DATA = process.env.LOUPIST_DEV_APP_DATA
+    }
     const launcher =
       app.getCliLauncherPath?.() ??
       (app.isPackaged()

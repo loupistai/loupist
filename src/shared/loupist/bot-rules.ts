@@ -40,7 +40,7 @@ export const botRuleRequest = lazyZodSchema(() => {
 export type BotRuleRequest = z.infer<typeof botRuleRequest>
 export type BotSource = Exclude<BotRuleRequest, { action: 'reference' }>['source']
 export type BotRuleView = {
-  reference?: { workspace: string; name: string }
+  reference?: { workspace: string; name: string; selectedAt: number }
   bots: { id: string; name: string; signalOnly?: boolean }[]
   rules: {
     id: string
