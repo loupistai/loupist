@@ -18,6 +18,7 @@ export function FeatureTipDialogFrame({
   onOpenAutoFocus,
   visual,
   copyClassName,
+  visualClassName,
   wide = false,
   scope,
   outside,
@@ -29,6 +30,7 @@ export function FeatureTipDialogFrame({
   visual: ReactNode
   /** Adjusts the copy column, e.g. its padding, for one tip. */
   copyClassName?: string
+  visualClassName?: string
   /** A larger frame for a visual that needs the room; nothing in it is clipped at the dialog's edge. */
   wide?: boolean
   /** Names the tip on the dialog (`data-feature-tip`), for a stylesheet of its own. */
@@ -64,7 +66,8 @@ export function FeatureTipDialogFrame({
           className={cn(
             'flex min-h-0 min-w-0 shrink-0 self-stretch overflow-hidden bg-muted/60 md:basis-1/2 md:border-l md:border-border/70',
             // Without the dialog's own clip, the visual keeps to its rounded corners.
-            wide && 'rounded-b-[7px] md:rounded-l-none md:rounded-r-[7px]'
+            wide && 'rounded-b-[7px] md:rounded-l-none md:rounded-r-[7px]',
+            visualClassName
           )}
         >
           <div

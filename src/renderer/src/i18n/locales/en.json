@@ -36923,6 +36923,12 @@
       "detail": "This stops programs and automations managed by Loupist until the next launch. It also closes all terminal tabs and stops local terminal sessions, including agents. Unsaved terminal work is lost and closed tabs cannot be restored. Remote sessions and independent programs may keep running. Choose Quit to keep background work running.",
       "unavailableMessage": "Loupist can't stop every terminal session right now.",
       "unavailableDetail": "Nothing was stopped. Wait for your terminals to open and try again. If a terminal was opened in a newer version of Loupist, reopen that terminal first."
+    },
+    "whatsNew": {
+      "label": "What’s new in Loupist",
+      "linked": "Open the linked project’s data right below the bot list.",
+      "watchlist": "In Watchlist, choose “Assign to bot” to set a task for each new listing. Keep Loupist open for the automation to run.",
+      "team": "Choose a bot template for each role. In Home Chat, tell the bot which project and workspace to use."
     }
   },
   "rightSidebar": {

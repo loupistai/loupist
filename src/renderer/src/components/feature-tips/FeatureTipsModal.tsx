@@ -9,6 +9,8 @@ import {
 import { useAppStoreKey } from '@/store/use-app-store-keys'
 import { ChatUiHereTipDialog } from './ChatUiHereTipDialog'
 import { BotsTeammateTipDialog } from './BotsTeammateTipDialog'
+import { LoupistWhatsNewDialog } from './LoupistWhatsNewDialog'
+import { openBotTemplates } from '../bots/templates/bot-templates-open'
 import { NewBotDialog } from '../bots/NewBotDialog'
 import { useBotsEnabled, useHasBot } from '@/lib/bot-catalog'
 import {
@@ -18,6 +20,7 @@ import {
 import { CliSetupTipDialog } from './CliSetupTipDialog'
 import { CmdJPaletteTipDialog } from './CmdJPaletteTipDialog'
 import { installCliFromFeatureTip } from './feature-tip-cli-install-action'
+import { botsTipAudience, canBrowseBotTemplates } from './feature-tip-startup-gate'
 import { getFeatureTipForModal } from './feature-tip-modal-state'
 import { localizeFeatureTip } from './feature-tip-copy'
 import {
@@ -59,7 +62,7 @@ export default function FeatureTipsModal(): JSX.Element | null {
   const [newBotOpen, setNewBotOpen] = useState(false)
   const isOpen = activeModal === 'feature-tips'
   const botsEnabled = useBotsEnabled()
-  const hasBot = useHasBot(botsEnabled && !isWebClientLocation())
+  const hasBot = useHasBot(botsTipAudience(settings, isWebClientLocation(), botsEnabled))
   const rawTip = getFeatureTipForModal({
     cliInstalled: true,
     hasBot,
@@ -171,6 +174,10 @@ export default function FeatureTipsModal(): JSX.Element | null {
           break
         }
         await setAgentDefaultSurfaceFromFeatureTip('chat')
+        break
+      }
+      case 'browse-bot-templates': {
+        openBotTemplates()
         break
       }
       case 'create-bot': {
@@ -307,6 +314,20 @@ export default function FeatureTipsModal(): JSX.Element | null {
 
   if (!isOpen || !currentTip) {
     return null
+  }
+
+  if (currentTip.action === 'browse-bot-templates') {
+    return (
+      <LoupistWhatsNewDialog
+        tip={currentTip}
+        onOpenChange={handleOpenChange}
+        onBrowse={
+          canBrowseBotTemplates(settings, isWebClientLocation(), botsEnabled)
+            ? () => void handlePrimaryAction()
+            : undefined
+        }
+      />
+    )
   }
 
   if (currentTip.action === 'setup-cli') {

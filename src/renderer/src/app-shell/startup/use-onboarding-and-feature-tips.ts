@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { onOnboardingReopened } from '../../components/onboarding/show-onboarding-event'
 import { shouldShowOnboarding } from '../../components/onboarding/should-show-onboarding'
 import {
+  botsTipAudience,
   getFeatureTipsAppOpenDecision,
   isCliFeatureTipCompleted
 } from '../../components/feature-tips/feature-tip-startup-gate'
@@ -51,8 +52,7 @@ export function useOnboardingAndFeatureTips() {
   const botsEnabled = useBotsEnabled()
   const needsBotTipCheck =
     onboardingSettled &&
-    botsEnabled &&
-    !isWebClientLocation() &&
+    botsTipAudience(settings, isWebClientLocation(), botsEnabled) &&
     persistedUIReady &&
     onboardingLoaded &&
     !shouldShowOnboarding(onboarding) &&
@@ -140,6 +140,9 @@ export function useOnboardingAndFeatureTips() {
     if (persistedUIReady && settings?.experimentalAppRail === true) {
       appRailIntroDecidedRef.current = true
     }
+    if (activeModal === 'feature-tips') {
+      promptedThisSessionRef.current = true
+    }
     const featureTipsDecision = getFeatureTipsAppOpenDecision({
       activeModal,
       cliInstalled: featureTipCliInstalled,
@@ -159,13 +162,13 @@ export function useOnboardingAndFeatureTips() {
     })
 
     if (featureTipsDecision.kind === 'suppress-for-onboarding') {
-      // Avoid a second education modal during first-run onboarding.
       suppressedByOnboardingThisSessionRef.current = true
       return
     }
 
     if (featureTipsDecision.kind === 'idle') {
       // Decided once, at the first launch moment with no tip due, so it never pops up mid-session.
+      promptedThisSessionRef.current = true
       if (appRailIntroDecidedRef.current) {
         return
       }
@@ -175,7 +178,6 @@ export function useOnboardingAndFeatureTips() {
         !isPairedWebClientWindow() &&
         isAppRailIntroAudience(useAppStore.getState())
       ) {
-        promptedThisSessionRef.current = true
         void openAppRailIntro().catch(console.error)
       }
       return

@@ -1,4 +1,5 @@
 import product from '../../../../../shared/app-lifecycle/identity/loupist-product.json'
+import { LOUPIST_WHATS_NEW_ID } from '../../../../../shared/feature-education/feature-tips'
 import React from 'react'
 import {
   BookOpen,
@@ -9,6 +10,7 @@ import {
   RefreshCw,
   RotateCw,
   School,
+  Sparkles,
   ScrollText
 } from 'lucide-react'
 import { LoupistMark } from '../../icons/LoupistLogo'
@@ -136,6 +138,18 @@ export function HelpMenuItems({
           {t('auto.components.sidebar.SidebarSettingsHelpMenu.4cf5b868d7', 'Send Feedback')}
         </DropdownMenuItem>
       )}
+      <DropdownMenuItem
+        onSelect={() => {
+          appStoreActions.markFeatureTipsSeen([LOUPIST_WHATS_NEW_ID])
+          appStoreActions.openModal('feature-tips', {
+            source: 'help_menu',
+            tipId: LOUPIST_WHATS_NEW_ID
+          })
+        }}
+      >
+        <Sparkles className="size-3.5" />
+        {t('loupist.whatsNew.label', 'What’s new in Loupist')}
+      </DropdownMenuItem>
       {milestones ? <MilestonesMenuItemContent milestones={milestones} /> : null}
       <DropdownMenuItem
         className="whitespace-nowrap"

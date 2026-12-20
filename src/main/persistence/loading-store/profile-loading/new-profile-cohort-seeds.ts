@@ -1,6 +1,7 @@
 import { homedir } from 'node:os'
 import { DEFAULT_ON_STATUS_BAR_FLAGS } from '../../../../shared/status-bar/status-bar-defaults'
 import { NEW_PROFILE_CHAT_UI_LAUNCH_TIP_AUDIENCE } from '../../../../shared/feature-education/chat-ui-launch-tip-audience'
+import { LOUPIST_WHATS_NEW_ID } from '../../../../shared/feature-education/feature-tips'
 import { getDefaultPersistedState } from '../../../../shared/orca-profiles/constants'
 import type { PersistedState } from '../../../../shared/orca-profiles/persisted-state-types'
 import { DEFAULT_EXPERIMENTAL_SETTINGS } from '../../../../shared/settings/default-experimental-settings'
@@ -65,6 +66,7 @@ export const NEW_PROFILE_WORKTREE_CARD_NOTICES = {
 /** Hide change announcements a new user never saw and hold later nudges until onboarding settles. */
 export const NEW_PROFILE_FIRST_RUN_UI_SEEDS = {
   appRailIntroSeen: true,
+  featureTipsSeenIds: [LOUPIST_WHATS_NEW_ID],
   botFollowUpsChangeNoticeSeen: true,
   codexTerminalServerIsolationNoticeSeen: true,
   codexSharedSettingsNoticeSeen: true,

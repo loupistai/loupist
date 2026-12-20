@@ -1,4 +1,8 @@
-import type { FeatureTip, FeatureTipId } from '../../../../shared/feature-education/feature-tips'
+import {
+  LOUPIST_WHATS_NEW_ID,
+  type FeatureTip,
+  type FeatureTipId
+} from '../../../../shared/feature-education/feature-tips'
 import { translate } from '@/i18n/i18n'
 
 const FEATURE_TIP_COPY: Record<
@@ -9,6 +13,15 @@ const FEATURE_TIP_COPY: Record<
     ctaLabel: () => string
   }
 > = {
+  [LOUPIST_WHATS_NEW_ID]: {
+    title: () => translate('bots.templates.teamTitle', 'Build your investment team'),
+    description: () =>
+      translate(
+        'loupist.whatsNew.team',
+        'Choose a bot template for each role. In Home Chat, tell the bot which project and workspace to use.'
+      ),
+    ctaLabel: () => translate('investment.botRules.templates', 'Browse bot templates')
+  },
   'chat-ui-here': {
     title: () => translate('featureTips.chatUiHere.title', 'Chat UI is here'),
     description: () =>

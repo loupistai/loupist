@@ -1,4 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
+import product from '../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { AgentsOrchestrationVisual } from '@/components/feature-wall/agents-orchestration/AgentsOrchestrationVisual'
 import {
   ORCHESTRATION_CLI_COMMAND_LOOP_MS,
@@ -8,10 +9,10 @@ import { usePrefersReducedMotion } from '@/hooks/theme/usePrefersReducedMotion'
 import { useTranslate } from '@/i18n/use-translate'
 
 const CLI_AGENT_COMMANDS = [
-  'orca worktree create --name auth-pr-1',
-  'orca worktree create --name auth-pr-2',
-  'orca orchestration dispatch --task pr1 --to w1',
-  'orca orchestration dispatch --task pr2 --to w2'
+  `${product.slug} worktree create --name auth-pr-1`,
+  `${product.slug} worktree create --name auth-pr-2`,
+  `${product.slug} orchestration dispatch --task pr1 --to w1`,
+  `${product.slug} orchestration dispatch --task pr2 --to w2`
 ]
 
 export function CliFeatureTipVisual(): JSX.Element {

@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { LOUPIST_WHATS_NEW_ID } from '../../../../shared/feature-education/feature-tips'
 import { getDefaultSettings } from '../../../../shared/orca-profiles/constants'
 import { getDefaultOnboardingState } from '../../../../shared/onboarding/onboarding-defaults'
 import { getFeatureTipsAppOpenDecision } from './feature-tip-startup-gate'
@@ -8,7 +9,7 @@ function decide(overrides: { onboardingSettled: boolean; contextualTourActive: b
     activeModal: 'none',
     cliInstalled: false,
     hasBot: true,
-    featureTipsSeenIds: [],
+    featureTipsSeenIds: [LOUPIST_WHATS_NEW_ID],
     featureInteractions: {},
     chatUiLaunchTipVariant: 'none',
     onboarding: { ...getDefaultOnboardingState(), closedAt: 1, outcome: 'completed' },

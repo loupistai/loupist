@@ -1,6 +1,7 @@
 import {
   getCompletedFeatureTipIds,
   getOrderedUnseenFeatureTips,
+  LOUPIST_WHATS_NEW_ID,
   type FeatureTip,
   type FeatureTipId,
   type FeatureTipSeenId
@@ -43,13 +44,20 @@ export function isSessionSearchFeatureTipCompleted(
   return webClient || resolveAiVaultSearchSettings(settings).enabled
 }
 
-/** Bots are on and this client can make one; a paired web client cannot list or create bots. */
+export function canBrowseBotTemplates(
+  settings: FeatureTipSettings | null | undefined,
+  webClient: boolean,
+  botsEnabled?: boolean
+): boolean {
+  return !webClient && (botsEnabled ?? isBotsEnabled(settings))
+}
+
 export function botsTipAudience(
   settings: FeatureTipSettings | null | undefined,
   webClient: boolean,
   botsEnabled?: boolean
 ): boolean {
-  return product.hostedServicesEnabled && !webClient && (botsEnabled ?? isBotsEnabled(settings))
+  return product.hostedServicesEnabled && canBrowseBotTemplates(settings, webClient, botsEnabled)
 }
 
 /** Unseen tips whose feature the user has not already set up, in display order. */
@@ -64,22 +72,26 @@ export function getPendingFeatureTips(args: {
   webClient: boolean
   botsEnabled?: boolean
 }): FeatureTip[] {
+  const completedTipIds = getCompletedFeatureTipIds({
+    cliInstalled: args.cliInstalled,
+    voiceDictationEnabled: args.settings?.voice?.enabled === true,
+    sessionSearchTipCompleted: isSessionSearchFeatureTipCompleted(args.settings, args.webClient),
+    chatUiLaunchTipCompleted:
+      args.webClient ||
+      args.chatUiLaunchTipVariant === 'none' ||
+      // Why: recorded on Chat UI at the launch snapshot, so either still on it or switched back on purpose.
+      args.chatUiLaunchTipVariant === 'chat-ui-on',
+    botsTipCompleted:
+      !botsTipAudience(args.settings, args.webClient, args.botsEnabled) || args.hasBot !== false,
+    featureInteractions: args.featureInteractions
+  })
+  if (!canBrowseBotTemplates(args.settings, args.webClient, args.botsEnabled)) {
+    completedTipIds.add(LOUPIST_WHATS_NEW_ID)
+  }
   return getOrderedUnseenFeatureTips({
     seenTipIds: new Set(args.seenTipIds),
     telemetry: args.settings?.telemetry,
-    completedTipIds: getCompletedFeatureTipIds({
-      cliInstalled: args.cliInstalled,
-      voiceDictationEnabled: args.settings?.voice?.enabled === true,
-      sessionSearchTipCompleted: isSessionSearchFeatureTipCompleted(args.settings, args.webClient),
-      chatUiLaunchTipCompleted:
-        args.webClient ||
-        args.chatUiLaunchTipVariant === 'none' ||
-        // Why: recorded on Chat UI at the launch snapshot, so either still on it or switched back on purpose.
-        args.chatUiLaunchTipVariant === 'chat-ui-on',
-      botsTipCompleted:
-        !botsTipAudience(args.settings, args.webClient, args.botsEnabled) || args.hasBot !== false,
-      featureInteractions: args.featureInteractions
-    })
+    completedTipIds
   })
 }
 
