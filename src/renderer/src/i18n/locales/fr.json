@@ -36377,7 +36377,7 @@
       "label": "Quoi de neuf dans Loupist",
       "linked": "Ouvrez les données du projet lié directement sous la liste des bots.",
       "watchlist": "Dans Liste de suivi, choisissez « Attribuer au bot » pour définir une tâche à chaque ajout d’un titre. Gardez Loupist ouvert pour permettre l’exécution de l’automatisation.",
-      "team": "Choisissez un modèle et un projet pour chaque bot. Vous pourrez aussi sélectionner « Lier un projet » dans la barre latérale plus tard."
+      "team": "Choisissez une équipe de départ pour créer les bots et leur salon partagé en une seule étape. Vous pouvez aussi commencer par un seul bot à partir d’un modèle."
     }
   },
   "investment": {

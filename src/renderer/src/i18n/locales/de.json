@@ -35741,7 +35741,7 @@
       "label": "Neues in Loupist",
       "linked": "Öffne die Daten des verknüpften Projekts direkt unter der Bot-Liste.",
       "watchlist": "Wähle in der Watchlist „Bot zuweisen“, um für jeden neuen Eintrag eine Aufgabe festzulegen. Lass Loupist geöffnet, damit die Automatisierung läuft.",
-      "team": "Wähle für jeden Bot eine Vorlage und ein Projekt aus. Du kannst auch später in der Seitenleiste „Projekt verknüpfen“ wählen."
+      "team": "Wähle ein vorgefertigtes Bot-Team mit gemeinsamem Raum oder eine Vorlage für einen einzelnen Bot."
     }
   },
   "investment": {

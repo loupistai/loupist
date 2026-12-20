@@ -35741,7 +35741,7 @@
       "label": "Loupist’te neler yeni?",
       "linked": "Bağlı projenin verilerini bot listesinin hemen altından açın.",
       "watchlist": "İzleme listesinde her yeni varlık için bir görev belirlemek üzere “Bota ata”yı seçin. Otomasyonun çalışması için Loupist’i açık tutun.",
-      "team": "Her bot için bir şablon ve proje seçin. Daha sonra kenar çubuğunda “Proje bağla”yı da seçebilirsiniz."
+      "team": "Hazır ekiplerden birini seçerek bot ekibini ve ortak odayı tek adımda oluşturun. İsterseniz bir şablondan tek bir bot oluşturarak da başlayabilirsiniz."
     }
   },
   "investment": {
