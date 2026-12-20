@@ -17,7 +17,7 @@ import { admitWork } from './updates/drain'
 import type { desktopPrograms } from './desktop-programs'
 import type { bindChatKnowledge } from './desktop-chat-knowledge'
 
-import { privateBot } from '../../shared/bots/private-investment-bot'
+import { privateBot } from './investment-bot'
 
 export function registerBotRules(
   state: typeof mainProcessState,

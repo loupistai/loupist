@@ -40,16 +40,8 @@ div[data-bot-home-banner] {
   text-overflow: ellipsis;
 }
 
-.native-chat-appearance:has(.pane-title-bar > [data-bot-home-banner]) {
-  container-name: bot-chat-pane;
-}
-
-@container bot-chat-pane (264px < width < 460px) {
-  [data-bot-home-banner]:has([aria-haspopup='menu']) {
-    left: 8px;
-    translate: none;
-    max-width: calc(100% - 6rem);
-  }
+.native-chat-appearance:has(> .pane-title-bar > [data-bot-home-banner]) {
+  container: bot-chat-pane / inline-size;
 }
 
 /* The title bar has 2px padding on either side of its 260px content cutoff. */

@@ -217,7 +217,6 @@ export function applyBotUpdates(bot: Bot, updates: BotHostUpdates): Bot {
     permissionMode,
     launch,
     projectId,
-    researchWorkspace,
     removeMember,
     removeMembers,
     addMembers,
@@ -230,14 +229,6 @@ export function applyBotUpdates(bot: Bot, updates: BotHostUpdates): Bot {
     ...rest
   } = updates
   const next: Bot = { ...bot, ...rest }
-  if (
-    researchWorkspace === null ||
-    (projectId !== undefined && projectId !== (bot.projectId ?? null))
-  ) {
-    delete next.researchWorkspace
-  } else if (researchWorkspace) {
-    next.researchWorkspace = researchWorkspace
-  }
   if (projectId === null) {
     delete next.projectId
   } else if (projectId !== undefined) {

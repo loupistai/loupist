@@ -1,6 +1,5 @@
 // `bots.update`: the owner-only fields refused to anyone else, then the update and what follows it.
 import type { BotUpdateParams } from '../../../../shared/rpc-contract/bots-params'
-import { privateInvestmentBot } from '../../../../shared/bots/private-investment-bot'
 import { ownerOnly } from './bots-caller-gates'
 import { botShareScopedView } from '../../../bots/team-share/bot-share-scoped-view'
 import { dropUnreadBotRequests } from './orchestration/messaging/bot-request-outcome'
@@ -51,7 +50,6 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
     u.removeMembers !== undefined ||
     u.permissionMode !== undefined ||
     u.projectId !== undefined ||
-    u.researchWorkspace !== undefined ||
     u.projectSecretGrants !== undefined
   ) {
     const refusal =
@@ -80,17 +78,6 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
   let projectChanged = false
   const prior: { setup: Pick<Bot, 'agent' | 'launch'> | null } = { setup: null }
   const bot = await context.runtime.bots.update(params.botId, (current) => {
-    if (
-      u.researchWorkspace !== undefined &&
-      (context.plugin ||
-        context.pairedDeviceId ||
-        context.orchestrationCaller ||
-        !privateInvestmentBot(current))
-    ) {
-      throw new InvalidArgumentError(
-        'Only the owner can assign a private investment bot to a research workspace.'
-      )
-    }
     prior.setup = { agent: current.agent, ...(current.launch ? { launch: current.launch } : {}) }
     const normalized = normalizeBotProjectUpdate(current.projectId, params.updates)
     projectChanged =

@@ -5,7 +5,7 @@ const InvestmentSidebar = lazyWithRetry(() => import('./InvestmentSidebar'))
 
 export function InvestmentSidebarSlot(props: ComponentProps<typeof InvestmentSidebar>) {
   return (
-    <Suspense fallback={props.children?.(props.onOpen, true)}>
+    <Suspense fallback={null}>
       <InvestmentSidebar {...props} />
     </Suspense>
   )

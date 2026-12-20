@@ -326,7 +326,7 @@
       "unreadTab": "Okunmamış sekme"
     },
     "botsSplit": {
-      "resize": "Araştırma ve Ekibim bölümlerini yeniden boyutlandır"
+      "resize": "Botlar ve projeler bölümlerini yeniden boyutlandır"
     },
     "projectsSection": {
       "collapse": "{{title}} bölümünü daralt",
@@ -32024,12 +32024,12 @@
       "scrollLeft": "Sola kaydır · {{amount}} gizli",
       "scrollRight": "Sağa kaydır · {{amount}} gizli",
       "startFromScratch": "Sıfırdan başla",
-      "title": "Ekibim",
+      "title": "Bots",
       "newBot": "Yeni bot",
       "emptyCardTitle": "Yapay zekâ takım arkadaşınız",
       "emptySkip": "Atla",
-      "expand": "Ekibim bölümünü genişlet",
-      "collapse": "Ekibim bölümünü daralt",
+      "expand": "Bots’u genişlet",
+      "collapse": "Bots’u daralt",
       "summary": "{{action}}: {{total}} bot; {{attention}} bot sizden işlem bekliyor, {{unread}} okunmamış, {{working}} bot çalışıyor",
       "new": "Yeni bot veya grup",
       "expandAll": "Tüm botları genişlet",
@@ -35361,12 +35361,6 @@
     "viewOptions": "Görünüm seçenekleri",
     "data": {
       "discard": "Vazgeç"
-    },
-    "tree": {
-      "workspacePrefix": "Bot çalışma alanı · {{name}}"
-    },
-    "sidebar": {
-      "research": "Araştırma"
     }
   },
   "wslRuntimeRetired": {

@@ -80,7 +80,7 @@
   },
   "sidebar": {
     "botsSplit": {
-      "resize": "Größe von Recherche und Mein Team ändern"
+      "resize": "Höhe der Abschnitte für Bots und Projekte ändern"
     },
     "projectsSection": {
       "collapse": "{{title}} zuklappen",
@@ -32034,13 +32034,13 @@
     "section": {
       "scrollLeft": "Nach links scrollen · {{amount}} ausgeblendet",
       "scrollRight": "Nach rechts scrollen · {{amount}} ausgeblendet",
-      "title": "Mein Team",
+      "title": "Bots",
       "newBot": "Neuer Bot",
       "startFromScratch": "Ohne Vorlage starten",
       "emptyCardTitle": "Dein KI-Teammitglied",
       "emptySkip": "Überspringen",
-      "expand": "Mein Team einblenden",
-      "collapse": "Mein Team ausblenden",
+      "expand": "Bots ausklappen",
+      "collapse": "Bots einklappen",
       "summary": "{{action}}, Bots insgesamt: {{total}}, Hilfe nötig: {{attention}}, ungelesen: {{unread}}, in Arbeit: {{working}}",
       "new": "Neuer Bot oder neue Gruppe",
       "expandAll": "Alle Bots ausklappen",
@@ -35358,12 +35358,6 @@
     "viewOptions": "Ansichtsoptionen",
     "data": {
       "discard": "Verwerfen"
-    },
-    "tree": {
-      "workspacePrefix": "Bot-Arbeitsbereich · {{name}}"
-    },
-    "sidebar": {
-      "research": "Recherche"
     }
   },
   "wslRuntimeRetired": {

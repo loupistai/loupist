@@ -245,8 +245,8 @@ export function SidebarBotsSection({
     }
   }
   const collapseLabel = collapsed
-    ? t('bots.section.expand', 'Expand My Team')
-    : t('bots.section.collapse', 'Collapse My Team')
+    ? t('bots.section.expand', 'Expand Bots')
+    : t('bots.section.collapse', 'Collapse Bots')
 
   return (
     // The sidebar's SidebarBotsSplit owns this section's height cap.

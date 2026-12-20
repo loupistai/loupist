@@ -121,7 +121,7 @@ export function updatePersistedUI(
     sanitizedUpdates.visibleWorkspaceHostIds !== undefined
       ? normalizeVisibleExecutionHostIds(sanitizedUpdates.visibleWorkspaceHostIds)
       : (previousUI.visibleWorkspaceHostIds ?? null)
-  const nextUI: PersistedState['ui'] = {
+  const nextUI = {
     ...currentUI,
     ...durableUpdates,
     ...(durableUpdates.statusBarItems !== undefined ? DEFAULT_ON_STATUS_BAR_FLAGS : {}),
@@ -166,11 +166,8 @@ export function updatePersistedUI(
           ? sanitizedUpdates.sidebarBotsHeight
           : operations.state.ui?.sidebarBotsHeight
       ) ?? undefined,
-    sidebarProjectsFirst: sanitizedUpdates.sidebarProjectsFirst ?? previousUI.sidebarProjectsFirst,
-    sidebarFirstSection:
-      (sanitizedUpdates.sidebarProjectsFirst ?? previousUI.sidebarProjectsFirst)
-        ? 'research'
-        : 'team',
+    sidebarProjectsFirst:
+      (sanitizedUpdates.sidebarProjectsFirst ?? operations.state.ui?.sidebarProjectsFirst) === true,
     syncTaskStatusFromWorkspaceBoard:
       sanitizedUpdates.syncTaskStatusFromWorkspaceBoard !== undefined
         ? sanitizedUpdates.syncTaskStatusFromWorkspaceBoard === true

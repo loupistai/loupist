@@ -49,6 +49,7 @@ import { PROJECTS_SECTION_GROUP_KEY } from '../../../../shared/sidebar-list/sect
 import { selectSidebarBotsShown } from './worktree-list/navigation/sidebar-keyboard-cycle-state'
 import { selectActivityInboxEnabled } from '@/lib/activity-center-enabled'
 import { StartupWorktreeRefreshStatus } from './worktree-list/listing/StartupWorktreeRefreshStatus'
+import { WorktreeCardsIntroNotice } from './workspace-card/template/WorktreeCardsIntroNotice'
 import {
   selectRailPageHidesWorkspaceList,
   selectWorkspaceListOpen,
@@ -112,7 +113,9 @@ function Sidebar({
   const activityInbox = useAppStore((s) => !setScoped && selectActivityInboxEnabled(s))
   const agentDashboardDrawerOpen = useAppStoreKey('agentDashboardDrawerOpen')
   const agentReadFilter = useAppStoreKey('agentsReadFilter')
+  const setAgentReadFilter = appStoreActions.setAgentsReadFilter
   const agentGroupBy = useAppStoreKey('agentsGroupBy')
+  const setAgentGroupBy = appStoreActions.setAgentsGroupBy
   const [agentQuery, setAgentQuery] = React.useState('')
   const [agentOptionsTarget, setAgentOptionsTarget] = React.useState<HTMLDivElement | null>(null)
   const [activityCountTarget, setActivityCountTarget] = React.useState<HTMLSpanElement | null>(null)
@@ -197,6 +200,7 @@ function Sidebar({
 
   useWorkspaceRevealBodyRedirect(sidebarOpen && sidebarBody === 'agents')
   const projectsFirst = useAppStoreKey('sidebarProjectsFirst')
+  const setProjectsFirst = appStoreActions.setSidebarProjectsFirst
   const sidebarSectionDragSensors = useSidebarSectionDragSensors()
   // One reading with the workspace shortcut, which must know a Projects fold applies before Bots mounts.
   const botsShown = useAppStore((s) => !setScoped && selectSidebarBotsShown(s))
@@ -254,9 +258,9 @@ function Sidebar({
               inbox={activityInbox}
               active={sidebarBody === 'agents'}
               readFilter={agentReadFilter}
-              setReadFilter={appStoreActions.setAgentsReadFilter}
+              setReadFilter={setAgentReadFilter}
               groupBy={agentGroupBy}
-              setGroupBy={appStoreActions.setAgentsGroupBy}
+              setGroupBy={setAgentGroupBy}
               query={agentQuery}
               setQuery={setAgentQuery}
               optionsTarget={agentOptionsTarget}
@@ -275,33 +279,29 @@ function Sidebar({
               <LocalGitToolchainScanBanner />
               <WslSidebarAskSlot />
               <StartupWorktreeRefreshStatus />
+              <WorktreeCardsIntroNotice />
             </>
           )}
           <SidebarProjectsListSlot botsShown={botsShown} collapsed={projectsCollapsed}>
-            <InvestmentSidebarSlot
-              kind="project"
-              onOpen={closeWorkspaceBoard}
-              showList={projectScoped || workspaceBoardOpen}
-            >
-              {(onSelect, listVisible) => (
-                <WorktreeList
-                  scrollOffsetRef={worktreeScrollOffsetRef}
-                  scrollAnchorRef={worktreeScrollAnchorRef}
-                  workspaceBoardOpen={workspaceBoardOpen}
-                  onWorktreeCardClick={onSelect}
-                  // Omitted callbacks fall back to the no-op that turns the drag-to-board preview off.
-                  {...(workspaceBoardAvailable
-                    ? {
-                        onWorkspaceBoardDragPreviewStart: previewWorkspaceBoardFromDrag,
-                        onWorkspaceBoardDragPreviewCommit: solidifyWorkspaceBoardFromDrag,
-                        onWorkspaceBoardDragPreviewCancel: cancelWorkspaceBoardDragPreview
-                      }
-                    : {})}
-                  projectsCollapseTarget={listVisible ? projectsCollapseTarget : null}
-                />
-              )}
-            </InvestmentSidebarSlot>
+            <WorktreeList
+              scrollOffsetRef={worktreeScrollOffsetRef}
+              scrollAnchorRef={worktreeScrollAnchorRef}
+              workspaceBoardOpen={workspaceBoardOpen}
+              onWorktreeCardClick={closeWorkspaceBoard}
+              // Omitted callbacks fall back to the no-op that turns the drag-to-board preview off.
+              {...(workspaceBoardAvailable
+                ? {
+                    onWorkspaceBoardDragPreviewStart: previewWorkspaceBoardFromDrag,
+                    onWorkspaceBoardDragPreviewCommit: solidifyWorkspaceBoardFromDrag,
+                    onWorkspaceBoardDragPreviewCancel: cancelWorkspaceBoardDragPreview
+                  }
+                : {})}
+              projectsCollapseTarget={projectsCollapseTarget}
+            />
           </SidebarProjectsListSlot>
+          {!projectsCollapsed && (
+            <InvestmentSidebarSlot kind="project" onOpen={closeWorkspaceBoard} />
+          )}
           {projectsCollapsed || projectScoped ? null : <WslMovedProjectsSection />}
           {projectsCollapsed || projectScoped ? null : <HiddenProjectsSection />}
         </>
@@ -335,7 +335,7 @@ function Sidebar({
                 collisionDetection={pointerWithin}
                 onDragEnd={({ active, over }) => {
                   if (botsShown && over && active.id !== over.id) {
-                    appStoreActions.setSidebarProjectsFirst(!projectsFirst)
+                    setProjectsFirst(!projectsFirst)
                   }
                 }}
               >

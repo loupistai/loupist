@@ -61,7 +61,7 @@ export function BotSidebarSectionHeader({
   const t = useTranslate()
   return (
     <SidebarSectionHeader
-      title={t('bots.section.title', 'My Team')}
+      title={t('bots.section.title', 'Bots')}
       sectionId="bots"
       reorderable={!windowScoped && reorderable}
       flushTop={windowScoped}

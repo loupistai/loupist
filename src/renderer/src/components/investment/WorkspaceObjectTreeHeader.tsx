@@ -26,7 +26,6 @@ import type { SidebarTreePrefs } from './investment-view-prefs'
 import { defaultChartRef, type WorkspaceObjectRef } from './workspace-object-ref'
 
 export function WorkspaceObjectTreeHeader({
-  switcher,
   scopeTitle,
   setupLabel,
   treeOpen,
@@ -35,7 +34,6 @@ export function WorkspaceObjectTreeHeader({
   setTreePrefs,
   onOpenRef
 }: {
-  switcher?: React.ReactNode
   scopeTitle: string
   setupLabel: string
   treeOpen: boolean
@@ -51,25 +49,23 @@ export function WorkspaceObjectTreeHeader({
 
   return (
     <div className="mb-1 flex items-center justify-between gap-1 px-1">
-      {switcher ?? (
-        <button
-          type="button"
-          onClick={onToggleTreeOpen}
-          aria-expanded={treeOpen}
-          className="flex min-w-0 flex-1 items-center gap-1 rounded px-0.5 py-0.5 text-left hover:bg-worktree-sidebar-accent/50"
-        >
-          <ChevronRight
-            className={cn(
-              'size-3 shrink-0 text-worktree-sidebar-foreground/55 transition-transform',
-              treeOpen && 'rotate-90'
-            )}
-          />
-          <span className="min-w-0 truncate text-xs font-medium text-worktree-sidebar-foreground/70">
-            {t('investment.tree.workspacePrefix', 'Bot workspace · {{name}}', { name: scopeTitle })}
-          </span>
-        </button>
-      )}
-      <div className={cn('flex shrink-0 items-center gap-0.5', !treeOpen && 'hidden')}>
+      <button
+        type="button"
+        onClick={onToggleTreeOpen}
+        aria-expanded={treeOpen}
+        className="flex min-w-0 flex-1 items-center gap-1 rounded px-0.5 py-0.5 text-left hover:bg-worktree-sidebar-accent/50"
+      >
+        <ChevronRight
+          className={cn(
+            'size-3 shrink-0 text-worktree-sidebar-foreground/55 transition-transform',
+            treeOpen && 'rotate-90'
+          )}
+        />
+        <span className="min-w-0 truncate text-xs font-medium text-worktree-sidebar-foreground/70">
+          {t('investment.tree.workspacePrefix', 'Workspace')} · {scopeTitle}
+        </span>
+      </button>
+      <div className="flex shrink-0 items-center gap-0.5">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button

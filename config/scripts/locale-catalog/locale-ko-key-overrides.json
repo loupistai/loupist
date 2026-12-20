@@ -5652,7 +5652,7 @@
     "ko": "이 워크스페이스"
   },
   "investment.tree.workspacePrefix": {
-    "ko": "봇 전용 공간 · {{name}}"
+    "ko": "워크스페이스"
   },
   "investment.chart.openFailed": {
     "ko": "리서치 워크스페이스를 열 수 없습니다. 다시 시도해 주세요."
@@ -6246,13 +6246,13 @@
     "ko": "봇"
   },
   "bots.section.title": {
-    "ko": "내 투자팀"
+    "ko": "봇"
   },
   "bots.section.expand": {
-    "ko": "내 투자팀 펼치기"
+    "ko": "봇 목록 펼치기"
   },
   "bots.section.collapse": {
-    "ko": "내 투자팀 접기"
+    "ko": "봇 목록 접기"
   },
   "bots.errors.folderNotOwned": {
     "ko": "이 봇의 폴더를 확인하지 못했습니다."
