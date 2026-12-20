@@ -1,5 +1,37 @@
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import { resolveUpdateChannel } from './policy'
+import { requireWritableMacBundle, resolveUpdateChannel } from './policy'
+
+it.skipIf(process.platform === 'win32')(
+  'requires a canonical installed Mac bundle at submission',
+  async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'loupist-mac-policy-')))
+    const exe = (bundle: string) => join(bundle, 'Contents', 'MacOS', 'Loupist')
+    try {
+      const bundle = join(root, 'Loupist.app')
+      const linked = join(root, 'linked', 'Loupist.app')
+      const translocated = join(root, 'AppTranslocation', 'random', 'Loupist.app')
+      await mkdir(bundle)
+      await mkdir(join(root, 'linked'))
+      await symlink(bundle, linked)
+      await mkdir(translocated, { recursive: true })
+      expect(await requireWritableMacBundle(exe(bundle))).toBe(bundle)
+      for (const path of [
+        exe(linked),
+        exe(translocated),
+        exe('/Volumes/Loupist/Loupist.app'),
+        join(bundle, 'Contents', 'Helpers', 'Loupist'),
+        join(bundle, 'Contents', 'MacOS', 'Other')
+      ]) {
+        await expect(requireWritableMacBundle(path)).rejects.toThrow('Invalid Loupist bundle path')
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+)
 
 const marker = { version: '0.3.2', commit: '9'.repeat(40), channel: 'nsis' }
 const host: Parameters<typeof resolveUpdateChannel>[0] = {

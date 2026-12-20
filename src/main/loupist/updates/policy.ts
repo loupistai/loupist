@@ -84,7 +84,7 @@ export async function resolveUpdateChannel(host: Host): Promise<Channel> {
   return 'disabled'
 }
 
-async function verifyMacHost(exe: string): Promise<boolean> {
+export async function requireWritableMacBundle(exe: string): Promise<string> {
   const bundle = dirname(dirname(dirname(exe)))
   if (
     exe !== join(bundle, 'Contents', 'MacOS', 'Loupist') ||
@@ -93,9 +93,14 @@ async function verifyMacHost(exe: string): Promise<boolean> {
     bundle.startsWith('/Volumes/') ||
     (await realpath(bundle)) !== bundle
   ) {
-    return false
+    throw new Error('Invalid Loupist bundle path')
   }
   await Promise.all([access(bundle, constants.W_OK), access(dirname(bundle), constants.W_OK)])
+  return bundle
+}
+
+async function verifyMacHost(exe: string): Promise<boolean> {
+  const bundle = await requireWritableMacBundle(exe)
   const { runProcess } = await import('@orca/process-host')
   const requirement =
     '=identifier "ai.loupist.desktop" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = FX2J28HNK6'
