@@ -43,6 +43,23 @@ it('allows one self-reference only with a literal counterparty and matching sour
   expect(validateWorldProposal(fact)).toEqual(fact)
 })
 
+it('distinguishes a fab identifier from a multiple when validating an edge', () => {
+  const source = 'M15X will increase HBM4 production.'
+  const fact = {
+    from: 'M15X',
+    relation: 'produces',
+    to: 'HBM4',
+    title: 'SK hynix',
+    source,
+    start: 0,
+    end: source.length
+  }
+  expect(validateWorldProposal(fact)).toEqual(fact)
+  expect(() =>
+    validateWorldProposal({ ...fact, from: '15x', source: source.replace('M15X', '15x ') })
+  ).toThrow(/measurement/)
+})
+
 it('bounds World labels in UTF-8 bytes including the last CJK scalar', () => {
   const cjk = '가'.repeat(85)
   expect(label.parse(cjk)).toBe(cjk)

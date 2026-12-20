@@ -207,24 +207,40 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function worldPayload(data: string) {
+  const payload = /^<<<UNTRUSTED_WORLD_DATA>>>\n([^\n]+)\n<<<END_UNTRUSTED_WORLD_DATA>>>$/.exec(
+    data
+  )
+  if (!payload) {
+    return
+  }
+  try {
+    const parsed: unknown = JSON.parse(payload[1])
+    return isRecord(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function mergeWorldHits(hits: string[], cap: number) {
+  const unique = new Map<string, string>()
+  for (const hit of hits) {
+    const id = worldPayload(hit)?.revisionId
+    const key = typeof id === 'string' && /^[a-f0-9]{64}$/.test(id) ? id : hit
+    if (!unique.has(key)) {
+      unique.set(key, hit)
+    }
+  }
+  return { hits: [...unique.values()].slice(0, cap), truncated: unique.size > cap }
+}
+
 export function worldExpansionTerms(hits: string[], query: string): string[] {
   const excluded = normTerm(query)
   const seen = new Set<string>([excluded])
   const terms: string[] = []
   for (const data of hits) {
-    const payload = /^<<<UNTRUSTED_WORLD_DATA>>>\n([^\n]+)\n<<<END_UNTRUSTED_WORLD_DATA>>>$/.exec(
-      data
-    )
-    if (!payload) {
-      continue
-    }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(payload[1])
-    } catch {
-      continue
-    }
-    if (!isRecord(parsed)) {
+    const parsed = worldPayload(data)
+    if (!parsed) {
       continue
     }
     for (const field of ['from', 'subject', 'entity', 'ticker', 'to']) {
@@ -259,18 +275,11 @@ export function evidenceLinks(hits: string[], pages: Excerpt[]) {
     historical: z.literal(false).optional()
   })
   for (const data of hits) {
-    const payload = /^<<<UNTRUSTED_WORLD_DATA>>>\n([^\n]+)\n<<<END_UNTRUSTED_WORLD_DATA>>>$/.exec(
-      data
-    )
-    if (!payload) {
+    const decoded = passage.safeParse(worldPayload(data))
+    if (!decoded.success) {
       continue
     }
-    let hit: z.infer<typeof passage>
-    try {
-      hit = passage.parse(JSON.parse(payload[1]))
-    } catch {
-      continue
-    }
+    const hit = decoded.data
     // Escaped fence markers are ambiguous in Lens quotes.
     if (hit.excerpt.includes('\\u003c\\u003c\\u003c')) {
       continue

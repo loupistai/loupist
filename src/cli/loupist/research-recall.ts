@@ -9,6 +9,7 @@ import {
   excerptBody,
   groupLensCitations,
   lensExpansionTerms,
+  mergeWorldHits,
   worldExpansionTerms,
   type Excerpt,
   type PageRef
@@ -208,26 +209,18 @@ export async function recallResearch(
         const extras = await Promise.all(
           terms.map((term) => available(recallWorld(client, selector, term, brief)))
         )
-        const seen = new Set(world.hits)
-        const merged = [...world.hits]
-        let truncated = world.truncated
-        for (const extra of extras) {
-          if (!('hits' in extra)) {
-            continue
-          }
-          truncated ||= extra.truncated
-          for (const hit of extra.hits) {
-            if (!seen.has(hit) && merged.length < cap) {
-              seen.add(hit)
-              merged.push(hit)
-            }
-          }
-        }
+        const merged = mergeWorldHits(
+          [...world.hits, ...extras.flatMap((extra) => ('hits' in extra ? extra.hits : []))],
+          cap
+        )
         world = {
-          hits: merged,
-          ...(!merged.length && { status: 'no_accessible_matches' }),
+          hits: merged.hits,
+          ...(!merged.hits.length && { status: 'no_accessible_matches' }),
           timeBasis: world.timeBasis,
-          truncated
+          truncated:
+            merged.truncated ||
+            world.truncated ||
+            extras.some((extra) => 'truncated' in extra && extra.truncated)
         }
       }
     } else if (lens.pages.length === 0 && world.hits.length > 0) {

@@ -74,9 +74,10 @@ pub(crate) fn quantity_label(name: &str) -> bool {
         return false;
     }
     if name == "3m"
-        || name
-            .strip_prefix(['b', 'k', 'm'])
-            .is_some_and(|code| code.bytes().all(|b| b.is_ascii_digit()))
+        || name.strip_prefix(['b', 'k', 'm']).is_some_and(|code| {
+            let digits = code.strip_suffix('x').unwrap_or(code);
+            !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+        })
         || (name.bytes().all(|b| b.is_ascii_digit())
             && ((name.starts_with('0') && (4..=6).contains(&name.len()))
                 || super::resolve::known_ticker(name)))

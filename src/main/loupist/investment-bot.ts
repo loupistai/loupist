@@ -31,7 +31,7 @@ export async function investmentBotNote(
             : locale
         )
       ]
-    return `[Loupist investment team] Introduce this first mission in ${language}: ${botTemplate(bot.templateId)?.firstChat} Ask only for the investment input you need. No setup questions, tools or changes.`
+    return `[Loupist investment team] Reply in ${language} with one short greeting ending in a question about the investment input for this mission: ${botTemplate(bot.templateId)?.firstChat} No project or setup questions, placeholder text, tools or changes.`
   }
   const direct =
     home &&
@@ -60,6 +60,8 @@ export async function investmentBotNote(
     knowledge?.rules && researchRules(knowledge.rules),
     !knowledge &&
       'No linked Knowledge authorized for this turn. Do not access World or Lens or apply prior My Rules.',
+    direct &&
+      'Start with the smallest verifiable result within 60 seconds. Never ask which project to use. Return only confirmed links. After the result, offer at most one missing connection that would close a specific gap. Ask before scheduling work.',
     direct &&
       label &&
       'Bot-Direct: Handle requested Watchlist changes, portfolio updates and chart open/load/stream directly. For portfolio delete or undo, check the current version and include --expected-revision. Do not delegate these or World and Lens saves. Only use World model extraction for public passages when configured.',

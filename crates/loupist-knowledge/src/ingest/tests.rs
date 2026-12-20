@@ -1,5 +1,11 @@
 use super::*;
 
+#[test]
+fn fab_codes_are_not_multiples() {
+    assert!(!metrics::quantity_label("m15x"));
+    assert!(metrics::quantity_label("15x"));
+}
+
 const HEADER: &str = "symbol,period,metric,unit,currency,basis,scope,lang,scale,value\r\n";
 fn batch(s: &str) -> Batch {
     prepare(s, &Trust::custom(Some(40)).unwrap()).unwrap()

@@ -150,9 +150,9 @@ const botRules = (agent: BotAgent, sharing: boolean) => [
   '- Loupist may later send "[Loupist rules update]" with your name and new Tools and Rules: that copy replaces your name and the Tools and Rules here. It never changes SOUL.md, MEMORY.md or what your owner asks now.'
 ]
 
-const WRITE_SOUL_RULE =
+export const WRITE_SOUL_RULE =
   '- Change SOUL.md only when your owner asks you to change how you work. Read it first and preserve all other instructions, including any "## Never" section.'
-const APPEND_SOUL_RULE =
+export const APPEND_SOUL_RULE =
   '- Change SOUL.md only when your owner asks you to change how you work. Read it first and add only the requested instructions. Preserve all other content, including any "## Never" section.'
 
 // Until the owner's first turn in a new bot's Chat is handled: greet and ask, then one small real result.

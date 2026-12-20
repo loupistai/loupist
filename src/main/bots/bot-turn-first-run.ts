@@ -3,7 +3,12 @@ import { join } from 'node:path'
 import { isStarterSoul } from '../../shared/bot-soul'
 import { isProposalSoul } from '../../shared/bots/bot-proposal'
 import type { BotHomeFilesystem } from './bot-home'
-import { BOT_APPEND_FIRST_RUN_RULES, BOT_FIRST_RUN_RULES } from './bot-preamble'
+import {
+  APPEND_SOUL_RULE,
+  BOT_APPEND_FIRST_RUN_RULES,
+  BOT_FIRST_RUN_RULES,
+  WRITE_SOUL_RULE
+} from './bot-preamble'
 import type { BotFirstRun } from './bot-turn-context-types'
 import type { BotTurnGiven } from './bot-turn-given'
 
@@ -13,7 +18,8 @@ export async function botTurnFirstRunRules(
   firstRun: Pick<BotFirstRun, 'active'>,
   sessionId: string,
   entry: Pick<BotTurnGiven, 'botId' | 'folder'>,
-  soul: string | null
+  soul: string | null,
+  hasRoleNote = false
 ): Promise<string | null> {
   if (!firstRun.active(entry.botId, sessionId)) {
     return null
@@ -22,5 +28,8 @@ export async function botTurnFirstRunRules(
     soul === null
       ? (await fs.fileMissing?.(join(entry.folder, 'SOUL.md'))) === true
       : isStarterSoul(soul) || isProposalSoul(soul)
+  if (hasRoleNote) {
+    return fresh ? WRITE_SOUL_RULE : APPEND_SOUL_RULE
+  }
   return fresh ? BOT_FIRST_RUN_RULES : BOT_APPEND_FIRST_RUN_RULES
 }

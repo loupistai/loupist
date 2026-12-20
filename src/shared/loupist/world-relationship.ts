@@ -38,7 +38,7 @@ function entity(name: string) {
   }
   if (
     name === '3m' ||
-    /^[bkm]\d+$/.test(name) ||
+    /^[bkm]\d+x?$/.test(name) ||
     /^0\d{3,5}$/.test(name) ||
     numericTickers.has(name)
   ) {

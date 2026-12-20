@@ -165,6 +165,14 @@ export function BotStarterDesksStrip({
           ) : (
             <p>{t('bots.desk.project', 'Open a local project to create a desk.')}</p>
           )}
+          {project && menu.model.state === 'settled' && !menu.choices.length && (
+            <p className="text-muted-foreground">
+              {t(
+                'bots.new.validation.noAgentsAvailable',
+                'Set up a chat agent in Settings → Agents, or sign in under Settings → Accounts.'
+              )}
+            </p>
+          )}
           {error !== undefined && (
             <p role="alert" className="text-destructive">
               {error instanceof Error &&
