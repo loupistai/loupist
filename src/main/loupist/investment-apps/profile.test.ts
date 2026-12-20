@@ -241,7 +241,9 @@ it('redacts connection and keyring failures and leaves the previous credential i
     }
   })
   await expect(registerProfile(replace)).rejects.toMatchObject({ message: 'INVESTMENT_KEYRING' })
-  expect(readFileSync(path)).toEqual(before)
+  const after = readFileSync(path)
+  expect(after.length).toBe(before.length)
+  expect(after.equals(before)).toBe(true)
 })
 
 it('bot registration defaults to no workspace access and refuses unsealable values', async () => {
