@@ -1,3 +1,4 @@
+import { isHostLocalEventSource } from '../../../../../shared/automation-signals'
 import type { Automation } from '../../../../../shared/automations/automation-definition'
 import type { AutomationRun } from '../../../../../shared/automations/history/automation-run'
 import { translate } from '@/i18n/i18n'
@@ -66,7 +67,7 @@ export function canRerunAutomationRun({
     automation.once ||
     !run.definitionHash ||
     run.signalId ||
-    run.event?.source === 'loupist' ||
+    isHostLocalEventSource(run.event?.source) ||
     run.unconfirmed ||
     run.launchedAt != null ||
     run.dispatchedAt != null ||

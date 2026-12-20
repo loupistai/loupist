@@ -6,8 +6,13 @@ import { isSignalTrigger } from '../../shared/automation-event-triggers'
 import type { Bot } from '../../shared/bot-types'
 import type { mainProcessState } from '../startup/main-process-state'
 import { key, requireThat } from './contract'
-import { canReceive, registerBotEvents, sourceBinding, type BotEvent } from './bot-events'
-import { chartScope } from './investment-storage'
+import {
+  canReceive,
+  registerBotEvents,
+  sourceBindings,
+  type BotEvent,
+  type Delivery
+} from './bot-events'
 import { admitWork, draining } from './updates/drain'
 import { isProgramBackground } from './program-mode'
 import type { Access } from './workspace-access'
@@ -21,12 +26,24 @@ const notice = {
   portfolio: 'A new holding was added to the linked portfolio.'
 }
 
-export function createBotDelivery(
-  state: typeof mainProcessState,
-  access: (selector: string) => Promise<Access>,
-  knowledge: (a: Access, bot: Bot) => Promise<() => boolean>,
+type DeliveryRuntime = Pick<
+  NonNullable<typeof mainProcessState.core.runtime>,
+  'runAutomationForEvent' | 'updateAutomation'
+>
+type DeliveryHost = Pick<typeof mainProcessState, 'isQuitting' | 'store'> & {
+  core: {
+    runtime?: DeliveryRuntime | null
+    automations?: { wakeGate: { settled: () => boolean } } | null
+  }
+}
+type SignalRoom = Pick<Access, 'workspace' | 'project' | 'instance' | 'cwd' | 'owner' | 'current'>
+
+export function createBotDelivery<Room extends SignalRoom>(
+  state: DeliveryHost,
+  access: (selector: string) => Promise<Room>,
+  knowledge: (a: Room, bot: Bot) => Promise<() => boolean>,
   eligible: (bot: Bot) => boolean,
-  fingerprint: (a: Access, target: string) => Promise<string | undefined>
+  fingerprint: (a: Room, target: string) => Promise<string | undefined>
 ) {
   const { store } = state
   const runtime = state.core.runtime
@@ -43,15 +60,12 @@ export function createBotDelivery(
     state.core.automations?.wakeGate.settled() === true
   let starts: number[] = []
   let pending = 0
-  const deliver = async (input: BotEvent) => {
+  const deliver = async (input: BotEvent): Promise<Delivery> => {
     const a = await access(`id:${input.workspace}`)
     if (!a.current() || a.workspace !== input.workspace || !input.current()) {
-      return false
+      return 'unavailable'
     }
-    const scope = chartScope(a.project, a.workspace, a.instance, a.cwd)
-    const projectWide = input.kind === 'watchlist'
-    const binding = sourceBinding(projectWide ? a.project : scope, input)
-    const legacy = projectWide && !input.projectOnly ? sourceBinding(scope, input) : undefined
+    const { binding, legacy } = sourceBindings(a, input)
     // Count an incoming change once, even when several independent automation lanes accept it.
     let admitted: boolean | undefined
     let digest: Promise<string | undefined> | undefined
@@ -67,7 +81,7 @@ export function createBotDelivery(
     }
     const results = await Promise.allSettled(
       store.listAutomations().map(async (automation) => {
-        const rule = canReceive(automation, binding, input, legacy)
+        const rule = canReceive(automation, binding, input, input.projectOnly ? undefined : legacy)
         if (!rule || !automation.bot) {
           return false
         }
@@ -135,16 +149,16 @@ export function createBotDelivery(
                   'The previous chart signal is still running or was received less than five minutes ago.'
               }
             }
-            if (!reserveChange(now)) {
-              return {
-                refused: true,
-                reason: 'Eight changes have already triggered bots in the last minute.'
-              }
-            }
             if (input.kind === 'program') {
               digest ??= fingerprint(a, input.target).catch(() => undefined)
               if (!rule.digest || (await digest) !== rule.digest || !current()) {
                 return { refused: true }
+              }
+            }
+            if (!reserveChange(Date.now())) {
+              return {
+                refused: true,
+                reason: 'Eight changes have already triggered bots in the last minute.'
               }
             }
             return { event, runId: randomUUID() }
@@ -164,7 +178,12 @@ export function createBotDelivery(
     if (results.some((result) => result.status === 'rejected')) {
       console.warn('[Loupist] Could not deliver a bot event to every recipient.')
     }
+    if (admitted === false) {
+      return 'limited'
+    }
     return results.some((result) => result.status === 'fulfilled' && result.value)
+      ? 'recorded'
+      : 'unavailable'
   }
   const unregister = registerBotEvents({
     interested: (workspace, kind, project) =>
@@ -178,14 +197,14 @@ export function createBotDelivery(
         return (
           !origin ||
           (origin.kind === kind &&
-            (kind === 'watchlist'
+            (origin.project !== undefined
               ? !project || origin.project === project
               : origin.workspace === workspace))
         )
       }),
     async deliver(input) {
       if (!ready() || !input.current() || pending >= 32) {
-        return false
+        return 'unavailable'
       }
       pending++
       try {

@@ -1,30 +1,21 @@
+import { workspaceSessionCheck } from './workspace-session-check'
 import type { LensHost } from './lens-wiki/service'
 import { randomUUID } from 'node:crypto'
 import { key, requireThat } from './contract'
 import { watchlistScope } from './investment-storage'
 import { resolveWatchOwner } from './watchlist-owner'
-import { investmentCaller, marketReader, type MarketReader } from './bot-market-read'
+import {
+  investmentCaller,
+  marketReader,
+  type MarketReader,
+  type RoomAction
+} from './bot-market-read'
 import { workspaceKnowledgeClient, type WorldContext } from './desktop-knowledge-graph'
 import { configurationLifetime } from './world/publisher'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
 import { readStoreInstallationId } from '../runtime/hosts/platform-probe/host-descriptor'
 import type { mainProcessState } from '../startup/main-process-state'
 import type { RpcContext } from '../runtime/rpc/core'
-import { actsForOwner } from '../../shared/bots/bot-acts-for'
-import { isBotGroupMemberSession } from '../../shared/bots/bot-group'
-import type { OrcaSessionId } from '../../shared/agent-session/identity/orca-session-address'
-import { botOfSession } from '../bots/bot-session-tabs'
-import { privateBot } from './investment-bot'
-import type { OrcaRuntimeService } from '../runtime/orca-runtime'
-import { isPeerCoordinatorAddress } from '../runtime/orchestration/addressing/orchestration-caller-identity'
-import { resolveOrcaSessionParty } from '../runtime/orchestration/addressing/orchestration-party'
-import { currentRunCoordinatorOrcaSessionId } from '../runtime/orchestration/db/runs/run-coordinator-orca-session'
-import { runStarter } from '../bots/team-share/chat-tab-person'
-import { chatPaneKey } from '../../shared/agent-session/view/structured-agent-session-projection'
-import {
-  isRecordedStructuredWorkerSession,
-  resolveStructuredWorkerAuthority
-} from '../runtime/orchestration/terminal-authority/structured-sessions/structured-worker-authority'
 import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { hasActiveSessionCallerCredential } from '../runtime/agent-session/environment/session-caller-tokens'
 import { agentSessionOwnerObservationIsLive } from '../../shared/agent-session/lifecycle/leases/agent-session-lease-adjudication'
@@ -72,14 +63,21 @@ export async function workspaceRoomAccess(
   state: typeof mainProcessState,
   selector: string,
   attached: () => boolean,
-  lookup?: RpcContext
+  lookup?: RpcContext,
+  action: RoomAction = 'source-lookup'
 ): Promise<Access> {
-  const reader =
-    lookup && selector === 'id:@source'
-      ? await marketReader(lookup, { action: 'source-lookup', selector })
-      : undefined
+  const reader = lookup ? await marketReader(lookup, { action, selector }) : undefined
+  return boundRoomAccess(state, selector, attached, reader)
+}
+
+export async function boundRoomAccess(
+  state: typeof mainProcessState,
+  selector: string,
+  attached: () => boolean,
+  reader?: MarketReader
+): Promise<Access> {
   if (selector === 'id:@source') {
-    requireThat(reader?.source, 'No saved workspace is available for this bot.')
+    requireThat(reader?.source, 'No linked project is available for this bot.')
   }
   const {
     runtime: _runtime,
@@ -96,92 +94,13 @@ export async function workspaceRoomAccess(
   }
 }
 
-function actsOnlyForOwner(stamp: string | null) {
-  if (stamp === null) {
-    return true
-  }
-  try {
-    const askers: unknown = JSON.parse(stamp)
-    return Array.isArray(askers) && actsForOwner(askers)
-  } catch {
-    return false
-  }
-}
-
-export function workspaceSessionCheck(
-  runtime: OrcaRuntimeService,
-  workspace: string,
-  session: OrcaSessionId,
-  party = resolveOrcaSessionParty(session, runtime.getOrchestrationDb())
-) {
-  const db = runtime.getOrchestrationDb()
-  const { terminalHandle: handle, paneKey, orcaSessionId } = party
-  const initial = handle && paneKey ? db.getActiveDispatchForIdentity(handle, paneKey) : undefined
-  return () => {
-    if (
-      runtime.getOrchestrationDb() !== db ||
-      runtime.chatTabPersonOf(session) !== 'owner' ||
-      runtime.teammateChatTabSessionIds().has(session)
-    ) {
-      return false
-    }
-    if (!handle) {
-      return !isRecordedStructuredWorkerSession(orcaSessionId, db)
-    }
-    // Outside a bot home even a teammate's worker appears in the owner's tab list.
-    if (!initial || !paneKey) {
-      return false
-    }
-    const worker = resolveStructuredWorkerAuthority(handle, db)
-    const dispatch = db.getActiveDispatchForIdentity(handle, paneKey)
-    if (
-      !worker ||
-      worker.running.sessionId !== session ||
-      worker.identity.sessionId !== orcaSessionId ||
-      worker.identity.worktreeId !== workspace ||
-      worker.identity.paneKey !== paneKey ||
-      dispatch?.id !== initial.id ||
-      dispatch.consumer_generation !== initial.consumer_generation ||
-      dispatch.capability_revoked_at !== null ||
-      dispatch.process_incarnation !== worker.identity.processIncarnation ||
-      dispatch.assignee_orca_session_id !== orcaSessionId ||
-      runStarter(dispatch) !== 'owner' ||
-      !actsOnlyForOwner(dispatch.acts_for) ||
-      dispatch.creator_turn_source === 'connector'
-    ) {
-      return false
-    }
-    const run = db.getRun(dispatch.run_id)
-    if (
-      !run ||
-      isPeerCoordinatorAddress(run.coordinator_handle) ||
-      (run.coordinator_handle && runtime.teammateOfTerminalHandle(run.coordinator_handle))
-    ) {
-      return false
-    }
-    const recipient = currentRunCoordinatorOrcaSessionId(run)
-    if (!recipient) {
-      return true
-    }
-    const bot = botOfSession(runtime.bots, recipient)
-    return (
-      !isBotGroupMemberSession(recipient) &&
-      !runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(recipient)) &&
-      (!bot || (!bot.sharedFrom && privateBot(bot)))
-    )
-  }
-}
-
 export async function workspaceAccess(
   state: typeof mainProcessState,
   selector: string,
   attached: () => boolean,
   ctx?: RpcContext
 ) {
-  requireThat(
-    selector !== 'id:@source',
-    'This command runs in the project. For an owner request use a worker in the selected workspace and omit @source.'
-  )
+  requireThat(selector !== 'id:@source', 'This command must run inside the linked project.')
   const { runtime, binding, ...base } = await resolveWorkspaceBinding(state, selector, attached)
   const { workspace } = base
   requireThat(!ctx || ctx.runtime === runtime, 'denied')

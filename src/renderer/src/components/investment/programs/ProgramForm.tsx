@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { Folder } from 'lucide-react'
 import { useTranslate, type Translate } from '@/i18n/use-translate'
-import type { Definition } from '../../../../shared/rpc-contract/program-params'
+import type { Definition } from '../../../../../shared/rpc-contract/program-params'
 import { ProgramTargets } from './ProgramTargets'
-import { Button } from '../ui/button'
+import { Button } from '../../ui/button'
 import {
   Dialog,
   DialogContent,
@@ -11,10 +11,10 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle
-} from '../ui/dialog'
-import { Input } from '../ui/input'
-import { Textarea } from '../ui/textarea'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
+} from '../../ui/dialog'
+import { Input } from '../../ui/input'
+import { Textarea } from '../../ui/textarea'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 
 export function labels(t: Translate) {
   return {

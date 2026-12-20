@@ -1,14 +1,12 @@
 import type { BotTemplate } from '../bot-templates'
 
-export const LOUPIST_BOT_TEMPLATES: readonly (BotTemplate & { afterSource: string })[] = [
+export const LOUPIST_BOT_TEMPLATES: readonly BotTemplate[] = [
   {
     id: 'fundamental-analyst',
     category: 'research',
     name: 'Fundamental Analyst',
     line: 'See how a company’s results stack up against its own guidance.',
-    firstChat:
-      'Which project and workspace should I use to check company results against guidance?',
-    afterSource: 'the company and reported figure to check',
+    firstChat: 'Which company and reported figure should I check against guidance?',
     mascot: 'E1',
     watches: 'The company reports and questions you choose',
     does: 'Starts with one figure from a dated report. Checks the comparable forecast in World when available, cites both sources and flags differences in period, currency or scope. Asks for the missing report if needed.',
@@ -27,8 +25,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly (BotTemplate & { afterSource: strin
     category: 'research',
     name: 'Company Tracker',
     line: 'Follow a company’s promise from the first announcement to the outcome.',
-    firstChat: 'Which project and workspace should I follow for company announcements and updates?',
-    afterSource: 'the company announcement or promise to follow',
+    firstChat: 'Which company announcement or commitment should I track?',
     mascot: 'T1',
     watches: 'The company statement you pick and the signals you connect',
     does: 'Keeps the original claim, date and source together in an open item. Checks new evidence against that claim and links to what changed. Keeps the question open when the evidence is inconclusive.',
@@ -49,8 +46,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly (BotTemplate & { afterSource: strin
     category: 'research',
     name: 'Macro Strategist',
     line: 'Find out what changed in an economic release, including revisions.',
-    firstChat: 'Which project and workspace should I use for your economic releases and revisions?',
-    afterSource: 'the economic release and publisher to follow',
+    firstChat: 'Which economic release should I follow, and who publishes it?',
     mascot: 'M1',
     watches: 'The economy and data series you select',
     does: 'Shows the latest verified release date and reference period. Uses World figures when available to distinguish a new reading from a revision. Links to the publisher and flags missing or outdated data.',
@@ -78,8 +74,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly (BotTemplate & { afterSource: strin
     category: 'research',
     name: 'Industry Analyst',
     line: 'Check whether customers, suppliers and competitors tell the same story.',
-    firstChat: 'Which project and workspace have the companies you want to compare?',
-    afterSource: 'the trend or companies to compare',
+    firstChat: 'Which industry trend or companies would you like to compare?',
     mascot: 'H2',
     watches: 'The industry and companies you choose',
     does: 'Compares two dated statements. Uses documented links in World and peers in Lens when available. Shows where the companies agree, where their definitions differ and which links are still unverified.',
@@ -98,8 +93,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly (BotTemplate & { afterSource: strin
     category: 'markets',
     name: 'Technical Analyst',
     line: 'Inspect the candle that triggered your chart signal.',
-    firstChat: 'Which project and workspace have the charts and signals you want me to watch?',
-    afterSource: 'the chart, interval and signal to inspect',
+    firstChat: 'Which chart, time frame and signal should I check?',
     mascot: 'A1',
     watches: 'The chart, interval and conditions you specify',
     does: 'Locates the selected range in Charts and links to it. Reports the bar time, interval and available values for your condition. Asks for the chart or rule if a signal does not identify it.',
@@ -120,8 +114,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly (BotTemplate & { afterSource: strin
     category: 'markets',
     name: 'Crypto Analyst',
     line: 'Check a crypto move on the exact pair and venue you follow.',
-    firstChat: 'Which project and workspace have the crypto pairs and exchanges you follow?',
-    afterSource: 'the exact pair, venue and interval',
+    firstChat: 'Which trading pair, exchange and time frame should I use?',
     mascot: 'K2',
     watches: 'The pair and venue you choose in Watchlist or Charts',
     does: 'Identifies the market and quote currency before comparing time-stamped prices. Uses your chosen interval and links to the matching chart. Flags stale quotes or a venue mismatch.',
@@ -134,7 +127,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly (BotTemplate & { afterSource: strin
         what: 'Crypto pair update',
         rrule: '0 9 * * *',
         prompt:
-          'Use your saved project and workspace. Read the pair, venue and interval from MEMORY.md. Check the latest available bars there. If the workspace, pair or venue is unclear, ask before checking prices. Compare the requested interval and include timestamps, quote currency and the chart’s workspace. Link only charts in your own workspace. Flag gaps instead of substituting another venue.'
+          'Use the linked project. Read the pair, venue and interval from MEMORY.md. If they are clear, check the latest available bars and compare the requested interval. Include timestamps, quote currency and a link to the matching chart. Flag gaps instead of substituting another venue.'
       }
     ],
     events: [],
@@ -149,8 +142,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly (BotTemplate & { afterSource: strin
     category: 'markets',
     name: 'Opportunity Scout',
     line: 'Find watchlist matches for a condition you set.',
-    firstChat: 'Which project and workspace should I use to scan your watchlist?',
-    afterSource: 'the condition to scan for on the live watchlist',
+    firstChat: 'What condition should I look for in your watchlist?',
     mascot: 'B1',
     watches: 'Your selected watchlist and any My code events you connect',
     does: 'Checks the available Watchlist and Charts data against your rule. Links each match to the observation that qualified it. Separates missing data from a failed condition and verifies any external signal before reporting a match.',
@@ -165,7 +157,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly (BotTemplate & { afterSource: strin
         what: 'Watchlist matches',
         rrule: '0 9 * * 1-5',
         prompt:
-          'Read the current Watchlist in your saved project and workspace. Apply the coverage and condition from MEMORY.md. If the workspace or condition is unclear, ask before scanning. Include new listings when the owner chose the whole list. Identify matching charts with their workspace and observation times, name any listings that could not be checked and skip the message if all were checked and none matched.'
+          'Read the current Watchlist in the linked project. Apply the coverage and condition from MEMORY.md. Ask for clarification if the condition is unclear. Include new listings when the owner chose the whole list. Identify matching charts and observation times, name any listings that could not be checked and skip the message if all were checked and none matched.'
       }
     ],
     events: [],
@@ -180,9 +172,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly (BotTemplate & { afterSource: strin
     category: 'portfolio',
     name: 'Portfolio Manager',
     line: 'Bring your holdings and the team’s open questions into one brief.',
-    firstChat:
-      'Which project and workspace should I use for the research behind your portfolio review?',
-    afterSource: 'the portfolio book to review',
+    firstChat: 'Which portfolio would you like me to review?',
     mascot: 'I1',
     watches: 'The portfolio you choose and team updates you share',
     does: 'Links to the selected Portfolio, labels live or paper holdings and separates totals by currency. Flags missing valuations and summarizes open decisions from the updates you provide. Keeps holdings private unless you ask to share them. Never places orders.',
@@ -210,9 +200,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly (BotTemplate & { afterSource: strin
     category: 'portfolio',
     name: 'Risk Manager',
     line: 'Check a portfolio limit you set and see what could not be measured.',
-    firstChat:
-      'Which project and workspace should I use to check your holdings against your limits?',
-    afterSource: 'the portfolio book and limit to check',
+    firstChat: 'Which limit should I check, and for which portfolio?',
     mascot: 'R3',
     watches: 'Your chosen portfolio and limits',
     does: 'Checks your limit against the selected Portfolio with the units and scope you specify. Identifies missing prices or currencies that prevent a conclusion. Keeps holdings private and leaves positions unchanged.',
@@ -233,8 +221,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly (BotTemplate & { afterSource: strin
     category: 'portfolio',
     name: 'Devil’s Advocate',
     line: 'Put an investment idea to the test against the original sources.',
-    firstChat: 'Which project and workspace contain the investment ideas you want me to challenge?',
-    afterSource: 'the thesis or assumption to challenge',
+    firstChat: 'Which investment thesis or assumption would you like me to challenge?',
     mascot: 'F1',
     watches: 'The assumption and evidence you share',
     does: 'Checks your premise against the original passages and, when available, the relevant Lens thesis and World evidence. Quotes the strongest conflicting evidence it finds. Distinguishes unanswered questions from contradictions.',

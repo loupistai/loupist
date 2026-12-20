@@ -4,6 +4,27 @@ import type { ChartSignalLink, ChartState } from '../../../../shared/chart'
 import { Button } from '../ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 
+function signalName(t: Translate, state: ChartState, link: ChartSignalLink) {
+  const study = state.studies.find((item) => item.id === link.studyId)
+  if (study?.origin.kind === 'script' && study.origin.versionHash === link.versionHash) {
+    const { manifest } = study.origin
+    const plot = manifest.plots.find((item) => item.key === link.key)
+    return [study.label || manifest.shortTitle || manifest.name, plot?.label]
+      .filter(Boolean)
+      .join(' · ')
+  }
+  return t('investment.study.signal', 'Signal')
+}
+
+function signalInterval(locale: string, tf: ChartSignalLink['tf']) {
+  const units: Record<string, string> = { m: 'minute', H: 'hour', D: 'day', W: 'week', M: 'month' }
+  return new Intl.NumberFormat(locale, {
+    style: 'unit',
+    unit: units[tf.slice(-1)],
+    unitDisplay: 'long'
+  }).format(Number.parseInt(tf, 10))
+}
+
 function outcome(t: Translate, wake: NonNullable<ChartSignalLink['lastWake']>) {
   switch (wake.outcome) {
     case 'recorded':
@@ -75,7 +96,7 @@ export function ChartActivity({ state }: { state: ChartState }) {
           {signalLinks.map((link) => (
             <div key={link.studyId} className="space-y-1 border-t pt-2">
               <p className="wrap-anywhere">
-                <bdi>{link.key}</bdi> · {link.tf}
+                <bdi>{signalName(t, state, link)}</bdi> · {signalInterval(locale, link.tf)}
               </p>
               {link.blocked && (
                 <p className="text-status-warning-text">

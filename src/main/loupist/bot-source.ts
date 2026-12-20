@@ -1,3 +1,4 @@
+import { normalizeBotProjectUpdate } from '../../shared/bots/bot-project-context'
 import { botMemoryDate } from '../../shared/bot-memory-lines'
 import { quickAddBotMemoryChange } from '../../shared/bot-memory-quick-add'
 import type { Bot } from '../../shared/bot-types'
@@ -11,16 +12,16 @@ import { key, requireThat } from './contract'
 import { resolveWatchOwner } from './watchlist-owner'
 
 type Binding = Awaited<ReturnType<typeof resolveWatchOwner>>
-type Choice = { project?: string; workspace: string; choice: string }
+type Choice = { project?: string; workspace: string; choice: string; singleWorkspace?: boolean }
 type Entry = { binding: Binding; label: Choice }
 type Catalog = (
   bot: Bot,
-  mode: 'saved' | 'hint' | 'list' | 'set',
+  mode: 'saved' | 'hint' | 'list' | 'set' | 'initial',
   ctx?: RpcContext,
   choice?: string
 ) => Promise<Entry[]>
 let catalog: Catalog | undefined
-let systemLocale: string | undefined
+export let botSystemLocale: string | undefined
 
 export function registerBotSources(
   runtime: NonNullable<typeof mainProcessState.core.runtime>,
@@ -59,16 +60,20 @@ export function registerBotSources(
     }
     const candidate =
       mode === 'set' ? cached?.find((entry) => entry.label.choice === choice) : undefined
-    const rows = new Map<string, string>()
+    const rows = new Map<string, { name: string; main?: boolean; activity?: number }>()
     const id = savedOnly ? bot.investmentSource?.workspace : candidate?.binding.workspace
     if (id) {
       const row = await runtime.showManagedWorktree(`id:${id}`, 'local')
-      rows.set(id, row.displayName)
+      rows.set(id, { name: row.displayName })
     } else {
       const { worktrees } = await runtime.listManagedWorktrees(undefined, Number.MAX_SAFE_INTEGER)
       for (const w of worktrees) {
         if ((!w.hostId || w.hostId === 'local') && !w.isArchived && !w.botOwner) {
-          rows.set(w.id, w.displayName)
+          rows.set(w.id, {
+            name: w.displayName,
+            main: w.isMainWorktree,
+            activity: w.lastActivityAt
+          })
         }
       }
       for (const f of store.getFolderWorkspaces()) {
@@ -78,7 +83,7 @@ export function registerBotSources(
           !f.botOwner &&
           (!f.executionHostId || f.executionHostId === 'local')
         ) {
-          rows.set(folderWorkspaceKey(f.id), f.name)
+          rows.set(folderWorkspaceKey(f.id), { name: f.name, activity: f.lastActivityAt })
         }
       }
     }
@@ -88,7 +93,7 @@ export function registerBotSources(
       current
     }
     const choices: Entry[] = []
-    for (const [id, name] of rows) {
+    for (const [id, { name }] of rows) {
       const binding = await resolveWatchOwner(runtime, store, `id:${id}`, reader).catch(() => null)
       if (!binding || binding.workspace !== id) {
         continue
@@ -111,6 +116,23 @@ export function registerBotSources(
     }
     requireThat(current(), 'unavailable')
     const entries = choices.filter(({ binding }) => binding.current())
+    if (mode === 'initial' || mode === 'hint' || mode === 'list') {
+      const projects = Map.groupBy(entries, ({ binding }) => binding.owner.id)
+      for (const { binding, label } of entries) {
+        label.singleWorkspace = projects.get(binding.owner.id)?.length === 1
+      }
+    }
+    if (mode === 'initial') {
+      return entries.sort(({ binding: a }, { binding: b }) => {
+        const left = rows.get(a.workspace)!
+        const right = rows.get(b.workspace)!
+        return (
+          Number(!!right.main) - Number(!!left.main) ||
+          (right.activity ?? 0) - (left.activity ?? 0) ||
+          a.workspace.localeCompare(b.workspace)
+        )
+      })
+    }
     if (mode === 'hint' || mode === 'list') {
       if (recent.size >= 32) {
         recent.delete(recent.keys().next().value!)
@@ -126,27 +148,32 @@ export function registerBotSources(
     return entries
   }
   catalog = list
-  systemLocale = locale
+  botSystemLocale = locale
   return () => {
     if (catalog === list) {
       catalog = undefined
-      systemLocale = undefined
+      botSystemLocale = undefined
     }
   }
 }
 
+export async function initialSourceBinding(bot: Bot, ctx: RpcContext) {
+  const entries = await catalog?.(bot, 'initial', ctx)
+  return entries?.find(({ binding }) => binding.owner.id === bot.projectId)?.binding
+}
+
 export async function sourceHint(bot: Bot) {
-  const entries = await catalog?.(bot, bot.investmentSource ? 'saved' : 'hint').catch(
-    () => undefined
-  )
-  if (!entries || (bot.investmentSource && !entries.length)) {
-    return undefined
+  const entries = bot.investmentSource && (await catalog?.(bot, 'hint').catch(() => undefined))
+  const label = entries?.find(
+    (e) => bot.investmentSource?.fingerprint === e.binding.fingerprint
+  )?.label
+  if (!label) {
+    return
   }
-  return {
-    systemLocale,
-    choices: entries.slice(0, 8).map((e) => e.label),
-    more: entries.length > 8
-  }
+  const { project, workspace, singleWorkspace } = label
+  return project && !singleWorkspace && project !== workspace
+    ? `${project} › ${workspace}`
+    : (project ?? workspace)
 }
 
 async function rememberCriterion(ctx: RpcContext, saved: Bot, request: InvestmentSourceRequest) {
@@ -160,6 +187,7 @@ async function rememberCriterion(ctx: RpcContext, saved: Bot, request: Investmen
   const sessionId = saved.chatSessionId
   requireThat(
     reader &&
+      'bot' in reader &&
       sessionId &&
       reader.bot.id === saved.id &&
       reader.bot.createdAt === saved.createdAt &&
@@ -168,7 +196,7 @@ async function rememberCriterion(ctx: RpcContext, saved: Bot, request: Investmen
       reader.bot.investmentSource?.fingerprint === saved.investmentSource.fingerprint &&
       reader.bot.investmentSource.selectedAt === saved.investmentSource.selectedAt &&
       catalog,
-    'Source changed. Check the selected workspace again.'
+    'Source changed. Check the linked project again.'
   )
   const [source] = await catalog(saved, 'saved', ctx)
   const check = () => requireThat(reader.current() && source?.binding.current(), 'denied')
@@ -198,7 +226,8 @@ async function rememberCriterion(ctx: RpcContext, saved: Bot, request: Investmen
 export async function updateBotSource(
   request: InvestmentSourceRequest,
   ctx: RpcContext,
-  reader?: MarketReader & { bot: Bot }
+  reader?: MarketReader & { bot: Bot },
+  linkProject = false
 ) {
   requireThat(reader && catalog && reader.current(), 'Choose a source in the private bot chat.')
   const { bot } = reader
@@ -233,12 +262,17 @@ export async function updateBotSource(
       reader.current() &&
         live.createdAt === bot.createdAt &&
         (!selected || selected.binding.current()),
-      'Source changed. Check the available workspaces again.'
+      'Source changed. Check the linked project again.'
     )
-    if (live.investmentSource?.fingerprint === selected?.binding.fingerprint) {
+    const projectId =
+      linkProject && !live.projectId && selected && 'displayName' in selected.binding.owner
+        ? selected.binding.owner.id
+        : undefined
+    if (!projectId && live.investmentSource?.fingerprint === selected?.binding.fingerprint) {
       return null
     }
     return {
+      ...(projectId && normalizeBotProjectUpdate(live.projectId, { projectId })),
       investmentSource: selected
         ? {
             workspace: selected.binding.workspace,
@@ -252,6 +286,11 @@ export async function updateBotSource(
     saved.investmentSource?.fingerprint === selected?.binding.fingerprint,
     'Source was not saved.'
   )
+  if (linkProject && bot.projectId !== saved.projectId) {
+    const sync = await import('../bots/bot-project-changes')
+    await sync.revokeBotProjectAccess(ctx.runtime, saved)
+    await sync.refreshBotProjectSkills(ctx.runtime, saved)
+  }
   const memory = await rememberCriterion(ctx, saved, request)
   return {
     ...(memory ? { memory } : {}),

@@ -28,14 +28,20 @@ export type AutomationSignalTrigger = {
   single?: true
 }
 
+export function isHostLocalEventSource(
+  source: string | undefined
+): source is AutomationSignalTrigger['source'] {
+  return source === 'loupist'
+}
+
 export function isSignalTrigger(
   trigger: AutomationEventTrigger
 ): trigger is AutomationSignalTrigger {
-  return trigger.source === 'loupist'
+  return isHostLocalEventSource(trigger.source)
 }
 
 export function hasSignalTrigger(automation: { on?: readonly { source: string }[] }): boolean {
-  return automation.on?.some((trigger) => trigger.source === 'loupist') === true
+  return automation.on?.some((trigger) => isHostLocalEventSource(trigger.source)) === true
 }
 
 export function validSignalAutomation(

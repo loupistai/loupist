@@ -8,6 +8,7 @@ import { getProjectHostIds } from '../../../../shared/project/catalog/project-co
 import { composeQuickOpenText } from '../../../../shared/quick-open/quick-open-path-search'
 import { useAppStore } from '@/store'
 import { useAppStoreKey } from '@/store/use-app-store-keys'
+import { useInvestmentBotProject } from '../investment/investment-bot-project'
 import { useTranslate } from '@/i18n/use-translate'
 import { useBotHostHas } from '@/lib/bot-host-status'
 import { RepoMark, type RepoMarkRepo } from '@/components/repo/RepoMark'
@@ -46,9 +47,15 @@ export function useNewBotProjectField(
   hostId: ExecutionHostId,
   initialProjectId: string | undefined,
   offerSourceHostId: ExecutionHostId | undefined,
-  nameInputRef: RefObject<HTMLInputElement | null>
+  nameInputRef: RefObject<HTMLInputElement | null>,
+  suggestLocal = false
 ) {
-  const selection = useBotProjectSelection(hostId, initialProjectId, offerSourceHostId)
+  const selection = useBotProjectSelection(
+    hostId,
+    initialProjectId,
+    offerSourceHostId,
+    suggestLocal
+  )
   const addProject = useBotHostedAddProject(hostId, nameInputRef, selection.selectAddedRepo)
   return { ...selection, addProject }
 }
@@ -88,7 +95,8 @@ export function useBotHostProjects(hostId: ExecutionHostId): Project[] {
 export function useBotProjectSelection(
   hostId: ExecutionHostId,
   initialProjectId?: string,
-  offerSourceHostId?: ExecutionHostId
+  offerSourceHostId?: ExecutionHostId,
+  suggestLocal = false
 ) {
   const hostSupports = useBotHostHas(hostId, BOTS_PROJECT_BINDING_RUNTIME_CAPABILITY)
   const sourceSupports = useBotHostHas(
@@ -96,44 +104,39 @@ export function useBotProjectSelection(
     BOTS_PROJECT_BINDING_RUNTIME_CAPABILITY
   )
   const supported = hostSupports && sourceSupports
-  const [selected, setSelected] = useState<string | null>(initialProjectId ?? null)
-  const [userEdited, setUserEdited] = useState(false)
+  const [selection, setSelected] = useState<string | null>()
   const hostProjects = useBotHostProjects(hostId)
+  const suggested = useInvestmentBotProject(
+    supported && !initialProjectId && suggestLocal,
+    hostProjects
+  )
+  const initial = initialProjectId ?? suggested
+  const selected = selection === undefined ? initial : selection
   const projectId =
     supported && selected && hostProjects.some((project) => project.id === selected)
       ? selected
       : undefined
-  const initialAvailable = Boolean(
-    supported && initialProjectId && hostProjects.some((project) => project.id === initialProjectId)
-  )
-  const setProjectId = useCallback((next: string | null): void => {
-    setUserEdited(true)
-    setSelected(next)
+  const initialAvailable = supported && hostProjects.some((project) => project.id === initial)
+  const selectAddedRepo = useCallback((repoId: string): void => {
+    const state = useAppStore.getState()
+    const nextProjectId =
+      state.projectHostSetups.find((setup) => setup.repoId === repoId)?.projectId ??
+      state.projects.find((project) => project.sourceRepoIds.includes(repoId))?.id ??
+      null
+    if (nextProjectId) {
+      setSelected(nextProjectId)
+    }
   }, [])
-  const selectAddedRepo = useCallback(
-    (repoId: string): void => {
-      const state = useAppStore.getState()
-      const nextProjectId =
-        state.projectHostSetups.find((setup) => setup.repoId === repoId)?.projectId ??
-        state.projects.find((project) => project.sourceRepoIds.includes(repoId))?.id ??
-        null
-      if (nextProjectId) {
-        setProjectId(nextProjectId)
-      }
-    },
-    [setProjectId]
-  )
   const reset = useCallback((): void => {
-    setUserEdited(false)
-    setSelected(initialProjectId ?? null)
-  }, [initialProjectId])
+    setSelected(undefined)
+  }, [])
 
   return {
     supported,
     projectId,
-    dirty:
-      userEdited && (projectId ?? null) !== (initialAvailable ? (initialProjectId ?? null) : null),
-    setProjectId,
+    showContextHint: !!suggested && !!projectId,
+    dirty: selection !== undefined && projectId !== (initialAvailable ? initial : undefined),
+    setProjectId: setSelected,
     selectAddedRepo,
     reset
   }
@@ -198,7 +201,7 @@ export function BotProjectPicker({
   }
 
   return (
-    <div className="flex min-w-0 items-center">
+    <div className="flex min-w-0 flex-col items-start gap-1.5">
       <Popover open={open} onOpenChange={setOpen}>
         {selectedProject ? (
           <span className="inline-flex h-7 max-w-full items-center gap-1 rounded-full border border-border bg-muted/50 pr-1 pl-2.5 text-xs font-medium text-foreground">
@@ -303,6 +306,14 @@ export function BotProjectPicker({
           </Command>
         </PopoverContent>
       </Popover>
+      {field.showContextHint && (
+        <p className="text-xs text-muted-foreground">
+          {t(
+            'investment.tree.sourceHint',
+            'Linking gives this bot access to the project context for chats and private runs.'
+          )}
+        </p>
+      )}
     </div>
   )
 }

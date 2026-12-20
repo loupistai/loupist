@@ -68,7 +68,11 @@ function BookCard({ book, onSelectBook }: { book: Book; onSelectBook: (bookId: s
               ? t('investment.programs.paper', 'Paper')
               : t('investment.chart.status.live', 'Live')}
           </Badge>
-          <Badge variant="outline">r{book.revision}</Badge>
+          <Badge variant="outline">
+            {t('investment.portfolioView.version', 'Version {{revision}}', {
+              revision: book.revision
+            })}
+          </Badge>
         </div>
       </div>
       <div className="flex w-full flex-wrap items-center justify-between gap-1.5 text-xs text-muted-foreground">
@@ -80,7 +84,9 @@ function BookCard({ book, onSelectBook }: { book: Book; onSelectBook: (bookId: s
               })}
         </span>
         {book.stale && (
-          <Badge variant="warning">{t('investment.data.stale', 'Snapshot required')}</Badge>
+          <Badge variant="warning">
+            {t('investment.data.stale', 'Full holdings update needed')}
+          </Badge>
         )}
       </div>
       {positions.length > 0 && (
@@ -122,7 +128,7 @@ export const PortfolioOverview = memo(function PortfolioOverview({
         <p className="text-xs text-status-warning-text" role="status">
           {t(
             'investment.portfolioView.staleTotals',
-            'Totals include outdated holdings. Import a full snapshot for each flagged portfolio.'
+            'Totals include outdated holdings. Update all holdings in each flagged portfolio.'
           )}
         </p>
       )}

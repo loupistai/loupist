@@ -1,13 +1,13 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { ChartCandlestick, Link2, Wallet } from 'lucide-react'
-import { isRawFigi, resolveWatchDisplay } from '../investment/watch-display'
+import { isRawFigi, resolveWatchDisplay } from '../watch-display'
 import { useTranslate, useIntlLocale, type Translate } from '@/i18n/use-translate'
-import { createNonSecureContextUuid } from '../../../../shared/identifiers/non-secure-context-uuid'
-import type { Definition, Program } from '../../../../shared/rpc-contract/program-params'
-import { Button } from '../ui/button'
-import { Checkbox } from '../ui/checkbox'
-import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
-import { SecuritySurface } from '../ui/security-surface'
+import { createNonSecureContextUuid } from '../../../../../shared/identifiers/non-secure-context-uuid'
+import type { Definition, Program } from '../../../../../shared/rpc-contract/program-params'
+import { Button } from '../../ui/button'
+import { Checkbox } from '../../ui/checkbox'
+import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover'
+import { SecuritySurface } from '../../ui/security-surface'
 
 type Targets = NonNullable<Definition['targets']>
 export type ProgramTarget = Targets[number]

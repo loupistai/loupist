@@ -11,6 +11,7 @@ import {
 } from '../ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
+import { PortfolioScopeNote } from './PortfolioBookDialogs'
 
 export type PortfolioRoute = 'record' | 'connect' | null
 
@@ -33,10 +34,11 @@ export function PortfolioHeaderControls({
 
   return (
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="min-w-0 space-y-0.5">
         <h1 className="text-base font-semibold tracking-tight text-foreground">
           {t('investment.portfolioHeading', 'Portfolio')}
         </h1>
+        {showCreate && <PortfolioScopeNote />}
       </div>
 
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -74,7 +76,7 @@ export function PortfolioHeaderControls({
                   {t('investment.record', 'Describe holdings in chat')}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => onSelectRoute('connect')}>
-                  {t('investment.connect', 'Connect MCP / CSV / Script')}
+                  {t('investment.connect', 'Plan a read-only connection')}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

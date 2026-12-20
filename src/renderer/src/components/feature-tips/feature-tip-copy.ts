@@ -18,7 +18,7 @@ const FEATURE_TIP_COPY: Record<
     description: () =>
       translate(
         'loupist.whatsNew.team',
-        'Choose a bot template for each role. In Home Chat, tell the bot which project and workspace to use.'
+        'Choose a template and a project for each bot. You can also choose “Link project” in the sidebar later.'
       ),
     ctaLabel: () => translate('investment.botRules.templates', 'Browse bot templates')
   },
@@ -58,7 +58,7 @@ const FEATURE_TIP_COPY: Record<
     title: () =>
       translate(
         'auto.components.feature.tips.feature.tip.copy.3eacedec93',
-        'Let agents drive Orca with the Orca CLI'
+        'Let agents drive Loupist with the Loupist CLI'
       ),
     description: () =>
       translate(

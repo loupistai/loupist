@@ -31,7 +31,8 @@ export function importQueue(
     request: Extract<KnowledgeRequest, { action: 'ingest' }>,
     chat: boolean,
     process: ProcessImport,
-    current: () => boolean
+    current: () => boolean,
+    allowChart = true
   ) {
     requireThat(current(), 'denied')
     for (const [key, item] of completed) {
@@ -113,6 +114,7 @@ export function importQueue(
         }
       }
       if (chart) {
+        requireThat(allowChart, 'denied')
         const payload = ChartParams.parse({
           selector: request.selector,
           objectId: `${chart.symbol.slice(0, 48)} · ${id}`,

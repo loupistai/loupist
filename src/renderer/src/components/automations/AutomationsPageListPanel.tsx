@@ -1,7 +1,7 @@
 import { usePrograms } from './workspace-automation-scope'
 import { hostStableKey } from '../../../../shared/automations/ownership/automation-owner-key'
 import { automationHostFilterStableKey } from '../../../../shared/automations/ownership/automation-host-filter'
-import { LocalPrograms } from './LocalPrograms'
+import { LocalPrograms } from '../investment/programs/LocalPrograms'
 import { Plus } from 'lucide-react'
 import { useTranslate } from '@/i18n/use-translate'
 import {

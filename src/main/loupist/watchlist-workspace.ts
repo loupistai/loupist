@@ -78,7 +78,7 @@ export function bindWorkspaceAssets(
           : undefined,
       quotes: chart ? (entries) => quotes.snapshot(chart, entries) : undefined,
       signal: controller.signal,
-      current: () => attached() && (!binding || binding.current()),
+      current: () => attached() && (binding ? binding.current() : !reader || reader.current()),
       close
     })
     return session && { ...session, chartScope: chart }
@@ -103,7 +103,7 @@ export function bindWorkspaceAssets(
           requireThat(session.chartScope, 'Workspace unavailable')
           return profileStorage(directory).watchCharts(session.chartScope, ids, session.current)
         },
-        !reader || Boolean(reader.source)
+        !reader || Boolean(reader.workspaceId || reader.source)
       )
     } finally {
       session.close()

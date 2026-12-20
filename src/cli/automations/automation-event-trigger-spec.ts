@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import {
   AUTOMATION_EVENT_KINDS,
   isWebhookTrigger,
+  isSignalTrigger,
   type AutomationConnectorEventTrigger,
   type AutomationEventTrigger
 } from '../../shared/automation-event-triggers'
@@ -121,7 +122,7 @@ export function formatAutomationEventTrigger(trigger: AutomationEventTrigger): s
   if (isGoogleTrigger(trigger)) {
     return formatGoogleTrigger(trigger)
   }
-  if (trigger.source === 'loupist') {
+  if (isSignalTrigger(trigger)) {
     return 'Loupist signal'
   }
   return [
@@ -249,7 +250,7 @@ export function describeAutomationEventTrigger(trigger: AutomationEventTrigger):
   if (isGoogleTrigger(trigger)) {
     return describeGoogleTrigger(trigger)
   }
-  if (trigger.source === 'loupist') {
+  if (isSignalTrigger(trigger)) {
     return EVENT_WORDS.loupist.signal
   }
   const words: Record<string, string> = EVENT_WORDS[trigger.source]

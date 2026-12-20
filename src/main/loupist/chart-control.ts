@@ -28,7 +28,7 @@ export async function runChartRequest(
   )
   const result = await current(request, attached, reader)
   const receipt = result.receipt ?? chartReceipt(result, request.command)
-  return reader && !reader.source && 'link' in receipt
+  return reader && !reader.workspaceId && !reader.source && 'link' in receipt
     ? { ...receipt, link: undefined, selectionLink: undefined }
     : receipt
 }

@@ -5,12 +5,25 @@ import type { Definition } from '../../shared/rpc-contract/program-params'
 
 type Invocation = { script?: string; module?: string }
 
+// Only options with known arity can be skipped without mistaking an operand for the entry file.
+const nodeSwitches = new Set([
+  '--no-warnings',
+  '--trace-warnings',
+  '--enable-source-maps',
+  '--no-deprecation',
+  '--pending-deprecation',
+  '--throw-deprecation',
+  '--trace-deprecation',
+  '--trace-uncaught',
+  '--trace-exit',
+  '--trace-sync-io',
+  '--use-strict'
+])
+
 export function scriptInvocation({ command, args }: Definition): Invocation | undefined {
   const name = basename(command).replace(/\.exe$/i, '')
-  if (/^node$/i.test(name)) {
-    return { script: args[0]?.startsWith('-') ? undefined : args[0] }
-  }
-  if (!/^python[\d.]*$/i.test(name)) {
+  const node = /^node$/i.test(name)
+  if (!node && !/^python[\d.]*$/i.test(name)) {
     return undefined
   }
   for (let i = 0; i < args.length; i++) {
@@ -20,6 +33,16 @@ export function scriptInvocation({ command, args }: Definition): Invocation | un
       return { script: script === '-' ? undefined : script }
     }
     if (arg === '-') {
+      return {}
+    }
+    if (node) {
+      if (
+        nodeSwitches.has(arg) ||
+        /^--(?:max-old-space-size|max-semi-space-size|stack-trace-limit)=\d+$/.test(arg) ||
+        /^--unhandled-rejections=(?:strict|throw|warn|warn-with-error-code|none)$/.test(arg)
+      ) {
+        continue
+      }
       return {}
     }
     if (arg === '--check-hash-based-pycs') {

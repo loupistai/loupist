@@ -23,11 +23,11 @@ import { useWorkspaceAutomationCount } from '../automations/workspace-automation
 
 export function WorkspaceObjectTree({
   scope,
-  linked = false,
+  linked,
   onOpen
 }: {
   scope: Context
-  linked?: boolean
+  linked?: { projectOnly: boolean; picker: React.ReactNode }
   onOpen: (open?: () => void) => void
 }): React.JSX.Element {
   const t = useTranslate()
@@ -204,7 +204,9 @@ export function WorkspaceObjectTree({
   return (
     <nav
       ref={containerRef}
-      aria-label={t('investment.inThisWorkspace', 'In this workspace')}
+      aria-label={
+        linked?.projectOnly ? scope.title : t('investment.inThisWorkspace', 'In this workspace')
+      }
       data-workspace-object-tree=""
       className="relative flex shrink-0 flex-col border-t border-worktree-sidebar-section-divider px-2 py-2 text-worktree-sidebar-foreground"
     >
@@ -218,9 +220,10 @@ export function WorkspaceObjectTree({
         />
       ) : null}
       <WorkspaceObjectTreeHeader
+        workspacePicker={linked?.picker}
         onOpenWorkspace={linked ? () => onOpen() : undefined}
         scopeTitle={
-          scope.title === scope.workspaceName
+          linked?.projectOnly || scope.title === scope.workspaceName
             ? scope.title
             : `${scope.title} › ${scope.workspaceName}`
         }

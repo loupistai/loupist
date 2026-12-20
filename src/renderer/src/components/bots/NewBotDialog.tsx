@@ -144,7 +144,8 @@ export function NewBotDialog({
     hostId,
     initialProjectId,
     offerAcceptance?.sourceHostId,
-    nameRef
+    nameRef,
+    !fromShare && !offerAcceptance && hostId === LOCAL_EXECUTION_HOST_ID
   )
 
   const hasUnsavedFormDraft = hasUnsavedNewBotDraft(

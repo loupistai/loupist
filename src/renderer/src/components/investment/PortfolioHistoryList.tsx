@@ -19,7 +19,7 @@ function commitActionLabel(
     case 'undo':
       return t('investment.portfolioView.history.restored', 'Restored')
     case 'snapshot':
-      return t('investment.portfolioView.history.snapshot', 'Snapshot')
+      return t('investment.portfolioView.history.snapshot', 'Full update')
     case 'delta':
       return t('investment.portfolioView.history.delta', 'Update')
     case 'legacy':
@@ -98,7 +98,11 @@ export function PortfolioHistoryList({
                 className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-2xs"
               >
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-mono font-medium text-foreground">r{commit.revision}</span>
+                  <span className="font-mono font-medium text-foreground">
+                    {t('investment.portfolioView.version', 'Version {{revision}}', {
+                      revision: commit.revision
+                    })}
+                  </span>
                   <Badge variant="outline">{commitActionLabel(commit.action, t)}</Badge>
                   {commit.upserts > 0 || commit.removed > 0 ? (
                     <span className="font-mono text-muted-foreground">
@@ -107,9 +111,13 @@ export function PortfolioHistoryList({
                   ) : null}
                   {commit.revertedRevision !== undefined ? (
                     <span className="font-mono text-muted-foreground">
-                      {t('investment.portfolioView.history.revertedFrom', '← r{{revision}}', {
-                        revision: commit.revertedRevision
-                      })}
+                      {t(
+                        'investment.portfolioView.history.revertedFrom',
+                        'From version {{revision}}',
+                        {
+                          revision: commit.revertedRevision
+                        }
+                      )}
                     </span>
                   ) : null}
                 </div>

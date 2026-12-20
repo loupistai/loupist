@@ -1,15 +1,15 @@
 import type { ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
-import { linksToProgram } from '../../../../shared/rpc-contract/program-params'
+import { linksToProgram } from '../../../../../shared/rpc-contract/program-params'
 import { useTranslate } from '@/i18n/use-translate'
-import type { InvestmentScope } from '../investment/investment-state'
-import { Button } from '../ui/button'
-import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
-import { SecuritySurface } from '../ui/security-surface'
+import type { InvestmentScope } from '../investment-state'
+import { Button } from '../../ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover'
+import { SecuritySurface } from '../../ui/security-surface'
 import { ProgramCommand, ProgramControls, ProgramStatus } from './ProgramControls'
 import { ProgramTargetSummary, ProgramTargetNames, type ProgramTarget } from './ProgramTargets'
-import { usePrograms } from './workspace-automation-scope'
-import { openWorkspaceAutomations } from './open-workspace-automations'
+import { usePrograms } from '../../automations/workspace-automation-scope'
+import { openWorkspaceAutomations } from '../../automations/open-workspace-automations'
 
 export function LinkedPrograms({
   scope,

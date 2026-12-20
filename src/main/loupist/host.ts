@@ -4,6 +4,9 @@ import {
   LensParams,
   PortfolioParams
 } from '../../shared/rpc-contract/loupist-params'
+import { isKnowledgeLookup } from './context/knowledge-access-policy'
+import type { RoomAction } from './bot-market-read'
+import { botOfHomeWorkspace } from '../../shared/bots/bot-homes'
 import { requireThat } from './contract'
 import { registerDesktopAssets } from './desktop-assets'
 import type { RpcContext } from '../runtime/rpc/core'
@@ -67,12 +70,17 @@ function bind(
       onKnowledgeChanged: (workspace) => chatKnowledgeHost.invalidateContent(workspace)
     })
 
-  async function resolve(selector: string, event?: IpcMainInvokeEvent, ctx?: RpcContext) {
+  async function resolve(
+    selector: string,
+    event?: IpcMainInvokeEvent,
+    ctx?: RpcContext,
+    action?: RoomAction
+  ) {
     const active = lifetime
     const attached = () => active === lifetime && current() && (!event || trusted(event))
     const a =
       ctx && selector === 'id:@source'
-        ? await workspaceRoomAccess(state, selector, attached, ctx)
+        ? await workspaceRoomAccess(state, selector, attached, ctx, action)
         : await workspaceAccess(state, selector, attached, ctx)
     const owner =
       ctx && !rooms.get(a.scope)?.current()
@@ -114,6 +122,11 @@ function bind(
     chatKnowledgeHost
   )
   const remove = registerWorkspaceService(async (req, ctx) => {
+    const caller = ctx.orchestrationCaller
+    const home =
+      caller &&
+      caller.kind !== 'peer' &&
+      botOfHomeWorkspace(ctx.runtime.requireStore().getBots?.() ?? [], caller.workspaceId)
     if ('server' in req) {
       const active = lifetime
       const access = await workspaceAccess(
@@ -130,18 +143,34 @@ function bind(
       )
     }
     if ('program' in req) {
+      requireThat(!home, 'Use a project worker for My code.')
       return programs.request(req, ctx)
     }
     if ('lens' in req || 'verb' in req || 'input' in req) {
+      if (home && req.selector !== 'id:@source') {
+        requireThat(
+          isKnowledgeLookup(req) && req.selector !== `id:${caller.workspaceId}`,
+          'Use the linked project for Knowledge.'
+        )
+      }
       return chatKnowledgeHost.dispatchRpc(req, ctx)
     }
-    if (req.selector === 'id:@source') {
-      requireThat(
-        req.action === 'list' || req.action === 'summary' || req.action === 'history',
-        'Use a worker in the selected workspace for requested portfolio changes.'
-      )
+    if (home) {
+      requireThat(req.selector === 'id:@source', 'Use the linked project for portfolio access.')
+      if (req.action === 'delete' || req.action === 'undo') {
+        requireThat(
+          req.expectedRevision !== undefined,
+          'Check the current portfolio and pass --expected-revision before deleting or undoing changes.'
+        )
+      }
     }
-    const { a, target } = await resolve(req.selector, undefined, ctx)
+    const read = req.action === 'list' || req.action === 'summary' || req.action === 'history'
+    const { a, target } = await resolve(
+      req.selector,
+      undefined,
+      ctx,
+      read ? 'source-lookup' : 'source-update'
+    )
     return target.dispatch(req, a, ctx)
   })
 

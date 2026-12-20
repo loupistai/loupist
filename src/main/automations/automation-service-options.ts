@@ -19,6 +19,8 @@ export type AutomationServiceOptions = {
   onRunNotLaunched?: (automation: Automation) => void
   chatDispatcher?: Launch.AutomationLauncher
   terminalObserver?: AutomationRunTerminalObserver
+  /** Only schedules explicitly allowed to run in the background can launch while suspended. */
+  isBackgroundSuspended?: () => boolean
   isHostQuitting?: () => boolean
   onAutomationsChanged?: PublishAutomationsChanged
   runTerminalRetention?: (service: AutomationService) => RunTerminalRetention

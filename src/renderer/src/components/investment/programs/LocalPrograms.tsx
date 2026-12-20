@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Folder, Plus } from 'lucide-react'
 import { useTranslate } from '@/i18n/use-translate'
-import type { TuiAgent } from '../../../../shared/agent-launch/catalog/tui-agent'
-import { Button } from '../ui/button'
+import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
+import { Button } from '../../ui/button'
 import { AddProgramDialog } from './ProgramForm'
 import { LocalProgramRow } from './LocalProgramRow'
 import { programWorkspaceInfo } from './ProgramControls'
 import { ProgramTargetNames } from './ProgramTargets'
-import { Collapsible, CollapsibleTrigger, CollapsibleContent } from '../ui/collapsible'
-import { SecuritySurface } from '../ui/security-surface'
-import type { ProgramGroup } from './workspace-automation-scope'
-import type { Context } from '../investment/investment-context'
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from '../../ui/collapsible'
+import { SecuritySurface } from '../../ui/security-surface'
+import type { ProgramGroup } from '../../automations/workspace-automation-scope'
+import type { Context } from '../investment-context'
 
 type Props = {
   scope: Context | null

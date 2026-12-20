@@ -36,7 +36,7 @@ beforeAll(async () => {
 })
 afterAll(() => rm(root, { recursive: true, force: true }))
 
-async function setup(approve = async () => true) {
+async function setup(approve = async () => true, login = async () => {}) {
   const cwd = await mkdtemp(join(root, 'profile-'))
   const file = join(cwd, 'count.cjs')
   await writeFile(file, source)
@@ -49,7 +49,7 @@ async function setup(approve = async () => true) {
   const open = () =>
     localPrograms(storage(), () => {}, approve, {
       available: current,
-      login: async () => {},
+      login,
       backgroundOnly: () => false
     })
   let jobs = open()
@@ -325,6 +325,97 @@ it('binds adapter writes to an approved account even if a different book is link
       current
     )
     await owner.writes(writes, current).close()
+  } finally {
+    await s.close()
+  }
+})
+
+it.each(['close', 'tick'])(
+  'records a confirmed child exit on %s after workspace access ends',
+  async (action) => {
+    const s = await setup()
+    let attached = true
+    const owner = { ...s.owner, current: () => attached }
+    const readRow = async () => {
+      const { body } = await s.storage().read({ family: 'programs', scope: owner.scope }, current)
+      return JSON.parse(body!.toString()).items[0]
+    }
+    try {
+      await s.jobs.control(owner, { ...s.control, program: 'start-and-enable' }, current)
+      expect((await readRow()).processId).toBeGreaterThan(0)
+      attached = false
+      if (action === 'tick') {
+        await s.jobs.tick()
+      }
+      await s.close()
+      const saved = await readRow()
+      expect(saved.processId).toBeUndefined()
+      expect(saved.last.ended).toBeGreaterThanOrEqual(saved.last.started)
+      expect(saved.approvedDigest).toBeTruthy()
+    } finally {
+      await s.close()
+    }
+  }
+)
+
+it('runs a paused schedule once without requiring login access or resuming it on restart', async () => {
+  let loginAvailable = true
+  const s = await setup(undefined, async () => {
+    if (!loginAvailable) {
+      throw new Error('login unavailable')
+    }
+  })
+  try {
+    await writeFile(s.file, "require('node:fs').appendFileSync('count','x')")
+    const [scheduled] = await s.jobs.request(s.owner, {
+      program: 'edit',
+      selector,
+      id: s.control.id,
+      expectedRevision: s.control.revision,
+      changes: { kind: 'scheduled', schedule: '1h' }
+    })
+    const control = { ...s.control, revision: scheduled.revision }
+    await s.jobs.control(s.owner, { ...control, program: 'enable-background' }, current)
+    const [paused] = await s.jobs.control(s.owner, { ...control, program: 'stop' }, current)
+    loginAvailable = false
+    await s.jobs.control(
+      s.owner,
+      { ...control, revision: paused.revision, program: 'run' },
+      current
+    )
+    await vi.waitFor(async () => expect((await s.read()).last?.exitCode).toBe(0), { timeout: 5000 })
+    await s.restart()
+    expect(await s.count()).toBe('x')
+    expect(await s.read()).toMatchObject({
+      paused: true,
+      background: true,
+      status: 'stopped',
+      next: undefined
+    })
+    expect(await s.storage().programWorkspaces(current, true)).toEqual([])
+  } finally {
+    await s.close()
+  }
+})
+
+it('clears the provisional process marker after a command fails to spawn', async () => {
+  const s = await setup()
+  try {
+    const [missing] = await s.jobs.request(s.owner, {
+      program: 'edit',
+      selector,
+      id: s.control.id,
+      expectedRevision: s.control.revision,
+      changes: { command: 'loupist-missing-program-for-spawn-test' }
+    })
+    await expect(
+      s.jobs.control(
+        s.owner,
+        { ...s.control, revision: missing.revision, program: 'start' },
+        current
+      )
+    ).rejects.toThrow()
+    expect(await s.read()).toMatchObject({ pendingLaunch: false, status: 'stopped' })
   } finally {
     await s.close()
   }

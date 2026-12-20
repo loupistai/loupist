@@ -28,7 +28,8 @@ export async function launchVerified(
   startServer: boolean,
   load: LoadPrograms,
   changed: (workspace: string) => void,
-  current: () => boolean
+  current: () => boolean,
+  runOnceDigest?: string
 ) {
   const { owner, item } = entry
   let lastNotification = 0
@@ -37,7 +38,7 @@ export async function launchVerified(
         id: item.remoteSession ?? item.id,
         action: managedServer(item) ? (startServer ? 'start' : 'attach') : 'connect',
         report(state) {
-          if (entry.child !== child || entry.stopping) {
+          if (!child || entry.child !== child || entry.stopping) {
             return
           }
           const prior = entry.connectionState
@@ -61,7 +62,7 @@ export async function launchVerified(
     entry.connectionState = { ...item.connectionState, status: 'connecting' }
   }
 
-  await markLaunch(load, owner, item, 0)
+  await markLaunch(load, owner, item, 0, runOnceDigest)
   const events = programEvents(
     owner.workspace,
     item.id,
@@ -97,32 +98,33 @@ export async function launchVerified(
       }
     })
   }
-  const child = await spawn().catch(async (error) => {
-    await session?.data?.close()
-    const latest = await load(owner)
-    const row = latest.items.find((row) => row.id === item.id && row.revision === item.revision)
-    if (row?.processId === 0) {
-      delete row.processId
-      await latest.save()
-    }
-    throw error
-  })
-  entry.child = child
-  void child.done.catch(() => {})
+  let child: ReturnType<typeof launch> | undefined
   try {
-    if (child.pid) {
-      await markLaunch(load, owner, item, child.pid)
-    }
+    child = await spawn()
+    entry.child = child
+    void child.done.catch(() => {})
+    requireThat(child.pid, 'launch_failed')
+    await markLaunch(load, owner, item, child.pid, runOnceDigest)
     requireThat(current(), 'denied')
     for (const packet of pending) {
       events(packet)
     }
     pending = undefined
   } catch (error) {
-    entry.recovery = 'unconfirmed'
-    await child.stop()
-    await child.done
+    entry.stopping = true
     entry.child = undefined
+    const stopped = !child?.pid || (await child.stop())
+    try {
+      await (stopped && child ? child.done : session?.data?.close())
+    } finally {
+      const latest = await load(owner)
+      const row = latest.items.find((row) => row.id === item.id && row.revision === item.revision)
+      if (row && (row.processId === 0 || (child?.pid && row.processId === child.pid))) {
+        row.processId = stopped ? undefined : child?.pid
+        await latest.save()
+      }
+    }
+    requireThat(stopped, 'termination_failed')
     throw error
   }
   changed(owner.workspace)

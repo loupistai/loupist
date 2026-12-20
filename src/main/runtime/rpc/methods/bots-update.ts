@@ -1,21 +1,15 @@
+import { revokeBotProjectAccess, refreshBotProjectSkills } from '../../../bots/bot-project-changes'
 // `bots.update`: the owner-only fields refused to anyone else, then the update and what follows it.
 import type { BotUpdateParams } from '../../../../shared/rpc-contract/bots-params'
-import { ownerOnly } from './bots-caller-gates'
+import { ownerOnly, requireNonEventTurn } from './bots-caller-gates'
 import { botShareScopedView } from '../../../bots/team-share/bot-share-scoped-view'
 import { dropUnreadBotRequests } from './orchestration/messaging/bot-request-outcome'
 import { releaseHeldBotMail } from '../../../bots/bot-paused-mail'
 import { InvalidArgumentError, type RpcContext } from '../core'
 import { botShareScopeOf } from '../../../bots/team-share/bot-share-chats'
 import { syncBotHomePermission } from '../../../bots/bot-home-permission-sync'
-import { relinkBotSkills } from '../../../bots/bot-skill-projects'
-import {
-  getBotProjectDisabledSkills,
-  mergeBotEffectiveSkillRepoIds
-} from '../../../bots/bot-project-runtime-env'
 import { linkBotOwnSkills } from '../../../bots/bot-own-skills'
 import { botHomeFolder } from '../../../bots/bot-home'
-import { advanceBotToolsEpoch } from '../../../bots/bot-tools-revision'
-import { botToolRelay } from '../../../bots/tool-relay/bot-tool-relay'
 import { syncBotLaunchOptions } from '../../../bots/bot-launch-sync'
 import { normalizeBotProjectUpdate } from '../../../../shared/bots/bot-project-context'
 import { sameBotAgentSetup } from '../../../../shared/bots/bot-agent-setup'
@@ -24,6 +18,7 @@ import { BOT_TELEGRAM_OFF } from '../../../../shared/connector-bot-telegram-cont
 import { telegramConnectorOn } from '../../../telegram/telegram-switch'
 
 export async function updateBot(params: BotUpdateParams, context: RpcContext) {
+  requireNonEventTurn(context)
   const u = params.updates
   const isTeammate = Boolean(botShareScopeOf(context))
   if (u.slackMirror !== undefined) {
@@ -77,7 +72,7 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
   }
   let projectChanged = false
   const prior: { setup: Pick<Bot, 'agent' | 'launch'> | null } = { setup: null }
-  const bot = await context.runtime.bots.update(params.botId, (current) => {
+  let bot = await context.runtime.bots.update(params.botId, (current) => {
     prior.setup = { agent: current.agent, ...(current.launch ? { launch: current.launch } : {}) }
     const normalized = normalizeBotProjectUpdate(current.projectId, params.updates)
     projectChanged =
@@ -85,11 +80,11 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
     return normalized
   })
   if (projectChanged) {
-    // Revoke the previous project’s access before any asynchronous setup for the new one.
-    const home = botHomeFolder(bot)
-    advanceBotToolsEpoch(home)
-    await botToolRelay.revokeHostMcp(bot.id, home)
-    context.runtime.notifyMcpServersChanged()
+    await revokeBotProjectAccess(context.runtime, bot)
+    if (bot.projectId && bot.templateId) {
+      const { initialBotSource } = await import('../../../loupist/bot-initial-source')
+      bot = await initialBotSource(bot, context)
+    }
   }
   const launchChanged =
     params.updates.launch !== undefined &&
@@ -109,18 +104,8 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
   // A later project change may have landed while launch or permission settings were syncing.
   const relink =
     params.updates.skillProjects !== undefined || params.updates.projectId !== undefined
-  const current = relink && context.runtime.bots.list().find((entry) => entry.id === bot.id)
-  if (current) {
-    const repos = context.runtime.listRepos()
-    const projectStore = {
-      getRepos: () => repos,
-      getRepo: (repoId: string) => repos.find((entry) => entry.id === repoId),
-      getProjects: () => context.runtime.listProjects(),
-      getProjectHostSetups: () => context.runtime.listVisibleProjectHostSetups()
-    }
-    const skillProjects = mergeBotEffectiveSkillRepoIds(current, projectStore)
-    const disabledSkills = getBotProjectDisabledSkills(current, projectStore)
-    await relinkBotSkills({ ...current, skillProjects }, repos, disabledSkills)
+  if (relink) {
+    await refreshBotProjectSkills(context.runtime, bot)
   }
   if (params.updates.agent !== undefined) {
     void linkBotOwnSkills(botHomeFolder(bot), { agent: bot.agent }).catch(() => {})

@@ -6,7 +6,7 @@ import { chartScope } from './investment-storage'
 import { requireThat } from './contract'
 import { hasBotEvent } from './bot-events'
 import { investmentEvents } from './investment-events'
-import { isLensLookup } from './context/knowledge-access-policy'
+import { isKnowledgeLookup, isLensLookup } from './context/knowledge-access-policy'
 import { importWorld, initializeWorld, promoteWorld } from './world/publisher'
 import type { PublicWorldCommit } from './world/lifetime'
 import type { RpcContext } from '../runtime/rpc/core'
@@ -70,7 +70,7 @@ export function createWorkspaceRoom(
     })
   )
   const active = () => access.current() && !signal.aborted
-  const events = investmentEvents(workspace, active)
+  const events = investmentEvents(workspace, active, access.owner.id)
   const research = builtin(storage, scope, active, signal, publish)
   const bookChange = (
     receipt: PortfolioReceipt,
@@ -97,7 +97,7 @@ export function createWorkspaceRoom(
     lifetime: AbortSignal,
     desktop: boolean,
     session: string | undefined,
-    passive?: true
+    cross: boolean
   ) {
     const guarded = desktopReader({ ...access, current: live }, lifetime)
     const chat = !!session
@@ -107,7 +107,8 @@ export function createWorkspaceRoom(
         req,
         chat,
         (structured) => guarded('world', (context) => importWorld(context, structured)),
-        live
+        live,
+        !cross
       )
     }
     const result = await builtin(storage, scope, live, lifetime, publish, session).run(
@@ -116,7 +117,7 @@ export function createWorkspaceRoom(
       undefined,
       desktop,
       chat,
-      passive
+      (cross && isKnowledgeLookup(req)) || undefined
     )
     if (desktop && req.verb === 'configure') {
       notifyProject()
@@ -158,7 +159,10 @@ export function createWorkspaceRoom(
         focused()
       }
       const result = await executeLens(
-        { ...lensHost(a, live, ctx ? 'agent' : 'user', valid), passive: cross || undefined },
+        {
+          ...lensHost(a, live, ctx ? 'agent' : 'user', valid),
+          passive: (cross && read) || undefined
+        },
         req.lens
       )
       requireThat(valid(), 'denied')
@@ -187,7 +191,7 @@ export function createWorkspaceRoom(
             live,
             !ctx,
             ctx && a.scope === scope && a.sessionAuthenticated() ? a.session : undefined,
-            cross || undefined
+            cross
           )
         : await portfolio(
             storage,
@@ -272,7 +276,7 @@ export function createWorkspaceRoom(
         return false
       }
       const host = lensHost(access, signal, 'user')
-      if (!cause || !hasBotEvent(workspace, 'lens')) {
+      if (!cause || !hasBotEvent(workspace, 'lens', access.owner.id)) {
         return onWorldCommit(host)
       }
       const result = await collectLensAlerts(host)

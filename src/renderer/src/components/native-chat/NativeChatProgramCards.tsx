@@ -6,8 +6,12 @@ import { useAppStoreFields } from '@/store/use-app-store-keys'
 import { workspaceOwnerKeys } from '@/lib/workspace/ownership/worktree-runtime-owner-state'
 import { Button } from '../ui/button'
 import { SecuritySurface } from '../ui/security-surface'
-import { ProgramCommand, ProgramControls, ProgramStatus } from '../automations/ProgramControls'
-import { ProgramTargetNames, ProgramTargetSummary } from '../automations/ProgramTargets'
+import {
+  ProgramCommand,
+  ProgramControls,
+  ProgramStatus
+} from '../investment/programs/ProgramControls'
+import { ProgramTargetNames, ProgramTargetSummary } from '../investment/programs/ProgramTargets'
 import { usePrograms } from '../automations/workspace-automation-scope'
 import { useInvestmentContext } from '../investment/investment-context'
 import { investmentSessionTabs } from '../investment/investment-sessions'

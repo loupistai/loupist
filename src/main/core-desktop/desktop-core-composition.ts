@@ -1,3 +1,4 @@
+import { isProgramBackground } from '../loupist/program-mode'
 import { isolatedDesktop, macLocalQa } from '../startup/mac-local-build'
 import { registerAgentCliConsent } from '../runtime/host-runtime-capabilities'
 import { randomUUID } from 'node:crypto'
@@ -255,6 +256,7 @@ export async function composeDesktopCore(
     }
   )
   core.automations = createRuntimeAutomationService({
+    isBackgroundSuspended: isProgramBackground,
     store,
     runtime,
     claudeUsage: core.claudeUsage!,

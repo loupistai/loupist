@@ -176,11 +176,11 @@ export function LinuxPackageInstallRecoveryCard({
         {commandUnavailable
           ? t(
               'auto.components.LinuxPackageInstallRecoveryCard.bodyCommandUnavailable',
-              'Quit Orca, then install the package.'
+              'Quit Loupist, then install the package.'
             )
           : t(
               'auto.components.LinuxPackageInstallRecoveryCard.body',
-              'Quit Orca, then run it in a terminal.'
+              'Quit Loupist, then run it in a terminal.'
             )}
       </p>
       <div className="flex flex-wrap items-center gap-1.5">

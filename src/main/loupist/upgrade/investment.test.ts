@@ -9,6 +9,7 @@ import { connect } from '../storage/database'
 import { workerDirectory } from '../worker-directory.test-fixture'
 import { createInvestmentV1 } from './investment.test-fixture'
 import { upgradeInvestment } from './investment'
+import { resources } from './plan'
 
 it('keeps archived proposal placeholders separate from preferences and preserves all explicit session opt-outs', async () => {
   const directory = workerDirectory('loupist-processing-')
@@ -164,4 +165,20 @@ it('upgrades existing program approvals once without granting login or server ac
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
+})
+
+it('snapshots only the investment database for a v2 upgrade but keeps concurrent Knowledge upgrades covered', () => {
+  const profile = { id: 'p', createdAt: 1, lens: [], legacy: [] }
+  const files = (stores: { investment: number; knowledge?: number }) =>
+    resources('.', {
+      profiles: [{ ...profile, stores }],
+      changed: true,
+      knowledge: !!stores.knowledge,
+      keybindings: false
+    }).filter((path) => path.startsWith('profiles/'))
+  expect(files({ investment: 2 })).toEqual(['profiles/p/loupist.sqlite'])
+  expect(files({ investment: 2, knowledge: 1 })).toEqual([
+    'profiles/p/loupist.sqlite',
+    'profiles/p/loupist/knowledge-v1.sqlite'
+  ])
 })

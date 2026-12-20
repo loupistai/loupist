@@ -3,13 +3,15 @@ import {
   BotAvatarColorSchema,
   DEFAULT_BOT_AVATAR_COLOR
 } from '../../../../shared/bots/bot-avatar-color'
-import { botIconLayers } from '../../../../shared/bots/bot-icon-paths'
+import { botIconLayers } from '../../../../shared/loupist/bot-icon-paths'
+
+export const botMascotLayers = botIconLayers
 
 /** The same face as the inline bot tile, for image URLs and raster exports. */
 export function botMascotSvg(id: BotMascotId, color?: string | null): string {
   const tile =
     color && BotAvatarColorSchema.safeParse(color).success ? color : DEFAULT_BOT_AVATAR_COLOR
-  const paths = botIconLayers(id, tile)
+  const paths = botMascotLayers(id, tile)
     .map(
       ({ d, fill, transform }) =>
         `<path fill="${fill}" fill-rule="evenodd" d="${d}"${transform ? ` transform="${transform}"` : ''}/>`

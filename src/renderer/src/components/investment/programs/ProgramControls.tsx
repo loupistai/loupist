@@ -3,21 +3,23 @@ import { toast } from 'sonner'
 import { useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
 import { useAppStore } from '@/store'
+import { appStoreActions } from '@/store/actions'
 import { activateAndRevealWorkspace } from '@/lib/workspace/activation/worktree-activation'
 import { getIndexedWorktreeMap } from '@/store/slices/worktrees/listing/worktree-catalog-index'
 import {
   selectWorktreesByRepo,
   selectFolderWorkspaces
 } from '@/store/workspaces/catalog/workspace-record-fields'
-import { parseWorkspaceKey } from '../../../../shared/workspace/identity/workspace-scope'
-import type { Program, ProgramControl } from '../../../../shared/rpc-contract/program-params'
-import { Button } from '../ui/button'
-import { Badge } from '../ui/badge'
-import { Switch } from '../ui/switch'
+import { parseWorkspaceKey } from '../../../../../shared/workspace/identity/workspace-scope'
+import type { Program, ProgramControl } from '../../../../../shared/rpc-contract/program-params'
+import { Button } from '../../ui/button'
+import { Badge } from '../../ui/badge'
+import { SwitchIndicator } from '../../ui/switch'
+import { useMountedRef } from '@/hooks/useMountedRef'
 import { labels } from './ProgramForm'
 import { ProgramConnection } from './ProgramConnection'
 
-const loadEditor = () => import('../file-actions/quick-open/quick-open-file-navigation')
+const loadEditor = () => import('../../file-actions/quick-open/quick-open-file-navigation')
 
 export function programWorkspaceInfo(workspace: string) {
   const state = useAppStore.getState()
@@ -36,7 +38,7 @@ export function revealProgramWorkspace(workspace: string) {
     throw new Error('unavailable')
   }
   if (state.activeView === 'automations') {
-    state.setActiveView('terminal')
+    appStoreActions.setActiveView('terminal')
   }
 }
 
@@ -65,13 +67,9 @@ export function ProgramStatus({ p }: { p: Program }) {
           p.status === 'error' && 'bg-destructive'
         )}
       />
-      {p.connection
-        ? programIsRunning(p)
-          ? t('investment.programs.adapterRunning', 'Adapter running')
-          : t('investment.programs.adapterIdle', 'Adapter idle')
-        : p.paused
-          ? t('investment.programs.paused', 'Paused')
-          : labels(t)[p.status]}
+      {p.paused && !programIsRunning(p)
+        ? t('investment.programs.paused', 'Paused')
+        : labels(t)[p.status]}
     </span>
   )
 }
@@ -105,11 +103,11 @@ export function ProgramCommand({ p }: { p: Program }) {
           : p.mutable !== false
             ? t(
                 'investment.programs.mutable',
-                'Command resolution or dependencies can change. Separate approval required.'
+                'The program or its dependencies can change. Review each run before it starts.'
               )
             : t(
                 'investment.programs.pinned',
-                'Direct file changes require approval. Imported dependencies can change.'
+                'Changes to this file need your approval. Imported files can still change.'
               )}
       </p>
       <ProgramConnection p={p} />
@@ -125,6 +123,7 @@ type ProgramProps = {
 
 export function useProgramActions({ p, workspace }: ProgramProps) {
   const t = useTranslate()
+  const mounted = useMountedRef()
   const [busy, setBusy] = useState(false)
   const selector = `id:${workspace}`
   const { id, revision } = p
@@ -133,6 +132,9 @@ export function useProgramActions({ p, workspace }: ProgramProps) {
     try {
       await work()
     } catch (error) {
+      if (!mounted.current) {
+        return
+      }
       const message = error instanceof Error ? error.message : ''
       if (message.endsWith('approval_required')) {
         toast.message(t('investment.programs.cancelled', 'Approval cancelled. No new run started.'))
@@ -186,7 +188,9 @@ export function useProgramActions({ p, workspace }: ProgramProps) {
         toast.error(labels(t).failed)
       }
     }
-    setBusy(false)
+    if (mounted.current) {
+      setBusy(false)
+    }
   }
   const control =
     (program: ProgramControl['program']) => (event: MouseEvent<HTMLButtonElement>) => {
@@ -199,6 +203,9 @@ export function useProgramActions({ p, workspace }: ProgramProps) {
       return
     }
     const { openQuickOpenFile } = await loadEditor()
+    if (!mounted.current) {
+      return
+    }
     revealProgramWorkspace(workspace)
     const root = programWorkspaceInfo(workspace)?.path
     if (!root) {
@@ -277,19 +284,24 @@ export function ProgramActionBar({
                   : t('investment.programs.start', 'Start')}
           </Button>
         )}
-        {!active && !uncertain && !p.autoStart && canAutoStart && !p.remoteSession && (
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            disabled={busy}
-            onClick={control('start-and-enable')}
-          >
-            {independent
-              ? t('investment.programs.connectAuto', 'Connect and auto-connect')
-              : t('investment.programs.startAuto', 'Start and enable auto-start')}
-          </Button>
-        )}
+        {!active &&
+          !uncertain &&
+          !p.autoStart &&
+          canAutoStart &&
+          !p.remoteSession &&
+          !startServer && (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={control('start-and-enable')}
+            >
+              {independent
+                ? t('investment.programs.connectAuto', 'Connect and auto-connect')
+                : t('investment.programs.startAuto', 'Start and enable auto-start')}
+            </Button>
+          )}
         {p.file && (
           <Button
             type="button"
@@ -302,37 +314,43 @@ export function ProgramActionBar({
           </Button>
         )}
         {children}
-        <label className="ml-auto flex items-center gap-2 text-xs wrap-anywhere">
+        <Button
+          type="button"
+          role="switch"
+          aria-checked={!!p.autoStart}
+          size="xs"
+          variant="ghost"
+          className="ml-auto text-left wrap-anywhere"
+          disabled={busy || (!p.autoStart && (!canAutoStart || uncertain))}
+          onClick={control(
+            p.autoStart
+              ? 'disable-auto-start'
+              : startServer
+                ? 'start-and-enable'
+                : 'enable-auto-start'
+          )}
+        >
           {independent
             ? t('investment.programs.autoConnect', 'Connect on launch')
-            : startServer
+            : startServer && !p.autoStart
               ? t('investment.programs.startAuto', 'Start and enable auto-start')
               : t('investment.programs.autoStart', 'Auto-start on launch')}
-          <Switch
-            className="shrink-0"
-            size="compact"
-            checked={!!p.autoStart}
-            disabled={busy || (!p.autoStart && (!canAutoStart || uncertain))}
-            onClick={control(
-              p.autoStart
-                ? 'disable-auto-start'
-                : startServer
-                  ? 'start-and-enable'
-                  : 'enable-auto-start'
-            )}
-          />
-        </label>
+          <SwitchIndicator size="compact" checked={!!p.autoStart} />
+        </Button>
         {(p.background || (p.backgroundAvailable && canAutoStart)) && (
-          <label className="flex items-center gap-2 text-xs wrap-anywhere">
+          <Button
+            type="button"
+            role="switch"
+            aria-checked={!!p.background}
+            size="xs"
+            variant="ghost"
+            className="text-left wrap-anywhere"
+            disabled={busy || (!p.background && uncertain)}
+            onClick={control(p.background ? 'disable-background' : 'enable-background')}
+          >
             {t('investment.programs.runBackground', 'Keep running after quit and resume at login')}
-            <Switch
-              size="compact"
-              className="shrink-0"
-              disabled={busy || (!p.background && uncertain)}
-              checked={!!p.background}
-              onClick={control(p.background ? 'disable-background' : 'enable-background')}
-            />
-          </label>
+            <SwitchIndicator size="compact" checked={!!p.background} />
+          </Button>
         )}
       </div>
       {!canAutoStart && (

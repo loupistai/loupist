@@ -8,10 +8,13 @@ import {
   type AutomationRunEvent,
   type AutomationSignalTrigger
 } from '../../shared/automation-event-triggers'
+import { createBotDelivery } from '../loupist/bot-delivery'
+import { hasBotEvent, sendBotEvent, sourceBindings } from '../loupist/bot-events'
 import { makeTestBot } from '../bots/bot.test-fixture'
 import { connectorTriggers } from '../connector-cloud/connector-triggers'
 import { closeTestStores, createStore, testState } from '../persistence/persistence-test-harness'
 import { RuntimeAutomationController } from '../runtime/integrations/automations/runtime-automation-controller'
+import { requireNonEventTurn } from '../runtime/rpc/methods/bots-caller-gates'
 import { AutomationService } from './automation-service'
 
 vi.mock('electron', () => ({
@@ -49,7 +52,10 @@ function controller(store: ReturnType<typeof createStore>) {
   return runtime
 }
 
-async function localSignal(single: boolean) {
+async function localSignal(
+  single: boolean,
+  source?: Pick<AutomationSignalTrigger, 'binding' | 'origin'>
+) {
   testState.dir = mkdtempSync(join(tmpdir(), 'loupist-bot-signal-'))
   const store = createStore()
   const group = store.createProjectGroup({
@@ -67,9 +73,7 @@ async function localSignal(single: boolean) {
     id: randomUUID(),
     source: 'loupist',
     event: 'signal',
-    digest: 'a'.repeat(64),
-    binding: 'b'.repeat(64),
-    topic: 'filing',
+    ...(source ?? { digest: 'a'.repeat(64), binding: 'b'.repeat(64), topic: 'filing' }),
     ...(single ? { single: true } : {})
   }
   const automation = await runtime.create({
@@ -88,7 +92,7 @@ async function localSignal(single: boolean) {
     occurredAt: automation.createdAt,
     text: 'New filing'
   }
-  return { runtime, automation, event, rule }
+  return { runtime, automation, event, rule, store }
 }
 
 function gate(event: AutomationRunEvent) {
@@ -126,6 +130,14 @@ it.each([true, false])(
     }
   }
 )
+
+it('keeps an active event from changing bot settings or memory in its run chat', async () => {
+  const { runtime, automation, event, store } = await localSignal(false)
+  await runtime.runForEvent(automation.id, event, gate(event))
+  const host = { runtime: store }
+  expect(() => requireNonEventTurn(host, 'run-chat')).toThrow('Event runs')
+  expect(() => requireNonEventTurn(host, 'other-chat')).not.toThrow()
+})
 
 it('revoking the local grant after recording the run prevents dispatch', async () => {
   const {
@@ -175,3 +187,53 @@ it('editing a one-time signal after a recorded refusal cannot rearm it', async (
   expect(await restored.runForEvent(id, next, gate(next))).toBeNull()
   expect(restored.listRuns(id)).toHaveLength(1)
 })
+
+it.each(['world', 'lens', 'portfolio'] as const)(
+  'delivers %s from another workspace only in the same project',
+  async (kind) => {
+    const source = { kind, target: 'item' }
+    const room = (workspace: string, project: string) => ({
+      workspace,
+      project,
+      owner: { id: project, createdAt: 1 },
+      instance: undefined,
+      cwd: workspace,
+      current: () => true
+    })
+    const { binding, origin } = sourceBindings(room('one', 'research'), source)
+    const { runtime, automation, store } = await localSignal(false, { binding, origin })
+    const stop = createBotDelivery(
+      {
+        store,
+        isQuitting: false,
+        core: {
+          runtime: {
+            runAutomationForEvent: runtime.runForEvent.bind(runtime),
+            updateAutomation: runtime.update.bind(runtime)
+          },
+          automations: { wakeGate: { settled: () => true } }
+        }
+      },
+      async (selector) => room(selector.slice(3), selector === 'id:two' ? 'research' : 'other'),
+      async (a) => a.current,
+      () => true,
+      async () => undefined
+    )
+    try {
+      expect(hasBotEvent('two', kind, 'other')).toBe(false)
+      expect(hasBotEvent('two', kind, 'research')).toBe(true)
+      const event = {
+        ...source,
+        workspace: 'two',
+        current: () => true,
+        at: automation.createdAt,
+        id: 'signal'
+      }
+      expect(await sendBotEvent({ ...event, workspace: 'three' })).toBe('unavailable')
+      expect(await sendBotEvent(event)).toBe('recorded')
+      expect(runtime.listRuns(automation.id)).toMatchObject([{ status: 'dispatched' }])
+    } finally {
+      stop()
+    }
+  }
+)

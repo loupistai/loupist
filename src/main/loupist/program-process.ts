@@ -88,6 +88,7 @@ export async function programTarget(workspace: string, p: Definition, approve: b
     p.command.includes('/') || (process.platform === 'win32' && /[\\:]/.test(p.command))
   const invocation = scriptInvocation(p)
   const indirect = indirectFiles(cwd, root, p, invocation?.module)
+  let localExecutable = false
   let script: string | undefined
   const candidates = [...programArguments(p), ...indirect]
   if (!commandPath) {
@@ -112,24 +113,28 @@ export async function programTarget(workspace: string, p: Definition, approve: b
       requireThat(!path.startsWith('\\\\'), 'invalid_script')
     }
     const target = await scriptPath(cwd, arg, path)
+    if (process.platform === 'win32' && target && !within(root, target)) {
+      requireThat(!target.startsWith('\\\\'), 'invalid_script')
+    }
     const info = target && (await stat(target, { bigint: true }))
     if (!target || !info || !info.isFile()) {
       requireThat(!command, 'invalid_script')
       continue
     }
-    if (!local) {
-      // Allow absolute native interpreters such as /usr/bin/node, never external scripts.
-      requireThat(command && isAbsolute(arg), 'invalid_script')
+    if (!local || !within(root, target)) {
+      // A virtualenv can link to a host interpreter. Never follow a script out of the workspace.
+      requireThat(command && (local || isAbsolute(arg)), 'invalid_script')
       const head = await readFileHead(target, NATIVE_EXECUTABLE_HEAD_BYTES)
       requireThat(
         hasNativeExecutableMagic(head) &&
           (process.platform === 'win32' ? /\.(?:exe|com)$/i.test(arg) : head[0] !== 0x4d),
         'invalid_script'
       )
+      files.add(path)
       hash.update(JSON.stringify([target, [info.dev, info.ino, info.size, info.ctimeNs].join('-')]))
       continue
     }
-    requireThat(within(root, target), 'invalid_script')
+    localExecutable ||= command
     files.add(path)
     if (!command && raw === invocation?.script) {
       script = target
@@ -160,7 +165,7 @@ export async function programTarget(workspace: string, p: Definition, approve: b
     file &&
     !indirect.length &&
     !shell.test(executable) &&
-    (invocation ? script : commandPath && within(root, resolve(cwd, p.command)))
+    (invocation ? script : localExecutable)
   )
   return {
     cwd,

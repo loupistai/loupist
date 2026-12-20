@@ -1,6 +1,6 @@
 import type { BotMascotId } from '../bot-avatar'
-import { LOUPIST_MARK_PATH } from '../loupist/mark'
-import { botFaceColor, botFaceInk, botAccentColor } from './bot-avatar-color'
+import { LOUPIST_MARK_PATH } from './mark'
+import { botFaceColor, botFaceInk, botAccentColor } from '../bots/bot-avatar-color'
 
 type Shape = {
   body: string

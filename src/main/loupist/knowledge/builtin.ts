@@ -107,7 +107,7 @@ export function builtin(
     if (operation === 'cancel') {
       requireThat(ref, 'invalid_request')
       const target = drafts.find((d) => d.id === request.ref && d.request.verb === 'extract')
-      if (target) {
+      if (target && request.selector !== 'id:@source') {
         return reader('world', (context) => worldProcessor.cancel(context, ref))
       }
       requireThat(chat && session, 'stale')

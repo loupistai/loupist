@@ -4,6 +4,7 @@ import { isMainWindow } from '@/lib/workspace/ownership/window-ownership-identit
 import { useShallow } from '@/store/shallow'
 import { useStore } from 'zustand'
 import { useAppStore } from '@/store'
+import { appStoreActions } from '@/store/actions'
 import type { AppState } from '@/store/types'
 import { useFrontTab } from '@/hooks/use-front-tab'
 import { selectActiveTabBucket } from '@/store/slices/tabs/active-tab-selection'
@@ -272,9 +273,8 @@ export function useInvestment(scope: Context, tabId?: string) {
   function returnTo(session: string) {
     const tab = target(session)
     if (tab) {
-      const state = useAppStore.getState()
-      state.activateTab(tab.id, { worktreeId: scope.workspace })
-      state.focusGroup(scope.workspace, tab.groupId)
+      appStoreActions.activateTab(tab.id, { worktreeId: scope.workspace })
+      appStoreActions.focusGroup(scope.workspace, tab.groupId)
     }
   }
   function canUseSession(session: string) {

@@ -1,8 +1,11 @@
+import { lazy, Suspense } from 'react'
 import { BookOpen } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useTranslate } from '@/i18n/use-translate'
 import type { NativeChatKnowledgeToggleControl } from './use-native-chat-knowledge-toggle'
+
+const BotChatKnowledge = lazy(() => import('@/components/investment/BotChatKnowledge'))
 
 export function NativeChatComposerKnowledgeChip({
   control,
@@ -14,6 +17,13 @@ export function NativeChatComposerKnowledgeChip({
   focusComposer?: () => void
 }): React.JSX.Element {
   const t = useTranslate()
+  if (control.linkedBot) {
+    return (
+      <Suspense fallback={null}>
+        <BotChatKnowledge bot={control.linkedBot} control={control} />
+      </Suspense>
+    )
+  }
   const label = t('components.native-chat.composer.knowledge', 'Knowledge')
   const tooltip = control.enabled
     ? t(

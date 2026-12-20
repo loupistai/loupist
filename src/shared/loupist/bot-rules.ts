@@ -16,7 +16,18 @@ export const botRuleRequest = lazyZodSchema(() => {
     sourceCreatedAt: z.iso.datetime().optional()
   })
   const base = { selector: z.string().min(1).max(4096), source }
+  const link = {
+    botId: token,
+    createdAt: z.int().nonnegative(),
+    selectedAt: z.int().nonnegative().optional()
+  }
   return z.discriminatedUnion('action', [
+    z.strictObject({ ...link, action: z.literal('source-list') }),
+    z.strictObject({
+      ...link,
+      action: z.literal('source-set'),
+      choice: z.string().regex(/^[a-f0-9]{16}$/)
+    }),
     z.strictObject({ action: z.literal('reference'), botId: token }),
     z.strictObject({ ...base, action: z.literal('list') }),
     z.strictObject({
@@ -38,8 +49,15 @@ export const botRuleRequest = lazyZodSchema(() => {
 })
 
 export type BotRuleRequest = z.infer<typeof botRuleRequest>
-export type BotSource = Exclude<BotRuleRequest, { action: 'reference' }>['source']
+export type BotSource = Extract<BotRuleRequest, { selector: string }>['source']
 export type BotRuleView = {
+  choices?: {
+    project?: string
+    workspace: string
+    choice: string
+    selected: boolean
+    singleWorkspace?: boolean
+  }[]
   reference?: { workspace: string; name: string; selectedAt: number }
   bots: { id: string; name: string; signalOnly?: boolean }[]
   rules: {

@@ -20,7 +20,7 @@ import type {
 import { botHomeFolder } from '../../../bots/bot-home'
 import { LOOK_AROUND_REFUSAL, REPLY_ONLY_REFUSAL } from '../../../bots/bot-look-around-policy'
 import { namedOrCallerBot } from './bots-caller-bot'
-import { ownerOnly } from './bots-caller-gates'
+import { ownerOnly, requireNonEventTurn } from './bots-caller-gates'
 import { readBotChats } from './bots-chats'
 import { defineMethod, InvalidArgumentError } from '../core'
 
@@ -54,6 +54,7 @@ export const BOT_MEMORY_METHODS = [
     params: BotMemoryForget,
     handler: async (params, context) => {
       const { bot, caller } = namedOrCallerBot(params, context, 'memory')
+      requireNonEventTurn(context, caller)
       if (caller && context.runtime.lookAround.botOfLook(caller)) {
         throw new InvalidArgumentError(LOOK_AROUND_REFUSAL)
       }

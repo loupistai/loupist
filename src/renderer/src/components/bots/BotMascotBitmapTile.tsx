@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import type React from 'react'
-import { botIconLayers } from '../../../../shared/bots/bot-icon-paths'
+import { botMascotLayers } from './bot-mascots'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 import { cn } from '@/lib/class-names'
 import {
@@ -191,7 +191,7 @@ export function BotMascotBitmapTile({
       className={cn('relative block shrink-0 overflow-hidden', className)}
     >
       <svg className="absolute inset-0 size-full" viewBox="0 0 64 64">
-        {botIconLayers(id, tile).map((layer) => (
+        {botMascotLayers(id, tile).map((layer) => (
           <path key={layer.d} fillRule="evenodd" {...layer} />
         ))}
       </svg>

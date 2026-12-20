@@ -7,9 +7,9 @@ export function useBotTemplateCategoryLabel(): (category: BotTemplateCategory) =
   return (category) => {
     switch (category) {
       case 'markets':
-        return t('bots.templates.category.markets', 'Markets team')
+        return t('bots.templates.category.markets', 'Markets')
       case 'research':
-        return t('bots.templates.category.research', 'Research team')
+        return t('bots.templates.category.research', 'Research & follow-up')
       case 'portfolio':
         return t('bots.templates.category.portfolio', 'Portfolio team')
       case 'coding':

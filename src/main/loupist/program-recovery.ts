@@ -25,12 +25,18 @@ export async function markLaunch(
   load: LoadPrograms,
   owner: Owner,
   item: StoredProgram,
-  pid: number
+  pid: number,
+  runOnceDigest?: string
 ) {
   const { items, save } = await load(owner)
   const p = items.find((row) => row.id === item.id && row.revision === item.revision)
   requireThat(p && p.approvedDigest === item.approvedDigest, 'stale')
-  requireThat(!p.pausedDigest || (p.remoteSession && p.recovery === 'unconfirmed'), 'stale')
+  requireThat(
+    !p.pausedDigest ||
+      p.pausedDigest === runOnceDigest ||
+      (p.remoteSession && p.recovery === 'unconfirmed'),
+    'stale'
+  )
   if (pid === 0) {
     requireThat(!mayBeRunning(p.processId), 'unconfirmed')
   } else {
@@ -110,7 +116,7 @@ export async function recordExit(
 ) {
   const { items, save } = await load(entry.owner)
   const p = items.find((p) => p.id === entry.item.id && p.revision === entry.item.revision)
-  requireThat(p, 'stale')
+  requireThat(p && p.processId === entry.item.processId, 'stale')
   if (!entry.terminationFailed) {
     delete p.processId
   }
@@ -139,4 +145,5 @@ export async function recordExit(
     }
   }
   await save()
+  entry.item.processId = p.processId
 }

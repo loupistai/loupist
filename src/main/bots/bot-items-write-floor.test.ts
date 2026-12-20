@@ -38,8 +38,6 @@ const RAISING: SqliteMigration = {
   raisesWriteFloor: true,
   sql: 'ALTER TABLE items RENAME COLUMN close_note TO closing_note'
 }
-const WORDS =
-  'This Orca is older than the one that last changed your items. Update Orca to edit them.'
 const english = (_key: string, fallback: string): string => fallback
 
 describe('items write floor', () => {
@@ -435,7 +433,7 @@ describe('items write floor', () => {
     ).toEqual({ n: 1 })
   })
 
-  it('stays read-only on a file one floor-raising step ahead, and says why in words', () => {
+  it('reports the read-only failure for a file one floor-raising step ahead', () => {
     const { path, uid } = itemsFile()
     migrateAs(path, [...BOT_ITEMS_MIGRATIONS, ADDITIVE, RAISING])
     expect(readFile(path, floorOf)).toBe(BOT_ITEMS_MIGRATIONS.length + 2)
@@ -451,14 +449,15 @@ describe('items write floor', () => {
     }
     store.dispose()
     const reply = mapRuntimeError('req', { runtimeId: 'rt' }, refusal)
-    expect(reply.error).toMatchObject({ code: 'items_read_only', message: WORDS })
+    expect(reply.error.code).toBe('items_read_only')
     const data: unknown = reply.error.data
     const failure = readBotFailure(
       typeof data === 'object' && data !== null && 'botFailure' in data
         ? data.botFailure
         : undefined
     )
-    expect(failure && botFailureText(failure, english)).toBe(WORDS)
+    expect(failure?.code).toBe('itemsReadOnly')
+    expect(failure && botFailureText(failure, english)).toBe(reply.error.message)
   })
 
   it('leaves version and floor as they were when a step fails', () => {

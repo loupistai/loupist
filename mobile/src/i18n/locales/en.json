@@ -6905,8 +6905,8 @@
         "planning": "Planning & docs",
         "ops": "Ops",
         "personal": "Personal assistant",
-        "markets": "Markets team",
-        "research": "Research team",
+        "markets": "Markets",
+        "research": "Research & follow-up",
         "portfolio": "Portfolio team"
       },
       "allCategories": "All",
@@ -7376,11 +7376,10 @@
         "example2": "The notice does not say whether the project budget changed.",
         "needsSetup": "After creating the bot, choose Assign to bot in Watchlist, Charts, Portfolio, World, Lens or My code. Only the signals you connect will wake it."
       },
-      "teamTitle": "Build your investment team",
       "fundamental-analyst": {
         "name": "Fundamental Analyst",
         "line": "See how a company’s results stack up against its own guidance.",
-        "firstChat": "Which project and workspace should I use to check company results against guidance?",
+        "firstChat": "Which company and reported figure should I check against guidance?",
         "watches": "The company reports and questions you choose",
         "does": "Starts with one figure from a dated report. Checks the comparable forecast in World when available, cites both sources and flags differences in period, currency or scope. Asks for the missing report if needed.",
         "reports": "Here when you ask, with links to the figures",
@@ -7390,7 +7389,7 @@
       "company-tracker": {
         "name": "Company Tracker",
         "line": "Follow a company’s promise from the first announcement to the outcome.",
-        "firstChat": "Which project and workspace should I follow for company announcements and updates?",
+        "firstChat": "Which company announcement or commitment should I track?",
         "watches": "The company statement you pick and the signals you connect",
         "does": "Keeps the original claim, date and source together in an open item. Checks new evidence against that claim and links to what changed. Keeps the question open when the evidence is inconclusive.",
         "reports": "Here on request or when a linked update changes the answer",
@@ -7401,7 +7400,7 @@
       "macro-strategist": {
         "name": "Macro Strategist",
         "line": "Find out what changed in an economic release, including revisions.",
-        "firstChat": "Which project and workspace should I use for your economic releases and revisions?",
+        "firstChat": "Which economic release should I follow, and who publishes it?",
         "watches": "The economy and data series you select",
         "does": "Shows the latest verified release date and reference period. Uses World figures when available to distinguish a new reading from a revision. Links to the publisher and flags missing or outdated data.",
         "reports": "Here on request or in an optional Monday brief",
@@ -7417,7 +7416,7 @@
       "industry-analyst": {
         "name": "Industry Analyst",
         "line": "Check whether customers, suppliers and competitors tell the same story.",
-        "firstChat": "Which project and workspace have the companies you want to compare?",
+        "firstChat": "Which industry trend or companies would you like to compare?",
         "watches": "The industry and companies you choose",
         "does": "Compares two dated statements. Uses documented links in World and peers in Lens when available. Shows where the companies agree, where their definitions differ and which links are still unverified.",
         "reports": "Here when you ask, with a source for each company",
@@ -7427,7 +7426,7 @@
       "technical-analyst": {
         "name": "Technical Analyst",
         "line": "Inspect the candle that triggered your chart signal.",
-        "firstChat": "Which project and workspace have the charts and signals you want me to watch?",
+        "firstChat": "Which chart, time frame and signal should I check?",
         "watches": "The chart, interval and conditions you specify",
         "does": "Locates the selected range in Charts and links to it. Reports the bar time, interval and available values for your condition. Asks for the chart or rule if a signal does not identify it.",
         "reports": "Here on request or when a connected signal fires at bar close",
@@ -7438,7 +7437,7 @@
       "crypto-analyst": {
         "name": "Crypto Analyst",
         "line": "Check a crypto move on the exact pair and venue you follow.",
-        "firstChat": "Which project and workspace have the crypto pairs and exchanges you follow?",
+        "firstChat": "Which trading pair, exchange and time frame should I use?",
         "watches": "The pair and venue you choose in Watchlist or Charts",
         "does": "Identifies the market and quote currency before comparing time-stamped prices. Uses your chosen interval and links to the matching chart. Flags stale quotes or a venue mismatch.",
         "reports": "Here on request or in an optional daily update, including weekends",
@@ -7454,7 +7453,7 @@
       "opportunity-scout": {
         "name": "Opportunity Scout",
         "line": "Find watchlist matches for a condition you set.",
-        "firstChat": "Which project and workspace should I use to scan your watchlist?",
+        "firstChat": "What condition should I look for in your watchlist?",
         "watches": "Your selected watchlist and any My code events you connect",
         "does": "Checks the available Watchlist and Charts data against your rule. Links each match to the observation that qualified it. Separates missing data from a failed condition and verifies any external signal before reporting a match.",
         "reports": "Here on request, in an optional weekday scan or on a linked event",
@@ -7471,7 +7470,7 @@
       "portfolio-manager": {
         "name": "Portfolio Manager",
         "line": "Bring your holdings and the team’s open questions into one brief.",
-        "firstChat": "Which project and workspace should I use for the research behind your portfolio review?",
+        "firstChat": "Which portfolio would you like me to review?",
         "watches": "The portfolio you choose and team updates you share",
         "does": "Links to the selected Portfolio, labels live or paper holdings and separates totals by currency. Flags missing valuations and summarizes open decisions from the updates you provide. Keeps holdings private unless you ask to share them. Never places orders.",
         "reports": "Here on request or in an optional Friday review",
@@ -7487,7 +7486,7 @@
       "risk-manager": {
         "name": "Risk Manager",
         "line": "Check a portfolio limit you set and see what could not be measured.",
-        "firstChat": "Which project and workspace should I use to check your holdings against your limits?",
+        "firstChat": "Which limit should I check, and for which portfolio?",
         "watches": "Your chosen portfolio and limits",
         "does": "Checks your limit against the selected Portfolio with the units and scope you specify. Identifies missing prices or currencies that prevent a conclusion. Keeps holdings private and leaves positions unchanged.",
         "reports": "Here on request or after a linked portfolio event",
@@ -7498,15 +7497,13 @@
       "devils-advocate": {
         "name": "Devil’s Advocate",
         "line": "Put an investment idea to the test against the original sources.",
-        "firstChat": "Which project and workspace contain the investment ideas you want me to challenge?",
+        "firstChat": "Which investment thesis or assumption would you like me to challenge?",
         "watches": "The assumption and evidence you share",
         "does": "Checks your premise against the original passages and, when available, the relevant Lens thesis and World evidence. Quotes the strongest conflicting evidence it finds. Distinguishes unanswered questions from contradictions.",
         "reports": "Here when you ask or mention this bot in a group chat",
         "example1": "Your note says orders doubled. The release says inquiries doubled.",
         "example2": "The company gave no order count, so the claim is still open."
-      },
-      "firstQuestion": "First question",
-      "eventUpdates": "Optional alerts"
+      }
     },
     "tidyUp": {
       "nowRunning": "Already tidying.",
@@ -9188,10 +9185,10 @@
       }
     },
     "failures": {
-      "itemsReadOnly": "This Orca is older than the one that last changed your items. Update Orca to edit them.",
+      "itemsReadOnly": "A newer version of Loupist changed your items. Update Loupist to edit them.",
       "lookUnfinished": "The last look didn't finish.",
       "lookTimedOut": "The last look was stopped after {{minutes}} min.",
-      "lookInterrupted": "Orca stopped during the last look.",
+      "lookInterrupted": "Loupist stopped during the last look.",
       "lookCouldNotStart": "The last look couldn't start.",
       "lookAsleep": "The last look was missed because this computer was asleep.",
       "tidyUpUnfinished": "The last tidy-up didn't finish.",
@@ -9200,11 +9197,11 @@
       "tidyUpAsleep": "The last tidy-up was missed because this computer was asleep.",
       "tidyUpUnreadChats": "The last tidy-up couldn't read its chats, so it didn't run.",
       "tidyUpNoDraft": "The last tidy-up didn't reply with a new MEMORY.md.",
-      "tidyUpNoOps": "The last tidy-up's reply wasn't a list of changes Orca could read.",
-      "tidyUpAllSkipped": "Orca skipped every change the last tidy-up asked for, so nothing changed. ({{detail}})",
+      "tidyUpNoOps": "The last tidy-up's reply wasn't a list of changes Loupist could read.",
+      "tidyUpAllSkipped": "Loupist skipped every change the last tidy-up asked for, so nothing changed. ({{detail}})",
       "tidyUpNotListLines": "The last tidy-up didn't run: MEMORY.md has more than a few lines that aren't list lines, and ops Tidy-up reads only list lines.",
-      "tidyUpMovedOnly": "The last tidy-up moved status lines to memory/journal/, but Orca could not use the rest of its reply. ({{detail}})",
-      "tidyUpBadTopic": "The last tidy-up named a topic file Orca can't write, so nothing changed.",
+      "tidyUpMovedOnly": "The last tidy-up moved status lines to memory/journal/, but Loupist could not use the rest of its reply. ({{detail}})",
+      "tidyUpBadTopic": "The last tidy-up named a topic file Loupist can't write, so nothing changed.",
       "tidyUpTooLong": "The last tidy-up's MEMORY.md was over {{max}} lines and no shorter, so nothing changed.",
       "tidyUpTooManyRemoved": "The last tidy-up took out too many lines at once, so nothing changed.",
       "tidyUpTooManyAdded": "The last tidy-up added too many new lines at once, so nothing changed.",
@@ -9218,9 +9215,9 @@
       "toolSavedValueGone": "That saved value is no longer available. Re-enter it or remove its row.",
       "toolValueMissing": "Enter a value for each row, or remove the row.",
       "toolCredentialsUnreadable": "The bot’s saved tool credentials are unreadable. Re-enter the tool’s values.",
-      "toolSignInManaged": "Orca signs in to this tool. Sign it in or out instead.",
-      "toolCredentialsRaced": "The bot’s tool credentials changed in another Orca. Try again.",
-      "toolSourceManaged": "Orca manages this tool. Change it where you set it up.",
+      "toolSignInManaged": "Loupist signs in to this tool. Sign it in or out instead.",
+      "toolCredentialsRaced": "The bot’s tool credentials changed in another Loupist window. Try again.",
+      "toolSourceManaged": "Loupist manages this tool. Change it where you set it up.",
       "toolValuesUnmoved": "A tool still holds its saved values. Reopen the bot’s tools to move them.",
       "googleAccountsChanged": "Its Google accounts changed since you opened them. Check them and save again.",
       "toolCodexCheckFailed": "Codex could not check or connect the tools. Check its setup and try again.",
@@ -9236,7 +9233,7 @@
       "toolSignInEnded": "The sign-in had already ended or timed out. Start it again with Connect.",
       "toolNotFound": "This bot has no tool named {{name}}.",
       "toolNeedsNoSignIn": "{{name}} uses its saved values and needs no sign-in.",
-      "toolSignInAgentUnsupported": "Orca signs {{name}} in only for Claude Code and Codex. Add it with its sign-in values instead.",
+      "toolSignInAgentUnsupported": "Loupist signs {{name}} in only for Claude Code and Codex. Add it with its sign-in values instead.",
       "toolCodexNoSignInPage": "Codex gave no sign-in page for {{name}}.",
       "toolClaudeSignInFailed": "Claude couldn't start signing in to {{name}}.",
       "toolClaudeNoSignInPage": "Claude didn't open a sign-in page for {{name}}.",
@@ -9255,7 +9252,7 @@
       "groupNeedsLocalBot": "This group needs at least one bot on this computer.",
       "groupNameTaken": "{{name}} is already in this group. Members need different names so mentions stay unambiguous.",
       "groupPostFromHost": "To post in a group with bots on other computers, use {{host}}.",
-      "groupPeerTooOld": "Update Orca on {{host}} to add its bots to a group.",
+      "groupPeerTooOld": "Update Loupist on {{host}} to add its bots to a group.",
       "attachmentUnreadable": "{{name}} can't be read.",
       "attachmentTooLarge": "{{name}} is over {{maxMb}} MB.",
       "attachmentUploading": "{{name}} is still uploading.",
@@ -9281,7 +9278,7 @@
       "groupRemoteUnreachableRetry": "Couldn't reach {{host}}. {{detail}} Post again to retry.",
       "composioKeyCantCreateSessions": "This Composio key can’t create sessions. It needs {{permission}}.",
       "composioKeyNeedsPermission": "This Composio key is missing a permission. It needs {{permission}}.",
-      "composioKeyMissingPermission": "This Composio key is missing a permission Orca needs."
+      "composioKeyMissingPermission": "This Composio key is missing a permission Loupist needs."
     },
     "usageLimit": {
       "continuesAt": "Continues at {{time}}",

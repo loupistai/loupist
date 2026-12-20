@@ -107,7 +107,8 @@ export function resources(root: string, plan: Inventory) {
         add('orca-data.json.sqlite-export.1.json')
       }
     }
-    if (profile.stores.investment !== undefined || profile.stores.knowledge !== undefined) {
+    const importLegacy = profile.stores.investment !== undefined && profile.stores.investment !== 2
+    if (importLegacy || profile.stores.knowledge !== undefined) {
       add('loupist.sqlite')
       add('loupist/knowledge-v1.sqlite')
       for (const name of list(join(root, base, 'loupist'))) {
@@ -117,7 +118,7 @@ export function resources(root: string, plan: Inventory) {
         }
       }
     }
-    if (profile.stores.investment !== undefined) {
+    if (importLegacy) {
       add('charts-v1.sqlite')
       for (const name of list(join(root, base, 'loupist-watchlists'))) {
         if (/^[a-f0-9]{64}\.json$/.test(name)) {

@@ -4,6 +4,7 @@ import {
   hasAutomationSchedule,
   type AutomationEventSource,
   isConnectorSource,
+  isHostLocalEventSource,
   type AutomationEventTrigger,
   type ConnectorEventSource
 } from './automation-event-triggers'
@@ -75,7 +76,7 @@ export function unheardEventTriggers<Rule extends EventRule>(
 ): Rule[] {
   const heard = botEventSources(bot)
   return triggers.filter(
-    (trigger) => trigger.source !== 'loupist' && !heard.includes(trigger.source)
+    (trigger) => !isHostLocalEventSource(trigger.source) && !heard.includes(trigger.source)
   )
 }
 

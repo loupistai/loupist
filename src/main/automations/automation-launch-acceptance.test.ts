@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { programMode } from '../loupist/program-mode'
 import { AutomationService } from './automation-service'
 import { botChatSessions, type BotChatHost } from '../bots/bot-chat-session'
 import { launchAutomationChatAgent } from './launch/automation-chat-agent-launch'
@@ -97,6 +96,7 @@ function reusedChatHost(
 }
 
 async function reusedChatService() {
+  let background = false
   const { store, automation } = await storeWith({
     launchSetupPatch: { surface: 'chat' },
     reuseSession: true
@@ -124,6 +124,7 @@ async function reusedChatService() {
     ensureStructuredAgentSessionHost: async () => {}
   } as unknown as OrcaRuntimeService
   const service = new AutomationService(store, {
+    isBackgroundSuspended: () => background,
     terminalLauncher: {
       launch: async () => ({ workspaceId: 'r1::wt1', terminalSessionId: 'unused' }),
       available: () => true
@@ -131,7 +132,14 @@ async function reusedChatService() {
     chatDispatcher: (request) =>
       launchAutomationChatAgent(runtime, { ...request, runs: [previous] })
   })
-  return { store, automation, service }
+  return {
+    store,
+    automation,
+    service,
+    suspend: () => {
+      background = true
+    }
+  }
 }
 
 const LIMIT = STRUCTURED_AGENT_SESSION_START_WAIT_MS
@@ -252,11 +260,11 @@ describe('a launch counts as taken once its agent has the prompt', () => {
     const journal = hold(undefined)
     const queued = hold(undefined)
     const committed = reusedChatHost(journal.held, Promise.resolve(), queued.release)
-    const { store, automation, service } = await reusedChatService()
+    const { store, automation, service, suspend } = await reusedChatService()
     try {
       const run = await service.runNow(automation.id)
       await queued.held
-      await programMode.setBackground(true)
+      suspend()
       journal.release()
       await vi.waitFor(() =>
         expect(store.listAutomationRuns(automation.id).find((r) => r.id === run.id)?.status).toBe(
@@ -265,7 +273,6 @@ describe('a launch counts as taken once its agent has the prompt', () => {
       )
       expect(committed).toEqual([])
     } finally {
-      await programMode.setBackground(false)
       service.stop()
     }
   })
@@ -278,11 +285,11 @@ describe('a launch counts as taken once its agent has the prompt', () => {
         throw new Error('Lost response')
       })
     )
-    const { store, automation, service } = await reusedChatService()
+    const { store, automation, service, suspend } = await reusedChatService()
     try {
       const run = await service.runNow(automation.id)
       await vi.waitFor(() => expect(committed).toEqual(['prompt']))
-      await programMode.setBackground(true)
+      suspend()
       reply.release()
       await vi.waitFor(() =>
         expect(store.listAutomationRuns(automation.id).find((r) => r.id === run.id)).toMatchObject({
@@ -291,7 +298,6 @@ describe('a launch counts as taken once its agent has the prompt', () => {
         })
       )
     } finally {
-      await programMode.setBackground(false)
       service.stop()
     }
   })

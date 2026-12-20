@@ -6,7 +6,7 @@ import type { PublicWorldCommit } from './world/lifetime'
 export function investmentEvents(
   workspace: string,
   current: () => boolean,
-  project?: string,
+  project: string,
   projectOnly = false
 ) {
   const source = { workspace, current }
@@ -30,24 +30,24 @@ export function investmentEvents(
         at !== undefined &&
         receipt.status === 'committed' &&
         current() &&
-        hasBotEvent(workspace, 'portfolio')
+        hasBotEvent(workspace, 'portfolio', project)
       ) {
         publishBotEvent({
           ...source,
           kind: 'portfolio',
           target: receipt.objectRef,
           id: key('portfolio.position', receipt.objectRef, receipt.revision),
-          at
+          at: Math.min(at, Date.now())
         })
       }
     },
     world(cause?: PublicWorldCommit) {
-      if (cause && current() && hasBotEvent(workspace, 'world')) {
+      if (cause && current() && hasBotEvent(workspace, 'world', project)) {
         publishBotEvent({ ...source, kind: 'world', target: '*', ...cause })
       }
     },
     lens(triggers: { id: string; createdAt: string }[], cause: PublicWorldCommit) {
-      if (triggers.length && current() && hasBotEvent(workspace, 'lens')) {
+      if (triggers.length && current() && hasBotEvent(workspace, 'lens', project)) {
         for (const { id: target, createdAt } of triggers) {
           publishBotEvent({
             ...source,

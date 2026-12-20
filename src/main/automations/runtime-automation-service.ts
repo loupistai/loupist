@@ -43,6 +43,7 @@ export function createRuntimeAutomationService(input: {
   codexUsage?: AutomationUsageClient
   /** Only server processes execute remote_host_service schedules. */
   allowRemoteHostScheduling: boolean
+  isBackgroundSuspended?: () => boolean
   isHostQuitting?: () => boolean
 }): AutomationService {
   const { store, runtime, claudeUsage, codexUsage } = input
@@ -264,6 +265,7 @@ export function createRuntimeAutomationService(input: {
         return observation
       }
     },
+    isBackgroundSuspended: input.isBackgroundSuspended,
     isHostQuitting: input.isHostQuitting,
     onAutomationsChanged: (payload) => runtime.notifyAutomationsChanged(payload),
     allowRemoteHostScheduling: input.allowRemoteHostScheduling,

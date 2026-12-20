@@ -11,13 +11,13 @@ import { focused } from './desktop-controls'
 import { workspaceRoomAccess, type Access } from './workspace-access'
 import { chartScope } from './investment-storage'
 import { programTarget } from './program-process'
-import { boundRule, sourceBinding } from './bot-events'
+import { boundRule, matchesSignalOrigin, sourceBindings } from './bot-events'
 import { createBotDelivery } from './bot-delivery'
 import { admitWork } from './updates/drain'
 import type { desktopPrograms } from './desktop-programs'
 import type { bindChatKnowledge } from './desktop-chat-knowledge'
 
-import { sourceHint } from './bot-source'
+import { sourceHint, updateBotSource } from './bot-source'
 import { privateBot, privateInvestmentBot } from './investment-bot'
 
 export function registerBotRules(
@@ -59,41 +59,54 @@ export function registerBotRules(
       const req = botRuleRequest.parse(input)
       const bots = () =>
         areHostBotsEnabled(store.getSettings()) ? store.getBots().filter(privateBot) : []
-      if (req.action === 'reference') {
+      if (!('selector' in req)) {
         const bot = bots().find((entry) => entry.id === req.botId && privateInvestmentBot(entry))
         const source = bot?.investmentSource
-        const label = bot && source && (await sourceHint(bot))?.choices[0]
-        const live = bots().find((entry) => entry.id === req.botId)
-        const valid =
-          live &&
-          privateInvestmentBot(live) &&
-          live.createdAt === bot?.createdAt &&
-          live.investmentSource?.fingerprint === source?.fingerprint &&
-          live.investmentSource?.selectedAt === source?.selectedAt &&
-          current() &&
-          trusted(sender)
+        const stop = signal()
+        const valid = () => {
+          const live = bots().find((entry) => entry.id === req.botId)
+          return !!(
+            live &&
+            privateInvestmentBot(live) &&
+            live.createdAt === bot?.createdAt &&
+            live.projectId === bot.projectId &&
+            live.investmentSource?.fingerprint === source?.fingerprint &&
+            live.investmentSource?.selectedAt === source?.selectedAt &&
+            !stop.aborted &&
+            current() &&
+            trusted(sender)
+          )
+        }
+        if (req.action !== 'reference') {
+          requireThat(
+            bot && bot.createdAt === req.createdAt && source?.selectedAt === req.selectedAt,
+            'stale'
+          )
+          const result = await updateBotSource(
+            req,
+            { runtime, signal: stop },
+            { bot, current: valid },
+            true
+          )
+          return { bots: [], rules: [], choices: 'choices' in result ? result.choices : undefined }
+        }
+        const label = bot && source && (await sourceHint(bot))
         return {
           bots: [],
           rules: [],
           reference:
-            valid && source && label
+            valid() && source && label
               ? {
                   workspace: source.workspace,
                   selectedAt: source.selectedAt,
-                  name:
-                    label.project && label.project !== label.workspace
-                      ? `${label.project} › ${label.workspace}`
-                      : label.workspace
+                  name: label
                 }
               : undefined
         }
       }
       const source = req.source
       const a = await access(req.selector, sender)
-      const scope = chartScope(a.project, a.workspace, a.instance, a.cwd)
-      const projectWide = source.kind === 'watchlist'
-      const binding = sourceBinding(projectWide ? a.project : scope, source)
-      const legacy = projectWide ? sourceBinding(scope, source) : undefined
+      const { binding, legacy, origin } = sourceBindings(a, source)
       const rules = () =>
         store.listAutomations().flatMap((automation) => {
           const rule = boundRule(automation, binding, legacy)
@@ -143,10 +156,7 @@ export function registerBotRules(
                 source: 'loupist',
                 event: 'signal',
                 binding,
-                origin: {
-                  kind: source.kind,
-                  ...(projectWide ? { project: a.owner.id } : { workspace: a.workspace })
-                },
+                origin,
                 ...(req.topic ? { topic: req.topic, digest } : {}),
                 ...(req.once ? { single: true } : {})
               }
@@ -185,7 +195,7 @@ export function registerBotRules(
         bots: bots().map((bot) => ({
           id: bot.id,
           name: bot.name,
-          signalOnly: !privateInvestmentBot(bot)
+          signalOnly: !privateInvestmentBot(bot) || !matchesSignalOrigin(bot, origin)
         })),
         rules: rules().map(({ automation, rule, botId }) => ({
           id: automation.id,
@@ -195,7 +205,7 @@ export function registerBotRules(
           updatedAt: automation.updatedAt,
           enabled: automation.enabled,
           once: !!rule.single,
-          workspaceOnly: projectWide && !rule.origin,
+          workspaceOnly: rule.binding === legacy,
           consumed: !!(rule.single && automation.requestReceipts?.length),
           reconnect: source.kind === 'program' && rule.digest !== digest,
           lastRunAt: automation.lastRunAt,

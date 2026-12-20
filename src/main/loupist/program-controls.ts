@@ -200,7 +200,8 @@ export function programControls(
         requireThat(!policy?.backgroundOnly(), 'denied')
         const checking = p.remoteSession && p.recovery === 'unconfirmed'
         requireThat(!checking || program === 'start', 'unconfirmed')
-        if (background || (!checking && p.background && p.pausedDigest === target.digest)) {
+        const resume = program !== 'run' && !checking && p.pausedDigest === target.digest
+        if (background || (resume && p.background)) {
           requireThat(policy && policy.available(), 'background_unavailable')
           await policy.login(true)
         }
@@ -212,7 +213,7 @@ export function programControls(
         if ((p.approvedDigest ?? p.pausedDigest) !== target.digest) {
           revoke(p)
         }
-        if (grant || (p.pausedDigest && !checking)) {
+        if (grant || resume) {
           p.approvedDigest = target.digest
           delete p.pausedDigest
           if (background) {

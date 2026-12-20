@@ -56,11 +56,11 @@ export function MobileBotTemplateDetail(props: {
             </Text>
           ))}
         </View>
-        <SectionHeader title={t('bots.templates.firstQuestion', 'First question')} />
+        <SectionHeader title={t('bots.templates.firstChat', 'What it does first')} />
         <Text style={[styles.body, styles.inset]}>{botTemplateWord(template, 'firstChat', t)}</Text>
         {template.needsSetup ? (
           <>
-            <SectionHeader title={t('bots.templates.eventUpdates', 'Optional alerts')} />
+            <SectionHeader title={t('bots.templates.needsSetup', 'Needs setup')} />
             <Text style={[styles.body, styles.inset]}>
               {botTemplateWord(template, 'needsSetup', t)}
             </Text>

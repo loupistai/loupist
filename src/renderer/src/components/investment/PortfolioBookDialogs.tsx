@@ -15,6 +15,18 @@ import { DialogCancel, DialogError } from '../ui/dialog-parts'
 import { Input } from '../ui/input'
 import { isValidPortfolioBookId, slugifyPortfolioBookId } from './portfolio-review'
 
+export function PortfolioScopeNote() {
+  const t = useTranslate()
+  return (
+    <span className="block text-xs text-muted-foreground">
+      {t(
+        'investment.portfolioView.sharedAcrossProjects',
+        'Portfolios are shared across all projects in this profile.'
+      )}
+    </span>
+  )
+}
+
 function validName(name: string) {
   const trimmed = name.trim()
   return (
@@ -104,6 +116,7 @@ export function CreatePortfolioDialog({
               'investment.portfolioView.createDesc',
               'Choose a display name and whether this book tracks live holdings or paper trades.'
             )}
+            <PortfolioScopeNote />
           </DialogDescription>
         </DialogHeader>
         <form
@@ -234,6 +247,7 @@ export function RenamePortfolioDialog({
           <DialogDescription size="compact" className="wrap-anywhere">
             {t('investment.portfolioView.portfolioId', 'Portfolio ID')}{' '}
             <span className="font-mono">{book.book}</span>
+            <PortfolioScopeNote />
           </DialogDescription>
         </DialogHeader>
         <form

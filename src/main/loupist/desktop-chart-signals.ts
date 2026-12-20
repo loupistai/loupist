@@ -46,7 +46,7 @@ export function createChartSignals(state: typeof mainProcessState) {
       const detail = closed
         ? `Bar interval ${closed.tf}, start time ${new Date(closed.through).toISOString()}`
         : undefined
-      const recorded = await sendBotEvent({
+      const outcome = await sendBotEvent({
         kind: 'chart',
         target: objectId,
         workspace,
@@ -56,7 +56,7 @@ export function createChartSignals(state: typeof mainProcessState) {
         current,
         detail
       })
-      return note(signalId, recorded ? 'recorded' : 'unavailable')
+      return note(signalId, outcome)
     }
     if (starts.length >= 8) {
       return note(signalId, 'limited')

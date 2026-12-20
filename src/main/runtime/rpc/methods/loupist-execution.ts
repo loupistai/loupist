@@ -33,7 +33,7 @@ export const LOUPIST_EXECUTION_METHODS = [
         request.action === 'source-set' ||
         request.action === 'source-clear'
       ) {
-        return updateBotSource(request, ctx, reader)
+        return updateBotSource(request, ctx, reader && 'bot' in reader ? reader : undefined)
       }
       const ownerAdd = request.action === 'add' && !ctx.orchestrationCaller
       return runInvestmentRequest(request, reader, ownerAdd)

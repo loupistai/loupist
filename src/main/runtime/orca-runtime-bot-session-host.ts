@@ -8,6 +8,7 @@ import { physicalWorkspaceOf } from '../../shared/workspace/identity/person-work
 import { botLinkedSkillsFolder } from '../bots/bot-skill-projects'
 import { mergeBotEffectiveSkillRepoIds } from '../bots/bot-project-runtime-env'
 import { botStructuredSessionWiring, type WiredBot } from '../bots/bot-structured-session-wiring'
+import { investmentBotNote } from '../loupist/investment-bot'
 import { withLoupistSessionContext } from '../loupist/context/session-context'
 import { botChatJournal } from '../bots/bot-chat-reads'
 import { noteBotHomePermissionPicked } from '../bots/bot-home-permission-sync'
@@ -69,6 +70,7 @@ export abstract class OrcaRuntimeWithBotSessionHost extends OrcaRuntimeWithBots 
             this.botSessions.turnEnded(sessionId, turnId, ended),
           turnReplied: (sessionId, turnId) => this.botSessions.turnReplied(sessionId, turnId),
           recentChats: (botId, sessionId) => this.botSessions.recentChats(botId, sessionId),
+          turnNoteContributor: investmentBotNote,
           unansweredQuestionNote: (...args) => this.botSessions.unansweredQuestionNote(...args),
           botChats: (bot, sessionId) => this.botSessions.chatsOf(bot, sessionId),
           pairedBotRosters: this.pairedBotRosters.read,

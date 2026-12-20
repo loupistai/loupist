@@ -1,3 +1,4 @@
+import type { Bot } from '../../../shared/bot-types'
 import { z } from 'zod'
 import { isOrcaSessionId } from '../../../shared/agent-session/identity/orca-session-address'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
@@ -30,6 +31,11 @@ type ChatKnowledgeWorkspaceRecord = z.infer<typeof ChatKnowledgeWorkspaceRecordS
 export type ChatKnowledgeSettingsPort = {
   isEnabled: (workspaceId: string, sessionId?: string) => Promise<boolean>
   hasKnowledgeContent: (workspaceId: string) => Promise<boolean>
+  linkedRules?: (
+    bot: Bot,
+    sessionId: string,
+    runId?: string
+  ) => Promise<{ rules?: string } | undefined>
   readRules?: (workspaceId: string, sessionId: string) => Promise<string | undefined>
 }
 
@@ -42,6 +48,12 @@ export function registerChatKnowledgeSettingsPort(port: ChatKnowledgeSettingsPor
       activePort = null
     }
   }
+}
+
+export async function linkedKnowledge(bot: Bot, session: string, runId?: string) {
+  const port = activePort
+  const result = await port?.linkedRules?.(bot, session, runId).catch(() => undefined)
+  return port === activePort ? result : undefined
 }
 
 export async function readSessionKnowledgePolicy(

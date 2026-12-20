@@ -35,7 +35,6 @@ export function desktopPrograms(
 ) {
   const writers = programWriters(account)
   const unregisterBackground = registerBackgroundAutomations(state, current, trusted)
-  let lifetime = new AbortController()
   let loginSync = Promise.resolve()
   const reconcileLogin = () => {
     if (!canProgramLogin()) {
@@ -96,11 +95,9 @@ export function desktopPrograms(
                         'investment.programs.writePositions',
                         'Sync all holdings, including removals'
                       )
-              return [
-                access,
-                JSON.stringify('chart' in route ? route.chart : route.book),
-                JSON.stringify(route.streamId)
-              ].join(' · ')
+              return [access, JSON.stringify('chart' in route ? route.chart : route.book)].join(
+                ' · '
+              )
             }),
             p.connection?.writes
               ? translateMain(
@@ -111,7 +108,7 @@ export function desktopPrograms(
             managedServer(p)
               ? translateMain(
                   'investment.programs.serverRisk',
-                  'The local adapter can start, check and stop a program on the server. Closing Loupist disconnects the adapter unless background operation is enabled. The server can keep running.'
+                  'This connection can start, check and stop the program on the server. Closing Loupist disconnects it unless background operation is enabled. The server may keep running.'
                 )
               : undefined,
             p.background
@@ -146,14 +143,14 @@ export function desktopPrograms(
   const retiring = new Set<Promise<void>>()
   const releaseCheck = onRestartCheck(() => programs.busy() || retiring.size > 0)
   async function programOwner(selector: string, event?: IpcMainInvokeEvent, ctx?: RpcContext) {
-    const active = lifetime
+    const active = programs
+    await Promise.allSettled(retiring)
     const owner = await workspaceAccess(
       state,
       selector,
       () =>
         !desktopKnowledgeSignal.aborted &&
-        active === lifetime &&
-        !active.signal.aborted &&
+        active === programs &&
         current() &&
         (!event || trusted(event)),
       ctx
@@ -193,6 +190,7 @@ export function desktopPrograms(
             },
             1000 * 2 ** attempt
           )
+          clearTimeout(pending.get(workspace))
           pending.set(workspace, timer)
         }
       }
@@ -249,16 +247,16 @@ export function desktopPrograms(
 
   function reset() {
     cancelPending()
-    lifetime.abort()
     const close = programs.close()
     retiring.add(close)
     void close.then(
       () => retiring.delete(close),
-      () => {}
+      () => {
+        retiring.delete(close)
+        console.warn('[Loupist] Could not finish closing My code.')
+      }
     )
     programs = createPrograms()
-
-    lifetime = new AbortController()
   }
   desktopKnowledgeSignal.addEventListener('abort', reset, { once: true })
   return {
@@ -288,7 +286,7 @@ export function desktopPrograms(
       ipcMain.removeHandler('loupist:programListings')
       ipcMain.removeHandler('loupist:programs')
       ipcMain.removeHandler('loupist:programWorkspaces')
-      await Promise.all(retiring)
+      await Promise.allSettled(retiring)
       await loginSync
     }
   }

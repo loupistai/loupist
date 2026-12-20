@@ -48,7 +48,12 @@ export async function readNewestBotActingTurn(
     )
     if (turn) {
       const newest = items.findLast(isRootTurnRecord)
-      return newest ? { ...turn, turnItemId: newest.itemId } : turn
+      const root = turn.rootItemId && items.find((item) => item.itemId === turn.rootItemId)
+      return {
+        ...turn,
+        ...(root && { rootObservedAt: root.observedAt }),
+        ...(newest && { turnItemId: newest.itemId })
+      }
     }
   }
 }

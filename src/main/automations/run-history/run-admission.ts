@@ -1,7 +1,8 @@
-import { hasSignalTrigger } from '../../../shared/automation-event-triggers'
+import { hasSignalTrigger, isHostLocalEventSource } from '../../../shared/automation-event-triggers'
 import { AutomationDispatchCancelledError } from '../dispatch/automation-dispatch-cancelled-error'
 import type { Store } from '../../persistence/loading-store/store'
-import type { AutomationRunWriter } from './run-writer'
+import type { AutomationTriggerRunContext } from '../automation-trigger-runs'
+import { captureLegacyRunTarget } from '../ownership/run-target-resolution'
 import type { Automation } from '../../../shared/automations/automation-definition'
 import {
   type AutomationRequest,
@@ -13,13 +14,15 @@ import {
   acceptsWorkspaceSignal,
   canWakeFromSignal
 } from '../../../shared/automations/workspace-signal'
-import { isProgramBackground } from '../../loupist/program-mode'
+import type { AutomationServiceOptions } from '../automation-service-options'
 import { missedBeyondGrace } from '../dispatch/dispatch-refusal'
 import { definitionHash, requestKey } from './run-identity'
 
-export function mayRunHere(automation: Automation): boolean {
+type HostMode = Pick<AutomationServiceOptions, 'isBackgroundSuspended'>
+
+export function mayRunHere(automation: Automation, host: HostMode): boolean {
   return (
-    !isProgramBackground() ||
+    !host.isBackgroundSuspended?.() ||
     (automation.enabled &&
       automation.runInBackground === true &&
       !automation.bot &&
@@ -56,12 +59,13 @@ export function admitRunNow(
   automation: Automation,
   runs: readonly AutomationRun[],
   input: AutomationRequest,
-  now: number
+  now: number,
+  host: HostMode
 ) {
   if (hasSignalTrigger(automation)) {
     throw new Error('Only a new Loupist signal can start this bot automation.')
   }
-  if (!mayRunHere(automation)) {
+  if (!mayRunHere(automation, host)) {
     throw new Error('Open Loupist to run this automation.')
   }
   if (
@@ -138,12 +142,22 @@ function latestAutomationEvent(
 
 export async function admitImmediate(
   store: Store,
-  writer: AutomationRunWriter,
-  automation: Automation,
-  trigger: 'manual' | 'event',
-  origin: AutomationRequest,
-  startedBy?: AutomationRunStarter
-) {
+  ctx: AutomationTriggerRunContext,
+  allowRemoteHostScheduling: boolean,
+  request: {
+    automationId: string
+    trigger: 'manual' | 'event'
+    origin: AutomationRequest
+    startedBy?: AutomationRunStarter
+  }
+): Promise<AutomationRun> {
+  const { automationId, trigger, origin, startedBy } = request
+  const listed = store.listAutomations().find((entry) => entry.id === automationId)
+  if (!listed) {
+    throw new Error('Automation not found.')
+  }
+  const automation = captureLegacyRunTarget(store, listed, allowRemoteHostScheduling)
+  const target = ctx.resolveTarget(automation)
   const runs = store.listAutomationRuns(automation.id)
   const previous = previousRequest(automation, runs, origin)
   if (previous) {
@@ -151,15 +165,15 @@ export async function admitImmediate(
       drainToStableGeneration: false,
       trackedOnly: true
     })
-    return { run: previous, repeated: true }
+    return previous
   }
   const now = Date.now()
-  const retry = admitRunNow(automation, runs, origin, now)
+  const retry = admitRunNow(automation, runs, origin, now, ctx)
   const event = retry ? retry.event : latestAutomationEvent(store, automation)
-  if (event?.source === 'loupist') {
+  if (isHostLocalEventSource(event?.source)) {
     throw new Error('A Loupist signal cannot be replayed.')
   }
-  const run = await writer.createRun(
+  const run = await ctx.runs.createRun(
     automation,
     now,
     trigger,
@@ -174,8 +188,11 @@ export async function admitImmediate(
         }
       : origin
   )
-  return { run, repeated: false }
+  // The pending row acknowledges the request. Execution follows earlier launches in its lane.
+  ctx.launch(automation, run, target)
+  return run
 }
+
 export function isLatestDue(store: Store, id: string) {
   const a = store.listAutomations().find((entry) => entry.id === id)
   return a?.enabled && a.overlap === 'latest' && a.nextRunAt <= Date.now()

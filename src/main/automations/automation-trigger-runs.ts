@@ -6,6 +6,7 @@ import type { AutomationRun } from '../../shared/automations/history/automation-
 import {
   runHasEvent,
   hasSignalTrigger,
+  isHostLocalEventSource,
   type AutomationRunEvent
 } from '../../shared/automation-event-triggers'
 import type { Store } from '../persistence/loading-store/store'
@@ -37,6 +38,7 @@ export type AutomationTriggerRunContext = {
   > &
     Partial<Pick<Store, 'listAutomationRunsByAutomation'>>
   runs: AutomationRunWriter
+  isBackgroundSuspended?: () => boolean
   /** The wait the wake gate imposed before this scheduler pass. */
   wakeGateDelayMs: number
   /** The automation's dispatch lane; the operation must not dispatch itself. */
@@ -125,7 +127,7 @@ export async function runScheduledOccurrence(
     return
   }
 
-  if (busy() || !mayRunHere(automation)) {
+  if (busy() || !mayRunHere(automation, ctx)) {
     return
   }
   const run = await ctx.runs.createRun(
@@ -215,10 +217,9 @@ export async function runForEvent(
   gate?: EventRunOptions
 ): Promise<AutomationRun | null> {
   if (gate && 'inTurn' in gate) {
-    if (event.source === 'loupist') {
-      return null
-    }
-    return await recordRunInTurn(ctx, automationId, event, gate.inTurn)
+    return isHostLocalEventSource(event.source)
+      ? null
+      : await recordRunInTurn(ctx, automationId, event, gate.inTurn)
   }
   // Admit one event at a time, so two on one subject cannot both miss the run to fold into.
   const admitted = await ctx.inLane(automationId, () => admitEvent(ctx, automationId, event, gate))
@@ -245,7 +246,7 @@ async function admitEvent(
   }
   const key = requestKey({}, event.key)
   const prior = !automation.once && automation.requestReceipts?.find((entry) => entry.key === key)
-  if (event.source === 'loupist') {
+  if (isHostLocalEventSource(event.source)) {
     return prior || eventRun(ctx.store, automationId, event)
       ? null
       : admitBotSignal(ctx, automation, event, gate)
@@ -298,7 +299,7 @@ export function takingAutomation(
   const automation = store.listAutomations().find((entry) => entry.id === automationId)
   return automation?.enabled &&
     event.occurredAt >= automation.createdAt &&
-    hasSignalTrigger(automation) === (event.source === 'loupist') &&
+    hasSignalTrigger(automation) === isHostLocalEventSource(event.source) &&
     automation.on?.some((trigger) => trigger.id === event.triggerId)
     ? automation
     : null

@@ -88,11 +88,9 @@ function PortfolioDesk({ model, initialBookId }: PortfolioSurfaceProps): React.J
       {showBooks && <WorkspaceBooks data={desk.data} />}
       {missingBook && (
         <p role="status" className="text-xs text-status-warning-text wrap-anywhere">
-          {t(
-            'investment.portfolioView.missingBook',
-            'Portfolio {{id}} is unavailable in this workspace.',
-            { id: selectedBookId }
-          )}
+          {t('investment.portfolioView.missingBook', 'Portfolio {{id}} is unavailable.', {
+            id: selectedBookId
+          })}
         </p>
       )}
       {showBooks && books.length > 0 && (
@@ -160,7 +158,7 @@ function PortfolioDesk({ model, initialBookId }: PortfolioSurfaceProps): React.J
               className="h-auto min-h-8 max-w-full whitespace-normal"
               onClick={() => setRoute('connect')}
             >
-              {t('investment.connect', 'Connect MCP / CSV / Script')}
+              {t('investment.connect', 'Plan a read-only connection')}
             </Button>
           </div>
         </div>

@@ -1,6 +1,7 @@
 import { Copy, FileSpreadsheet } from 'lucide-react'
 import { useEffect, useMemo, useRef } from 'react'
 import { useAppStore } from '@/store'
+import { appStoreActions } from '@/store/actions'
 import { toast } from 'sonner'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import type { BoundChart, ChartView } from '../../../../shared/chart'
@@ -8,7 +9,7 @@ import { watchChartId } from '../../../../shared/watch-listing'
 import { Button } from '../ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { isChartReplay } from '../../../../shared/chart-sample'
-import { LinkedPrograms } from '../automations/LinkedPrograms'
+import { LinkedPrograms } from './programs/LinkedPrograms'
 import { ChartActivity } from './ChartActivity'
 import { formatWatchQuote } from './watch-quote-format'
 import { ChartActions } from './ChartActions'
@@ -57,7 +58,7 @@ function ChartTitle({ model, data }: { model: InvestmentModel; data: ChartView }
         tab.entityId === entityId &&
         tab.label !== savedName
       ) {
-        store.setTabLabel(tab.id, savedName)
+        appStoreActions.setTabLabel(tab.id, savedName)
       }
     }
   }, [workspace, entityId, savedName])

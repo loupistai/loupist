@@ -4,11 +4,11 @@ import { toast } from 'sonner'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { installWindowVisibilityInterval } from '@/lib/window-activity/window-visibility-interval'
 import { useAppStore } from '@/store'
-import { createNonSecureContextUuid } from '../../../../shared/identifiers/non-secure-context-uuid'
-import type { Program } from '../../../../shared/rpc-contract/program-params'
-import type { TuiAgent } from '../../../../shared/agent-launch/catalog/tui-agent'
-import { Button } from '../ui/button'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible'
+import { createNonSecureContextUuid } from '../../../../../shared/identifiers/non-secure-context-uuid'
+import type { Program } from '../../../../../shared/rpc-contract/program-params'
+import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
+import { Button } from '../../ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../ui/collapsible'
 import {
   ProgramActionBar,
   ProgramStatus,
@@ -23,9 +23,9 @@ import {
   ProgramTargets,
   type ProgramTarget
 } from './ProgramTargets'
-import { BotRuleButton } from '../investment/BotRuleButton'
-import { resolveInvestmentContextSnapshot } from '../investment/investment-context'
-import { openWorkspaceObject } from '../investment/workspace-object-opener'
+import { BotRuleButton } from '../BotRuleButton'
+import { resolveInvestmentContextSnapshot } from '../investment-context'
+import { openWorkspaceObject } from '../workspace-object-opener'
 import { labels } from './ProgramForm'
 
 const loadChat = () =>

@@ -35,6 +35,10 @@ function luminance(color: string): number {
 
 const DARK_TILE = 0.18
 
+export function isDarkBotAvatarColor(color: string): boolean {
+  return luminance(color) < DARK_TILE
+}
+
 // Keep the stored mascot IDs. Each picks one hue, with separate inks for light and dark tiles.
 const FACE_COLORS: Record<BotMascotId, readonly [string, string]> = {
   A1: ['#6d28d9', '#9279ff'],
@@ -89,5 +93,5 @@ function contrastingColor(palette: readonly [string, string], tile: string): str
 }
 
 export function botFaceInk(fill: string): string {
-  return luminance(fill) < DARK_TILE ? '#ffffff' : '#172554'
+  return isDarkBotAvatarColor(fill) ? '#ffffff' : '#172554'
 }

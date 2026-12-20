@@ -58,6 +58,10 @@ export const BOT_CREATE_METHOD = defineMethod({
     }
     if (bot.projectId) {
       runtime.notifyMcpServersChanged?.()
+      if (fromTemplate) {
+        const { initialBotSource } = await import('../../../loupist/bot-initial-source')
+        bot = await initialBotSource(bot, context)
+      }
     }
     // Made in Hand to bot: its first turn is the hand-over, once the workspace is under its home.
     if (takingOver) {

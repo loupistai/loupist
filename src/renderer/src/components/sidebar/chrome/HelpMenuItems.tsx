@@ -15,7 +15,6 @@ import {
 } from 'lucide-react'
 import { LoupistMark } from '../../icons/LoupistLogo'
 import { DiscordIcon } from '../../icons/DiscordIcon'
-import { useAppStore } from '@/store/index'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { showOnboardingFromRenderer } from '../../onboarding/show-onboarding-event'
@@ -64,9 +63,7 @@ export function MilestonesMenuItemContent({
   const t = useTranslate()
   return (
     <DropdownMenuItem
-      onSelect={() =>
-        useAppStore.getState().openModal('setup-guide', { telemetrySource: 'help_menu' })
-      }
+      onSelect={() => appStoreActions.openModal('setup-guide', { telemetrySource: 'help_menu' })}
     >
       <LoupistMark className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
       {t('auto.components.sidebar.SidebarSettingsHelpMenu.f8a2c91d4e', 'Milestones')}

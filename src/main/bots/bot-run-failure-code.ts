@@ -24,7 +24,9 @@ function runFailureMatchers(): Matcher[] {
         index % 2 === 1 ? '(.+)' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
       )
       .join('')
-    return { code, pattern: new RegExp(`^${source}$`, 's'), names }
+    // Older runs stored the upstream brand in the literal text. Keep captured values intact.
+    const compatible = source.replaceAll('Loupist', '(?:Loupist|Orca)')
+    return { code, pattern: new RegExp(`^${compatible}$`, 's'), names }
   })
   return matchers
 }

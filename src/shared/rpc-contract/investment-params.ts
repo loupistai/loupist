@@ -32,7 +32,7 @@ export const InvestmentCommandParams = lazyZodSchema(() =>
     z.strictObject({
       action: z.literal('source-set'),
       choice: z.string().regex(/^[a-f0-9]{16}$/),
-      remember: z.string().trim().min(1).optional()
+      remember: z.string().trim().min(1).max(4096).optional()
     }),
     z.strictObject({ action: z.literal('source-clear') })
   ])

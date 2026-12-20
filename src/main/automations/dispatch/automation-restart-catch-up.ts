@@ -197,20 +197,21 @@ function heldRunDecision(
 }
 
 export function deferRestarts(
-  store: Pick<Store, 'listAutomations' | 'listAutomationRuns'>,
+  ctx: AutomationTriggerRunContext,
   catchUp: RestartCatchUp | null
 ): RestartCatchUp | null {
   if (!catchUp?.held.size) {
     return null
   }
   const held = new Map<string, AutomationRun>()
+  const { store } = ctx
   for (const item of store.listAutomations()) {
     const run = catchUp.held.get(item.id)
     if (!run) {
       continue
     }
     if (
-      !mayRunHere(item) ||
+      !mayRunHere(item, ctx) ||
       (item.overlap === 'latest' &&
         hasUnsettledRun(store.listAutomationRuns(item.id).filter((r) => r.id !== run.id)))
     ) {

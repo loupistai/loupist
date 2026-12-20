@@ -37,7 +37,7 @@ export async function retryUnavailableHost(
   const current = ctx.store.listAutomations().find((a) => a.id === automation.id)
   if (
     !current ||
-    !mayRunHere(current) ||
+    !mayRunHere(current, ctx) ||
     definitionHash(current) !== source.definitionHash ||
     ctx.store.listAutomationRuns(automation.id)[0]?.id !== source.id ||
     current.nextRunAt <= Date.now()

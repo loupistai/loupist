@@ -25,6 +25,10 @@ export function programRuntime(
 ) {
   const active = new Map<string, Active>()
   let closed = false
+  const lifetime = new AbortController()
+  // Finish PID bookkeeping against this profile's storage after workspace access has ended.
+  const processRecords: LoadPrograms = (owner) =>
+    load({ ...owner, current: () => !lifetime.signal.aborted })
   const clock = programClock(() => active.values(), tick)
   const get = (owner: Owner, id: string) => active.get(programKey(owner, id))
   const watchers = programWatchers(load, enqueue, (key) => {
@@ -60,7 +64,15 @@ export function programRuntime(
     forget(entry)
     changed(entry.owner.workspace)
   }
-  const record = (entry: Active) => recordExit(load, entry, watchers.unwatch)
+  const record = (entry: Active) =>
+    recordExit(entry.item.processId === undefined ? load : processRecords, entry, watchers.unwatch)
+  async function haltAndRecord(entry: Active) {
+    const { child } = entry
+    await halt(entry)
+    if (child) {
+      await record(entry)
+    }
+  }
   function retry(entry: Active, reason: 'retrying' | 'unavailable', now: number) {
     const attempt = reason === 'retrying' ? entry.failures++ : entry.fileChecks++
     entry.recovery = reason
@@ -68,16 +80,17 @@ export function programRuntime(
     clock.update()
     changed(entry.owner.workspace)
   }
-  async function run(entry: Active, cwd: string, startServer = false) {
+  async function run(entry: Active, cwd: string, startServer = false, runOnce = false) {
     const { owner } = entry
     requireThat(!closed && !draining() && owner.current(), 'denied')
     const child = await launchVerified(
       entry,
       cwd,
       startServer,
-      load,
+      processRecords,
       changed,
-      () => !closed && !draining() && owner.current()
+      () => !closed && !draining() && owner.current(),
+      runOnce ? entry.digest : undefined
     )
     const finish = (failed: boolean) =>
       enqueue(owner.scope, async () => {
@@ -129,7 +142,7 @@ export function programRuntime(
       return
     }
     if (!owner.current()) {
-      return halt(entry)
+      return haltAndRecord(entry)
     }
     if (entry.child || !entry.next || entry.next > now) {
       return
@@ -185,7 +198,7 @@ export function programRuntime(
     active.set(programKey(owner, item.id), entry)
     try {
       if (!next || runNow) {
-        await run(entry, cwd, startServer)
+        await run(entry, cwd, startServer, runNow)
       }
     } catch (error) {
       if (!entry.child) {
@@ -221,7 +234,7 @@ export function programRuntime(
               await due(entry, now)
             } catch {
               if (get(entry.owner, entry.item.id) === entry) {
-                await halt(entry)
+                await haltAndRecord(entry)
               }
             }
           })
@@ -232,7 +245,7 @@ export function programRuntime(
     }
   }
   async function stopAll(foregroundOnly: boolean) {
-    await Promise.all(
+    const stopped = await Promise.allSettled(
       [...active.values()].map((entry) =>
         enqueue(entry.owner.scope, async () => {
           if (
@@ -241,13 +254,14 @@ export function programRuntime(
           ) {
             return
           }
-          await halt(entry)
-          if (entry.owner.current()) {
-            await record(entry)
-          }
+          await haltAndRecord(entry)
         })
       )
     )
+    const failure = stopped.find((result) => result.status === 'rejected')
+    if (failure) {
+      throw failure.reason
+    }
   }
   return {
     busy: () =>
@@ -271,8 +285,14 @@ export function programRuntime(
       for (const entry of active.values()) {
         void entry.child?.stop()
       }
-      await Promise.allSettled(queues.values())
-      await stopAll(false)
+      try {
+        await Promise.allSettled(queues.values())
+        await stopAll(false)
+      } finally {
+        // A child can finish and enqueue its exit while the initial queues are draining.
+        await Promise.allSettled(queues.values())
+        lifetime.abort()
+      }
     }
   }
 }

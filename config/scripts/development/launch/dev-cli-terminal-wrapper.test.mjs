@@ -252,6 +252,32 @@ describe('dev-cli-terminal-wrapper quoting and shim ownership', { timeout: 60_00
   })
 
   it.skipIf(process.platform === 'win32')(
+    'refreshes a stale profile launcher on open without invoking the inherited session CLI',
+    () => {
+      const marker = path.join(root, 'session-cli-ran')
+      const inherited = path.join(root, 'session-cli')
+      writeFileSync(inherited, '#!/bin/sh\ntouch "$MARKER"\n', { mode: 0o700 })
+      const env = {
+        ...baseProcessEnv(path.join(root, 'stale-home')),
+        ORCA_CLI_COMMAND: inherited,
+        MARKER: marker
+      }
+      const invoke = (arg) =>
+        spawnSync(nodeExecutable, [checkoutA.launcher, arg], { env, encoding: 'utf8' })
+      const { command } = JSON.parse(invoke('open').stdout)
+      writeFileSync(
+        command,
+        `#!/bin/sh\nexec node "${path.join(checkoutA.dir, 'out', 'cli', 'index.js')}" "$@"\n`
+      )
+      expect(invoke('status').status).toBe(1)
+      expect(invoke('open').status).toBe(0)
+      const replay = spawnSync(command, ['status'], { env, encoding: 'utf8' })
+      expect(JSON.parse(replay.stdout).command).toBe(command)
+      expect(existsSync(marker)).toBe(false)
+    }
+  )
+
+  it.skipIf(process.platform === 'win32')(
     'pins session replays to the original checkout and profile after the active profile changes',
     () => {
       const alias = path.join(root, 'orca')

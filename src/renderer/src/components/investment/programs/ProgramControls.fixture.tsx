@@ -1,6 +1,6 @@
-import { defineFixture } from '../../component-fixtures/component-fixture'
-import type { Program } from '../../../../shared/rpc-contract/program-params'
-import { SecuritySurface } from '../ui/security-surface'
+import { defineFixture } from '../../../component-fixtures/component-fixture'
+import type { Program } from '../../../../../shared/rpc-contract/program-params'
+import { SecuritySurface } from '../../ui/security-surface'
 import { ProgramCommand, ProgramControls, ProgramStatus } from './ProgramControls'
 
 const example: Program = {

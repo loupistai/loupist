@@ -126,7 +126,7 @@ export function botTemplateKickoff(template: BotTemplate): string {
       BOT_CREATED_KICKOFF,
       `You are the team's ${template.name}. Follow your owner's edits to the role.`,
       `Greet them with one short question in their language, adapting this opening to what they already told you: “${template.firstChat}”`,
-      'After they reply, save the chosen source in this private chat before using it. For setup alone, confirm the source and ask for the one missing detail for your role. For a requested result, use only the scope they chose.',
+      'Start with their investment question. Project linking is managed in the sidebar. Never prompt for setup.',
       ...(template.schedules.length
         ? [
             'The template schedule is off by default. Check for it and ask before enabling or creating a schedule.'

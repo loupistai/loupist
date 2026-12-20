@@ -1,10 +1,11 @@
 import { isMainWindow } from '@/lib/workspace/ownership/window-ownership-identity'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAppStoreFields } from '@/store/use-app-store-keys'
 import { useWorkspaceAgent } from '@/components/bots/bot-workspace'
 import { findIndexedFolderWorkspaceOwner } from '@/lib/workspace/ownership/worktree-runtime-owner-index'
 import { selectFolderWorkspaces } from '@/store/workspaces/catalog/workspace-record-fields'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../../../shared/execution-host/execution-host'
+import type { Bot } from '../../../../../../shared/bot-types'
 import type { ChatKnowledgeState } from '../../../../../../shared/loupist/bridge'
 import { parseWorkspaceKey } from '../../../../../../shared/workspace/identity/workspace-scope'
 import type { NativeChatStructuredComposerTransport } from '../submit/native-chat-structured-composer-transport'
@@ -12,6 +13,7 @@ import type { NativeChatStructuredComposerTransport } from '../submit/native-cha
 export type NativeChatKnowledgeToggleControl = {
   enabled: boolean
   busy: boolean
+  linkedBot?: Bot
   toggle: () => void
 }
 
@@ -46,39 +48,47 @@ export function useNativeChatKnowledgeToggle(
     !folderBotOwned &&
     Boolean(window.api?.loupist?.chatKnowledge)
 
-  const [state, setState] = useState<ChatKnowledgeState | null>(null)
-  const [busy, setBusy] = useState(false)
+  const latest = useRef(0)
+  const [snapshot, setSnapshot] = useState<{
+    workspace: string
+    session: string
+    state: ChatKnowledgeState
+    busy: boolean
+  }>()
+  const current =
+    snapshot?.workspace === worktreeId && snapshot.session === sessionId ? snapshot : undefined
+  const state = current?.state
+  const busy = current?.busy ?? false
 
   useEffect(() => {
     const api = window.api?.loupist
     const read = api?.chatKnowledge
     if (!eligible || !api || !read || !worktreeId || !sessionId) {
-      setState(null)
+      setSnapshot(undefined)
       return
     }
-    let mounted = true
-    const selector = `id:${worktreeId}`
-    const refresh = () => {
-      void read({ selector, action: 'get', sessionId })
-        .then((next) => {
-          if (mounted) {
-            setState(next)
-          }
-        })
-        .catch(() => {
-          if (mounted) {
-            setState(null)
-          }
-        })
+    const refresh = async () => {
+      const ticket = ++latest.current
+      const next = await read({ selector: `id:${worktreeId}`, action: 'get', sessionId }).catch(
+        () => undefined
+      )
+      if (ticket === latest.current) {
+        setSnapshot(
+          next ? { workspace: worktreeId, session: sessionId, state: next, busy: false } : undefined
+        )
+      }
     }
-    refresh()
+    void refresh()
     const unsubscribe = api.subscribe((notice) => {
       if (notice.domain === 'knowledge' && notice.workspace === worktreeId) {
-        refresh()
+        if (notice.revoked) {
+          setSnapshot(undefined)
+        }
+        void refresh()
       }
     })
     return () => {
-      mounted = false
+      latest.current = latest.current + 1
       unsubscribe()
     }
   }, [eligible, sessionId, worktreeId])
@@ -90,23 +100,24 @@ export function useNativeChatKnowledgeToggle(
     }
     const nextEnabled = !state.effective
     const nextOverride = nextEnabled === state.workspaceDefault ? null : nextEnabled
-    const previous = state
-    setBusy(true)
-    setState({ ...state, sessionOverride: nextOverride, effective: nextEnabled })
+    const ticket = ++latest.current
+    const scope = { workspace: worktreeId, session: sessionId }
+    setSnapshot({
+      ...scope,
+      busy: true,
+      state: { ...state, sessionOverride: nextOverride, effective: nextEnabled }
+    })
     void update({
       selector: `id:${worktreeId}`,
       action: 'setSessionOverride',
       sessionId,
       enabled: nextOverride
     })
+      .catch(() => state)
       .then((next) => {
-        setState(next)
-      })
-      .catch(() => {
-        setState(previous)
-      })
-      .finally(() => {
-        setBusy(false)
+        if (ticket === latest.current) {
+          setSnapshot({ ...scope, state: next, busy: false })
+        }
       })
   }, [busy, eligible, sessionId, state, worktreeId])
 
@@ -115,9 +126,13 @@ export function useNativeChatKnowledgeToggle(
       return null
     }
     return {
+      linkedBot:
+        botAgent?.homeSessionId === sessionId && botAgent?.agent.investmentSource
+          ? botAgent.agent
+          : undefined,
       enabled: state.effective,
       busy,
       toggle
     }
-  }, [busy, eligible, state, toggle])
+  }, [botAgent, busy, eligible, sessionId, state, toggle])
 }

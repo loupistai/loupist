@@ -9,27 +9,13 @@ export function ChatKnowledgeSettingsControl({ workspace }: { workspace: string 
   return workspace ? <WorkspaceSettings key={workspace} workspace={workspace} /> : null
 }
 
-function WorkspaceSettings({ workspace }: { workspace: string }) {
-  const t = useTranslate()
-  const switchId = useId()
+export function useWorkspaceKnowledgeSettings(workspace: string) {
   const api = window.api?.loupist
   const [{ state, busy, failed }, setSettings] = useState<KnowledgeSettings>({
     busy: false,
     failed: false
   })
-  const [showProgress, setShowProgress] = useState(false)
   const settings = useRef<ReturnType<typeof watchKnowledgeSettings>>(undefined)
-
-  useEffect(() => {
-    if (!busy) {
-      return
-    }
-    const timer = setTimeout(() => setShowProgress(true), 200)
-    return () => {
-      clearTimeout(timer)
-      setShowProgress(false)
-    }
-  }, [busy])
 
   useEffect(() => {
     if (!api) {
@@ -43,15 +29,49 @@ function WorkspaceSettings({ workspace }: { workspace: string }) {
     }
   }, [api, workspace])
 
-  if (!api?.chatKnowledge || !state) {
+  return { state, busy, failed, save: (enabled: boolean) => settings.current?.save(enabled) }
+}
+
+function WorkspaceSettings({ workspace }: { workspace: string }) {
+  const settings = useWorkspaceKnowledgeSettings(workspace)
+  return <WorkspaceKnowledgeSwitch {...settings} />
+}
+
+export function WorkspaceKnowledgeSwitch({
+  state,
+  busy,
+  failed,
+  linked,
+  save
+}: ReturnType<typeof useWorkspaceKnowledgeSettings> & { linked?: boolean }) {
+  const t = useTranslate()
+  const switchId = useId()
+  const [showProgress, setShowProgress] = useState(false)
+  useEffect(() => {
+    if (!busy) {
+      return
+    }
+    const timer = setTimeout(() => setShowProgress(true), 200)
+    return () => {
+      clearTimeout(timer)
+      setShowProgress(false)
+    }
+  }, [busy])
+
+  if (!state) {
     return null
   }
 
   const label = t('investment.knowledgeHub.chatKnowledgeLabel', 'Use Knowledge in chats')
-  const hint = t(
-    'investment.knowledgeHub.chatKnowledgeHint',
-    'Chats can save and reuse World and Lens entries here, read entries from other local workspaces with Knowledge on, and send passages to a World model you choose. You can turn Knowledge off per chat.'
-  )
+  const hint = linked
+    ? t(
+        'investment.botKnowledge.hint',
+        'This sets the default for chats here. Turn it off to block this bot’s access to World, Lens and My Rules.'
+      )
+    : t(
+        'investment.knowledgeHub.chatKnowledgeHint',
+        'Chats can save and reuse World and Lens entries here, read entries from other local workspaces with Knowledge on, and send passages to a World model you choose. You can turn Knowledge off per chat.'
+      )
 
   return (
     <div data-chat-knowledge-settings="true" className="space-y-2">
@@ -68,7 +88,7 @@ function WorkspaceSettings({ workspace }: { workspace: string }) {
           checked={state.workspaceDefault}
           disabled={busy}
           pending={busy && showProgress ? 'saving' : undefined}
-          onCheckedChange={(enabled) => void settings.current?.save(enabled)}
+          onCheckedChange={(enabled) => void save(enabled)}
           aria-label={label}
           aria-describedby={`${switchId}-hint`}
         />

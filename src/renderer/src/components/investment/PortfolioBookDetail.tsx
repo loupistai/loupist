@@ -8,7 +8,7 @@ import { cn } from '@/lib/class-names'
 import type { Book, BookInfo, PortfolioCommit } from '../../../../shared/loupist/portfolio'
 import type { Position } from '../../../../shared/rpc-contract/loupist-params'
 import { BotRuleButton } from './BotRuleButton'
-import { LinkedPrograms } from '../automations/LinkedPrograms'
+import { LinkedPrograms } from './programs/LinkedPrograms'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { formatPortfolioAmount, portfolioUnit } from './portfolio-review'
@@ -222,7 +222,11 @@ export function PortfolioBookDetail({
               ? t('investment.programs.paper', 'Paper')
               : t('investment.chart.status.live', 'Live')}
           </Badge>
-          <Badge variant="outline">r{book.revision}</Badge>
+          <Badge variant="outline">
+            {t('investment.portfolioView.version', 'Version {{revision}}', {
+              revision: book.revision
+            })}
+          </Badge>
           {scope.kind === 'project' && scope.host === 'local' && book.mode === 'live' && (
             <BotRuleButton
               workspace={scope.workspace}
@@ -233,7 +237,9 @@ export function PortfolioBookDetail({
           )}
           <LinkedPrograms scope={scope} target={{ kind: 'portfolio', id: book.book }} />
           {book.stale ? (
-            <Badge variant="warning">{t('investment.data.stale', 'Snapshot required')}</Badge>
+            <Badge variant="warning">
+              {t('investment.data.stale', 'Full holdings update needed')}
+            </Badge>
           ) : null}
         </div>
 
@@ -298,7 +304,7 @@ export function PortfolioBookDetail({
               className="h-auto min-h-6 max-w-full whitespace-normal"
               onClick={onOpenConnect}
             >
-              {t('investment.connect', 'Connect MCP / CSV / Script')}
+              {t('investment.connect', 'Plan a read-only connection')}
             </Button>
           </div>
         </div>
@@ -313,28 +319,27 @@ export function PortfolioBookDetail({
       {historyOpen && (
         <PortfolioHistoryList key={book.revision} bookId={book.book} loadHistory={loadHistory} />
       )}
-      <details className="text-2xs text-muted-foreground">
-        <summary className="cursor-pointer">{t('investment.ledger.source', 'Source')}</summary>
-        <p className="mt-1 wrap-anywhere">
-          {t('investment.portfolioView.portfolioId', 'Portfolio ID')}{' '}
-          <span className="font-mono">{book.book}</span>
-        </p>
-        {book.stream && <p className="mt-1 font-mono wrap-anywhere">{book.stream}</p>}
-        {!!book.observedUs && (
-          <p className="mt-1">
-            {t('investment.ledger.sourceTime', 'Data observed {{time}}', {
-              time: new Date(book.observedUs / 1000).toLocaleString(locale)
-            })}
-          </p>
-        )}
-        {!!book.committedUs && (
-          <p className="mt-1">
-            {t('investment.ledger.changedTime', 'Holdings updated {{time}}', {
-              time: new Date(book.committedUs / 1000).toLocaleString(locale)
-            })}
-          </p>
-        )}
-      </details>
+      {(!!book.observedUs || !!book.committedUs) && (
+        <details className="text-2xs text-muted-foreground">
+          <summary className="cursor-pointer">
+            {t('investment.ledger.source', 'Update times')}
+          </summary>
+          {!!book.observedUs && (
+            <p className="mt-1">
+              {t('investment.ledger.sourceTime', 'Data observed {{time}}', {
+                time: new Date(book.observedUs / 1000).toLocaleString(locale)
+              })}
+            </p>
+          )}
+          {!!book.committedUs && (
+            <p className="mt-1">
+              {t('investment.ledger.changedTime', 'Holdings updated {{time}}', {
+                time: new Date(book.committedUs / 1000).toLocaleString(locale)
+              })}
+            </p>
+          )}
+        </details>
+      )}
       {editing?.action === 'rename' && (
         <RenamePortfolioDialog
           book={editing.book}

@@ -1,4 +1,8 @@
+import type { AutomationSignalTrigger } from '../../shared/automation-signals'
+import type { Bot } from '../../shared/bot-types'
 import type { BotSource } from '../../shared/loupist/bot-rules'
+import type { Access } from './workspace-access'
+import { chartScope } from './investment-storage'
 import { key } from './contract'
 import type { Automation } from '../../shared/automations/automation-definition'
 import { isSignalTrigger, validSignalAutomation } from '../../shared/automation-event-triggers'
@@ -16,9 +20,10 @@ export type BotEvent = BotSource & {
   current: () => boolean
 }
 
+export type Delivery = 'limited' | 'recorded' | 'unavailable'
 type Receiver = {
   interested: (workspace: string, kind: BotSource['kind'], project?: string) => boolean
-  deliver: (event: BotEvent) => Promise<boolean>
+  deliver: (event: BotEvent) => Promise<Delivery>
 }
 let receiver: Receiver | undefined
 
@@ -40,7 +45,7 @@ export function hasBotEvent(workspace: string, kind: BotSource['kind'], project?
 }
 
 export function sendBotEvent(event: BotEvent) {
-  return receiver?.deliver(event) ?? Promise.resolve(false)
+  return receiver?.deliver(event) ?? Promise.resolve<Delivery>('unavailable')
 }
 
 export function publishBotEvent(event: BotEvent) {
@@ -51,12 +56,39 @@ export function sourceBinding(scope: string, source: BotSource) {
   return key('bot-source', scope, source.kind, source.target, source.sourceCreatedAt)
 }
 
+export function sourceBindings(
+  a: Pick<Access, 'workspace' | 'project' | 'instance' | 'cwd' | 'owner'>,
+  source: BotSource
+) {
+  const { kind } = source
+  const scope = chartScope(a.project, a.workspace, a.instance, a.cwd)
+  const projectWide =
+    kind === 'watchlist' || kind === 'world' || kind === 'lens' || kind === 'portfolio'
+  return {
+    binding: sourceBinding(projectWide ? a.project : scope, source),
+    legacy: projectWide ? sourceBinding(scope, source) : undefined,
+    origin: projectWide ? { kind, project: a.owner.id } : { kind, workspace: a.workspace }
+  }
+}
+
+export function matchesSignalOrigin(
+  bot: Pick<Bot, 'projectId' | 'investmentSource'>,
+  origin: AutomationSignalTrigger['origin']
+) {
+  if (!bot.investmentSource || !origin) {
+    return false
+  }
+  return origin.project !== undefined
+    ? origin.project === bot.projectId
+    : origin.workspace === bot.investmentSource.workspace
+}
+
 export function boundRule(automation: Automation, binding: string, legacy?: string) {
   const rule = automation.on?.[0]
   return rule &&
     isSignalTrigger(rule) &&
     (rule.binding === binding ||
-      (legacy !== undefined && !rule.origin && rule.binding === legacy)) &&
+      (legacy !== undefined && !rule.origin?.project && rule.binding === legacy)) &&
     validSignalAutomation(automation, rule)
     ? rule
     : undefined

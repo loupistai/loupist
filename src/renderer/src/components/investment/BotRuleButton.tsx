@@ -49,17 +49,17 @@ function describeSource(t: Translate, kind: BotSource['kind']) {
     case 'portfolio':
       return t(
         'investment.botRules.portfolio',
-        'Notify the bot of a new holding after the initial live sync. Share the portfolio ID without quantities or values.'
+        'After the first live sync, notify the bot when a new holding appears in this portfolio across the project. The notification omits quantities and values.'
       )
     case 'world':
       return t(
         'investment.botRules.world',
-        'Notify the bot when you save public evidence in World. The notification omits the source text.'
+        'Notify the bot when you save public evidence in World anywhere in this project. The notification omits the source text.'
       )
     case 'lens':
       return t(
         'investment.botRules.lens',
-        'Share the check ID when a public update in World or a manual check changes the result from clear to triggered. The notification omits page contents.'
+        'Notify the bot when a public update in World or a manual check triggers this alert anywhere in the project. The notification omits page contents.'
       )
   }
 }

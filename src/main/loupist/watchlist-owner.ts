@@ -74,6 +74,9 @@ export async function resolveWatchOwner(
     if (!reader) {
       return true
     }
+    if (reader.workspaceId !== undefined) {
+      return workspace.id === reader.workspaceId && reader.current()
+    }
     if (repo && store.peekWorktreeMetaForHost(workspace.id, 'local')?.isArchived) {
       return false
     }
@@ -93,7 +96,9 @@ export async function resolveWatchOwner(
   const owner = resolve()
   requireThat(
     accessible() && (!reader?.projectId || owner?.id === reader.projectId),
-    'This workspace is outside the bot’s reading scope.'
+    reader?.workspaceId
+      ? 'Use the current workspace for this request.'
+      : 'This workspace is outside the bot’s reading scope.'
   )
   requireThat(owner, 'Local workspace owner unavailable')
   const fingerprint = key(
@@ -108,7 +113,7 @@ export async function resolveWatchOwner(
   requireThat(
     !reader?.source ||
       (reader.source.workspace === workspace.id && reader.source.fingerprint === fingerprint),
-    'This is not the saved project and workspace. Check the source in the bot’s private chat.'
+    'The linked project changed. Check the link in the bot sidebar.'
   )
   return {
     owner,

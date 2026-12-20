@@ -52,6 +52,7 @@ type DispatchContext = Pick<
 > & {
   store: Store
   signalCurrent?: () => boolean
+  isBackgroundSuspended?: () => boolean
   runs: AutomationRunWriter
   isActive(): boolean
   /** Read at each check: a window graph can close while the claim is acknowledged. */
@@ -107,7 +108,7 @@ export async function requestAutomationDispatch(
     const current = ctx.store.listAutomations().find((entry) => entry.id === automation.id)
     if (
       !current ||
-      !mayRunHere(current) ||
+      !mayRunHere(current, ctx) ||
       !signalLaunchAllowed(current, run, ctx.signalCurrent) ||
       !isDeepStrictEqual(expectedDefinition, definition(current))
     ) {

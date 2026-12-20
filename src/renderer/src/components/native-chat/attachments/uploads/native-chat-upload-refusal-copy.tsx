@@ -219,7 +219,7 @@ export function buildComposerUploadNotices({
     const host = hostLabel(r.environmentId)
     const text = t(
       'components.native-chat.composer.uploadOldHost',
-      "{{host}} can't receive files. Update Orca on it.",
+      "{{host}} can't receive files. Update Loupist on it.",
       { host }
     )
     notices.push({

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Program } from '../../../../shared/rpc-contract/program-params'
+import type { Program } from '../../../../../shared/rpc-contract/program-params'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { installWindowVisibilityInterval } from '@/lib/window-activity/window-visibility-interval'
 
@@ -107,8 +107,6 @@ export function ProgramConnection({ p }: { p: Program }) {
                       'investment.programs.writePositions',
                       'Sync all holdings, including removals'
                     )}
-              {' · '}
-              <bdi>{route.streamId}</bdi>
             </li>
           ))}
         </ul>

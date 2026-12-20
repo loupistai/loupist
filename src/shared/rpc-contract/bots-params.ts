@@ -233,6 +233,9 @@ export function applyBotUpdates(bot: Bot, updates: BotHostUpdates): Bot {
   } else if (projectId !== undefined) {
     next.projectId = projectId
   }
+  if (next.projectId !== bot.projectId && !updates.investmentSource) {
+    delete next.investmentSource
+  }
   if (
     bot.generatedOverMascot &&
     lookAtRevision !== undefined &&

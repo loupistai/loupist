@@ -28,6 +28,7 @@ import { defaultChartRef, type WorkspaceObjectRef } from './workspace-object-ref
 
 export function WorkspaceObjectTreeHeader({
   scopeTitle,
+  workspacePicker,
   onOpenWorkspace,
   setupLabel,
   treeOpen,
@@ -37,6 +38,7 @@ export function WorkspaceObjectTreeHeader({
   onOpenRef
 }: {
   scopeTitle: string
+  workspacePicker?: React.ReactNode
   onOpenWorkspace?: () => void
   setupLabel: string
   treeOpen: boolean
@@ -68,10 +70,12 @@ export function WorkspaceObjectTreeHeader({
           )}
         />
         <span className="min-w-0 truncate text-xs font-medium text-worktree-sidebar-foreground/70">
-          {t('investment.tree.workspacePrefix', 'Workspace')} · {scopeTitle}
+          {!onOpenWorkspace && <>{t('investment.tree.workspacePrefix', 'Workspace')} · </>}
+          {scopeTitle}
         </span>
       </button>
       <div className="flex shrink-0 items-center gap-0.5">
+        {workspacePicker}
         {onOpenWorkspace && (
           <Tooltip>
             <TooltipTrigger asChild>

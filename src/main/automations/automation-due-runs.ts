@@ -36,7 +36,7 @@ export async function runDueAutomations(input: {
     if (!input.isActive()) {
       break
     }
-    if (!mayRunHere(automation) || (!automation.once && !hasAutomationSchedule(automation))) {
+    if (!mayRunHere(automation, ctx) || (!automation.once && !hasAutomationSchedule(automation))) {
       continue
     }
     const onceRuns = automation.once
