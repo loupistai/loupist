@@ -85,7 +85,7 @@ export function botTemplateCreation(
         if (
           template.connectorSlots &&
           deps.addTemplateSource &&
-          fromTemplate.connectorIds?.length
+          fromTemplate.connectorIds?.length !== 0
         ) {
           const servers = await listMcpServers()
           for (const source of templateAttachments(template, servers, fromTemplate.connectorIds)) {

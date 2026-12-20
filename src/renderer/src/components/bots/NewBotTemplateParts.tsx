@@ -142,7 +142,13 @@ export function NewBotTemplateParts({
   }
   const { skills, events, schedules, connectors } = template
   const words = botTemplatePartWords(template, t)
-  if (!skills.length && !events.length && !schedules.length && !connectors.length) {
+  if (
+    !skills.length &&
+    !events.length &&
+    !schedules.length &&
+    !connectors.length &&
+    !template.connectorSlots?.length
+  ) {
     return null
   }
   const keptCount = skills.filter((skill) => kept.has(skill)).length

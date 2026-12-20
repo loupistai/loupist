@@ -49,52 +49,48 @@ export function useTemplateMarket(
   const workspace = useInvestmentProjectWorkspace(
     enabled && hostId === 'local' ? projectId : undefined
   )
-  const [data, setData] = useState<{ hostId: ExecutionHostId; servers: McpServer[] }>()
-  const [hints, setHints] = useState<{ workspace: string; assets: MarketHint[] }>()
+  const [data, setData] = useState<{
+    hostId: ExecutionHostId
+    workspace?: string
+    servers: McpServer[]
+    assets: MarketHint[]
+  }>()
   useEffect(() => {
     if (!enabled) {
+      setData(undefined)
       return
     }
-    let latest: ReturnType<typeof readMcpServerList> | undefined
-    const load = () => {
-      const request = readMcpServerList(botHostTarget(hostId))
-      latest = request
-      void request
-        .then(
-          (list) => list.servers,
-          () => []
-        )
-        .then((servers) => {
-          if (latest === request) {
-            setData({ hostId, servers })
-          }
-        })
+    let generation = 0
+    const load = async () => {
+      const request = ++generation
+      setData(undefined)
+      const servers = await readMcpServerList(botHostTarget(hostId)).then(
+        (list) => list.servers,
+        () => []
+      )
+      const assets =
+        workspace && !servers.some((s) => s.managed?.provider === 'investment')
+          ? await projectMarkets(workspace)
+          : []
+      if (request === generation) {
+        setData({ hostId, workspace, servers, assets })
+      }
     }
-    load()
-    const stop = onMcpServersChanged(load, hostId)
+    void load()
+    const stop = onMcpServersChanged(() => void load(), hostId)
     return () => {
-      latest = undefined
+      generation++
       stop()
     }
-  }, [hostId, enabled])
-  const servers = enabled && data?.hostId === hostId ? data.servers : []
-  const hasProfiles = servers.some((s) => s.managed?.provider === 'investment')
-  useEffect(() => {
-    if (!workspace || hasProfiles) {
-      return
-    }
-    let current = true
-    void projectMarkets(workspace).then((assets) => {
-      if (current) {
-        setHints({ workspace, assets })
-      }
-    })
-    return () => {
-      current = false
-    }
-  }, [workspace, hasProfiles])
-  const assets = workspace && hints?.workspace === workspace ? hints.assets : []
-  return { servers, scope: inferTemplateMarketScope(servers, assets, locale) }
+  }, [hostId, workspace, enabled])
+  const current =
+    enabled && data?.hostId === hostId && data.workspace === workspace ? data : undefined
+  const servers = current?.servers ?? []
+  return {
+    ready: !enabled || !!current,
+    servers,
+    scope: inferTemplateMarketScope(servers, current?.assets ?? [], locale)
+  }
 }
 
 type Overrides = { key: string; scope: MarketScope; checked: Record<string, boolean> }
@@ -115,6 +111,7 @@ export function useTemplateSources(
   return {
     rows,
     scope,
+    ready: market.ready,
     dirty: !!selected,
     connectorIds: rows.filter((r) => r.checked).map((r) => r.app.id),
     select: (scope: MarketScope) => set({ key, scope, checked: selected?.checked ?? {} }),

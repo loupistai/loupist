@@ -178,7 +178,7 @@ export function BotStarterDesksStrip({
           )}
           <Button
             size="sm"
-            disabled={busy || !project}
+            disabled={busy || !project || !market.ready || !menu.choices.length}
             onClick={() => project && void make(picked, project.id)}
           >
             {busy

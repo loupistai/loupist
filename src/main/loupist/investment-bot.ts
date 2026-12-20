@@ -31,7 +31,7 @@ export async function investmentBotNote(
             : locale
         )
       ]
-    return `[Loupist investment team] Introduce this first mission in ${language}: ${botTemplate(bot.templateId)?.firstChat}. Ask only for the investment input you need. No setup questions, tools or changes.`
+    return `[Loupist investment team] Introduce this first mission in ${language}: ${botTemplate(bot.templateId)?.firstChat} Ask only for the investment input you need. No setup questions, tools or changes.`
   }
   const direct =
     home &&

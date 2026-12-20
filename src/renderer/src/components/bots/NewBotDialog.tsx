@@ -194,7 +194,7 @@ export function NewBotDialog({
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (createInFlight.current || hostChoice.busy) {
+    if (createInFlight.current || hostChoice.busy || !sources.ready) {
       return
     }
     if (!trimmedName || purposeTooLong || blocked || !menu.choices.length || intake.reading) {
@@ -403,7 +403,7 @@ export function NewBotDialog({
             shareSource={fromShare}
             onShareBack={fromShare ? () => confirmIfIdle(fromShare.onBack) : undefined}
             creating={creating}
-            hostBusy={hostChoice.busy}
+            hostBusy={hostChoice.busy || !sources.ready}
           />
         </form>
       </DialogContent>

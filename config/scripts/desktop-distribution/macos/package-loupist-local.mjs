@@ -275,7 +275,7 @@ async function packageLocal(output, digest) {
     rmSync(join(contents, 'Frameworks/Squirrel.framework/Versions/A/Resources/ShipIt'))
     const knowledge = copyKnowledge(root, resources, digest)
     copyLocalResources(root, resources)
-    await finalizePackagedSessionBundles(resources)
+    await finalizePackagedSessionBundles(resources, { macUpdates: true })
     const cli = mkdtempSync(join(local, 'cli-'))
     let hash
     try {
