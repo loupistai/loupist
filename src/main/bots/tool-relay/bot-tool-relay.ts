@@ -1,6 +1,7 @@
 // Orca's loopback relay for bots' HTTP tools: a bot's agent sends each call to 127.0.0.1 with its own
 // token, and Orca adds the tool's saved headers or its own sign-in's token and streams it to the
 // real server and back. A host list command server Orca runs once is reached through it too.
+import { managedToolProvider, sendManagedRequest } from '../bot-tool-extensions'
 import { macLocalQa } from '../../startup/mac-local-build'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { resolve } from 'node:path'
@@ -15,14 +16,10 @@ import { composioHeaderSource } from './bot-tool-relay-composio'
 import * as grants from './bot-tool-relay-grants'
 import { KeptRelayGrants, type RelayGrantAnswer } from './bot-tool-relay-kept-grants'
 import type { ToolRelayKeep } from './bot-tool-relay-fronts'
-import { header, readBody, RelayRefusal } from './bot-tool-relay-requests'
+import * as requests from './bot-tool-relay-requests'
 import * as answers from './bot-tool-relay-sign-in-answer'
 import { streamRelayUpstreamResponse } from './bot-tool-relay-tools-list-response'
 import * as upstreamClient from './bot-tool-relay-upstream'
-
-/** Why a call was aborted: the agent hung up, or the tool, its sign-in or the bot went. */
-const AGENT_LEFT = Symbol('agent left')
-const CREDENTIAL_ENDED = Symbol('credential ended')
 
 type Forwarded = {
   owner: string
@@ -32,7 +29,6 @@ type Forwarded = {
   normalizeForAntigravity: boolean
 }
 const credentialKey = (folder: string, credentialId: string) => `${folder}\0${credentialId}`
-const SESSION_ENDED = 'This tool’s session ended. Start a new one.'
 
 export { MCP_HOST_LIST_RELAY_OWNER, relayToolUrl, type RelayFolders } from './bot-tool-relay-grants'
 
@@ -47,6 +43,7 @@ export class BotToolRelay {
   private readonly sessions = new BoundedMap<string, string>({ maxEntries: 1_000 })
   private readonly problems = new BoundedMap<string, string>({ maxEntries: 1_000 })
   private readonly admission = new RelayAdmission()
+  private readonly linked = new WeakMap<RelayCall, string>()
   private readonly hostCalls = new WeakSet<RelayCall>()
 
   constructor(
@@ -88,7 +85,7 @@ export class BotToolRelay {
   /** A deleted bot's token stops working and its calls are cut at once; daemons then drop its kept grants. */
   async revoke(botId: string): Promise<void> {
     const dropped = this.kept.revoke(botId)
-    this.admission.abortWhere((call) => call.botId === botId, CREDENTIAL_ENDED)
+    this.admission.abortWhere((call) => call.botId === botId, requests.CREDENTIAL_ENDED)
     await dropped
   }
 
@@ -97,7 +94,7 @@ export class BotToolRelay {
     this.kept.dropHost(botId)
     this.admission.abortWhere(
       (call) => call.botId === botId && this.hostCalls.has(call),
-      CREDENTIAL_ENDED
+      requests.CREDENTIAL_ENDED
     )
   }
 
@@ -110,7 +107,7 @@ export class BotToolRelay {
   close(): void {
     this.kept.close()
     this.processes()?.close()
-    this.admission.abortWhere(() => true, CREDENTIAL_ENDED)
+    this.admission.abortWhere(() => true, requests.CREDENTIAL_ENDED)
     this.stopListeningForEnds?.()
     this.stopListeningForEnds = null
     this.server?.closeAllConnections()
@@ -152,7 +149,10 @@ export class BotToolRelay {
   /** A removed tool, a replaced or signed-out sign-in: its calls and streams stop, its sessions go. */
   private ended({ folder, credentialId }: BotToolCredentialEnded): void {
     const key = credentialKey(folder, credentialId)
-    this.admission.abortWhere((call) => call.credentialKey === key, CREDENTIAL_ENDED)
+    this.admission.abortWhere(
+      (call) => call.credentialKey === key || this.linked.get(call) === key,
+      requests.CREDENTIAL_ENDED
+    )
     for (const session of this.sessions.keys()) {
       if (session.startsWith(`${key}\0`)) {
         this.sessions.delete(session)
@@ -167,15 +167,15 @@ export class BotToolRelay {
     try {
       // A browser page can reach loopback too; Orca's agents send no Origin and name this address.
       if (!this.kept.answers(req, res, this.port) || req.headers.origin !== undefined) {
-        throw new RelayRefusal(403, 'Not allowed.')
+        throw new requests.RelayRefusal(403, 'Not allowed.')
       }
       const match = grants.relayToolPath(req.url ?? '')
       if (!match) {
-        throw new RelayRefusal(404, 'Not found.')
+        throw new requests.RelayRefusal(404, 'Not found.')
       }
       const method = req.method ?? ''
       if (!['POST', 'GET', 'DELETE'].includes(method)) {
-        throw new RelayRefusal(405, 'Method not allowed.')
+        throw new requests.RelayRefusal(405, 'Method not allowed.')
       }
       const grant = await this.kept.bearer(req)
       // The agent may hang up while a front is served; its close already fired, so a call admitted
@@ -184,14 +184,14 @@ export class BotToolRelay {
         return
       }
       if (!grant) {
-        throw new RelayRefusal(401, 'This tool needs the bot’s Loupist token.')
+        throw new requests.RelayRefusal(401, 'This tool needs the bot’s Loupist token.')
       }
       const folder =
         match.scope === 'host' && this.kept.isHostRevoked(grant.owner)
           ? undefined
           : grant.folders[match.scope]
       if (!folder) {
-        throw new RelayRefusal(404, 'This token has no such tool.')
+        throw new requests.RelayRefusal(404, 'This token has no such tool.')
       }
       const entry = match.process === undefined ? match.credentialId : `process:${match.process}`
       label = `${grant.owner} ${entry} ${method}`
@@ -203,7 +203,7 @@ export class BotToolRelay {
         this.admission.admit(grant.owner, method, key, !shared, match.process !== undefined)
       )
       if (!call) {
-        throw new RelayRefusal(429, 'Too many tool calls at once.')
+        throw new requests.RelayRefusal(429, 'Too many tool calls at once.')
       }
       if (match.scope === 'host') {
         this.hostCalls.add(call)
@@ -211,27 +211,27 @@ export class BotToolRelay {
       const { abort } = call
       res.on('close', () => {
         if (!res.writableFinished) {
-          abort.abort(AGENT_LEFT)
+          abort.abort(requests.AGENT_LEFT)
         }
       })
       if (match.process === undefined) {
         const { scope, credentialId, normalizeForAntigravity } = match
         const target = { owner: grant.owner, scope, folder, credentialId, normalizeForAntigravity }
-        await this.forward(req, res, target, abort.signal)
+        await this.forward(req, res, target, call)
         return
       }
       // A host list command server Orca runs once: its child answers, not an upstream address.
       const processes = this.processes()
       if (!processes) {
-        throw new RelayRefusal(404, 'This token has no such tool.')
+        throw new requests.RelayRefusal(404, 'This token has no such tool.')
       }
-      const body = method === 'POST' ? await readBody(req) : undefined
+      const body = method === 'POST' ? await requests.readBody(req) : undefined
       const { process: serverId, normalizeForAntigravity } = match
       const { signal } = abort
       const opts = { folder, serverId, req, res, body, signal, normalizeForAntigravity }
       await processes.handle(opts)
     } catch (error) {
-      this.fail(res, call?.abort.signal, error, label)
+      requests.failRelayCall(res, call?.abort.signal, error, label)
     } finally {
       if (call) {
         this.admission.release(call)
@@ -239,42 +239,24 @@ export class BotToolRelay {
     }
   }
 
-  private fail(
-    res: ServerResponse,
-    signal: AbortSignal | undefined,
-    error: unknown,
-    label: string
-  ) {
-    const reason: unknown = signal?.aborted ? signal.reason : null
-    if (reason === AGENT_LEFT || res.headersSent) {
-      // A stream that started is cut, never replayed: the call may already have run.
-      res.destroy()
-      return
-    }
-    const refusal =
-      reason === CREDENTIAL_ENDED
-        ? new RelayRefusal(404, SESSION_ENDED)
-        : error instanceof RelayRefusal
-          ? error
-          : new RelayRefusal(502, 'Loupist couldn’t reach this tool’s server.')
-    if (refusal.status >= 500 && label) {
-      console.warn(`[bot-tool-relay] ${label} failed: ${refusal.message}`)
-    }
-    res.writeHead(refusal.status, { 'content-type': 'application/json' })
-    res.end(JSON.stringify({ error: refusal.message }))
-  }
-
   private async forward(
     req: IncomingMessage,
     res: ServerResponse,
     { owner, scope, folder, credentialId, normalizeForAntigravity }: Forwarded,
-    signal: AbortSignal
+    call: RelayCall
   ): Promise<void> {
-    const body = req.method === 'POST' ? await readBody(req) : undefined
+    const signal = call.abort.signal
+    const provider = managedToolProvider(credentialId)
+    if (provider && scope === 'host' && owner !== grants.MCP_HOST_LIST_RELAY_OWNER) {
+      throw new requests.RelayRefusal(403, 'Enable this app for the bot.')
+    }
+    const body = req.method === 'POST' ? await requests.readBody(req) : undefined
     const key = credentialKey(folder, credentialId)
     const ask = async (rejected?: string): Promise<credentials.BotToolCredentialAnswer> => {
       const next = await this.source({
         host: 'local' as const,
+        onLinked: (link) =>
+          this.linked.set(call, credentialKey(resolve(link.folder), link.credentialId)),
         folder,
         credentialId,
         signal,
@@ -283,7 +265,7 @@ export class BotToolRelay {
       signal.throwIfAborted()
       return next
     }
-    const sessionId = header(req, 'mcp-session-id')
+    const sessionId = requests.header(req, 'mcp-session-id')
     let answer = await ask()
     let upstream: Response
     for (let tries = 1; ; tries += 1) {
@@ -298,10 +280,19 @@ export class BotToolRelay {
         const known = this.sessions.get(`${key}\0${sessionId}`)
         // Saved headers adopt an unknown session; a sign-in never does, so ended sessions can't return.
         if (known === undefined ? answer.bearer !== undefined : known !== answer.session) {
-          throw new RelayRefusal(404, SESSION_ENDED)
+          throw new requests.RelayRefusal(404, requests.SESSION_ENDED)
         }
       }
-      upstream = await upstreamClient.sendUpstream(this.fetchUpstream, req, answer, body, signal)
+      upstream = provider
+        ? await sendManagedRequest(provider, req, {
+            owner,
+            host: scope === 'host',
+            credentialId,
+            body,
+            signal,
+            answer
+          })
+        : await upstreamClient.sendUpstream(this.fetchUpstream, req, answer, body, signal)
       // Only Orca's own sign-in can renew a refused token; saved headers are passed on as refused.
       if (upstream.status !== 401 || answer.bearer === undefined) {
         break
@@ -315,7 +306,7 @@ export class BotToolRelay {
     }
     if (upstream.status >= 300 && upstream.status < 400) {
       await upstream.body?.cancel()
-      throw new RelayRefusal(
+      throw new requests.RelayRefusal(
         502,
         'The tool’s server redirected; Loupist won’t send its saved values elsewhere.'
       )

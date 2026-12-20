@@ -2,6 +2,7 @@
 // id (a deleted or older-layout file, a moved home folder) or what is stored doesn't open here (a
 // reset keychain). What its server offers decides how the owner replaces it: Orca's sign-in, or its
 // key entered again.
+import { managedTool } from '../bot-tool-extensions'
 import type { BotToolProblem, BotToolServer } from '../../../shared/bot-tools'
 import { BoundedMap } from '../../../shared/collections/bounded-map'
 import { waitForPromiseWithSignal } from '../../../shared/concurrency/abort-signal-reason'
@@ -31,7 +32,7 @@ export function lostBotToolLogin(
   server: BotToolServer
 ): BotToolLostLogin | null {
   const id = 'url' in server ? server.credential : undefined
-  if (!id) {
+  if (!id || managedTool(server)) {
     return null
   }
   return !reader.has(id) ? 'missing' : reader.unreadable(id) ? 'unreadable' : null

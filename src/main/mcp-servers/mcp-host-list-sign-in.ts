@@ -1,5 +1,6 @@
 // Orca's own sign-in to a server in the host's list: which one it has, signing out of it, and
 // telling clients when one changes outside an mcpServers.* call.
+import { managedToolProvider } from '../bots/bot-tool-extensions'
 import { resolve } from 'node:path'
 import type { McpServer } from '../../shared/mcp-servers/mcp-servers'
 import { readBotToolCredentialsReader } from '../bots/bot-tool-credentials-async'
@@ -56,10 +57,14 @@ export async function mcpServerSignInKey(
 /** Signs Orca out of the server: its tokens are revoked, and its row reads signed out, ready to sign in again. */
 export async function signOutMcpServer(
   id: string,
-  folder = mcpHostListFolder()
+  folder = mcpHostListFolder(),
+  allowManaged = false
 ): Promise<McpServer> {
   const before = await storedView(folder, id)
   const key = await mcpServerSignInKey(id, folder)
+  if (key && managedToolProvider(key.credentialId) && !allowManaged) {
+    throw noSignIn()
+  }
   if (key && (before.signIn?.state === 'signed-in' || before.signIn?.state === 'lost')) {
     await signOutBotTool(key)
     return storedView(folder, id)

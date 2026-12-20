@@ -1,3 +1,4 @@
+import { ManagedApp } from './bots-tools-params'
 import * as z from 'zod'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 import { BOT_TOOL_NAME_PATTERN, BotToolInputSchema, BotToolUrl } from '../bot-tools'
@@ -30,6 +31,7 @@ const addedWorkspaces = () => ({ workspaces: McpServerWorkspacesSchema.optional(
 
 export const McpServerAdd = lazyZodSchema(() =>
   z.union([
+    z.strictObject({ managedApp: ManagedApp, ...addedWorkspaces() }),
     // `name` renames a paste that names one server; a paste naming several adds each.
     z.strictObject({ source: PasteSource, name: ServerName.optional(), ...addedWorkspaces() }),
     z.strictObject({ config: BotToolInputSchema, ...addedWorkspaces() })
@@ -147,6 +149,7 @@ export const McpServerConnect = lazyZodSchema(() =>
     agent: Agent,
     workspaceId: z.string().min(1).max(4096).nullable(),
     cwd: z.string().min(1).max(4096).optional(),
+    managedGrants: z.string().max(4096).optional(),
     botToken: z.string().min(1).max(512).optional(),
     callerSessionId: z.string().min(1).max(512).optional()
   })

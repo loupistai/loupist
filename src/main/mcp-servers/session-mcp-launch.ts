@@ -146,7 +146,7 @@ export async function sessionMcpLaunchTools(
     const tools = await SessionMcpTools.for(
       relay,
       {
-        bot: { botId: bot.id, folder: launchDirectory },
+        bot: { botId: bot.id, folder: launchDirectory, sessionId: record.sessionId },
         agent: record.provider,
         ...keep,
         ...(hostGen === undefined ? {} : { hostRevocationGeneration: hostGen })
@@ -172,6 +172,7 @@ export async function sessionMcpLaunchTools(
           relay,
           {
             bot: null,
+            workspaceKey: defaultKey,
             agent: record.provider,
             ...keep
           },

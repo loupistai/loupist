@@ -1,6 +1,7 @@
 // What `orca mcp connect` bridges an agent to, decided on the host for the session that started it.
 // Only this host's own agents ask (the bridge always runs beside them), and never a Look around or a
 // bot that hasn't opted in to the host list: those sessions get no host servers at launch either.
+import { managedToolProvider } from '../bots/bot-tool-extensions'
 import { macLocalQa } from '../startup/mac-local-build'
 import {
   mcpServerWorkspaceKeyOf,
@@ -36,6 +37,7 @@ export type McpConnectCaller = {
   workspaceId: string | null
   /** The agent's folder; a server its own project files name runs from there instead. */
   cwd?: string
+  managedGrants?: string
   botToken?: string
   callerSessionId?: string
   pairedDeviceId?: string
@@ -176,5 +178,18 @@ export async function mcpServerConnection(
       : { on: true, url: server.url, headers: {} }
   }
   const { credential } = server
-  return viaRelay((origin) => relayToolUrl(origin, 'host', credential))
+  const provider = managedToolProvider(credential)
+  if (
+    provider &&
+    (relayOwner !== MCP_HOST_LIST_RELAY_OWNER ||
+      !caller.managedGrants
+        ?.split('.')
+        .includes(provider.bridgeGrant(credential, caller.agent, workspace.key)))
+  ) {
+    return { on: false }
+  }
+  return viaRelay((origin) => {
+    const url = relayToolUrl(origin, 'host', credential)
+    return provider ? provider.projectUrl(url, credential, caller.agent, workspace.key) : url
+  })
 }

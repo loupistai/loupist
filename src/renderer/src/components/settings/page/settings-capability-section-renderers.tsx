@@ -1,3 +1,5 @@
+import { botAppCatalogPlugin } from '@/components/bots/apps/bot-app-catalog-plugins'
+import type { McpServerSubPage } from '../mcp-servers/mcp-server-sub-page'
 import { runtimeTargetEnvironmentId } from '@/runtime/rpc/targets/runtime-client-target'
 import { AccountsPane } from '../accounts/AccountsPane'
 import { getProviderAccountsOwnerKey } from '@/runtime/provider-accounts/observations/runtime-provider-accounts-client'
@@ -62,6 +64,12 @@ export function renderMcpServersSettingsSection(
   t: Translate = translate
 ): React.JSX.Element {
   const { model, navigation, view } = context
+  const onOpenServer = (page: McpServerSubPage) => {
+    model.setActiveSectionId('mcp-servers')
+    model.setMcpServerSubPage(page)
+    model.setSettingsSearchQuery('')
+    context.interactions.contentScrollRef.current?.scrollTo({ top: 0 })
+  }
   const unavailablePage = !model.settingsHostScope.available ? model.mcpServerSubPage : null
   return (
     <SettingsSection
@@ -86,18 +94,22 @@ export function renderMcpServersSettingsSection(
       {!view.isSectionMounted('mcp-servers') ? null : !model.settingsHostScope.available ? (
         <SettingsHostScopeUnavailableNotice />
       ) : (
-        <McpServersSettings
-          key={runtimeTargetEnvironmentId(model.settingsHostScope.target) ?? 'local'}
-          target={model.settingsHostScope.target}
-          subPage={model.mcpServerSubPage}
-          onSubPage={model.setMcpServerSubPage}
-          onOpenServer={(page) => {
-            model.setActiveSectionId('mcp-servers')
-            model.setMcpServerSubPage(page)
-            model.setSettingsSearchQuery('')
-            context.interactions.contentScrollRef.current?.scrollTo({ top: 0 })
-          }}
-        />
+        <>
+          {!model.mcpServerSubPage ? (
+            <botAppCatalogPlugin.Profiles
+              key={`profiles:${runtimeTargetEnvironmentId(model.settingsHostScope.target) ?? 'local'}`}
+              target={model.settingsHostScope.target}
+              onOpenServer={onOpenServer}
+            />
+          ) : null}
+          <McpServersSettings
+            key={runtimeTargetEnvironmentId(model.settingsHostScope.target) ?? 'local'}
+            target={model.settingsHostScope.target}
+            subPage={model.mcpServerSubPage}
+            onSubPage={model.setMcpServerSubPage}
+            onOpenServer={onOpenServer}
+          />
+        </>
       )}
     </SettingsSection>
   )

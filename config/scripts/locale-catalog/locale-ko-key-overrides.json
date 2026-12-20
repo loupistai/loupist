@@ -6068,9 +6068,6 @@
   "bots.apps.unknownEventRelay": {
     "ko": "이 호스트에서 아직 이벤트 릴레이 상태를 알려 오지 않았습니다. 수신 웹훅과 Slack, Discord, GitHub, Linear 이벤트를 설정할 수 없습니다."
   },
-  "bots.apps.noEventRelay": {
-    "ko": "이 호스트에는 수신 웹훅과 Slack, Discord, GitHub, Linear 이벤트를 전달하는 릴레이가 없습니다. 직접 사용할 수 있는 도구는 봇의 에이전트와 호스트에 따라 다릅니다."
-  },
   "bots.apps.setupUnavailable": {
     "ko": "이 호스트에서 설정할 수 없음"
   },

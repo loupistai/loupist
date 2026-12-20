@@ -4,6 +4,7 @@
 // anything but the protocol: a failure is one line on stderr.
 import type { McpServerConnection } from '../../shared/mcp-servers/mcp-servers'
 import {
+  MCP_BRIDGE_ENV,
   readInjectedAgentSessionId,
   readInjectedBotToken
 } from '../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
@@ -57,6 +58,7 @@ async function readConnection(
       agent: params.agent,
       workspaceId,
       cwd: params.cwd,
+      ...(process.env[MCP_BRIDGE_ENV] ? { managedGrants: process.env[MCP_BRIDGE_ENV] } : {}),
       ...(botToken ? { botToken } : {}),
       ...(callerSessionId ? { callerSessionId } : {})
     })

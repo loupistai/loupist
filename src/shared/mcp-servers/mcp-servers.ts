@@ -1,5 +1,6 @@
 // The MCP servers a host gives its agents' sessions: one list per host, kept beside bot tools in the
 // same file format, with which agents and workspaces each server is on for.
+import type { BotOwnTool } from '../bot-tools'
 import * as z from 'zod'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 import type { BotToolSignInStatus } from '../bot-tool-sign-in'
@@ -107,6 +108,7 @@ export type McpHostList = {
 
 /** One server in a host's list, as a client shows it. */
 export type McpServer = {
+  managed?: BotOwnTool['managed']
   /** Stable across renames. */
   id: string
   name: string

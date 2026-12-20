@@ -24,8 +24,22 @@ const BotToolPasteAdd = lazyZodSchema(() =>
   })
 )
 
+export const ManagedApp = lazyZodSchema(() =>
+  z.strictObject({
+    provider: ToolName,
+    id: ToolName,
+    fields: z.record(ToolName, z.string().max(4096)),
+    options: z.record(ToolName, z.union([z.boolean(), z.string().max(256)])),
+    replace: z.boolean().optional()
+  })
+)
+export type ManagedBotToolInput = z.infer<typeof ManagedApp>
 export const BotToolAdd = lazyZodSchema(() =>
-  z.union([BotToolPasteAdd, z.strictObject({ ...Target, config: BotToolInputSchema })])
+  z.union([
+    z.strictObject({ ...Target, managedApp: ManagedApp }),
+    BotToolPasteAdd,
+    z.strictObject({ ...Target, config: BotToolInputSchema })
+  ])
 )
 export const BotToolUpdate = lazyZodSchema(() =>
   z.strictObject({

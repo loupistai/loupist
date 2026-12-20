@@ -22,12 +22,13 @@ import {
 } from './bot-tool-oauth'
 import { englishTranslate } from '../../../shared/i18n/english-translate'
 import { getRuntimeDesktopSurface } from '../../runtime/construction/runtime-desktop-surface'
+import { BOT_TOOL_CALLBACK_PATH } from './bot-tool-oauth-client'
 import { beginBotToolSignIn, type BotToolSignInAttempt } from './bot-tool-oauth-sign-in'
 import { getBotToolSignInBrowser, setBotToolSignInBrowser } from './bot-tool-sign-in-browser-slot'
 
 export { setBotToolSignInBrowser }
 
-export const BOT_TOOL_CALLBACK_PATH = '/callback'
+export { BOT_TOOL_CALLBACK_PATH }
 
 export type BotToolSignInFlow = {
   controller: AbortController

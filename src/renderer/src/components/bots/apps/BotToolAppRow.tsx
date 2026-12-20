@@ -19,6 +19,7 @@ import { BotToolFinishSignIn } from '../BotToolFinishSignIn'
 import { BotToolKeyEntry, useBotToolKeyFix } from '../BotToolKeyEntry'
 import { BotAppBrandLogo } from './BotAppBrandLogo'
 import { BotAppLogo } from './BotAppRow'
+import { botAppCatalogPlugin } from './bot-app-catalog-plugins'
 import type { BotToolApp } from './bot-tool-apps'
 import { botAppLogoSource } from './bot-app-logo-source'
 import { botMcpAppLine } from '../../../../../shared/bots/bot-app-lines'
@@ -54,7 +55,17 @@ export function BotToolLogo({
   )
 }
 
-export function BotToolAppRow({
+export function BotToolAppRow(
+  props: React.ComponentProps<typeof StandardToolAppRow>
+): React.JSX.Element {
+  return props.entry.tool.managed ? (
+    <botAppCatalogPlugin.OwnToolRow {...props} />
+  ) : (
+    <StandardToolAppRow {...props} />
+  )
+}
+
+function StandardToolAppRow({
   bot,
   entry,
   title,

@@ -1,3 +1,5 @@
+import { managedToolProvider } from '../bot-tool-extensions'
+import { botToolUrlOf } from '../bot-tools-path'
 // Which of a bot's tools Orca signs in to: a new address is sorted by what it answers, and a tool
 // that has Orca's sign-in is found by name for Connect and its status.
 import { hostname } from 'node:os'
@@ -49,6 +51,9 @@ export async function sortAddedBotTool(
     return { server }
   }
   if (need.kind === 'oauth') {
+    if (need.clientDocumentUrl) {
+      return { failure: 'unsupported' }
+    }
     const id = newBotToolCredentialId()
     // The tools file and the signed-out sign-in are written in one transaction.
     return {
@@ -78,7 +83,7 @@ export async function addSortedBotTool(
 export async function ownedSignInKey(
   folder: string,
   name: string,
-  starting?: { signal?: AbortSignal }
+  starting?: { signal?: AbortSignal; allowLinked?: boolean }
 ): Promise<BotToolOAuthKey | null> {
   const server = (await readBotToolServers(folder)).find((entry) => entry.name === name)
   if (!server || !('url' in server) || !server.credential) {
@@ -86,6 +91,19 @@ export async function ownedSignInKey(
   }
   const key = { folder, credentialId: server.credential }
   const reader = await readBotToolCredentialsReader(folder)
+  const grant = reader.credential(server.credential)
+  const linked = grant && managedToolProvider(server.credential)?.linkedProfile(grant)
+  if (linked) {
+    if (starting && !starting.allowLinked) {
+      throw new Error('Open this app in Loupist on the owner’s desktop.')
+    }
+    const oauth = (await readBotToolCredentialsReader(linked.folder)).oauth(linked.credentialId)
+    return grant.url === server.url &&
+      oauth?.url === server.url &&
+      (await botToolUrlOf(linked.folder, linked.credentialId)) === server.url
+      ? linked
+      : null
+  }
   if (reader.oauth(server.credential)) {
     return key
   }
@@ -122,7 +140,10 @@ export async function connectOwnedBotTool(
   { caller, signal }: { caller?: RpcCallerIdentity; signal?: AbortSignal }
 ): Promise<{ attemptId: string; authorizationOrigin: string } | null> {
   try {
-    const key = await ownedSignInKey(folder, name, { signal })
+    const key = await ownedSignInKey(folder, name, {
+      signal,
+      allowLinked: caller?.kind === 'desktop'
+    })
     if (!key) {
       return null
     }

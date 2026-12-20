@@ -57,7 +57,14 @@ export const BOT_TOOLS_OWNED_SIGN_IN_METHODS = [
       const owner = signInOwner(params.callerSessionId, context)
       const folder = botHomeFolder(targetBot(params, context))
       return inHostWords(async () => {
-        const key = await ownedSignInKey(folder, params.name, { signal: context.signal })
+        const key = await ownedSignInKey(folder, params.name, {
+          signal: context.signal,
+          allowLinked:
+            context.caller?.kind === 'desktop' &&
+            !context.plugin &&
+            !context.orchestrationCaller &&
+            context.callerScope?.kind !== 'bot-share'
+        })
         if (!key) {
           throw new InvalidArgumentError('Loupist doesn’t sign in to this tool.')
         }
