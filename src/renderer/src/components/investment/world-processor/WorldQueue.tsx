@@ -13,14 +13,11 @@ import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip'
 import { useWorldQueue, worldQueueSize } from './use-world-queue'
 
-function QueueItem({ job, workspace }: { job: WorldProcessingJob; workspace?: string }) {
+function QueueItem({ job, workspace }: { job: WorldProcessingJob; workspace: string }) {
   const t = useTranslate()
   const sourceId = useId()
   const [pending, setPending] = useState(false)
   const cancel = async () => {
-    if (!workspace) {
-      return
-    }
     setPending(true)
     try {
       await window.api.loupist?.worldQueue({ selector: `id:${workspace}`, cancelRunId: job.runId })
@@ -40,7 +37,7 @@ function QueueItem({ job, workspace }: { job: WorldProcessingJob; workspace?: st
       <span id={sourceId} dir="auto" className="line-clamp-2 min-w-0 flex-1 wrap-anywhere">
         {job.preview ?? t('investment.processor.otherWorkspace', 'From another workspace')}
       </span>
-      {workspace && job.cancellable && (
+      {job.cancellable && (
         <Button
           type="button"
           variant="ghost-inset"
@@ -102,13 +99,11 @@ function RecentItem({ job }: { job: WorldProcessingOutcome }) {
 export function WorldQueue({
   workspace,
   open,
-  onOpenChange,
-  readOnly
+  onOpenChange
 }: {
   workspace: string
   open: boolean
   onOpenChange: (open: boolean) => void
-  readOnly?: boolean
 }) {
   const t = useTranslate()
   const queue = useWorldQueue(workspace)
@@ -167,11 +162,7 @@ export function WorldQueue({
                 {t('investment.processor.running', 'In progress')}
               </h3>
               <ul>
-                <QueueItem
-                  key={queue.active.runId}
-                  job={queue.active}
-                  workspace={readOnly ? undefined : workspace}
-                />
+                <QueueItem key={queue.active.runId} job={queue.active} workspace={workspace} />
               </ul>
             </section>
           )}
@@ -184,11 +175,7 @@ export function WorldQueue({
               </h3>
               <ol className="divide-y divide-border">
                 {queue.queued.map((job) => (
-                  <QueueItem
-                    key={job.runId}
-                    job={job}
-                    workspace={readOnly ? undefined : workspace}
-                  />
+                  <QueueItem key={job.runId} job={job} workspace={workspace} />
                 ))}
               </ol>
             </section>
