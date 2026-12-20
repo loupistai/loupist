@@ -495,20 +495,19 @@ if (!useStableElectronName && process.env.ORCA_SKIP_DEV_ELECTRON_APP_PREPARE !==
 const electronViteCli =
   process.env.ORCA_ELECTRON_VITE_CLI ||
   path.join(path.dirname(require.resolve('electron-vite/package.json')), 'bin', 'electron-vite.js')
-const viteCli =
-  process.env.ORCA_VITE_CLI ||
-  path.join(path.dirname(require.resolve('vite/package.json')), 'bin', 'vite.js')
-
-function getDevWebClientIndexPath() {
-  return path.join(repoRoot, 'out', 'web', 'web-index.html')
-}
 
 function prepareDevWebClient() {
-  if (process.env.ORCA_SKIP_DEV_WEB_PREPARE === '1' || isHelpOrVersion) {
+  const requested = process.env.ORCA_DEV_WEB_PREPARE === '1'
+  if (
+    isHelpOrVersion ||
+    process.env.ORCA_SKIP_DEV_WEB_PREPARE === '1' ||
+    (!product.mobileCompanionEnabled && !requested)
+  ) {
     return
   }
   // Start fresh worktree immediately: pairing can use non-browser URLs while optional web bundle is unavailable.
-  if (!existsSync(getDevWebClientIndexPath()) && process.env.ORCA_DEV_WEB_PREPARE !== '1') {
+  const outDir = path.join(repoRoot, 'out', 'web')
+  if (!requested && !existsSync(path.join(outDir, 'web-index.html'))) {
     console.error(
       '[loupist-dev] Web client bundle missing; skipping pairing web build. Run `pnpm run build:web` or set ORCA_DEV_WEB_PREPARE=1 when you need browser pairing.'
     )
@@ -517,6 +516,9 @@ function prepareDevWebClient() {
   if (isDevWebClientFresh(repoRoot)) {
     return
   }
+  const viteCli =
+    process.env.ORCA_VITE_CLI ||
+    path.join(path.dirname(require.resolve('vite/package.json')), 'bin', 'vite.js')
   const inputs = captureDevWebClientInputs(repoRoot)
   console.error('[loupist-dev] Building web client for pairing in the background...')
   // Pairing reads out/web per request, so a stale bundle must not delay Electron startup.
@@ -560,7 +562,6 @@ function prepareDevWebClient() {
       return
     }
     try {
-      const outDir = path.dirname(getDevWebClientIndexPath())
       rmSync(outDir, { recursive: true, force: true })
       renameSync(stagingDir, outDir)
       recordDevWebClientInputs(repoRoot, inputs)

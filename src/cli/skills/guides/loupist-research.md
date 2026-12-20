@@ -16,7 +16,7 @@ For substantive research, including documents shared in chat, respect opt-outs a
 
 ## One source at a time
 
-For World work check `loupist world status --json` once. With `processing` set to `chat` or `unset`, handle World directly with `knowledge record`. Only for `unset`, mention once in the reply that you handled World directly because no extraction model is set. Point to Knowledge → World → AI extraction model for faster background extraction. Give no reminder for `chat`.
+For World work check `loupist world status --json` once. With `processing` set to `chat` or `unset`, handle World directly with `knowledge record`.
 
 With `processing` set to `model`, for a public article or filing with several multi-domain relationships (between issuers, products, technologies, facilities, regulators, central banks, funds, indices or crypto protocols), pipe up to 16 KiB of clean verbatim text to `loupist world extract --stdin --title "<title>" --url "<url>" --publisher "<speaker>" --date YYYY-MM-DD --json` once. Omit unknown metadata. Use the issuing organization for first-person statements. This sends the excerpt to the configured model and saves grounded relationships in the background. Continue research on `queued`. Never report a save from that receipt. Skip extraction when disabled or unavailable. Keep private material out of this queue.
 
@@ -94,7 +94,7 @@ Restricted records can be absent from search or appear as opaque references. An 
 
 ## Lens
 
-Write in the user’s language. Start with the central investment takeaway, then synthesize causal reasoning, comparisons across peers or asset classes, risks, invalidation triggers and watchpoints under descriptive headings. Ground factual claims in World figures/relationships and primary citations rather than copying disconnected one-line news snippets. Link related pages with `[[entity/slug|Display name]]` and verified World nodes with `loupist:world/<entity-id>`. Give independently researched subjects their own pages and update existing pages (`op: "replace"`) instead of spawning duplicates or endlessly appending fragments. Choose `entity`, `theme`, `comparison`, `thesis` or `note` by the central question. For methods see the references below.
+Write in the user’s language and follow their research method. Cite the World records and original sources behind factual claims. Link related pages with `[[entity/slug|Display name]]` and verified World nodes with `loupist:world/<entity-id>`. Give independently researched subjects their own pages and update existing pages (`op: "replace"`) instead of spawning duplicates or endlessly appending fragments. Choose `entity`, `theme`, `comparison`, `thesis` or `note` by the central question. For methods see the references below.
 
 Read the pages reference for create and patch formats. Preserve My Notes, user-owned sections and existing citations. Check `loupist lens compare --page <id> --discover --json` for available measurements. If no peers are configured, identify the relevant entities before comparing. Link the saved `loupist:lens/<kind>/<slug>`.
 

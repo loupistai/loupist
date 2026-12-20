@@ -174,7 +174,10 @@ export async function readDesktopModelsOrStatus(
   }
   return reader('world', async (context) => {
     context.check()
-    return { ...(await worldProcessor.state(context, undefined, refresh)), world }
+    return {
+      ...(await worldProcessor.state(context, undefined, refresh ? 'refresh' : 'saved')),
+      world
+    }
   })
 }
 

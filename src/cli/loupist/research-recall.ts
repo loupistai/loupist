@@ -51,7 +51,7 @@ async function loadLensExcerpts(
       result: { page, citations, evolution }
     } = await client.call<Page>('investment.lens', {
       selector,
-      lens: { action: 'page.show', id }
+      lens: { action: 'page.show', id, input: { excerptOnly: true } }
     })
     if (page.archived || page.restricted) {
       continue

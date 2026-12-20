@@ -16,6 +16,8 @@ import {
 } from '../ui/dropdown-menu'
 import { addQuoteToWorkspaceChat } from '../native-chat/selection-quotes/native-chat-workspace-selection'
 import type { InvestmentModel } from './investment-context'
+import type { Session } from './investment-state'
+import { chartTerminalDrafts } from './chart-terminal-drafts'
 import { chartBarCount, chartFieldLabels, chartSource, chartTime } from './chart-labels'
 
 export function ChartCitation({
@@ -33,6 +35,8 @@ export function ChartCitation({
 }) {
   const t = useTranslate()
   const [draft, setDraft] = useState('')
+  const [terminals, setTerminals] = useState<ReturnType<typeof chartTerminalDrafts>>([])
+  const destinations = [...model.sessions, ...terminals]
   const [comparison, setComparison] = useState<ChartComparison>()
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -129,15 +133,15 @@ export function ChartCitation({
   ]
     .filter(Boolean)
     .join('\n')
-  const append = (sessionId: string) => {
-    if (
-      !model.canUseSession(sessionId) ||
-      !addQuoteToWorkspaceChat(
-        model.scope.workspace,
-        { kind: 'structured-session', sessionId },
-        quote
-      )
-    ) {
+  const append = (destination: Session | (typeof terminals)[number]) => {
+    const target =
+      'target' in destination
+        ? chartTerminalDrafts(model.scope).find((chat) => chat.id === destination.id)?.target
+        : model.canUseSession(destination.id) && {
+            kind: 'structured-session' as const,
+            sessionId: destination.id
+          }
+    if (!target || !addQuoteToWorkspaceChat(model.scope.workspace, target, quote)) {
       setError(true)
       return
     }
@@ -289,17 +293,23 @@ export function ChartCitation({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
         />
-        <DropdownMenu>
+        <DropdownMenu
+          onOpenChange={(open) => {
+            if (open) {
+              setTerminals(chartTerminalDrafts(model.scope))
+            }
+          }}
+        >
           <DropdownMenuTrigger asChild>
             <Button size="toolbar">{t('investment.chart.draft', 'Add to draft')}</Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            {model.sessions.map((s) => (
-              <DropdownMenuItem key={s.id} onSelect={() => append(s.id)}>
+            {destinations.map((s) => (
+              <DropdownMenuItem key={s.id} onSelect={() => append(s)}>
                 {s.label}
               </DropdownMenuItem>
             ))}
-            {!model.sessions.length && (
+            {!destinations.length && (
               <DropdownMenuItem disabled>
                 {t('investment.chart.chat', 'Open a workspace chat to attach this range')}
               </DropdownMenuItem>

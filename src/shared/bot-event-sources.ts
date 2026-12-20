@@ -7,7 +7,7 @@ import {
   type AutomationEventTrigger,
   type ConnectorEventSource
 } from './automation-event-triggers'
-import { isGoogleTrigger } from './automation-google-triggers'
+import { GOOGLE_EVENT_SOURCES, isGoogleTrigger } from './automation-google-triggers'
 import type { Automation } from './automations/automation-definition'
 import type { Bot } from './bot-types'
 import { quotePosixDoubleQuotedUnlessPlain } from './shell/launch/shell-argument-quoting'
@@ -24,6 +24,7 @@ import {
 // reaches it through Orca Cloud.
 export type BotConnectors = Pick<Bot, 'name'> &
   Partial<Pick<Bot, 'slack' | 'github' | 'linear' | 'google'>> & {
+    localEventsOnly?: boolean
     webhooks?: boolean
     cloudSignedOut?: boolean
     /** Its host is a headless Orca server by this name, whose signed-out copy names it; null on a
@@ -40,9 +41,14 @@ export type BotConnectors = Pick<Bot, 'name'> &
 type EventRule = Pick<AutomationEventTrigger, 'source' | 'event'>
 
 const WEBHOOKS_OFF = "This host doesn't support webhooks"
+export const LOCAL_EVENT_GUIDE =
+  'This computer supports local events and schedules. Use Assign to bot in Loupist for Watchlist, Portfolio, Chart Script, World, Lens or My code events.'
 
 /** The sources whose events can start this bot's automations. */
 export function botEventSources(bot: BotConnectors): AutomationEventSource[] {
+  if (bot.localEventsOnly) {
+    return bot.google === true ? [...GOOGLE_EVENT_SOURCES] : []
+  }
   const connected: Record<AutomationEventSource, unknown> = {
     loupist: false,
     slack: bot.slack,
@@ -139,6 +145,9 @@ export function botEventTriggerRefusal(
   bot: BotConnectors,
   triggers: readonly EventRule[]
 ): string | null {
+  if (bot.localEventsOnly && unheardEventTriggers(bot, triggers).length > 0) {
+    return `That event is unavailable for ${bot.name} on this computer. ${LOCAL_EVENT_GUIDE}`
+  }
   // Asked before anything else: signed in, the rest may be fine, and the owner signs in from the chat.
   const cloud = bot.cloudSignedOut ? cloudEventRules(triggers) : []
   if (cloud.length > 0) {
@@ -178,6 +187,12 @@ export function botEventTriggerRefusal(
 
 /** Why a saved rule never fires, for a listing; null when it can. */
 export function wontFireNote(bot: BotConnectors, triggers: readonly EventRule[]): string | null {
+  if (bot.localEventsOnly) {
+    const external = unheardEventTriggers(bot, triggers)
+    return external.length
+      ? `This computer cannot receive ${external.map(({ source, event }) => `${source}.${event}`).join(', ')}.`
+      : null
+  }
   const cloud = bot.cloudSignedOut ? cloudEventRules(triggers) : []
   if (cloud.length > 0) {
     return `won't fire until ${bot.signInServer ?? 'this computer'} signs in to its event relay (${cloud.map(({ source, event }) => `${source}.${event}`).join(', ')})`

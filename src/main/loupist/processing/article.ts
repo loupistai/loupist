@@ -17,6 +17,8 @@ import { articleCandidates } from './contract'
 
 const generic =
   /^(?:we|us|our|they|it|this|the company|당사|당사는|저희|동사|회사|当社|弊社|本公司)$/iu
+const mayDate = /\bMay\s+(?:\d{1,2}(?:st|nd|rd|th)?|\d{4})(?=$|[\s.,;:])/gu
+const mayMonth = /\b(?:in|during|since|by|until|through|from|of|on \d{1,2}) may(?=$|[.,;:)])/gu
 const uncertain =
   /\b(?:not|never|neither|might|may|could|would|rumou?red|denied|if|speculat(?:e|ion))\b|n['’]t\b|(?:부인했|않(?:았|는|을)|아니[다라]|미정|사실무근|가능성|검토 중)/iu
 
@@ -89,13 +91,21 @@ function named(name: string) {
   )
 }
 
+function leadingClause(source: string) {
+  return normalize(source).split(/, (?:which|where|whose|who) /u, 1)[0]
+}
+
 function supported(fact: WorldFact) {
-  const passage = normalize(fact.source).split(/, (?:which|where|whose|who) /u, 1)[0]
+  const passage = leadingClause(fact.source)
+  // Match the capitalized month before normalization turns “may 1) … or 2) …” into a date.
+  const assertion = fact.source.includes('May')
+    ? leadingClause(fact.source.replace(mayDate, ' '))
+    : passage
   const from = normalize(fact.from)
   const to = normalize(fact.to)
   const relation = normalize(fact.relation)
   if (
-    uncertain.test(passage) ||
+    uncertain.test(assertion.replace(mayMonth, ' ')) ||
     !named(fact.from) ||
     !named(fact.to) ||
     mentions(from, to) ||

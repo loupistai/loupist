@@ -18,7 +18,7 @@ export function WatchlistRow({
   selected,
   model,
   destination,
-  keepFocus,
+  temporary,
   prefs,
   busy,
   disabled,
@@ -28,7 +28,7 @@ export function WatchlistRow({
   selected: boolean
   model: InvestmentModel
   destination: InvestmentModel
-  keepFocus: boolean
+  temporary: boolean
   prefs: WatchlistViewPrefs
   busy: boolean
   disabled: boolean
@@ -67,6 +67,7 @@ export function WatchlistRow({
     )
   }
 
+  const Listing = temporary ? 'div' : 'button'
   const openChartLabel = t('investment.openChartForAsset', 'Open chart')
   const removeLabel = t('investment.unwatch', 'Remove')
   const unavailableStatus =
@@ -86,10 +87,12 @@ export function WatchlistRow({
         prefs.density === 'compact' ? 'py-1.5' : 'py-2.5'
       )}
     >
-      <button
-        type="button"
-        onClick={openChart}
-        aria-label={[listing, unavailableStatus].filter(Boolean).join(' · ')}
+      <Listing
+        type={temporary ? undefined : 'button'}
+        onClick={temporary ? undefined : openChart}
+        aria-label={
+          temporary ? undefined : [listing, unavailableStatus].filter(Boolean).join(' · ')
+        }
         className="flex min-w-0 flex-1 items-center gap-2.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring"
       >
         <div className="min-w-0 flex-1">
@@ -115,30 +118,32 @@ export function WatchlistRow({
             <p className="truncate text-2xs text-muted-foreground">{display.note}</p>
           ) : null}
         </div>
-      </button>
+      </Listing>
 
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 @lg:justify-end">
         {entry.quote && <WatchQuoteValue quote={entry.quote} />}
         <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 @max-lg:ml-auto @max-lg:opacity-100">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost-muted-inset"
-                aria-label={openChartLabel}
-                onClick={openChart}
-              >
-                <LineChart />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={4}>
-              {openChartLabel}
-            </TooltipContent>
-          </Tooltip>
+          {!temporary && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost-muted-inset"
+                  aria-label={openChartLabel}
+                  onClick={openChart}
+                >
+                  <LineChart />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top" sideOffset={4}>
+                {openChartLabel}
+              </TooltipContent>
+            </Tooltip>
+          )}
           <WatchCitationPopover
             model={destination}
-            keepFocus={keepFocus}
+            keepFocus={!temporary}
             quoteText={quoteText}
             disabled={busy}
           />

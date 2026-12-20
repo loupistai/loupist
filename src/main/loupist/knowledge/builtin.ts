@@ -177,7 +177,8 @@ export function builtin(
             expires: Date.now() + 900000
           }
           check()
-          const state = await worldProcessor.state(context)
+          const catalog = verb === 'extract' ? 'selected' : 'saved'
+          const state = await worldProcessor.state(context, undefined, catalog)
           if (verb === 'configure') {
             const choice = resolveProcessingChoice(state.choices, req.agent, req.model, req.effort)
             if (!approve && !desktop) {

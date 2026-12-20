@@ -6,6 +6,7 @@ import {
 } from '../../shared/automation-event-triggers'
 import {
   botEventSources,
+  LOCAL_EVENT_GUIDE,
   signedOutTriggerOptionsNote,
   type BotConnectors
 } from '../../shared/bot-event-sources'
@@ -43,7 +44,9 @@ export function offeredEventSources(
   only?: AutomationEventSource,
   bot?: BotConnectors
 ): readonly AutomationEventSource[] {
-  const offered = ALL_SOURCES.filter((source) => source !== 'webhook' || bot?.webhooks === true)
+  const offered = bot?.localEventsOnly
+    ? botEventSources(bot)
+    : ALL_SOURCES.filter((source) => source !== 'webhook' || bot?.webhooks === true)
   return only ? offered.filter((source) => source === only) : offered
 }
 
@@ -105,6 +108,14 @@ export function formatAutomationTriggerOptions(
         : [])
     ].join('\n')
   })
+  if (bot?.localEventsOnly) {
+    return [
+      LOCAL_EVENT_GUIDE,
+      'See `loupist skills get loupist-automation` for the available conditions.',
+      ...sources,
+      'For scheduled runs use `--trigger`. For a one-time reminder use `--once --by <ISO time>`. This computer has no hosted connector or webhook triggers.'
+    ].join('\n\n')
+  }
   // A bot reads "you" as itself.
   return [
     '"You" below is the bot\'s owner.',

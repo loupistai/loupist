@@ -20,7 +20,6 @@ export function verifyImportPreviews(journal: (operation: JournalOperation) => u
   for (const data of [
     { ...dimensions, Revenue: 42, rows: [{ period: '2023' }, { period: '2024' }] },
     { symbol: 'GOOG', last: 2, rows: [{ timestamp: 0 }, { timestamp: 60000 }] },
-    { ...tick, open: 1 },
     { ...tick, open: 1, high: 3, low: 2 },
     { ...tick, open: 1, high: 1, low: 1 },
     { ...tick, volume: -1 },
@@ -34,6 +33,7 @@ export function verifyImportPreviews(journal: (operation: JournalOperation) => u
     assert.ok(batch.blocks.length > 0, JSON.stringify(data))
   }
   assert.deepEqual(preview(tick).chart?.bars, [{ timestamp: 0, close: 2 }])
+  assert.deepEqual(preview({ ...tick, open: 1 }).chart?.bars, [{ timestamp: 0, open: 1, close: 2 }])
   const french = preview({
     ...dimensions,
     lang: 'fr',

@@ -76,6 +76,14 @@ function WatchlistStripBody({
         </Button>
       </div>
 
+      {watch === null && (
+        <p role="status" className="text-muted-foreground">
+          {t(
+            'investment.watchTemporary',
+            'This watchlist is temporary. Closing or reloading this window clears it.'
+          )}
+        </p>
+      )}
       {items.length === 0 ? (
         <p className="py-4 text-center text-muted-foreground">
           {t('investment.emptyWatchShort', 'No watched assets yet.')}
@@ -83,6 +91,18 @@ function WatchlistStripBody({
       ) : (
         <ul className="space-y-1">
           {items.map((item) => {
+            if (watch === null) {
+              return (
+                <li key={item.id} className="flex min-w-0 flex-wrap items-center gap-1.5 py-1">
+                  <span className="truncate font-medium">{item.title}</span>
+                  {item.secondary && (
+                    <span className="truncate font-mono text-2xs text-muted-foreground">
+                      {item.secondary}
+                    </span>
+                  )}
+                </li>
+              )
+            }
             const sideLabel = t('investment.openBeside', 'Open {{view}} to the side', {
               view: item.title
             })

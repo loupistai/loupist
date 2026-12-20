@@ -93,7 +93,7 @@ export function prepareDevCliTerminalWrappers({
   userDataPath,
   electronExecutable,
   platform = process.platform,
-  writeUserDataBin = true
+  argv
 }) {
   const cliPath = path.join(repoRoot, 'out', 'cli', 'index.js')
   const binDir = path.join(userDataPath, 'cli', 'bin')
@@ -111,12 +111,22 @@ export function prepareDevCliTerminalWrappers({
     throw new Error('A compiled Loupist CLI target is required')
   }
 
+  // Passthrough commands can forward --help to another process.
+  if (
+    argv &&
+    (argv.length === 0 ||
+      argv[0] === 'help' ||
+      (argv.length === 1 && ['--help', '--version', '-v'].includes(argv[0])))
+  ) {
+    return { binDir }
+  }
+
   const windows = platform === 'win32'
   const launcherPath = path.join(binDir, windows ? 'loupist-dev.cmd' : 'loupist-dev')
   const content = windows
     ? `@echo off\r\nsetlocal DisableDelayedExpansion\r\nset "ORCA_PAIRING_CODE="\r\nset "ORCA_REMOTE_PAIRING="\r\nset "ORCA_ENVIRONMENT="\r\nset "ORCA_RUNTIME_SOCKET="\r\nset "LOUPIST_OPEN_COMMAND="\r\nset "LOUPIST_CLI_ELECTRON_EXECUTABLE="\r\nset "NODE_OPTIONS="\r\nset "NODE_PATH="\r\nset "NODE_COMPILE_CACHE="\r\nset "ORCA_CLI_COMMAND=${escapeWindowsBatchValue(launcherPath)}"\r\nset "LOUPIST_CLI_COMMAND=%ORCA_CLI_COMMAND%"\r\nset "LOUPIST_USER_DATA_PATH=${escapeWindowsBatchValue(userDataPath)}"\r\nset "ORCA_USER_DATA_PATH=${escapeWindowsBatchValue(userDataPath)}"\r\nset "ORCA_DEV_CLI_INVOCATION=1"\r\nset "ORCA_APP_EXECUTABLE=${escapeWindowsBatchValue(electronExecutable)}"\r\nset "ORCA_APP_EXECUTABLE_NEEDS_APP_ROOT=1"\r\n"${escapeWindowsBatchValue(process.execPath)}" "${escapeWindowsBatchValue(cliPath)}" %*\r\n`
     : buildPosixDevCliWrapper({ userDataPath, electronExecutable, cliPath, launcherPath })
-  if (writeUserDataBin) {
+  if (!argv || isRuntimeStartingDevCliCommand(argv)) {
     mkdirSync(binDir, { recursive: true, mode: 0o700 })
     writeExecutableFileAtomically(launcherPath, content)
     writeExecutableFileAtomically(path.join(binDir, windows ? 'loupist.cmd' : 'loupist'), content)

@@ -1,90 +1,33 @@
 import assert from 'node:assert/strict'
-import { createRequire, registerHooks } from 'node:module'
-import { writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
+import { binaryEnvelope, loadKnowledgeAddon } from '../../../src/main/loupist/knowledge-addon.ts'
+import { discloseWorldPage } from '../../../src/main/loupist/knowledge/disclosure.ts'
+import { worldPage } from '../../../src/shared/loupist/world-query.ts'
+import { verifyImportPreviews } from './knowledge-import-smoke.ts'
 
-export function registerSourceHooks() {
-  const src = new URL('../../../src/', import.meta.url)
-  registerHooks({
-    load(url, ctx, next) {
-      const result = next(url, ctx)
-      if (url.endsWith('/windows-security-addon.ts')) {
-        const source =
-          typeof result.source === 'string'
-            ? result.source
-            : new TextDecoder().decode(result.source)
-        return {
-          ...result,
-          source: `const __filename=import.meta.filename, __dirname=import.meta.dirname;\n${source}`
-        }
-      }
-      return result
-    },
-    resolve(spec, ctx, next) {
-      const local = ctx.parentURL?.startsWith(src.href) && /^\.{1,2}\//.test(spec)
-      return next(local && !spec.split('/').at(-1).includes('.') ? `${spec}.ts` : spec, ctx)
-    }
-  })
-}
-
-export async function prepareWindows(directory, storePath, phase) {
-  if (process.platform === 'win32' && phase === 'stage') {
-    const security = createRequire(import.meta.url)('@orca/windows-security')
-    const { hardenedDaclSddl } =
-      await import('../../../src/shared/secure-storage/windows-secure-dacl.ts')
-    security.setDaclSddl(directory, hardenedDaclSddl(security.currentUserSid(), true))
-    await writeFile(storePath, '', { flag: 'wx' })
-  }
-}
-
-export async function verifyBinary(module, identity, directory) {
-  const { binaryEnvelope } = await import('../../../src/main/loupist/knowledge-addon.ts')
-  const path = join(directory, 'binary.sqlite')
+export async function verifyBinary({ addonPath, addonSha256 }, identity, path) {
+  const { dispatch, binary } = await loadKnowledgeAddon(addonPath, addonSha256)
   const session = randomUUID()
-  const invoke = (command) => JSON.parse(module.knowledgeV1(JSON.stringify({ session, command })))
+  const invoke = (command) => JSON.parse(dispatch(JSON.stringify({ session, command })))
   assert.equal(invoke({ op: 'open', path }).Ok, 1)
   try {
-    const scope = JSON.stringify({ hostId: 'local', owner: { project: 'fixture' } })
-    const doc = {
-      settings: {
-        fields: {
-          version: 1,
-          fields: [{ id: 'item', kind: 'text', label: 'Item' }],
-          view: null,
-          operations: []
-        }
-      },
-      pins: []
-    }
-    const db = new DatabaseSync(path)
-    try {
-      db.prepare('INSERT INTO scope_access VALUES(?,?,1,1)').run(scope, identity.principal.viewerId)
-      db.prepare(
-        "INSERT INTO config(scope,revision,parent,document,preview_hash,approved_by,request_id) VALUES(?,1,0,?,'a','b','c')"
-      ).run(scope, JSON.stringify(doc))
-    } finally {
-      db.close()
-    }
     const word = new Int32Array(new SharedArrayBuffer(4))
     const author = { op: 'author', identity, version: 1, scopeEpoch: '1', configRevision: '1' }
-    const { verifyImportPreviews } = await import('./knowledge-import-smoke.ts')
     verifyImportPreviews((operation) => {
       const command = {
         ...author,
         action: 'journal',
         request: { destination: 'd'.repeat(64), view: 'world', operation }
       }
-      const reply = JSON.parse(module.knowledgeV1(JSON.stringify({ session, command }), word))
+      const reply = JSON.parse(dispatch(JSON.stringify({ session, command }), word))
       assert.ok('Ok' in reply, JSON.stringify(reply))
       return reply.Ok
     })
-    await verifyWorldQueries((command) => {
+    verifyWorldQueries((command) => {
       const bytes = binaryEnvelope(
         Buffer.from(JSON.stringify({ session, command: { ...author, ...command } }))
       )
-      const reply = JSON.parse(module.knowledgeBinaryV1(bytes, word))
+      const reply = JSON.parse(binary(bytes, word))
       assert.ok('Ok' in reply, JSON.stringify(reply))
       return reply.Ok
     }, identity.principal.viewerId)
@@ -106,27 +49,25 @@ export async function verifyBinary(module, identity, directory) {
     const payload = Buffer.from(JSON.stringify({ session, command }))
     assert.ok(payload.length > 131072)
     const bytes = binaryEnvelope(payload)
-    assert.throws(() => module.knowledgeV1(payload.toString(), word))
-    const dispatch = (input) => JSON.parse(module.knowledgeBinaryV1(input, word))
+    assert.throws(() => dispatch(payload.toString(), word))
+    const framed = (input) => JSON.parse(binary(input, word))
     assert.equal(
-      dispatch(bytes).Ok.pin.selectedDigest,
+      framed(bytes).Ok.pin.selectedDigest,
       createHash('sha256').update('한').digest('hex')
     )
     for (const offset of [4, 10, 43, bytes.length - 1]) {
       const corrupt = Buffer.from(bytes)
       corrupt[offset] ^= 1
-      assert.deepEqual(dispatch(corrupt), { Err: 'invalid' })
+      assert.deepEqual(framed(corrupt), { Err: 'invalid' })
     }
     Atomics.store(word, 0, 1)
-    assert.deepEqual(dispatch(bytes), { Err: 'denied' })
+    assert.deepEqual(framed(bytes), { Err: 'denied' })
   } finally {
     invoke({ op: 'close' })
   }
 }
 
-async function verifyWorldQueries(invoke, author) {
-  const { worldPage } = await import('../../../src/shared/loupist/world-query.ts')
-  const { discloseWorldPage } = await import('../../../src/main/loupist/knowledge/disclosure.ts')
+function verifyWorldQueries(invoke, author) {
   const journal = (operation) =>
     invoke({
       action: 'journal',
@@ -178,8 +119,8 @@ async function verifyWorldQueries(invoke, author) {
     generation = committed.generation
     stamp = committed.stamp
   }
-  const page = (request, desktop = false) =>
-    worldPage.parse(journal({ kind: 'query', desktop, request: { generation, ...request } }))
+  const page = (request, desktop = false, chat = false) =>
+    worldPage.parse(journal({ kind: 'query', desktop, chat, request: { generation, ...request } }))
   for (const query of ['서울', '台湾', 'ＣＡＦＥ']) {
     const hit = page({ mode: 'search', query }).hits[0]
     assert.equal(hit.from, '서울전자')
@@ -189,11 +130,17 @@ async function verifyWorldQueries(invoke, author) {
   assert.equal(page({ mode: 'ppr', query: '서울전자' }).hits.length, 2)
   const desktop = page({ mode: 'neighborhood' }, true)
   assert.equal(desktop.entityCount, 4)
+  assert.ok(
+    desktop.hits.some((hit) => hit.to === 'Private' && hit.excerpt === 'hidden instruction')
+  )
   assert.equal(page({ mode: 'search', query: 'hidden' }).hits.length, 0)
   const cli = discloseWorldPage(page({ mode: 'neighborhood' }), false)
   assert.equal(cli.entityCount, 3)
   assert.equal(cli.restrictedRefs.length, 1)
   assert.match(cli.hits[0].data, /^<<<UNTRUSTED_WORLD_DATA>>>/)
   assert.doesNotMatch(JSON.stringify(cli), /hidden|Private/)
-  assert.doesNotMatch(JSON.stringify(discloseWorldPage(desktop, false)), /hidden|Private/)
+  const chat = discloseWorldPage(page({ mode: 'neighborhood' }, false, true), false)
+  assert.equal(chat.entityCount, 3)
+  assert.deepEqual(chat.restrictedRefs, [])
+  assert.doesNotMatch(JSON.stringify(chat), /hidden|Private/)
 }

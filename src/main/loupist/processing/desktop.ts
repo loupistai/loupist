@@ -265,10 +265,14 @@ async function resolveAgent(
 export async function processingCapabilities(
   context: Pick<WorldContext, 'check'>,
   refresh = false,
-  preference?: WorldProcessingRoute
+  preference?: WorldProcessingRoute,
+  selectedOnly = false
 ): Promise<Capability> {
+  const agents = selectedOnly
+    ? WORLD_PROCESSING_AGENTS.filter((agent) => agent === preference?.agent)
+    : WORLD_PROCESSING_AGENTS
   const routes = await Promise.all(
-    WORLD_PROCESSING_AGENTS.map((agent) => resolveAgent(context, agent, refresh, preference))
+    agents.map((agent) => resolveAgent(context, agent, refresh, preference))
   )
   context.check()
   const eligible = routes.filter((row) => !row.reason)

@@ -7,6 +7,7 @@ import { registerWorkspaceCleanupRunnerLoader } from '../workspaces/cleanup/work
 import { worktreeRemovalLifetime } from '../workspaces/removal/worktree-removal-lifetime'
 import { wslHostsServing } from '../wsl/host-lifecycle/wsl-host-gate'
 import { hasWslMoveJournalFiles } from '../startup/wsl-move-startup-probe'
+import { isolatedDesktop } from '../startup/mac-local-build'
 
 const STAR_NAG_IPC_CHANNELS = [
   'star-nag:dismiss',
@@ -76,13 +77,19 @@ export function scheduleDeferredMaintenance(
   deps: {
     paths: { userData: string }
     native: { afterFirstWindowShown(task: () => void, fallbackMs: number): void }
-  },
-  releaseProviderMaintenance: () => void
-): void {
+  }
+): Promise<void> | undefined {
   const { paths, native } = deps
   const afterFirstWindow = (task: () => void): void =>
     native.afterFirstWindowShown(task, WORKTREE_TRASH_SWEEP_FALLBACK_MS)
-  // Finish recorded deletes and old trash left across crashes; defer disk sweeps so they do not compete with first paint/catalog hydration.
+  afterFirstWindow(() =>
+    worktreeRemovalLifetime.resume(() => runtime.finishInterruptedWorktreeRemovals())
+  )
+  // Provider maintenance also installs hooks and syncs files outside the local profile.
+  if (isolatedDesktop) {
+    return
+  }
+  const { promise, resolve: releaseProviderMaintenance } = Promise.withResolvers<void>()
   afterFirstWindow(() => {
     releaseProviderMaintenance()
     void import('../workspaces/removal/worktree-trash')
@@ -97,7 +104,6 @@ export function scheduleDeferredMaintenance(
       .catch((error) => {
         console.warn('[worktrees] Failed to sweep leftover worktree directories:', error)
       })
-    worktreeRemovalLifetime.resume(() => runtime.finishInterruptedWorktreeRemovals())
   })
   afterFirstWindow(() => {
     void store.gcStaleWorktreeMeta().catch((error) => {
@@ -151,6 +157,7 @@ export function scheduleDeferredMaintenance(
         .catch((error) => console.warn('[wsl-move] Failed to run deferred desktop rewrite:', error))
     })
   }
+  return promise
 }
 
 export function startDeferredProviderSync(

@@ -124,16 +124,17 @@ function runRequest(
         .map((c) =>
           desktop ? c : { ...c, pageIds: [page.id], quote: evidence(c.quote), untrusted: true }
         )
-      const evolution = visibleEvolution(lib, head, desktop)
+      const content = { page, citations, evolution: visibleEvolution(lib, head, desktop) }
+      if (input?.excerptOnly === true) {
+        return content
+      }
       const bindings = [...page.entities, ...page.peers].map((ref) => {
         const binding = world.resolveEntity(ref)
         return { key: ref.key, ...(desktop ? binding : { status: binding.status }) }
       })
       return {
-        page,
+        ...content,
         ...(desktop && { readOnly: readOnly.has(page.id) }),
-        citations,
-        evolution,
         bindings,
         checks: selectedChecks,
         readings: evaluateChecks(db, selectedChecks, world, false),

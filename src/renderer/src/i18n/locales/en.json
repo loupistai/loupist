@@ -1266,7 +1266,8 @@
       "received": "Event received",
       "signalOnly": "{{name}} · Events only",
       "signalOnlyHelp": "This bot can receive events. Choose an investment bot to save a workspace as its data source."
-    }
+    },
+    "watchTemporary": "This watchlist is temporary. Closing or reloading this window clears it."
   },
   "queueBatch": {
     "changed": "The queue changed. Check the latest messages and try again.",

@@ -1,5 +1,4 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
-import { useLatestHandler } from '@/lib/use-latest-handler'
 import { useIntlLocale } from '@/i18n/use-translate'
 import type { ChartNotice, ChartSummary } from '../../../../shared/chart'
 import type { DesktopAssets } from '../../../../shared/desktop-assets'
@@ -14,19 +13,43 @@ type Directory = {
   recover?: () => void
 }
 
-type Listener = { notify: () => void; reveal: (notice: ChartNotice) => void }
 type Snapshot = { directory?: Directory; failed?: boolean }
 const subscriptions = new Map<string, ReturnType<typeof connect>>()
 
+function directoryKey(scope: Context) {
+  return JSON.stringify([workspaceKey(scope), scope.chartDirectory])
+}
+
+function listCharts(
+  api: DesktopAssets,
+  workspace: string,
+  recoverLegacy?: true,
+  expectedScope?: string
+) {
+  return api.chart({
+    selector: `id:${workspace}`,
+    objectId: 'list',
+    command: { action: 'list', recoverLegacy },
+    expectedScope
+  })
+}
+
+// A CLI reveal needs main's workspace identity even when no chart list is mounted.
+export async function matchesChartScope(api: DesktopAssets, scope: Context, expectedScope: string) {
+  const directory = await (subscriptions.get(directoryKey(scope))?.current() ??
+    listCharts(api, scope.workspace, undefined, expectedScope))
+  return directory.scopeKey === expectedScope
+}
+
 function connect(api: DesktopAssets, workspace: string) {
-  const listeners = new Set<Listener>()
+  const listeners = new Set<() => void>()
   let snapshot: Snapshot = {}
-  let pending = false
+  let pending: ReturnType<typeof listCharts> | undefined
   const queued = new Map<string, ChartNotice>()
   function publish(next: Snapshot) {
     snapshot = next
     for (const listener of listeners) {
-      listener.notify()
+      listener()
     }
   }
 
@@ -48,25 +71,16 @@ function connect(api: DesktopAssets, workspace: string) {
         publish({ directory: { ...directory, charts } })
       }
     }
-    if (notice.reveal) {
-      for (const listener of listeners) {
-        listener.reveal(notice)
-      }
-    }
   }
   async function load(recoverLegacy?: true) {
     if (pending) {
       return
     }
-    pending = true
     const previous = snapshot.directory
     publish({ directory: previous && { ...previous, recover: undefined } })
     try {
-      const result = await api.chart({
-        selector: `id:${workspace}`,
-        objectId: 'list',
-        command: { action: 'list', recoverLegacy }
-      })
+      pending = listCharts(api, workspace, recoverLegacy)
+      const result = await pending
       publish({
         directory: {
           scopeKey: result.scopeKey,
@@ -77,7 +91,7 @@ function connect(api: DesktopAssets, workspace: string) {
     } catch {
       publish({ directory: previous, failed: !previous })
     } finally {
-      pending = false
+      pending = undefined
       for (const notice of queued.values()) {
         update(notice)
       }
@@ -92,21 +106,23 @@ function connect(api: DesktopAssets, workspace: string) {
       update(notice)
       return
     }
-    const id =
-      notice.reveal?.reply?.requestId ?? JSON.stringify([notice.scopeKey, notice.objectRef.id])
-    const reveal = notice.reveal ?? queued.get(id)?.reveal
-    queued.set(id, notice.deleted ? notice : { ...notice, reveal })
+    queued.set(JSON.stringify([notice.scopeKey, notice.objectRef.id]), notice)
   })
   const retry = () => void load()
   retry()
-  return { listeners, stop, read: () => snapshot, retry }
+  return {
+    listeners,
+    stop,
+    read: () => snapshot,
+    current: () => pending ?? snapshot.directory,
+    retry
+  }
 }
 
-export function useSavedCharts(scope: Context, onReveal?: (notice: ChartNotice) => void) {
+export function useSavedCharts(scope: Context) {
   const api = scope.host === 'local' ? window.api?.assets : undefined
-  const key = JSON.stringify([workspaceKey(scope), scope.chartDirectory])
+  const key = directoryKey(scope)
   const workspace = scope.workspace
-  const reveal = useLatestHandler((notice: ChartNotice) => onReveal?.(notice))
   const subscribe = useCallback(
     (notify: () => void) => {
       if (!api) {
@@ -114,17 +130,16 @@ export function useSavedCharts(scope: Context, onReveal?: (notice: ChartNotice) 
       }
       const entry = subscriptions.get(key) ?? connect(api, workspace)
       subscriptions.set(key, entry)
-      const listener = { notify, reveal }
-      entry.listeners.add(listener)
+      entry.listeners.add(notify)
       return () => {
-        entry.listeners.delete(listener)
+        entry.listeners.delete(notify)
         if (!entry.listeners.size) {
           subscriptions.delete(key)
           entry.stop()
         }
       }
     },
-    [api, workspace, key, reveal]
+    [api, workspace, key]
   )
   const snapshot = useSyncExternalStore(subscribe, () => subscriptions.get(key)?.read())
   const watch = useProjectWatch(scope)

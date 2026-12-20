@@ -28,6 +28,27 @@ describe('World extraction envelope', () => {
     expect(() => articleCandidates(body.replace(']}', '],"result":[]}'))).toThrow('invalid')
   })
 
+  it('distinguishes May dates from uncertainty in the same passage', () => {
+    const article = prepareArticle({
+      action: 'world',
+      verb: 'extract',
+      selector: 'id:fixture',
+      requestId: 'article',
+      input:
+        'Aster acquired Beryl on May 3. Aster may acquire Beryl on May 4. In May, Aster did not acquire Beryl. Aster may 1) acquire Beryl or 2) sell its stake.'
+    })
+    const edge = { from: 'Aster', relation: 'acquire', to: 'Beryl' }
+    const result = [
+      { ...edge, sentence: 1, relation: 'acquired' },
+      { ...edge, sentence: 2 },
+      { ...edge, sentence: 3 },
+      { ...edge, sentence: 4 }
+    ]
+    expect(articleFacts(JSON.stringify({ result }), article)).toMatchObject([
+      { from: 'Aster', relation: 'acquired', to: 'Beryl', source: 'Aster acquired Beryl on May 3.' }
+    ])
+  })
+
   it('pins a relationship to its own clause, speaker and future status', () => {
     const source = prepareArticle({
       action: 'world',

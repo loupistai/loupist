@@ -45,6 +45,7 @@ export function callBots<TResult>(
  *  connectorStatus 'signed-out' or 'needs-sign-in' that the host isn't signed in to Orca Cloud. */
 export type BotsListResult = {
   bots: Bot[]
+  localEventsOnly?: boolean
   webhooks?: boolean
   threadReplies: boolean
   githubEvents2?: boolean
@@ -60,6 +61,7 @@ export type HostBot = Bot &
   Pick<
     BotConnectors,
     | 'webhooks'
+    | 'localEventsOnly'
     | 'cloudSignedOut'
     | 'signInServer'
     | 'githubEvents2'
@@ -84,6 +86,7 @@ export async function findBot(
   }
   return {
     ...bot,
+    localEventsOnly: result.localEventsOnly,
     webhooks: result.webhooks,
     threadReplies: result.threadReplies,
     githubEvents2: result.githubEvents2 === true,

@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -29,6 +30,7 @@ const launcherFiles = [
 const fixtureCli = `
   const env = process.env
   process.stdout.write(JSON.stringify({
+    entry: process.argv[1],
     argv: process.argv.slice(2),
     userData: env.ORCA_USER_DATA_PATH,
     appExecutable: env.ORCA_APP_EXECUTABLE,
@@ -133,7 +135,7 @@ describe('dev-cli-terminal-wrapper quoting and shim ownership', { timeout: 60_00
         repoRoot: checkout.dir,
         userDataPath: profileP,
         electronExecutable: path.join(checkout.dir, 'Electron'),
-        writeUserDataBin: isRuntimeStartingDevCliCommand(args)
+        argv: args
       })
     expect(() => prepare(checkoutA, ['status'])).toThrow('No matching profile-local')
     const { binDir, launcherPath } = prepare(checkoutA, ['open'])
@@ -202,6 +204,7 @@ describe('dev-cli-terminal-wrapper quoting and shim ownership', { timeout: 60_00
       expect(existsSync(subshellMarker)).toBe(false)
       expect(existsSync(backtickMarker)).toBe(false)
       expect(JSON.parse(result.stdout)).toEqual({
+        entry: path.join(trickyCheckout, 'out', 'cli', 'index.js'),
         argv: ['status', '--json'],
         userData: trickyProfile,
         pin: trickyProfile,
@@ -211,26 +214,76 @@ describe('dev-cli-terminal-wrapper quoting and shim ownership', { timeout: 60_00
     }
   )
 
-  it('refuses before launching or echoing an inherited command with control characters', () => {
-    const profileP = path.join(root, 'notice-profile')
+  it('keeps help and version local without admitting executable arguments on a fresh profile', () => {
     const rawCliCommand = `/tmp/fake\x1b[31m\n\r\x9b2J/orca`
-    const run = spawnSync(nodeExecutable, [checkoutA.launcher, 'status'], {
-      env: {
-        ...homeEnv,
-        ORCA_CLI_COMMAND: rawCliCommand,
-        ORCA_USER_DATA_PATH: path.join(root, 'real-profile'),
-        ORCA_DEV_USER_DATA_PATH: profileP,
-        ORCA_APP_EXECUTABLE: path.join(checkoutA.dir, 'Electron')
-      },
-      encoding: 'utf8'
-    })
-    expect(run.status).toBe(1)
-    expect(run.stdout).toBe('')
-    expect(run.stderr).toContain('No matching profile-local')
-    expect(existsSync(profileP)).toBe(false)
-    expect(run.stderr).not.toContain('\x1b')
-    expect(run.stderr).not.toContain('\x9b')
-    expect(run.stderr).not.toContain('\r')
-    expect(run.stderr).not.toContain('/tmp/fake')
+    const env = {
+      ...homeEnv,
+      ORCA_CLI_COMMAND: rawCliCommand,
+      LOUPIST_CLI_COMMAND: rawCliCommand,
+      ORCA_USER_DATA_PATH: path.join(root, 'real-profile'),
+      ORCA_RUNTIME_SOCKET: 'foreign.sock'
+    }
+    const invoke = (...argv) =>
+      spawnSync(nodeExecutable, [checkoutA.launcher, ...argv], { env, encoding: 'utf8' })
+    for (const args of [[], ['help', 'world'], ['--help'], ['--version'], ['-v']]) {
+      const result = invoke(...args)
+      expect(result.status).toBe(0)
+      const info = JSON.parse(result.stdout)
+      expect(info.entry).toBe(path.join(checkoutA.dir, 'out', 'cli', 'index.js'))
+      expect(info.command).toBeUndefined()
+      expect(info.runtimeSocket).toBeUndefined()
+      expect(existsSync(info.userData)).toBe(false)
+    }
+    for (const args of [
+      ['status'],
+      ['--version', 'status'],
+      ['status', '--help', '--help=false'],
+      ['mcp', 'stdio-bridge', '--help'],
+      ['agent-teams-tmux', '--help']
+    ]) {
+      const result = invoke(...args)
+      expect(result.status).toBe(1)
+      expect(result.stdout).toBe('')
+      expect(result.stderr).toContain('No matching profile-local')
+      for (const fragment of ['\x1b', '\x9b', '\r', '/tmp/fake']) {
+        expect(result.stderr).not.toContain(fragment)
+      }
+    }
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'pins session replays to the original checkout and profile after the active profile changes',
+    () => {
+      const alias = path.join(root, 'orca')
+      symlinkSync(checkoutA.launcher, alias)
+      const other = path.join(root, 'foreign-profile')
+      const env = {
+        ...baseProcessEnv(path.join(root, 'replay-home')),
+        ORCA_USER_DATA_PATH: other,
+        ORCA_DEV_USER_DATA_PATH: other,
+        ORCA_CLI_COMMAND: checkoutB.launcher
+      }
+      const start = spawnSync(nodeExecutable, [alias, 'open'], { env, encoding: 'utf8' })
+      expect(start.status).toBe(0)
+      const { command, userData } = JSON.parse(start.stdout)
+      expect(command).toBe(path.join(userData, 'cli', 'bin', 'loupist-dev'))
+      expect(existsSync(other)).toBe(false)
+      expect(existsSync(path.join(checkoutA.dir, 'out', 'bin'))).toBe(false)
+      writeFileSync(
+        path.join(checkoutA.dir, 'out', 'dev-instance.json'),
+        JSON.stringify({ userData: other, profile: 'worktree' })
+      )
+      const replay = spawnSync(command, ['status'], {
+        env: { ...env, ORCA_DEV_PROFILE: 'worktree' },
+        encoding: 'utf8'
+      })
+      expect(replay.status).toBe(0)
+      expect(JSON.parse(replay.stdout)).toMatchObject({
+        entry: path.join(checkoutA.dir, 'out', 'cli', 'index.js'),
+        command,
+        userData,
+        pin: userData
+      })
+    }
+  )
 })

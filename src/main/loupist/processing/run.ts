@@ -1,6 +1,5 @@
 import { waitForPromiseWithSignal } from '../../../shared/concurrency/abort-signal-reason'
 import type {
-  WorldProcessingRoute,
   WorldProcessingRequest,
   WorldProcessingResult,
   WorldProcessingState
@@ -11,6 +10,7 @@ import { type Capability, selection, hasChoice, processingState } from './select
 import type { binding } from './binding'
 import { processingDigest, processingRevision } from './contract'
 import type { Background, Extraction } from './extraction-queue'
+import type { ProcessingSnapshot } from './settings'
 
 export type ExtractionPlan<T> = {
   preview: string
@@ -25,10 +25,11 @@ export type ExtractionPlan<T> = {
   commit?: (draft: T, state: WorldProcessingState, check: () => void) => Promise<void>
 }
 
+export type CatalogRead = 'saved' | 'refresh' | 'selected'
 export type Resolve = (
   context: WorldContext,
-  refresh?: boolean,
-  route?: WorldProcessingRoute
+  snapshot: Pick<ProcessingSnapshot, 'preference' | 'backgroundGrant'>,
+  mode: CatalogRead
 ) => Promise<Capability>
 
 export async function runExtraction<T>(
@@ -43,10 +44,8 @@ export async function runExtraction<T>(
   const snapshot = await bound.access()
   lifetime.throwIfAborted()
   requireThat(!background || snapshot.backgroundGrant, 'unavailable')
-  const capability = await waitForPromiseWithSignal(
-    resolve(context, false, snapshot.preference?.route),
-    lifetime
-  )
+  const resolveSelected = () => resolve(context, snapshot, 'selected')
+  const capability = await waitForPromiseWithSignal(resolveSelected(), lifetime)
   const { revision } = snapshot
   const { preference, stamp } = selection(snapshot, capability)
   const signal = AbortSignal.any([
@@ -62,7 +61,7 @@ export async function runExtraction<T>(
   const current = async () => {
     check()
     const latest = await bound.access({ op: 'read', runId })
-    const now = await resolve(context, false, snapshot.preference?.route)
+    const now = await resolveSelected()
     check()
     requireThat(
       latest.revision === revision &&
@@ -124,7 +123,7 @@ export async function runExtraction<T>(
     beginCommit()
     const status = stop.signal.aborted ? 'cancelled' : sent && !received ? 'unknown' : 'failed'
     const final = await bound.access({ op: 'finish', revision, runId, status })
-    const refreshed = await resolve(context, false, snapshot.preference?.route)
+    const refreshed = await resolveSelected()
     const state = processingState(final, refreshed, true)
     if (!sent && !stop.signal.aborted && !refreshed.reason) {
       return { state: { ...state, status: 'unavailable', reason: 'host' } }

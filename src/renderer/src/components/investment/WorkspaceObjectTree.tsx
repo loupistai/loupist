@@ -1,4 +1,4 @@
-import { useAppStoreEntry, useAppStoreKey } from '@/store/use-app-store-keys'
+import { useAppStoreKey } from '@/store/use-app-store-keys'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createNonSecureContextUuid } from '../../../../shared/identifiers/non-secure-context-uuid'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
@@ -124,34 +124,7 @@ export function WorkspaceObjectTree({
       stop()
     }
   }, [scope.host, scope.workspace])
-  const tabs = useAppStoreEntry('unifiedTabsByWorktree', scope.workspace)
-  const activeGroup = useAppStoreEntry('activeGroupIdByWorktree', scope.workspace)
-  const { directory, watch } = useSavedCharts(scope, ({ objectRef, reveal, summary }) => {
-    if (linked || !reveal || (reveal.reply && Date.now() >= reveal.reply.expiresAt)) {
-      return
-    }
-    const { sessionId, reply } = reveal
-    const sourceGroupId = sessionId
-      ? tabs?.find((tab) => tab.entityId === sessionId)?.groupId
-      : activeGroup
-    const placement = sourceGroupId
-      ? model.openObject(
-          {
-            kind: 'chart',
-            objectId: objectRef.id,
-            revision: reveal.revision,
-            label: summary?.name
-          },
-          'reveal',
-          sessionId
-            ? { kind: 'agent', sessionId, sourceGroupId }
-            : { kind: 'local-cli', sourceGroupId }
-        )
-      : ({ status: 'rejected', reason: 'invalid-origin' } as const)
-    if (reply) {
-      window.api?.assets?.replyChartPlacement(reply.requestId, placement)
-    }
-  })
+  const { directory, watch } = useSavedCharts(scope)
   const recover = directory?.recover
   const chartItems = useMemo((): WorkspaceTreeChartItem[] => {
     return (directory?.charts ?? []).map((chart) => {

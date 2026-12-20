@@ -50,9 +50,8 @@ async function dispatch(host: LensHost, request: LensWork['request'], instructed
   }
   const storage = profileStorage(host.profileDir)
   if (
-    !['worldCommit', 'page.show', 'check.evaluate', 'check.upsert', 'compare'].includes(
-      request.action
-    )
+    (request.action !== 'page.show' || request.input?.excerptOnly === true) &&
+    !['worldCommit', 'check.evaluate', 'check.upsert', 'compare'].includes(request.action)
   ) {
     return storage.lens(work, host.current, host.signal)
   }

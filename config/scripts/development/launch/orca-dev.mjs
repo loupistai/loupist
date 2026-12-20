@@ -3,10 +3,7 @@
 import { spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
-import {
-  isRuntimeStartingDevCliCommand,
-  prepareDevCliTerminalWrappers
-} from './dev-cli-terminal-wrapper.mjs'
+import { prepareDevCliTerminalWrappers } from './dev-cli-terminal-wrapper.mjs'
 import {
   canonicalizeFilesystemPath,
   resolveDevCliUserDataPath
@@ -38,19 +35,18 @@ if (!process.env.ORCA_APP_EXECUTABLE && isRunnableFile(electronExecutable)) {
   process.env.ORCA_APP_EXECUTABLE_NEEDS_APP_ROOT = '1'
 }
 
-const resolvedElectronExecutable = process.env.ORCA_APP_EXECUTABLE ?? electronExecutable
 const cliArgs = process.argv.slice(2)
-// Why: only runtime-starting commands (`serve`/`open`) should write `<profile>/cli/bin` shims;
-// read-only and subcommand runs must not repoint another checkout's profile shims.
 const { launcherPath } = prepareDevCliTerminalWrappers({
   repoRoot,
   userDataPath: process.env.ORCA_USER_DATA_PATH,
-  electronExecutable: resolvedElectronExecutable,
-  writeUserDataBin: isRuntimeStartingDevCliCommand(cliArgs)
+  electronExecutable: process.env.ORCA_APP_EXECUTABLE ?? electronExecutable,
+  argv: cliArgs
 })
 
-process.env.ORCA_CLI_COMMAND = launcherPath
-process.env.LOUPIST_CLI_COMMAND = launcherPath
+if (launcherPath) {
+  process.env.ORCA_CLI_COMMAND = launcherPath
+  process.env.LOUPIST_CLI_COMMAND = launcherPath
+}
 
 const result = spawnSync(process.execPath, [cliEntry, ...cliArgs], {
   stdio: 'inherit',

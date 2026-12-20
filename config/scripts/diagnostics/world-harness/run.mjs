@@ -6,7 +6,6 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { build } from 'esbuild'
 import { workerDirectory } from '../../../../src/main/loupist/worker-directory.test-fixture.ts'
-import { automaticTrial } from './automatic.mjs'
 import { researchTrial } from './research.mjs'
 import challenge from './challenge.json' with { type: 'json' }
 import { entities, literals, passages, screen, variants } from './cases.mjs'
@@ -15,17 +14,24 @@ const { values } = parseArgs({
   options: {
     prompts: { type: 'boolean' },
     responses: { type: 'string' },
-    auto: { type: 'boolean' },
     research: { type: 'string' },
     plan: { type: 'string' }
   }
 })
 const require = createRequire(import.meta.url)
-const dir = workerDirectory('loupist-eval-')
 const addonPath = resolve(
   process.env.LOUPIST_TEST_KNOWLEDGE_ADDON ??
     `.cache/knowledge/${process.platform}-${process.arch}/knowledge.node`
 )
+const addon = values.prompts
+  ? undefined
+  : {
+      addonPath,
+      addonSha256: createHash('sha256')
+        .update(await readFile(addonPath))
+        .digest('hex')
+    }
+const dir = workerDirectory('loupist-eval-')
 const runId = (i) => `62a8b67d-0bdd-4828-a842-${String(i).padStart(12, '0')}`
 const scores = {}
 const misses = {}
@@ -51,7 +57,8 @@ async function bundle() {
     stdin: {
       resolveDir: base,
       contents: `
-        ${values.auto ? "export { automaticRoute } from './processing/automatic'" : ''}
+        export { verifyBinary } from '../../../config/scripts/diagnostics/knowledge-binary-smoke.mjs'
+        export { WORLD_LABEL_BYTES } from '../../shared/world-editor'
         export { key } from './contract'
         export { reviewedQuantity } from './lens-wiki/legacy-quantity'
         export { registerProfileKnowledge, closeProfileReceipts } from './receipt-client'
@@ -96,10 +103,7 @@ async function profile(api, name, run) {
   const signal = new AbortController().signal
   const client = api.registerProfileKnowledge(folder, {
     profileId,
-    addonPath,
-    addonSha256: createHash('sha256')
-      .update(await readFile(addonPath))
-      .digest('hex'),
+    ...addon,
     desktopSetup: true,
     current: (resolveSession) => resolveSession(),
     invalidate() {}
@@ -156,12 +160,15 @@ async function profile(api, name, run) {
         return true
       } catch (error) {
         if (
-          !['invalid_relationship', 'invalid_proposal'].includes(error.message) &&
-          error.name !== 'ZodError'
+          error.code === 'invalid_argument' &&
+          error.data?.writes === 0 &&
+          ['invalid_entity', 'identical_endpoints', 'invalid_relationship'].includes(
+            error.data.reason
+          )
         ) {
-          throw error
+          return false
         }
-        return false
+        throw error
       }
     }
     const graph = (options = {}) => request('graph', { limit: 150, ...options }, true)
@@ -178,7 +185,7 @@ async function profile(api, name, run) {
         () => true,
         signal
       )
-    await run({ ctx, save, graph, lens, ingest, reviewedQuantity: api.reviewedQuantity })
+    return await run({ ctx, save, graph, lens, ingest, reviewedQuantity: api.reviewedQuantity })
   } finally {
     await api.retireStorage(folder)
     await api.closeProfileReceipts(folder)
@@ -273,7 +280,10 @@ async function replay(api, { ctx, save }) {
     ['wrong run', (s, id) => s.replace(id, runId(0))],
     ['duplicate field', (s) => s.replace('"to":', '"to":"Azure","to":')],
     ['extra field', (s) => s.replace('"to":', '"price":12,"to":')],
-    ['invalid label', (s) => s.replace('Amber', '円'.repeat(33))]
+    [
+      'invalid label',
+      (s) => s.replace('Amber', '円'.repeat(Math.floor(api.WORLD_LABEL_BYTES / 3) + 1))
+    ]
   ]) {
     const result = await run(control, (id) =>
       corrupt(
@@ -502,11 +512,10 @@ try {
   if (values.prompts) {
     passages.forEach(([text], i) => console.log(`${api.processingPrompt(runId(i), text)}\n`))
   } else {
+    const identity = await profile(api, 'binary', ({ ctx }) => ctx.identity)
+    await api.verifyBinary(addon, identity, join(dir, 'binary', 'loupist', 'knowledge-v1.sqlite'))
     if (values.plan) {
       await profile(api, 'plan', agentPlan)
-    }
-    if (values.auto) {
-      await profile(api, 'automatic', ({ ctx }) => automaticTrial(api, ctx, grade))
     }
     if (values.research) {
       const plans = JSON.parse(await readFile(values.research, 'utf8'))

@@ -1,4 +1,4 @@
-import { runExtraction, type Resolve, type ExtractionPlan } from './run'
+import { runExtraction, type CatalogRead, type Resolve, type ExtractionPlan } from './run'
 import { type Article, articlePrompt, articleFacts } from './article'
 import { inspectWorld } from '../world/publisher'
 import type { WorldFact } from '../../../shared/world-editor'
@@ -52,20 +52,19 @@ export function createWorldProcessor(
     )
   }
 
-  async function state(context: WorldContext, runId?: string, refresh = false) {
+  async function state(
+    context: WorldContext,
+    runId?: string,
+    mode: CatalogRead = runId === undefined ? 'saved' : 'selected'
+  ) {
     const bound = bind(context)
     const snapshot = await bound.access({ op: 'read', runId })
-    return present(
-      bound,
-      snapshot,
-      await resolve(context, refresh, snapshot.preference?.route),
-      runId !== undefined
-    )
+    return present(bound, snapshot, await resolve(context, snapshot, mode), runId !== undefined)
   }
 
   async function reviews(context: WorldContext, runs: string[]) {
     const bound = bind(context)
-    const capability = await resolve(context, false, (await bound.access()).preference?.route)
+    const capability = await resolve(context, await bound.access(), 'selected')
     const states = new Map<string, WorldProcessingState>()
     for (const runId of runs) {
       const snapshot = await bound.access({ op: 'read', runId })
@@ -88,7 +87,7 @@ export function createWorldProcessor(
     changing.add(owner)
     try {
       const previous = await bound.access()
-      const capability = await resolve(context, false, previous.preference?.route)
+      const capability = await resolve(context, previous, 'saved')
       const { stamp, choices } = selection(previous, capability)
       requireThat(expected === processingRevision(previous, stamp), 'stale')
       requireThat(
@@ -122,7 +121,7 @@ export function createWorldProcessor(
             }
           : null
       })
-      return present(bound, snapshot, await resolve(context, false, snapshot.preference?.route))
+      return present(bound, snapshot, await resolve(context, snapshot, 'saved'))
     } finally {
       changing.delete(owner)
     }
@@ -137,7 +136,12 @@ export function createWorldProcessor(
     context: WorldContext,
     { requestId, runId }: Extraction
   ): Promise<WorldProcessingState> {
-    return { ...(await state(context)), status: 'cancelled', requestId, runId }
+    return {
+      ...(await state(context, undefined, 'selected')),
+      status: 'cancelled',
+      requestId,
+      runId
+    }
   }
 
   async function run<T>(
