@@ -44,9 +44,20 @@ let frozen: boolean
 let closed: boolean
 let submissions: number
 let failStaging: boolean
-const window = { webContents: { mainFrame: {}, isDestroyed: () => closed, isCrashed: () => false } }
+const window = {
+  webContents: { mainFrame: {}, isDestroyed: () => closed, isCrashed: () => false },
+  isDestroyed: () => closed,
+  close: () => {
+    closed = true
+    app.emit('window-all-closed')
+  }
+}
 
-vi.mock('electron', () => ({ app, autoUpdater: native }))
+vi.mock('electron', () => ({
+  app,
+  autoUpdater: native,
+  BaseWindow: { getAllWindows: () => (closed ? [] : [window]) }
+}))
 vi.mock('./release', () => ({
   checkLatestRelease: async () => ({ release: { version: '0.3.4', mac: {} } })
 }))
@@ -102,6 +113,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   vi.useRealTimers()
   quitTeardownStartGate.resetForTests()
   setLoupistInstallInProgress(false)
@@ -141,6 +153,7 @@ const faults = [
   'in-quit error',
   'next-turn error',
   'close veto',
+  'stalled close',
   'before-quit veto',
   'stalled quit'
 ]
@@ -151,8 +164,17 @@ it.skipIf(process.platform === 'win32').each(faults)(
     const error = new Error('relaunch failed')
     failStaging = fault === 'staging error'
     let quitCount = 0
-    if (fault === 'stalled quit') {
+    if (fault === 'stalled quit' || fault === 'stalled close') {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    }
+    if (fault === 'close veto' || fault === 'stalled close') {
+      vi.spyOn(window, 'close').mockImplementationOnce(() => {
+        if (fault === 'close veto') {
+          quitAttemptCoordinator.abortAttempt()
+        } else {
+          vi.runAllTimers()
+        }
+      })
     }
     const { service, restart, published } = await ready(() => {
       quitCount++
@@ -163,11 +185,7 @@ it.skipIf(process.platform === 'win32').each(faults)(
         native.emit('error', error)
       }
       if (fault === 'next-turn error') {
-        closed = true
         setImmediate(() => native.emit('error', error))
-      }
-      if (fault === 'close veto') {
-        quitAttemptCoordinator.abortAttempt()
       }
       if (fault === 'before-quit veto') {
         mainProcessState.isQuitting = true
@@ -181,7 +199,9 @@ it.skipIf(process.platform === 'win32').each(faults)(
       }
     })
     expect((await restart()).status).toBe('uncertain')
-    expect(quitCount).toBe(failStaging ? 0 : 1)
+    const reachedInstall = !failStaging && fault !== 'close veto' && fault !== 'stalled close'
+    expect(quitCount).toBe(reachedInstall ? 1 : 0)
+    expect(closed).toBe(reachedInstall)
     expect(mainProcessState.isQuitting).toBe(false)
     expect(isQuittingForUpdate()).toBe(false)
     expect(isNativeUpdateInstallUnderWay()).toBe(false)
@@ -205,6 +225,21 @@ it.skipIf(process.platform === 'win32').each(faults)(
     expect(submissions).toBe(1)
   }
 )
+
+it('refuses to submit if a new window opens during window-all-closed', async () => {
+  app.once('window-all-closed', () => {
+    closed = false
+  })
+  let submitted = false
+  const pending = quitForMacInstall(() => {
+    submitted = true
+    native.emit('error', new Error('already submitted'))
+  })
+  await expect(pending).rejects.toThrow('cannot safely restart')
+  expect(submitted).toBe(false)
+  expect(isQuittingForUpdate()).toBe(false)
+  expect(quitAttemptCoordinator.hasActiveAttempt()).toBe(false)
+})
 
 it.each([false, true])(
   'leaves committed teardown in control (racing native error: %s)',
@@ -242,6 +277,11 @@ it.skipIf(process.platform === 'win32' || process.getuid?.() === 0).each(['bundl
     try {
       expect((await restart()).status).toBe('ready')
       expect(submissions).toBe(0)
+      await expect(readFile(join(home, '.loupist-upgrades', 'handoff.json'))).rejects.toMatchObject(
+        {
+          code: 'ENOENT'
+        }
+      )
       expect(held || draining()).toBe(false)
     } finally {
       await chmod(path, 0o755)
