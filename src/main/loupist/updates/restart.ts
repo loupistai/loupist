@@ -1,20 +1,18 @@
-import { drainForRestart, restartBlocked } from './drain'
-import { updateHandoff } from './handoff'
+import { app } from 'electron'
 import { isInstalledBundleReplaced } from '../../startup/quit/installed-bundle-replacement'
 import { isQuittingOrUpdating } from '../../startup/quit/installed-bundle-restart'
 import { hasAutomaticInstallBlockingWork } from '../../updater/lifecycle/automatic-install-blocking-work'
-import {
-  freezeWindowListForInstaller,
-  resumeWindowListAfterInstallerAbort
-} from '../../updater/lifecycle/updater-installer-session-release'
 import { getMacUpdateRunningInstances } from '../../updater/mac-install/macos-update-running-instances'
-import { setLoupistInstallInProgress } from '../../updater/updater-service-slot'
 import { fullAppWindows, mainWindow } from '../../window/app-window-registry'
-import type { MacRestart } from './mac-restart'
 import {
   getWindowCloseInFlight,
   prepareRendererForUpdate
 } from '../../window/renderer-relays/native-unload-coordinator'
+import { drainForRestart, restartBlocked } from './drain'
+import { updateHandoff } from './handoff'
+import { quitForMacInstall } from './mac-quit'
+import type { MacRestart } from './mac-restart'
+import { requireWritableMacBundle } from './policy'
 
 export async function restartForMacUpdate(
   update: MacRestart,
@@ -57,19 +55,18 @@ export async function restartForMacUpdate(
     await confirmReady()
     // Squirrel can install on any later quit once staging submits the ShipIt job.
     await update.stage(
-      () => handoff('requested'),
+      async () => {
+        await handoff('requested')
+        await requireWritableMacBundle(app.getPath('exe'))
+      },
       () => {
         submitted = true
       }
     )
     await handoff('ready')
     await confirmReady()
-    setLoupistInstallInProgress(true)
-    freezeWindowListForInstaller()
-    update.quitAndInstall()
+    await quitForMacInstall(() => update.quitAndInstall())
   } catch (error) {
-    setLoupistInstallInProgress(false)
-    resumeWindowListAfterInstallerAbort()
     resume?.()
     cancel()
     if (submitted) {

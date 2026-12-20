@@ -280,6 +280,29 @@ describe('secondary full window quit and cancel lifecycle', () => {
     return mocks.fakeWindows.at(-1)!
   }
 
+  it('cancels an installer close before before-quit and rejects a late confirmation after abort', () => {
+    const { mainWin } = openMain()
+    const event = { sender: mainWin.webContents }
+    const attempt = quitAttemptCoordinator.beginAttempt()
+    mainWin.close()
+    const request = latestCloseRequest(mainWin)
+    mocks.ipcMain.emit('window:close-cancelled', event)
+    expect(quitAttemptCoordinator.isAttemptActive(attempt)).toBe(true)
+    mocks.ipcMain.emit('window:close-request-received', event, request.requestId)
+    mocks.ipcMain.emit('window:close-cancelled', event)
+    expect(quitAttemptCoordinator.hasActiveAttempt()).toBe(false)
+
+    quitAttemptCoordinator.beginAttempt()
+    mainWin.close()
+    quitAttemptCoordinator.abortAttempt()
+    expect(getWindowCloseInFlight(asWebContents(mainWin.webContents))).toBeUndefined()
+    mocks.ipcMain.emit('window:confirm-close', event)
+    expect(mainWin.isDestroyed()).toBe(false)
+    mainWin.close()
+    mocks.ipcMain.emit('window:confirm-close', event)
+    expect(mainWin.isDestroyed()).toBe(true)
+  })
+
   it('prompts on Quit with main closed, restores all state on Cancel, and allows a second Quit to confirm', () => {
     const sec = openSecondary()
 

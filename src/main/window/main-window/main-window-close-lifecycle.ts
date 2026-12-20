@@ -180,13 +180,17 @@ export function installMainWindowCloseLifecycle(args: {
     }
     e.preventDefault()
     const isQuitting = opts?.getIsQuitting?.() ?? false
-    const quitAttemptId = isQuitting ? quitAttemptCoordinator.beginAttempt() : null
+    // A native updater can start a cancellable close before Electron emits before-quit.
+    const quitAttemptId =
+      isQuitting || quitAttemptCoordinator.hasActiveAttempt()
+        ? quitAttemptCoordinator.beginAttempt()
+        : null
     sendCloseRequestAfterPreparation(() => {
       if (quitAttemptId !== null && !quitAttemptCoordinator.isAttemptActive(quitAttemptId)) {
         return
       }
       pendingQuitAttemptId = quitAttemptId
-      const requestId = trackCloseRequest(isQuitting || userQuitClose)
+      const requestId = trackCloseRequest(quitAttemptId !== null || userQuitClose)
       // User Quit on serve closes windows without quitting the host; still bound frozen-renderer acknowledgement.
       if (isQuitting || userQuitClose) {
         quitAckWatchdog.arm(requestId, quitAttemptId)
@@ -247,9 +251,12 @@ export function installMainWindowCloseLifecycle(args: {
       return
     }
     setWindowCloseInFlight(rendererWebContents, null)
+    const cancelsAttempt = quitAttemptCoordinator.isAttemptActive(pendingQuitAttemptId)
     pendingQuitAttemptId = null
     if (opts?.getIsQuitting?.() === true) {
       abortQuit()
+    } else if (cancelsAttempt) {
+      quitAttemptCoordinator.abortAttempt()
     }
   }
 
