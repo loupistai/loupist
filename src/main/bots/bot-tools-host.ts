@@ -38,6 +38,7 @@ import {
   type BotToolsHome
 } from './bot-tools-home'
 import { readBotToolCredentialsReader } from './bot-tool-credentials-async'
+import { managedOwnTool, managedTool, readManagedProfiles } from './bot-tool-extensions'
 import { lostBotToolLoginProblems, lostBotToolLogins } from './tool-oauth/bot-tool-lost-login'
 
 export { hasBotToolsCli, type BotToolsCli, type BotToolsFolder, type BotToolsHome }
@@ -129,7 +130,9 @@ export async function botToolProblems(
     const detail = `Off: ${off}.`
     return Object.fromEntries(own.map((server) => [server.name, { kind: 'failed', detail }]))
   }
-  const scoped = own.filter((server) => !remote || 'url' in server)
+  const scoped = own.filter(
+    (server) => !remote || ('url' in server && managedTool(server)?.meta?.kind !== 'local')
+  )
   // Codex runs the owner's stdio server of a taken name instead, even for a tool Orca signs in to.
   const ownerStdioNames = cli.agent === 'codex' ? await codexStdioToolNames(cli) : new Set<string>()
   // A tool Orca signs in to has its state from Orca's own store; checking it would start it. One
@@ -141,9 +144,14 @@ export async function botToolProblems(
   const taken = { ...lost, ...codexTakenToolProblems(scoped, ownerStdioNames) }
   const skipCred = (id: string | undefined) =>
     Boolean(id && (reader.oauth(id) || reader.unreadable(id)))
-  const servers = scoped.filter(
-    (s) => !Object.hasOwn(taken, s.name) && !('url' in s && skipCred(s.credential))
-  )
+  const profiles = await readManagedProfiles(scoped, reader)
+  const servers = scoped.filter((server) => {
+    if (Object.hasOwn(taken, server.name) || ('url' in server && skipCred(server.credential))) {
+      return false
+    }
+    const linked = managedOwnTool(server, reader, profiles)
+    return !linked?.keyMissing && !linked?.signIn
+  })
   // Another agent has no CLI check, so its rows show no problem, as a Claude or Codex row it confirmed.
   if (servers.length === 0 || !hasBotToolsCli(cli)) {
     return taken

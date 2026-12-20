@@ -15,8 +15,10 @@ export function appLine(app: InvestmentApp, t: Translate): string {
   switch (app.id) {
     case 'coingecko':
       return t('investment.apps.coingecko', 'Crypto prices · Free or Pro')
+    case 'binance-public':
     case 'binance':
       return t('investment.apps.binance', 'Crypto markets · Regional restrictions apply')
+    case 'defillama-public':
     case 'defillama':
       return t('investment.apps.defillama', 'DeFi protocols and liquidity')
     case 'eodhd':
@@ -52,6 +54,8 @@ export function appLine(app: InvestmentApp, t: Translate): string {
 
 const MARKS: Readonly<Record<string, string>> = {
   coingecko: 'CG',
+  'binance-public': 'BN',
+  'defillama-public': 'DL',
   binance: 'BN',
   defillama: 'DL',
   eodhd: 'EO',

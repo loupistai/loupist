@@ -119,6 +119,11 @@ export function botTemplateSkillLine(skill: BotTemplateSkill, t: Translate): str
  *  shows the folder name the bot gets. */
 export function botTemplateSkillName(skill: BotTemplateSkill, t: Translate): string {
   const name = translatedSkillName(skill, t)
+  if (
+    BOT_TEMPLATES.some((template) => template.connectorSlots && template.skills.includes(skill))
+  ) {
+    return name
+  }
   return name === skill
     ? skill
     : t('bots.templateSkills.nameWithFolder', '{{name}} ({{folder}})', { name, folder: skill })
@@ -126,6 +131,33 @@ export function botTemplateSkillName(skill: BotTemplateSkill, t: Translate): str
 
 function translatedSkillName(skill: BotTemplateSkill, t: Translate): string {
   switch (skill) {
+    case 'earnings-filing-diff':
+      return t('bots.templateSkills.names.earnings-filing-diff', 'Earnings and guidance')
+    case 'red-team-kill-switch':
+      return t('bots.templateSkills.names.red-team-kill-switch', 'Thesis assumptions')
+    case 'morning-desk-brief':
+      return t('bots.templateSkills.names.morning-desk-brief', 'Overnight moves')
+    case 'thesis-and-forecasts':
+      return t('bots.templateSkills.names.thesis-and-forecasts', 'Promises and milestones')
+    case 'supply-chain-graph':
+      return t('bots.templateSkills.names.supply-chain-graph', 'Suppliers and peers')
+    case 'macro-revision-watch':
+      return t('bots.templateSkills.names.macro-revision-watch', 'Rates, inflation and currencies')
+    case 'chart-script-lab':
+      return t('bots.templateSkills.names.chart-script-lab', 'Price levels and signals')
+    case 'crypto-venue-onchain':
+      return t('bots.templateSkills.names.crypto-venue-onchain', 'Exchange prices and liquidity')
+    case 'watchlist-signal-scout':
+      return t('bots.templateSkills.names.watchlist-signal-scout', 'Watchlist filters')
+    case 'portfolio-thesis-review':
+      return t(
+        'bots.templateSkills.names.portfolio-thesis-review',
+        'Holdings and investment theses'
+      )
+    case 'risk-exposure-xray':
+      return t('bots.templateSkills.names.risk-exposure-xray', 'Exposure limits')
+    case 'quant-rule-test':
+      return t('bots.templateSkills.names.quant-rule-test', 'Strategy tests')
     case 'pr-review-checklist':
       return t('bots.templateSkills.prReviewChecklist', 'pr-review-checklist')
     case 'bug-reproduction':

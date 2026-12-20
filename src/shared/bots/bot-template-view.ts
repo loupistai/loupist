@@ -1,3 +1,4 @@
+import { templateApps } from './bot-template-connectors'
 import { BOT_NAME_MAX_LENGTH } from '../bot-types'
 import { botFolderName } from './bot-folder-name'
 import { sliceAtCodeUnitLimit } from '../text/surrogate-safe-text-slice'
@@ -12,6 +13,29 @@ import {
 
 /** What each of our skills teaches, as the template pages list it. */
 export const BOT_TEMPLATE_SKILL_LINES: Record<BotTemplateSkill, string> = {
+  'earnings-filing-diff':
+    'Checks reporting periods and footnotes, saves dated figures in World and cites the changes in Lens.',
+  'red-team-kill-switch':
+    'Tests claims against My Rules and records contradictions and open questions in Lens.',
+  'morning-desk-brief':
+    'Links overnight moves, filings and today’s events to your holdings, charts and Lens pages.',
+  'thesis-and-forecasts':
+    'Tracks dated milestones in Lens and checks outcomes against the original forecast.',
+  'supply-chain-graph':
+    'Connects suppliers to customers in World and compares like periods and definitions in Lens.',
+  'macro-revision-watch':
+    'Saves official releases by date in World and links affected holdings in Lens.',
+  'chart-script-lab': 'Checks signals on closed bars, with exact prices, volume and time frames.',
+  'crypto-venue-onchain':
+    'Matches quote times and currencies, flags stale prices and tracks protocol liquidity.',
+  'watchlist-signal-scout':
+    'Separates verified matches from misses and stale quotes using your rules.',
+  'portfolio-thesis-review':
+    'Separates live and paper holdings by currency and links each position to open decisions.',
+  'risk-exposure-xray':
+    'Checks concentration against My Rules and identifies gaps in prices or fund holdings.',
+  'quant-rule-test':
+    'Records data, fees and test periods in Lens and checks for use of future information.',
   'pr-review-checklist':
     'Read a diff for behaviour changes, missing tests and risky edits; cite each finding.',
   'bug-reproduction': 'Write down the exact steps that show the bug before looking for its cause.',
@@ -63,6 +87,10 @@ export function botTemplateMatches(
     shownText(template.line),
     categoryLabel(template.category),
     ...template.connectors.map((kind) => BOT_CONNECTOR_NAMES[kind]),
+    ...template.example.flatMap((s) => [s, shownText(s)]),
+    ...(template.surfaces ?? []),
+    ...(template.connectorSlots ?? []),
+    ...templateApps(template).map((app) => app.name),
     ...template.skills
   ]
     .join(' ')

@@ -25,6 +25,9 @@ import { useTranslate } from '@/i18n/use-translate'
 import { useBots } from '@/lib/bot-catalog'
 import { useAppStoreKey } from '@/store/use-app-store-keys'
 import product from '../../../../../shared/app-lifecycle/identity/loupist-product.json'
+import { BotStarterDesksStrip } from './BotStarterDesksStrip'
+import { useInvestmentBotProject } from '../../investment/investment-bot-project'
+import { useBotHostProjects } from '../BotProjectPicker'
 import { NewBotDialog } from '../NewBotDialog'
 import { openBotShareLink } from '../sharing/bot-share-receive-open'
 import { templateProposal } from '../../../../../shared/bots/bot-proposal'
@@ -70,6 +73,8 @@ function BotTemplatesDialogContent({ onClose }: { onClose: () => void }): React.
   )
   const lastSelected = useAppStoreKey('botTemplateSelected')
   const remember = appStoreActions.selectBotTemplate
+  const projects = useBotHostProjects('local')
+  const projectId = useInvestmentBotProject(true, projects)
   const botNames = useBots().map((bot) => bot.name)
   const [picked, setPicked] = useState<string | null>(null)
   const [query, setQuery] = useState('')
@@ -99,6 +104,12 @@ function BotTemplatesDialogContent({ onClose }: { onClose: () => void }): React.
   const select = (template: BotTemplate): void => {
     pick(template)
     rows.current.get(template.id)?.scrollIntoView({ block: 'nearest' })
+  }
+  const selectPartner = (template: BotTemplate) => {
+    setQuery('')
+    setCategory(null)
+    pick(template)
+    requestAnimationFrame(() => rows.current.get(template.id)?.scrollIntoView({ block: 'nearest' }))
   }
   // Focus goes back to what opened New bot: the row, a Use button, Blank bot or the search, all still shown.
   const openNewBot = (next: Creating): void => {
@@ -264,6 +275,12 @@ function BotTemplatesDialogContent({ onClose }: { onClose: () => void }): React.
                 </div>
               </div>
               <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto scrollbar-sleek">
+                {!query && !category && (
+                  <BotStarterDesksStrip
+                    project={projects.find((p) => p.id === projectId)}
+                    onClose={onClose}
+                  />
+                )}
                 {shown.length === 0 ? (
                   <BotTemplatesEmpty
                     query={query}
@@ -332,6 +349,7 @@ function BotTemplatesDialogContent({ onClose }: { onClose: () => void }): React.
                 <BotTemplateDetail
                   key={selected.id}
                   template={selected}
+                  onSelect={selectPartner}
                   onUse={() => startFrom(selected)}
                 />
               </div>
@@ -343,6 +361,7 @@ function BotTemplatesDialogContent({ onClose }: { onClose: () => void }): React.
                 <BotTemplateDetail
                   key={selected.id}
                   template={selected}
+                  onSelect={selectPartner}
                   onUse={() => startFrom(selected)}
                 />
               </div>
@@ -362,6 +381,7 @@ function BotTemplatesDialogContent({ onClose }: { onClose: () => void }): React.
                 })
               : undefined
           }
+          initialProjectId={creating.template ? projectId : undefined}
           initialPurpose={creating.purpose}
           returnFocusTo={invoker}
           // New bot has opened the bot's page by now.

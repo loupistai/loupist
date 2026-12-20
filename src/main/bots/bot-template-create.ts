@@ -1,6 +1,8 @@
 // Create from a built-in template: the bot is made from the owner's reviewed seed (SOUL.md), then gets the
 // template's package from this host's own catalog: the skills the owner kept, schedules turned off, and
 // a setup note offering its event automations and connectors in its first chat.
+import { templateAttachments } from '../../shared/bots/bot-template-connectors'
+import { listMcpServers } from '../mcp-servers/mcp-host-list'
 import type { Bot } from '../../shared/bot-types'
 import { BOT_OWN_SKILLS_FOLDER } from '../../shared/bots/bot-package'
 import { botTemplate, type BotTemplate } from '../../shared/bots/bot-templates'
@@ -17,7 +19,14 @@ export type BotTemplateCreateParams = BotCreateParams & {
   fromTemplate: NonNullable<BotCreateParams['fromTemplate']>
 }
 
-export type BotTemplateCreateDeps = BotPackageApplyDeps & {
+type TemplateDeps = BotPackageApplyDeps & {
+  addTemplateSource?: (
+    bot: Bot,
+    source: ReturnType<typeof templateAttachments>[number]
+  ) => Promise<void>
+}
+
+export type BotTemplateCreateDeps = TemplateDeps & {
   bots: Pick<BotController, 'create' | 'delete'>
 }
 
@@ -59,7 +68,7 @@ export function templatePackage(
 /** How a template makes a bot: its create params and origin, then its package once the bot exists. A
  *  template this host doesn't have (a newer client's catalog) makes the bot from its seed alone. */
 export function botTemplateCreation(
-  deps: BotPackageApplyDeps,
+  deps: TemplateDeps,
   input: BotTemplateCreateParams
 ): { params: BotCreateParams; origin?: BotOrigin; finish: (bot: Bot) => Promise<Bot> } {
   const { fromTemplate, ...params } = input
@@ -71,7 +80,20 @@ export function botTemplateCreation(
   return {
     params: { ...params, agent },
     origin: { templateId: template.id },
-    finish: (bot) => applyBotPackage(deps, bot, templatePackage(template, fromTemplate.skills))
+    finish: (bot) =>
+      applyBotPackage(deps, bot, templatePackage(template, fromTemplate.skills), async (made) => {
+        if (
+          template.connectorSlots &&
+          deps.addTemplateSource &&
+          fromTemplate.connectorIds?.length
+        ) {
+          const servers = await listMcpServers()
+          for (const source of templateAttachments(template, servers, fromTemplate.connectorIds)) {
+            await deps.addTemplateSource(made, source)
+          }
+        }
+        return made
+      })
   }
 }
 

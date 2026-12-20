@@ -61,9 +61,6 @@ export function ownerMarketAccess(
     ) {
       return direct
     }
-    if (request.action === 'search') {
-      return true
-    }
     if (request.action === 'source-record') {
       return (direct || !!turn.automationRun) && request.selector === 'id:@source'
     }
@@ -74,7 +71,9 @@ export function ownerMarketAccess(
     ) {
       return direct && request.selector === 'id:@source'
     }
-    return request.action === 'list' || request.action === 'source-lookup'
+    return (
+      request.action === 'search' || request.action === 'list' || request.action === 'source-lookup'
+    )
   }
   const cmd = request.command
   return (
@@ -220,7 +219,7 @@ export async function marketReader(
         request,
         turn,
         bot.chatSessionId === caller.sessionId,
-        saved ? source?.selectedAt : undefined
+        source?.selectedAt
       ) &&
       authorized(),
     denied

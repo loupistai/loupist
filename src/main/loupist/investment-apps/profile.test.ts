@@ -89,7 +89,8 @@ beforeEach(() => {
   installFakeSealingStore()
   setMainHttpClient({
     proxySession: () => null,
-    fetch: async (url) => Response.json({ status: '000', url, list: ['filing'] })
+    fetch: async (url) =>
+      Response.json({ status: '000', url, list: ['filing'], filings: { recent: { form: [] } } })
   })
 })
 afterEach(() => {
@@ -251,10 +252,21 @@ it('preselects only eligible public or already connected sources for a matching 
   ).toEqual([profile.id])
   expect(choices([{ ...profile, keyMissing: true }]).some((c) => c.preselected)).toBe(false)
   expect(choices([profile]).some((c) => c.app.id === 'sec')).toBe(false)
+  const sec = await registerProfile({
+    ...dart,
+    id: 'sec',
+    fields: { SEC_CONTACT: 'qa@example.com' }
+  })
+  const us = investmentSlotChoices(visible, [sec], 'filings', 'us')
+  expect(us.filter((c) => c.preselected).map((c) => c.app.id)).toEqual(['sec'])
   const binance = await registerProfile({ ...dart, id: 'binance', fields: {} })
   const signed = { ...binance, signIn: { state: 'signed-in', limited: false } as const }
   const crypto = investmentSlotChoices(visible, [signed], 'crypto', 'crypto')
-  expect(crypto.filter((c) => c.preselected).map((c) => c.app.id)).toEqual(['coingecko'])
+  expect(crypto.filter((c) => c.preselected).map((c) => c.app.id)).toEqual([
+    'coingecko',
+    'defillama-public',
+    'binance-public'
+  ])
   expect(crypto.find((c) => c.app.id === 'binance')?.profile?.id).toBe(binance.id)
   const earnings = await registerProfile({ ...dart, id: 'quartr', fields: {} })
   const selected = (state: McpServer) =>
@@ -265,4 +277,25 @@ it('preselects only eligible public or already connected sources for a matching 
   expect(selected({ ...earnings, signIn: { state: 'signed-in', limited: false } })).toEqual([
     'quartr'
   ])
+})
+
+it('installs public feeds without account credentials, profile setup or a network handshake', async () => {
+  const bot = home('public')
+  for (const id of ['coingecko', 'defillama-public', 'binance-public']) {
+    await addInvestmentApp(
+      bot,
+      { provider: 'investment', id, options: { ...options, publicFeed: true }, fields: {} },
+      true
+    )
+  }
+  const stored = await readBotToolServers(bot.folder)
+  const own = await listedBotOwnTools(stored, bot.folder)
+  expect(own.map((tool) => [tool.name, tool.managed?.meta?.orders, !!tool.keyMissing])).toEqual([
+    ['coingecko', false, false],
+    ['defillama-public', false, false],
+    ['binance-public', false, false]
+  ])
+  for (const entry of stored) {
+    expect(readBotToolCredential(bot.folder, http(entry).credential!)?.headers).toEqual({})
+  }
 })

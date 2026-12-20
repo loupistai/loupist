@@ -1,7 +1,7 @@
 import { openMcpServersSettings } from '../settings/navigation/open-mcp-servers-settings'
 import { useAppStore } from '@/store'
 import { activateAndRevealWorkspaceWithOutcome } from '@/lib/workspace/activation/worktree-activation'
-import { LOUPIST_BOT_TEMPLATES } from '../../../../shared/bots/bot-template-catalog/loupist'
+import { isLoupistInvestmentTemplateId } from '../../../../shared/bots/bot-templates'
 import {
   parseLoupistObjectLink,
   type LoupistObjectLink
@@ -38,7 +38,7 @@ export async function openChatObject(url: string, source: Source, replyAt?: numb
   const bot = scope.agent
   if (
     !bot ||
-    !LOUPIST_BOT_TEMPLATES.some((role) => role.id === bot.templateId) ||
+    !isLoupistInvestmentTemplateId(bot.templateId) ||
     !['chart', 'programs', 'watchlist', 'portfolio', 'world', 'lens'].includes(link.kind)
   ) {
     return routeObject(link, scope, source.runtimeEnvironmentId, tab.groupId)

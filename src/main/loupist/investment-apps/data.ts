@@ -1,24 +1,7 @@
 import { z } from 'zod'
 import { isResponseObject, type Context } from './types'
 
-export type AdapterTool = {
-  name: string
-  description: string
-  schema: z.ZodObject
-  run: (params: unknown) => Promise<unknown>
-  order?: boolean
-}
-
-export function tool<S extends z.ZodObject>(
-  name: string,
-  description: string,
-  schema: S,
-  run: (value: z.output<S>) => Promise<unknown>,
-  order = false
-): AdapterTool {
-  return { name, description, schema, order, run: (value) => run(schema.parse(value)) }
-}
-
+import { tool, type AdapterTool } from './adapter-tool'
 function record(value: unknown) {
   if (!isResponseObject(value)) {
     throw new Error('Invalid response.')
@@ -76,6 +59,46 @@ export function dataTools(ctx: Context): AdapterTool[] {
   const day = z.string().regex(/^\d{8}$/)
   const code = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/)
   switch (ctx.id) {
+    case 'defillama-public':
+      return [
+        tool(
+          'protocol_tvl',
+          'Latest total value locked in USD by protocol slug. No observation timestamp supplied.',
+          z.strictObject({ protocol: z.string().regex(/^[a-z0-9-]{1,80}$/) }),
+          async ({ protocol }) => {
+            const usd = z
+              .number()
+              .nonnegative()
+              .parse(await ctx.request(`https://api.llama.fi/tvl/${protocol}`))
+            return { protocol, usd, retrievedAt: new Date().toISOString() }
+          }
+        )
+      ]
+    case 'binance-public':
+      return [
+        tool(
+          'spot_ticker',
+          'Rolling 24-hour spot ticker for one Binance pair, e.g. BTCUSDT. Times in milliseconds.',
+          z.strictObject({ symbol: z.string().regex(/^[A-Z0-9]{3,24}$/) }),
+          async ({ symbol }) =>
+            z
+              .object({
+                symbol: z.literal(symbol),
+                lastPrice: z.string(),
+                openPrice: z.string(),
+                highPrice: z.string(),
+                lowPrice: z.string(),
+                volume: z.string(),
+                openTime: z.number(),
+                closeTime: z.number()
+              })
+              .parse(
+                await ctx.request(
+                  `https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${symbol}`
+                )
+              )
+        )
+      ]
     case 'sec':
       return [
         tool(
@@ -253,6 +276,8 @@ export function dataTools(ctx: Context): AdapterTool[] {
 
 export async function verifyData(ctx: Context) {
   const samples: Record<string, Record<string, unknown>> = {
+    'defillama-public': { protocol: 'aave' },
+    'binance-public': { symbol: 'BTCUSDT' },
     sec: { cik: '320193', limit: 1 },
     fred: { series_id: 'GDP', limit: 1 },
     dart: { page_count: 1 },

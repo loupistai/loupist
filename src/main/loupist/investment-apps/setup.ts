@@ -127,6 +127,26 @@ export async function addInvestmentApp(
     throw new Error('INVESTMENT_VERIFY')
   }
   if (typeof profileId !== 'string') {
+    const { c, fields } = parseSetup(input)
+    // A public feed needs no profile, secret or network handshake during bot creation.
+    if (
+      input.options.publicFeed === true &&
+      c.app.publicFeed &&
+      !c.oauth &&
+      !orders &&
+      !input.replace &&
+      !Object.keys(fields).length
+    ) {
+      const credential = `investment_link_${newBotToolCredentialId()}`
+      const server: BotToolServer = { name, url: c.url, credential, transport: 'http' }
+      await addBotTool(
+        home,
+        server,
+        new Map([[credential, { url: c.url, source: 'investment', headers: {} }]]),
+        { signal }
+      )
+      return (await listedBotOwnTools([server], home.folder))[0]!
+    }
     const taken = await botToolNameTaken(home, name, input.replace ? name : undefined)
     if (taken) {
       throw taken

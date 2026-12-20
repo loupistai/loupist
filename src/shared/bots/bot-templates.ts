@@ -1,6 +1,7 @@
 // The built-in bot templates. A template is a bot package that ships with Loupist: SOUL.md seed fields, its
 // skills, connectors, schedules (made turned off) and event automations (offered in its first chat). It
 // is copied once into the new bot; later catalog changes never touch existing bots.
+import type { InvestmentSlot } from '../loupist/investment-apps'
 import type { AutomationEventSource } from '../automation-event-triggers'
 import type { BotMascotId } from '../bot-avatar'
 import { BOT_CREATED_KICKOFF } from '../bot-created-kickoff'
@@ -29,6 +30,18 @@ export type BotTemplateCategory =
 
 /** Our own small skills, shared across templates; the host writes each into the new bot's home. */
 export const BOT_TEMPLATE_SKILLS = [
+  'earnings-filing-diff',
+  'red-team-kill-switch',
+  'morning-desk-brief',
+  'thesis-and-forecasts',
+  'supply-chain-graph',
+  'macro-revision-watch',
+  'chart-script-lab',
+  'crypto-venue-onchain',
+  'watchlist-signal-scout',
+  'portfolio-thesis-review',
+  'risk-exposure-xray',
+  'quant-rule-test',
   'pr-review-checklist',
   'bug-reproduction',
   'ci-failure-triage',
@@ -68,6 +81,9 @@ export type BotTemplateEvent = {
 
 export type BotTemplate = {
   id: string
+  surfaces?: readonly string[]
+  pairsWith?: readonly string[]
+  connectorSlots?: readonly InvestmentSlot[]
   category: BotTemplateCategory
   name: string
   /** One line: what a bot made from it does. */
@@ -112,6 +128,13 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = [
   ...BOT_TEMPLATES_PERSONAL
 ]
 
+export function isLoupistInvestmentTemplateId(id: string | undefined): boolean {
+  return (
+    LOUPIST_BOT_TEMPLATES.some((t) => t.id === id) ||
+    PREVIOUS_LOUPIST_BOT_TEMPLATES.some((t) => t.id === id)
+  )
+}
+
 export function botTemplate(id: string | undefined): BotTemplate | null {
   return BOT_TEMPLATES.find((entry) => entry.id === id) ?? null
 }
@@ -125,7 +148,7 @@ export function botTemplateKickoff(template: BotTemplate): string {
     return [
       BOT_CREATED_KICKOFF,
       `You are the team's ${template.name}. Follow your owner's edits to the role.`,
-      `Greet them with one short question in their language, adapting this opening to what they already told you: “${template.firstChat}”`,
+      `Introduce your first mission briefly in their language, adapting this opening to what they already told you: “${template.firstChat}”`,
       'Start with their investment question. Project linking is managed in the sidebar. Never prompt for setup.',
       ...(template.schedules.length
         ? [

@@ -15,6 +15,7 @@ import {
   BOT_CONNECTOR_NAMES,
   type BotTemplate,
   botTemplate,
+  isLoupistInvestmentTemplateId,
   isLegacyBotTemplateId
 } from './bot-templates'
 import { HANDED_WORKSPACES_MAX, HandedWorkspaceSchema } from './bot-made-for-workspaces'
@@ -120,6 +121,7 @@ export function proposalSeed({
  *  template skills the owner kept (absent: all of them). */
 export type ProposalCreateTarget = {
   templatePackages: boolean
+  connectorIds?: readonly string[]
   skills?: readonly string[]
   /** The template's name as this client shows it, when it proposed the bot's name in that language. */
   templateNameShown?: string
@@ -148,7 +150,15 @@ export function proposalCreateParams(
     ...(proposal.worktrees?.length ? { handOff: proposal.worktrees } : {}),
     seed,
     ...(template && target.templatePackages
-      ? { fromTemplate: { id: template.id, skills: [...(target.skills ?? template.skills)] } }
+      ? {
+          fromTemplate: {
+            id: template.id,
+            ...(template.connectorSlots && target.connectorIds
+              ? { connectorIds: [...target.connectorIds] }
+              : {}),
+            skills: [...(target.skills ?? template.skills)]
+          }
+        }
       : {}),
     ...(template && target.templateNameShown
       ? { templateNameShown: target.templateNameShown }
@@ -183,10 +193,13 @@ export function proposalIdentity({
     .join(' ')
 }
 
+const INVESTMENT_START =
+  '- Place orders, execute trades, change external accounts or publish outside Loupist. When my owner asks, I can save local research in World and Lens and update Watchlist and Chart within the linked project.'
+
 const READ_ONLY_START =
   '- Change anything (comments, labels, pull requests, posts anywhere but here) until my owner says I can. I start by reading and reporting only.'
 
-/** SOUL.md for a bot made from a proposal: the purpose first, then how it works; it starts read-only. */
+/** SOUL.md for a bot made from a proposal: the purpose first, then how it works and its limits. */
 export function proposalSoul(name: string, seed: BotProposalSeed): string {
   const template = botTemplate(seed.templateId)
   const how = [
@@ -202,13 +215,13 @@ export function proposalSoul(name: string, seed: BotProposalSeed): string {
     `# ${name}`,
     oneLine(seed.purpose),
     ...(how.length ? [`## How I work\n\n${how.join('\n')}`] : []),
-    `## Never\n\n${READ_ONLY_START}`
+    `## Never\n\n${isLoupistInvestmentTemplateId(seed.templateId) ? INVESTMENT_START : READ_ONLY_START}`
   ].join('\n\n')}\n`
 }
 
 const NL = '\\r?\\n'
 const PROPOSAL_SOUL = new RegExp(
-  `^# .+${NL}${NL}.+${NL}${NL}(?:## How I work${NL}${NL}(?:- (?:Watches|Does|Reports|Automations to set up once my owner agrees): .+${NL}|- Started from the .+ template\\.${NL})+${NL})?## Never${NL}${NL}${escapeRegex(READ_ONLY_START)}$`
+  `^# .+${NL}${NL}.+${NL}${NL}(?:## How I work${NL}${NL}(?:- (?:Watches|Does|Reports|Automations to set up once my owner agrees): .+${NL}|- Started from the .+ template\\.${NL})+${NL})?## Never${NL}${NL}(?:${escapeRegex(READ_ONLY_START)}|${escapeRegex(INVESTMENT_START)})$`
 )
 
 /** SOUL.md still in the shape proposalSoul wrote: no section or line added, moved or dropped since. */

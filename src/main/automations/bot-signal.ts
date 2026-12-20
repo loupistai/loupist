@@ -1,3 +1,4 @@
+import { isHostLocalEventSource } from '../../shared/automation-signals'
 import type {
   AutomationTriggerRunContext,
   EventAdmission,
@@ -27,7 +28,7 @@ function acceptsBotSignal(
     !rule ||
     !automation.enabled ||
     !validSignalAutomation(automation, rule) ||
-    event.source !== 'loupist' ||
+    !isHostLocalEventSource(event.source) ||
     event.event !== rule.event ||
     event.triggerId !== rule.id ||
     typeof event.key !== 'string' ||
@@ -53,7 +54,7 @@ export function signalLaunchAllowed(
   run: AutomationRun,
   current: (() => boolean) | undefined
 ): boolean {
-  if (!hasSignalTrigger(automation) && run.event?.source !== 'loupist') {
+  if (!hasSignalTrigger(automation) && !isHostLocalEventSource(run.event?.source)) {
     return true
   }
   return (

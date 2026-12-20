@@ -1,5 +1,7 @@
 // `bots.create`: the owner's New bot, in Orca (desktop or phone). A bot only proposes one
 // (`bots.createOffer`); creating from its card records the new bot against that card.
+import { macLocalQa } from '../../../startup/mac-local-build'
+import type { BotTemplateCreateDeps } from '../../../bots/bot-template-create'
 import { BotCreate } from '../../../../shared/rpc-contract/bots-params'
 import { botFirstKickoff } from '../../../../shared/bots/bot-import'
 import { botMadeForWorkspacesKickoff } from '../../../../shared/bots/bot-made-for-workspaces'
@@ -26,6 +28,21 @@ export const BOT_CREATE_METHOD = defineMethod({
       context,
       'A bot can’t create a bot. Propose one with `loupist bot create --offer`; your owner creates it from the card.'
     )
+    const templateDeps = (): BotTemplateCreateDeps => ({
+      ...botShareCreateDeps(runtime),
+      addTemplateSource: macLocalQa
+        ? undefined
+        : async (bot, { id, options }) => {
+            const { addRequestedTool } = await import('./bots-tools-add')
+            const { botToolsHome } = await import('./bots-tools')
+            await addRequestedTool(
+              { botId: bot.id, managedApp: { id, provider: 'investment', options, fields: {} } },
+              context,
+              bot,
+              () => botToolsHome(runtime, bot)
+            )
+          }
+    })
     let bot
     if (fromShare) {
       bot = await createBotFromShare(botShareCreateDeps(runtime), { ...params, fromShare })
@@ -35,7 +52,7 @@ export const BOT_CREATE_METHOD = defineMethod({
       }
       // A template offer is still made once per card, its package installed in that same step.
       const template = fromTemplate
-        ? botTemplateCreation(botShareCreateDeps(runtime), { ...params, fromTemplate })
+        ? botTemplateCreation(templateDeps(), { ...params, fromTemplate })
         : null
       const made = await runtime.bots.createFromOffer(
         { ...(template?.params ?? params), fromOffer },
@@ -52,7 +69,7 @@ export const BOT_CREATE_METHOD = defineMethod({
       }
       bot = made.bot!
     } else if (fromTemplate) {
-      bot = await createBotFromTemplate(botShareCreateDeps(runtime), { ...params, fromTemplate })
+      bot = await createBotFromTemplate(templateDeps(), { ...params, fromTemplate })
     } else {
       bot = await runtime.bots.create(params)
     }

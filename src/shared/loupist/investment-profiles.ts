@@ -49,7 +49,7 @@ export function investmentSlotChoices<T extends Profile>(
         !app.neverAutoAttach &&
         app.auth !== 'broker' &&
         app.kind !== 'local' &&
-        (app.auth === 'keyless' ? neutral && (!!profile || availableWithoutSetup) : !!profile)
+        (!!profile || availableWithoutSetup)
       return { app, profile, preselected }
     })
 }

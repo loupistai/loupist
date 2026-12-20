@@ -82,7 +82,12 @@ export function botToolCredentialSource(
       (signIn.url !== toolUrl ||
         (!provider &&
           botToolOAuthPolicies.some(
-            (p) => p.url === signIn.url || p.clientDocumentUrl === signIn.record.client?.client_id
+            (p) =>
+              URL.parse(p.url)?.href === URL.parse(signIn.url)?.href ||
+              URL.parse(p.url)?.href === URL.parse(signIn.record.resource)?.href ||
+              URL.parse(p.issuer)?.href === URL.parse(signIn.record.issuer ?? '')?.href ||
+              URL.parse(p.clientDocumentUrl)?.href ===
+                URL.parse(signIn.record.client?.client_id ?? '')?.href
           )))
     ) {
       return { kind: 'missing' }

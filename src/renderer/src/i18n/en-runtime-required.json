@@ -1785,6 +1785,16 @@
       "needYou_one": "{{count}} needs you",
       "needYou_other": "{{count}} need you"
     },
+    "desk": {
+      "activeLine": "Find a signal and test it against past prices.",
+      "activeName": "Active Trader & Quant Desk",
+      "committeeLine": "Review positions, risks and upcoming milestones.",
+      "committeeName": "Full Investment Committee",
+      "digitalLine": "Compare exchanges, liquidity and exposure.",
+      "digitalName": "Crypto 24/7 Desk",
+      "equityLine": "Check results, challenge a thesis and prepare for the open.",
+      "equityName": "Core Equity Desk"
+    },
     "failures": {
       "attachmentExpired": "{{names}}: this attachment expired. Attach it again.",
       "attachmentTooLarge": "{{name}} is over {{maxMb}} MB.",
@@ -2033,6 +2043,7 @@
     },
     "templates": {
       "firstChat": "What it does first",
+      "firstQuestion": "First question",
       "needsSetup": "Needs setup"
     },
     "upNext": {

@@ -77,7 +77,8 @@ export const BotCreate = lazyZodSchema(() =>
     fromTemplate: z
       .object({
         id: z.string().min(1).max(64),
-        skills: z.array(z.string().min(1).max(64)).max(32)
+        skills: z.array(z.string().min(1).max(64)).max(32),
+        connectorIds: z.array(z.string().min(1).max(64)).max(16).optional()
       })
       .optional(),
     /** With `fromTemplate`: the template's name as the client showed it, in its own language. A bot

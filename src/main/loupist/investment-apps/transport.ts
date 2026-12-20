@@ -18,7 +18,7 @@ export function protection(values: Record<string, string>, token?: string) {
     if (key !== 'TOSS_ACCOUNT' || value.length >= 6) {
       protect(value)
     }
-    if (key === 'KIS_ACCOUNT') {
+    if (key === 'KIS_ACCOUNT' || key === 'KIWOOM_ACCOUNT') {
       protect(value.slice(0, 8))
       protect(`${value.slice(0, 8)}-${value.slice(8)}`)
     }
@@ -46,7 +46,8 @@ export function protection(values: Record<string, string>, token?: string) {
           return Object.fromEntries(
             Object.entries(v).map(([k, x]) => [
               redact(k),
-              values.TOSS_ACCOUNT && /^(?:x-tossinvest-account|account(?:seq|number|no)?)$/i.test(k)
+              values.TOSS_ACCOUNT &&
+              /^(?:x-tossinvest-account|(?:account|acct)(?:[_-]?(?:seq|number|no|id))?)$/i.test(k)
                 ? '[redacted]'
                 : scrub(x)
             ])

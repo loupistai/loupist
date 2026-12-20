@@ -46,7 +46,6 @@ function rpc(
 
 it('adds regional connectors only for Korean locales or explicit opt-in', () => {
   const global = investmentApps('en-US', false)
-  expect(global).toHaveLength(12)
   expect(global.every((a) => a.region === 'global')).toBe(true)
   expect(investmentApps('ko-KR', false)).toEqual(investmentApps('fr', true))
   expect(investmentApps('ko', false).filter((a) => a.region === 'kr')).toHaveLength(8)

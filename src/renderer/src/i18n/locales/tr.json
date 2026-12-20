@@ -31040,135 +31040,164 @@
       },
       "teamTitle": "Yatırım ekibinizi kurun",
       "fundamental-analyst": {
-        "name": "Temel analiz uzmanı",
-        "line": "Şirket sonuçlarının şirketin kendi beklentileriyle nasıl karşılaştırıldığını görün.",
-        "watches": "Seçtiğiniz şirket raporları ve sorular",
-        "does": "Tarihli bir rapordan tek bir rakamla başlar. Varsa World’deki karşılaştırılabilir tahmini kontrol eder, iki kaynağa da atıf yapar ve dönem, para birimi veya kapsam farklarını belirtir. Gerekirse eksik raporu ister.",
-        "reports": "İstediğinizde, rakamlara bağlantılarla birlikte burada",
-        "example1": "Şirket 1,9 milyon adet sevkiyatla revize edilmiş 1,8 milyonluk hedefini aştı.",
-        "example2": "Her iki rakam aynı mali yılı kapsıyor. İkisi de tüketiciye satışları ölçmüyor.",
-        "firstChat": "Hangi şirketin açıkladığı hangi rakamı şirketin öngörüsüyle karşılaştırayım?"
+        "name": "Bilanço ve bildirim analisti",
+        "watches": "Sonuçlar ve beklentiler",
+        "line": "Dipnotlarda saklı beklenti değişikliklerini bulun.",
+        "firstChat": "Bir hisse kodu veya rapor gönderin. Sonuçları önceki beklentilerle Lens’te karşılaştırayım.",
+        "does": "Dönemleri ve dipnotları kontrol eder, verileri World’e kaydeder ve değişiklikleri Lens’te belgeler.",
+        "example1": "Satışlar beklentiyi %3 aştı ancak şirket kâr marjı tahminini 140 baz puan düşürdü.",
+        "example2": "Lens’teki dipnot değişen maliyetleri gösteriyor.",
+        "reports": "İstek üzerine sohbette",
+        "needsSetup": "Uyarı almak için sinyalde Bota ata seçeneğini seçip Loupist’i açık tutun."
       },
       "company-tracker": {
-        "name": "Şirket takipçisi",
-        "line": "Bir şirketin taahhüdünü ilk duyurudan sonuca kadar takip edin.",
-        "watches": "Seçtiğiniz şirket açıklaması ve bağladığınız sinyaller",
-        "does": "İlk iddiayı, tarihini ve kaynağını açık bir işte birlikte tutar. Yeni kanıtları iddiayla karşılaştırır ve değişen bilgilere bağlantı verir. Kanıt kesin değilse soruyu açık bırakır.",
-        "reports": "İstediğinizde veya bağlı bir güncelleme yanıtı değiştirdiğinde burada",
-        "needsSetup": "Başlamak için bir açıklama yapıştırın. Takip için World’de herkese açık bir kayıtta veya Lens kontrolünde Bota ata’yı seçin. Loupist açık olmalıdır. Sinyal tek başına kaynak metnini içermez.",
-        "example1": "İlk sevkiyatlar eylülden kasıma ertelendi.",
-        "example2": "Fabrika yine eylülde açılıyor. Sevkiyatları sorduğunuz için tarihleri ayrı tuttum.",
-        "firstChat": "Bir şirketin hangi duyurusunu veya taahhüdünü takip edeyim?"
+        "name": "Tez ve gelişme takibi",
+        "watches": "Taahhütler ve hedefler",
+        "line": "Şirketin sözlerini ne zaman tuttuğunu izleyin.",
+        "firstChat": "Bir şirket taahhüdü paylaşın. Lens’te takvim ve tahmin kaydı oluşturayım.",
+        "does": "Önemli tarihleri Lens’te izler ve sonuçları ilk tahminle karşılaştırır.",
+        "example1": "İlk teslimat eylülden kasıma, ardından ilk çeyreğe ertelendi.",
+        "example2": "Fabrika hâlâ eylülde açılıyor. Üç hedeften ikisi plana uygun.",
+        "reports": "İstek üzerine sohbette",
+        "needsSetup": "Uyarı almak için sinyalde Bota ata seçeneğini seçip Loupist’i açık tutun."
       },
       "macro-strategist": {
-        "name": "Makro strateji uzmanı",
-        "line": "Ekonomik veri açıklamalarında revizyonlar dahil nelerin değiştiğini öğrenin.",
-        "watches": "Seçtiğiniz ekonomi ve veri serileri",
-        "does": "Doğrulanan son yayın tarihini ve referans dönemini gösterir. Varsa World’deki rakamları kullanarak yeni verileri revizyonlardan ayırır. Yayıncıya bağlantı verir, eksik veya eski verileri belirtir.",
-        "reports": "İstediğinizde burada veya isteğe bağlı pazartesi özetinde",
-        "example1": "Son istihdam verilerine göre mayısta 90.000 kişilik yeni istihdam sağlandı.",
-        "example2": "Aynı açıklamada nisan ayındaki artış da 20.000 kişi aşağı yönlü revize edildi. İki değişiklik farklı ayları kapsıyor.",
+        "name": "Makro ve likidite stratejisti",
+        "watches": "Faiz, enflasyon ve döviz",
+        "line": "Ekonomik veri düzeltmelerinin portföyünüze etkisini inceleyin.",
+        "firstChat": "Bir gösterge seçin. Yeni veriyi düzeltmelerden ayırıp takip listenizi inceleyeyim.",
+        "does": "Resmî verileri tarihe göre World’e kaydeder ve ilgili pozisyonları Lens’e bağlar.",
+        "example1": "Mayısta istihdam 90 bin arttı. Mart ve nisan verileri toplam 48 bin aşağı çekildi.",
+        "example2": "Faize duyarlı iki şirket bu hafta sonuçlarını açıklıyor.",
+        "reports": "İstek üzerine veya etkinleştirdiğiniz plana göre sohbette",
         "schedules": {
           "macro-brief": {
             "when": "Pazartesi günleri saat 08.00’de",
             "what": "Yeni veriler ve revizyonlar"
           }
-        },
-        "firstChat": "Hangi ekonomik veriyi takip edeyim ve bu veriyi kim yayımlıyor?"
+        }
       },
       "industry-analyst": {
-        "name": "Sektör analisti",
-        "line": "Müşterilerin, tedarikçilerin ve rakiplerin açıklamaları birbiriyle tutarlı mı, kontrol edin.",
-        "watches": "Seçtiğiniz sektör ve şirketler",
-        "does": "Tarihli iki açıklamayı karşılaştırır. Varsa World’de belgelenmiş bağlantıları ve Lens’teki benzer şirketleri kullanır. Şirketlerin hangi konularda hemfikir olduğunu, tanımlarının nerede farklılaştığını ve hangi bağlantıların henüz doğrulanmadığını gösterir.",
-        "reports": "İstediğinizde, her şirket için bir kaynakla burada",
-        "example1": "Tedarikçi siparişlerin arttığını bildirdi. Müşterisi teslimatların sabit kaldığını açıkladı.",
-        "example2": "Tedarikçi gelecek yıl için aldığı siparişleri, müşteri ise bu çeyrekte teslim aldığı ekipmanları sayıyor.",
-        "firstChat": "Hangi sektör eğilimlerini veya şirketleri karşılaştırmak istersiniz?"
+        "name": "Tedarik zinciri ve sektör haritası",
+        "watches": "Tedarikçiler ve rakipler",
+        "line": "Tedarikçi ve müşteri açıklamalarındaki farkları bulun.",
+        "firstChat": "Bir sektör veya iki şirket belirtin. İlişkileri World’de gösterip Lens’te karşılaştırayım.",
+        "does": "World’de tedarikçilerle müşterileri eşleştirir ve Lens’te aynı dönem ve tanımları karşılaştırır.",
+        "example1": "Siparişler %28 arttı ancak müşteriler bu çeyrekte teslimatların aynı kalmasını bekliyor.",
+        "example2": "Yeni siparişler gelecek yıl için. İki raporu World’de ilişkilendirdim.",
+        "reports": "İstek üzerine sohbette"
       },
       "technical-analyst": {
-        "name": "Teknik analiz uzmanı",
-        "line": "Grafik sinyalinizi tetikleyen mumu inceleyin.",
-        "watches": "Belirttiğiniz grafik, aralık ve koşullar",
-        "does": "Seçili aralığı Grafikler’de bulur ve ona bağlantı verir. Çubuğun saatini, aralığını ve koşulunuzla ilgili mevcut değerleri bildirir. Sinyalden anlaşılamıyorsa grafiği veya kuralı sorar.",
-        "reports": "İstediğinizde veya bağlı bir sinyal çubuk kapanışında tetiklendiğinde burada",
-        "needsSetup": "Uyarılar için bir grafik betiği çıktısında Bota ata’yı seçip gösterge ayarlarını uygulayın. Loupist açıkken sinyal çubuk kapanışında çalışır.",
-        "example1": "1 saatlik mum 102’ye ulaştı ama 99’da kapandı.",
-        "example2": "Koşulunuz 100’ün üzerinde kapanıştı. Bu mum koşulu karşılamadı.",
-        "firstChat": "Hangi grafikte, hangi zaman aralığında hangi sinyali kontrol edeyim?"
+        "name": "Grafik ve sinyal laboratuvarı",
+        "watches": "Fiyat seviyeleri ve sinyaller",
+        "line": "Grafik fikrinizi kapanışta doğrulanabilen bir sinyale dönüştürün.",
+        "firstChat": "Sembol ve koşul belirtin. Grafiği inceleyip Chart Script testine yardımcı olayım.",
+        "does": "Kapanan mumların fiyatı, hacmi ve zaman aralığıyla sinyalleri doğrular.",
+        "example1": "Kapanış kırılımın %2,4 üstünde, hacim ortalamanın 1,8 katıydı.",
+        "example2": "Önceki mum seviyeyi yalnızca seans içinde aştı.",
+        "reports": "İstek üzerine sohbette",
+        "needsSetup": "Uyarı almak için sinyalde Bota ata seçeneğini seçip Loupist’i açık tutun."
       },
       "crypto-analyst": {
-        "name": "Kripto analisti",
-        "line": "Kripto para hareketini izlediğiniz işlem çifti ve borsada kontrol edin.",
-        "watches": "İzleme listesi veya Grafikler’de seçtiğiniz çift ve borsa",
-        "does": "Zaman damgalı fiyatları karşılaştırmadan önce piyasayı ve fiyatın ifade edildiği para birimini belirler. Seçtiğiniz aralığı kullanır ve ilgili grafiğe bağlantı verir. Eski fiyatları veya borsa uyuşmazlıklarını belirtir.",
-        "reports": "İstediğinizde burada veya hafta sonları dahil isteğe bağlı günlük güncellemede",
-        "example1": "BTC/EUR grafiğiniz son 24 saatte %2 yükseldi.",
-        "example2": "İkinci fiyat başka bir borsadaki BTC/USD çiftine ait. Ayrı tuttum.",
+        "name": "Kripto ve zincir üstü veri masası",
+        "watches": "Borsa fiyatları ve likidite",
+        "line": "Borsalar arası fiyat farkını zincir hareketleriyle karşılaştırın.",
+        "firstChat": "Bir parite ve iki borsa belirtin. Aynı andaki fiyat farkını hesaplayayım.",
+        "does": "Saat ve para birimlerini eşleştirir, eski fiyatları işaretler ve protokol likiditesini izler.",
+        "example1": "Kur dönüşümü sonrası BTC’nin Kore primi %3,4 oldu.",
+        "example2": "Bu hafta mevduat %9 azalırken token fiyatı %14 arttı.",
+        "reports": "İstek üzerine veya etkinleştirdiğiniz plana göre sohbette",
         "schedules": {
           "pair-update": {
             "when": "Her gün saat 09.00’da",
             "what": "Kripto para çifti güncellemesi"
           }
-        },
-        "firstChat": "Hangi işlem çiftini, borsayı ve zaman aralığını kullanayım?"
+        }
       },
       "opportunity-scout": {
         "name": "Fırsat tarayıcısı",
-        "line": "İzleme listenizde belirlediğiniz koşulu karşılayanları bulun.",
-        "watches": "Seçtiğiniz izleme listesi ve Kodum bölümünde bağladığınız olaylar",
-        "does": "İzleme listesi ve Grafikler’deki mevcut verileri kuralınıza göre denetler. Her eşleşmeyi koşulu sağlayan gözleme bağlar. Eksik veriyi karşılanmamış koşuldan ayırır ve eşleşme bildirmeden önce harici sinyalleri doğrular.",
-        "reports": "İstediğinizde, isteğe bağlı hafta içi taramasında veya bağlı bir olay gerçekleştiğinde burada",
-        "needsSetup": "Olay güncellemeleri için yeni varlıklarda İzleme listesinden, çalıştırdığınız programlar içinse Kodum bölümünden Bota ata’yı seçin. Loupist’i açık tutun. Programı bağlamak programı başlatmaz.",
-        "example1": "12 hissenizden ikisi belirlediğiniz aralıkta kapandı.",
-        "example2": "Bir hissenin fiyatı hâlâ cumaya ait olduğundan yalnızca 11’ini kontrol edebildim.",
+        "watches": "Takip listesi filtreleri",
+        "line": "Ölçütlerinizi hangi hisselerin neden karşıladığını görün.",
+        "firstChat": "Bir koşul belirtin. Listenizi tarayıp eşleşen grafiklere bağlantı vereyim.",
+        "does": "Kurallarınıza göre eşleşmeleri, elenenleri ve eski fiyatları ayırır.",
+        "example1": "14 hisseden ikisi marj şartını sağladı ve desteğe %4’ten yakın kapandı.",
+        "example2": "Bir hissenin fiyatı eskiydi. Kontrolü beklemeye aldım.",
+        "reports": "İstek üzerine veya etkinleştirdiğiniz plana göre sohbette",
+        "needsSetup": "Uyarı almak için sinyalde Bota ata seçeneğini seçip Loupist’i açık tutun.",
         "schedules": {
           "watchlist-scan": {
             "when": "Hafta içi saat 09.00’da",
             "what": "İzleme listesi eşleşmeleri"
           }
-        },
-        "firstChat": "İzleme listenizde hangi koşulu arayayım?"
+        }
       },
       "portfolio-manager": {
         "name": "Portföy yöneticisi",
-        "line": "Varlıklarınızı ve ekibin açık sorularını tek bir özette bir araya getirin.",
-        "watches": "Seçtiğiniz portföy ve paylaştığınız ekip güncellemeleri",
-        "does": "Seçili portföye bağlantı verir, gerçek ve sanal varlıkları etiketler ve toplamları para birimine göre ayırır. Eksik değerlemeleri belirtir ve verdiğiniz güncellemelerden bekleyen kararları özetler. Paylaşmasını istemedikçe varlıklarınızı gizli tutar. Asla emir vermez.",
-        "reports": "İstediğinizde burada veya isteğe bağlı cuma incelemesinde",
-        "example1": "Sanal portföyünüzdeki sekiz varlığın yedisinin değerlemesi mevcut.",
-        "example2": "Bir EUR pozisyonunun fiyatı eksik. USD toplamı eksiksiz.",
+        "watches": "Pozisyonlar ve yatırım tezleri",
+        "line": "Ağırlığı artan pozisyonun tezle uyumunu inceleyin.",
+        "firstChat": "Portföy seçin veya pozisyonları yapıştırın. Ağırlıkları Lens notlarıyla karşılaştırayım.",
+        "does": "Gerçek ve sanal pozisyonları para birimine göre ayırır, bekleyen kararları toplar.",
+        "example1": "Dolar portföyünde ikinci büyük pozisyonun ağırlığı %16 oldu.",
+        "example2": "Lens’teki marj kaygısı hâlâ geçerli.",
+        "reports": "İstek üzerine veya etkinleştirdiğiniz plana göre sohbette",
         "schedules": {
           "portfolio-review": {
             "when": "Cuma günleri saat 16.00’da",
             "what": "Varlıklar ve bekleyen kararlar"
           }
-        },
-        "firstChat": "Hangi portföyü incelememi istersiniz?"
+        }
       },
       "risk-manager": {
-        "name": "Risk yöneticisi",
-        "line": "Belirlediğiniz bir portföy sınırını kontrol edin ve nelerin ölçülemediğini görün.",
-        "watches": "Seçtiğiniz portföy ve sınırlar",
-        "does": "Belirttiğiniz birim ve kapsamla seçili portföyde sınırınızı kontrol eder. Sonuca varmayı engelleyen eksik fiyat veya para birimlerini belirler. Varlıklarınızı gizli tutar ve pozisyonları değiştirmez.",
-        "reports": "İstediğinizde veya bağlı bir portföy olayından sonra burada",
-        "needsSetup": "Yeni varlıklar için Portföy’de Bota ata’yı seçin. İlk canlı eşitlemeden sonra Loupist açıkken yeni bir pozisyon botu uyandırabilir. Olay miktar veya değer içermez.",
-        "example1": "Sınırınız USD portföyünün en fazla %10’unun tek bir şirkette olması.",
-        "example2": "İki pozisyonun fiyatı yok. Yüzdeyi henüz doğrulayamıyorum.",
-        "firstChat": "Hangi portföy için hangi limiti kontrol edeyim?"
+        "name": "Risk denetçisi",
+        "watches": "Risk sınırları",
+        "line": "Fon ve hisselerde kesişen riskleri bulun.",
+        "firstChat": "Bir sınır belirtin. Portföydeki çakışmaları inceleyeyim.",
+        "does": "Yoğunlaşmayı Kurallarım ile karşılaştırır, eksik fiyat ve fon bilgilerini gösterir.",
+        "example1": "Beş hisse ve bir fon aynı temada %62 ağırlığa ulaştı.",
+        "example2": "Sınırınız %40. Fonun payı 12 yüzde puanı.",
+        "reports": "İstek üzerine sohbette",
+        "needsSetup": "Uyarı almak için sinyalde Bota ata seçeneğini seçip Loupist’i açık tutun."
       },
       "devils-advocate": {
         "name": "Şeytanın avukatı",
-        "line": "Bir yatırım fikrini özgün kaynaklara göre sınayın.",
-        "watches": "Paylaştığınız varsayım ve kanıtlar",
-        "does": "Varsayımınızı özgün metinlerle ve varsa ilgili Lens tezi ve World kanıtlarıyla karşılaştırır. Bulduğu en güçlü karşı kanıttan alıntı yapar. Yanıtsız soruları çelişkilerden ayırır.",
-        "reports": "İstediğinizde veya bir grup sohbetinde bu bottan bahsettiğinizde burada",
-        "example1": "Notunuzda siparişlerin iki katına çıktığı yazıyor. Açıklamada ise bilgi taleplerinin iki katına çıktığı belirtiliyor.",
-        "example2": "Şirket sipariş sayısını açıklamadığından iddia henüz doğrulanmadı.",
-        "firstChat": "Hangi yatırım tezini veya varsayımını sorgulamamı istersiniz?"
+        "watches": "Yatırım varsayımları",
+        "line": "Yatırım tezinizi çürütebilecek kanıtları bulun.",
+        "firstChat": "Tezinizi paylaşın. İlk kaynakları inceleyip tezi gözden geçirmek için üç koşul belirleyeyim.",
+        "does": "Varsayımları Kurallarım ile karşılaştırır, çelişkileri ve açık soruları Lens’te ayırır.",
+        "example1": "Bilgi talepleri iki katına çıktı. Bekleyen siparişler yalnızca %6 arttı.",
+        "example2": "Tezi yeniden değerlendirmek için üç koşulu Lens’e ekledim.",
+        "reports": "İstek üzerine sohbette"
       },
       "firstQuestion": "İlk soru",
-      "eventUpdates": "İsteğe bağlı uyarılar"
+      "eventUpdates": "İsteğe bağlı uyarılar",
+      "firstMission": "İlk görev",
+      "morning-brief": {
+        "name": "Sabah piyasa özeti",
+        "watches": "Gece hareketleri",
+        "line": "Portföyünüzü etkileyen gelişmeleri bir dakikada okuyun.",
+        "firstChat": "Üç hisse kodu yazın veya bugünkü özet için takip listenizi kullanmamı isteyin.",
+        "does": "Fiyatları, bildirimleri ve günün takvimini pozisyonlara, grafiklere ve Lens sayfalarına bağlar.",
+        "example1": "Açılış öncesi USD/KRW %0,8 yükseldi. İki çip üreticisi beklentilerini güncelledi.",
+        "example2": "Listenizdeki bir şirket bu akşam bilanço açıklıyor.",
+        "reports": "İstek üzerine veya etkinleştirdiğiniz plana göre sohbette",
+        "schedules": {
+          "premarket-brief": {
+            "when": "Hafta içi 07.30’da",
+            "what": "Bir dakikalık kişisel piyasa özeti"
+          }
+        }
+      },
+      "quant-lab": {
+        "name": "Nicel analiz ve geriye dönük test",
+        "watches": "Strateji testleri",
+        "line": "Kuralınızı maliyetler sonrası yeni verilerle sınayın.",
+        "firstChat": "Kuralınızı anlatın. Maliyetleri ve ayrı bir dönemi içeren bir test tasarlayayım.",
+        "does": "Veri, maliyet ve dönemleri Lens’e kaydeder, gelecek bilgisi kullanılıp kullanılmadığını denetler.",
+        "example1": "15 baz puan maliyetle Sharpe oranı örneklem dışında 1,31’den 0,64’e düştü.",
+        "example2": "İşlem kaydı maliyetlerin etkisini gösteriyor.",
+        "reports": "İstek üzerine sohbette",
+        "needsSetup": "Düzenli taramayı başlatmadan önce Kodum bölümünde taslağı inceleyin."
+      }
     },
     "new": {
       "fromTemplate": "Şablon",
@@ -31244,7 +31273,7 @@
       "pasteHint": "{{shortcut}} ile görsel yapıştırın",
       "changePicture": "Resmi değiştir",
       "parts": {
-        "olderHost": "Beceri ve zamanlama eklemek için {{host}} üzerindeki Orca’yı güncelleyin",
+        "olderHost": "Beceri ve zamanlama eklemek için {{host}} üzerindeki Loupist’i güncelleyin",
         "skillsKept_one": "{{kept}}/{{count}} beceri",
         "skillsKept_other": "{{kept}}/{{count}} beceri",
         "skills_one": "{{count}} beceri",
@@ -31475,7 +31504,6 @@
       "signInExpired": "Oturum açma süresi doldu.",
       "startupFailedTag": "Başarısız",
       "unknownEventRelay": "Bu ana makine olay aktarma durumunu bildirmedi. Gelen webhook’lar ve Slack, Discord, GitHub ve Linear olayları için kurulum kullanılamıyor.",
-      "noEventRelay": "Bu ana makinede gelen webhook’lar veya Slack, Discord, GitHub ve Linear olayları için aktarıcı yok. Doğrudan araçlar botun ajanına ve ana makinesine bağlıdır.",
       "setupUnavailable": "Bu ana makinede kurulum kullanılamıyor",
       "hostRelayUnavailable": "Bu ana makinede olay aktarıcısı kullanılamıyor",
       "hostRelayUnknown": "Bu ana makinede olay aktarıcısının durumu bilinmiyor"
@@ -34076,7 +34104,33 @@
         "status-brief": "Nelerin değiştiğini, hangi işlerin ilerleyemediğini ve neyin karar beklediğini on satırdan kısa bir özette anlatın.",
         "spec-format": "Tek sayfalık teknik tanım: sorun, karar, kapsam ve açık sorular.",
         "incident-timeline": "Gelişmeleri saatleriyle kaydedin, ardından kişileri suçlamadan süreci açıklayan bir rapor taslağı hazırlayın.",
-        "workspace-hygiene": "Bir çalışma alanının tamamlandığı veya terk edildiği nasıl anlaşılır ve kaldırılmadan önce neler kontrol edilir?"
+        "workspace-hygiene": "Bir çalışma alanının tamamlandığı veya terk edildiği nasıl anlaşılır ve kaldırılmadan önce neler kontrol edilir?",
+        "earnings-filing-diff": "Dönemleri ve dipnotları kontrol eder, verileri World’e kaydeder ve değişiklikleri Lens’te belgeler.",
+        "red-team-kill-switch": "Varsayımları Kurallarım ile karşılaştırır, çelişkileri ve açık soruları Lens’te ayırır.",
+        "morning-desk-brief": "Fiyatları, bildirimleri ve günün takvimini pozisyonlara, grafiklere ve Lens sayfalarına bağlar.",
+        "thesis-and-forecasts": "Önemli tarihleri Lens’te izler ve sonuçları ilk tahminle karşılaştırır.",
+        "supply-chain-graph": "World’de tedarikçilerle müşterileri eşleştirir ve Lens’te aynı dönem ve tanımları karşılaştırır.",
+        "macro-revision-watch": "Resmî verileri tarihe göre World’e kaydeder ve ilgili pozisyonları Lens’e bağlar.",
+        "chart-script-lab": "Kapanan mumların fiyatı, hacmi ve zaman aralığıyla sinyalleri doğrular.",
+        "crypto-venue-onchain": "Saat ve para birimlerini eşleştirir, eski fiyatları işaretler ve protokol likiditesini izler.",
+        "watchlist-signal-scout": "Kurallarınıza göre eşleşmeleri, elenenleri ve eski fiyatları ayırır.",
+        "portfolio-thesis-review": "Gerçek ve sanal pozisyonları para birimine göre ayırır, bekleyen kararları toplar.",
+        "risk-exposure-xray": "Yoğunlaşmayı Kurallarım ile karşılaştırır, eksik fiyat ve fon bilgilerini gösterir.",
+        "quant-rule-test": "Veri, maliyet ve dönemleri Lens’e kaydeder, gelecek bilgisi kullanılıp kullanılmadığını denetler."
+      },
+      "names": {
+        "earnings-filing-diff": "Sonuçlar ve beklentiler",
+        "red-team-kill-switch": "Yatırım varsayımları",
+        "morning-desk-brief": "Gece hareketleri",
+        "thesis-and-forecasts": "Taahhütler ve hedefler",
+        "supply-chain-graph": "Tedarikçiler ve rakipler",
+        "macro-revision-watch": "Faiz, enflasyon ve döviz",
+        "chart-script-lab": "Fiyat seviyeleri ve sinyaller",
+        "crypto-venue-onchain": "Borsa fiyatları ve likidite",
+        "watchlist-signal-scout": "Takip listesi filtreleri",
+        "portfolio-thesis-review": "Pozisyonlar ve yatırım tezleri",
+        "risk-exposure-xray": "Risk sınırları",
+        "quant-rule-test": "Strateji testleri"
       }
     },
     "teamShare": {
@@ -34629,6 +34683,43 @@
     "chatAgentSwitch": {
       "thisChatOnly": "Yalnızca bu sohbet",
       "defaultStays": "{{name}} için varsayılan ajan {{agent}} olarak kalır. Değiştirmek için Ana sohbette geçiş yapın."
+    },
+    "desk": {
+      "us": "Küresel / ABD",
+      "korea": "Kore",
+      "crypto": "Kripto",
+      "public": "Açık veriler",
+      "optional": "İsteğe bağlı kaynaklar",
+      "accounts": "Hesaplar ve aracı kurumlar · Salt okunur · İsteğe bağlı",
+      "later": "Sonra ekle",
+      "hint": "Botun uygulamalarından istediğiniz zaman kaynak ekleyebilirsiniz.",
+      "sources": "Veri kaynakları",
+      "filings": "Bildirimler",
+      "market": "Piyasa verileri",
+      "macro": "Ekonomik veriler",
+      "broker": "Hesaplar",
+      "rules": "Kurallarım",
+      "needs": "İlginiz gerekiyor",
+      "watch": "Takip listesi",
+      "portfolio": "Portföy",
+      "code": "Kodum",
+      "chart": "Grafik",
+      "free": "Anahtar gerekmez",
+      "pairs": "Birlikte çalışabileceği botlar",
+      "title": "Hazır ekipler",
+      "count": "{{number}} bot",
+      "reuse": "Mevcut özel botlar kullanılır. Aracı kurum bağlantısı eklenmez.",
+      "project": "Ekip oluşturmak için yerel bir proje açın.",
+      "creating": "Ekip hazırlanıyor…",
+      "create": "Ekip ve ortak oda oluştur",
+      "equityName": "Hisse araştırma ekibi",
+      "equityLine": "Açılıştan önce sonuçları ve tezleri inceleyin.",
+      "activeName": "İşlem ve nicel analiz masası",
+      "activeLine": "Sinyalleri geçmiş fiyatlarla sınayın.",
+      "digitalName": "7/24 kripto masası",
+      "digitalLine": "Borsa, likidite ve riskleri karşılaştırın.",
+      "committeeName": "Yatırım komitesi",
+      "committeeLine": "Pozisyonları, riskleri ve takvimi inceleyin."
     }
   },
   "plugins": {

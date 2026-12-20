@@ -31,16 +31,14 @@ import { openCreatedBot } from './bot-create-open'
 import { NewBotPictureButton } from './NewBotPictureButton'
 import { useNewBotHostLooks, useNewBotPicture } from './use-new-bot-picture'
 import { followedByPicture, useNewBotDialogPicture } from './use-new-bot-generate-face'
+import { useNewBotTemplate } from './templates/use-template-sources'
 import { useNewBotAgentMenu } from './use-bot-agent-choices'
 import { useBotOfferHostChoice } from './use-bot-offer-host-choice'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host/execution-host'
 import { useBotAgentSetup } from './use-bot-agent-setup'
 import { botAgentChoices } from '../../../../shared/bots/bot-agent-choices'
 import { proposalCreateParams } from '../../../../shared/bots/bot-proposal'
-import { BOTS_TEMPLATES_RUNTIME_CAPABILITY } from '../../../../shared/bot-runtime-capabilities'
-import { useBotHostHas } from '@/lib/bot-host-status'
 import { DEFAULT_BOT_AVATAR_COLOR } from '../../../../shared/bots/bot-avatar-color'
-import { botTemplate, type BotTemplateSkill } from '../../../../shared/bots/bot-templates'
 import { botTemplateWord } from '../../../../shared/bots/bot-template-text'
 import { NewBotTemplateParts } from './NewBotTemplateParts'
 import { NewBotProposalFields, NewBotTakesOver } from './NewBotProposalFields'
@@ -133,13 +131,6 @@ export function NewBotDialog({
     'activeModal',
     (activeModal) => activeModal === 'bot-templates'
   )
-  // From a template: what it comes with, its skills kept unless switched off; an older host takes the seed only.
-  const template = botTemplate(proposal?.templateId)
-  const templatePackages = useBotHostHas(hostId, BOTS_TEMPLATES_RUNTIME_CAPABILITY)
-  const [kept, setKept] = useState<ReadonlySet<BotTemplateSkill>>(
-    () => new Set(template?.skills ?? [])
-  )
-
   const projectField = useNewBotProjectField(
     hostId,
     initialProjectId,
@@ -148,6 +139,11 @@ export function NewBotDialog({
     !fromShare && !offerAcceptance && hostId === LOCAL_EXECUTION_HOST_ID
   )
 
+  const { template, templatePackages, kept, sources, toggleSkill } = useNewBotTemplate(
+    proposal?.templateId,
+    hostId,
+    projectField.projectId
+  )
   const hasUnsavedFormDraft = hasUnsavedNewBotDraft(
     {
       typedName,
@@ -156,6 +152,7 @@ export function NewBotDialog({
         picture.dirty ||
         agentSetup.dirty ||
         projectField.dirty ||
+        sources.dirty ||
         Boolean(hostChoice.dirty) ||
         intake.reading,
       skills: kept
@@ -169,6 +166,7 @@ export function NewBotDialog({
     setName(fromShare ? null : (proposal?.name ?? ''))
     setAddHostMode(null)
     projectField.reset()
+    sources.reset()
     setDraft(draftOf(proposal, initialPurpose))
     agentSetup.reset()
     picture.reset()
@@ -230,6 +228,7 @@ export function NewBotDialog({
                   {
                     templatePackages,
                     skills: [...kept],
+                    connectorIds: sources.connectorIds,
                     templateNameShown: template ? botTemplateWord(template, 'name', t) : undefined
                   }
                 )
@@ -384,11 +383,10 @@ export function NewBotDialog({
               <NewBotTemplateParts
                 template={template}
                 packages={templatePackages}
+                sources={sources}
                 hostLabel={submitted && blocked ? undefined : label}
                 kept={kept}
-                onKeptChange={(skill, on) =>
-                  setKept(new Set(on ? [...kept, skill] : [...kept].filter((s) => s !== skill)))
-                }
+                onKeptChange={toggleSkill}
               />
             ) : proposal ? (
               <div className="border-t border-border pt-4">

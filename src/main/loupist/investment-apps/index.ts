@@ -83,6 +83,7 @@ export const investmentTools: BotManagedToolProvider = {
           readOnlyConfig: true,
           meta: {
             name: c.app.name,
+            kind: c.app.kind,
             detail: c.app.url ?? c.app.docs,
             auth:
               c.app.auth === 'broker'

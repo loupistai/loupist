@@ -209,7 +209,7 @@ describe('an edited tool', () => {
     expect(readBotToolOAuth(folder, id)?.record.tokens).toEqual(tokens)
   })
 
-  it('keeps its Orca sign-in when a save adding a header row is refused', async () => {
+  it('preserves OAuth tokens when rejecting a manual header on a managed sign-in', async () => {
     const { folder, home, id, tokens } = await signedInNotion()
     const { version } = await readBotToolDetails(folder, 'notion')
 
@@ -220,7 +220,7 @@ describe('an edited tool', () => {
         transport: 'http',
         headers: [{ key: 'x-extra', value: 'one' }]
       })
-    ).rejects.toThrow('Orca signs in to this tool')
+    ).rejects.toMatchObject({ data: { botFailure: { code: 'toolSignInManaged' } } })
 
     const [after] = await readBotToolServers(folder)
     expect(after && 'credential' in after ? after.credential : null).toBe(id)

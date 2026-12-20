@@ -31973,135 +31973,164 @@
       },
       "teamTitle": "Constituez votre équipe d’investissement",
       "fundamental-analyst": {
-        "name": "Analyste fondamental",
-        "line": "Comparez les résultats d’une entreprise à ses propres prévisions.",
-        "watches": "Les rapports d’entreprise et les questions de votre choix",
-        "does": "Part d’un chiffre tiré d’un rapport daté. Vérifie la prévision comparable dans World si elle existe, cite les deux sources et signale tout écart de période, de devise ou de périmètre. Demande le rapport manquant si nécessaire.",
-        "reports": "Ici, sur demande, avec des liens vers les chiffres",
-        "example1": "L’entreprise a expédié 1,9 million d’unités, dépassant son objectif révisé de 1,8 million.",
-        "example2": "Les deux chiffres couvrent le même exercice. Aucun ne mesure les ventes aux consommateurs.",
-        "firstChat": "Quelle entreprise vous intéresse et quel résultat dois-je comparer à ses prévisions ?"
+        "name": "Décryptage des résultats et publications",
+        "watches": "Résultats et prévisions",
+        "line": "Repérez une révision des objectifs dans les notes annexes.",
+        "firstChat": "Donnez-moi un titre ou un rapport. Je comparerai les résultats aux prévisions précédentes dans Lens.",
+        "does": "Vérifie les périodes et les annexes, enregistre les chiffres dans World et cite les changements dans Lens.",
+        "example1": "Les ventes dépassent de 3 % les prévisions, mais la direction abaisse son objectif de marge de 140 points de base.",
+        "example2": "La note dans Lens précise quels coûts ont évolué.",
+        "reports": "Dans le chat sur demande",
+        "needsSetup": "Pour les alertes, choisissez Attribuer au bot sur le signal et laissez Loupist ouvert."
       },
       "company-tracker": {
-        "name": "Suivi d’entreprise",
-        "line": "Suivez un engagement de l’entreprise de l’annonce initiale au résultat.",
-        "watches": "La déclaration d’entreprise que vous choisissez et les signaux que vous connectez",
-        "does": "Conserve ensemble l’affirmation initiale, sa date et sa source dans un élément en cours. Confronte les nouvelles preuves à cette affirmation et fournit des liens vers les changements. Laisse la question ouverte si les preuves ne permettent pas de conclure.",
-        "reports": "Ici, sur demande ou lorsqu’une mise à jour liée modifie la réponse",
-        "needsSetup": "Collez une déclaration pour commencer. Pour le suivi, choisissez Attribuer au bot lors d’un enregistrement public dans World ou sur un contrôle Lens. Loupist doit être ouvert. Le signal seul ne contient pas le texte source.",
-        "example1": "Les premières livraisons ont été reportées de septembre à novembre.",
-        "example2": "L’ouverture de l’usine reste prévue en septembre. Comme votre question portait sur les livraisons, j’ai distingué les deux dates.",
-        "firstChat": "Quelle annonce ou quel engagement d’une entreprise souhaitez-vous suivre ?"
+        "name": "Suivi des thèses et catalyseurs",
+        "watches": "Engagements et échéances",
+        "line": "Vérifiez quand une entreprise tient ses engagements.",
+        "firstChat": "Indiquez un engagement. Je créerai un calendrier et un historique des prévisions dans Lens.",
+        "does": "Suit les échéances dans Lens et compare le résultat à la prévision initiale.",
+        "example1": "La première livraison passe de septembre à novembre, puis au premier trimestre.",
+        "example2": "L’usine ouvre toujours en septembre. Deux échéances sur trois sont respectées.",
+        "reports": "Dans le chat sur demande",
+        "needsSetup": "Pour les alertes, choisissez Attribuer au bot sur le signal et laissez Loupist ouvert."
       },
       "macro-strategist": {
-        "name": "Stratégiste macroéconomique",
-        "line": "Repérez les changements dans une publication économique, révisions comprises.",
-        "watches": "L’économie et les séries de données de votre choix",
-        "does": "Indique la dernière date de publication vérifiée et la période de référence. Utilise les chiffres de World lorsqu’ils sont disponibles pour distinguer une nouvelle valeur d’une révision. Fournit un lien vers l’organisme de publication et signale les données manquantes ou obsolètes.",
-        "reports": "Ici, sur demande ou dans un point facultatif le lundi",
-        "example1": "La dernière publication sur l’emploi fait état de 90 000 créations de postes en mai.",
-        "example2": "Elle révise aussi à la baisse de 20 000 le gain d’avril. Ces deux changements concernent des mois différents.",
+        "name": "Stratège macro et liquidité",
+        "watches": "Taux, inflation et devises",
+        "line": "Évaluez l’effet des révisions économiques sur vos positions.",
+        "firstChat": "Choisissez un indicateur. Je distinguerai la dernière valeur des révisions et consulterai votre liste.",
+        "does": "Date les publications officielles dans World et relie les positions concernées dans Lens.",
+        "example1": "En mai, 90 000 emplois ont été créés. Les révisions en retranchent 48 000 à mars et avril.",
+        "example2": "Deux sociétés sensibles aux taux publient leurs résultats cette semaine.",
+        "reports": "Dans le chat sur demande ou selon le calendrier activé",
         "schedules": {
           "macro-brief": {
             "when": "Le lundi à 8 h",
             "what": "Nouvelles données et révisions"
           }
-        },
-        "firstChat": "Quelle publication économique souhaitez-vous suivre et qui en est l’auteur ?"
+        }
       },
       "industry-analyst": {
-        "name": "Analyste sectoriel",
-        "line": "Vérifiez si les déclarations des clients, fournisseurs et concurrents concordent.",
-        "watches": "Le secteur et les entreprises de votre choix",
-        "does": "Compare deux déclarations datées. Utilise les liens documentés dans World et les entreprises comparables de Lens lorsqu’ils sont disponibles. Indique les points d’accord, les écarts de définition et les liens qui restent à vérifier.",
-        "reports": "Ici, sur demande, avec une source par entreprise",
-        "example1": "Le fournisseur a signalé une hausse des commandes. Son client a annoncé des livraisons stables.",
-        "example2": "Le fournisseur compte les commandes pour l’année prochaine. Le client compte les équipements reçus ce trimestre.",
-        "firstChat": "Quelles tendances du secteur ou quelles entreprises souhaitez-vous comparer ?"
+        "name": "Cartographie sectorielle",
+        "watches": "Fournisseurs et concurrents",
+        "line": "Repérez les divergences entre fournisseurs et clients.",
+        "firstChat": "Citez un secteur ou deux entreprises. Je tracerai leurs liens dans World et les comparerai dans Lens.",
+        "does": "Relie clients et fournisseurs dans World et compare à périmètre et période identiques dans Lens.",
+        "example1": "Les commandes gagnent 28 %, mais les clients prévoient des livraisons stables ce trimestre.",
+        "example2": "Les nouvelles commandes concernent l’an prochain. J’ai relié les deux rapports dans World.",
+        "reports": "Dans le chat sur demande"
       },
       "technical-analyst": {
-        "name": "Analyste technique",
-        "line": "Examinez la bougie qui a déclenché le signal du graphique.",
-        "watches": "Le graphique, l’intervalle et les conditions que vous indiquez",
-        "does": "Repère la plage sélectionnée dans Graphiques et fournit un lien vers celle-ci. Indique l’heure de la barre, l’intervalle et les valeurs disponibles pour votre condition. Demande le graphique ou la règle si le signal ne les identifie pas.",
-        "reports": "Ici, sur demande ou lorsqu’un signal connecté se déclenche à la clôture d’une barre",
-        "needsSetup": "Pour les alertes, choisissez Attribuer au bot sur une sortie de script de graphique et appliquez les paramètres de l’indicateur. Le signal est évalué à la clôture de la barre tant que Loupist est ouvert.",
-        "example1": "La bougie d’une heure a atteint 102, mais a clôturé à 99.",
-        "example2": "Votre condition exigeait une clôture au-dessus de 100. Cette bougie ne la remplissait pas.",
-        "firstChat": "Quel signal dois-je vérifier, sur quel graphique et à quel intervalle ?"
+        "name": "Labo des graphiques et signaux",
+        "watches": "Seuils de prix et signaux",
+        "line": "Transformez une idée en signal vérifiable à la clôture.",
+        "firstChat": "Indiquez un symbole et une condition. Je vérifierai le graphique et vous aiderai à tester un Chart Script.",
+        "does": "Vérifie les signaux sur les bougies clôturées avec les prix, volumes et intervalles exacts.",
+        "example1": "La clôture dépasse le seuil de 2,4 % avec un volume égal à 1,8 fois la moyenne.",
+        "example2": "La bougie précédente ne l’avait franchi qu’en séance.",
+        "reports": "Dans le chat sur demande",
+        "needsSetup": "Pour les alertes, choisissez Attribuer au bot sur le signal et laissez Loupist ouvert."
       },
       "crypto-analyst": {
-        "name": "Analyste crypto",
-        "line": "Vérifiez une variation de cours sur la paire et la plateforme crypto que vous suivez.",
-        "watches": "La paire et la plateforme choisies dans Liste de suivi ou Graphiques",
-        "does": "Identifie le marché et la devise de cotation avant de comparer les cours horodatés. Utilise l’intervalle de votre choix et fournit un lien vers le graphique correspondant. Signale les cotations obsolètes ou une différence de plateforme.",
-        "reports": "Ici, sur demande ou dans un point quotidien facultatif, week-end compris",
-        "example1": "Votre graphique BTC/EUR indique une hausse de 2 % sur les dernières 24 heures.",
-        "example2": "La deuxième cotation concerne BTC/USD sur une autre plateforme. Je l’ai traitée séparément.",
+        "name": "Bureau crypto et données de chaîne",
+        "watches": "Cours et liquidité",
+        "line": "Comparez écarts entre plateformes et activité sur la chaîne.",
+        "firstChat": "Indiquez une paire et deux plateformes. Je comparerai les cours au même instant.",
+        "does": "Aligne les heures et les devises, signale les cours périmés et suit la liquidité du protocole.",
+        "example1": "Après conversion, la prime coréenne du BTC atteint 3,4 %.",
+        "example2": "Les dépôts reculent de 9 % cette semaine tandis que le jeton gagne 14 %.",
+        "reports": "Dans le chat sur demande ou selon le calendrier activé",
         "schedules": {
           "pair-update": {
             "when": "Tous les jours à 9 h",
             "what": "Point sur la paire crypto"
           }
-        },
-        "firstChat": "Quelle paire, quelle plateforme d’échange et quel intervalle dois-je utiliser ?"
+        }
       },
       "opportunity-scout": {
-        "name": "Détecteur d’opportunités",
-        "line": "Repérez les titres de votre liste de suivi qui répondent à votre critère.",
-        "watches": "La liste de suivi choisie et les événements que vous connectez dans Mon code",
-        "does": "Vérifie les données disponibles dans Liste de suivi et Graphiques à l’aide de votre règle. Relie chaque résultat à l’observation qui le justifie. Distingue les données manquantes des conditions non remplies et vérifie tout signal externe avant de signaler une correspondance.",
-        "reports": "Ici, sur demande, lors d’une analyse facultative en semaine ou à la réception d’un événement lié",
-        "needsSetup": "Pour les événements, choisissez Attribuer au bot dans Liste de suivi pour les nouveaux titres ou dans Mon code pour un programme que vous exécutez. Gardez Loupist ouvert. La connexion d’un programme ne le lance pas.",
-        "example1": "Deux de vos 12 actions ont clôturé dans la plage fixée.",
-        "example2": "Une action affiche toujours le cours de vendredi. Je n’ai donc pu en vérifier que 11.",
+        "name": "Détection des opportunités",
+        "watches": "Filtres de suivi",
+        "line": "Découvrez quels titres répondent à vos critères et pourquoi.",
+        "firstChat": "Donnez un critère. Je parcourrai votre liste et joindrai chaque graphique pertinent.",
+        "does": "Distingue les titres retenus, les exclusions et les cours périmés selon vos règles.",
+        "example1": "Deux titres sur 14 dépassent votre marge minimale et clôturent à moins de 4 % du support.",
+        "example2": "Un cours est trop ancien. Le titre reste à vérifier.",
+        "reports": "Dans le chat sur demande ou selon le calendrier activé",
+        "needsSetup": "Pour les alertes, choisissez Attribuer au bot sur le signal et laissez Loupist ouvert.",
         "schedules": {
           "watchlist-scan": {
             "when": "Du lundi au vendredi à 9 h",
             "what": "Correspondances dans la liste de suivi"
           }
-        },
-        "firstChat": "Quel critère dois-je rechercher dans votre liste de suivi ?"
+        }
       },
       "portfolio-manager": {
         "name": "Gestionnaire de portefeuille",
-        "line": "Regroupez vos positions et les questions en suspens de l’équipe dans une même synthèse.",
-        "watches": "Le portefeuille choisi et les nouvelles de l’équipe que vous partagez",
-        "does": "Fournit un lien vers le portefeuille sélectionné, distingue les positions réelles des positions simulées et sépare les totaux par devise. Signale les valorisations manquantes et résume les décisions en attente d’après vos informations. Garde vos positions privées sauf demande de partage de votre part. Ne passe jamais d’ordres.",
-        "reports": "Ici, sur demande ou lors d’une revue facultative le vendredi",
-        "example1": "Sept des huit positions de votre portefeuille simulé sont valorisées.",
-        "example2": "Il manque le cours d’une position en EUR. Le total en USD est complet.",
+        "watches": "Positions et thèses",
+        "line": "Vérifiez si la thèse justifie le poids accru d’une position.",
+        "firstChat": "Choisissez un portefeuille ou collez vos positions. Je comparerai les poids aux notes Lens.",
+        "does": "Distingue positions réelles et simulées par devise et recense les décisions en attente.",
+        "example1": "Votre deuxième ligne atteint 16 % du portefeuille en dollars.",
+        "example2": "La question de la marge reste ouverte dans Lens.",
+        "reports": "Dans le chat sur demande ou selon le calendrier activé",
         "schedules": {
           "portfolio-review": {
             "when": "Le vendredi à 16 h",
             "what": "Positions et décisions en attente"
           }
-        },
-        "firstChat": "Quel portefeuille souhaitez-vous que j’examine ?"
+        }
       },
       "risk-manager": {
-        "name": "Gestionnaire des risques",
-        "line": "Vérifiez une limite de portefeuille de votre choix et repérez ce qui n’a pas pu être mesuré.",
-        "watches": "Le portefeuille et les limites de votre choix",
-        "does": "Vérifie votre limite pour le portefeuille sélectionné selon les unités et le périmètre précisés. Identifie les cours ou devises manquants qui empêchent de conclure. Préserve la confidentialité de vos avoirs et ne modifie pas les positions.",
-        "reports": "Ici, sur demande ou après un événement lié au portefeuille",
-        "needsSetup": "Pour les nouvelles positions, choisissez Attribuer au bot dans Portefeuille. Après la synchronisation initiale en direct, une nouvelle position peut réveiller le bot tant que Loupist est ouvert. L’événement ne contient aucune quantité ni valeur.",
-        "example1": "Votre limite est de 10 % du portefeuille en USD pour une même entreprise.",
-        "example2": "Deux positions n’ont pas de cours. Je ne peux pas encore vérifier le pourcentage.",
-        "firstChat": "Quelle limite dois-je vérifier et pour quel portefeuille ?"
+        "name": "Contrôle des risques",
+        "watches": "Plafonds d’exposition",
+        "line": "Repérez les risques communs aux fonds et aux actions.",
+        "firstChat": "Fixez une limite. Je vérifierai les recoupements dans votre portefeuille.",
+        "does": "Compare la concentration à Mes règles et signale les prix ou compositions manquants.",
+        "example1": "Cinq actions et un fonds représentent 62 % sur le même thème.",
+        "example2": "Votre plafond est de 40 %. Le fonds représente 12 points de pourcentage.",
+        "reports": "Dans le chat sur demande",
+        "needsSetup": "Pour les alertes, choisissez Attribuer au bot sur le signal et laissez Loupist ouvert."
       },
       "devils-advocate": {
         "name": "Avocat du diable",
-        "line": "Confrontez une idée d’investissement aux sources originales.",
-        "watches": "L’hypothèse et les preuves que vous partagez",
-        "does": "Confronte votre hypothèse aux passages originaux et, si possible, à la thèse Lens et aux preuves World pertinentes. Cite les éléments contradictoires les plus probants et distingue les questions sans réponse des contradictions.",
-        "reports": "Ici, sur demande ou lorsque vous mentionnez ce bot dans une discussion de groupe",
-        "example1": "Votre note indique que les commandes ont doublé. Le communiqué indique que les demandes de renseignements ont doublé.",
-        "example2": "L’entreprise n’a pas précisé le nombre de commandes. L’affirmation reste donc à vérifier.",
-        "firstChat": "Quelle thèse d’investissement ou quelle hypothèse souhaitez-vous que je remette en question ?"
+        "watches": "Hypothèses d’investissement",
+        "line": "Cherchez les faits susceptibles d’invalider votre thèse.",
+        "firstChat": "Exposez votre thèse. Je vérifierai les sources d’origine et dégagerai trois motifs de réexamen.",
+        "does": "Confronte les hypothèses à Mes règles et distingue contradictions et inconnues dans Lens.",
+        "example1": "Les demandes ont doublé. Le carnet de commandes n’a progressé que de 6 %.",
+        "example2": "J’ai consigné dans Lens trois conditions de réexamen.",
+        "reports": "Dans le chat sur demande"
       },
       "firstQuestion": "Première question",
-      "eventUpdates": "Alertes facultatives"
+      "eventUpdates": "Alertes facultatives",
+      "firstMission": "Première mission",
+      "morning-brief": {
+        "name": "Briefing du matin",
+        "watches": "Variations de la nuit",
+        "line": "Faites le point sur vos positions en une minute.",
+        "firstChat": "Indiquez trois titres ou demandez-moi de reprendre votre liste de suivi pour ce matin.",
+        "does": "Relie mouvements, publications et événements du jour aux positions, graphiques et pages Lens.",
+        "example1": "Avant l’ouverture, l’USD/KRW gagne 0,8 % et deux fabricants de puces révisent leurs objectifs.",
+        "example2": "Une société de votre liste publie ses résultats ce soir.",
+        "reports": "Dans le chat sur demande ou selon le calendrier activé",
+        "schedules": {
+          "premarket-brief": {
+            "when": "En semaine à 7 h 30",
+            "what": "Votre point marché en une minute"
+          }
+        }
+      },
+      "quant-lab": {
+        "name": "Labo quantitatif et tests historiques",
+        "watches": "Tests de stratégies",
+        "line": "Évaluez votre règle hors échantillon, frais déduits.",
+        "firstChat": "Décrivez votre règle. Je préparerai un test reproductible avec frais et période distincte.",
+        "does": "Consigne données, frais et périodes dans Lens et vérifie l’absence de biais d’anticipation.",
+        "example1": "Avec 15 points de base de frais, le ratio de Sharpe chute de 1,31 à 0,64 hors échantillon.",
+        "example2": "Le journal des opérations montre l’effet des frais.",
+        "reports": "Dans le chat sur demande",
+        "needsSetup": "Vérifiez le brouillon dans Mon code avant de lancer une analyse périodique."
+      }
     },
     "options": {
       "title": "Options des bots",
@@ -32187,7 +32216,7 @@
         "updateOrca": "Mettre Orca à jour"
       },
       "parts": {
-        "olderHost": "{{host}} a besoin d’une mise à jour d’Orca pour ajouter des skills et des planifications",
+        "olderHost": "{{host}} a besoin d’une mise à jour de Loupist pour ajouter des skills et des planifications",
         "skillsKept_one": "{{kept}}/{{count}} skill",
         "skillsKept_other": "{{kept}}/{{count}} skills",
         "skillsKept_many": "{{kept}}/{{count}} skills",
@@ -32539,7 +32568,6 @@
       "back": "Retour",
       "startupFailedTag": "Échec",
       "unknownEventRelay": "Cet hôte n’a pas communiqué l’état de son relais d’événements. La configuration des webhooks entrants et des événements Slack, Discord, GitHub et Linear est indisponible.",
-      "noEventRelay": "Cet hôte ne dispose pas de relais pour les webhooks entrants ni pour les événements Slack, Discord, GitHub et Linear. Les outils directs dépendent de l’agent du bot et de l’hôte.",
       "setupUnavailable": "Configuration indisponible sur cet hôte",
       "hostRelayUnavailable": "Relais d’événements indisponible sur cet hôte",
       "hostRelayUnknown": "État du relais d’événements inconnu sur cet hôte"
@@ -34896,7 +34924,33 @@
         "status-brief": "Changements, blocages et décisions à prendre : un résumé en moins de dix lignes.",
         "spec-format": "Une spécification d’une page : problème, décision, périmètre et questions ouvertes.",
         "incident-timeline": "Tenez une chronologie horodatée, puis rédigez un compte rendu sans chercher de coupable.",
-        "workspace-hygiene": "Comment reconnaître un espace de travail terminé ou abandonné et quoi vérifier avant de le supprimer."
+        "workspace-hygiene": "Comment reconnaître un espace de travail terminé ou abandonné et quoi vérifier avant de le supprimer.",
+        "earnings-filing-diff": "Vérifie les périodes et les annexes, enregistre les chiffres dans World et cite les changements dans Lens.",
+        "red-team-kill-switch": "Confronte les hypothèses à Mes règles et distingue contradictions et inconnues dans Lens.",
+        "morning-desk-brief": "Relie mouvements, publications et événements du jour aux positions, graphiques et pages Lens.",
+        "thesis-and-forecasts": "Suit les échéances dans Lens et compare le résultat à la prévision initiale.",
+        "supply-chain-graph": "Relie clients et fournisseurs dans World et compare à périmètre et période identiques dans Lens.",
+        "macro-revision-watch": "Date les publications officielles dans World et relie les positions concernées dans Lens.",
+        "chart-script-lab": "Vérifie les signaux sur les bougies clôturées avec les prix, volumes et intervalles exacts.",
+        "crypto-venue-onchain": "Aligne les heures et les devises, signale les cours périmés et suit la liquidité du protocole.",
+        "watchlist-signal-scout": "Distingue les titres retenus, les exclusions et les cours périmés selon vos règles.",
+        "portfolio-thesis-review": "Distingue positions réelles et simulées par devise et recense les décisions en attente.",
+        "risk-exposure-xray": "Compare la concentration à Mes règles et signale les prix ou compositions manquants.",
+        "quant-rule-test": "Consigne données, frais et périodes dans Lens et vérifie l’absence de biais d’anticipation."
+      },
+      "names": {
+        "earnings-filing-diff": "Résultats et prévisions",
+        "red-team-kill-switch": "Hypothèses d’investissement",
+        "morning-desk-brief": "Variations de la nuit",
+        "thesis-and-forecasts": "Engagements et échéances",
+        "supply-chain-graph": "Fournisseurs et concurrents",
+        "macro-revision-watch": "Taux, inflation et devises",
+        "chart-script-lab": "Seuils de prix et signaux",
+        "crypto-venue-onchain": "Cours et liquidité",
+        "watchlist-signal-scout": "Filtres de suivi",
+        "portfolio-thesis-review": "Positions et thèses",
+        "risk-exposure-xray": "Plafonds d’exposition",
+        "quant-rule-test": "Tests de stratégies"
       }
     },
     "teamShare": {
@@ -35455,6 +35509,43 @@
     "chatAgentSwitch": {
       "thisChatOnly": "Ce chat uniquement",
       "defaultStays": "L’agent par défaut de {{name}} reste {{agent}}. Changez-le dans le Home Chat pour le modifier."
+    },
+    "desk": {
+      "us": "Monde / États-Unis",
+      "korea": "Corée",
+      "crypto": "Crypto",
+      "public": "Données publiques",
+      "optional": "Sources facultatives",
+      "accounts": "Comptes et courtiers · Lecture seule · Sur demande",
+      "later": "Ajouter plus tard",
+      "hint": "Ajoutez des sources à tout moment dans les applications du bot.",
+      "sources": "Sources de données",
+      "filings": "Publications",
+      "market": "Données de marché",
+      "macro": "Données économiques",
+      "broker": "Comptes",
+      "rules": "Mes règles",
+      "needs": "À traiter",
+      "watch": "Liste de suivi",
+      "portfolio": "Portefeuille",
+      "code": "Mon code",
+      "chart": "Graphique",
+      "free": "Aucune clé requise pour commencer",
+      "pairs": "À associer avec",
+      "title": "Équipes de départ",
+      "count": "{{number}} bots",
+      "reuse": "Vos bots privés sont réutilisés. Aucun courtier n’est ajouté.",
+      "project": "Ouvrez un projet local pour créer une équipe.",
+      "creating": "Préparation de l’équipe…",
+      "create": "Créer l’équipe et le salon partagé",
+      "equityName": "Équipe actions",
+      "equityLine": "Examinez résultats et thèses avant l’ouverture.",
+      "activeName": "Trading et analyse quantitative",
+      "activeLine": "Testez les signaux sur les cours passés.",
+      "digitalName": "Bureau crypto 24 h/24",
+      "digitalLine": "Comparez plateformes, liquidité et exposition.",
+      "committeeName": "Comité d’investissement complet",
+      "committeeLine": "Revoyez positions, risques et échéances."
     }
   },
   "plugins": {

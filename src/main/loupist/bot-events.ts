@@ -67,7 +67,10 @@ export function sourceBindings(
   return {
     binding: sourceBinding(projectWide ? a.project : scope, source),
     legacy: projectWide ? sourceBinding(scope, source) : undefined,
-    origin: projectWide ? { kind, project: a.owner.id } : { kind, workspace: a.workspace }
+    origin:
+      projectWide && !a.owner.id.startsWith('[')
+        ? { kind, project: a.owner.id }
+        : { kind, workspace: a.workspace }
   }
 }
 

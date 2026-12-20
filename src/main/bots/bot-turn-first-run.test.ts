@@ -18,7 +18,11 @@ it('treats an unreadable or edited identity as owner content on the next turn', 
   expect(fresh).toBeTruthy()
   expect(owned).not.toBe(fresh)
   expect(await rules(null)).toBe(owned)
-  for (const seed of [starterSoul('Scout'), proposalSoul('Scout', { purpose: 'Review sources' })]) {
+  for (const seed of [
+    starterSoul('Scout'),
+    proposalSoul('Scout', { purpose: 'Review filings', templateId: 'fundamental-analyst' }),
+    proposalSoul('Scout', { purpose: 'Review sources' })
+  ]) {
     expect(await rules(seed)).toBe(fresh)
     expect(await rules(`${seed}\n## Notes\nKeep the original sources.\n`)).toBe(owned)
   }

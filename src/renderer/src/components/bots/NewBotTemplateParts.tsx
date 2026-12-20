@@ -1,7 +1,9 @@
 // New bot from a template: one row of chips, one per kind of part it comes with. A chip opens the parts
 // of that kind; skills switch off there. A host on an older Orca takes the instructions only, said in one line.
 import { useState } from 'react'
-import { BookOpen, Clock, Plug, Zap } from 'lucide-react'
+import { TemplateSources } from './templates/TemplateSources'
+import type { useTemplateSources } from './templates/use-template-sources'
+import { Database, BookOpen, Clock, Plug, Zap } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/class-names'
@@ -59,11 +61,13 @@ function PartsChip({
       <PopoverContent
         align="start"
         aria-label={label}
-        className="w-72 max-w-[calc(100vw-2rem)]"
+        className="w-80 max-w-[calc(100vw-2rem)]"
         collisionBoundary={boundary}
         collisionPadding={20}
       >
-        <ul className="p-1">{children}</ul>
+        <ul className="max-h-[min(26rem,var(--radix-popover-content-available-height))] overflow-y-auto p-1 scrollbar-sleek">
+          {children}
+        </ul>
       </PopoverContent>
     </Popover>
   )
@@ -104,12 +108,14 @@ function PartRow({
 
 export function NewBotTemplateParts({
   template,
+  sources,
   packages,
   hostLabel,
   kept,
   onKeptChange
 }: {
   template: BotTemplate
+  sources: ReturnType<typeof useTemplateSources>
   /** The picked computer applies template packages (`bots.templates.v2`). */
   packages: boolean
   /** Omitted when the Computer field already explains the block. */
@@ -125,7 +131,7 @@ export function NewBotTemplateParts({
     }
     const note = t(
       'bots.new.parts.olderHost',
-      '{{host}} needs an Orca update to add skills and schedules',
+      '{{host}} needs a Loupist update to add skills and schedules',
       { host: hostLabel }
     )
     return (
@@ -144,6 +150,15 @@ export function NewBotTemplateParts({
   const boundary = row?.closest('[role="dialog"]') ?? null
   return (
     <div ref={setRow} className="flex flex-wrap gap-1.5">
+      {template.connectorSlots?.length ? (
+        <PartsChip
+          icon={<Database />}
+          label={t('bots.desk.sources', 'Data sources')}
+          boundary={boundary}
+        >
+          <TemplateSources sources={sources} />
+        </PartsChip>
+      ) : null}
       {skills.length ? (
         <PartsChip
           boundary={boundary}

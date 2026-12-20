@@ -6,7 +6,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/class-names'
 import { useTranslate } from '@/i18n/use-translate'
-import type { BotTemplate } from '../../../../../shared/bots/bot-templates'
+import { resolveTemplateConnectors } from '../../../../../shared/bots/bot-template-connectors'
+import { botTemplate, type BotTemplate } from '../../../../../shared/bots/bot-templates'
 import { botTemplateWord } from '../../../../../shared/bots/bot-template-text'
 import { BotTemplateComesWith, BotTemplateComesWithHeading } from './BotTemplateComesWith'
 import { BotTemplateMascot } from './BotTemplateMascot'
@@ -23,19 +24,37 @@ export function BotTemplateNeedsSetupBadge(): React.JSX.Element {
 
 export function BotTemplateDetail({
   template,
-  onUse
+  onUse,
+  onSelect
 }: {
   template: BotTemplate
   onUse: () => void
+  onSelect: (template: BotTemplate) => void
 }): React.JSX.Element {
   const t = useTranslate()
   const [scrolled, setScrolled] = useState(false)
+  const publicFeeds = resolveTemplateConnectors(template, [], 'all')
+    .filter((row) => row.tier === 0)
+    .map((row) => row.app.name)
+  const names: Record<string, string> = {
+    filings: t('bots.desk.filings', 'Filings'),
+    market: t('bots.desk.market', 'Market data'),
+    macro: t('bots.desk.macro', 'Economic data'),
+    broker: t('bots.desk.broker', 'Accounts'),
+    crypto: t('bots.desk.crypto', 'Crypto'),
+    'My Rules': t('bots.desk.rules', 'My Rules'),
+    'Needs you': t('bots.desk.needs', 'Needs you'),
+    Watchlist: t('bots.desk.watch', 'Watchlist'),
+    Portfolio: t('bots.desk.portfolio', 'Portfolio'),
+    'My code': t('bots.desk.code', 'My code'),
+    Chart: t('bots.desk.chart', 'Chart')
+  }
   const name = botTemplateWord(template, 'name', t)
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div
         className={cn(
-          'flex shrink-0 flex-col gap-5 border-b border-transparent px-6 pt-6 pb-5',
+          'flex shrink-0 flex-col gap-3 border-b border-transparent px-6 pt-6 pb-5',
           scrolled && 'border-border'
         )}
       >
@@ -43,7 +62,7 @@ export function BotTemplateDetail({
           <BotTemplateMascot template={template} className="size-14 rounded-xl" />
           <div className="min-w-0">
             <h2 className="flex items-center gap-2 text-lg font-semibold text-foreground">
-              <span className="truncate">{name}</span>
+              <span className="break-words leading-tight">{name}</span>
               {template.needsSetup ? <BotTemplateNeedsSetupBadge /> : null}
             </h2>
             <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
@@ -61,6 +80,15 @@ export function BotTemplateDetail({
           </div>
         </div>
         <p className="text-sm text-foreground">{botTemplateWord(template, 'line', t)}</p>
+        {template.surfaces && (
+          <div className="flex flex-wrap gap-1">
+            {template.surfaces.map((surface) => (
+              <Badge variant="secondary" key={surface}>
+                {names[surface] ?? surface}
+              </Badge>
+            ))}
+          </div>
+        )}
         <Button type="button" onClick={onUse}>
           {t('bots.templates.useTemplate', 'Use template…')}
         </Button>
@@ -84,7 +112,7 @@ export function BotTemplateDetail({
           ))}
         </div>
         <section>
-          <h3 className={SECTION_TITLE}>{t('bots.templates.firstQuestion', 'First question')}</h3>
+          <h3 className={SECTION_TITLE}>{t('bots.templates.firstMission', 'First mission')}</h3>
           <p className="text-sm text-foreground">{botTemplateWord(template, 'firstChat', t)}</p>
         </section>
         {template.needsSetup ? (
@@ -98,7 +126,34 @@ export function BotTemplateDetail({
         ) && (
           <section>
             <BotTemplateComesWithHeading />
+            {template.connectorSlots && (
+              <p className="mb-1 text-xs text-muted-foreground">
+                {template.connectorSlots.map((s) => names[s]).join(' · ')} ·{' '}
+                {t('bots.desk.free', 'No keys needed to start')}
+                {publicFeeds.length > 0 && (
+                  <span className="mt-1 block">{publicFeeds.join(' · ')}</span>
+                )}
+              </p>
+            )}
             <BotTemplateComesWith template={template} />
+          </section>
+        )}
+        {template.pairsWith && (
+          <section>
+            <h3 className={SECTION_TITLE}>{t('bots.desk.pairs', 'Pairs well with')}</h3>
+            <div className="flex flex-wrap gap-1.5">
+              {template.pairsWith.map((id) => {
+                const partner = botTemplate(id)
+                return (
+                  partner && (
+                    <Button key={id} size="xs" variant="outline" onClick={() => onSelect(partner)}>
+                      <BotTemplateMascot template={partner} className="size-4 rounded" />
+                      {botTemplateWord(partner, 'name', t)}
+                    </Button>
+                  )
+                )
+              })}
+            </div>
           </section>
         )}
       </div>

@@ -121,3 +121,33 @@ export function useProjectWorkspaceCount(projectId?: string) {
     0
   )
 }
+
+export function useInvestmentProjectWorkspace(projectId?: string) {
+  return useAppStoreFieldsWhen(
+    !!projectId,
+    projectFields,
+    (state) => {
+      const active = selectActiveTabBucket(state)
+      let selected: string | undefined
+      let latest = -1
+      localWorkspaces(state, (project, workspace) => {
+        if (project !== projectId) {
+          return
+        }
+        const time =
+          active === workspace
+            ? Infinity
+            : (getWorktreeVisitTimestamp(state.lastVisitedAtByWorktreeId, {
+                id: workspace,
+                hostId: 'local'
+              }) ?? 0)
+        if (time > latest) {
+          selected = workspace
+          latest = time
+        }
+      })
+      return selected
+    },
+    undefined
+  )
+}

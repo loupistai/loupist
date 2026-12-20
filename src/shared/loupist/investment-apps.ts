@@ -16,6 +16,7 @@ export type InvestmentApp = {
   markets: readonly InvestmentMarket[]
   auth: InvestmentAuth
   neverAutoAttach: boolean
+  publicFeed?: boolean
   id: string
   name: string
   region: 'global' | 'kr'
@@ -62,6 +63,7 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
     slots: ['crypto', 'market'],
     auth: 'keyless',
     id: 'coingecko',
+    publicFeed: true,
     name: 'CoinGecko',
     kind: 'remote',
     url: 'https://mcp.api.coingecko.com/mcp',
@@ -91,6 +93,28 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
     url: 'https://mcp.defillama.com/mcp',
     oauth: true,
     docs: 'https://defillama.com/mcp'
+  },
+  {
+    ...globalApp,
+    id: 'defillama-public',
+    name: 'DefiLlama Public',
+    kind: 'builtin',
+    auth: 'keyless',
+    publicFeed: true,
+    slots: ['crypto'],
+    markets: ['crypto'],
+    docs: 'https://api-docs.defillama.com/'
+  },
+  {
+    ...globalApp,
+    id: 'binance-public',
+    name: 'Binance Public',
+    kind: 'builtin',
+    auth: 'keyless',
+    publicFeed: true,
+    slots: ['crypto'],
+    markets: ['crypto'],
+    docs: 'https://developers.binance.com/docs/binance-spot-api-docs/faqs/market_data_only'
   },
   {
     ...globalApp,
