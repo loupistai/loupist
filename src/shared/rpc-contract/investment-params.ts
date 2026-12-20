@@ -24,3 +24,16 @@ export const InvestmentParams = lazyZodSchema(() => {
   ])
 })
 export type InvestmentRequest = z.infer<typeof InvestmentParams>
+
+export const InvestmentCommandParams = lazyZodSchema(() =>
+  z.union([
+    InvestmentParams,
+    z.strictObject({ action: z.literal('source-list') }),
+    z.strictObject({ action: z.literal('source-set'), choice: z.string().regex(/^[a-f0-9]{16}$/) }),
+    z.strictObject({ action: z.literal('source-clear') })
+  ])
+)
+export type InvestmentSourceRequest = Exclude<
+  z.infer<typeof InvestmentCommandParams>,
+  InvestmentRequest
+>

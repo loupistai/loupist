@@ -1,6 +1,7 @@
 import type { MarketReader } from './bot-market-read'
 import { profileStorage } from './storage/client'
 import { resolveWatchOwner } from './watchlist-owner'
+import { registerBotSources } from './bot-source'
 import { registerInvestmentControl, runWatchCommand } from './watchlist-control'
 import { investmentEvents } from './investment-events'
 import { requireThat } from './contract'
@@ -77,7 +78,8 @@ export function bindWorkspaceAssets(
     })
     return session && { ...session, chartScope: chart }
   }
-  const unregister = registerInvestmentControl(async (command, reader) => {
+  const stopSources = registerBotSources(runtime, store, profileCurrent)
+  const stopControl = registerInvestmentControl(async (command, reader) => {
     const controller = new AbortController()
     const session = await workspaceSession(
       command.action === 'search' ? undefined : command.selector,
@@ -97,5 +99,12 @@ export function bindWorkspaceAssets(
       session.close()
     }
   })
-  return { profileCurrent, workspaceSession, unregister }
+  return {
+    profileCurrent,
+    workspaceSession,
+    unregister: () => {
+      stopSources()
+      stopControl()
+    }
+  }
 }

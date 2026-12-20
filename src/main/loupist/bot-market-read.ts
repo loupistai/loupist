@@ -1,7 +1,11 @@
 import { isBotGroupMemberSession } from '../../shared/bots/bot-group'
 import { botOfHomeWorkspace } from '../../shared/bots/bot-homes'
+import type { Bot } from '../../shared/bot-types'
 import type { ChartRequest } from '../../shared/rpc-contract/chart-params'
-import type { InvestmentRequest } from '../../shared/rpc-contract/investment-params'
+import type {
+  InvestmentRequest,
+  InvestmentSourceRequest
+} from '../../shared/rpc-contract/investment-params'
 import { turnActsForOwner, type BotActingTurn } from '../bots/bot-request-asker'
 import { getActiveRpcAgentSessionId } from '../runtime/rpc/callers/active-call'
 import type { RpcContext } from '../runtime/rpc/core'
@@ -11,13 +15,19 @@ import { hasActiveSessionCallerCredential } from '../runtime/agent-session/envir
 import { requireThat } from './contract'
 import { privateInvestmentBot } from './investment-bot'
 
-export type MarketReader = { projectId?: string; current: () => boolean }
+export type MarketReader = {
+  projectId?: string
+  source?: Bot['investmentSource']
+  current: () => boolean
+}
 
-export function ownerMarketRead(
-  request: ChartRequest | InvestmentRequest,
-  turn: BotActingTurn,
-  home: boolean
-) {
+type Request =
+  | ChartRequest
+  | InvestmentRequest
+  | InvestmentSourceRequest
+  | { action: 'knowledge-lookup'; selector: string }
+
+export function ownerMarketRead(request: Request, turn: BotActingTurn, home: boolean) {
   if (
     (turn.automationRun ? !turn.privateRunId : !home) ||
     turn.wokenAt ||
@@ -27,7 +37,14 @@ export function ownerMarketRead(
     return false
   }
   if (!('command' in request)) {
-    return request.action === 'list'
+    if (
+      request.action === 'source-set' ||
+      request.action === 'source-clear' ||
+      request.action === 'source-list'
+    ) {
+      return home && !turn.automationRun && !!turn.typedByPerson
+    }
+    return request.action === 'list' || request.action === 'knowledge-lookup'
   }
   const cmd = request.command
   return (
@@ -40,8 +57,8 @@ export function ownerMarketRead(
 
 export async function marketReader(
   ctx: RpcContext,
-  request: ChartRequest | InvestmentRequest
-): Promise<MarketReader | undefined> {
+  request: Request
+): Promise<(MarketReader & { bot: Bot }) | undefined> {
   const { orchestrationCaller: caller, runtime } = ctx
   const claimed =
     getActiveRpcAgentSessionId() ||
@@ -59,9 +76,9 @@ export async function marketReader(
   )
   if (
     !caller ||
-    !('selector' in request) ||
-    request.selector === caller.workspaceId ||
-    request.selector === `id:${caller.workspaceId}`
+    ('selector' in request
+      ? request.selector === caller.workspaceId || request.selector === `id:${caller.workspaceId}`
+      : request.action === 'search')
   ) {
     return
   }
@@ -73,7 +90,12 @@ export async function marketReader(
     return
   }
   const denied =
-    'Only a private investment bot working for its owner can read another workspace’s Watchlist or Charts. Changes stay in the bot’s own workspace.'
+    'Use the private investment bot’s home chat to choose a source. Only private owner runs can read it.'
+  const saved = 'selector' in request && request.selector === 'id:@source'
+  const source = bot.investmentSource
+  if (saved) {
+    requireThat(source, 'Choose a project and workspace in the bot’s private chat first.')
+  }
   const launch = caller.verifiedLaunch
   requireThat(launch, denied)
   const current = () => {
@@ -85,6 +107,8 @@ export async function marketReader(
       live?.id === bot.id &&
       live.createdAt === bot.createdAt &&
       live.projectId === bot.projectId &&
+      live.investmentSource?.fingerprint === source?.fingerprint &&
+      live.investmentSource?.selectedAt === source?.selectedAt &&
       live.chatSessionId === bot.chatSessionId &&
       privateInvestmentBot(live)
     )
@@ -112,10 +136,11 @@ export async function marketReader(
     const target = automation?.bot
     requireThat(
       run?.id === turn.privateRunId &&
+        (!saved || (source && run && run.createdAt >= source.selectedAt)) &&
         target?.botId === bot.id &&
         (target.resultsTo === 'chat' || target.resultsTo === 'none'),
       denied
     )
   }
-  return { projectId: bot.projectId, current }
+  return { bot, projectId: bot.projectId, source: saved ? source : undefined, current }
 }

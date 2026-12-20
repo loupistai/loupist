@@ -685,7 +685,7 @@ import {
 import { RecipeVmWakeParams } from './host-management/recipe-vm-wake-params'
 import { ClientCapabilitiesUpdate } from './host-management/runtime-client-capabilities-params'
 import { StatusGetParams } from './host-management/status-params'
-import { InvestmentParams } from './investment-params'
+import { InvestmentCommandParams } from './investment-params'
 import { JiraFavouriteFilterParams } from './jira/jira-favourite-filter-params'
 import {
   AssignableUsers,
@@ -2107,7 +2107,7 @@ export const RPC_PARAMS_BY_METHOD = {
   'hostedReview.forBranch': HostedReviewForBranch,
   'hostedReview.getCreationEligibility': HostedReviewCreationEligibility,
   'investment.chart': ChartParams,
-  'investment.command': InvestmentParams,
+  'investment.command': InvestmentCommandParams,
   'investment.knowledge': KnowledgeParams,
   'investment.lens': LensParams,
   'investment.portfolio': PortfolioParams,

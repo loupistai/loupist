@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { key, requireThat } from './contract'
 import { watchlistScope } from './investment-storage'
 import { resolveWatchOwner } from './watchlist-owner'
+import { marketReader, type MarketReader } from './bot-market-read'
 import { workspaceKnowledgeClient, type WorldContext } from './desktop-knowledge-graph'
 import { configurationLifetime } from './world/publisher'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
@@ -20,12 +21,13 @@ export type Access = Awaited<ReturnType<typeof workspaceAccess>>
 async function resolveWorkspaceBinding(
   state: typeof mainProcessState,
   selector: string,
-  attached: () => boolean
+  attached: () => boolean,
+  reader?: MarketReader
 ) {
   const { store, activeOrcaProfile: active } = state
   const { runtime } = state.core
   requireThat(active && store && runtime && attached(), 'denied')
-  const binding = await resolveWatchOwner(runtime, store, selector)
+  const binding = await resolveWatchOwner(runtime, store, selector, reader)
   const { workspace, owner, instance } = binding
   const { profile, profileDirectory: directory } = active
   const installation = await readStoreInstallationId(
@@ -52,17 +54,22 @@ async function resolveWorkspaceBinding(
   }
 }
 
-/** Internal desktop/room ownership handle without RPC session attribution or caller validation. */
+/** Room ownership has no session attribution. A saved source is resolved for the calling bot. */
 export async function workspaceRoomAccess(
   state: typeof mainProcessState,
   selector: string,
-  attached: () => boolean
+  attached: () => boolean,
+  lookup?: RpcContext
 ): Promise<Access> {
+  const reader =
+    lookup && selector === 'id:@source'
+      ? await marketReader(lookup, { action: 'knowledge-lookup', selector })
+      : undefined
   const {
     runtime: _runtime,
     binding,
     ...base
-  } = await resolveWorkspaceBinding(state, selector, attached)
+  } = await resolveWorkspaceBinding(state, selector, attached, reader)
   const current = () => Boolean(attached() && binding.current())
   requireThat(current(), 'denied')
   return {

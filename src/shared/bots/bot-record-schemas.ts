@@ -233,6 +233,15 @@ export const BotSchema = lazyZodSchema(() =>
     skillProjects: z.array(z.string().min(1)).max(BOT_MAX_SKILL_PROJECTS).optional(),
     /** Optional bound Project id; absent keeps the bot as a standalone folder bot. Older hosts drop it. */
     projectId: z.string().min(1).max(256).optional().catch(undefined),
+    /** A private bot's data source. Grants no project tools, credentials or write access. */
+    investmentSource: z
+      .object({
+        workspace: z.string().min(1).max(8192),
+        fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+        selectedAt: z.int().nonnegative()
+      })
+      .optional()
+      .catch(undefined),
     /** Explicit owner-approved subset of the bound Project's declared secret names this bot may use.
      *  Absent or malformed reads as none — never ambient inheritance. */
     projectSecretGrants: z.array(z.string().min(1).max(128)).max(100).optional().catch([]),

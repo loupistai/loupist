@@ -9,6 +9,7 @@ it('limits cross-workspace market reads to owner turns and never allows recovery
     askers: [],
     askedBy: [],
     typedByOwner: true,
+    typedByPerson: true,
     actingOnRequestId: null,
     requestIds: [],
     wokenAt: null
@@ -20,6 +21,17 @@ it('limits cross-workspace market reads to owner turns and never allows recovery
   expect(ownerMarketRead(selection, { ...owner, typedByAnother: true }, true)).toBe(false)
   expect(ownerMarketRead(selection, { ...owner, actingOnRequestId: 'delegate' }, true)).toBe(false)
   const run = { ...owner, automationRun: true as const, privateRunId: 'private' }
+  const select = { action: 'source-set' as const, choice: '0123456789abcdef' }
+  expect(ownerMarketRead(select, owner, true)).toBe(true)
+  const home = { ...owner, typedByOwner: undefined, askers: [{ kind: 'owner' as const }] }
+  expect(ownerMarketRead(select, home, true)).toBe(true)
+  expect(ownerMarketRead(select, { ...home, typedByPerson: undefined }, true)).toBe(false)
+  expect(ownerMarketRead(select, owner, false)).toBe(false)
+  expect(ownerMarketRead(select, run, true)).toBe(false)
+  expect(ownerMarketRead({ action: 'source-clear' }, run, false)).toBe(false)
+  expect(ownerMarketRead({ action: 'knowledge-lookup', selector: 'id:@source' }, run, false)).toBe(
+    true
+  )
   expect(ownerMarketRead(selection, { ...owner, automationRun: true }, true)).toBe(false)
   expect(ownerMarketRead({ action: 'list', selector: chart.selector }, run, false)).toBe(true)
   expect(

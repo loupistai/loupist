@@ -2,7 +2,7 @@ import type { MarketReader } from './bot-market-read'
 import { botOwnerOf } from '../bots/bot-workspace-place'
 import { isBotsProjectGroup } from '../bots/bot-home'
 import type { mainProcessState } from '../startup/main-process-state'
-import { requireThat } from './contract'
+import { key, requireThat } from './contract'
 
 type Core = typeof mainProcessState.core
 
@@ -12,7 +12,9 @@ export async function resolveWatchOwner(
   selector: string,
   reader?: MarketReader
 ) {
-  const workspace = await runtime.resolveTerminalWorkspaceLaunchScope(selector, undefined, {
+  const target =
+    selector === 'id:@source' && reader?.source ? `id:${reader.source.workspace}` : selector
+  const workspace = await runtime.resolveTerminalWorkspaceLaunchScope(target, undefined, {
     readOnly: true
   })
   const { repo, folderWorkspace: folder } = workspace
@@ -94,8 +96,24 @@ export async function resolveWatchOwner(
     'This workspace is outside the bot’s reading scope.'
   )
   requireThat(owner, 'Local workspace owner unavailable')
+  const fingerprint = key(
+    'investment.source',
+    owner.id,
+    owner.createdAt,
+    workspace.id,
+    workspace.path,
+    instance,
+    folder?.createdAt
+  )
+  requireThat(
+    !reader?.source ||
+      (reader.source.workspace === workspace.id && reader.source.fingerprint === fingerprint),
+    'This is not the saved project and workspace. Check the source in the bot’s private chat.'
+  )
   return {
     owner,
+    fingerprint,
+    projectName: 'displayName' in owner ? owner.displayName : repo?.displayName,
     workspace: workspace.id,
     directory: workspace.path,
     instance,

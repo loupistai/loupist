@@ -54,7 +54,7 @@ function investment(
           'See loupist skills get loupist-assets.'
         ]
       : [],
-    destructive: write
+    destructive: write || path === 'bot source set' || path === 'bot source clear'
   }
 }
 
@@ -261,6 +261,13 @@ function chart(action: string, extra: string[]): CommandSpec {
 }
 export const LOUPIST_COMMAND_SPECS = [
   ...workspaceCommands,
+  investment('bot source list', 'List the bot’s available projects and workspaces.'),
+  investment(
+    'bot source set',
+    'Remember a choice from bot source list for this bot’s chats and private runs.',
+    'choice'
+  ),
+  investment('bot source clear', 'Forget this bot’s source. Keep its event rules.'),
   ...studyCommands.map(studyCommand),
   ...Object.entries(chartFlags).map(([name, flags]) => chart(name, flags)),
   investment('asset search', 'Search the cached OpenFIGI asset catalog.', 'query'),

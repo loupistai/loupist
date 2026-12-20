@@ -66,7 +66,11 @@ export function createBotTurnContext(
   /** Current metadata, so a rename also reaches an already-running chat. */
   currentBotName: (botId: string) => string | null = () => null,
   turnEndWaitMs?: number,
-  roleNote?: (botId: string, sessionId: string, message: AgentJournalMessageItem) => string | null
+  roleNote?: (
+    botId: string,
+    sessionId: string,
+    message: AgentJournalMessageItem
+  ) => Promise<string | null>
 ): BotTurnContext {
   const readTopics = (folder: string): Promise<BotMemoryTopics> => readBotMemoryTopics(fs, folder)
   // Per session, in memory: after a host restart, `launched` says what the relaunched agent read.
@@ -167,7 +171,7 @@ export function createBotTurnContext(
         ...home.updates,
         skillsNow?.text,
         unanswered?.text,
-        roleNote?.(entry.botId, sessionId, message)
+        await roleNote?.(entry.botId, sessionId, message)
       ].filter(Boolean)
       const taken = withNoteGiven(unanswered, () =>
         update(sessionId, { ...home.given(), ...(skillsNow ? { skills: skillsNow.skills } : {}) })
@@ -206,7 +210,7 @@ export function createBotTurnContext(
       const workNotes = [
         work,
         unanswered?.text,
-        roleNote?.(entry.botId, sessionId, message)
+        await roleNote?.(entry.botId, sessionId, message)
       ].filter(Boolean)
       const updates = [...home.updates, skillsNow?.text, others].filter(Boolean)
       if (updates.length === 0 && !rules && workNotes.length === 0) {

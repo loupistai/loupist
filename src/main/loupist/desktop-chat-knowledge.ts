@@ -216,7 +216,7 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
       )
     }
     const destination =
-      from === req.selector ? source : await workspaceRoomAccess(state, req.selector, attached)
+      from === req.selector ? source : await workspaceRoomAccess(state, req.selector, attached, ctx)
     const cross = destination.scope !== source.scope
     if (cross) {
       requireThat(
@@ -239,7 +239,11 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
     const scope = destination.scope
     let target = rooms.get(scope)
     if (!target?.current()) {
-      const owner = cross ? destination : await workspaceRoomAccess(state, req.selector, attached)
+      // A shared room must outlive the bot turn that opened it.
+      const owner =
+        cross && req.selector !== 'id:@source'
+          ? destination
+          : await workspaceRoomAccess(state, `id:${destination.workspace}`, attached)
       requireThat(owner.scope === scope && owner.current() && source.current(), 'denied')
       target = rooms.get(scope)
       if (!target?.current()) {

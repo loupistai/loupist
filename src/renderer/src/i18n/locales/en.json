@@ -34166,7 +34166,7 @@
       "fundamental-analyst": {
         "name": "Fundamental Analyst",
         "line": "See how a company’s results stack up against its own guidance.",
-        "firstChat": "Which company’s results should we look at first?",
+        "firstChat": "Which project and workspace should I use to check company results against guidance?",
         "watches": "The company reports and questions you choose",
         "does": "Starts with one figure from a dated report. Checks the comparable forecast in World when available, cites both sources and flags differences in period, currency or scope. Asks for the missing report if needed.",
         "reports": "Here when you ask, with links to the figures",
@@ -34176,7 +34176,7 @@
       "company-tracker": {
         "name": "Company Tracker",
         "line": "Follow a company’s promise from the first announcement to the outcome.",
-        "firstChat": "What company announcement do you want me to follow up on?",
+        "firstChat": "Which project and workspace should I follow for company announcements and updates?",
         "watches": "The company statement you pick and the signals you connect",
         "does": "Keeps the original claim, date and source together in an open item. Checks new evidence against that claim and links to what changed. Keeps the question open when the evidence is inconclusive.",
         "reports": "Here on request or when a linked update changes the answer",
@@ -34187,7 +34187,7 @@
       "macro-strategist": {
         "name": "Macro Strategist",
         "line": "Find out what changed in an economic release, including revisions.",
-        "firstChat": "Which economic release would you like to follow?",
+        "firstChat": "Which project and workspace should I use for your economic releases and revisions?",
         "watches": "The economy and data series you select",
         "does": "Shows the latest verified release date and reference period. Uses World figures when available to distinguish a new reading from a revision. Links to the publisher and flags missing or outdated data.",
         "reports": "Here on request or in an optional Monday brief",
@@ -34203,7 +34203,7 @@
       "industry-analyst": {
         "name": "Industry Analyst",
         "line": "Check whether customers, suppliers and competitors tell the same story.",
-        "firstChat": "Which industry trend should we check across companies?",
+        "firstChat": "Which project and workspace have the companies you want to compare?",
         "watches": "The industry and companies you choose",
         "does": "Compares two dated statements. Uses documented links in World and peers in Lens when available. Shows where the companies agree, where their definitions differ and which links are still unverified.",
         "reports": "Here when you ask, with a source for each company",
@@ -34213,7 +34213,7 @@
       "technical-analyst": {
         "name": "Technical Analyst",
         "line": "Inspect the candle that triggered your chart signal.",
-        "firstChat": "Which chart or signal should we look at first?",
+        "firstChat": "Which project and workspace have the charts and signals you want me to watch?",
         "watches": "The chart, interval and conditions you specify",
         "does": "Locates the selected range in Charts and links to it. Reports the bar time, interval and available values for your condition. Asks for the chart or rule if a signal does not identify it.",
         "reports": "Here on request or when a connected signal fires at bar close",
@@ -34224,7 +34224,7 @@
       "crypto-analyst": {
         "name": "Crypto Analyst",
         "line": "Check a crypto move on the exact pair and venue you follow.",
-        "firstChat": "Which crypto pair do you want to track?",
+        "firstChat": "Which project and workspace have the crypto pairs and exchanges you follow?",
         "watches": "The pair and venue you choose in Watchlist or Charts",
         "does": "Identifies the market and quote currency before comparing time-stamped prices. Uses your chosen interval and links to the matching chart. Flags stale quotes or a venue mismatch.",
         "reports": "Here on request or in an optional daily update, including weekends",
@@ -34240,7 +34240,7 @@
       "opportunity-scout": {
         "name": "Opportunity Scout",
         "line": "Find watchlist matches for a condition you set.",
-        "firstChat": "What would make a stock on your watchlist worth another look?",
+        "firstChat": "Which project and workspace should I use to scan your watchlist?",
         "watches": "Your selected watchlist and any My code events you connect",
         "does": "Checks the available Watchlist and Charts data against your rule. Links each match to the observation that qualified it. Separates missing data from a failed condition and verifies any external signal before reporting a match.",
         "reports": "Here on request, in an optional weekday scan or on a linked event",
@@ -34257,7 +34257,7 @@
       "portfolio-manager": {
         "name": "Portfolio Manager",
         "line": "Bring your holdings and the team’s open questions into one brief.",
-        "firstChat": "Which portfolio should we review together?",
+        "firstChat": "Which project and workspace should I use for the research behind your portfolio review?",
         "watches": "The portfolio you choose and team updates you share",
         "does": "Links to the selected Portfolio, labels live or paper holdings and separates totals by currency. Flags missing valuations and summarizes open decisions from the updates you provide. Keeps holdings private unless you ask to share them. Never places orders.",
         "reports": "Here on request or in an optional Friday review",
@@ -34273,7 +34273,7 @@
       "risk-manager": {
         "name": "Risk Manager",
         "line": "Check a portfolio limit you set and see what could not be measured.",
-        "firstChat": "Which portfolio limit would you like me to check?",
+        "firstChat": "Which project and workspace should I use to check your holdings against your limits?",
         "watches": "Your chosen portfolio and limits",
         "does": "Checks your limit against the selected Portfolio with the units and scope you specify. Identifies missing prices or currencies that prevent a conclusion. Keeps holdings private and leaves positions unchanged.",
         "reports": "Here on request or after a linked portfolio event",
@@ -34284,7 +34284,7 @@
       "devils-advocate": {
         "name": "Devil’s Advocate",
         "line": "Put an investment idea to the test against the original sources.",
-        "firstChat": "Which assumption in your investment idea should I challenge?",
+        "firstChat": "Which project and workspace contain the investment ideas you want me to challenge?",
         "watches": "The assumption and evidence you share",
         "does": "Checks your premise against the original passages and, when available, the relevant Lens thesis and World evidence. Quotes the strongest conflicting evidence it finds. Distinguishes unanswered questions from contradictions.",
         "reports": "Here when you ask or mention this bot in a group chat",

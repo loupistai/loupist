@@ -1,7 +1,8 @@
 import { workspaceMethods } from '../../../loupist/rpc'
 import { ChartParams } from '../../../../shared/rpc-contract/chart-params'
 import { runChartRequest } from '../../../loupist/chart-control'
-import { InvestmentParams } from '../../../../shared/rpc-contract/investment-params'
+import { InvestmentCommandParams } from '../../../../shared/rpc-contract/investment-params'
+import { updateBotSource } from '../../../loupist/bot-source'
 import { runInvestmentRequest } from '../../../loupist/watchlist-control'
 import { LoupistExecutionParams } from '../../../../shared/rpc-contract/loupist-execution-params'
 import { executeNative } from '../../../loupist/native-host'
@@ -24,9 +25,17 @@ export const LOUPIST_EXECUTION_METHODS = [
     name: 'investment.command',
     permission: 'workspace',
     share: 'not-shared',
-    params: InvestmentParams,
+    params: InvestmentCommandParams,
     handler: async (request, ctx) => {
-      return runInvestmentRequest(request, await marketReader(ctx, request))
+      const reader = await marketReader(ctx, request)
+      if (
+        request.action === 'source-list' ||
+        request.action === 'source-set' ||
+        request.action === 'source-clear'
+      ) {
+        return updateBotSource(request, ctx, reader)
+      }
+      return runInvestmentRequest(request, reader)
     }
   }),
   defineMethod({
