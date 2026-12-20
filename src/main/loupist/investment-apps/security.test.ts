@@ -1,0 +1,256 @@
+import { afterEach, expect, it } from 'vitest'
+import type { AgentJournalRenderItem } from '../../../shared/agent-session/journal/agent-session-journal-types'
+import { INVESTMENT_APPS, investmentApps } from '../../../shared/loupist/investment-apps'
+import { journalSubmission, PERSON_SEND } from '../../bots/bot-journal-submission.test-fixture'
+import { setMainHttpClient } from '../../network/http-client'
+import { connection, type Connection } from './index'
+import { OrderDenied, ownerTurn, submitOrder, type Review } from './orders'
+import { serveInvestment } from './server'
+import type { Context, Order } from './types'
+
+afterEach(() => setMainHttpClient(null))
+const signal = new AbortController().signal
+const app = (id: string) => INVESTMENT_APPS.find((a) => a.id === id)!
+const fields = { UPBIT_ACCESS_KEY: 'access-priv', UPBIT_SECRET_KEY: 'token-priv' }
+const order: Order = { symbol: 'KRW-BTC', side: 'buy', quantity: '0.005', price: '12345000' }
+const live = connection(app('upbit'), 'live', true)
+function rpc(
+  c: Connection,
+  values: Record<string, string>,
+  name?: string,
+  args: Record<string, unknown> = {}
+) {
+  const body = Buffer.from(
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      ...(name
+        ? { method: 'tools/call', params: { name, arguments: args } }
+        : { method: 'tools/list' })
+    })
+  )
+  return serveInvestment(
+    {
+      host: false,
+      owner: 'b',
+      credentialId: 'cred',
+      path: '',
+      signal,
+      method: 'POST',
+      body,
+      answer: { kind: 'ready', url: c.url, headers: {}, session: 's', managedFields: values }
+    },
+    c
+  )
+}
+
+it('adds regional connectors only for Korean locales or explicit opt-in', () => {
+  const global = investmentApps('en-US', false)
+  expect(global).toHaveLength(12)
+  expect(global.every((a) => a.region === 'global')).toBe(true)
+  expect(investmentApps('ko-KR', false)).toEqual(investmentApps('fr', true))
+  expect(investmentApps('ko', false).filter((a) => a.region === 'kr')).toHaveLength(8)
+})
+
+it.each(['kis', 'kiwoom', 'toss', 'upbit', 'bithumb'])(
+  'refuses disabled or unattributed %s orders and never offers writes as reads',
+  async (id) => {
+    const a = app(id)
+    const values = Object.fromEntries(a.fields.map((f) => [f.key, 'private']))
+    const disabled = connection(a, 'live', false)
+    const enabled = connection(a, 'live', true)
+    const read = { readOnlyHint: true, destructiveHint: false }
+    const reads = [
+      { name: 'quote', annotations: read },
+      { name: 'account', annotations: read }
+    ]
+    expect(await (await rpc(disabled, values)).json()).toMatchObject({ result: { tools: reads } })
+    expect(await (await rpc(enabled, values)).json()).toMatchObject({
+      result: {
+        tools: [
+          ...reads,
+          { name: 'limit_order', annotations: { readOnlyHint: false, destructiveHint: true } }
+        ]
+      }
+    })
+    const valid =
+      id === 'upbit' || id === 'bithumb' ? order : { ...order, symbol: '005930', quantity: '2' }
+    expect(await (await rpc(disabled, values, 'limit_order', valid)).json()).toMatchObject({
+      error: { code: -32602 }
+    })
+    expect(
+      await (await rpc(enabled, values, 'limit_order', { ...valid, confirmed: true })).json()
+    ).toMatchObject({ error: { code: -32602 } })
+    expect(await (await rpc(enabled, values, 'limit_order', valid)).json()).toMatchObject({
+      result: {
+        isError: true,
+        _meta: { 'loupist.com/environment': 'live' },
+        content: [{}, { text: expect.stringContaining('not approved') }]
+      }
+    })
+  }
+)
+
+it('rejects missing identity, automation runs, a shared device and a mixed turn', () => {
+  const sent = journalSubmission({ clientMessageId: 'c', providerItemId: 'u', ...PERSON_SEND })
+  const message = { kind: 'message', role: 'user', blocks: [], typedBy: { by: 'host' } } as const
+  const row = (itemId: string, sequence: number, body: unknown): AgentJournalRenderItem =>
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: journal projection with only fields used in attribution.
+    ({ itemId, body, sequence, observedAt: sequence, revision: 1 }) as AgentJournalRenderItem
+  const turn = row('t', 2, { kind: 'turn', turnId: 'p', state: 'running', userItemId: 'u' })
+  const items = [row('u', 1, message), turn]
+  expect(ownerTurn(items, [sent])).toBe('t')
+  expect(ownerTurn(items, [])).toBeNull()
+  const shared = {
+    ...message,
+    typedBy: { by: 'device', deviceId: 'share', accountId: 'other', own: false }
+  }
+  for (const body of [
+    shared,
+    { ...message, automationRun: { id: 'run' } },
+    { ...message, typedBy: { by: 'agent' } },
+    { ...message, typedBy: undefined }
+  ]) {
+    expect(ownerTurn([row('u', 1, body), turn], [sent])).toBeNull()
+  }
+  expect(
+    ownerTurn(
+      [...items, { ...row('s', 3, shared), turnScope: { kind: 'turn', turnItemId: 't' } }],
+      [sent]
+    )
+  ).toBeNull()
+})
+
+it('requires a fresh desktop decision per real order and aborts on turn change or cancellation', async () => {
+  const reviews: Review[] = []
+  const submitted: string[] = []
+  const ctx: Context = {
+    id: 'upbit',
+    environment: 'live',
+    fields,
+    protect: () => {},
+    request: async (_url, init) => {
+      submitted.push(String(init?.body))
+      return { uuid: 'receipt' }
+    }
+  }
+  const owner = async () => 'turn'
+  const approve = async (review: Review) => {
+    reviews.push(review)
+    return true
+  }
+  const send = (read: () => Promise<string | null>, ask = approve) =>
+    submitOrder(live, ctx, order, 's', signal, read, ask)
+  await expect(send(async () => null)).rejects.toThrow(OrderDenied)
+  await expect(send(owner, async () => false)).rejects.toThrow(OrderDenied)
+  expect(reviews).toHaveLength(0)
+  let current = 'turn'
+  await expect(
+    send(
+      async () => current,
+      async () => {
+        current = 'other'
+        return true
+      }
+    )
+  ).rejects.toThrow(OrderDenied)
+  expect(submitted).toEqual([])
+  await expect(send(owner)).resolves.toEqual({ orderId: 'receipt' })
+  await expect(send(owner)).resolves.toEqual({ orderId: 'receipt' })
+  expect(reviews).toHaveLength(2)
+  expect(reviews[0]).toEqual({
+    broker: '업비트 (Upbit)',
+    account: expect.stringMatching(/^#[0-9a-f]{12}$/),
+    notional: '61725 KRW',
+    order
+  })
+  expect(submitted).toHaveLength(2)
+})
+
+it('protects query credentials and blocks repeat OpenDART quota calls without forwarding errors', async () => {
+  const key = 'd'.repeat(40)
+  let attempts = 0
+  setMainHttpClient({
+    proxySession: () => null,
+    fetch: async (url, init) => {
+      init?.beforeSend?.()
+      attempts++
+      if (attempts === 1) {
+        return Response.json({ status: '000', url, [key]: key })
+      }
+      if (attempts === 2) {
+        throw new Error(url)
+      }
+      return Response.json({ status: '020', message: url })
+    }
+  })
+  const request = async () =>
+    (await rpc(connection(app('dart'), 'live', false), { DART_API_KEY: key }, 'disclosures')).text()
+  for (let i = 0; i < 4; i++) {
+    const text = await request()
+    expect(text).not.toContain(key)
+    if (!i) {
+      expect(text).toContain('[redacted]')
+    }
+    if (i > 1) {
+      expect(JSON.parse(text)).toMatchObject({
+        result: {
+          isError: true,
+          structuredContent: {
+            code: 'DAILY_QUOTA',
+            retryable: false,
+            retryAfterSeconds: expect.any(Number)
+          }
+        }
+      })
+    }
+  }
+  expect(attempts).toBe(3)
+})
+
+it('redacts broker tokens, keys and account numbers and labels simulated results', async () => {
+  const values = {
+    KIS_APP_KEY: 'sample-key',
+    KIS_APP_SECRET: 'private%/secret',
+    KIS_ACCOUNT: '1234567801'
+  }
+  const token = 'generated-token'
+  let failed = false
+  setMainHttpClient({
+    proxySession: () => null,
+    fetch: async (url, init) => {
+      if (url.includes('/oauth2/')) {
+        return Response.json({ access_token: token, expires_in: 3600 })
+      }
+      const headers = Object.fromEntries(new Headers(init?.headers))
+      if (failed) {
+        throw new Error(JSON.stringify({ url, headers }))
+      }
+      return Response.json({
+        rt_cd: '0',
+        url,
+        headers,
+        encoded: encodeURIComponent(values.KIS_APP_SECRET),
+        account: 1234567801
+      })
+    }
+  })
+  const c = connection(app('kis'), 'paper', false)
+  for (failed of [false, true]) {
+    const text = await (await rpc(c, values, 'account')).text()
+    expect(text).toContain('Paper (simulated)')
+    for (const secret of [
+      ...Object.values(values),
+      '12345678',
+      encodeURIComponent(values.KIS_APP_SECRET),
+      token
+    ]) {
+      expect(text).not.toContain(secret)
+    }
+    if (!failed) {
+      expect(text).toContain('[redacted]')
+    } else {
+      expect(text).toContain('"isError":true')
+    }
+  }
+})

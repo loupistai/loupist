@@ -205,9 +205,13 @@ export async function mcpServerEntriesForLaunch(
   agent: string,
   workspace: LaunchWorkspace,
   folder = mcpHostListFolder(),
-  read?: McpHostListRead
+  read?: McpHostListRead,
+  allowFile?: (file: BotToolsSnapshot['file']) => boolean
 ): Promise<{ entries: McpLaunchEntry[]; sharedProcesses: ReadonlyMap<string, string> }> {
-  const { all, on } = await launchEntries(agent, workspace, folder, read)
+  const { all, on, snapshot } = await launchEntries(agent, workspace, folder, read)
+  if (allowFile && !allowFile(snapshot.file)) {
+    return { entries: [], sharedProcesses: new Map() }
+  }
   const seen = new Set<string>()
   const entries = on.map(({ server, extras }) => {
     const given =

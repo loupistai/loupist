@@ -2,6 +2,7 @@
 // A server with saved headers or Orca's own sign-in becomes Orca's relay address plus a token, so no
 // saved value reaches the CLI's argv, env or config, and so does a command server Orca runs once for
 // every session. A bot's token also names the bot to the runtime.
+import { managedBridgeEnv, managedToolProvider } from '../bots/bot-tool-extensions'
 import { sessionMcpLaunchRead } from './session-mcp-launch-read'
 import { BotFailureError } from '../../shared/bots/bot-failure-copy'
 import type { BotToolServer } from '../../shared/bot-tools'
@@ -21,7 +22,7 @@ import type { ToolRelayKeep } from '../bots/tool-relay/bot-tool-relay-fronts'
 const LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '::1']
 
 /** A bot's session, whose own tools and token come from its home folder; null for any other session. */
-export type SessionMcpBot = { botId: string; folder: string } | null
+export type SessionMcpBot = { botId: string; folder: string; sessionId?: string } | null
 
 /** The host list's servers a session gets, from the list kept in `folder`. */
 export type SessionHostMcpServers = {
@@ -139,6 +140,7 @@ export class SessionMcpTools {
       bot: SessionMcpBot
       agent: string
       terminal?: boolean
+      workspaceKey?: string | null
       /** A chat's launch the terminal daemon runs, whose agent may outlive the app on its front. */
       keepFor?: ToolRelayKeep
       hostRevocationGeneration?: number
@@ -147,7 +149,11 @@ export class SessionMcpTools {
   ): Promise<SessionMcpTools> {
     const own = sources.own ?? []
     const ownNames = new Set(own.map((server) => server.name))
-    const host = (sources.host?.servers ?? []).filter((server) => !ownNames.has(server.name))
+    const host = (sources.host?.servers ?? []).filter(
+      (server) =>
+        !ownNames.has(server.name) &&
+        !(launch.bot && relayed(server) && managedToolProvider(server.credential))
+    )
     if ([...own, ...host].some((server) => 'url' in server && hasHeaders(server))) {
       // Header values live in the credential store; one here was never migrated, so it never launches.
       throw new BotFailureError('toolValuesUnmoved')
@@ -189,7 +195,12 @@ export class SessionMcpTools {
     const referencesEnv = launch.terminal === true || ENV_REFERENCING_AGENTS.has(launch.agent)
     // A bot's token also names it to the runtime; the host's only opens servers, so an agent whose
     // config carries it outright never gets it in env, where every command it runs would see it.
-    const tokenEnv = launch.bot || referencesEnv ? { [tokenName]: token } : {}
+    const tokenEnv = {
+      ...(!launch.bot && !launch.terminal
+        ? managedBridgeEnv(host, launch.agent, launch.workspaceKey)
+        : {}),
+      ...(launch.bot || referencesEnv ? { [tokenName]: token } : {})
+    }
     const authorization = referencesEnv ? `Bearer \${${tokenName}}` : `Bearer ${token}`
     const viaRelay = (server: BotToolServer, url: string): BotToolServer => ({
       name: server.name,
@@ -204,7 +215,26 @@ export class SessionMcpTools {
       (scope: keyof RelayFolders) =>
       (server: BotToolServer): BotToolServer => {
         if (relayed(server)) {
-          return viaRelay(server, relayToolUrl(origin, scope, server.credential, normalize))
+          const url = relayToolUrl(origin, scope, server.credential, normalize)
+          const provider = managedToolProvider(server.credential)
+          if (provider && scope === 'host') {
+            return viaRelay(
+              server,
+              provider.projectUrl(url, server.credential, launch.agent, launch.workspaceKey)
+            )
+          }
+          return viaRelay(
+            server,
+            provider && launch.bot?.sessionId && 'url' in server
+              ? provider.launchUrl(
+                  url,
+                  server.url,
+                  launch.bot.botId,
+                  launch.bot.sessionId,
+                  server.credential
+                )
+              : url
+          )
         }
         const process = scope === 'host' ? sharedId(server) : undefined
         return process === undefined

@@ -1,8 +1,9 @@
+import { addRequestedTool } from './bots-tools-add'
 import { botShareScopedView } from '../../../bots/team-share/bot-share-scoped-view'
 import { botToolsEpoch, forgetBotToolsEpoch } from '../../../bots/bot-tools-revision'
 import { join } from 'node:path'
 import { requireLegacyAgentSessionAccountHome } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
-import type { BotOwnTool, BotToolServer } from '../../../../shared/bot-tools'
+import type { BotOwnTool } from '../../../../shared/bot-tools'
 import type { Bot, BotAgent } from '../../../../shared/bot-types'
 import {
   BotToolAdd,
@@ -18,7 +19,6 @@ import { forgetBotToolCredentialsAsync } from '../../../bots/bot-tool-credential
 import { revokeBotToolSignIns } from '../../../bots/tool-oauth/bot-tool-oauth-revoke'
 import { botOwnTool, readBotToolServers } from '../../../bots/bot-tools-file'
 import {
-  addSortedBotTool,
   BOT_TOOL_SIGN_IN_NEEDS_UPDATE,
   connectOwnedBotTool,
   ownedBotToolSignInStatus,
@@ -47,13 +47,11 @@ import {
   cancelHostListHealthChecks,
   joinHostListHealthCheck
 } from '../../../mcp-servers/mcp-host-list-health-checks'
-import { parseBotToolPaste } from '../../../../shared/bot-tool-paste'
-import { readBotToolDetails, resolveBotToolInput } from '../../../bots/bot-tool-details'
+import { readBotToolDetails } from '../../../bots/bot-tool-details'
 import { claudeConfigDirEnvPatch } from '../../../claude/structured/launch/claude-config-dir-pin'
 import { structuredAgentHostLaunchSources } from '../../agent-session/launch/structured-agent-launch-support'
 import { structuredAgentRuntimeMetadata } from '../../agent-session/installation/structured-agent-runtime-metadata'
 import type { OrcaRuntimeService } from '../../orca-runtime'
-import { appendOrcaChatCard } from '../../orca-chat-card'
 import { defineMethod, sharedByBot, InvalidArgumentError } from '../core'
 import { refuseFromLook, targetBot } from './bots-tools-target'
 import { problemsClient } from './problems-client'
@@ -145,12 +143,6 @@ export async function forgetDeletedBotTools(runtime: OrcaRuntimeService, bot: Bo
   revokeBotToolSignIns(await forgetBotToolCredentialsAsync(botHomeFolder(bot)))
 }
 
-/** A pasted URL, or the command line that starts a server; its name from the URL or package. */
-export function botToolServerOf(source: string, name?: string): BotToolServer {
-  const parsed = parseBotToolPaste(source, process.platform)
-  return { ...parsed, name: name ?? parsed.name }
-}
-
 export const BOT_TOOLS_METHODS = [
   defineMethod({
     name: 'bots.tools.list',
@@ -208,28 +200,7 @@ export const BOT_TOOLS_METHODS = [
     handler: async (params, context): Promise<{ tool: BotOwnTool }> => {
       refuseFromLook(params, context)
       const bot = targetBot(params, context)
-      const given =
-        'config' in params
-          ? resolveBotToolInput(params.config)
-          : botToolServerOf(params.source, params.name)
-      const cli = await botToolsHome(context.runtime, bot)
-      const tool = await addSortedBotTool(cli, given, context.signal)
-      // Added from the bot's chat: the chat shows it, with its sign-in and a way to remove it.
-      const caller = context.pairedDeviceId === undefined ? params.callerSessionId : undefined
-      if (caller) {
-        const { name, detail, remote } = tool
-        appendOrcaChatCard(
-          caller,
-          {
-            kind: 'tool-added',
-            botId: bot.id,
-            tool: { name, detail, remote },
-            addedAt: Date.now()
-          },
-          'showing an added tool in its chat'
-        )
-      }
-      return { tool }
+      return addRequestedTool(params, context, bot, () => botToolsHome(context.runtime, bot))
     }
   }),
   defineMethod({

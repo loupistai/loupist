@@ -30,7 +30,7 @@ import { BotHostMcpServersRow } from './BotHostMcpServersRow'
 import { SettingsSubsectionHeader } from '../form-controls/SettingsFormControls'
 import { SettingsGroupScrollRows } from '../section-layout/SettingsGroup'
 import { ComposioToolRow } from '@/components/bots/composio/ComposioToolRow'
-import { BotToolLogo } from '@/components/bots/apps/BotToolAppRow'
+import { BotToolLogo, BotToolAppRow } from '@/components/bots/apps/BotToolAppRow'
 import { COMPOSIO_SESSION_MCP_URL } from '../../../../../shared/composio/composio-apps'
 
 function OwnToolRow(props: {
@@ -330,14 +330,26 @@ export function BotToolsSection({ bot }: { bot: Bot }): React.JSX.Element {
             />
           ) : null}
           <ComposioToolRow bot={bot} />
-          {ownTools.map((tool) => (
-            <OwnToolRow
-              key={tool.name}
-              bot={bot}
-              tool={tool}
-              problem={view.status === 'ready' ? view.problems[tool.name] : undefined}
-            />
-          ))}
+          {ownTools.map((tool) =>
+            tool.managed ? (
+              <BotToolAppRow
+                key={tool.name}
+                bot={bot}
+                entry={{
+                  tool,
+                  app: null,
+                  problem: view.status === 'ready' ? view.problems[tool.name] : undefined
+                }}
+              />
+            ) : (
+              <OwnToolRow
+                key={tool.name}
+                bot={bot}
+                tool={tool}
+                problem={view.status === 'ready' ? view.problems[tool.name] : undefined}
+              />
+            )
+          )}
           {tools && tools.inherited.length > 0 ? (
             <InheritedToolsRow agent={bot.agent} tools={tools.inherited} />
           ) : null}

@@ -4,6 +4,7 @@
 //   `orca mcp connect`, which bridges its stdio to the relay on Windows;
 // - a command server with saved env runs in the guest, under a wrapper that reads the env from
 //   `orca mcp env` over a pipe and execs the command, so no value sits on argv or in history.
+import { MCP_BRIDGE_ENV } from '../../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 import type { BotToolServer } from '../../../shared/bot-tools'
 import { mcpEnvWrapperCommand } from '../../../shared/mcp-servers/mcp-env-pairs'
 import { getAppEnvironment, hasAppEnvironment } from '../../../shared/app-lifecycle/app-environment'
@@ -95,7 +96,7 @@ export function wslConnectServer(
 
 /** What an agent that starts its servers with a trimmed environment must pass on for the guest's
  *  `orca` to reach Windows: the interop socket, and the distro its bridge names. */
-export const WSL_INTEROP_ENV = ['WSL_INTEROP', 'WSL_DISTRO_NAME'] as const
+export const WSL_INTEROP_ENV = ['WSL_INTEROP', 'WSL_DISTRO_NAME', MCP_BRIDGE_ENV] as const
 
 /** The command server in the guest, its saved env read from this Orca by the wrapper. */
 export function wslSavedEnvServer(

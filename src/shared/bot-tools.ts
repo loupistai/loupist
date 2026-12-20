@@ -186,6 +186,12 @@ export function botToolProblemText(
 }
 
 export type BotOwnTool = {
+  managed?: {
+    provider: string
+    id: string
+    readOnlyConfig?: boolean
+    meta?: Record<string, unknown>
+  }
   name: string
   /** The URL, or the command line that starts it. */
   detail: string

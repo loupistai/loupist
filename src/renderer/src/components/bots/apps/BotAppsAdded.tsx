@@ -9,6 +9,7 @@ import { BotAppBrandLogo } from './BotAppBrandLogo'
 import { BotAppCaption, BotAppGrid, BotAppLogo, BotAppRow } from './BotAppRow'
 import { ManageButton, type DirectRow } from './BotAppsRows'
 import { directAppLine, matchesAppQuery } from './bot-app-catalog'
+import { botAppCatalogPlugin } from './bot-app-catalog-plugins'
 import type { BotToolApp } from './bot-tool-apps'
 
 export type BotAddedSources = {
@@ -24,6 +25,7 @@ type AddedApp = {
   key: string
   name: string
   line: string
+  badge?: React.ReactNode
   logo: (size: 'sm' | 'catalog') => React.ReactNode
   direct?: DirectRow
   viaComposio?: boolean
@@ -44,6 +46,10 @@ function useAddedApps({ direct, byUrl, webhooks, composio }: BotAddedSources): A
       direct: row
     })),
     ...byUrl.map(({ tool }): AddedApp => {
+      const managed = botAppCatalogPlugin.describeOwnTool(tool, t)
+      if (managed) {
+        return { key: `tool:${tool.name}`, ...managed }
+      }
       const name = botToolTitle(tool.name)
       const initial = Array.from(name.trim())[0]?.toLocaleUpperCase()
       return {
@@ -190,7 +196,7 @@ export function BotAppsAddedList({
               added
               name={app.name}
               tag={app.viaComposio ? t('bots.apps.viaComposio', 'via Composio') : undefined}
-              line={app.line}
+              line={app.badge ?? app.line}
               action={<ManageButton name={app.name} onClick={onManage} />}
             />
           )

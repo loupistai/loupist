@@ -23,6 +23,7 @@ import { rpcCallerOperationKey } from '../callers/rpc-caller-identity'
 import { defineMethod, type RpcContext } from '../core'
 import { inHostWords } from './bots-tools-owned-sign-in'
 import { changed } from './mcp-servers'
+import { managedToolProvider } from '../../../bots/bot-tool-extensions'
 import { onHost } from './mcp-server-host'
 
 /** The device asking, by the identity its connection proved; only it may wait on, finish or cancel. */
@@ -31,6 +32,10 @@ function signInOwner(context: RpcContext): string {
     throw new Error('This client can’t sign in to servers on this computer.')
   }
   return rpcCallerOperationKey(context.caller)
+}
+
+function canManageProfile(ctx: RpcContext) {
+  return ctx.caller?.kind === 'desktop' && !ctx.plugin && !ctx.orchestrationCaller
 }
 
 export const MCP_SERVER_SIGN_IN_METHODS = [
@@ -44,7 +49,7 @@ export const MCP_SERVER_SIGN_IN_METHODS = [
         const owner = signInOwner(context)
         return inHostWords(async () => {
           const key = await mcpServerSignInKey(params.id, undefined, { signal: context.signal })
-          if (!key) {
+          if (!key || (managedToolProvider(key.credentialId) && !canManageProfile(context))) {
             throw noSignIn()
           }
           return startBotToolSignInAttempt(
@@ -65,7 +70,9 @@ export const MCP_SERVER_SIGN_IN_METHODS = [
     params: McpServerTarget,
     handler: (params, context) =>
       // Sign-in state changes notify clients and advance epoch through `onMcpHostListSignInChanged`.
-      onHost(context, async () => changed(await signOutMcpServer(params.id)))
+      onHost(context, async () =>
+        changed(await signOutMcpServer(params.id, undefined, canManageProfile(context)))
+      )
   }),
   defineMethod({
     name: 'mcpServers.signIn.wait',

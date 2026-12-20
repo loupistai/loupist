@@ -1,3 +1,4 @@
+import { MCP_BRIDGE_ENV } from '../../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 import { quotePosixShellDoubleQuotedApostrophe } from '../../../shared/shell/launch/shell-argument-quoting'
 import { quotePowerShellLiteral } from '../../../shared/shell/launch/powershell-native-argument'
 
@@ -86,6 +87,11 @@ ORCA_WSL_CWD=$(pwd -P 2>/dev/null) || {
 }
 ORCA_BRIDGE_PS1_WIN=$(wslpath -w "$ORCA_BRIDGE_PS1")
 ORCA_WSL_CWD_WIN=$(wslpath -w "$ORCA_WSL_CWD")
+# Only a managed MCP bridge carries its launch grants back to the Windows CLI.
+if [[ "\${1:-}" == mcp && "\${2:-}" == connect && -n "\${${MCP_BRIDGE_ENV}:-}" ]]; then
+  WSLENV="\${WSLENV:-}"
+  export WSLENV="${MCP_BRIDGE_ENV}/w:\${WSLENV//${MCP_BRIDGE_ENV}\\/u/}"
+fi
 if [ -n "\${WSL_DISTRO_NAME:-}" ]; then
   set -- -WslDistro "$WSL_DISTRO_NAME" "$@"
 fi

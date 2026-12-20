@@ -1,7 +1,9 @@
 // What the relay asks for each call: the real address and headers for one bot credential, from saved
 // headers, a source Orca fills (a hub's key), or Orca's own sign-in, which it refreshes here.
+import { botToolOAuthPolicies, managedToolProvider } from '../bot-tool-extensions'
 import { createHash } from 'node:crypto'
 import { botToolCredentialsReader, type BotToolCredential } from '../bot-tool-credentials'
+import { refuseUnsealedSecrets } from '../bot-tool-credential-envelope'
 import { botToolUrlOf } from '../bot-tools-path'
 import type { BotToolOAuthKey } from './bot-tool-oauth'
 import {
@@ -20,6 +22,7 @@ export type BotToolCredentialRequest = {
    * refresh, shared by every call refused with the same token. Never set for a 403.
    */
   rejected?: string
+  onLinked?: (key: BotToolOAuthKey) => void
   /** The agent hung up or the call was cut: stop waiting (a shared refresh keeps running). */
   signal: AbortSignal
 }
@@ -36,6 +39,7 @@ export type BotToolCredentialAnswer =
       session: string
       /** Orca's sign-in only: the token in `headers`, to pass back as `rejected` after a 401. */
       bearer?: string
+      managedFields?: Record<string, string>
     }
   /** A tool Orca signs in to with no sign-in a call can use: answer "sign in", never a 401. */
   | { kind: 'sign-in-needed' }
@@ -63,13 +67,24 @@ const digest = (value: unknown): string =>
 export function botToolCredentialSource(
   headerSources: Readonly<Record<string, BotToolHeaderSource>> = {}
 ): BotToolCredentialSource {
-  return async (request) => {
+  return async function resolveCredential(request: BotToolCredentialRequest, linkedFrom?: string) {
     const key: BotToolOAuthKey = { folder: request.folder, credentialId: request.credentialId }
     // The store opens only entries sealed for this folder and id; the address must also be the tool's.
     const toolUrl = await botToolUrlOf(request.folder, request.credentialId)
+    const provider = managedToolProvider(request.credentialId)
+    if (linkedFrom && (!toolUrl || !provider?.acceptsLink(linkedFrom, toolUrl))) {
+      return { kind: 'missing' }
+    }
     const stored = botToolCredentialsReader(request.folder)
     const signIn = stored.oauth(request.credentialId)
-    if (signIn && signIn.url !== toolUrl) {
+    if (
+      signIn &&
+      (signIn.url !== toolUrl ||
+        (!provider &&
+          botToolOAuthPolicies.some(
+            (p) => p.url === signIn.url || p.clientDocumentUrl === signIn.record.client?.client_id
+          )))
+    ) {
       return { kind: 'missing' }
     }
     if (signIn) {
@@ -106,6 +121,28 @@ export function botToolCredentialSource(
     }
     if (!credential || credential.url !== toolUrl) {
       return { kind: 'missing' }
+    }
+    if (provider) {
+      if (credential.source !== provider.provider) {
+        return { kind: 'missing' }
+      }
+      refuseUnsealedSecrets(Object.keys(credential.headers).length > 0)
+      const linked = provider.linkedProfile(credential)
+      if (linked) {
+        if (linkedFrom) {
+          return { kind: 'missing' }
+        }
+        request.onLinked?.(linked)
+        const result = await resolveCredential({ ...request, ...linked }, credential.url)
+        return result.kind === 'ready' ? { ...result, url: credential.url } : result
+      }
+      return {
+        kind: 'ready',
+        url: credential.url,
+        headers: {},
+        session: digest(credential),
+        managedFields: credential.headers
+      }
     }
     let sourced: Record<string, string> | null = {}
     if (credential.source) {

@@ -3,9 +3,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import type { startAuthorization as StartAuthorizationFn } from '@modelcontextprotocol/sdk/client/auth.js'
 import type {
-  AuthorizationServerMetadata,
   OAuthClientInformationMixed,
-  OAuthClientMetadata,
   OAuthTokens
 } from '@modelcontextprotocol/sdk/shared/auth.js'
 import {
@@ -14,8 +12,10 @@ import {
   type BotToolOAuthEntry,
   type BotToolOAuthRecord
 } from '../bot-tool-credentials'
+import { managedToolProvider } from '../bot-tool-extensions'
+import { resolveClient } from './bot-tool-oauth-client'
 import { discoverBotToolAuth, type BotToolAuthServer } from './bot-tool-oauth-discovery'
-import { isSecureOAuthEndpoint, type OAuthFetch } from './secure-oauth-fetch'
+import { isSecureOAuthEndpoint } from './secure-oauth-fetch'
 import {
   ATTEMPT_TTL_MS,
   BotToolSignInError,
@@ -29,12 +29,7 @@ import {
   type BotToolOAuthKey
 } from './bot-tool-oauth'
 import { revokeTokens } from './bot-tool-oauth-revoke'
-import {
-  authorizableScope,
-  registrationCovers,
-  scopeTokens,
-  withRegisteredScope
-} from './bot-tool-oauth-scope'
+import { authorizableScope, scopeTokens } from './bot-tool-oauth-scope'
 
 /**
  * One sign-in waiting for the browser. The caller that started it owns it: the callback that
@@ -63,23 +58,6 @@ export type BotToolSignInAttempt = {
   completeFromCallback(query: URLSearchParams): Promise<void>
 }
 
-/** What Orca registers as: a public native client (RFC 8252) for one exact redirect. */
-function clientMetadata(redirectUri: string, metadata: AuthorizationServerMetadata) {
-  const methods = metadata.token_endpoint_auth_methods_supported
-  const method = methods?.includes('none')
-    ? 'none'
-    : methods?.includes('client_secret_post') && !methods.includes('client_secret_basic')
-      ? 'client_secret_post'
-      : undefined
-  return {
-    client_name: 'Orca',
-    redirect_uris: [redirectUri],
-    grant_types: ['authorization_code', 'refresh_token'],
-    response_types: ['code'],
-    ...(method ? { token_endpoint_auth_method: method } : {})
-  } satisfies OAuthClientMetadata
-}
-
 /** The scope to ask for, with `offline_access` added only where the server offers it. */
 function requestedScope(server: BotToolAuthServer): string | undefined {
   const scope = server.scope?.trim()
@@ -87,41 +65,6 @@ function requestedScope(server: BotToolAuthServer): string | undefined {
     return scope || undefined
   }
   return scopeTokens(scope).includes('offline_access') ? scope : `${scope} offline_access`
-}
-
-/**
- * Registers Orca for `scope`. A server that answers a scoped registration with an OAuth error
- * (e.g. `invalid_client_metadata`) is registered without one, as before scopes were sent.
- */
-async function registerOrcaClient(
-  server: BotToolAuthServer,
-  redirectUri: string,
-  scope: string | undefined,
-  fetchFn: OAuthFetch
-): Promise<OAuthClientInformationMixed> {
-  const [{ registerClient }, { OAuthError }] = await Promise.all([
-    import('@modelcontextprotocol/sdk/client/auth.js'),
-    import('@modelcontextprotocol/sdk/server/auth/errors.js')
-  ])
-  const register = (registeredScope?: string) =>
-    registerClient(server.issuer, {
-      metadata: server.metadata,
-      clientMetadata: clientMetadata(redirectUri, server.metadata),
-      scope: registeredScope,
-      fetchFn
-    })
-  try {
-    return withRegisteredScope(await register(scope), scope)
-  } catch (error) {
-    if (!scope || !(error instanceof OAuthError)) {
-      throw new BotToolSignInError('unsupported')
-    }
-  }
-  try {
-    return await register()
-  } catch {
-    throw new BotToolSignInError('unsupported')
-  }
 }
 
 /** Google issues a refresh token only for an offline request with consent. */
@@ -153,24 +96,21 @@ export async function beginBotToolSignIn(
   if (need.kind === 'unavailable') {
     throw new BotToolSignInError('unavailable')
   }
-  if (need.kind !== 'oauth') {
+  if (
+    need.kind !== 'oauth' ||
+    (need.clientDocumentUrl && !managedToolProvider(key.credentialId)?.describeServer(entry.url))
+  ) {
     throw new BotToolSignInError('unsupported')
   }
-  const fetchFn = fetchFor(entry.url, signal)
-  const stored = entry.record
   const wanted = requestedScope(need)
-  // A registration is reused only for the issuer and exact redirect it was made for, and only if it
-  // holds every scope now wanted.
-  let client: OAuthClientInformationMixed | undefined =
-    stored.client &&
-    stored.issuer &&
-    sameIssuer(stored.issuer, need.issuer) &&
-    stored.redirectUri === redirectUri &&
-    registrationCovers(stored.client, wanted)
-      ? stored.client
-      : undefined
+  const client = await resolveClient(
+    need,
+    redirectUri,
+    wanted,
+    entry.record,
+    fetchFor(entry.url, signal)
+  )
   const { startAuthorization } = await import('@modelcontextprotocol/sdk/client/auth.js')
-  client ??= await registerOrcaClient(need, redirectUri, wanted, fetchFn)
   const scope = authorizableScope(client, wanted)
   const state = randomBytes(32).toString('base64url')
   let started: Awaited<ReturnType<typeof StartAuthorizationFn>>

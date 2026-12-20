@@ -1,0 +1,12 @@
+export type Context = {
+  id: string
+  environment: 'paper' | 'live'
+  fields: Record<string, string>
+  request: (url: string, init?: RequestInit) => Promise<unknown>
+  protect: (secret: string) => void
+}
+export type Order = { symbol: string; side: 'buy' | 'sell'; quantity: string; price: string }
+
+export function isResponseObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}

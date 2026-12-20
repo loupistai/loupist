@@ -142,7 +142,7 @@ export function BotAppRow({
   name: string
   /** Muted after the name, e.g. "via Composio" where routes mix. */
   tag?: string
-  line: string
+  line: React.ReactNode
   action: React.ReactNode
 }): React.JSX.Element {
   return (
@@ -165,7 +165,10 @@ export function BotAppRow({
             </Badge>
           ) : null}
         </span>
-        <span className="block truncate text-xs leading-4 text-muted-foreground" title={line}>
+        <span
+          className="block truncate text-xs leading-4 text-muted-foreground"
+          title={typeof line === 'string' ? line : undefined}
+        >
           {line}
         </span>
       </span>

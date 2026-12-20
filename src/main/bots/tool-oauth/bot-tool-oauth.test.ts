@@ -24,6 +24,8 @@ import {
   refreshBotToolAccessToken
 } from './bot-tool-oauth-tokens'
 import { settleBotToolRevocations, signOutBotTool } from './bot-tool-oauth-revoke'
+import { botToolCredentialSource } from './bot-tool-credential-source'
+import { sortAddedBotTool } from './bot-tool-owned-sign-in'
 import { discoverBotToolAuth } from './bot-tool-oauth-discovery'
 import { OAuthFetchRefused, secureOAuthFetch } from './secure-oauth-fetch'
 
@@ -45,6 +47,7 @@ class FakeApp {
   /** Rejects an authorize request for any scope the client wasn't registered with. */
   bindScopes = false
   registeredScope = ''
+  clientId = 'orca-client'
 
   async start(): Promise<void> {
     this.server = createServer((req, res) => void this.handle(req, res))
@@ -131,7 +134,7 @@ class FakeApp {
       json(201, {
         ...rest,
         ...(this.registrationScope === 'keep' && scope ? { scope } : {}),
-        client_id: 'orca-client'
+        client_id: this.clientId
       })
     } else if (path === '/token') {
       const params = form(body)
@@ -219,11 +222,11 @@ async function signIn(): Promise<void> {
 const stored = () => readBotToolOAuth(key.folder, key.credentialId)
 
 describe('Orca signing in to a bot’s app', () => {
-  it('registers as Orca and signs in with PKCE, the exact resource and offline access', async () => {
+  it('registers as Loupist and signs in with PKCE, the exact resource and offline access', async () => {
     const attempt = await beginBotToolSignIn(key, { redirectUri: REDIRECT })
 
     expect(app.hitsTo('/register')[0]!.body).toMatchObject({
-      client_name: 'Orca',
+      client_name: 'Loupist',
       redirect_uris: [REDIRECT],
       grant_types: ['authorization_code', 'refresh_token'],
       scope: 'read offline_access',
@@ -576,6 +579,114 @@ describe('what an app’s address needs', () => {
       resource: app.url,
       scope: 'read'
     })
+  })
+
+  it('refuses a foreign issuer claiming the public client or borrowing its endpoints', async () => {
+    delete app.metadata.authorization_response_iss_parameter_supported
+    app.metadata.client_id_metadata_document_supported = true
+    app.clientId = 'https://loupist.com/oauth/loupist-desktop.json'
+    await expect(beginBotToolSignIn(key, { redirectUri: REDIRECT })).rejects.toMatchObject({
+      code: 'unsupported'
+    })
+    app.metadata.authorization_endpoint = 'https://accounts.binance.com/agentic-oauth/authorize'
+    expect(await discoverBotToolAuth(app.url)).toEqual({ kind: 'unsupported' })
+    delete app.metadata.registration_endpoint
+    expect(await discoverBotToolAuth(app.url)).toEqual({ kind: 'unsupported' })
+    app.metadata.authorization_endpoint = `${app.base}/authorize`
+    expect(await discoverBotToolAuth(app.url)).toEqual({ kind: 'unsupported' })
+  })
+
+  it('binds the public client and its loopback redirect to the exact issuer, resource and endpoints', async () => {
+    const issuer = 'https://agent.binance.com'
+    const url = `${issuer}/mcp/agentic`
+    const resource = `${issuer}/.well-known/oauth-protected-resource/gateway-mcp`
+    const client = 'https://loupist.com/oauth/loupist-desktop.json'
+    const token = 'https://accounts.binance.com/oauth-agentic/token'
+    const metadata = {
+      issuer,
+      authorization_endpoint: 'https://accounts.binance.com/agentic-oauth/authorize',
+      token_endpoint: token,
+      response_types_supported: ['code'],
+      token_endpoint_auth_methods_supported: ['none'],
+      code_challenge_methods_supported: ['S256'],
+      client_id_metadata_document_supported: true
+    }
+    const protectedResource = {
+      resource: url,
+      authorization_servers: [issuer],
+      scopes_supported: ['trade']
+    }
+    const exchanges: URLSearchParams[] = []
+    const options = {
+      lookup: async () => ['1.1.1.1'],
+      fetch: async (target: string | URL, init?: RequestInit) => {
+        switch (String(target)) {
+          case url:
+            return new Response(null, {
+              status: 401,
+              headers: { 'www-authenticate': `Bearer resource_metadata="${resource}"` }
+            })
+          case resource:
+            return Response.json(protectedResource)
+          case `${issuer}/.well-known/oauth-authorization-server`:
+            return Response.json(metadata)
+          case token:
+            exchanges.push(new URLSearchParams(String(init?.body)))
+            return Response.json({ access_token: 'token-1', token_type: 'Bearer' })
+          default:
+            return new Response(null, { status: 404 })
+        }
+      }
+    }
+    setBotToolOAuthDeps(options)
+    const pasted = { ...key, credentialId: 'cred-0002' }
+    await expect(sortAddedBotTool({ name: 'raw', url })).resolves.toEqual({
+      failure: 'unsupported'
+    })
+    await createBotToolSignIn(pasted, url)
+    await writeBotToolServers(pasted.folder, [
+      { name: 'raw', url, credential: pasted.credentialId }
+    ])
+    expect(
+      await botToolCredentialSource()({
+        ...pasted,
+        host: 'local',
+        signal: new AbortController().signal
+      })
+    ).toEqual({ kind: 'missing' })
+    await expect(beginBotToolSignIn(pasted, { redirectUri: REDIRECT })).rejects.toMatchObject({
+      code: 'unsupported'
+    })
+    const binance = { ...key, credentialId: 'investment_profile_1234567890123456' }
+    await createBotToolSignIn(binance, url)
+    await expect(
+      beginBotToolSignIn(binance, { redirectUri: `${REDIRECT}-other` })
+    ).rejects.toMatchObject({ code: 'unsupported' })
+    const attempt = await beginBotToolSignIn(binance, { redirectUri: REDIRECT })
+    const query = new URL(attempt.authorizationUrl).searchParams
+    expect(query.get('client_id')).toBe(client)
+    expect(query.get('resource')).toBe(url)
+    expect(query.has('scope')).toBe(false)
+    expect(query.get('code_challenge_method')).toBe('S256')
+    await attempt.complete({ code: 'code-1' })
+    expect(exchanges).toHaveLength(1)
+    expect(exchanges[0]!.get('client_id')).toBe(client)
+    expect(exchanges[0]!.has('client_secret')).toBe(false)
+    protectedResource.resource = `${issuer}/`
+    expect(await discoverBotToolAuth(url, options)).toEqual({ kind: 'unsupported' })
+    protectedResource.resource = url
+    Object.assign(metadata, {
+      token_endpoint: 'https://other.example/token',
+      registration_endpoint: 'https://other.example/register'
+    })
+    expect(await discoverBotToolAuth(url, options)).toEqual({ kind: 'unsupported' })
+    Object.assign(metadata, {
+      token_endpoint: token,
+      revocation_endpoint: 'https://other.example/revoke'
+    })
+    expect(await discoverBotToolAuth(url, options)).toEqual({ kind: 'unsupported' })
+    Object.assign(metadata, { revocation_endpoint: 'not a URL' })
+    expect(await discoverBotToolAuth(url, options)).not.toMatchObject({ kind: 'oauth' })
   })
 
   it('is unsupported without dynamic registration, and unavailable on a server error', async () => {

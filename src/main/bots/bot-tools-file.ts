@@ -1,5 +1,6 @@
 // A bot's own tools: a file in its home folder that Orca hands each of the bot's chats at launch (Claude
 // as extra MCP config, Codex as thread config), so nothing is written to the owner's own agent config.
+import { managedOwnTool, readManagedProfiles } from './bot-tool-extensions'
 import { mkdir } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { writeFileAtomicallyIfUnchanged } from '../filesystem/atomic-file-publication'
@@ -306,16 +307,22 @@ export async function listedBotOwnTools(
 ): Promise<BotOwnTool[]> {
   const reader = await readBotToolCredentialsReader(folder, servers)
   const lost = knownLostBotToolLogins(reader, servers, folder)
-  return servers.map((server) => ownTool(server, reader, unreadable, lost))
+  const profiles = await readManagedProfiles(servers, reader)
+  return servers.map((server) => ownTool(server, reader, unreadable, lost, profiles))
 }
 
 function ownTool(
   server: BotToolServer,
   reader: BotToolCredentialsReader,
   unreadable: boolean,
-  lost: ReadonlyMap<string, BotToolLostLoginFix> = new Map()
+  lost: ReadonlyMap<string, BotToolLostLoginFix> = new Map(),
+  profiles?: ReadonlyMap<string, BotToolCredentialsReader>
 ): BotOwnTool {
   const credential = 'url' in server ? server.credential : undefined
+  const managed = managedOwnTool(server, reader, profiles)
+  if (managed) {
+    return managed
+  }
   const fix = credential ? lost.get(credential) : undefined
   const signIn = credential
     ? (botToolSignInStatusOf(reader.oauth(credential)) ??

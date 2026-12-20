@@ -1,5 +1,6 @@
 // The host list's servers for an agent's terminal, added at spawn on the host that runs it. For a
 // launch that starts no agent of a known CLI afresh, nothing changes.
+import { managedBridgeEnv, fileAgentBridge } from '../../bots/bot-tool-extensions'
 import { createHash } from 'node:crypto'
 import type { BotToolServer } from '../../../shared/bot-tools'
 import type { TuiAgent } from '../../../shared/agent-launch/catalog/tui-agent'
@@ -94,7 +95,12 @@ async function offeredTools(
   }
   const tools = await SessionMcpTools.for(
     deps.relay ?? botToolRelay,
-    { bot: null, agent, terminal: true },
+    {
+      bot: null,
+      agent,
+      terminal: true,
+      workspaceKey: workspaceId ? mcpServerWorkspaceKeyOf(workspaceId) : null
+    },
     { host }
   )
   return { tools, bridged }
@@ -171,6 +177,7 @@ export async function withTerminalMcpServers(
   const unchanged = { command: input.command, pane: null }
   const found = adapterAndExecutable(input)
   if (!found) {
+    await fileAgentBridge(input, deps).catch(() => {})
     return unchanged
   }
   const { adapter, executable, command } = found
@@ -282,7 +289,9 @@ export async function withTerminalMcpServers(
     )
     return { command: input.command, pane: pane(null) }
   }
+  const scope = workspaceId ? mcpServerWorkspaceKeyOf(workspaceId) : null
   const added = {
+    ...(wsl ? managedBridgeEnv(offered.bridged, adapter.agent, scope, true) : {}),
     ...relayEnv(input.env, input.envToDelete, tools, delivery.tokenInEnv),
     ...delivery.env
   }

@@ -1,5 +1,5 @@
 // How the relay reads an agent's request: one header, the bounded body, and a refusal's status.
-import type { IncomingMessage } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 
 const MAX_BODY_BYTES = 16 * 1024 * 1024
 const BODY_DEADLINE_MS = 10_000
@@ -46,4 +46,34 @@ export function readBody(req: IncomingMessage): Promise<Buffer> {
       reject(error)
     })
   })
+}
+
+/** Why a call was aborted: the agent hung up, or the tool, its sign-in or the bot went. */
+export const AGENT_LEFT = Symbol('agent left')
+export const CREDENTIAL_ENDED = Symbol('credential ended')
+
+export const SESSION_ENDED = 'This tool’s session ended. Start a new one.'
+export function failRelayCall(
+  res: ServerResponse,
+  signal: AbortSignal | undefined,
+  error: unknown,
+  label: string
+) {
+  const reason: unknown = signal?.aborted ? signal.reason : null
+  if (reason === AGENT_LEFT || res.headersSent) {
+    // A stream that started is cut, never replayed: the call may already have run.
+    res.destroy()
+    return
+  }
+  const refusal =
+    reason === CREDENTIAL_ENDED
+      ? new RelayRefusal(404, SESSION_ENDED)
+      : error instanceof RelayRefusal
+        ? error
+        : new RelayRefusal(502, 'Loupist couldn’t reach this tool’s server.')
+  if (refusal.status >= 500 && label) {
+    console.warn(`[bot-tool-relay] ${label} failed: ${refusal.message}`)
+  }
+  res.writeHead(refusal.status, { 'content-type': 'application/json' })
+  res.end(JSON.stringify({ error: refusal.message }))
 }

@@ -233,16 +233,28 @@ export async function botToolNameTaken(
 export async function addBotTool(
   cli: BotToolsHome,
   server: BotToolServer,
-  credentials?: ReadonlyMap<string, BotToolNewCredential>
+  credentials?: ReadonlyMap<string, BotToolNewCredential>,
+  {
+    replaceIf,
+    signal
+  }: { replaceIf?: (previous: BotToolServer) => boolean; signal?: AbortSignal } = {}
 ): Promise<void> {
-  const taken = await botToolNameTaken(cli, server.name)
+  const taken = await botToolNameTaken(cli, server.name, replaceIf ? server.name : undefined)
   if (taken) {
     throw taken
   }
   await changeBotToolServers(
     cli.folder,
     (servers) => {
-      if (servers.some((entry) => entry.name === server.name)) {
+      signal?.throwIfAborted()
+      const previous = servers.find((entry) => entry.name === server.name)
+      if (replaceIf) {
+        if (!previous || !replaceIf(previous)) {
+          throw new BotFailureError('toolGone')
+        }
+        return servers.map((entry) => (entry === previous ? server : entry))
+      }
+      if (previous) {
         throw new BotFailureError('toolNameTaken', { name: server.name })
       }
       return [...servers, server]

@@ -1,3 +1,4 @@
+import { managedProfileView } from '../bots/bot-tool-extensions'
 // A host's own MCP server list: a bot-tools file in a folder of its own, so its saved headers,
 // sign-ins and relay addresses key by that folder exactly as a bot's do. Each server's id, agents,
 // workspaces and shared-process choice ride on the entry's extra keys, which bot tools keep as they are.
@@ -51,16 +52,13 @@ const listedHostTools = (entries: readonly HostEntry[], folder: string): Promise
     { unreadable: true }
   )
 
-function viewOf(entry: HostEntry, { signIn, keyMissing, ...tool }: BotOwnTool): McpServer {
+function viewOf(entry: HostEntry, tool: BotOwnTool): McpServer {
   return {
     ...settingsOf(entry.extras),
     id: entry.id,
-    name: tool.name,
-    detail: tool.detail,
+    ...tool,
+    ...managedProfileView(tool),
     transport: 'url' in entry.server ? 'http' : 'command',
-    remote: tool.remote,
-    ...(signIn ? { signIn } : {}),
-    ...(keyMissing ? { keyMissing } : {}),
     ...pluginViewOf(entry.extras)
   }
 }

@@ -61,6 +61,7 @@ export const BOT_TOOLS_TOKEN_ENV = 'ORCA_BOT_TOOLS_TOKEN'
 
 /** A non-bot session's key to the relay for its host's MCP servers; it names no bot. */
 export const MCP_TOKEN_ENV = 'ORCA_MCP_TOKEN'
+export const MCP_BRIDGE_ENV = 'LOUPIST_MCP_BRIDGE_GRANTS'
 
 /** Which runtime the `orca` CLI targets; an inherited one points a child's CLI at another Orca. */
 export const REMOTE_RUNTIME_SELECTOR_ENV_KEYS = [
@@ -88,7 +89,8 @@ export const CALLER_IDENTITY_ENV: readonly string[] = [
   ORCA_AGENT_SESSION_CALLER_TOKEN_ENV,
   'ORCA_TERMINAL_HANDLE',
   BOT_TOOLS_TOKEN_ENV,
-  MCP_TOKEN_ENV
+  MCP_TOKEN_ENV,
+  MCP_BRIDGE_ENV
 ]
 
 export function readInjectedAgentSessionCallerToken(

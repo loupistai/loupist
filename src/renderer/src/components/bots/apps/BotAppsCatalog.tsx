@@ -40,6 +40,7 @@ import { composioSignedIn, type ComposioActions, type ComposioPick } from './Bot
 import { BotAppsAddedButton, type BotAddedSources } from './BotAppsAdded'
 import { BotAppsChips, type BotAppsView } from './BotAppsChips'
 import { BotAppsList } from './BotAppsList'
+import { botAppCatalogPlugin } from './bot-app-catalog-plugins'
 import { AppsCatalogFrame } from './AppsCatalogFrame'
 import { BotAppsNoMatch, DirectAppRow, useCustomApps, type DirectRow } from './BotAppsRows'
 import { botMcpAppUrlTag } from '../../../../../shared/bots/bot-mcp-apps'
@@ -48,6 +49,7 @@ import { botMcpAppLine } from '../../../../../shared/bots/bot-app-lines'
 
 /** Where Add leads when it isn't Orca's own connector setup, which opens in its own dialog. */
 export type BotAppsStep =
+  | { kind: 'plugin'; id: string }
   | { kind: 'webhooks' }
   | { kind: 'mcp'; app: Extract<BotDirectApp, { route: 'mcp' }> }
   | { kind: 'custom' }
@@ -86,11 +88,11 @@ export function BotAppsCatalog({
   const startupErrorOf = (id: BotConnector['id']) =>
     localConnectorStartupError(id === 'lark' ? lark : id === 'telegram' ? telegram : null)
   const composio = useComposioBot(bot)
-  const [view, setView] = useState<BotAppsView>('all')
+  const [view, setView] = useState<BotAppsView | 'plugin'>('all')
   const [query, setQuery] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
-  const switchView = (next: BotAppsView): void => {
+  const switchView = (next: BotAppsView | 'plugin'): void => {
     if (listRef.current) {
       listRef.current.scrollTop = 0
     }
@@ -101,6 +103,13 @@ export function BotAppsCatalog({
   const webhooks = state.catalog.find((connector) => connector.id === 'webhooks')
   // Which apps the bot has, from its tools alone: no check starts its servers.
   const toolApps = botToolApps(useBotTools(bot, 'none').view)
+  const plugin = botAppCatalogPlugin.useSection({
+    bot,
+    tools: toolApps,
+    query,
+    onManage: manage,
+    onSetup: (id) => setStep({ kind: 'plugin', id })
+  })
   // A connector shows once it can be added or when the bot already has it.
   const direct: DirectRow[] = DIRECT_APPS.flatMap((app): DirectRow[] => {
     if (app.route === 'mcp') {
@@ -183,6 +192,18 @@ export function BotAppsCatalog({
   }
   const back = (): void => setStep(null)
 
+  if (step?.kind === 'plugin') {
+    return (
+      <botAppCatalogPlugin.Step
+        key={step.id}
+        bot={bot}
+        id={step.id}
+        onBack={back}
+        onClose={close}
+        onManage={manage}
+      />
+    )
+  }
   if (step?.kind === 'webhooks') {
     return (
       <WebhooksStep
@@ -305,7 +326,7 @@ export function BotAppsCatalog({
       onAddByUrl={addByUrl}
     />
   )
-  const pickView = (next: BotAppsView): void => {
+  const pickView = (next: BotAppsView | 'plugin'): void => {
     switchView(next)
     setQuery('')
   }
@@ -337,43 +358,45 @@ export function BotAppsCatalog({
         </Button>
       }
       chips={
-        <BotAppsChips
+        <BotAppsChips<BotAppCategory | 'plugin'>
           view={view}
           onView={pickView}
-          categories={categories}
-          categoryName={botAppCategoryName}
+          categories={plugin ? ['plugin', ...categories] : categories}
+          categoryName={(category) =>
+            category === 'plugin' ? botAppCatalogPlugin.title(t) : botAppCategoryName(category)
+          }
         />
       }
       listRef={listRef}
     >
-      {!state.relayConfigured ? (
+      {!state.relayConfigured && bot.hostId !== LOCAL_EXECUTION_HOST_ID ? (
         <p className="px-2 py-2 text-xs text-muted-foreground">
-          {bot.hostId !== LOCAL_EXECUTION_HOST_ID
-            ? t(
-                'bots.apps.unknownEventRelay',
-                'This host hasn’t reported its event relay status. Setup for incoming webhooks and Slack, Discord, GitHub and Linear events is unavailable.'
-              )
-            : t(
-                'bots.apps.noEventRelay',
-                'This host has no relay for incoming webhooks or Slack, Discord, GitHub and Linear events. Direct tools depend on the bot’s agent and host.'
-              )}
+          {t(
+            'bots.apps.unknownEventRelay',
+            'This host hasn’t reported its event relay status. Setup for incoming webhooks and Slack, Discord, GitHub and Linear events is unavailable.'
+          )}
         </p>
       ) : null}
-      <BotAppsList
-        bot={bot}
-        view={view}
-        query={query}
-        direct={direct}
-        renderDirect={directRow}
-        custom={custom}
-        onCustom={(id) => setStep({ kind: id === 'url' ? 'custom' : 'webhooks' })}
-        added={added}
-        onManage={manage}
-        composio={composio}
-        composioActions={composioActions}
-        onBrowseAll={browseAll}
-        noMatch={noMatch}
-      />
+      {view === 'plugin' || (view === 'all' && plugin?.count) ? plugin?.content : null}
+      {view === 'plugin' ? (
+        !plugin?.count && noMatch('all')
+      ) : (
+        <BotAppsList
+          bot={bot}
+          view={view}
+          query={query}
+          direct={direct}
+          renderDirect={directRow}
+          custom={custom}
+          onCustom={(id) => setStep({ kind: id === 'url' ? 'custom' : 'webhooks' })}
+          added={added}
+          onManage={manage}
+          composio={composio}
+          composioActions={composioActions}
+          onBrowseAll={browseAll}
+          noMatch={view === 'all' && plugin?.count ? () => null : noMatch}
+        />
+      )}
     </AppsCatalogFrame>
   )
 }

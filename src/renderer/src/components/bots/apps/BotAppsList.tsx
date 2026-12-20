@@ -49,8 +49,8 @@ export function BotAppsList({
   composio: ComposioBotView
   composioActions: ComposioActions
   onBrowseAll: () => void
-  noMatch: (where: 'all' | 'mine' | BotAppCategory) => React.JSX.Element
-}): React.JSX.Element {
+  noMatch: (where: 'all' | 'mine' | BotAppCategory) => React.JSX.Element | null
+}): React.JSX.Element | null {
   const t = useTranslate()
   const customRow = (app: CustomApp): React.JSX.Element => (
     <CustomAppRow key={app.id} app={app} onOpen={onCustom} onManage={onManage} />

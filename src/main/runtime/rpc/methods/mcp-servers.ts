@@ -1,5 +1,6 @@
 // mcpServers.*: the host's own MCP server list, for any of the user's clients. Every change tells
 // the other clients to re-read.
+import { addManagedProfile } from '../../../bots/bot-tool-extensions'
 import { runWorkspaceRequest } from '../../../loupist/rpc'
 import { macLocalQa } from '../../../startup/mac-local-build'
 import { editFromSettings, onHost } from './mcp-server-host'
@@ -89,6 +90,17 @@ export const MCP_SERVER_METHODS = [
       editFromSettings(
         context,
         async () => {
+          if ('managedApp' in params) {
+            if (macLocalQa) {
+              throw new Error('Tool relay unavailable on this isolated desktop')
+            }
+            const server = await addManagedProfile(
+              params.managedApp,
+              params.workspaces,
+              context.signal
+            )
+            return { server, servers: [server] }
+          }
           const given =
             'config' in params
               ? [resolveBotToolInput(params.config)]

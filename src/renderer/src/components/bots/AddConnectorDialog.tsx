@@ -45,6 +45,7 @@ export function AddConnectorDialog({
     >
       <DialogContent
         size="flush"
+        surface={step?.kind === 'plugin' ? 'security' : undefined}
         showCloseButton={false}
         aria-describedby={undefined}
         data-step={step !== null || googleStep}

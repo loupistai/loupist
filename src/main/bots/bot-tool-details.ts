@@ -1,3 +1,4 @@
+import { managedTool } from './bot-tool-extensions'
 import { BotFailureError } from '../../shared/bots/bot-failure-copy'
 import {
   BotToolInputSchema,
@@ -29,6 +30,18 @@ export function botToolDetailsOf(
   server: BotToolServer,
   version: string
 ): BotToolDetails {
+  const managed = managedTool(server)
+  if (managed?.readOnlyConfig) {
+    return {
+      version,
+      server: {
+        name: server.name,
+        transport: 'http',
+        url: String(managed.meta?.detail ?? ''),
+        headers: []
+      }
+    }
+  }
   const masked = (values: Record<string, string> | undefined) =>
     Object.keys(values ?? {}).map((key) => ({ key, configured: true }))
   return {
@@ -116,6 +129,9 @@ export function resolveBotToolInput(
  * credential id only for Orca's own sign-in, which the edit keeps.
  */
 export function withSavedBotToolHeaders(folder: string, server: BotToolServer): BotToolServer {
+  if (managedTool(server)?.readOnlyConfig) {
+    throw new BotFailureError('toolSourceManaged')
+  }
   if (!('url' in server) || !server.credential) {
     return server
   }

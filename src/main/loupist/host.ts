@@ -4,6 +4,8 @@ import {
   LensParams,
   PortfolioParams
 } from '../../shared/rpc-contract/loupist-params'
+import { confirm } from './investment-apps/desktop'
+import { setDesktopOrderReview } from './investment-apps/orders'
 import { requireThat } from './contract'
 import { registerDesktopAssets } from './desktop-assets'
 import type { RpcContext } from '../runtime/rpc/core'
@@ -29,6 +31,7 @@ import {
 } from './workspace-access'
 
 export async function registerLoupist(state: typeof mainProcessState) {
+  setDesktopOrderReview(confirm)
   const { registerDesktopKnowledge } = await import('./desktop-knowledge')
   await registerDesktopKnowledge(state)
   const assets = registerDesktopAssets(state)

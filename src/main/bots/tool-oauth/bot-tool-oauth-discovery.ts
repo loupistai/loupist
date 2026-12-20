@@ -9,12 +9,15 @@ import { z } from 'zod'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
 import { getMainHttpClient } from '../../network/http-client'
 import { isSecureOAuthEndpoint, secureOAuthFetch, type OAuthFetch } from './secure-oauth-fetch'
+import { botToolOAuthPolicies } from '../bot-tool-extensions'
+import { publicClientPolicy } from './bot-tool-oauth-client'
 import type { AddressLookup } from './oauth-endpoint-address'
 
 /** Where an app signs Orca in, as discovery found it. */
 export type BotToolAuthServer = {
   issuer: string
   metadata: AuthorizationServerMetadata
+  clientDocumentUrl?: string
   /** The resource indicator to send, verbatim (RFC 8707). */
   resource: string
   resourceMetadataUrl?: string
@@ -25,7 +28,7 @@ export type BotToolAuthNeed =
   /** The app answered an MCP request without a sign-in and names no authorization server. */
   | { kind: 'none' }
   | ({ kind: 'oauth' } & BotToolAuthServer)
-  /** It needs a sign-in Orca can't make yet: no dynamic registration. */
+  /** The server offers no supported sign-in. */
   | { kind: 'unsupported' }
   /** No answer to decide on: unreachable, a server error, or not an MCP server. Try again later. */
   | { kind: 'unavailable' }
@@ -77,7 +80,7 @@ async function probe(url: string, options: BotToolDiscoveryOptions) {
         params: {
           protocolVersion,
           capabilities: {},
-          clientInfo: { name: 'Orca', version: '1' }
+          clientInfo: { name: 'Loupist', version: '1' }
         }
       })
     })
@@ -187,7 +190,10 @@ export async function issuerMetadata(
     fetchFn,
     protocolVersion
   })
-  return metadata?.issuer === issuer ? metadata : undefined
+  return metadata?.issuer === issuer &&
+    botToolOAuthPolicies.every((policy) => policy.trustedIssuerEndpoints(metadata))
+    ? metadata
+    : undefined
 }
 
 /** Sorts an app's address into what it needs. Never registers, and never sends a credential. */
@@ -230,10 +236,7 @@ export async function discoverBotToolAuth(
     if (server === 'none') {
       return open ? { kind: 'none' } : { kind: 'unsupported' }
     }
-    if (server === 'unsupported' || !server.metadata.registration_endpoint) {
-      return { kind: 'unsupported' }
-    }
-    return { kind: 'oauth', ...server }
+    return server === 'unsupported' ? { kind: 'unsupported' } : { kind: 'oauth', ...server }
   } catch {
     // Unreachable, timed out, or a document that isn't metadata: nothing to decide on yet.
     return { kind: 'unavailable' }
@@ -292,7 +295,7 @@ export async function findAuthServer(
     resourceMetadata = undefined
   }
   const named = resourceMetadata?.authorization_servers?.[0]
-  if (!named && !required) {
+  if (!named && !required && !botToolOAuthPolicies.some((policy) => policy.url === url)) {
     return 'none'
   }
   const requested = resourceUrlFromServerUrl(url)
@@ -319,10 +322,17 @@ export async function findAuthServer(
   if (!metadata) {
     return 'unsupported'
   }
-  const scope = challenge.scope ?? resourceMetadata?.scopes_supported?.join(' ')
+  const policy = publicClientPolicy(url, resourceMetadata, metadata)
+  if (policy === 'unsupported') {
+    return 'unsupported'
+  }
+  const scope =
+    challenge.scope ??
+    (policy?.suppressAdvertisedScopes ? undefined : resourceMetadata?.scopes_supported?.join(' '))
   return {
     issuer,
     metadata,
+    ...(policy ? { clientDocumentUrl: policy.clientDocumentUrl } : {}),
     resource: resourceMetadata?.resource ?? requested.href,
     ...(challenge.resourceMetadataUrl
       ? { resourceMetadataUrl: challenge.resourceMetadataUrl.href }

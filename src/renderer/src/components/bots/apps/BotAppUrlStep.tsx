@@ -65,6 +65,7 @@ export type BotMcpAppPreset = {
   url: string
   variable?: BotMcpAppUrlVariable
   logo: React.ReactNode
+  saved?: BotOwnTool
 }
 
 /**
@@ -141,8 +142,14 @@ export function CustomAppStep({
       return
     }
     addStarted.current = true
-    add(preset, preset.url)
-  }, [add, preset])
+    if (preset.saved?.signIn?.state === 'signed-in') {
+      setPhase({ kind: 'done', name: preset.saved.name })
+    } else if (preset.saved) {
+      added(preset.saved)
+    } else {
+      add(preset, preset.url)
+    }
+  }, [add, added, preset])
   // Try again resumes where it failed, by whether the host has the tool: add it, or sign in to it,
   // unless the tool under that name is another site or host of the app (another window added it).
   const retry = (name: string, owned: boolean): void => {
@@ -157,6 +164,8 @@ export function CustomAppStep({
           })
         } else if (saved) {
           signIn(name, owned)
+        } else if (preset?.saved) {
+          onBack()
         } else if (preset) {
           add(preset, addedUrl.current)
         } else {
