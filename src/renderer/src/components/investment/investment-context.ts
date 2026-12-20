@@ -9,6 +9,7 @@ import { useFrontTab } from '@/hooks/use-front-tab'
 import { selectActiveTabBucket } from '@/store/slices/tabs/active-tab-selection'
 import { getProjectHostSetupForRepoHost } from '@/store/slices/worktrees/listing/worktree-host-ownership'
 import { readBots, readBotsEnabled } from '@/lib/bot-catalog'
+import type { Bot } from '../../../../shared/bot-types'
 import { resolveWorkspaceAgent } from '../../../../shared/bots/workspace-agent-resolution'
 import { useWorkspaceAgent, useBotGroupForWorkspace } from '../bots/bot-workspace'
 import { selectExecutionHostDisplayLabel } from '@/runtime/hosts/display/execution-host-display-label'
@@ -55,6 +56,7 @@ function bookFor(scope: InvestmentScope) {
 }
 
 export type Context = SessionScope & {
+  agent?: Bot
   chartDirectory?: string
   title: string
   workspaceName: string
@@ -83,14 +85,17 @@ function activeHost(state: Pick<AppState, (typeof activeHostKeys)[number]>) {
     : null
 }
 
-export function resolveInvestmentContextSnapshot(state: AppState): Context | null {
+export function resolveInvestmentContextSnapshot(
+  state: AppState,
+  includeAutomations = false
+): Context | null {
   const id = selectActiveTabBucket(state)
   const host = activeHost(state)
   if (!id || !host) {
     return null
   }
   const bot = readBotsEnabled() ? resolveWorkspaceAgent(readBots(), id, host) : null
-  return resolveContext(state, bot)
+  return resolveContext(state, bot, includeAutomations)
 }
 
 export function useInvestmentContext(includeAutomations = false): Context | null {
@@ -108,12 +113,24 @@ export function useInvestmentContext(includeAutomations = false): Context | null
   )
 }
 
+export function useReferencedProject(workspace: string) {
+  return useAppStoreFields(
+    contextKeys,
+    useShallow((state) =>
+      activeHost(state) === 'local' && isOwnWorkspaceKey(workspace)
+        ? resolveContext(state, null, true, workspace)
+        : null
+    )
+  )
+}
+
 function resolveContext(
   state: Pick<AppState, (typeof contextKeys)[number]>,
   bot: ReturnType<typeof useWorkspaceAgent>,
-  includeAutomations = false
+  includeAutomations = false,
+  reference?: string
 ): Context | null {
-  const id = selectActiveTabBucket(state)
+  const id = reference ?? selectActiveTabBucket(state)
   const host = activeHost(state)
   const profile = state.activeOrcaProfileId
   const auth = state.orcaProfileAuthStatus
@@ -165,7 +182,11 @@ function resolveContext(
     }
   }
   const worktree = findIndexedWorktreeOwnerForHost(selectWorktreesByRepo(state), id, host)
-  if ((!folder && !worktree) || (folder && folder.botOwner)) {
+  if (
+    (!folder && !worktree) ||
+    folder?.botOwner ||
+    (reference && (folder?.isArchived || worktree?.isArchived))
+  ) {
     return null
   }
   const repo = worktree && findIndexedRepoOwnerForHost(state.repos, worktree.repoId, host)

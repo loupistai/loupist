@@ -66,7 +66,7 @@ export const DEFAULT_KNOWLEDGE_PREFS: KnowledgeViewPrefs = {
 }
 
 export const DEFAULT_SIDEBAR_TREE_PREFS: SidebarTreePrefs = {
-  hideSessions: false,
+  hideSessions: true,
   hideCharts: false,
   hideAutomations: false,
   treeHeight: null

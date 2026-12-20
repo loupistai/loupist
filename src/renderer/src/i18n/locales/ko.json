@@ -133,6 +133,7 @@
     },
     "tree": {
       "openChart": "차트 열기",
+      "chooseSource": "홈 채팅에서 봇에게 참조할 프로젝트와 워크스페이스를 알려주세요.",
       "openSource": "{{workspace}} 열기",
       "retrySource": "참조 자료를 열 수 없음 · 다시 시도",
       "charts": "차트",

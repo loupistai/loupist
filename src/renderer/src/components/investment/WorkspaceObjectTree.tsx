@@ -12,7 +12,6 @@ import { formatWatchQuote } from './watch-quote-format'
 import type { WorkspaceObjectRef } from './workspace-object-ref'
 import { buildWorkspaceTreeRows, type WorkspaceTreeChartItem } from './workspace-object-tree-rows'
 import { WorkspaceObjectTreeHeader } from './WorkspaceObjectTreeHeader'
-import { BotReferenceButton } from './BotReferenceButton'
 import { useWorldQueue, worldQueueSize } from './world-processor/use-world-queue'
 import { WorkspaceObjectTreeRow } from './WorkspaceObjectTreeRow'
 import {
@@ -24,10 +23,12 @@ import { useWorkspaceAutomationCount } from '../automations/workspace-automation
 
 export function WorkspaceObjectTree({
   scope,
+  linked = false,
   onOpen
 }: {
   scope: Context
-  onOpen: () => void
+  linked?: boolean
+  onOpen: (open?: () => void) => void
 }): React.JSX.Element {
   const t = useTranslate()
   const locale = useIntlLocale()
@@ -57,8 +58,7 @@ export function WorkspaceObjectTree({
   }
 
   const openRef = (ref: WorkspaceObjectRef, beside = false): void => {
-    onOpen()
-    model.openObject(ref, beside ? 'open-beside' : 'focus', { kind: 'user' })
+    onOpen(() => model.openObject(ref, beside ? 'open-beside' : 'focus', { kind: 'user' }))
   }
 
   const [lensState, setLensState] = useState<{ workspace: string; count: number }>()
@@ -127,7 +127,7 @@ export function WorkspaceObjectTree({
   const tabs = useAppStoreEntry('unifiedTabsByWorktree', scope.workspace)
   const activeGroup = useAppStoreEntry('activeGroupIdByWorktree', scope.workspace)
   const { directory, watch } = useSavedCharts(scope, ({ objectRef, reveal, summary }) => {
-    if (!reveal || (reveal.reply && Date.now() >= reveal.reply.expiresAt)) {
+    if (linked || !reveal || (reveal.reply && Date.now() >= reveal.reply.expiresAt)) {
       return
     }
     const { sessionId, reply } = reveal
@@ -182,7 +182,7 @@ export function WorkspaceObjectTree({
       scope.host === 'local' && lensState?.workspace === scope.workspace
         ? lensState.count
         : undefined,
-    active: automationsActive ? null : active,
+    active: linked || automationsActive ? null : active,
     sessions,
     chartItems,
     assetCount: watch && typeof watch === 'object' ? watch.entries.length : assets.length,
@@ -192,19 +192,13 @@ export function WorkspaceObjectTree({
         ? knowledgeEntityState.count
         : undefined,
     automationsCount: count,
-    automationsActive,
+    automationsActive: !linked && automationsActive,
     hiddenSections: treePrefs,
     expandedSections,
     toggleSection,
     openRef,
-    openSession: (sessionId) => {
-      onOpen()
-      model.returnTo(sessionId)
-    },
-    openAutomations: () => {
-      onOpen()
-      openWorkspaceAutomations()
-    }
+    openSession: (sessionId) => onOpen(() => model.returnTo(sessionId)),
+    openAutomations: () => onOpen(() => openWorkspaceAutomations())
   })
 
   const handleTreeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
@@ -251,7 +245,12 @@ export function WorkspaceObjectTree({
         />
       ) : null}
       <WorkspaceObjectTreeHeader
-        scopeTitle={scope.title}
+        onOpenWorkspace={linked ? () => onOpen() : undefined}
+        scopeTitle={
+          scope.title === scope.workspaceName
+            ? scope.title
+            : `${scope.title} › ${scope.workspaceName}`
+        }
         setupLabel={labels.setup}
         treeOpen={treeOpen}
         onToggleTreeOpen={() => setTreeOpen((prev) => !prev)}
@@ -260,17 +259,7 @@ export function WorkspaceObjectTree({
         onOpenRef={(ref) => openRef(ref)}
       />
 
-      {treeOpen &&
-        scope.host === 'local' &&
-        scope.kind === 'bot' &&
-        scope.agent?.investmentSource && (
-          <BotReferenceButton
-            key={scope.agent.investmentSource.fingerprint}
-            bot={scope.agent}
-            onOpen={onOpen}
-          />
-        )}
-      {treeOpen && recover && (
+      {treeOpen && !linked && recover && (
         <Button variant="ghost" size="xs" onClick={recover}>
           {t('investment.data.restoreCharts', 'Review charts from this path')}
         </Button>

@@ -3,6 +3,7 @@ import { appStoreActions } from '@/store/actions'
 import {
   BookOpen,
   ChevronRight,
+  FolderSymlink,
   LineChart,
   ListChecks,
   PanelRight,
@@ -27,6 +28,7 @@ import { defaultChartRef, type WorkspaceObjectRef } from './workspace-object-ref
 
 export function WorkspaceObjectTreeHeader({
   scopeTitle,
+  onOpenWorkspace,
   setupLabel,
   treeOpen,
   onToggleTreeOpen,
@@ -35,6 +37,7 @@ export function WorkspaceObjectTreeHeader({
   onOpenRef
 }: {
   scopeTitle: string
+  onOpenWorkspace?: () => void
   setupLabel: string
   treeOpen: boolean
   onToggleTreeOpen: () => void
@@ -43,6 +46,9 @@ export function WorkspaceObjectTreeHeader({
   onOpenRef: (ref: WorkspaceObjectRef) => void
 }): React.JSX.Element {
   const t = useTranslate()
+  const openSourceLabel = t('investment.tree.openSource', 'Open {{workspace}}', {
+    workspace: scopeTitle
+  })
   const rightSidebarOpen = useAppStoreKey('rightSidebarOpen')
   const setRightSidebarOpen = appStoreActions.setRightSidebarOpen
   const setRightSidebarTab = appStoreActions.setRightSidebarTab
@@ -66,6 +72,24 @@ export function WorkspaceObjectTreeHeader({
         </span>
       </button>
       <div className="flex shrink-0 items-center gap-0.5">
+        {onOpenWorkspace && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost-muted-inset"
+                size="icon-xs"
+                aria-label={openSourceLabel}
+                onClick={onOpenWorkspace}
+              >
+                <FolderSymlink className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top" sideOffset={4}>
+              {openSourceLabel}
+            </TooltipContent>
+          </Tooltip>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button

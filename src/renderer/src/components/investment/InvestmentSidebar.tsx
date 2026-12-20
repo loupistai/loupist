@@ -1,29 +1,37 @@
+import { appStoreActions } from '@/store/actions'
 import { useAppStoreKey } from '@/store/use-app-store-keys'
-import { useAppStore } from '@/store'
-import { BOTS_GROUP_KEY } from '../../../../shared/sidebar-list/sections/group-keys'
-import { useInvestmentContext, type Context } from './investment-context'
+import { useInvestmentContext } from './investment-context'
 import { workspaceKey } from './investment-state'
 import { WorkspaceObjectTree } from './WorkspaceObjectTree'
+import { BotWorkspaceTree } from './BotWorkspaceTree'
 
-type Props = { kind: Context['kind']; onOpen: () => void }
+type Props = { projectsCollapsed: boolean; onOpen: () => void }
 
-export default function InvestmentSidebar({ kind, onOpen }: Props) {
+export default function InvestmentSidebar({ projectsCollapsed, onOpen }: Props) {
   const scope = useInvestmentContext(true)
-  const hidden = useAppStoreKey(
-    'collapsedGroups',
-    (groups) => kind === 'bot' && groups.has(BOTS_GROUP_KEY)
+  const automations = useAppStoreKey('activeView', (view) => view === 'automations')
+  if (!scope) {
+    return null
+  }
+  const openInPlace = (open?: () => void) => {
+    if (automations) {
+      appStoreActions.closeAutomationsPage()
+    }
+    onOpen()
+    open?.()
+  }
+  if (scope.kind === 'bot') {
+    const bot = scope.agent
+    const source = bot?.investmentSource
+    return scope.host === 'local' && bot && !bot.sharedFrom ? (
+      <BotWorkspaceTree
+        key={JSON.stringify([workspaceKey(scope), source?.fingerprint, source?.selectedAt])}
+        bot={bot}
+        onOpen={onOpen}
+      />
+    ) : null
+  }
+  return projectsCollapsed ? null : (
+    <WorkspaceObjectTree key={workspaceKey(scope)} scope={scope} onOpen={openInPlace} />
   )
-  return !hidden && scope?.kind === kind ? (
-    <WorkspaceObjectTree
-      key={workspaceKey(scope)}
-      scope={scope}
-      onOpen={() => {
-        const state = useAppStore.getState()
-        if (state.activeView === 'automations') {
-          state.closeAutomationsPage()
-        }
-        onOpen()
-      }}
-    />
-  ) : null
 }

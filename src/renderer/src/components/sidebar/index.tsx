@@ -227,7 +227,6 @@ function Sidebar({
       <React.Suspense fallback={null}>
         <SidebarBotsSection onOpenBot={closeWorkspaceBoard} reorderable />
       </React.Suspense>
-      <InvestmentSidebarSlot kind="bot" onOpen={closeWorkspaceBoard} />
     </SidebarBotsSplit>
   ) : null
   const projectsSection = (
@@ -299,9 +298,6 @@ function Sidebar({
               projectsCollapseTarget={projectsCollapseTarget}
             />
           </SidebarProjectsListSlot>
-          {!projectsCollapsed && (
-            <InvestmentSidebarSlot kind="project" onOpen={closeWorkspaceBoard} />
-          )}
           {projectsCollapsed || projectScoped ? null : <WslMovedProjectsSection />}
           {projectsCollapsed || projectScoped ? null : <HiddenProjectsSection />}
         </>
@@ -309,6 +305,9 @@ function Sidebar({
     </React.Fragment>
   )
   const sections = projectsFirst ? [projectsSection, botsSection] : [botsSection, projectsSection]
+  const workspaceTree = sidebarBody !== 'agents' && (
+    <InvestmentSidebarSlot projectsCollapsed={projectsCollapsed} onOpen={closeWorkspaceBoard} />
+  )
 
   return (
     <TooltipProvider>
@@ -367,6 +366,7 @@ function Sidebar({
                         <SidebarNav projectScoped={false} />
                       )}
                       {sections}
+                      {workspaceTree}
                     </>
                   )}
                 </SidebarContentViewport>

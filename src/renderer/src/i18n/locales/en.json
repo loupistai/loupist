@@ -400,7 +400,8 @@
       "workspacePrefix": "Workspace",
       "resize": "Resize workspace tree",
       "openSource": "Open {{workspace}}",
-      "retrySource": "Source unavailable · Retry"
+      "retrySource": "Source unavailable · Retry",
+      "chooseSource": "Tell this bot which project and workspace to use in Home Chat."
     },
     "inThisWorkspace": "In this workspace",
     "palette": {
