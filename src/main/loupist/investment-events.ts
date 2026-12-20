@@ -3,14 +3,21 @@ import { hasBotEvent, publishBotEvent } from './bot-events'
 import { key } from './contract'
 import type { PublicWorldCommit } from './world/lifetime'
 
-export function investmentEvents(workspace: string, current: () => boolean) {
+export function investmentEvents(
+  workspace: string,
+  current: () => boolean,
+  project?: string,
+  projectOnly = false
+) {
   const source = { workspace, current }
   return {
-    watchlist(id: string, ticker?: string) {
-      if (current() && hasBotEvent(workspace, 'watchlist')) {
+    watchlist(id: string, rowId: string, ticker?: string) {
+      if (current() && hasBotEvent(workspace, 'watchlist', project)) {
         publishBotEvent({
           ...source,
           kind: 'watchlist',
+          projectOnly,
+          rowId,
           target: '*',
           id,
           at: Date.now(),

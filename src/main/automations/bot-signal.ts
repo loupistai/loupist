@@ -12,7 +12,7 @@ import {
 } from '../../shared/automation-event-triggers'
 import type { Automation } from '../../shared/automations/automation-definition'
 import type { AutomationRun } from '../../shared/automations/history/automation-run'
-import { missedBeyondGrace } from './dispatch/dispatch-refusal'
+import { missedBeyondGrace, recordMissedRun } from './dispatch/dispatch-refusal'
 
 const SIGNAL_FIELDS = new Set(['source', 'event', 'triggerId', 'key', 'occurredAt', 'text'])
 
@@ -35,12 +35,6 @@ function acceptsBotSignal(
     !Number.isSafeInteger(event.occurredAt) ||
     event.occurredAt < automation.createdAt ||
     event.occurredAt > Date.now() ||
-    missedBeyondGrace({
-      automation,
-      scheduledFor: event.occurredAt,
-      now: Date.now(),
-      wakeGateDelayMs: 0
-    }) ||
     !Object.keys(event).every((field) => SIGNAL_FIELDS.has(field)) ||
     (event.text !== undefined &&
       (typeof event.text !== 'string' || event.text.length > MAX_AUTOMATION_EVENT_TEXT_LENGTH))
@@ -62,7 +56,21 @@ export function signalLaunchAllowed(
   if (!hasSignalTrigger(automation) && run.event?.source !== 'loupist') {
     return true
   }
-  return run.trigger === 'event' && !!run.event && acceptsBotSignal(automation, run.event, current)
+  return (
+    run.trigger === 'event' &&
+    !!run.event &&
+    acceptsBotSignal(automation, run.event, current) &&
+    !expired(automation, run.event)
+  )
+}
+
+function expired(automation: Automation, event: AutomationRunEvent) {
+  return missedBeyondGrace({
+    automation,
+    scheduledFor: event.occurredAt,
+    now: Date.now(),
+    wakeGateDelayMs: 0
+  })
 }
 
 export async function admitBotSignal(
@@ -81,16 +89,52 @@ export async function admitBotSignal(
     return null
   }
   const target = ctx.resolveTarget(automation)
-  if (await ctx.describeRefusal(target)) {
-    return null
-  }
-  const reserved = await gate.reserve(automation)
+  const refusal = await ctx.describeRefusal(target)
+  const reserved = refusal || expired(automation, event) ? null : await gate.reserve(automation)
   const latest = ctx.store.listAutomations().find((row) => row.id === automation.id)
   if (
     !latest ||
+    latest.updatedAt !== automation.updatedAt ||
+    !acceptsBotSignal(latest, event, gate.current)
+  ) {
+    return null
+  }
+  // A refusal can precede source validation. Only keep the event identity for deduplication.
+  const { text: _text, ...receipt } = event
+  const scheduledFor = event.occurredAt
+  if (expired(latest, event)) {
+    return {
+      run: await recordMissedRun({ runs: ctx.runs, automation, scheduledFor, event: receipt })
+    }
+  }
+  const failure =
+    refusal ??
+    (reserved && 'refused' in reserved && reserved.reason ? { error: reserved.reason } : null)
+  if (failure) {
+    const prior = await ctx.runs.repeatSkip(automation.id, failure.error, scheduledFor, receipt)
+    if (prior) {
+      return { run: prior }
+    }
+    if (!acceptsBotSignal(automation, event, gate.current)) {
+      return null
+    }
+    const skipped = await ctx.runs.createRun(automation, scheduledFor, 'event', receipt)
+    const run =
+      skipped.status !== 'pending'
+        ? skipped
+        : await ctx.runs.updateRun({
+            runId: skipped.id,
+            status: 'skipped_unavailable',
+            workspaceId: automation.workspaceId,
+            ...failure
+          })
+    return { run }
+  }
+  if (
+    !reserved ||
     !('event' in reserved) ||
     reserved.event.key !== event.key ||
-    reserved.event.occurredAt !== event.occurredAt ||
+    reserved.event.occurredAt !== scheduledFor ||
     !acceptsBotSignal(latest, reserved.event, gate.current)
   ) {
     return null

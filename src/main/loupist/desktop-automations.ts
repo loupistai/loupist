@@ -3,16 +3,14 @@ import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import type { mainProcessState } from '../startup/main-process-state'
 import { isFinalAutomationRunStatus } from '../../shared/automations/history/automation-run'
-import { replaceAutomationRunById } from '../persistence/loading-store/automation-state/automation-runs-change-tracker'
 import {
-  getAutomationDefinitionOperations,
-  getAutomationRunOperations
-} from '../persistence/loading-store/automation-state/automation-persistence'
+  localAutomationControlTarget,
+  updateLocalAutomationControl
+} from '../persistence/loading-store/automation-state/automation-local-controls'
 import { focused } from './desktop-controls'
 import { requireThat } from './contract'
 import { canProgramLogin, registerAutomationLifetime, setProgramLogin } from './program-lifetime'
 import { admitWork } from './updates/drain'
-import { definitionHash } from '../automations/run-history/run-identity'
 
 const channel = 'loupist:automationBackground'
 
@@ -69,90 +67,47 @@ export function registerBackgroundAutomations(
         .parse(input)
       const store = state.store
       requireThat(store && current() && trusted(event), 'denied')
-      const read = () => {
-        const a = store.listAutomations().find((a) => a.id === id)
-        requireThat(
-          a &&
-            a.executionTargetType === 'local' &&
-            a.schedulerOwner === 'local_host_service' &&
-            !a.bot &&
-            !a.once,
-          'denied'
-        )
-        return a
-      }
-      const automation = read()
+      const automation = localAutomationControlTarget(store, id)
       if (enabled === undefined && retryUnavailable === undefined && !reviewedRunId) {
         return canProgramLogin()
       }
-      const retry = retryUnavailable !== undefined
       requireThat(
         !writing &&
-          (reviewedRunId
-            ? !retry && enabled === undefined
-            : retry
-              ? enabled === undefined
-              : canProgramLogin()) &&
+          [enabled, retryUnavailable, reviewedRunId].filter((value) => value !== undefined)
+            .length === 1 &&
+          (enabled === undefined || canProgramLogin()) &&
+          (!enabled || automation.enabled) &&
           automation.updatedAt === updatedAt,
         'stale'
       )
-      const check = () => {
+      if (enabled) {
         focused()
-        requireThat(
-          state.store === store &&
-            current() &&
-            trusted(event) &&
-            (reviewedRunId || retry || canProgramLogin()) &&
-            definitionHash(read()) === definitionHash(automation) &&
-            (!enabled || automation.enabled),
-          'stale'
-        )
-        store.assertAutomationOwnerFence({
-          id,
-          expectedOwner: { selector: { kind: 'self' } },
-          operation: 'execute'
-        })
       }
-      check()
       writing = true
       try {
-        if (reviewedRunId) {
-          const ops = getAutomationRunOperations(store)
-          const prev = ops.state.automationRuns
-          const run = prev?.find((r) => r.automationId === id && r.id === reviewedRunId)
-          requireThat(
-            run?.unconfirmed && !run.reviewedAt && isFinalAutomationRunStatus(run.status),
-            'stale'
-          )
-          const { nextRuns, delta } = replaceAutomationRunById(prev, reviewedRunId, {
-            ...run,
-            reviewedAt: Date.now()
-          })
-          ops.state.automationRuns = nextRuns
-          ops.recordAutomationRunsDelta?.(delta, prev, nextRuns)
-          ops.flush({ touchedAutomations: false })
-          await store.flushPendingOrThrowAsync({ trackedOnly: true })
-          state.core.automations?.publishAutomationsChanged({ reason: 'run' })
-          return true
-        }
         if (enabled) {
           await setProgramLogin(true, 'automations')
+          requireThat(
+            state.store === store && current() && trusted(event) && canProgramLogin(),
+            'stale'
+          )
+          focused()
         }
-        check()
-        const { state: profile, flush } = getAutomationDefinitionOperations(store)
-        profile.automations = profile.automations.map((a) =>
-          a.id === id
-            ? {
-                ...a,
-                ...(retry ? { retryUnavailable } : { runInBackground: enabled }),
-                updatedAt: Date.now()
-              }
-            : a
+        await updateLocalAutomationControl(
+          store,
+          automation,
+          reviewedRunId
+            ? { reviewedRunId }
+            : retryUnavailable !== undefined
+              ? { retryUnavailable }
+              : { runInBackground: enabled === true }
         )
-        flush()
-        await store.flushPendingOrThrowAsync({ trackedOnly: true })
-        state.core.automations?.publishAutomationsChanged({ reason: 'definition' })
-        return retryUnavailable ?? enabled ?? false
+        if (state.store === store && current()) {
+          state.core.automations?.publishAutomationsChanged({
+            reason: reviewedRunId ? 'run' : 'definition'
+          })
+        }
+        return retryUnavailable ?? enabled ?? true
       } finally {
         writing = false
         await sync()

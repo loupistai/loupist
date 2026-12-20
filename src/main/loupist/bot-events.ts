@@ -11,11 +11,13 @@ export type BotEvent = BotSource & {
   topic?: string
   digest?: string
   automationId?: string
+  projectOnly?: boolean
+  rowId?: string
   current: () => boolean
 }
 
 type Receiver = {
-  interested: (workspace: string, kind: BotSource['kind']) => boolean
+  interested: (workspace: string, kind: BotSource['kind'], project?: string) => boolean
   deliver: (event: BotEvent) => Promise<boolean>
 }
 let receiver: Receiver | undefined
@@ -29,9 +31,9 @@ export function registerBotEvents(next: Receiver) {
   }
 }
 
-export function hasBotEvent(workspace: string, kind: BotSource['kind']) {
+export function hasBotEvent(workspace: string, kind: BotSource['kind'], project?: string) {
   try {
-    return receiver?.interested(workspace, kind) ?? false
+    return receiver?.interested(workspace, kind, project) ?? false
   } catch {
     return false
   }
@@ -49,18 +51,24 @@ export function sourceBinding(scope: string, source: BotSource) {
   return key('bot-source', scope, source.kind, source.target, source.sourceCreatedAt)
 }
 
-export function boundRule(automation: Automation, binding: string) {
+export function boundRule(automation: Automation, binding: string, legacy?: string) {
   const rule = automation.on?.[0]
   return rule &&
     isSignalTrigger(rule) &&
-    rule.binding === binding &&
+    (rule.binding === binding ||
+      (legacy !== undefined && !rule.origin && rule.binding === legacy)) &&
     validSignalAutomation(automation, rule)
     ? rule
     : undefined
 }
 
-export function canReceive(automation: Automation, binding: string, event: BotEvent) {
-  const rule = boundRule(automation, binding)
+export function canReceive(
+  automation: Automation,
+  binding: string,
+  event: BotEvent,
+  legacy?: string
+) {
+  const rule = boundRule(automation, binding, legacy)
   return rule &&
     automation.enabled &&
     (!rule.single || !automation.requestReceipts?.length) &&

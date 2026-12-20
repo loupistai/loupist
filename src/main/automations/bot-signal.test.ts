@@ -145,3 +145,33 @@ it('revoking the local grant after recording the run prevents dispatch', async (
   expect(run?.chatSessionId).toBeNull()
   expect(await runtime.runForEvent(id, event, gate(event))).toBeNull()
 })
+
+it('editing a one-time signal after a recorded refusal cannot rearm it', async () => {
+  const {
+    runtime,
+    automation: { id },
+    event,
+    rule
+  } = await localSignal(true)
+  const run = await runtime.runForEvent(id, event, {
+    ...gate(event),
+    reserve: async () => ({ refused: true as const, reason: 'Rate limited' })
+  })
+  expect(run).toMatchObject({
+    status: 'skipped_unavailable',
+    error: 'Rate limited',
+    chatSessionId: null
+  })
+  expect(run?.event?.text).toBeUndefined()
+  await runtime.update(id, { name: 'Results', prompt: 'Review the results.' })
+  await closeTestStores()
+  const restored = controller(createStore())
+  expect(restored.show(id)).toMatchObject({
+    name: 'Results',
+    prompt: 'Review the results.',
+    on: [rule]
+  })
+  const next = { ...event, key: 'two' }
+  expect(await restored.runForEvent(id, next, gate(next))).toBeNull()
+  expect(restored.listRuns(id)).toHaveLength(1)
+})

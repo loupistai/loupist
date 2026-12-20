@@ -17,7 +17,8 @@ import { admitWork } from './updates/drain'
 import type { desktopPrograms } from './desktop-programs'
 import type { bindChatKnowledge } from './desktop-chat-knowledge'
 
-import { privateBot } from './investment-bot'
+import { sourceHint } from './bot-source'
+import { privateBot, privateInvestmentBot } from './investment-bot'
 
 export function registerBotRules(
   state: typeof mainProcessState,
@@ -56,23 +57,54 @@ export function registerBotRules(
     admitWork(async (): Promise<BotRuleView> => {
       requireThat(trusted(sender) && current(), 'denied')
       const req = botRuleRequest.parse(input)
+      const bots = () =>
+        areHostBotsEnabled(store.getSettings()) ? store.getBots().filter(privateBot) : []
+      if (req.action === 'reference') {
+        const bot = bots().find((entry) => entry.id === req.botId && privateInvestmentBot(entry))
+        const source = bot?.investmentSource
+        const label = bot && source && (await sourceHint(bot))?.choices[0]
+        const live = bots().find((entry) => entry.id === req.botId)
+        const valid =
+          live &&
+          privateInvestmentBot(live) &&
+          live.createdAt === bot?.createdAt &&
+          live.investmentSource?.fingerprint === source?.fingerprint &&
+          current() &&
+          trusted(sender)
+        return {
+          bots: [],
+          rules: [],
+          reference:
+            valid && source && label
+              ? {
+                  workspace: source.workspace,
+                  name:
+                    label.project && label.project !== label.workspace
+                      ? `${label.project} › ${label.workspace}`
+                      : label.workspace
+                }
+              : undefined
+        }
+      }
       const source = req.source
       const a = await access(req.selector, sender)
       const scope = chartScope(a.project, a.workspace, a.instance, a.cwd)
-      const binding = sourceBinding(scope, source)
+      const projectWide = source.kind === 'watchlist'
+      const binding = sourceBinding(projectWide ? a.project : scope, source)
+      const legacy = projectWide ? sourceBinding(scope, source) : undefined
       const rules = () =>
         store.listAutomations().flatMap((automation) => {
-          const rule = boundRule(automation, binding)
+          const rule = boundRule(automation, binding, legacy)
           return rule && automation.bot ? [{ automation, rule, botId: automation.bot.botId }] : []
         })
-      const bots = () =>
-        areHostBotsEnabled(store.getSettings()) ? store.getBots().filter(privateBot) : []
       const check = () => {
         requireThat(
           a.current() && state.store === store && state.core.runtime === runtime,
           'denied'
         )
-        focused()
+        if (source.kind === 'program' && (req.action === 'create' || req.action === 'enable')) {
+          focused()
+        }
       }
       const digest =
         source.kind === 'program' && (req.action === 'create' || rules().length)
@@ -109,6 +141,10 @@ export function registerBotRules(
                 source: 'loupist',
                 event: 'signal',
                 binding,
+                origin: {
+                  kind: source.kind,
+                  ...(projectWide ? { project: a.owner.id } : { workspace: a.workspace })
+                },
                 ...(req.topic ? { topic: req.topic, digest } : {}),
                 ...(req.once ? { single: true } : {})
               }
@@ -144,7 +180,11 @@ export function registerBotRules(
       requireThat(a.current(), 'denied')
       return {
         createdId,
-        bots: bots().map(({ id, name }) => ({ id, name })),
+        bots: bots().map((bot) => ({
+          id: bot.id,
+          name: bot.name,
+          signalOnly: !privateInvestmentBot(bot)
+        })),
         rules: rules().map(({ automation, rule, botId }) => ({
           id: automation.id,
           name: automation.name,
@@ -153,6 +193,7 @@ export function registerBotRules(
           updatedAt: automation.updatedAt,
           enabled: automation.enabled,
           once: !!rule.single,
+          workspaceOnly: projectWide && !rule.origin,
           consumed: !!(rule.single && automation.requestReceipts?.length),
           reconnect: source.kind === 'program' && rule.digest !== digest,
           lastRunAt: automation.lastRunAt,

@@ -24,7 +24,10 @@ import type {
 } from '../../../../../shared/automations/automation-definition'
 import type { Bot } from '../../../../../shared/bot-types'
 import type { ExecutionHostId } from '../../../../../shared/execution-host/execution-host'
-import type { AutomationEventTrigger } from '../../../../../shared/automation-event-triggers'
+import {
+  isSignalTrigger,
+  type AutomationEventTrigger
+} from '../../../../../shared/automation-event-triggers'
 import type { GlobalSettings } from '../../../../../shared/settings/global-settings-types'
 import type { OrcaHooks } from '../../../../../shared/workspace-setup/orca-yaml-hook-types'
 import type { ProjectHostSetup } from '../../../../../shared/project/project-types'
@@ -157,6 +160,7 @@ export function AutomationEditorDialog({
   const [templateOpen, setTemplateOpen] = React.useState(false)
   const dialogContentRef = React.useRef<HTMLDivElement>(null)
   const isCreateMode = !isEditing
+  const signalOnly = draft.savedBotAutomation?.on.some(isSignalTrigger) === true
   const selectedDestination = isCreateMode ? createDestination : editDestination
   const hostKey =
     selectedDestination?.resolution.status === 'ready'
@@ -191,7 +195,7 @@ export function AutomationEditorDialog({
     }
   }
   const launchWorkspace = automationLaunchWorkspace(draft, destination?.resolution)
-  useChatProgramFacts(launchWorkspace, open)
+  useChatProgramFacts(launchWorkspace, open && !signalOnly)
   const routeState = useAppStoreWithHostStatuses(selectAgentLaunchRouteView)
   const chatSupported = automationChatSupport(routeState, draft, launchWorkspace)
   const surface = automationDraftSurface(draft, settings, chatSupported)
@@ -293,7 +297,8 @@ export function AutomationEditorDialog({
         <AutomationEditorDialogFooter
           isEditing={isEditing}
           isSaving={isSaving}
-          canSave={canSave && (surface !== 'chat' || chatSupported === true)}
+          canSave={canSave && (signalOnly || surface !== 'chat' || chatSupported === true)}
+          signalOnly={signalOnly}
           hasProjects={repos.length > 0 || draft.bot !== null}
           onOpenChange={onOpenChange}
           onSave={onSave}

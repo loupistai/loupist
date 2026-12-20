@@ -11,7 +11,8 @@ import { requireThat } from './contract'
 type Session = NonNullable<ReturnType<ReturnType<typeof createAssetProfile>['connect']>>
 type Control = (
   request: InvestmentRequest,
-  reader?: MarketReader
+  reader?: MarketReader,
+  ownerAdd?: boolean
 ) => ReturnType<typeof runWatchCommand>
 let control: Control | undefined
 
@@ -24,9 +25,13 @@ export function registerInvestmentControl(handler: Control) {
   }
 }
 
-export async function runInvestmentRequest(request: InvestmentRequest, reader?: MarketReader) {
+export async function runInvestmentRequest(
+  request: InvestmentRequest,
+  reader?: MarketReader,
+  ownerAdd = false
+) {
   requireThat(control, 'Desktop investment service unavailable')
-  return control(request, reader)
+  return control(request, reader, ownerAdd)
 }
 
 export async function runWatchCommand(
@@ -89,17 +94,18 @@ export async function runWatchCommand(
     revision,
     requestId: result.requestId,
     entries: entries.map((entry) => {
+      const localLinks = command.selector !== 'id:@source'
       const chartId = watchChartId(entry)
       const chart = charts?.get(chartId)
       return {
         ...entry,
         entityRef: watchEntityRef(entry),
         chartId,
-        link: `loupist:watchlist/${entry.id}`,
+        link: localLinks ? `loupist:watchlist/${entry.id}` : undefined,
         hasChart: !!chart,
         barCount: chart?.barCount ?? 0,
         synthetic: chart?.synthetic,
-        chartLink: chart && chartLink(chartId)
+        chartLink: chart && localLinks ? chartLink(chartId) : undefined
       }
     })
   }

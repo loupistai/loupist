@@ -189,7 +189,11 @@ export type EventStartGate = {
   current?: () => boolean
   reserve(
     automation: Automation
-  ): Promise<{ retryAt: number } | { refused: true } | { event: AutomationRunEvent; runId: string }>
+  ): Promise<
+    | { retryAt: number }
+    | { refused: true; reason?: string }
+    | { event: AutomationRunEvent; runId: string }
+  >
   created(run: AutomationRun): void
 }
 

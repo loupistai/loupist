@@ -44,7 +44,7 @@ function describeSource(t: Translate, kind: BotSource['kind']) {
     case 'watchlist':
       return t(
         'investment.botRules.watchlist',
-        'Notify the bot when you add a listing here. Share its verified ticker when available.'
+        'New automations notify the bot when you add a listing in any workspace in this project. The bot receives the verified ticker when available.'
       )
     case 'portfolio':
       return t(

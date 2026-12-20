@@ -42,8 +42,8 @@ export function CreateBotRule({
   const [topic, setTopic] = useState('')
   const [once, setOnce] = useState(false)
   const invalidTopic = program && !botTopic.safeParse(topic.trim()).success
-  const canCreate =
-    !busy && !invalidTopic && bots.some((bot) => bot.id === botId) && name.trim() && prompt.trim()
+  const selected = bots.find((bot) => bot.id === botId)
+  const canCreate = !busy && !invalidTopic && selected && name.trim() && prompt.trim()
   return (
     <form
       className="space-y-3"
@@ -75,11 +75,23 @@ export function CreateBotRule({
           <SelectContent>
             {bots.map((bot) => (
               <SelectItem key={bot.id} value={bot.id}>
-                {bot.name}
+                {bot.signalOnly
+                  ? t('investment.botRules.signalOnly', '{{name}} · Events only', {
+                      name: bot.name
+                    })
+                  : bot.name}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
+        {selected?.signalOnly && (
+          <p className="text-xs text-muted-foreground">
+            {t(
+              'investment.botRules.signalOnlyHelp',
+              'This bot can receive events. Choose an investment bot to save a workspace as its data source.'
+            )}
+          </p>
+        )}
       </div>
       {program && (
         <label className="grid gap-1.5 text-xs">

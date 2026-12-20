@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useAppStore } from '@/store'
 import type { Context } from '../investment/investment-context'
 import type { Program } from '../../../../shared/rpc-contract/program-params'
+import { isSignalTrigger } from '../../../../shared/automation-event-triggers'
 import type { Automation } from '../../../../shared/automations/automation-definition'
 import { toSshExecutionHostId } from '../../../../shared/execution-host/execution-host'
 import { AUTOMATIONS_CHANGED_EVENT } from './events/automations-changed-window-event'
@@ -12,10 +13,16 @@ import {
 
 export function inWorkspace(a: Automation, scope: Context) {
   const { host } = scope
+  const origin = a.on?.find(isSignalTrigger)?.origin
   const matches =
     scope.kind === 'bot'
       ? a.bot?.botId === scope.owner
-      : !a.bot && a.workspaceId === scope.workspace
+      : a.bot
+        ? origin?.project !== undefined
+          ? origin.project === scope.owner ||
+            JSON.stringify(['project', origin.project]) === scope.owner
+          : origin?.workspace === scope.workspace
+        : a.workspaceId === scope.workspace
   if (a.once || !matches) {
     return false
   }

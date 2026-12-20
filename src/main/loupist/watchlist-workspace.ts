@@ -49,7 +49,7 @@ export function bindWorkspaceAssets(
     attached: () => boolean,
     controller: AbortController,
     close: () => void,
-    desktop = false,
+    notify: boolean | 'owner-cli' = false,
     reader?: MarketReader
   ) => {
     requireThat(attached(), 'Profile unavailable')
@@ -67,9 +67,13 @@ export function bindWorkspaceAssets(
     const session = assets.connect({
       scope,
       onAdded:
-        desktop && binding
-          ? investmentEvents(binding.workspace, () => profileCurrent() && binding.current())
-              .watchlist
+        notify && binding
+          ? investmentEvents(
+              binding.workspace,
+              () => profileCurrent() && binding.current(),
+              binding.owner.id,
+              notify === 'owner-cli'
+            ).watchlist
           : undefined,
       quotes: chart ? (entries) => quotes.snapshot(chart, entries) : undefined,
       signal: controller.signal,
@@ -79,14 +83,14 @@ export function bindWorkspaceAssets(
     return session && { ...session, chartScope: chart }
   }
   const stopSources = registerBotSources(runtime, store, profileCurrent)
-  const stopControl = registerInvestmentControl(async (command, reader) => {
+  const stopControl = registerInvestmentControl(async (command, reader, ownerAdd) => {
     const controller = new AbortController()
     const session = await workspaceSession(
       command.action === 'search' ? undefined : command.selector,
       profileCurrent,
       controller,
       () => controller.abort(),
-      false,
+      ownerAdd ? 'owner-cli' : false,
       reader
     )
     requireThat(session, 'Investment service unavailable')

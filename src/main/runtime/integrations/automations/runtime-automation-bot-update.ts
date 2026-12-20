@@ -79,9 +79,11 @@ export async function patchBotAutomationUpdate(
 ): Promise<void> {
   if (
     hasSignalTrigger(current) &&
-    Object.entries(updates).some(([key, value]) => value !== undefined && key !== 'enabled')
+    Object.entries(updates).some(
+      ([key, value]) => value !== undefined && !['enabled', 'name', 'prompt'].includes(key)
+    )
   ) {
-    throw new Error('To change what this bot does, replace its Loupist signal.')
+    throw new Error('To change the bot or source, replace this Loupist signal.')
   }
   // A deleted bot still lets its automation be paused or renamed.
   const bot = updates.bot

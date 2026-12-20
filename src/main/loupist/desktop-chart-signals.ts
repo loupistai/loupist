@@ -34,9 +34,6 @@ export function createChartSignals(state: typeof mainProcessState) {
     if (!store || !core.automations?.wakeGate.settled()) {
       return note(signalId, 'unavailable')
     }
-    if (starts.length >= 8) {
-      return note(signalId, 'limited')
-    }
     const automation = store.listAutomations().find((entry) => entry.id === id)
     if (automation?.bot) {
       if (isProgramBackground()) {
@@ -60,6 +57,9 @@ export function createChartSignals(state: typeof mainProcessState) {
         detail
       })
       return note(signalId, recorded ? 'recorded' : 'unavailable')
+    }
+    if (starts.length >= 8) {
+      return note(signalId, 'limited')
     }
     if (!automation || !acceptsWorkspaceSignal(automation, workspace)) {
       return note(signalId, 'unavailable')

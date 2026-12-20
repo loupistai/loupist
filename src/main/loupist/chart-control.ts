@@ -27,5 +27,8 @@ export async function runChartRequest(
     'Desktop chart service unavailable or unauthorized'
   )
   const result = await current(request, attached, reader)
-  return result.receipt ?? chartReceipt(result, request.command)
+  const receipt = result.receipt ?? chartReceipt(result, request.command)
+  return reader && 'link' in receipt
+    ? { ...receipt, link: undefined, selectionLink: undefined }
+    : receipt
 }

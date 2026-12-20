@@ -17,6 +17,7 @@ export const botRuleRequest = lazyZodSchema(() => {
   })
   const base = { selector: z.string().min(1).max(4096), source }
   return z.discriminatedUnion('action', [
+    z.strictObject({ action: z.literal('reference'), botId: token }),
     z.strictObject({ ...base, action: z.literal('list') }),
     z.strictObject({
       ...base,
@@ -37,9 +38,10 @@ export const botRuleRequest = lazyZodSchema(() => {
 })
 
 export type BotRuleRequest = z.infer<typeof botRuleRequest>
-export type BotSource = BotRuleRequest['source']
+export type BotSource = Exclude<BotRuleRequest, { action: 'reference' }>['source']
 export type BotRuleView = {
-  bots: { id: string; name: string }[]
+  reference?: { workspace: string; name: string }
+  bots: { id: string; name: string; signalOnly?: boolean }[]
   rules: {
     id: string
     name: string
@@ -47,6 +49,7 @@ export type BotRuleView = {
     prompt: string
     enabled: boolean
     consumed: boolean
+    workspaceOnly?: boolean
     reconnect?: boolean
     updatedAt: number
     once: boolean

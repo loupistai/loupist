@@ -129,12 +129,12 @@ export function mergeAutomationUpdate(
       Object.entries(updates).some(
         ([key, value]) =>
           value !== undefined &&
-          key !== 'enabled' &&
+          !['enabled', 'name', 'prompt'].includes(key) &&
           key !== 'agentId' &&
           !(key === 'workspaceId' && value === current.workspaceId)
       ))
   ) {
-    throw new Error('To change what this bot does, replace its Loupist signal.')
+    throw new Error('To change the bot or source, replace this Loupist signal.')
   }
   if (
     updates.enabled &&

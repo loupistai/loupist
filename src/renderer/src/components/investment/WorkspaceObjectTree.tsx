@@ -12,6 +12,7 @@ import { formatWatchQuote } from './watch-quote-format'
 import type { WorkspaceObjectRef } from './workspace-object-ref'
 import { buildWorkspaceTreeRows, type WorkspaceTreeChartItem } from './workspace-object-tree-rows'
 import { WorkspaceObjectTreeHeader } from './WorkspaceObjectTreeHeader'
+import { BotReferenceButton } from './BotReferenceButton'
 import { useWorldQueue, worldQueueSize } from './world-processor/use-world-queue'
 import { WorkspaceObjectTreeRow } from './WorkspaceObjectTreeRow'
 import {
@@ -259,6 +260,16 @@ export function WorkspaceObjectTree({
         onOpenRef={(ref) => openRef(ref)}
       />
 
+      {treeOpen &&
+        scope.host === 'local' &&
+        scope.kind === 'bot' &&
+        scope.agent?.investmentSource && (
+          <BotReferenceButton
+            key={scope.agent.investmentSource.fingerprint}
+            bot={scope.agent}
+            onOpen={onOpen}
+          />
+        )}
       {treeOpen && recover && (
         <Button variant="ghost" size="xs" onClick={recover}>
           {t('investment.data.restoreCharts', 'Review charts from this path')}

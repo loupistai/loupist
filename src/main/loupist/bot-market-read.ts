@@ -55,23 +55,33 @@ export function ownerMarketRead(request: Request, turn: BotActingTurn, home: boo
   )
 }
 
-export async function marketReader(
-  ctx: RpcContext,
-  request: Request
-): Promise<(MarketReader & { bot: Bot }) | undefined> {
-  const { orchestrationCaller: caller, runtime } = ctx
+export function investmentCaller(ctx: RpcContext, denial = 'denied') {
+  const caller = ctx.orchestrationCaller
   const claimed =
     getActiveRpcAgentSessionId() ||
     ctx.orchestrationCompatibilityEvidence?.structuredSession ||
     ctx.orchestrationCompatibilityEvidence?.sessionCallerToken
   requireThat(
     !ctx.plugin &&
-      ctx.caller?.kind === 'local-cli' &&
-      (!ctx.callerScope || ctx.callerScope.kind === 'owner') &&
-      !ctx.pairedDeviceId &&
+      !ctx.signal?.aborted &&
       caller?.kind !== 'peer' &&
-      (!claimed || caller) &&
+      (!claimed || caller?.sessionId) &&
       (!caller || caller.verifiedLaunch),
+    denial
+  )
+  return caller
+}
+
+export async function marketReader(
+  ctx: RpcContext,
+  request: Request
+): Promise<(MarketReader & { bot: Bot }) | undefined> {
+  const { runtime } = ctx
+  const caller = investmentCaller(ctx, 'Local owner access required')
+  requireThat(
+    ctx.caller?.kind === 'local-cli' &&
+      (!ctx.callerScope || ctx.callerScope.kind === 'owner') &&
+      !ctx.pairedDeviceId,
     'Local owner access required'
   )
   if (

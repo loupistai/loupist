@@ -17,7 +17,7 @@ import type { InvestmentScope } from './investment-state'
 type TabBuckets = Record<string, readonly Tab[]>
 type SessionState = WorktreeRuntimeOwnerState & { unifiedTabsByWorktree: TabBuckets }
 export type SessionScope = InvestmentScope & {
-  agent?: Pick<Bot, 'id' | 'folderWorkspaceId' | 'chatSessionId'> & {
+  agent?: Pick<Bot, 'id' | 'folderWorkspaceId' | 'chatSessionId' | 'investmentSource'> & {
     hostId: InvestmentScope['host']
   }
 }

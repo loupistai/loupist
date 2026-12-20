@@ -18,7 +18,7 @@ import { accessWatchlist, StaleRevision, type SavedAsset } from './asset-watchli
 export type AssetRoute = {
   scope: string
   quotes?: (entries: WatchEntry[]) => QuoteSnapshot
-  onAdded?: (requestId: string, ticker?: string) => void
+  onAdded?: (requestId: string, rowId: string, ticker?: string) => void
   signal: AbortSignal
   current(): boolean
   close(): void
@@ -158,6 +158,7 @@ export function createAssetProfile(
 
       let change: ((rows: SavedAsset[]) => void) | undefined
       let ticker: string | undefined
+      let addedId: string | undefined
       if (request.action === 'save') {
         const { entry, token } = request
         const chosen = token && choices.get(token)
@@ -191,7 +192,8 @@ export function createAssetProfile(
           ) {
             throw new WithdrawnReference()
           }
-          rows.push({ id: randomUUID(), entry, reference: chosen ? chosen.reference : undefined })
+          addedId = randomUUID()
+          rows.push({ id: addedId, entry, reference: chosen ? chosen.reference : undefined })
         }
       } else if (request.action === 'remove') {
         change = (rows) => {
@@ -226,8 +228,8 @@ export function createAssetProfile(
       }
       if (change && current()) {
         publish?.(receipt)
-        if (request.action === 'save') {
-          route.onAdded?.(receipt.requestId, ticker)
+        if (addedId) {
+          route.onAdded?.(receipt.requestId, addedId, ticker)
         }
       }
       const entries: WatchEntry[] = []

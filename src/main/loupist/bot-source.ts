@@ -10,7 +10,12 @@ import { resolveWatchOwner } from './watchlist-owner'
 type Binding = Awaited<ReturnType<typeof resolveWatchOwner>>
 type Choice = { project?: string; workspace: string; choice: string }
 type Entry = { binding: Binding; label: Choice }
-type Catalog = (bot: Bot, savedOnly: boolean, ctx?: RpcContext) => Promise<Entry[]>
+type Catalog = (
+  bot: Bot,
+  mode: 'saved' | 'hint' | 'list' | 'set',
+  ctx?: RpcContext,
+  choice?: string
+) => Promise<Entry[]>
 let catalog: Catalog | undefined
 
 export function registerBotSources(
@@ -18,7 +23,12 @@ export function registerBotSources(
   store: NonNullable<typeof mainProcessState.store>,
   active: () => boolean
 ) {
-  const list: Catalog = async (bot, savedOnly, ctx) => {
+  const recent = new Map<
+    string,
+    { at: number; createdAt: number; project?: string; selected?: number; entries: Entry[] }
+  >()
+  const list: Catalog = async (bot, mode, ctx, choice) => {
+    const savedOnly = mode === 'saved'
     const current = () => {
       const live = store.getBots().find((b) => b.id === bot.id)
       return (
@@ -30,9 +40,23 @@ export function registerBotSources(
       )
     }
     requireThat(current(), 'unavailable')
+    const previous = recent.get(bot.id)
+    const cached =
+      previous &&
+      previous.createdAt === bot.createdAt &&
+      previous.project === bot.projectId &&
+      previous.selected === bot.investmentSource?.selectedAt &&
+      Date.now() - previous.at < 5 * 60_000
+        ? previous.entries
+        : undefined
+    if (mode === 'hint' && cached?.length && cached.every((entry) => entry.binding.current())) {
+      return cached
+    }
+    const candidate =
+      mode === 'set' ? cached?.find((entry) => entry.label.choice === choice) : undefined
     const rows = new Map<string, string>()
-    if (savedOnly && bot.investmentSource) {
-      const id = bot.investmentSource.workspace
+    const id = savedOnly ? bot.investmentSource?.workspace : candidate?.binding.workspace
+    if (id) {
       const row = await runtime.showManagedWorktree(`id:${id}`, 'local')
       rows.set(id, row.displayName)
     } else {
@@ -81,7 +105,20 @@ export function registerBotSources(
       choices.push({ binding, label: { project, workspace, choice } })
     }
     requireThat(current(), 'unavailable')
-    return choices.filter(({ binding }) => binding.current())
+    const entries = choices.filter(({ binding }) => binding.current())
+    if (mode === 'hint' || mode === 'list') {
+      if (recent.size >= 32) {
+        recent.delete(recent.keys().next().value!)
+      }
+      recent.set(bot.id, {
+        at: Date.now(),
+        createdAt: bot.createdAt,
+        project: bot.projectId,
+        selected: bot.investmentSource?.selectedAt,
+        entries
+      })
+    }
+    return entries
   }
   catalog = list
   return () => {
@@ -92,7 +129,9 @@ export function registerBotSources(
 }
 
 export async function sourceHint(bot: Bot) {
-  const entries = await catalog?.(bot, !!bot.investmentSource).catch(() => undefined)
+  const entries = await catalog?.(bot, bot.investmentSource ? 'saved' : 'hint').catch(
+    () => undefined
+  )
   if (!entries || (bot.investmentSource && !entries.length)) {
     return undefined
   }
@@ -106,7 +145,15 @@ export async function updateBotSource(
 ) {
   requireThat(reader && catalog && reader.current(), 'Choose a source in the private bot chat.')
   const { bot } = reader
-  const entries = request.action === 'source-clear' ? [] : await catalog(bot, false, ctx)
+  const entries =
+    request.action === 'source-clear'
+      ? []
+      : await catalog(
+          bot,
+          request.action === 'source-set' ? 'set' : 'list',
+          ctx,
+          request.action === 'source-set' ? request.choice : undefined
+        )
   requireThat(reader.current(), 'unavailable')
   if (request.action === 'source-list') {
     return {
@@ -149,6 +196,7 @@ export async function updateBotSource(
     'Source was not saved.'
   )
   return {
+    ...(selected ? { readWith: '--workspace id:@source' } : {}),
     selected: selected
       ? { project: selected.label.project, workspace: selected.label.workspace }
       : null

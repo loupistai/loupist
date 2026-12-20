@@ -189,13 +189,14 @@ export function createBotTurnContext(
       }
       update(sessionId, rewoundBotTurnFiles(stored, held))
       const receiptVersion = record.version(stored.botId)
-      const [entry, files, work, topics, recent, unanswered] = await Promise.all([
+      const [entry, files, work, topics, otherChats, unanswered, role] = await Promise.all([
         relinked(sessionId, stored),
         readBotHomeFiles(fs, stored.folder),
         workNote(sessionId, message).catch(() => null),
         readTopics(stored.folder),
         recentChats(stored.botId, sessionId).catch(() => null),
-        unansweredQuestionNote(sessionId, stored.botId, message, clientMessageId).catch(() => null)
+        unansweredQuestionNote(sessionId, stored.botId, message, clientMessageId).catch(() => null),
+        roleNote?.(stored.botId, sessionId, message)
       ])
       update(sessionId, {
         memoryAtStart: fingerprint(files.memory),
@@ -206,12 +207,10 @@ export function createBotTurnContext(
       const home = botTurnHomeUpdate(entry, files, topics, receiptVersion, true)
       const skillsNow = skillsUpdate(entry)
       const rules = await botTurnFirstRunRules(fs, firstRun, sessionId, entry, files.soul)
+      // A private role run must not inherit conclusions from earlier reports.
+      const recent = role && message.automationRun?.privateResults ? null : otherChats
       const others = recent && recent.key !== entry.recentChats ? recent.text : null
-      const workNotes = [
-        work,
-        unanswered?.text,
-        await roleNote?.(entry.botId, sessionId, message)
-      ].filter(Boolean)
+      const workNotes = [work, unanswered?.text, role].filter(Boolean)
       const updates = [...home.updates, skillsNow?.text, others].filter(Boolean)
       if (updates.length === 0 && !rules && workNotes.length === 0) {
         return withOrcaRules(sessionId, entry, held, null)

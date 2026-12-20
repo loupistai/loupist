@@ -32,8 +32,9 @@ export function BotRuleRow({
         {[
           bot?.name ?? t('investment.botRules.unavailable', 'Bot unavailable'),
           rule.topic,
+          rule.workspaceOnly && t('investment.botRules.workspaceOnly', 'This workspace only'),
           used
-            ? t('investment.botRules.used', 'Completed')
+            ? t('investment.botRules.received', 'Event received')
             : enabled
               ? t('investment.botRules.enabled', 'Enabled')
               : t('investment.botRules.paused', 'Paused'),

@@ -1,3 +1,4 @@
+import type { BotSource } from './loupist/bot-rules'
 import type { Automation } from './automations/automation-definition'
 import type { AutomationEventTrigger } from './automation-event-triggers'
 
@@ -21,6 +22,7 @@ export type AutomationSignalTrigger = {
   source: 'loupist'
   event: 'signal'
   binding: string
+  origin?: { kind: BotSource['kind']; workspace?: string; project?: string }
   topic?: string
   digest?: string
   single?: true

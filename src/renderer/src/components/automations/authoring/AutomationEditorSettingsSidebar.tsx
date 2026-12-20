@@ -27,6 +27,7 @@ import { AutomationBotEventsField } from './AutomationBotEventsField'
 import { openBotHomeTab, useBotThreadReplies } from '@/lib/bot-catalog'
 import { isSameBot, type BotRef } from '@/lib/bot-hosts'
 import { botEventsHaveThreads } from '../../../../../shared/automations/bot-automation-target-edit'
+import { isSignalTrigger } from '../../../../../shared/automation-event-triggers'
 
 const SETTINGS_SIDEBAR_CLASS =
   'flex w-[320px] shrink-0 flex-col overflow-auto border-l border-border/50 bg-muted/20 px-5 py-5 scrollbar-sleek @max-[35rem]:w-full @max-[35rem]:overflow-visible @max-[35rem]:border-t @max-[35rem]:border-l-0'
@@ -97,6 +98,23 @@ export function AutomationEditorSettingsSidebar({
       ) ?? null)
     : null
   const threadReplies = useBotThreadReplies(targetBot?.hostId ?? null)
+  const events = draft.savedBotAutomation?.on
+  if (events?.some(isSignalTrigger)) {
+    return (
+      <aside className={SETTINGS_SIDEBAR_CLASS}>
+        <Field
+          className="mb-4"
+          labelClassName={AUTOMATION_EDITOR_SECTION_LABEL_CLASS}
+          label={t('auto.components.automations.AutomationListFilterMenu.bot', 'Bot')}
+        >
+          <p className="break-words text-sm">
+            {targetBot?.name ?? t('automations.botTarget.deletedBot', 'Deleted bot')}
+          </p>
+        </Field>
+        <AutomationBotEventsField triggers={events} />
+      </aside>
+    )
+  }
   const selectBot = (ref: BotRef): void => {
     const bot = bots.find((entry) => isSameBot(entry, ref))
     if (!bot || (targetBot && isSameBot(bot, targetBot))) {

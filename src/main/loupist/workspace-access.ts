@@ -3,14 +3,13 @@ import { randomUUID } from 'node:crypto'
 import { key, requireThat } from './contract'
 import { watchlistScope } from './investment-storage'
 import { resolveWatchOwner } from './watchlist-owner'
-import { marketReader, type MarketReader } from './bot-market-read'
+import { investmentCaller, marketReader, type MarketReader } from './bot-market-read'
 import { workspaceKnowledgeClient, type WorldContext } from './desktop-knowledge-graph'
 import { configurationLifetime } from './world/publisher'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
 import { readStoreInstallationId } from '../runtime/hosts/platform-probe/host-descriptor'
 import type { mainProcessState } from '../startup/main-process-state'
 import type { RpcContext } from '../runtime/rpc/core'
-import { getActiveRpcAgentSessionId } from '../runtime/rpc/callers/active-call'
 import { isRecordedStructuredWorkerSession } from '../runtime/orchestration/terminal-authority/structured-sessions/structured-worker-authority'
 import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { hasActiveSessionCallerCredential } from '../runtime/agent-session/environment/session-caller-tokens'
@@ -88,28 +87,10 @@ export async function workspaceAccess(
 ) {
   const { runtime, binding, ...base } = await resolveWorkspaceBinding(state, selector, attached)
   const { workspace } = base
-  const caller = ctx?.orchestrationCaller
-  const hasSessionClaim = Boolean(
-    ctx &&
-    (getActiveRpcAgentSessionId() ||
-      ctx.orchestrationCompatibilityEvidence?.structuredSession ||
-      ctx.orchestrationCompatibilityEvidence?.sessionCallerToken)
-  )
-  requireThat(
-    !ctx ||
-      (!ctx.plugin &&
-        ctx.runtime === runtime &&
-        !ctx.signal?.aborted &&
-        caller?.kind !== 'peer' &&
-        (!hasSessionClaim || caller)),
-    'denied'
-  )
-  requireThat(caller?.kind !== 'peer', 'denied')
+  requireThat(!ctx || ctx.runtime === runtime, 'denied')
+  const caller = ctx && investmentCaller(ctx)
   const session = caller?.sessionId
-  const verifiedLaunch = caller?.kind !== 'peer' ? caller?.verifiedLaunch : undefined
-  // Never let an incomplete chat claim fall through to local CLI access.
-  requireThat(!hasSessionClaim || (session && verifiedLaunch), 'denied')
-  requireThat(!session || verifiedLaunch, 'denied')
+  const verifiedLaunch = caller?.verifiedLaunch
   const record = session
     ? getStructuredAgentSessionHost()?.deps.store.getConversation(session)
     : undefined

@@ -398,7 +398,9 @@
       "showInspector": "Show inspector",
       "visibleSections": "Sidebar sections",
       "workspacePrefix": "Workspace",
-      "resize": "Resize workspace tree"
+      "resize": "Resize workspace tree",
+      "openSource": "Open {{workspace}}",
+      "retrySource": "Source unavailable · Retry"
     },
     "inThisWorkspace": "In this workspace",
     "palette": {
@@ -1222,12 +1224,11 @@
     "botRules": {
       "chart": "Apply the indicator settings to notify the bot when the signal turns on at a bar close. Share the bar interval and start time.",
       "program": "Share up to 1,024 characters from matching events. Keep secrets out of events. Run the program separately. If its code changes, replace the automation.",
-      "watchlist": "Notify the bot when you add a listing here. Share its verified ticker when available.",
+      "watchlist": "New automations notify the bot when you add a listing in any workspace in this project. The bot receives the verified ticker when available.",
       "portfolio": "Notify the bot of a new holding after the initial live sync. Share the portfolio ID without quantities or values.",
       "world": "Notify the bot when you save public evidence in World. The notification omits the source text.",
       "lens": "Share the check ID when a public update in World or a manual check changes the result from clear to triggered. The notification omits page contents.",
       "unavailable": "Bot unavailable",
-      "used": "Completed",
       "enabled": "Enabled",
       "paused": "Paused",
       "once": "Run on the next event only",
@@ -1259,7 +1260,11 @@
       "reconnect": "The program changed or is unavailable. Check the program and replace this automation to receive events.",
       "home": "View bot chat",
       "example": "Show a Python example",
-      "format": "Print one line for each new event. Use a stable ID and the time it happened in milliseconds. Events older than two minutes are ignored."
+      "format": "Print one line for each new event. Use a stable ID and the time it happened in milliseconds. Events older than two minutes are ignored.",
+      "workspaceOnly": "This workspace only",
+      "received": "Event received",
+      "signalOnly": "{{name}} · Events only",
+      "signalOnlyHelp": "This bot can receive events. Choose an investment bot to save a workspace as its data source."
     }
   },
   "queueBatch": {

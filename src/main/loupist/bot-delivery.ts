@@ -42,7 +42,6 @@ export function createBotDelivery(
     state.core.runtime === runtime &&
     state.core.automations?.wakeGate.settled() === true
   let starts: number[] = []
-  let inspections: { binding: string; at: number }[] = []
   let pending = 0
   const deliver = async (input: BotEvent) => {
     const a = await access(`id:${input.workspace}`)
@@ -50,102 +49,140 @@ export function createBotDelivery(
       return false
     }
     const scope = chartScope(a.project, a.workspace, a.instance, a.cwd)
-    const binding = sourceBinding(scope, input)
-    let accepted = false
-    for (const automation of store.listAutomations()) {
-      const rule = canReceive(automation, binding, input)
-      if (!rule || !automation.bot) {
-        continue
+    const projectWide = input.kind === 'watchlist'
+    const binding = sourceBinding(projectWide ? a.project : scope, input)
+    const legacy = projectWide && !input.projectOnly ? sourceBinding(scope, input) : undefined
+    // Count an incoming change once, even when several independent automation lanes accept it.
+    let admitted: boolean | undefined
+    let digest: Promise<string | undefined> | undefined
+    const reserveChange = (now: number) => {
+      if (admitted === undefined) {
+        starts = starts.filter((at) => now - at < 60_000)
+        admitted = starts.length < 8
+        if (admitted) {
+          starts.push(now)
+        }
       }
-      const botId = automation.bot.botId
-      const bot = store.getBots().find((b) => b.id === botId && eligible(b))
-      if (!bot) {
-        continue
-      }
-      const permitted =
-        input.kind === 'world' || input.kind === 'lens' ? await knowledge(a, bot) : a.current
-      const current = () => {
-        if (!ready() || !input.current() || !a.current() || !permitted()) {
+      return admitted
+    }
+    const results = await Promise.allSettled(
+      store.listAutomations().map(async (automation) => {
+        const rule = canReceive(automation, binding, input, legacy)
+        if (!rule || !automation.bot) {
           return false
         }
-        const live = store.listAutomations().find((entry) => entry.id === automation.id)
-        return (
-          !!live?.enabled &&
-          live.bot?.botId === botId &&
-          live.on?.[0]?.id === rule.id &&
-          store
-            .getBots()
-            .some((b) => b.id === botId && b.createdAt === bot.createdAt && eligible(b))
-        )
-      }
-      if (!current()) {
-        continue
-      }
-      store.assertAutomationOwnerFence({
-        id: automation.id,
-        expectedOwner: { selector: { kind: 'self' } },
-        operation: 'execute'
-      })
-      const event: AutomationRunEvent = {
-        triggerId: rule.id,
-        source: 'loupist',
-        event: 'signal',
-        key: input.kind === 'chart' ? input.id : key('bot-event', rule.id, input.id),
-        occurredAt: input.at,
-        text: [
-          notice[input.kind],
-          input.kind === 'portfolio' || input.kind === 'lens' ? input.target : undefined,
-          input.topic,
-          input.detail
-        ]
-          .filter(Boolean)
-          .join('\n')
-      }
-      const run = await runtime.runAutomationForEvent(automation.id, event, {
-        current,
-        reserve: async () => {
-          const now = Date.now()
-          starts = starts.filter((at) => now - at < 60000)
-          if (
-            !current() ||
-            starts.length >= 8 ||
-            (input.kind === 'chart' &&
-              !canWakeFromSignal(store.listAutomationRuns(automation.id), now))
-          ) {
-            return { refused: true }
+        const botId = automation.bot.botId
+        const bot = store.getBots().find((b) => b.id === botId && eligible(b))
+        if (!bot) {
+          return false
+        }
+        const permitted =
+          input.kind === 'world' || input.kind === 'lens' ? await knowledge(a, bot) : a.current
+        const current = () => {
+          if (!ready() || !input.current() || !a.current() || !permitted()) {
+            return false
           }
-          if (input.kind === 'program') {
-            inspections = inspections.filter((entry) => now - entry.at < 60000)
-            if (inspections.filter((entry) => entry.binding === binding).length >= 8) {
+          const live = store.listAutomations().find((entry) => entry.id === automation.id)
+          return (
+            !!live?.enabled &&
+            live.bot?.botId === botId &&
+            live.on?.[0]?.id === rule.id &&
+            store
+              .getBots()
+              .some((b) => b.id === botId && b.createdAt === bot.createdAt && eligible(b))
+          )
+        }
+        if (!current()) {
+          return false
+        }
+        store.assertAutomationOwnerFence({
+          id: automation.id,
+          expectedOwner: { selector: { kind: 'self' } },
+          operation: 'execute'
+        })
+        const event: AutomationRunEvent = {
+          triggerId: rule.id,
+          source: 'loupist',
+          event: 'signal',
+          key: input.kind === 'chart' ? input.id : key('bot-event', rule.id, input.id),
+          occurredAt: input.at,
+          text: [
+            notice[input.kind],
+            input.kind === 'watchlist' && rule.origin && input.rowId
+              ? `Added watchlist entry id: ${input.rowId}`
+              : undefined,
+            input.kind === 'portfolio' || input.kind === 'lens' ? input.target : undefined,
+            input.topic,
+            input.detail
+          ]
+            .filter(Boolean)
+            .join('\n')
+        }
+        const run = await runtime.runAutomationForEvent(automation.id, event, {
+          current,
+          reserve: async () => {
+            const now = Date.now()
+            if (!current()) {
               return { refused: true }
             }
-            inspections.push({ binding, at: now })
-            const digest = await fingerprint(a, input.target).catch(() => undefined)
-            if (!digest || digest !== rule.digest || !current() || starts.length >= 8) {
-              return { refused: true }
+            if (
+              input.kind === 'chart' &&
+              !canWakeFromSignal(store.listAutomationRuns(automation.id), now)
+            ) {
+              return {
+                refused: true,
+                reason:
+                  'The previous chart signal is still running or was received less than five minutes ago.'
+              }
             }
-          }
-          starts.push(Date.now())
-          return { event, runId: randomUUID() }
-        },
-        created: () => {}
-      })
-      if (run) {
-        accepted = true
-        if (rule.single && current()) {
+            if (!reserveChange(now)) {
+              return {
+                refused: true,
+                reason: 'Eight changes have already triggered bots in the last minute.'
+              }
+            }
+            if (input.kind === 'program') {
+              digest ??= fingerprint(a, input.target).catch(() => undefined)
+              if (!rule.digest || (await digest) !== rule.digest || !current()) {
+                return { refused: true }
+              }
+            }
+            return { event, runId: randomUUID() }
+          },
+          created: () => {}
+        })
+        if (run && rule.single && current()) {
           await runtime.updateAutomation(
             automation.id,
             { enabled: false },
             { expectedOwner: { selector: { kind: 'self' } } }
           )
         }
-      }
+        return !!run
+      })
+    )
+    if (results.some((result) => result.status === 'rejected')) {
+      console.warn('[Loupist] Could not deliver a bot event to every recipient.')
     }
-    return accepted
+    return results.some((result) => result.status === 'fulfilled' && result.value)
   }
   const unregister = registerBotEvents({
-    interested: () =>
-      ready() && store.listAutomations().some((a) => a.enabled && a.on?.some(isSignalTrigger)),
+    interested: (workspace, kind, project) =>
+      ready() &&
+      store.listAutomations().some((a) => {
+        const rule = a.on?.find(isSignalTrigger)
+        if (!a.enabled || !rule || (rule.single && a.requestReceipts?.length)) {
+          return false
+        }
+        const origin = rule.origin
+        return (
+          !origin ||
+          (origin.kind === kind &&
+            (kind === 'watchlist'
+              ? !project || origin.project === project
+              : origin.workspace === workspace))
+        )
+      }),
     async deliver(input) {
       if (!ready() || !input.current() || pending >= 32) {
         return false

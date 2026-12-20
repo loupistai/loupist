@@ -43,7 +43,6 @@ export function AutomationDetailActions({
   onCopyUrl: (() => void) | null
 }): React.JSX.Element {
   const t = useTranslate()
-  const signalOnly = runNowAvailability?.reason === 'signal-only'
   const unavailable = runNowAvailability?.canRunNow === false
   const toggleLabel = automation.enabled
     ? t('auto.components.automations.AutomationsPage.b457436d6a', 'Pause')
@@ -75,7 +74,6 @@ export function AutomationDetailActions({
             size="sm"
             onPointerEnter={preloadAutomationsEditorDialog}
             onFocus={preloadAutomationsEditorDialog}
-            disabled={signalOnly}
             onClick={() => onEdit(automation)}
           >
             <Pencil className="size-4" />
@@ -144,7 +142,7 @@ export function AutomationDetailActions({
                 <ToggleIcon className="size-3.5" />
                 {toggleLabel}
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={signalOnly} onSelect={() => onEdit(automation)}>
+              <DropdownMenuItem onSelect={() => onEdit(automation)}>
                 <Pencil className="size-3.5" />
                 {editLabel}
               </DropdownMenuItem>

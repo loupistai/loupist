@@ -6,6 +6,7 @@ type AutomationEditorDialogFooterProps = {
   isEditing: boolean
   isSaving: boolean
   canSave: boolean
+  signalOnly: boolean
   hasProjects: boolean
   onOpenChange: (open: boolean) => void
   onSave: () => void
@@ -15,6 +16,7 @@ export function AutomationEditorDialogFooter({
   isEditing,
   isSaving,
   canSave,
+  signalOnly,
   hasProjects,
   onOpenChange,
   onSave
@@ -31,10 +33,12 @@ export function AutomationEditorDialogFooter({
       <p className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground @max-sm:hidden">
         <Sparkles className="size-3.5 shrink-0" />
         <span className="truncate">
-          {t(
-            'auto.components.automations.AutomationEditorDialog.e8c2a14f70',
-            'Once saved, runs automatically until paused.'
-          )}
+          {signalOnly
+            ? t('automations.signalOnlyBot', 'Only a new Loupist signal can start this bot.')
+            : t(
+                'auto.components.automations.AutomationEditorDialog.e8c2a14f70',
+                'Once saved, runs automatically until paused.'
+              )}
         </span>
       </p>
       <div className="ml-auto flex shrink-0 justify-end gap-2">
