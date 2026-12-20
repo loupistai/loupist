@@ -10,7 +10,11 @@ import { useSidebarTreePrefs } from './investment-view-prefs'
 import { useSavedCharts } from './use-saved-charts'
 import { formatWatchQuote } from './watch-quote-format'
 import type { WorkspaceObjectRef } from './workspace-object-ref'
-import { buildWorkspaceTreeRows, type WorkspaceTreeChartItem } from './workspace-object-tree-rows'
+import {
+  buildWorkspaceTreeRows,
+  type WorkspaceTreeChartItem,
+  type WorkspaceTreeItemRow
+} from './workspace-object-tree-rows'
 import { WorkspaceObjectTreeHeader } from './WorkspaceObjectTreeHeader'
 import { useWorldQueue, worldQueueSize } from './world-processor/use-world-queue'
 import { WorkspaceObjectTreeRow } from './WorkspaceObjectTreeRow'
@@ -23,9 +27,11 @@ import { useWorkspaceAutomationCount } from '../automations/workspace-automation
 
 export function WorkspaceObjectTree({
   scope,
+  switcher,
   onOpen
 }: {
   scope: Context
+  switcher?: React.ReactNode
   onOpen: () => void
 }): React.JSX.Element {
   const t = useTranslate()
@@ -33,8 +39,7 @@ export function WorkspaceObjectTree({
   const model = useInvestment(scope)
   const { active, sessions, assets } = model
   const labels = viewLabels(t)
-  const treeRef = useRef<HTMLDivElement>(null)
-  const [treeOpen, setTreeOpen] = useState(true)
+  const [treeOpen, setTreeOpen] = useState(scope.kind === 'project')
   const [treePrefs, setTreePrefs] = useSidebarTreePrefs()
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
     sessions: true,
@@ -47,7 +52,7 @@ export function WorkspaceObjectTree({
   const automationsActive = useAppStoreKey('activeView', (view) => view === 'automations')
   const { containerRef, isResizing, startResize, normalizedSaved } = useWorkspaceTreeResize({
     treeOpen,
-    savedHeight: treePrefs.treeHeight,
+    savedHeight: switcher ? null : treePrefs.treeHeight,
     onChangeHeight: (treeHeight) => setTreePrefs({ treeHeight })
   })
 
@@ -206,6 +211,59 @@ export function WorkspaceObjectTree({
     }
   })
 
+  return (
+    <nav
+      ref={containerRef}
+      aria-label={t('investment.inThisWorkspace', 'In this workspace')}
+      data-workspace-object-tree=""
+      className={cn(
+        'relative flex flex-col px-2 py-2 text-worktree-sidebar-foreground',
+        switcher ? 'min-h-0 flex-1' : 'shrink-0 border-t border-worktree-sidebar-section-divider'
+      )}
+    >
+      {treeOpen && !switcher ? (
+        <WorkspaceObjectTreeResizeHandle
+          containerRef={containerRef}
+          savedHeight={normalizedSaved}
+          isResizing={isResizing}
+          onStartResize={startResize}
+          onChangeHeight={(treeHeight) => setTreePrefs({ treeHeight })}
+        />
+      ) : null}
+      <WorkspaceObjectTreeHeader
+        switcher={switcher}
+        scopeTitle={scope.title}
+        setupLabel={labels.setup}
+        treeOpen={treeOpen}
+        onToggleTreeOpen={() => setTreeOpen((prev) => !prev)}
+        treePrefs={treePrefs}
+        setTreePrefs={setTreePrefs}
+        onOpenRef={(ref) => openRef(ref)}
+      />
+
+      {treeOpen && recover && (
+        <Button variant="ghost" size="xs" onClick={recover}>
+          {t('investment.data.restoreCharts', 'Review charts from this path')}
+        </Button>
+      )}
+      {treeOpen ? (
+        <WorkspaceObjectRows
+          rows={rows}
+          fill={!!switcher || normalizedSaved !== null || isResizing}
+        />
+      ) : null}
+    </nav>
+  )
+}
+
+export function WorkspaceObjectRows({
+  rows,
+  fill
+}: {
+  rows: WorkspaceTreeItemRow[]
+  fill: boolean
+}) {
+  const treeRef = useRef<HTMLDivElement>(null)
   const handleTreeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
     const items = Array.from(
       treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? []
@@ -234,55 +292,22 @@ export function WorkspaceObjectTree({
   }
 
   return (
-    <nav
-      ref={containerRef}
-      aria-label={t('investment.inThisWorkspace', 'In this workspace')}
-      data-workspace-object-tree=""
-      className="relative flex shrink-0 flex-col border-t border-worktree-sidebar-section-divider px-2 py-2 text-worktree-sidebar-foreground"
-    >
-      {treeOpen ? (
-        <WorkspaceObjectTreeResizeHandle
-          containerRef={containerRef}
-          savedHeight={normalizedSaved}
-          isResizing={isResizing}
-          onStartResize={startResize}
-          onChangeHeight={(treeHeight) => setTreePrefs({ treeHeight })}
-        />
-      ) : null}
-      <WorkspaceObjectTreeHeader
-        scopeTitle={scope.title}
-        setupLabel={labels.setup}
-        treeOpen={treeOpen}
-        onToggleTreeOpen={() => setTreeOpen((prev) => !prev)}
-        treePrefs={treePrefs}
-        setTreePrefs={setTreePrefs}
-        onOpenRef={(ref) => openRef(ref)}
-      />
-
-      {treeOpen && recover && (
-        <Button variant="ghost" size="xs" onClick={recover}>
-          {t('investment.data.restoreCharts', 'Review charts from this path')}
-        </Button>
+    <div
+      ref={treeRef}
+      role="tree"
+      className={cn(
+        'scrollbar-sleek worktree-sidebar-scrollbar space-y-0.5 overflow-y-auto',
+        fill ? 'min-h-0 flex-1' : 'max-h-[34vh]'
       )}
-      {treeOpen ? (
-        <div
-          ref={treeRef}
-          role="tree"
-          className={cn(
-            'scrollbar-sleek worktree-sidebar-scrollbar space-y-0.5 overflow-y-auto',
-            normalizedSaved !== null || isResizing ? 'min-h-0 flex-1' : 'max-h-[34vh]'
-          )}
-          onKeyDown={handleTreeKeyDown}
-        >
-          {rows.map((row, index) => (
-            <WorkspaceObjectTreeRow
-              key={row.id}
-              row={row}
-              defaultTabStop={index === 0 && !rows.some((item) => item.selected)}
-            />
-          ))}
-        </div>
-      ) : null}
-    </nav>
+      onKeyDown={handleTreeKeyDown}
+    >
+      {rows.map((row, index) => (
+        <WorkspaceObjectTreeRow
+          key={row.id}
+          row={row}
+          defaultTabStop={index === 0 && !rows.some((item) => item.selected)}
+        />
+      ))}
+    </div>
   )
 }

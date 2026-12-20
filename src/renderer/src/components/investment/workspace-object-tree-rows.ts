@@ -55,7 +55,7 @@ export type WorkspaceTreeItemRow = {
 
 export function buildWorkspaceTreeRows(params: {
   t: Translate
-  scope: Context
+  scope: Context | null
   lensCount?: number
   active: { contentType: string; entityId: string } | null | undefined
   sessions: readonly Session[]
@@ -91,7 +91,9 @@ export function buildWorkspaceTreeRows(params: {
   } = params
   const labels = viewLabels(t)
   const isSelected = (ref: WorkspaceObjectRef): boolean =>
-    active?.contentType === 'investment' && active.entityId === objectEntityId(scope, ref)
+    scope !== null &&
+    active?.contentType === 'investment' &&
+    active.entityId === objectEntityId(scope, ref)
 
   const knowledgeChildren: WorkspaceObjectRef[] = [
     { kind: 'world', objectId: 'world', label: labels.world },
@@ -100,37 +102,30 @@ export function buildWorkspaceTreeRows(params: {
 
   const rows: WorkspaceTreeItemRow[] = []
 
-  if (!hiddenSections?.hideSessions) {
-    rows.push({
-      id: 'sessions',
-      label: t('investment.tree.sessions', 'Sessions'),
-      icon: MessagesSquare,
-      meta: String(sessions.length),
-      selected: false,
-      expandable: {
-        expanded: expandedSections.sessions,
-        onToggle: () => toggleSection('sessions')
-      },
-      onOpen: () => {
-        if (sessions[0]) {
-          openSession(sessions[0].id)
-        } else {
-          toggleSection('sessions')
-        }
-      }
-    })
-    if (expandedSections.sessions) {
-      for (const session of sessions) {
-        rows.push({
-          id: `session:${session.id}`,
-          label: session.label,
-          icon: MessagesSquare,
-          selected: active?.contentType === 'agent-session' && active.entityId === session.id,
-          onOpen: () => openSession(session.id)
-        })
-      }
+  rows.push(
+    {
+      id: 'portfolio',
+      label: labels.portfolio,
+      icon: Wallet,
+      selected:
+        scope !== null &&
+        active?.contentType === 'investment' &&
+        isPortfolioTab(scope, active.entityId),
+      onOpen: () => openRef({ kind: 'portfolio', objectId: 'portfolio', label: labels.portfolio }),
+      onOpenBeside: () =>
+        openRef({ kind: 'portfolio', objectId: 'portfolio', label: labels.portfolio }, true)
+    },
+    {
+      id: 'watchlist',
+      label: labels.watch,
+      icon: ListChecks,
+      meta: assetCount > 0 ? String(assetCount) : undefined,
+      selected: isSelected({ kind: 'watchlist', objectId: 'watch' }),
+      onOpen: () => openRef({ kind: 'watchlist', objectId: 'watch', label: labels.watch }),
+      onOpenBeside: () =>
+        openRef({ kind: 'watchlist', objectId: 'watch', label: labels.watch }, true)
     }
-  }
+  )
 
   if (!hiddenSections?.hideCharts) {
     const primaryChartRef = defaultChartRef(t)
@@ -211,27 +206,37 @@ export function buildWorkspaceTreeRows(params: {
     }
   }
 
-  rows.push(
-    {
-      id: 'portfolio',
-      label: labels.portfolio,
-      icon: Wallet,
-      selected: active?.contentType === 'investment' && isPortfolioTab(scope, active.entityId),
-      onOpen: () => openRef({ kind: 'portfolio', objectId: 'portfolio', label: labels.portfolio }),
-      onOpenBeside: () =>
-        openRef({ kind: 'portfolio', objectId: 'portfolio', label: labels.portfolio }, true)
-    },
-    {
-      id: 'watchlist',
-      label: labels.watch,
-      icon: ListChecks,
-      meta: assetCount > 0 ? String(assetCount) : undefined,
-      selected: isSelected({ kind: 'watchlist', objectId: 'watch' }),
-      onOpen: () => openRef({ kind: 'watchlist', objectId: 'watch', label: labels.watch }),
-      onOpenBeside: () =>
-        openRef({ kind: 'watchlist', objectId: 'watch', label: labels.watch }, true)
+  if (!hiddenSections?.hideSessions) {
+    rows.push({
+      id: 'sessions',
+      label: t('investment.tree.sessions', 'Sessions'),
+      icon: MessagesSquare,
+      meta: String(sessions.length),
+      selected: false,
+      expandable: {
+        expanded: expandedSections.sessions,
+        onToggle: () => toggleSection('sessions')
+      },
+      onOpen: () => {
+        if (sessions[0]) {
+          openSession(sessions[0].id)
+        } else {
+          toggleSection('sessions')
+        }
+      }
+    })
+    if (expandedSections.sessions) {
+      for (const session of sessions) {
+        rows.push({
+          id: `session:${session.id}`,
+          label: session.label,
+          icon: MessagesSquare,
+          selected: active?.contentType === 'agent-session' && active.entityId === session.id,
+          onOpen: () => openSession(session.id)
+        })
+      }
     }
-  )
+  }
 
   if (!hiddenSections?.hideAutomations) {
     rows.push({

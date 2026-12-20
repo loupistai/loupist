@@ -26248,7 +26248,7 @@
   },
   "sidebar": {
     "botsSplit": {
-      "resize": "ボットとプロジェクトの表示領域の高さを調整"
+      "resize": "リサーチとマイチームの表示領域を調整"
     },
     "projectsSection": {
       "collapse": "{{title}} を折りたたむ",
@@ -32351,13 +32351,13 @@
     "section": {
       "scrollLeft": "左にスクロール · 非表示 {{amount}} 件",
       "scrollRight": "右にスクロール · 非表示 {{amount}} 件",
-      "title": "Bots",
+      "title": "マイチーム",
       "newBot": "新規ボット",
       "startFromScratch": "最初から作成",
       "emptyCardTitle": "あなたの AI チームメイト",
       "emptySkip": "スキップ",
-      "expand": "Botsを展開",
-      "collapse": "Botsを折りたたむ",
+      "expand": "マイチームを展開",
+      "collapse": "マイチームを折りたたむ",
       "summary": "{{action}}、ボット {{total}} 件、対応が必要 {{attention}} 件、未読 {{unread}} 件、作業中 {{working}} 件",
       "new": "新規ボットまたはグループ",
       "expandAll": "すべてのボットを展開",
@@ -35361,6 +35361,12 @@
     "viewOptions": "表示オプション",
     "data": {
       "discard": "破棄"
+    },
+    "tree": {
+      "workspacePrefix": "ボット専用スペース · {{name}}"
+    },
+    "sidebar": {
+      "research": "リサーチ"
     }
   },
   "wslRuntimeRetired": {

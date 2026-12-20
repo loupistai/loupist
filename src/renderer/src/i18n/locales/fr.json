@@ -26906,7 +26906,7 @@
   },
   "sidebar": {
     "botsSplit": {
-      "resize": "Redimensionner les bots et les projets"
+      "resize": "Redimensionner Recherche et Mon équipe"
     },
     "projectsSection": {
       "collapse": "Réduire {{title}}",
@@ -32653,13 +32653,13 @@
     "section": {
       "scrollLeft": "Défiler vers la gauche · {{amount}} masqués",
       "scrollRight": "Défiler vers la droite · {{amount}} masqués",
-      "title": "Bots",
+      "title": "Mon équipe",
       "newBot": "Nouveau bot",
       "startFromScratch": "Partir de zéro",
       "emptyCardTitle": "Votre coéquipier IA",
       "emptySkip": "Ignorer",
-      "expand": "Déplier la section Bots",
-      "collapse": "Replier la section Bots",
+      "expand": "Développer Mon équipe",
+      "collapse": "Réduire Mon équipe",
       "summary": "{{action}} · bots : {{total}} · à traiter : {{attention}} · non lus : {{unread}} · en activité : {{working}}",
       "new": "Nouveau bot ou groupe",
       "expandAll": "Développer tous les bots",
@@ -35997,6 +35997,12 @@
     "viewOptions": "Options d’affichage",
     "data": {
       "discard": "Ignorer"
+    },
+    "tree": {
+      "workspacePrefix": "Espace du bot · {{name}}"
+    },
+    "sidebar": {
+      "research": "Recherche"
     }
   },
   "wslRuntimeRetired": {

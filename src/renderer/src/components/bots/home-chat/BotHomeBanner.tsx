@@ -18,10 +18,12 @@ function openBotActivityPanel(): void {
 export function BotHomeBanner({
   bot,
   note,
+  children,
   opensPage = true
 }: {
   bot: Pick<Bot, 'id' | 'name' | 'avatar'> & BotOnHost
   note?: string
+  children?: React.ReactNode
   opensPage?: boolean
 }): React.JSX.Element {
   const t = useTranslate()
@@ -39,10 +41,11 @@ export function BotHomeBanner({
   if (!opensPage) {
     return <div data-bot-home-banner="">{content}</div>
   }
-  return (
+  const identity = (
     <button
       type="button"
-      data-bot-home-banner=""
+      data-bot-home-banner={children ? undefined : ''}
+      className={children ? 'flex min-w-0 items-center gap-2 rounded-full' : undefined}
       aria-label={t('bots.tabs.homeBanner', "Open {{name}}'s page", { name: bot.name })}
       onClick={(event) => {
         event.stopPropagation()
@@ -51,5 +54,13 @@ export function BotHomeBanner({
     >
       {content}
     </button>
+  )
+  return children ? (
+    <div data-bot-home-banner="">
+      {identity}
+      {children}
+    </div>
+  ) : (
+    identity
   )
 }

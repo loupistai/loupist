@@ -893,7 +893,7 @@
       "working": "Trabalhando"
     },
     "botsSplit": {
-      "resize": "Redimensionar bots e projetos"
+      "resize": "Redimensionar Pesquisa e Minha equipe"
     },
     "agentMarkStack": {
       "summary": "{{agents}} · {{status}}"
@@ -33240,12 +33240,12 @@
       "scrollLeft": "Rolar para a esquerda · {{amount}} ocultos",
       "scrollRight": "Rolar para a direita · {{amount}} ocultos",
       "startFromScratch": "Começar do zero",
-      "title": "Bots",
+      "title": "Minha equipe",
       "newBot": "Novo bot",
       "emptyCardTitle": "Seu colega de equipe de IA",
       "emptySkip": "Pular",
-      "expand": "Expandir bots",
-      "collapse": "Recolher bots",
+      "expand": "Expandir Minha equipe",
+      "collapse": "Recolher Minha equipe",
       "summary": "{{action}}, {{total}} bots, {{attention}} precisam de você, {{unread}} não lidos, {{working}} trabalhando",
       "new": "Novo bot ou grupo",
       "expandAll": "Expandir todos os bots",
@@ -36002,6 +36002,12 @@
     "viewOptions": "Opções de visualização",
     "data": {
       "discard": "Descartar"
+    },
+    "tree": {
+      "workspacePrefix": "Espaço do bot · {{name}}"
+    },
+    "sidebar": {
+      "research": "Pesquisa"
     }
   },
   "wslRuntimeRetired": {

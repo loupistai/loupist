@@ -29,7 +29,7 @@ export function hydrateBotSidebarState(
     botChatFolds: normalizeBotChatFolds(ui.botChatFolds),
     botItemActivityMarks: hydrateBotItemActivityMarks(ui.botItemActivityMarks, localMarks),
     sidebarBotsHeight: normalizeSidebarBotsHeight(ui.sidebarBotsHeight),
-    sidebarProjectsFirst: ui.sidebarProjectsFirst === true
+    sidebarProjectsFirst: ui.sidebarProjectsFirst !== false
   }
 }
 

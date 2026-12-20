@@ -80,7 +80,7 @@
   },
   "sidebar": {
     "botsSplit": {
-      "resize": "Изменить размер областей ботов и проектов"
+      "resize": "Изменить размер разделов «Исследования» и «Моя команда»"
     },
     "projectsSection": {
       "collapse": "Свернуть {{title}}",
@@ -33275,12 +33275,12 @@
       "scrollLeft": "Прокрутить влево · скрыто: {{amount}}",
       "scrollRight": "Прокрутить вправо · скрыто: {{amount}}",
       "startFromScratch": "Начать с нуля",
-      "title": "Bots",
+      "title": "Моя команда",
       "newBot": "Новый бот",
       "emptyCardTitle": "Ваш ИИ-коллега",
       "emptySkip": "Пропустить",
-      "expand": "Развернуть «Bots»",
-      "collapse": "Свернуть «Bots»",
+      "expand": "Развернуть раздел «Моя команда»",
+      "collapse": "Свернуть раздел «Моя команда»",
       "summary": "{{action}}, ботов: {{total}}, требуют вас: {{attention}}, непрочитанных: {{unread}}, работают: {{working}}",
       "new": "Новый бот или группа",
       "expandAll": "Развернуть всех ботов",
@@ -36633,6 +36633,12 @@
     "viewOptions": "Параметры отображения",
     "data": {
       "discard": "Отклонить"
+    },
+    "tree": {
+      "workspacePrefix": "Пространство бота · {{name}}"
+    },
+    "sidebar": {
+      "research": "Исследования"
     }
   },
   "wslRuntimeRetired": {

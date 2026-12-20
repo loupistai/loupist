@@ -12,7 +12,11 @@ export async function resolveWatchOwner(
   selector: string,
   reader?: MarketReader
 ) {
-  const workspace = await runtime.resolveTerminalWorkspaceLaunchScope(selector, undefined, {
+  const target =
+    selector === 'id:@research' && reader?.researchWorkspace
+      ? `id:${reader.researchWorkspace.id}`
+      : selector
+  const workspace = await runtime.resolveTerminalWorkspaceLaunchScope(target, undefined, {
     readOnly: true
   })
   const { repo, folderWorkspace: folder } = workspace
@@ -71,6 +75,10 @@ export async function resolveWatchOwner(
   const accessible = () => {
     if (!reader) {
       return true
+    }
+    const assigned = reader.researchWorkspace
+    if (assigned && (assigned.id !== workspace.id || assigned.instance !== instance)) {
+      return false
     }
     if (repo && store.peekWorktreeMetaForHost(workspace.id, 'local')?.isArchived) {
       return false

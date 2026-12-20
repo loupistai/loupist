@@ -69,7 +69,11 @@ export function SidebarProjectsListSlot({
   return (
     <div
       data-sidebar-projects-list=""
-      className={cn('flex min-h-0 flex-1 flex-col', collapsed && 'hidden')}
+      className={cn(
+        'flex min-h-0 flex-1 flex-col',
+        botsShown && 'has-[[data-research-links]]:flex-initial',
+        collapsed && 'hidden'
+      )}
       style={botsShown ? { minHeight: SIDEBAR_PROJECTS_MIN_LIST_HEIGHT } : undefined}
     >
       {children}
@@ -192,7 +196,7 @@ export function SidebarBotsSplit({
           tabIndex={0}
           aria-orientation="horizontal"
           aria-valuenow={savedHeight ?? SIDEBAR_BOTS_MIN_HEIGHT}
-          aria-label={t('sidebar.botsSplit.resize', 'Resize bots and projects')}
+          aria-label={t('sidebar.botsSplit.resize', 'Resize Research and My Team')}
           data-sidebar-bots-resize-handle=""
           className={cn(
             'group absolute inset-x-0 z-10 h-2 scroll-my-0.5 cursor-row-resize outline-none focus-visible:bg-ring/10',

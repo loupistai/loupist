@@ -13,6 +13,8 @@ import { useDocumentDarkTheme } from '@/hooks/theme/use-document-dark-theme'
 import { useStructuredChatPaneActions } from './use-structured-chat-pane-actions'
 import { NativeChatResumeInCliButton } from './NativeChatResumeInCliButton'
 import { useBotForChatTab } from '../../../bots/bot-workspace'
+import { BotResearchPicker } from '../../../bots/home-chat/BotResearchPicker'
+import { privateInvestmentBot } from '../../../../../../shared/bots/private-investment-bot'
 import { BotHomeBanner } from '../../../bots/home-chat/BotHomeBanner'
 import { botHomeOfSession, botSharePersonName } from '../../../../../../shared/bots/bot-home-of'
 import { useSharedBotHostOf } from '@/runtime/hosts/shared-bot-hosts/shared-bot-host-catalog'
@@ -101,7 +103,15 @@ export function NativeChatPaneHeader({
       style={HEADER_STYLE}
     >
       {homeOf !== null && bot ? (
-        <BotHomeBanner bot={bot} note={homeNote} opensPage={sharedHost === null} />
+        <BotHomeBanner bot={bot} note={homeNote} opensPage={sharedHost === null}>
+          {homeOf === 'owner' &&
+          !sharedHost &&
+          bot.hostId === LOCAL_EXECUTION_HOST_ID &&
+          !bot.shareViewer &&
+          privateInvestmentBot(bot) ? (
+            <BotResearchPicker key={bot.id} bot={bot} />
+          ) : null}
+        </BotHomeBanner>
       ) : null}
       <div className="pane-title-actions ml-auto flex shrink-0 items-center gap-0">
         {handOff && focused ? (

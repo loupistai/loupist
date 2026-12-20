@@ -397,7 +397,7 @@
       "hideInspector": "Hide inspector",
       "showInspector": "Show inspector",
       "visibleSections": "Sidebar sections",
-      "workspacePrefix": "Workspace",
+      "workspacePrefix": "Bot workspace · {{name}}",
       "resize": "Resize workspace tree"
     },
     "inThisWorkspace": "In this workspace",
@@ -1260,6 +1260,20 @@
       "home": "View bot chat",
       "example": "Show a Python example",
       "format": "Print one line for each new event. Use a stable ID and the time it happened in milliseconds. Events older than two minutes are ignored."
+    },
+    "sidebar": {
+      "research": "Research",
+      "auto": "Automatic",
+      "unavailable": "Workspace unavailable",
+      "autoOne": "Auto · {{name}}",
+      "assignment": "Watchlist and charts · {{name}}",
+      "saveError": "Could not save the research workspace. Try again.",
+      "coverage": "Watchlist and charts",
+      "coverageHint": "Choose what this bot reads in private chats and private automations. Switching workspaces won’t change this choice.",
+      "noSpace": "No eligible local workspace",
+      "switch": "Switch research workspace · {{name}}",
+      "manage": "Manage projects and workspaces",
+      "back": "Back to Research"
     }
   },
   "queueBatch": {
@@ -1357,7 +1371,7 @@
   },
   "sidebar": {
     "botsSplit": {
-      "resize": "Resize bots and projects"
+      "resize": "Resize Research and My Team"
     },
     "projectsSection": {
       "collapse": "Collapse {{title}}",
@@ -32042,13 +32056,13 @@
     "section": {
       "scrollLeft": "Scroll left · {{amount}} hidden",
       "scrollRight": "Scroll right · {{amount}} hidden",
-      "title": "Bots",
+      "title": "My Team",
       "newBot": "New bot",
       "startFromScratch": "Start from scratch",
       "emptyCardTitle": "Your AI teammate",
       "emptySkip": "Skip",
-      "expand": "Expand Bots",
-      "collapse": "Collapse Bots",
+      "expand": "Expand My Team",
+      "collapse": "Collapse My Team",
       "summary": "{{action}}, {{total}} bots, {{attention}} need you, {{unread}} unread, {{working}} working",
       "new": "New bot or group",
       "expandAll": "Expand all bots",

@@ -80,7 +80,7 @@
   },
   "sidebar": {
     "botsSplit": {
-      "resize": "調整機器人與專案的大小"
+      "resize": "調整研究和我的團隊的大小"
     },
     "projectsSection": {
       "collapse": "收合 {{title}}",
@@ -32100,13 +32100,13 @@
     "section": {
       "scrollLeft": "向左捲動 · 隱藏 {{amount}} 個",
       "scrollRight": "向右捲動 · 隱藏 {{amount}} 個",
-      "title": "Bots",
+      "title": "我的團隊",
       "newBot": "新機器人",
       "startFromScratch": "從頭開始",
       "emptyCardTitle": "你的 AI 隊友",
       "emptySkip": "跳過",
-      "expand": "展開 Bots",
-      "collapse": "收合 Bots",
+      "expand": "展開我的團隊",
+      "collapse": "收合我的團隊",
       "summary": "{{action}}，共 {{total}} 個機器人，{{attention}} 個需要你，{{unread}} 個未讀，{{working}} 個工作中",
       "new": "新機器人或群組",
       "expandAll": "展開所有機器人",
@@ -35361,6 +35361,12 @@
     "viewOptions": "檢視選項",
     "data": {
       "discard": "捨棄"
+    },
+    "tree": {
+      "workspacePrefix": "機器人專屬空間 · {{name}}"
+    },
+    "sidebar": {
+      "research": "研究"
     }
   },
   "wslRuntimeRetired": {

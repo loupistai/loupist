@@ -1,5 +1,19 @@
 {
   "investment": {
+    "sidebar": {
+      "research": "리서치",
+      "switch": "리서치 공간 전환 · {{name}}",
+      "manage": "프로젝트 및 공간 관리",
+      "back": "리서치로 돌아가기",
+      "auto": "자동 선택",
+      "autoOne": "자동 · {{name}}",
+      "unavailable": "담당 공간을 찾을 수 없음",
+      "assignment": "관심종목과 차트 · {{name}}",
+      "saveError": "담당 리서치 공간을 저장하지 못했습니다. 다시 시도해 주세요.",
+      "coverage": "관심종목과 차트",
+      "coverageHint": "이 봇이 개인 대화와 비공개 자동화에서 조회할 공간을 선택하세요. 내가 다른 공간으로 이동해도 담당 공간은 유지됩니다.",
+      "noSpace": "조회할 수 있는 로컬 공간이 없습니다."
+    },
     "extraction": {
       "project": "프로젝트",
       "bot": "독립 봇",
@@ -142,7 +156,7 @@
       "sessions": "대화 세션",
       "showInspector": "인스펙터 열기",
       "visibleSections": "사이드바 섹션",
-      "workspacePrefix": "워크스페이스",
+      "workspacePrefix": "봇 전용 공간 · {{name}}",
       "resize": "워크스페이스 목록 높이 조절"
     },
     "knowledge": "지식",
@@ -27571,7 +27585,7 @@
   },
   "sidebar": {
     "botsSplit": {
-      "resize": "봇 및 프로젝트 영역 크기 조정"
+      "resize": "리서치와 내 투자팀 크기 조절"
     },
     "projectsSection": {
       "collapse": "{{title}} 축소",
@@ -33895,13 +33909,13 @@
     "section": {
       "scrollLeft": "왼쪽으로 스크롤 · 숨겨진 봇 {{amount}}개",
       "scrollRight": "오른쪽으로 스크롤 · 숨겨진 봇 {{amount}}개",
-      "title": "봇",
+      "title": "내 투자팀",
       "newBot": "새 봇",
       "startFromScratch": "처음부터 시작",
       "emptyCardTitle": "나의 AI 팀원",
       "emptySkip": "건너뛰기",
-      "expand": "봇 목록 펼치기",
-      "collapse": "봇 목록 접기",
+      "expand": "내 투자팀 펼치기",
+      "collapse": "내 투자팀 접기",
       "summary": "{{action}}, 봇 {{total}}개, 확인 필요 {{attention}}개, 읽지 않음 {{unread}}개, 작업 중 {{working}}개",
       "new": "새 봇 또는 그룹",
       "expandAll": "모든 봇 확장",

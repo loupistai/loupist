@@ -1,3 +1,4 @@
+import type { Bot } from '../../shared/bot-types'
 import { isBotGroupMemberSession } from '../../shared/bots/bot-group'
 import { botOfHomeWorkspace } from '../../shared/bots/bot-homes'
 import type { ChartRequest } from '../../shared/rpc-contract/chart-params'
@@ -9,9 +10,9 @@ import { readBotTurn } from '../runtime/rpc/methods/orchestration/messaging/bot-
 import { runningAutomationRun } from '../runtime/rpc/methods/orchestration/messaging/bot-automation-place'
 import { hasActiveSessionCallerCredential } from '../runtime/agent-session/environment/session-caller-tokens'
 import { requireThat } from './contract'
-import { privateInvestmentBot } from './investment-bot'
+import { privateInvestmentBot } from '../../shared/bots/private-investment-bot'
 
-export type MarketReader = { projectId?: string; current: () => boolean }
+export type MarketReader = Pick<Bot, 'projectId' | 'researchWorkspace'> & { current: () => boolean }
 
 export function ownerMarketRead(
   request: ChartRequest | InvestmentRequest,
@@ -85,6 +86,8 @@ export async function marketReader(
       live?.id === bot.id &&
       live.createdAt === bot.createdAt &&
       live.projectId === bot.projectId &&
+      live.researchWorkspace?.id === bot.researchWorkspace?.id &&
+      live.researchWorkspace?.instance === bot.researchWorkspace?.instance &&
       live.chatSessionId === bot.chatSessionId &&
       privateInvestmentBot(live)
     )
@@ -117,5 +120,5 @@ export async function marketReader(
       denied
     )
   }
-  return { projectId: bot.projectId, current }
+  return { projectId: bot.projectId, researchWorkspace: bot.researchWorkspace, current }
 }
