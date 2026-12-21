@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { isOrcaSessionId } from '../../../shared/agent-session/identity/orca-session-address'
+import type { ChatKnowledgeState } from '../../../shared/loupist/bridge'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
 
 const FORBIDDEN_SESSION_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -61,5 +62,25 @@ export function decodeRecord(body: Uint8Array | null): ChatKnowledgeWorkspaceRec
       : undefined
   } catch {
     return undefined
+  }
+}
+
+export function knowledgeStateForSession(
+  record: ChatKnowledgeWorkspaceRecord,
+  sessionId?: string
+): ChatKnowledgeState {
+  if (sessionId !== undefined && !isValidSessionOverrideKey(sessionId)) {
+    return {
+      workspaceDefault: record.defaultEnabled,
+      sessionOverride: null,
+      effective: false
+    }
+  }
+  const sessionOverride =
+    sessionId && Object.hasOwn(record.sessions, sessionId) ? record.sessions[sessionId] : null
+  return {
+    workspaceDefault: record.defaultEnabled,
+    sessionOverride,
+    effective: sessionOverride ?? record.defaultEnabled
   }
 }

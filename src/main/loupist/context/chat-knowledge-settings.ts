@@ -3,6 +3,7 @@ import type { Bot } from '../../../shared/bot-types'
 import type { ChatKnowledgeState } from '../../../shared/loupist/bridge'
 import {
   decodeRecord,
+  knowledgeStateForSession,
   isValidSessionOverrideKey,
   type ChatKnowledgeWorkspaceRecord
 } from './chat-knowledge-record'
@@ -68,26 +69,6 @@ export async function readSessionKnowledgePolicy(
 }
 
 export const terminalWorkspaceReader = () => activePort?.terminalWorkspace
-
-function projectState(
-  record: ChatKnowledgeWorkspaceRecord,
-  sessionId?: string
-): ChatKnowledgeState {
-  if (sessionId !== undefined && !isValidSessionOverrideKey(sessionId)) {
-    return {
-      workspaceDefault: record.defaultEnabled,
-      sessionOverride: null,
-      effective: false
-    }
-  }
-  const sessionOverride =
-    sessionId && Object.hasOwn(record.sessions, sessionId) ? record.sessions[sessionId] : null
-  return {
-    workspaceDefault: record.defaultEnabled,
-    sessionOverride,
-    effective: sessionOverride ?? record.defaultEnabled
-  }
-}
 
 function pruneSessionOverrides(
   sessions: Record<string, boolean>,
@@ -201,7 +182,7 @@ export function createChatKnowledgeStore(
         const latest = cached(workspaceId) ?? loaded
         const version = defaults ? latest.defaults?.version : latest.version
         if (version !== undefined && version > written.version) {
-          return projectState(latest.record, sessionId)
+          return knowledgeStateForSession(latest.record, sessionId)
         }
         if (defaults) {
           for (const entry of cache.values()) {
@@ -220,7 +201,7 @@ export function createChatKnowledgeStore(
           next.defaultEnabled = changeDefault ? next.defaultEnabled : latest.record.defaultEnabled
           cache.set(workspaceId, { ...latest, record: next, version: written.version })
         }
-        return projectState(next, sessionId)
+        return knowledgeStateForSession(next, sessionId)
       } catch (error) {
         cache.delete(workspaceId)
         if (
@@ -234,7 +215,7 @@ export function createChatKnowledgeStore(
       }
     }
     const latest = await load(workspaceId, current)
-    return projectState(latest.record, sessionId)
+    return knowledgeStateForSession(latest.record, sessionId)
   }
 
   return {
@@ -244,7 +225,7 @@ export function createChatKnowledgeStore(
       current: () => boolean = () => true
     ): Promise<ChatKnowledgeState> {
       const { record } = await load(workspaceId, current)
-      return projectState(record, sessionId)
+      return knowledgeStateForSession(record, sessionId)
     },
 
     async isEnabled(
@@ -254,15 +235,15 @@ export function createChatKnowledgeStore(
     ): Promise<boolean> {
       const previous = cached(workspaceId)
       if (previous) {
-        return projectState(previous.record, sessionId).effective
+        return knowledgeStateForSession(previous.record, sessionId).effective
       }
       const { record } = await load(workspaceId, current)
-      return projectState(record, sessionId).effective
+      return knowledgeStateForSession(record, sessionId).effective
     },
 
     isEnabledCached(workspaceId: string, sessionId?: string): boolean | undefined {
       const previous = cached(workspaceId)
-      return previous ? projectState(previous.record, sessionId).effective : undefined
+      return previous ? knowledgeStateForSession(previous.record, sessionId).effective : undefined
     },
 
     setWorkspaceDefault(
