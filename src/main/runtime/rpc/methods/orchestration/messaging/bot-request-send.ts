@@ -1,5 +1,6 @@
 /** Stores mail to a bot with Orca's record of the request beside it, after the checks pass. */
 
+import { questionGrant } from '../../../../../loupist/private-audience'
 import { isBotGroupMemberSession } from '../../../../../../shared/bots/bot-group'
 import { runtimeBotGroups } from '../../../../../bots/bot-group-runtime'
 import { randomUUID } from 'node:crypto'
@@ -37,7 +38,7 @@ import { botChatMailReachNow } from '../../bots-chats'
 import { resolveItem } from '../../bots-items-write-support'
 import { recordReceiptForPostCommitNudge } from './mutation-replay-nudge'
 import { botRequestChain, botRequestSendKey } from './bot-request-chain'
-import { answersRequest, askedInConversation, botRequestSender } from './bot-request-record'
+import * as requestRecord from './bot-request-record'
 import { resolveBareOrchestrationRecipient } from './recipient-routing'
 import { sessionCallerOf } from '../../../../orchestration/addressing/orchestration-caller-identity'
 import { handoffMailbox } from '../../../../orchestration/dock/worker-dock-delegations'
@@ -103,7 +104,7 @@ export async function sendToBot(
 
 /** Every refusal, from the first check to a blocked admission, leaves the owner's card. */
 async function sendBotRequest(args: SendBotRequestArgs): Promise<unknown> {
-  const asked = askedInConversation(args.runtime, args.acting)
+  const asked = requestRecord.askedInConversation(args.runtime, args.acting)
   const card = ownerChatCard(args.acting, args.receiving, args.params, asked)
   try {
     return await admitBotRequestMail(args, card, asked)
@@ -159,6 +160,7 @@ async function admitBotRequestMail(
   // Kept by uid: an item's number reads as a different item on a paired computer.
   const item = params.item ? await resolveItem(runtime.botItems.store(), params.item) : null
   const record: BotRequestRecord = {
+    ...questionGrant(args, target, purpose),
     ...(groupScope
       ? {
           group: {
@@ -171,7 +173,7 @@ async function admitBotRequestMail(
         }
       : {}),
     ...(item ? { item: item.uid } : {}),
-    ...botRequestSender(acting.bot, args.pairedSender),
+    ...requestRecord.botRequestSender(acting.bot, args.pairedSender),
     ...(acting.worker ? { fromWorker: true } : {}),
     toBotId: target.id,
     toBotName: target.name,
@@ -185,7 +187,7 @@ async function admitBotRequestMail(
     ...(acting.turn.origin ? { origin: acting.turn.origin } : {}),
     ...(acting.turn.originPlace ? { originPlace: acting.turn.originPlace } : {}),
     ...asked,
-    ...answersRequest(db, acting)
+    ...requestRecord.answersRequest(db, acting)
   }
   // A worker's send is its own: another worker asking the same still gets an answer.
   const sendTurn = acting.worker ? `dispatch:${acting.worker}` : chain.turnKey
@@ -217,12 +219,7 @@ async function admitBotRequestMail(
     return blockedReceipt(blocked).receipt
   }
   // The whole payload is Orca's, so the receiving bot never reads the sender's own fields as these.
-  const questionLinked =
-    record.fromBotId !== null &&
-    record.fromBotId === record.toBotId &&
-    record.purpose === 'handoff' &&
-    record.answersRequest !== undefined &&
-    db.getBotRequest(record.answersRequest)?.purpose === 'question'
+  const questionLinked = requestRecord.linksOwnQuestion(db, record)
   const payload = botRequestPayload(record, messageId, args.from, args.images, questionLinked)
   const request = {
     ...key,

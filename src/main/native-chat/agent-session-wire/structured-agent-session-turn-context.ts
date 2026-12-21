@@ -40,7 +40,8 @@ export type StructuredAgentSessionTurnContext = {
   launchUpdate?: (
     sessionId: string,
     message: AgentJournalMessageItem,
-    held?: HeldInstructions
+    held?: HeldInstructions,
+    clientMessageId?: string
   ) => Promise<StructuredAgentSessionTurnContextPlan | null>
   /** The host instructions key this session's launch rendered, and whether its start gives them to
    *  any context (an agent that rebuilds its prompt) rather than only a new one. Null: none. */

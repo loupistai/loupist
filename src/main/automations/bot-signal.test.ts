@@ -158,7 +158,7 @@ it('revoking the local grant after recording the run prevents dispatch', async (
   expect(await runtime.runForEvent(id, event, gate(event))).toBeNull()
 })
 
-it('editing a one-time signal after a recorded refusal cannot rearm it', async () => {
+it('deduplicates refusals across restart without spending the one-shot dispatch', async () => {
   const {
     runtime,
     automation: { id },
@@ -184,8 +184,15 @@ it('editing a one-time signal after a recorded refusal cannot rearm it', async (
     on: [rule]
   })
   const next = { ...event, key: 'two' }
+  expect(await restored.runForEvent(id, event, gate(event))).toBeNull()
+  expect((await restored.runForEvent(id, next, gate(next)))?.status).toBe('dispatched')
+  const third = { ...event, key: 'three' }
+  expect(await restored.runForEvent(id, third, gate(third))).toBeNull()
+  expect(restored.listRuns(id)).toHaveLength(2)
+  await restored.update(id, { enabled: false })
+  await restored.update(id, { enabled: true })
   expect(await restored.runForEvent(id, next, gate(next))).toBeNull()
-  expect(restored.listRuns(id)).toHaveLength(1)
+  expect((await restored.runForEvent(id, third, gate(third)))?.status).toBe('dispatched')
 })
 
 it.each(['world', 'lens', 'portfolio'] as const)(

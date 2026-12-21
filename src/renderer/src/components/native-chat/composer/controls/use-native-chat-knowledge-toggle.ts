@@ -126,13 +126,10 @@ export function useNativeChatKnowledgeToggle(
       return null
     }
     return {
-      linkedBot:
-        botAgent?.homeSessionId === sessionId && botAgent?.agent.investmentSource
-          ? botAgent.agent
-          : undefined,
+      linkedBot: botAgent?.agent.investmentSource ? botAgent.agent : undefined,
       enabled: state.effective,
       busy,
       toggle
     }
-  }, [botAgent, busy, eligible, sessionId, state, toggle])
+  }, [botAgent, busy, eligible, state, toggle])
 }

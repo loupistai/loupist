@@ -58,7 +58,11 @@ export function rememberRequest(state: PersistedState, run: AutomationRun, key?:
   if (!current || current.requestReceipts?.some((r) => r.key === key)) {
     return false
   }
-  const requestReceipts = [...(current.requestReceipts ?? []).slice(-255), { key, runId: run.id }]
+  const skipped = run.event?.source === 'loupist' && run.status.startsWith('skipped_')
+  const requestReceipts = [
+    ...(current.requestReceipts ?? []).slice(-255),
+    { key, runId: run.id, ...(skipped && { dedupOnly: true as const }) }
+  ]
   state.automations = state.automations.map((a) =>
     a === current ? { ...current, requestReceipts } : a
   )
@@ -104,4 +108,27 @@ export function findPriorRequest(
               : run.scheduledFor === scheduledFor)
   )
   return existing
+}
+
+export function releaseRefusedSignal(state: PersistedState, updated: AutomationRun) {
+  // Release a one-shot reservation only on a definitive pre-dispatch refusal.
+  if (
+    updated.event?.source === 'loupist' &&
+    !updated.dispatchedAt &&
+    !updated.chatSessionId &&
+    !updated.unconfirmed &&
+    (updated.status.startsWith('skipped_') ||
+      (updated.status === 'dispatch_failed' && updated.notStarted))
+  ) {
+    state.automations = state.automations.map((a) =>
+      a.id !== updated.automationId
+        ? a
+        : {
+            ...a,
+            requestReceipts: a.requestReceipts?.map((r) =>
+              r.runId === updated.id ? { ...r, dedupOnly: true } : r
+            )
+          }
+    )
+  }
 }

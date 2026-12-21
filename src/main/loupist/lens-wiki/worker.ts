@@ -19,6 +19,7 @@ import { evaluateCheck, evaluateChecks } from './checks'
 import { exportLens, importLens } from './exchange'
 import { addEvolution, readForecasts, visibleEvolution } from './forecasts'
 import { citationForPage, citationRefs } from './guards'
+import { reviewLensChange, pageHistory, suggestionPreviews } from './agent-review'
 import { lensRoot } from './files'
 import { listPages, rebuildIndex } from './index'
 import { authorizedPages } from './access'
@@ -37,6 +38,7 @@ export type LensWork = {
     | { action: 'hasContent' }
     | { action: 'hasEnabledChecks' }
     | { action: 'activeRules' }
+  review?: 'preview' | { approved: string }
   instructed?: boolean
   source?: LensSource
   world?: ReturnType<WorldBindingAdapter['toSnapshot']>
@@ -94,7 +96,10 @@ function runRequest(
   }
   const { action, input, id: requested, expectedRevision } = request
   requireThat(
-    desktop || input?.userInstructed !== true || work.instructed,
+    desktop ||
+      input?.userInstructed !== true ||
+      work.instructed ||
+      (work.review && (action === 'rules.toggle' || action === 'rules.set')),
     'user_instruction_required'
   )
   const id = requested && (redirects.get(requested) ?? requested)
@@ -104,6 +109,11 @@ function runRequest(
   const selectedChecks = id
     ? checks.filter((c) => c.pageId === id)
     : checks.filter((c) => activeIds.has(c.pageId))
+  const approval = reviewLensChange(lib, work, request, pages)
+  if (approval && approval !== 'approved') {
+    return approval
+  }
+  const approved = approval === 'approved'
   switch (action) {
     case 'status':
       return {
@@ -138,9 +148,7 @@ function runRequest(
         bindings,
         checks: selectedChecks,
         readings: evaluateChecks(db, selectedChecks, world, false),
-        ...(desktop && request.includeHistory
-          ? { revisions: lib.revisions.filter((p) => p.id === id) }
-          : {})
+        ...(request.includeHistory && { revisions: pageHistory(lib, request, head, desktop) })
       }
     }
     case 'page.create':
@@ -153,36 +161,32 @@ function runRequest(
         head && !readOnly.has(head.id) && expectedRevision !== undefined,
         'page_not_found'
       )
-      return archivePage(lib, head.id, expectedRevision, actor)
+      return archivePage(lib, head.id, expectedRevision, actor, approved)
     case 'forecast.history':
       requireThat(head, 'page_not_found')
       return readForecasts(lib, head, desktop, request)
-    case 'evolution.add':
+    case 'evolution.add': {
       requireThat(head && !head.archived && !readOnly.has(head.id), 'page_not_found')
-      return addEvolution(lib, head, actor, input)
+      return addEvolution(lib, head, actor, input, approved)
+    }
     case 'suggestion.list': {
-      requireThat(desktop, 'denied')
-      const items = lib.suggestions.filter((s) => visible.has(s.pageId) && (!id || s.pageId === id))
-      const start = request.offset ?? 0
-      return request.limit ? items.slice(start, start + request.limit) : items
+      return suggestionPreviews(lib, request, pages, desktop, id)
     }
     case 'suggestion.resolve':
-      requireThat(desktop && id && expectedRevision !== undefined, 'denied')
+      requireThat(id && expectedRevision !== undefined, 'denied')
       return resolveSuggestion(lib, id, z.boolean().parse(input?.accept), expectedRevision)
     case 'rules.get':
     case 'rules.toggle':
     case 'rules.set':
-      return handleRules(lib, request, desktop)
+      const result = handleRules(lib, request, desktop)
+      return desktop || result.enabled ? result : { enabled: false, revision: result.revision }
     case 'check.list':
       return selectedChecks
     case 'check.upsert': {
       requireThat(head && !head.archived && !readOnly.has(head.id), 'page_not_found')
       const definition = checkDefinition.parse(input)
       const previous = lib.checks.find((c) => c.id === definition.id)
-      requireThat(
-        !previous || (previous.pageId === id && (desktop || previous.createdBy === 'agent')),
-        'denied'
-      )
+      requireThat(!previous || previous.pageId === id, 'denied')
       const predicate = definition.triggerWhen
       requireThat(
         predicate.op !== 'between' || compareDecimals(predicate.min, predicate.max) <= 0n,
@@ -190,7 +194,6 @@ function runRequest(
       )
       const sameCheck =
         previous &&
-        previous.createdBy === actor &&
         isDeepStrictEqual(previous.target, definition.target) &&
         isDeepStrictEqual(previous.triggerWhen, definition.triggerWhen)
       const item = lensCheck.parse({
@@ -198,7 +201,7 @@ function runRequest(
         pageId: id,
         ...(sameCheck && { lastSnapshot: previous.lastSnapshot }),
         createdAt: sameCheck ? previous.createdAt : new Date().toISOString(),
-        createdBy: actor
+        createdBy: previous?.createdBy ?? actor
       })
       lib.checks = lib.checks.filter((c) => c.id !== item.id)
       lib.checks.push(item)
@@ -209,10 +212,7 @@ function runRequest(
     }
     case 'check.remove': {
       const check = checks.find((c) => c.id === citationId.parse(id))
-      requireThat(
-        check && (desktop || check.createdBy === 'agent') && !readOnly.has(check.pageId),
-        'denied'
-      )
+      requireThat(check && !readOnly.has(check.pageId), 'denied')
       lib.checks = lib.checks.filter((c) => c.id !== id)
       return { removed: true }
     }

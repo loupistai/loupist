@@ -1,5 +1,6 @@
 // `orca bot connectors --offer`: a bot that needs Slack, Linear, GitHub or Google asks Orca to put a
 // Connect card in its chat, instead of telling its owner where to click.
+import { isBotGroupMemberSession } from '../../../../shared/bots/bot-group'
 import { noWindowAnswersGoogleCards } from '../../../google/google-card-reach'
 import { randomUUID } from 'node:crypto'
 import type { Bot } from '../../../../shared/bot-types'
@@ -134,9 +135,25 @@ export const BOT_CONNECTOR_OFFER_METHOD = defineMethod({
   permission: 'workspace',
   share: 'not-shared',
   params: BotConnectorOffer,
-  handler: async ({ callerSessionId, source, workspace }, { runtime, pairedDeviceId }) => {
+  handler: async ({ callerSessionId, source, workspace }, ctx) => {
+    const { runtime, pairedDeviceId } = ctx
     runtime.bots.assertEnabled()
     const bot = offeringBot(runtime, callerSessionId, pairedDeviceId)
+    const room = isBotGroupMemberSession(callerSessionId)
+    const destination = async () => {
+      if (!room) {
+        return callerSessionId
+      }
+      const { privateCardDestination } = await import('../../../bots/bot-group-session-access')
+      return privateCardDestination(ctx, bot, callerSessionId)
+    }
+    const sent = (card: { shown: boolean; message: string }) => ({
+      offered: card.shown,
+      message:
+        card.shown && room
+          ? 'Review the connection card in the bot’s private Home chat.'
+          : card.message
+    })
     const signIn = signInOfferReply(
       bot,
       source,
@@ -147,12 +164,12 @@ export const BOT_CONNECTOR_OFFER_METHOD = defineMethod({
       if (signIn.offered) {
         const card = await offerConnectorCard(
           runtime,
-          callerSessionId,
+          await destination(),
           bot,
           { botId: bot.id, source, signIn: true },
           signIn.message
         )
-        return { offered: card.shown, message: card.message }
+        return sent(card)
       }
       return signIn
     }
@@ -176,7 +193,7 @@ export const BOT_CONNECTOR_OFFER_METHOD = defineMethod({
     if (reply.offered) {
       const card = await offerConnectorCard(
         runtime,
-        callerSessionId,
+        await destination(),
         bot,
         {
           botId: bot.id,
@@ -187,7 +204,7 @@ export const BOT_CONNECTOR_OFFER_METHOD = defineMethod({
         reply.message,
         kind
       )
-      return { offered: card.shown, message: card.message }
+      return sent(card)
     }
     return reply
   }

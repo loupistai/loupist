@@ -1,3 +1,4 @@
+import { signalClaimed } from '../../shared/automation-signals'
 import { areHostBotsEnabled } from '../bots/bot-team-policy'
 import { canWakeFromSignal } from '../../shared/automations/workspace-signal'
 import { randomUUID } from 'node:crypto'
@@ -165,7 +166,12 @@ export function createBotDelivery<Room extends SignalRoom>(
           },
           created: () => {}
         })
-        if (run && rule.single && current()) {
+        if (
+          run &&
+          (run.status === 'dispatched' || run.status === 'completed' || run.dispatchedAt) &&
+          rule.single &&
+          current()
+        ) {
           await runtime.updateAutomation(
             automation.id,
             { enabled: false },
@@ -190,7 +196,7 @@ export function createBotDelivery<Room extends SignalRoom>(
       ready() &&
       store.listAutomations().some((a) => {
         const rule = a.on?.find(isSignalTrigger)
-        if (!a.enabled || !rule || (rule.single && a.requestReceipts?.length)) {
+        if (!a.enabled || !rule || (rule.single && signalClaimed(a))) {
           return false
         }
         const origin = rule.origin

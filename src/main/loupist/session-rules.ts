@@ -1,4 +1,5 @@
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
+import { savedSourceBinding } from './bot-source'
 import { privateSourceCurrent } from './bot-market-read'
 import { workspaceSessionCheck } from './workspace-session-check'
 import { LOCAL_EXECUTION_HOST_ID } from '../../shared/execution-host/execution-host'
@@ -22,16 +23,12 @@ export function sessionRules(
       const runtime = state.core.runtime
       const liveSignal = signal()
       const source = bot.investmentSource
-      if (
-        !source ||
-        !runtime ||
-        !isOrcaSessionId(session) ||
-        (!runId && session !== bot.chatSessionId)
-      ) {
+      if (!source || !runtime || !isOrcaSessionId(session)) {
         return
       }
       const home = folderWorkspaceKey(bot.folderWorkspaceId)
-      const authorized = workspaceSessionCheck(runtime, home, session)
+      const authorized = await workspaceSessionCheck(runtime, home, session)
+      const binding = runId && !bot.projectId ? await savedSourceBinding(runtime, bot) : undefined
       const live = () => {
         const row = getStructuredAgentSessionHost()?.deps.store.getConversation(session)
         return (
@@ -41,7 +38,7 @@ export function sessionRules(
           row?.location.workspaceId === home &&
           row.location.executionHostId === LOCAL_EXECUTION_HOST_ID &&
           authorized() &&
-          privateSourceCurrent(runtime, bot, session, runId)
+          privateSourceCurrent(runtime, bot, session, runId, binding)
         )
       }
       if (!live() || !(await store.isEnabled(home, session, live))) {
@@ -71,7 +68,14 @@ export function sessionRules(
       if (!runtime || !isOrcaSessionId(sessionId)) {
         return
       }
-      const authorized = workspaceSessionCheck(runtime, workspaceId, sessionId)
+      const authorized = await workspaceSessionCheck(runtime, workspaceId, sessionId)
+      const { coordinator } = authorized
+      if (
+        coordinator &&
+        !(await store.isEnabled(coordinator.workspace, coordinator.session, authorized))
+      ) {
+        return
+      }
       const allowed = () => {
         const row = getStructuredAgentSessionHost()?.deps.store.getConversation(sessionId)
         return Boolean(
@@ -81,6 +85,7 @@ export function sessionRules(
           row?.location.workspaceId === workspaceId &&
           row.location.executionHostId === LOCAL_EXECUTION_HOST_ID &&
           authorized() &&
+          (!coordinator || store.isEnabledCached(coordinator.workspace, coordinator.session)) &&
           store.isEnabledCached(workspaceId, sessionId)
         )
       }

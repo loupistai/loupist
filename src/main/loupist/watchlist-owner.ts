@@ -55,15 +55,18 @@ export async function resolveWatchOwner(
       if (!setups.length) {
         return { id: JSON.stringify(['repo', repo.id]), createdAt: current.addedAt }
       }
-      if (
-        setups.length !== 1 ||
-        setups[0].path !== current.path ||
-        setups[0].runtimeOwnerEnvironmentId ||
-        setups[0].setupState !== 'ready'
-      ) {
+      const projects = new Set(
+        setups
+          .filter(
+            (s) =>
+              s.path === current.path && !s.runtimeOwnerEnvironmentId && s.setupState === 'ready'
+          )
+          .map((s) => s.projectId)
+      )
+      if (projects.size !== 1) {
         return
       }
-      projectId = setups[0].projectId
+      projectId = [...projects][0]
     }
     return store.getProjects().find((p) => p.id === projectId && !p.cloudTarget)
   }
@@ -87,7 +90,7 @@ export async function resolveWatchOwner(
       const group = store
         .getProjectGroups()
         .find((g) => g.id === store.getFolderWorkspace(folder.id)?.projectGroupId)
-      if (!group || isBotsProjectGroup(group)) {
+      if (group && (group.connectionId || isBotsProjectGroup(group))) {
         return false
       }
     }

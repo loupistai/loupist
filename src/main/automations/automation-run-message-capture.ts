@@ -51,17 +51,14 @@ function runEvent(
   }
 }
 
-/** Undefined when the sent text doesn't start with the saved prompt, so the chat can't show the
- *  instructions apart from the event; it then draws the message as it always has. */
+/** Retain run attribution even if formatting changed. Quote all text when its boundary is unknown. */
 export function captureAutomationRunMessage(
   automation: BotAutomationFactsSource & Pick<Automation, 'prompt'>,
   run: Pick<AutomationRun, 'id' | 'trigger' | 'scheduledFor' | 'event'>,
   text: string,
   asker: AutomationEventAsker | null
 ): AutomationRunMessage | undefined {
-  if (!text.startsWith(automation.prompt)) {
-    return undefined
-  }
+  const instructionsLength = text.startsWith(automation.prompt) ? automation.prompt.length : 0
   const wait = onceRunEnding(automation, run)
   const target = automation.bot
   const privateResults =
@@ -79,6 +76,6 @@ export function captureAutomationRunMessage(
     ...(wait ? { wait } : {}),
     ...(automation.bot?.chat?.toConversation ? { toConversation: true as const } : {}),
     ...(run.event ? { event: runEvent(run.event, run, asker) } : {}),
-    instructionsLength: automation.prompt.length
+    instructionsLength
   }
 }

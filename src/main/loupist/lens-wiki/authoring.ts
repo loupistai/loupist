@@ -182,7 +182,8 @@ export function archivePage(
   library: LensLibrary,
   id: string,
   expectedRevision: number,
-  actor: Actor
+  actor: Actor,
+  approved = false
 ) {
   const head = library.pages.find((p) => p.id === id)
   if (!head || head.revision !== expectedRevision || head.archived) {
@@ -191,8 +192,9 @@ export function archivePage(
   if (
     actor === 'agent' &&
     (head.restricted ||
-      omitUserSections(head.body) !== head.body ||
-      library.revisions.some((p) => p.id === id && p.updatedBy !== 'agent'))
+      (!approved &&
+        (omitUserSections(head.body) !== head.body ||
+          library.revisions.some((p) => p.id === id && p.updatedBy !== 'agent'))))
   ) {
     throw new Error('user_owned_section_protected')
   }

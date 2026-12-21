@@ -70,7 +70,8 @@ function fixture() {
     request: LensWork['request'],
     world?: WorldBindingAdapter,
     actor: LensWork['actor'] = 'user',
-    passive?: true
+    passive?: true,
+    review?: LensWork['review']
   ) =>
     runLens(
       dir,
@@ -78,6 +79,7 @@ function fixture() {
         scopeKey: 'a'.repeat(64),
         actor,
         passive,
+        review,
         request,
         world: world?.toSnapshot()
       },
@@ -430,4 +432,64 @@ it('keeps forecast reviews append-only, respects the recording cutoff and redact
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('binds owner review to an immutable request and current page, retaining private note bytes', () => {
+  const { run } = fixture()
+  const notes = '## My Notes\nPRIVATE TEXT  \n\n'
+  run({
+    action: 'page.create',
+    input: { id: page, kind: 'entity', title: 'Aster', body: `Public\n${notes}` }
+  })
+  run({ action: 'check.upsert', id: page, input: check }, native('1'))
+  const edit = { action: 'check.upsert', id: page, input: { ...check, label: 'Updated' } } as const
+  const review = (request: LensWork['request'], approved?: string) =>
+    run(request, native('1'), 'agent', undefined, approved ? { approved } : 'preview')
+  const token = (request: LensWork['request']) => {
+    const preview = review(request)
+    if (!preview || typeof preview !== 'object' || !('ownerReview' in preview)) {
+      throw new Error('approval required')
+    }
+    return preview.ownerReview
+  }
+  const key = token(edit)
+  expect(() => review({ ...edit, input: check }, key)).toThrow('lens_revision_conflict')
+  expect(review(edit, key)).toMatchObject({ check: { createdBy: 'user', label: 'Updated' } })
+  expect(() => review(edit, key)).toThrow('lens_revision_conflict')
+  const archive = { action: 'page.archive', id: page, expectedRevision: 1 } as const
+  const old = token(archive)
+  run({ action: 'page.patch', id: page, expectedRevision: 1, input: { body: `Updated\n${notes}` } })
+  expect(() => review(archive, old)).toThrow('lens_revision_conflict')
+  const show = { action: 'page.show', id: page, includeHistory: true } as const
+  const shown = run(show, undefined, 'agent')
+  expect(shown).toMatchObject({ revisions: [{ revision: 1 }, { revision: 2 }] })
+  expect(JSON.stringify(shown)).not.toContain('PRIVATE')
+  const second = { ...archive, expectedRevision: 2 }
+  review(second, token(second))
+  expect(run(show)).toMatchObject({ page: { archived: true, body: `Updated\n${notes}` } })
+})
+
+it('recognizes a verified verbatim source across citation metadata changes only at its original URL', () => {
+  const { run } = fixture()
+  const quote = 'Quarterly revenue increased in the first period.'
+  const cite = (id: string, url: string, publisher: string) =>
+    run(
+      {
+        action: 'page.create',
+        input: {
+          id: `entity/${id}`,
+          kind: 'entity',
+          title: id,
+          body: `${quote} [^${id}]`,
+          citations: [{ id, quote, url, publisher, title: 'Report', sourceType: 'report' }]
+        }
+      },
+      undefined,
+      'agent'
+    )
+  cite('first', 'https://example.org/results', 'Original')
+  expect(cite('second', 'https://example.org/results', 'Renamed')).toMatchObject({ revision: 1 })
+  expect(() => cite('third', 'https://example.org/unrelated', 'Renamed')).toThrow(
+    'wiki_is_not_primary_evidence'
+  )
 })

@@ -9,6 +9,12 @@ import { programKey, revoke, type EnqueueProgram, type LoadPrograms } from './pr
 import { programView, type StoredProgram } from './program-view'
 import type { Owner, programRuntime } from './program-runtime'
 
+export function needsProgramReview(request: ProgramControl) {
+  return !['stop', 'disconnect', 'disable-auto-start', 'disable-background'].includes(
+    request.program
+  )
+}
+
 type Runtime = ReturnType<typeof programRuntime>
 export type Approve = (program: Program, autoStart: boolean) => Promise<boolean>
 export type ProgramPolicy = {

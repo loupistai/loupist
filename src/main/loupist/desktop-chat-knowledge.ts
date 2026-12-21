@@ -187,6 +187,13 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
       accessContext
     )
     const { session } = source
+    const coordinator = source.coordinator
+    if (coordinator) {
+      requireThat(
+        await store.isEnabled(coordinator.workspace, coordinator.session, source.current),
+        CHAT_KNOWLEDGE_DISABLED_ERROR
+      )
+    }
     if (session) {
       requireThat(source.sessionAuthenticated(), 'denied')
       requireThat(
@@ -198,6 +205,13 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
       from === req.selector
         ? source
         : await workspaceRoomAccess(state, req.selector, attached, accessContext, action)
+    const peer = destination.coordinator
+    if (peer && peer !== coordinator) {
+      requireThat(
+        await store.isEnabled(peer.workspace, peer.session, destination.current),
+        CHAT_KNOWLEDGE_DISABLED_ERROR
+      )
+    }
     const cross = destination.scope !== source.scope
     if (cross) {
       requireThat(
@@ -216,6 +230,9 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
       )
     }
     const enabled = () =>
+      (!peer || store.isEnabledCached(peer.workspace, peer.session) === true) &&
+      (!coordinator ||
+        store.isEnabledCached(coordinator.workspace, coordinator.session) === true) &&
       store.isEnabledCached(source.workspace, session) === true &&
       (!cross || store.isEnabledCached(destination.workspace) === true)
     const scope = destination.scope

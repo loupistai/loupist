@@ -62,6 +62,7 @@ export type Access = {
   pending: ResearchDraft[]
 }
 export type WorkspaceApi = {
+  reviewMcp?(id: string, workspace: string): Promise<boolean>
   botRules?(request: BotRuleRequest): Promise<BotRuleView>
   lens?(request: LensWorkspaceRequest): Promise<unknown>
   programListings?(selector: string): Promise<{ chartId: string; asset: WatchEntry['asset'] }[]>

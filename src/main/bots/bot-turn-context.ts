@@ -48,7 +48,8 @@ export function createBotTurnContext(
   /** Which worker a turn's conversation handed its code work to. */
   workNote: (
     sessionId: string,
-    message: AgentJournalMessageItem
+    message: AgentJournalMessageItem,
+    clientMessageId?: string
   ) => Promise<string | null> = async () => null,
   /** Each bot's MEMORY.md as Orca last recorded it, which Forget also updates. */
   record: Pick<
@@ -69,7 +70,8 @@ export function createBotTurnContext(
   roleNote?: (
     botId: string,
     sessionId: string,
-    message: AgentJournalMessageItem
+    message: AgentJournalMessageItem,
+    clientMessageId?: string
   ) => Promise<string | null>
 ): BotTurnContext {
   const readTopics = (folder: string): Promise<BotMemoryTopics> => readBotMemoryTopics(fs, folder)
@@ -144,7 +146,7 @@ export function createBotTurnContext(
       const entry = given.get(sessionId)
       return entry ? botLaunchedInstructions(entry.orcaRules) : null
     },
-    launchUpdate: async (sessionId, message, held) => {
+    launchUpdate: async (sessionId, message, held, clientMessageId) => {
       const stored = await storedAfterTurn(sessionId)
       if (!stored) {
         return null
@@ -156,7 +158,7 @@ export function createBotTurnContext(
         readBotHomeFiles(fs, stored.folder),
         readTopics(stored.folder),
         unansweredQuestionNote(sessionId, stored.botId, message).catch(() => null),
-        roleNote?.(stored.botId, sessionId, message)
+        roleNote?.(stored.botId, sessionId, message, clientMessageId)
       ])
       update(sessionId, {
         memoryAtStart: fingerprint(files.memory),
@@ -191,7 +193,7 @@ export function createBotTurnContext(
         readTopics(stored.folder),
         recentChats(stored.botId, sessionId).catch(() => null),
         unansweredQuestionNote(sessionId, stored.botId, message, clientMessageId).catch(() => null),
-        roleNote?.(stored.botId, sessionId, message)
+        roleNote?.(stored.botId, sessionId, message, clientMessageId)
       ])
       update(sessionId, {
         memoryAtStart: fingerprint(files.memory),

@@ -1,4 +1,7 @@
-import { matchesSignalOrigin } from './bot-events'
+import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
+import { isScriptCommand, isScriptWrite } from './chart-actions'
+import { savedSourceBinding } from './bot-source'
+import { matchesSignalOrigin, savedDraftTask } from './bot-events'
 import { isSignalTrigger } from '../../shared/automation-signals'
 import { workspaceSessionCheck } from './workspace-session-check'
 import { isBotGroupMemberSession } from '../../shared/bots/bot-group'
@@ -19,16 +22,23 @@ import {
 } from '../runtime/rpc/methods/orchestration/messaging/bot-automation-place'
 import { hasActiveSessionCallerCredential } from '../runtime/agent-session/environment/session-caller-tokens'
 import { requireThat } from './contract'
-import { privateInvestmentBot } from '../../shared/loupist/private-bot'
+import { directOwner, privateAudience, ownerPost, questionCurrent } from './private-audience'
 
 export type MarketReader = {
+  coordinator?: { session: string; workspace: string }
+  direct?: boolean
   workspaceId?: string
   projectId?: string
   source?: Bot['investmentSource']
   current: () => boolean
 }
 
-export type RoomAction = 'source-lookup' | 'source-record' | 'source-update'
+export type RoomAction =
+  | 'source-lookup'
+  | 'source-record'
+  | 'source-update'
+  | 'portfolio-draft'
+  | 'lens-check'
 
 type Request =
   | ChartRequest
@@ -39,20 +49,27 @@ type Request =
 export function ownerMarketAccess(
   request: Request,
   turn: BotActingTurn,
-  home: boolean,
-  selectedAt?: number
+  privateSession: boolean,
+  selectedAt?: number,
+  consultation = false
 ) {
   if (
     (turn.automationRun
-      ? !turn.privateRunId || !('selector' in request) || request.selector !== 'id:@source'
-      : !home || (selectedAt !== undefined && (turn.rootObservedAt ?? -1) < selectedAt)) ||
+      ? !turn.privateRunId ||
+        (!('action' in request && request.action === 'search') &&
+          (!('selector' in request) || request.selector !== 'id:@source'))
+      : !privateSession ||
+        (selectedAt !== undefined && (turn.rootObservedAt ?? -1) < selectedAt)) ||
     turn.wokenAt ||
-    turn.actingOnRequestId ||
+    (turn.actingOnRequestId && !consultation) ||
+    (!turn.automationRun && !consultation && !directOwner(turn)) ||
+    turn.originPlace ||
+    turn.readBack ||
     !turnActsForOwner(turn)
   ) {
     return false
   }
-  const direct = home && !turn.automationRun && !!turn.typedByPerson
+  const direct = privateSession && !consultation && directOwner(turn)
   if (!('command' in request)) {
     if (
       request.action === 'source-set' ||
@@ -61,7 +78,11 @@ export function ownerMarketAccess(
     ) {
       return direct
     }
-    if (request.action === 'source-record') {
+    if (
+      request.action === 'source-record' ||
+      request.action === 'portfolio-draft' ||
+      request.action === 'lens-check'
+    ) {
       return (direct || !!turn.automationRun) && request.selector === 'id:@source'
     }
     if (
@@ -76,14 +97,40 @@ export function ownerMarketAccess(
     )
   }
   const cmd = request.command
+  if (cmd.action === 'list') {
+    return !cmd.recoverLegacy
+  }
+  if (
+    [
+      'read-selection',
+      'study-list',
+      'study-values',
+      'study-catalog',
+      'template-list',
+      'compare'
+    ].includes(cmd.action)
+  ) {
+    return true
+  }
+  if (isScriptCommand(cmd)) {
+    return !isScriptWrite(cmd) || (direct && request.selector === 'id:@source')
+  }
   return (
-    (direct &&
-      request.selector === 'id:@source' &&
-      (cmd.action === 'open' || cmd.action === 'load' || cmd.action === 'stream')) ||
-    (cmd.action === 'list' && !cmd.recoverLegacy) ||
-    cmd.action === 'read-selection' ||
-    cmd.action === 'study-list' ||
-    cmd.action === 'study-values'
+    direct &&
+    request.selector === 'id:@source' &&
+    ([
+      'open',
+      'load',
+      'stream',
+      'timeframe',
+      'indicator',
+      'study-add',
+      'study-move',
+      'study-remove',
+      'draw',
+      'draw-update'
+    ].includes(cmd.action) ||
+      (cmd.action === 'study-update' && cmd.signal === undefined))
   )
 }
 
@@ -104,29 +151,18 @@ export function investmentCaller(ctx: RpcContext, denial = 'denied') {
   return caller
 }
 
+export { savedDraftTask } from './bot-events'
+
 export function privateSourceCurrent(
   runtime: RpcContext['runtime'],
   bot: Bot,
   session: string,
-  runId?: string
+  runId?: string,
+  binding?: Awaited<ReturnType<typeof savedSourceBinding>>,
+  action?: string
 ) {
-  const live = runtime
-    .requireStore()
-    .getBots?.()
-    .find((entry) => entry.id === bot.id)
   const source = bot.investmentSource
-  if (
-    !runtime.bots.enabled() ||
-    !live ||
-    live.createdAt !== bot.createdAt ||
-    live.projectId !== bot.projectId ||
-    live.chatSessionId !== bot.chatSessionId ||
-    live.folderWorkspaceId !== bot.folderWorkspaceId ||
-    live.investmentSource?.fingerprint !== source?.fingerprint ||
-    live.investmentSource?.selectedAt !== source?.selectedAt ||
-    !privateInvestmentBot(live) ||
-    isBotGroupMemberSession(session)
-  ) {
+  if (!privateAudience(runtime, bot, session)) {
     return false
   }
   if (!runId) {
@@ -147,13 +183,30 @@ export function privateSourceCurrent(
   ) {
     return false
   }
-  if (trigger && isSignalTrigger(trigger) && !matchesSignalOrigin(bot, trigger.origin)) {
+  if (binding && !binding.current()) {
+    return false
+  }
+  const projectId = bot.projectId ?? binding?.owner.id
+  if (
+    (action === 'portfolio-draft' || action === 'lens-check') &&
+    !savedDraftTask(automation?.prompt, action)
+  ) {
+    return false
+  }
+  if (
+    trigger &&
+    isSignalTrigger(trigger) &&
+    !matchesSignalOrigin({ investmentSource: source, projectId }, trigger.origin)
+  ) {
     return false
   }
   return !!(
     source &&
     run &&
     run.id === runId &&
+    (!run.event || run.event.source === 'loupist') &&
+    !target?.home &&
+    !target?.chat?.toConversation &&
     run.createdAt >= source.selectedAt &&
     !automationPlace(runtime, session, undefined, null) &&
     target?.botId === bot.id &&
@@ -188,10 +241,10 @@ export async function marketReader(
       return
     }
     const { workspaceId, sessionId } = caller
-    const authorized = workspaceSessionCheck(runtime, workspaceId, sessionId, caller)
+    const authorized = await workspaceSessionCheck(runtime, workspaceId, sessionId, caller)
     const current = () => liveLaunch() && authorized() && !lookup()
     requireThat(current(), 'Local owner access required')
-    return { workspaceId, current }
+    return { workspaceId, current, direct: authorized.direct }
   }
   const denied = 'This action needs a private investment bot and access to its linked project.'
   const saved = 'selector' in request && request.selector === 'id:@source'
@@ -210,19 +263,45 @@ export async function marketReader(
     caller.sessionId
   )
   const runId = turn.automationRun ? turn.privateRunId : undefined
-  const authorized = runId
-    ? () => liveLaunch() && privateSourceCurrent(runtime, bot, caller.sessionId, runId)
-    : current
+  const binding = runId && !bot.projectId ? await savedSourceBinding(runtime, bot) : undefined
+  const session = caller.sessionId
+  const question = turn.actingOnRequestId
+  const group = isBotGroupMemberSession(session)
+  const work = await getStructuredAgentSessionHost()?.currentWork(session)
+  requireThat(!!question || !!runId || group || turn.typedByOwner, denied)
+  requireThat(!turn.automationRun || (turn.singleMessage && !!runId), denied)
+  const authorized = () =>
+    liveLaunch() &&
+    !!turn.turnItemId &&
+    work?.activeTurn()?.item.itemId === turn.turnItemId &&
+    privateSourceCurrent(
+      runtime,
+      bot,
+      session,
+      runId,
+      binding,
+      'action' in request ? request.action : undefined
+    ) &&
+    (question
+      ? saved &&
+        turn.singleMessage === true &&
+        turn.requestIds.length === 1 &&
+        !!questionCurrent(runtime, bot, session, question)
+      : !group ||
+        (turn.singleMessage === true &&
+          ownerPost(runtime, bot, session, turn.rootOperation, runId)))
   requireThat(
     !conversation &&
-      ownerMarketAccess(
-        request,
-        turn,
-        bot.chatSessionId === caller.sessionId,
-        source?.selectedAt
-      ) &&
-      authorized(),
+      authorized() &&
+      ownerMarketAccess(request, turn, true, source?.selectedAt, !!question),
     denied
   )
-  return { bot, projectId: bot.projectId, source: saved ? source : undefined, current: authorized }
+  return {
+    bot,
+    coordinator: (question && questionCurrent(runtime, bot, session, question)) || undefined,
+    direct: directOwner(turn),
+    projectId: bot.projectId,
+    source: saved ? source : undefined,
+    current: authorized
+  }
 }

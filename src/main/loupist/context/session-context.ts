@@ -201,7 +201,7 @@ export function withLoupistSessionContext<T extends LoupistSessionWiringSurface>
               clearLensInstruction(sessionId)
               base.turnContext?.handedOver?.(sessionId, message)
               const state = tracked.get(sessionId)
-              if (state && !isExcluded(sessionId) && !base.isBotHome?.(state.workspaceId)) {
+              if (state && !isExcluded(sessionId)) {
                 rememberLensInstruction(sessionId, message)
               }
             },
@@ -220,9 +220,14 @@ export function withLoupistSessionContext<T extends LoupistSessionWiringSurface>
             },
             ...(base.turnContext.launchUpdate
               ? {
-                  launchUpdate: async (sessionId, message, held) => {
+                  launchUpdate: async (sessionId, message, held, clientMessageId) => {
                     const basePlan =
-                      (await base.turnContext?.launchUpdate?.(sessionId, message, held)) ?? null
+                      (await base.turnContext?.launchUpdate?.(
+                        sessionId,
+                        message,
+                        held,
+                        clientMessageId
+                      )) ?? null
                     return mergeKnowledgeDelta(sessionId, basePlan)
                   }
                 }

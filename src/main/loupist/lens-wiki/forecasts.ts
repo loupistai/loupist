@@ -13,6 +13,7 @@ import {
 } from '../../../shared/loupist/lens-request'
 import { requireThat } from '../contract'
 import { citationRefs } from './guards'
+import { omitUserSections } from './markdown'
 import { pickDraft } from './page-input'
 import type { LensLibrary } from './store'
 
@@ -23,7 +24,6 @@ export function visibleEvolution(lib: LensLibrary, page: LensPage, desktop: bool
     for (const e of lib.evolution) {
       if (
         e.pageId === page.id &&
-        e.author === 'agent' &&
         e.prediction?.kind === 'review' &&
         e.citationIds.some((ref) => !refs.has(ref))
       ) {
@@ -34,7 +34,7 @@ export function visibleEvolution(lib: LensLibrary, page: LensPage, desktop: bool
   const visible = new Set<string>()
   const entries: EvolutionEntry[] = []
   for (const item of lib.evolution) {
-    if (item.pageId !== page.id || (!desktop && item.author !== 'agent')) {
+    if (item.pageId !== page.id || (!desktop && item.author !== 'agent' && !item.prediction)) {
       continue
     }
     const ids = item.citationIds.filter((id) => refs.has(id))
@@ -50,7 +50,9 @@ export function visibleEvolution(lib: LensLibrary, page: LensPage, desktop: bool
       continue
     }
     visible.add(item.id)
-    entries.push(desktop ? item : { ...item, citationIds: ids })
+    entries.push(
+      desktop ? item : { ...item, summary: omitUserSections(item.summary), citationIds: ids }
+    )
   }
   return entries
 }
@@ -137,7 +139,8 @@ export function addEvolution(
   lib: LensLibrary,
   head: LensPage,
   actor: 'user' | 'agent',
-  input: LensRequest['input']
+  input: LensRequest['input'],
+  approved = false
 ) {
   const entry = evolutionInput.parse(input)
   const refs = citationRefs(pickDraft(head, actor === 'user').body)
@@ -156,10 +159,11 @@ export function addEvolution(
   if (entry.prediction) {
     requireThat(head.kind === 'thesis', 'invalid_lens_request')
     const entries = visibleEvolution(lib, head, actor === 'user').filter(
-      (e) => e.author === actor && e.prediction
+      (e) => (actor === 'user' || approved || e.author === actor) && e.prediction
     )
     const saved = entries.find(
       (e) =>
+        e.author === actor &&
         e.summary === entry.summary &&
         e.revision === entry.revision &&
         isDeepStrictEqual(e.prediction, entry.prediction) &&
@@ -180,7 +184,12 @@ export function addEvolution(
     validatePrediction(
       lib,
       item,
-      lib.evolution.filter((e) => e.pageId === head.id && e.author === actor && e.prediction)
+      lib.evolution.filter(
+        (e) =>
+          e.pageId === head.id &&
+          (actor === 'user' || approved || e.author === actor) &&
+          e.prediction
+      )
     )
   }
   lib.evolution.push(item)

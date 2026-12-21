@@ -3,6 +3,7 @@ import { pageId } from './lens-id'
 export type LoupistObjectLink =
   | { kind: 'chart'; id?: string; revision?: string }
   | { kind: 'world'; id?: string; graph?: boolean }
+  | { kind: 'mcp-review'; id: string }
   | { kind: 'knowledge' }
   | { kind: 'lens'; id?: string; pageId?: string }
   | { kind: 'portfolio' | 'watchlist' | 'automations' | 'programs' | 'mcp'; id?: string }
@@ -55,6 +56,8 @@ export function parseLoupistObjectLink(url: string): LoupistObjectLink | null {
       return !id || HASH.test(id) ? { kind, id } : null
     case 'lens':
       return !id || HASH.test(id) ? { kind, id } : null
+    case 'mcp-review':
+      return id && UUID.test(id) ? { kind, id } : null
     case 'watchlist':
     case 'mcp':
     case 'programs':

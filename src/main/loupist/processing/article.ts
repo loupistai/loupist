@@ -96,11 +96,14 @@ function leadingClause(source: string) {
 }
 
 function supported(fact: WorldFact) {
-  const passage = leadingClause(fact.source)
+  const clauses = fact.source.split(/[;；]|,\s+(?:but|whereas|반면)\s+/iu)
+  const matches = clauses.filter((part) =>
+    [fact.from, fact.to, fact.relation].every((name) => mentions(normalize(part), normalize(name)))
+  )
+  const source = matches.length === 1 ? matches[0] : fact.source
+  const passage = leadingClause(source)
   // Match the capitalized month before normalization turns “may 1) … or 2) …” into a date.
-  const assertion = fact.source.includes('May')
-    ? leadingClause(fact.source.replace(mayDate, ' '))
-    : passage
+  const assertion = source.includes('May') ? leadingClause(source.replace(mayDate, ' ')) : passage
   const from = normalize(fact.from)
   const to = normalize(fact.to)
   const relation = normalize(fact.relation)
@@ -108,8 +111,7 @@ function supported(fact: WorldFact) {
     uncertain.test(assertion.replace(mayMonth, ' ')) ||
     !named(fact.from) ||
     !named(fact.to) ||
-    mentions(from, to) ||
-    mentions(to, from) ||
+    from === to ||
     mentions(relation, from) ||
     mentions(relation, to) ||
     relation.split(' ').length > 10 ||
@@ -121,7 +123,12 @@ function supported(fact: WorldFact) {
   if (subject < 0 && from !== normalize(fact.publisher ?? '')) {
     return false
   }
-  const object = mentionIndex(passage, to)
+  const offset = subject < 0 ? 0 : subject + from.length
+  const relative = mentionIndex(passage.slice(offset), to)
+  const object = relative < 0 ? -1 : relative + offset
+  if (object >= 0 && mentions(to, from) && passage.startsWith(to, subject)) {
+    return false
+  }
   if (object < 0 || subject >= object) {
     return false
   }

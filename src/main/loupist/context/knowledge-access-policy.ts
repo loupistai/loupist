@@ -13,6 +13,8 @@ export function isLensLookup(request: {
 }): boolean {
   return (
     [
+      'status',
+      'suggestion.list',
       'list',
       'search',
       'page.show',
@@ -30,7 +32,9 @@ export function isKnowledgeLookup(req: KnowledgeRequest | LensWorkspaceRequest):
   if ('lens' in req) {
     // Project preferences are private to this workspace and its explicit bot link.
     return (
-      (req.lens.action !== 'rules.get' || req.selector === 'id:@source') && isLensLookup(req.lens)
+      (!['rules.get', 'suggestion.list', 'status'].includes(req.lens.action) ||
+        req.selector === 'id:@source') &&
+      isLensLookup(req.lens)
     )
   }
   return (
@@ -47,13 +51,19 @@ export function linkedKnowledgeAction(
   }
   if ('lens' in req) {
     const { action, input, id } = req.lens
+    if (['rules.toggle', 'rules.set'].includes(action) && input?.userInstructed === true) {
+      return 'source-update'
+    }
     if (input?.userInstructed || input?.kind === 'method' || id?.startsWith('method/')) {
       return
     }
     if (['page.create', 'page.patch', 'evolution.add'].includes(action)) {
       return 'source-record'
     }
-    if (['page.archive', 'check.upsert', 'check.remove'].includes(action)) {
+    if (action === 'check.upsert') {
+      return 'lens-check'
+    }
+    if (['page.archive', 'check.remove', 'suggestion.resolve'].includes(action)) {
       return 'source-update'
     }
     return
@@ -61,8 +71,10 @@ export function linkedKnowledgeAction(
   if (req.action === 'ingest' || req.verb === 'propose') {
     return 'source-record'
   }
-  if (req.verb === 'status') {
+  if (req.verb === 'status' || req.verb === 'models') {
     return 'source-lookup'
   }
-  return ['withdraw', 'extract', 'cancel'].includes(req.verb) ? 'source-update' : undefined
+  return ['withdraw', 'extract', 'cancel', 'configure'].includes(req.verb)
+    ? 'source-update'
+    : undefined
 }

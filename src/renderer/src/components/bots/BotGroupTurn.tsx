@@ -339,6 +339,7 @@ const BotGroupTurnContent = memo(function BotGroupTurnContent({
       <NativeChatLinkProviders links={{ onLinkClick, openFile }}>
         <section
           data-group-turn={turn.operationId}
+          data-group-session={turn.sessionId}
           data-group-bot={turn.botId}
           className="space-y-4"
           onKeyDown={(event) => closeNativeChatSubagentOnEscape(event, subagentKey)}

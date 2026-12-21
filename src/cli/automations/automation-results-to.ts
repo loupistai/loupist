@@ -1,5 +1,6 @@
 // Where a bot automation's result goes, in words, as `automations create` and `show` print it.
 
+import { botGroupRoomSeatOfTarget } from '../../shared/bots/bot-group'
 import type { AutomationBotTarget } from '../../shared/automations/automation-definition'
 import { botResultsPlace } from '../../shared/automation-bot-target'
 import { readInjectedAgentSessionId } from '../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
@@ -50,6 +51,16 @@ export function formatAutomationResultsTo(
   const thisChat = inChat?.sessionId === caller ? 'this chat' : 'that chat'
   const posts = typeof resultsTo === 'object'
   const home = homeChat(target)
+  if (
+    botGroupRoomSeatOfTarget(target) &&
+    inChat &&
+    !inChat.toConversation &&
+    !posts &&
+    resultsTo !== 'thread'
+  ) {
+    const room = inChat.sessionId === caller ? 'this room' : 'the selected room'
+    return `Runs in ${room}. ${resultsTo === 'none' ? 'Results stay in the run.' : 'Replies appear in the room.'} Keep Loupist running. Leaving the room prevents delivery.`
+  }
   if (inChat?.toConversation) {
     const copy = posts ? `, and a copy to ${placeText(resultsTo)}` : ''
     return `results to: the conversation ${thisChat} is replying in${copy}${closedChatText(inChat, thisChat, posts, home)}`

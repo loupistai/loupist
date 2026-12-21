@@ -1,6 +1,16 @@
+import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
+import { dispatchCompletionEpoch } from '../runtime/orchestration/db/dispatch-context/dispatch-completion-epoch'
+import { savedSourceBinding } from './bot-source'
+import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
+import { readBotTurn } from '../runtime/rpc/methods/orchestration/messaging/bot-turn-read'
+import type { BotActingTurn } from '../bots/bot-request-asker'
+import type { DispatchContextRow } from '../runtime/orchestration/db/orchestration-records'
+import { LOCAL_EXECUTION_HOST_ID } from '../../shared/execution-host/execution-host'
 import { actsForOwner } from '../../shared/bots/bot-acts-for'
 import { isBotGroupMemberSession } from '../../shared/bots/bot-group'
 import type { OrcaSessionId } from '../../shared/agent-session/identity/orca-session-address'
+import { privateAudience, ownerPost, directOwner } from './private-audience'
+import { runtimeBotGroups } from '../bots/bot-group-runtime'
 import { botOfSession } from '../bots/bot-session-tabs'
 import { privateBot } from '../../shared/loupist/private-bot'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
@@ -11,7 +21,9 @@ import { runStarter } from '../bots/team-share/chat-tab-person'
 import { chatPaneKey } from '../../shared/agent-session/view/structured-agent-session-projection'
 import {
   isRecordedStructuredWorkerSession,
-  resolveStructuredWorkerAuthority
+  resolveStructuredWorkerAuthority,
+  resolveStructuredWorkerIdentity,
+  holdStructuredWorker
 } from '../runtime/orchestration/terminal-authority/structured-sessions/structured-worker-authority'
 
 function actsOnlyForOwner(stamp: string | null) {
@@ -26,7 +38,25 @@ function actsOnlyForOwner(stamp: string | null) {
   }
 }
 
-export function workspaceSessionCheck(
+export function freshOwnerFollowup(
+  dispatch: Pick<DispatchContextRow, 'status' | 'completed_at' | 'capability_revoked_at'>,
+  turn: BotActingTurn,
+  activeTurn?: string
+) {
+  return (
+    dispatch.status === 'completed' &&
+    !!dispatch.completed_at &&
+    dispatch.capability_revoked_at === dispatch.completed_at &&
+    !!activeTurn &&
+    activeTurn === turn.turnItemId &&
+    !!turn.rootItemId &&
+    (turn.rootObservedAt ?? -1) > (dispatchCompletionEpoch(dispatch.completed_at) ?? Infinity) &&
+    !!turn.typedByOwner &&
+    directOwner(turn)
+  )
+}
+
+export async function workspaceSessionCheck(
   runtime: OrcaRuntimeService,
   workspace: string,
   session: OrcaSessionId,
@@ -35,10 +65,39 @@ export function workspaceSessionCheck(
   const db = runtime.getOrchestrationDb()
   const { terminalHandle: handle, paneKey, orcaSessionId } = party
   const initial = handle && paneKey ? db.getActiveDispatchForIdentity(handle, paneKey) : undefined
-  return () => {
+  const settled =
+    !initial && handle && paneKey ? db.getLatestDispatchForTerminal(handle, paneKey) : undefined
+  const host = getStructuredAgentSessionHost()
+  const interactive =
+    host && (!handle || settled?.status === 'completed')
+      ? await readBotTurn(runtime, db, session).catch(() => undefined)
+      : undefined
+  const work = interactive && (await host?.currentWork(session))
+  const liveOwner = () =>
+    !!interactive &&
+    !interactive.conversation &&
+    !!interactive.turn.turnItemId &&
+    interactive.turn.turnItemId === work?.activeTurn()?.item.itemId &&
+    !!interactive.turn.typedByOwner &&
+    directOwner(interactive.turn)
+  const run = initial && db.getRun(initial.run_id)
+  const coordinator = run && currentRunCoordinatorOrcaSessionId(run)
+  const principal = coordinator && botOfSession(runtime.bots, coordinator)
+  const source = principal && principal.investmentSource
+  const binding =
+    source &&
+    initial &&
+    source.workspace === workspace &&
+    (dispatchCompletionEpoch(initial.created_at) ?? -1) >= source.selectedAt
+      ? await savedSourceBinding(runtime, principal).catch(() => undefined)
+      : undefined
+  const liveAtStart = liveOwner()
+  const current = (review = false) => {
     if (
       runtime.getOrchestrationDb() !== db ||
       runtime.chatTabPersonOf(session) !== 'owner' ||
+      runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(session)) ||
+      (!review && liveAtStart && !liveOwner()) ||
       runtime.teammateChatTabSessionIds().has(session)
     ) {
       return false
@@ -47,20 +106,47 @@ export function workspaceSessionCheck(
       return !isRecordedStructuredWorkerSession(orcaSessionId, db)
     }
     // Outside a bot home even a teammate's worker appears in the owner's tab list.
-    if (!initial || !paneKey) {
+    if ((!initial && !settled) || !paneKey) {
       return false
     }
-    const worker = resolveStructuredWorkerAuthority(handle, db)
-    const dispatch = db.getActiveDispatchForIdentity(handle, paneKey)
+    const identity = !initial && resolveStructuredWorkerIdentity(handle, db)
+    const held = identity && holdStructuredWorker(identity, db)
+    const worker = initial
+      ? resolveStructuredWorkerAuthority(handle, db)
+      : held && held.kind !== 'unverifiable'
+        ? held
+        : undefined
+    const active = db.getActiveDispatchForIdentity(handle, paneKey)
+    const dispatch = initial ? active : db.getLatestDispatchForTerminal(handle, paneKey)
+    const bound = initial ?? settled
+    if (!initial) {
+      const row = host?.deps.store.getConversation(session)
+      if (
+        active ||
+        !dispatch ||
+        !interactive ||
+        interactive.conversation ||
+        !host ||
+        getStructuredAgentSessionHost() !== host ||
+        !host.isSessionTabVisible(session) ||
+        row?.location.executionHostId !== LOCAL_EXECUTION_HOST_ID ||
+        row.location.workspaceId !== workspace ||
+        runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(session)) ||
+        !freshOwnerFollowup(dispatch, interactive.turn, work?.activeTurn()?.item.itemId)
+      ) {
+        return false
+      }
+    }
     if (
       !worker ||
       worker.running.sessionId !== session ||
       worker.identity.sessionId !== orcaSessionId ||
       worker.identity.worktreeId !== workspace ||
       worker.identity.paneKey !== paneKey ||
-      dispatch?.id !== initial.id ||
-      dispatch.consumer_generation !== initial.consumer_generation ||
-      dispatch.capability_revoked_at !== null ||
+      !bound ||
+      dispatch?.id !== bound.id ||
+      dispatch.consumer_generation !== bound.consumer_generation ||
+      (initial && dispatch.capability_revoked_at !== null) ||
       dispatch.process_incarnation !== worker.identity.processIncarnation ||
       dispatch.assignee_orca_session_id !== orcaSessionId ||
       runStarter(dispatch) !== 'owner' ||
@@ -79,13 +165,36 @@ export function workspaceSessionCheck(
     }
     const recipient = currentRunCoordinatorOrcaSessionId(run)
     if (!recipient) {
-      return true
+      return !coordinator
     }
     const bot = botOfSession(runtime.bots, recipient)
+    if (initial && (recipient !== coordinator || bot?.id !== principal?.id)) {
+      return false
+    }
+    if (isBotGroupMemberSession(recipient)) {
+      const op = runtimeBotGroups(runtime).store.workerOperation(dispatch.id)
+      return (
+        !!bot &&
+        !!op &&
+        bot.investmentSource?.workspace === workspace &&
+        (!initial || (!!binding && binding.current())) &&
+        privateAudience(runtime, bot, recipient) &&
+        ownerPost(runtime, bot, recipient, op)
+      )
+    }
+    if (initial && source && (!binding || !binding.current())) {
+      return false
+    }
     return (
-      !isBotGroupMemberSession(recipient) &&
       !runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(recipient)) &&
       (!bot || (!bot.sharedFrom && privateBot(bot)))
     )
   }
+  return Object.assign(current, {
+    direct: liveAtStart,
+    coordinator:
+      principal && coordinator
+        ? { session: coordinator, workspace: folderWorkspaceKey(principal.folderWorkspaceId) }
+        : undefined
+  })
 }

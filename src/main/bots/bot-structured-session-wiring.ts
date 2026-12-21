@@ -76,7 +76,8 @@ export function botStructuredSessionWiring(
       bot: Bot | undefined,
       sessionId: string,
       message: AgentJournalMessageItem,
-      locale?: string
+      locale?: string,
+      clientMessageId?: string
     ) => Promise<string | null>
     /** A bot's chats on this host, each with whether it takes mail, as `sessionId` asks. */
     botChats?: (bot: Bot, sessionId: string) => Promise<readonly BotChatRow[]>
@@ -154,12 +155,13 @@ export function botStructuredSessionWiring(
     deps.unansweredQuestionNote,
     (botId) => botById(botId)?.name ?? null,
     undefined,
-    async (botId, sessionId, message) =>
+    async (botId, sessionId, message, clientMessageId) =>
       deps.turnNoteContributor?.(
         botById(botId),
         sessionId,
         message,
-        message.origin === 'bot-created' ? deps.store().getSettings?.().uiLanguage : undefined
+        message.origin === 'bot-created' ? deps.store().getSettings?.().uiLanguage : undefined,
+        clientMessageId
       ) ?? null
   )
   // The host's bots at install move their saved values out now, not when each next launches.

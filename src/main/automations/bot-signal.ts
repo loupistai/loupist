@@ -1,4 +1,4 @@
-import { isHostLocalEventSource } from '../../shared/automation-signals'
+import { signalClaimed, isHostLocalEventSource } from '../../shared/automation-signals'
 import type {
   AutomationTriggerRunContext,
   EventAdmission,
@@ -84,7 +84,7 @@ export async function admitBotSignal(
   if (
     !gate ||
     !rule ||
-    (rule.single && automation.requestReceipts?.length) ||
+    (rule.single && signalClaimed(automation)) ||
     !acceptsBotSignal(automation, event, gate.current)
   ) {
     return null

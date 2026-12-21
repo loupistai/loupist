@@ -1,3 +1,5 @@
+import { needsProgramReview } from './program-controls'
+import { linkedProgramAllowed, programResults } from './program-view'
 import { onRestartCheck } from './updates/drain'
 import { dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import {
@@ -12,7 +14,7 @@ import { requireThat } from './contract'
 import { focused, notify } from './desktop-controls'
 import { desktopKnowledgeSignal } from './lifetime'
 import type { StorageClient } from './storage/client'
-import { workspaceAccess } from './workspace-access'
+import { workspaceAccess, type Access } from './workspace-access'
 import { chartScope } from './investment-storage'
 import { runInvestmentRequest } from './watchlist-control'
 import { localPrograms } from './programs'
@@ -241,7 +243,9 @@ export function desktopPrograms(
           owner.workspace === sender.workspace,
         'denied'
       )
-      focused()
+      if (needsProgramReview(request)) {
+        focused()
+      }
     })
   })
 
@@ -271,11 +275,17 @@ export function desktopPrograms(
       )
       return programs.request(owner, { selector, program: 'list' })
     },
+    async linked(access: Access, req: ProgramRequest) {
+      requireThat(linkedProgramAllowed(req, access.direct), 'denied')
+      const result = await programs.request({ ...access, writes: writers(access) }, req)
+      requireThat(access.current(), 'denied')
+      return programResults(result, req)
+    },
     async request(req: ProgramRequest, ctx: RpcContext) {
       const owner = await programOwner(req.selector, undefined, ctx)
       const result = await programs.request(owner, req)
       requireThat(owner.current(), 'denied')
-      return result
+      return ctx.orchestrationCaller ? programResults(result, req) : result
     },
     async retire() {
       cancelPending()

@@ -215,10 +215,26 @@ export const BOT_TOOLS_HANDLERS: Record<string, CommandHandler> = {
   },
   'bot tools add': async ({ flags, client, json }) => {
     const name = getPresentNonBlankStringFlag(flags, 'name')
+    const source = getRequiredStringFlag(flags, 'source')
+    const feed = source.startsWith('feed:') ? source.slice(5) : undefined
+    if (feed !== undefined && (!feed || name || client.isRemote)) {
+      throw new RuntimeClientError(
+        'invalid_argument',
+        'Use feed:<id> without a name in a private local bot chat.'
+      )
+    }
     const result = await callBots<{ tool: BotOwnTool }>(client, 'bots.tools.add', {
       ...(await target({ flags, client })),
-      source: getRequiredStringFlag(flags, 'source'),
-      ...(name ? { name } : {})
+      ...(feed
+        ? {
+            managedApp: {
+              provider: 'investment',
+              id: feed,
+              fields: {},
+              options: { environment: 'live', orders: false, publicFeed: true }
+            }
+          }
+        : { source, ...(name ? { name } : {}) })
     })
     printResult(result, json, ({ tool }) =>
       tool.remote

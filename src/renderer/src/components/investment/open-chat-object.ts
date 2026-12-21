@@ -1,4 +1,6 @@
 import { openMcpServersSettings } from '../settings/navigation/open-mcp-servers-settings'
+import { readBots, readBotsEnabled } from '@/lib/bot-catalog'
+import { selectActiveTabBucket } from '@/store/slices/tabs/active-tab-selection'
 import { useAppStore } from '@/store'
 import { activateAndRevealWorkspaceWithOutcome } from '@/lib/workspace/activation/worktree-activation'
 import { isLoupistInvestmentTemplateId } from '../../../../shared/bots/bot-templates'
@@ -28,43 +30,82 @@ type Source = {
   sshConnectionId?: string
 }
 
-export async function openChatObject(url: string, source: Source, replyAt?: number) {
+type Reply = { at: number; message: string; botId?: string; session?: string; operation?: string }
+
+export async function openChatObject(url: string, source: Source, reply?: Reply) {
   const link = parseLoupistObjectLink(url)
-  const origin = resolveSource(source, 'chat')
-  if (!link || !origin) {
+  if (!link) {
     return false
   }
-  const { scope, tab } = origin
-  const bot = scope.agent
+  const origin = resolveSource(source, 'chat')
+  if (link.kind === 'mcp-review') {
+    return (
+      !!origin &&
+      origin.scope.kind === 'project' &&
+      origin.scope.host === 'local' &&
+      !!(await window.api.loupist?.reviewMcp?.(link.id, origin.scope.workspace).catch(() => false))
+    )
+  }
+  const room = reply?.operation ? source.worktreeId : undefined
+  const sender = () => {
+    if (!room) {
+      return resolveSource(source, 'chat')?.scope.agent
+    }
+    const state = useAppStore.getState()
+    if (
+      source.runtimeEnvironmentId ||
+      source.sshConnectionId ||
+      !readBotsEnabled() ||
+      selectActiveTabBucket(state) !== room ||
+      !source.sourceTabId ||
+      !state.groupsByWorktree[room]?.some((g) => g.activeTabId === source.sourceTabId)
+    ) {
+      return
+    }
+    return readBots().find((b) => b.hostId === 'local' && b.id === reply?.botId)
+  }
+  const bot = sender()
   if (
     !bot ||
     !isLoupistInvestmentTemplateId(bot.templateId) ||
     !['chart', 'programs', 'watchlist', 'portfolio', 'world', 'lens'].includes(link.kind)
   ) {
-    return routeObject(link, scope, source.runtimeEnvironmentId, tab.groupId)
+    return (
+      !room &&
+      !!origin &&
+      routeObject(link, origin.scope, source.runtimeEnvironmentId, origin.tab.groupId)
+    )
   }
+  const session = room ? reply?.session : origin?.tab.entityId
   const saved = bot.investmentSource
   if (
-    scope.host !== 'local' ||
-    tab.entityId !== bot.chatSessionId ||
+    !reply ||
+    !session ||
     !saved ||
-    !replyAt ||
-    replyAt < saved.selectedAt
+    (!room && origin?.scope.host !== 'local') ||
+    !reply.message ||
+    !(reply.at >= saved.selectedAt)
   ) {
     return false
   }
-  const view = await window.api.loupist?.botRules?.({ action: 'reference', botId: bot.id })
+  const view = await window.api.loupist?.botRules?.({
+    action: 'reference',
+    botId: bot.id,
+    reply: { session, message: reply.message, at: reply.at, url, operation: reply.operation, room }
+  })
+  const current = sender()
   const live = resolveSource(source, 'chat')
-  const current = live?.scope.agent
   if (
     view?.reference?.workspace !== saved.workspace ||
     view.reference.selectedAt !== saved.selectedAt ||
-    !live ||
-    workspaceKey(live.scope) !== workspaceKey(scope) ||
-    live.tab.id !== tab.id ||
-    live.tab.entityId !== tab.entityId ||
-    current?.createdAt !== bot.createdAt ||
-    current.chatSessionId !== tab.entityId ||
+    (!room &&
+      (!origin ||
+        !live ||
+        workspaceKey(live.scope) !== workspaceKey(origin.scope) ||
+        live.tab.id !== origin.tab.id ||
+        live.tab.entityId !== session)) ||
+    current?.id !== bot.id ||
+    current.createdAt !== bot.createdAt ||
     current.investmentSource?.workspace !== saved.workspace ||
     current.investmentSource.fingerprint !== saved.fingerprint ||
     current.investmentSource.selectedAt !== saved.selectedAt
@@ -105,6 +146,16 @@ export function openEditorObject(
 function openObject(url: string, source: Source, origin: 'editor' | 'terminal') {
   const link = parseLoupistObjectLink(url)
   const context = resolveSource(source, origin)
+  if (
+    link?.kind === 'mcp-review' &&
+    origin === 'terminal' &&
+    context?.scope.kind === 'project' &&
+    context.scope.host === 'local' &&
+    window.api.loupist?.reviewMcp
+  ) {
+    void window.api.loupist.reviewMcp(link.id, context.scope.workspace).catch(() => false)
+    return true
+  }
   return (
     !!link &&
     !!context &&
@@ -186,6 +237,8 @@ function routeObject(
 ) {
   let ref: WorkspaceObjectRef
   switch (link.kind) {
+    case 'mcp-review':
+      return false
     case 'mcp':
       if (!runtimeEnvironmentId && scope.host !== 'local') {
         return false

@@ -21,7 +21,22 @@ const definitions: Record<string, WikiCommand> = {
     positional: 'query',
     values: ['limit']
   },
-  'lens page show': { summary: 'Read a research page and its evidence.', positional: 'id' },
+  'lens page show': {
+    summary: 'Read a research page and its evidence.',
+    positional: 'id',
+    values: ['offset', 'limit']
+  },
+  'lens suggestion list': {
+    summary: 'Preview pending edits without private notes.',
+    values: ['page', 'offset', 'limit']
+  },
+  'lens suggestion resolve': {
+    summary: 'Request owner review of a pending edit.',
+    positional: 'id',
+    stdin: true,
+    revision: true,
+    write: true
+  },
   'lens backlinks': { summary: 'List pages linking to this page.', positional: 'id' },
   'lens page create': {
     summary: 'Create a Markdown research page from a JSON draft.',
@@ -104,6 +119,9 @@ export const wikiCommands: CommandSpec[] = Object.entries(definitions).map(([pat
   const positionalArgs = spec.positional ? [spec.positional] : []
   const values = spec.values ?? []
   const booleanFlags = spec.stdin ? ['stdin'] : path === 'lens forecast history' ? ['brief'] : []
+  if (path === 'lens page show') {
+    booleanFlags.push('history')
+  }
   if (path === 'lens compare') {
     booleanFlags.push('discover')
   }
@@ -128,6 +146,7 @@ export const wikiCommands: CommandSpec[] = Object.entries(definitions).map(([pat
       spec.revision && '--expected-revision <number>',
       path === 'lens forecast history' && '[--brief]',
       path === 'lens compare' && '[--discover]',
+      path === 'lens page show' && '[--history]',
       ...values.map((name) => (name === 'out' ? '--out <file>' : `[--${name} <value>]`)),
       spec.stdin && (path === 'lens compare' ? '[--stdin]' : '--stdin'),
       '[--workspace <id>] [--json]'

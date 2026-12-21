@@ -35,7 +35,12 @@ function check(host: LensHost) {
   )
 }
 
-async function dispatch(host: LensHost, request: LensWork['request'], instructed = false) {
+async function dispatch(
+  host: LensHost,
+  request: LensWork['request'],
+  instructed = false,
+  review?: LensWork['review']
+) {
   check(host)
   const { access, actor, scopeKey, passive } = host
   const { profile, installation, projectId } = access
@@ -45,6 +50,7 @@ async function dispatch(host: LensHost, request: LensWork['request'], instructed
     actor,
     passive,
     instructed,
+    review,
     source: actor === 'user' ? lensSource(installation, profile, projectId, scopeKey) : undefined,
     request
   }
@@ -118,6 +124,39 @@ export async function executeLens(host: LensHost, input: unknown): Promise<unkno
   requireThat(!host.passive || (host.actor === 'agent' && isLensLookup(request)), 'denied')
   const { access, signal } = host
   parseInput(() => validateLensInput(request))
+  if (
+    host.actor === 'agent' &&
+    access.direct &&
+    !host.passive &&
+    [
+      'rules.set',
+      'rules.toggle',
+      'suggestion.resolve',
+      'check.upsert',
+      'check.remove',
+      'page.archive',
+      'evolution.add'
+    ].includes(request.action)
+  ) {
+    const preview = await dispatch(host, request, false, 'preview')
+    if (!preview || typeof preview !== 'object' || !('ownerReview' in preview)) {
+      return preview
+    }
+    requireThat(typeof preview.ownerReview === 'string' && 'current' in preview, 'invalid_result')
+    const { confirmLensEdit } = await import('../desktop-controls')
+    check(host)
+    requireThat(
+      await confirmLensEdit(access.projectName, request, preview.current, signal),
+      'denied'
+    )
+    check(host)
+    const result = await dispatch(host, request, false, { approved: preview.ownerReview })
+    requireThat(
+      !result || typeof result !== 'object' || !('ownerReview' in result),
+      'lens_revision_conflict'
+    )
+    return result
+  }
   if (host.actor === 'agent' && request.input?.userInstructed === true) {
     return withLensInstruction(access.session, request, () => dispatch(host, request, true))
   }

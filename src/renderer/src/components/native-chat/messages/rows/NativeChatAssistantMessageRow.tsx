@@ -95,6 +95,9 @@ export function NativeChatAssistantMessageRow({
       // The context menu offers Copy message only where the row's controls offer Copy.
       data-native-chat-message-id={showControls && words.length > 0 ? message.id : undefined}
       data-native-chat-message-author={message.role === 'assistant' ? 'agent' : undefined}
+      data-native-chat-bot-reply-id={
+        inBotChat && !inSheet && message.role === 'assistant' ? message.id : undefined
+      }
       data-native-chat-bot-reply-at={
         inBotChat && !inSheet && message.role === 'assistant' ? message.timestamp : undefined
       }

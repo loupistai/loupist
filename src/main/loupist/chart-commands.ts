@@ -1,4 +1,4 @@
-import type { ScriptCommand } from './chart-script'
+import type { ScriptCommand } from './chart-actions'
 import {
   aggregate,
   bucket,

@@ -84,7 +84,7 @@ it('reopens original rows and version without source, library, live history or a
   }
 })
 
-it('rolls back a combined library and chart edit on denied commit and protects an adopted study', () => {
+it('rolls back a combined library and chart edit on denied commit and revises an adopted script without changing its ownership', () => {
   const store = new ChartStore(':memory:')
   const run = (command: ChartCommand, actor: 'agent' | 'user' = 'agent', check?: () => void) =>
     store.run('scope', { ...request(command), objectId: 'LUMA' }, actor, check)
@@ -101,18 +101,20 @@ it('rolls back a combined library and chart edit on denied commit and protects a
     const id = attached.study!.id
     run({ action: 'study-update', layoutRevision: 1, id, patch: { params: { n: 3 } } }, 'user')
     const changed = source.replace('n = input.int(2', 'n = input.int(3')
+    const revised = run({
+      action: 'script-revise',
+      id,
+      layoutRevision: 2,
+      slug,
+      expectedHash: attached.versionHash!,
+      source: changed
+    })
+    expect(revised.script?.study?.adoptedByUser).toBe(true)
+    expect(run({ action: 'script-get', slug }).script?.script?.source).toEqual(changed)
+    expect(run({ action: 'study-list' }).state?.layoutRevision).toEqual(3)
     expect(() =>
-      run({
-        action: 'script-revise',
-        id,
-        layoutRevision: 2,
-        slug,
-        expectedHash: attached.versionHash!,
-        source: changed
-      })
-    ).toThrow('User study is protected')
-    expect(run({ action: 'script-get', slug }).script?.script?.source).toEqual(source)
-    expect(run({ action: 'study-list' }).state?.layoutRevision).toEqual(2)
+      run({ action: 'script-delete', slug, expectedHash: attached.versionHash! })
+    ).toThrow('Script changed')
   } finally {
     store.close()
   }

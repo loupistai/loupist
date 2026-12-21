@@ -1,10 +1,8 @@
 import { normalizeBotProjectUpdate } from '../../shared/bots/bot-project-context'
-import { botMemoryDate } from '../../shared/bot-memory-lines'
-import { quickAddBotMemoryChange } from '../../shared/bot-memory-quick-add'
 import type { Bot } from '../../shared/bot-types'
 import type { InvestmentSourceRequest } from '../../shared/rpc-contract/investment-params'
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
-import { botHomeFolder } from '../bots/bot-home'
+import { rememberCriterion } from './bot-criterion'
 import type { RpcContext } from '../runtime/rpc/core'
 import type { mainProcessState } from '../startup/main-process-state'
 import type { MarketReader } from './bot-market-read'
@@ -21,6 +19,7 @@ type Catalog = (
   choice?: string
 ) => Promise<Entry[]>
 let catalog: Catalog | undefined
+export let sourceRuntime: RpcContext['runtime'] | undefined
 export let botSystemLocale: string | undefined
 
 export function registerBotSources(
@@ -63,8 +62,11 @@ export function registerBotSources(
     const rows = new Map<string, { name: string; main?: boolean; activity?: number }>()
     const id = savedOnly ? bot.investmentSource?.workspace : candidate?.binding.workspace
     if (id) {
-      const row = await runtime.showManagedWorktree(`id:${id}`, 'local')
-      rows.set(id, { name: row.displayName })
+      const folder = store.getFolderWorkspaces().find((f) => folderWorkspaceKey(f.id) === id)
+      const name = folder
+        ? folder.name
+        : (await runtime.showManagedWorktree(`id:${id}`, 'local')).displayName
+      rows.set(id, { name })
     } else {
       const { worktrees } = await runtime.listManagedWorktrees(undefined, Number.MAX_SAFE_INTEGER)
       for (const w of worktrees) {
@@ -148,10 +150,12 @@ export function registerBotSources(
     return entries
   }
   catalog = list
+  sourceRuntime = runtime
   botSystemLocale = locale
   return () => {
     if (catalog === list) {
       catalog = undefined
+      sourceRuntime = undefined
       botSystemLocale = undefined
     }
   }
@@ -160,6 +164,14 @@ export function registerBotSources(
 export async function initialSourceBinding(bot: Bot, ctx: RpcContext) {
   const entries = await catalog?.(bot, 'initial', ctx)
   return entries?.find(({ binding }) => binding.owner.id === bot.projectId)?.binding
+}
+
+export async function savedSourceBinding(runtime: RpcContext['runtime'], bot: Bot) {
+  if (!bot.investmentSource || runtime !== sourceRuntime || !catalog) {
+    return
+  }
+  const [entry] = await catalog(bot, 'saved')
+  return entry?.binding
 }
 
 export async function sourceHint(bot: Bot) {
@@ -176,58 +188,11 @@ export async function sourceHint(bot: Bot) {
     : (project ?? workspace)
 }
 
-async function rememberCriterion(ctx: RpcContext, saved: Bot, request: InvestmentSourceRequest) {
-  if (request.action !== 'source-set' || !request.remember) {
-    return
-  }
-  const criterion = request.remember
-  // Selecting a different source retires the previous reader.
-  const { marketReader } = await import('./bot-market-read')
-  const reader = await marketReader(ctx, request)
-  const sessionId = saved.chatSessionId
-  requireThat(
-    reader &&
-      'bot' in reader &&
-      sessionId &&
-      reader.bot.id === saved.id &&
-      reader.bot.createdAt === saved.createdAt &&
-      reader.bot.chatSessionId === sessionId &&
-      saved.investmentSource &&
-      reader.bot.investmentSource?.fingerprint === saved.investmentSource.fingerprint &&
-      reader.bot.investmentSource.selectedAt === saved.investmentSource.selectedAt &&
-      catalog,
-    'Source changed. Check the linked project again.'
-  )
-  const [source] = await catalog(saved, 'saved', ctx)
-  const check = () => requireThat(reader.current() && source?.binding.current(), 'denied')
-  check()
-  let stated = false
-  try {
-    await ctx.runtime.bots.memory.change(
-      saved.id,
-      botHomeFolder(saved),
-      { kind: 'chat', sessionId, source: null },
-      (file) => {
-        const asked = quickAddBotMemoryChange(file, criterion, botMemoryDate(new Date()))
-        stated = asked.stated
-        return asked.change
-      },
-      async () => check(),
-      ctx.signal
-    )
-  } catch {
-    check()
-    return 'not-saved'
-  }
-  check()
-  return stated ? 'already-saved' : 'saved'
-}
-
 export async function updateBotSource(
   request: InvestmentSourceRequest,
   ctx: RpcContext,
   reader?: MarketReader & { bot: Bot },
-  linkProject = false
+  linkProject = true
 ) {
   requireThat(reader && catalog && reader.current(), 'Choose a source in the private bot chat.')
   const { bot } = reader

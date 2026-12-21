@@ -100,6 +100,8 @@ export async function runWikiCommand(
       query: flag('query') ?? getPresentStringFlag(flags, 'target'),
       tag: flag('tag'),
       kind: flag('kind'),
+      includeHistory: flags.has('history') || undefined,
+      offset: flags.has('offset') ? Number(flag('offset')) : undefined,
       limit: flags.has('limit') ? Number(flag('limit')) : undefined,
       mode: flag('mode'),
       expectedRevision: flags.has('expected-revision')

@@ -63,9 +63,21 @@ export const MCP_ADD_HANDLERS: Record<string, CommandHandler> = {
         'Check the server name, executable and arguments. HTTP(S) URLs must omit credentials, query strings and fragments.'
       )
     }
-    const response = await client.call<AddedServer>('mcpServers.requestAdd', request.data, {
+    const response = await client.call<
+      AddedServer | { status: 'approval_required'; workspaceId: string; link: string }
+    >('mcpServers.requestAdd', request.data, {
       timeoutMs: 130_000
     })
+    if ('link' in response.result) {
+      const { link } = response.result
+      printResult(
+        response,
+        json,
+        () =>
+          `Review the MCP server in Loupist within 10 minutes: [Review](${link}). Nothing has been added yet.`
+      )
+      return
+    }
     const { id, name: added, transport, workspaceId: scope } = response.result
     printResult(
       { ...response, result: { id, name: added, transport, workspaceId: scope } },

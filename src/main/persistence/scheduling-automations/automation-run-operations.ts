@@ -1,5 +1,6 @@
 import {
   definitionHash,
+  releaseRefusedSignal,
   requestKey,
   findPriorRequest,
   rememberRequest
@@ -268,6 +269,7 @@ export function updateAutomationRun(
       'automation-run-finished'
     )
   }
+  releaseRefusedSignal(operations.state, updated)
   const touchedAutomations = touchAutomation(operations.state, updated.automationId, now)
   operations.flush({ touchedAutomations })
   return updated

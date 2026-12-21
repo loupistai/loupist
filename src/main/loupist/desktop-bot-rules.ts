@@ -1,3 +1,10 @@
+import { privateAudience } from './private-audience'
+import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
+import { isBotGroupMemberSession } from '../../shared/bots/bot-group'
+import { runtimeBotGroups } from '../bots/bot-group-runtime'
+import { groupOperationTurn, isGroupTurnStopped } from '../bots/bot-group-stopped-turn'
+import { turnGroupOperation } from '../bots/bot-group-turn-operation'
+import { signalClaimed } from '../../shared/automation-signals'
 import { areHostBotsEnabled } from '../bots/bot-team-policy'
 import { randomUUID } from 'node:crypto'
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
@@ -17,7 +24,7 @@ import { admitWork } from './updates/drain'
 import type { desktopPrograms } from './desktop-programs'
 import type { bindChatKnowledge } from './desktop-chat-knowledge'
 
-import { sourceHint, updateBotSource } from './bot-source'
+import { savedSourceBinding, sourceHint, updateBotSource } from './bot-source'
 import { privateBot, privateInvestmentBot } from './investment-bot'
 
 export function registerBotRules(
@@ -91,6 +98,53 @@ export function registerBotRules(
           return { bots: [], rules: [], choices: 'choices' in result ? result.choices : undefined }
         }
         const label = bot && source && (await sourceHint(bot))
+        if (req.reply) {
+          const { session, message, at, url, operation, room } = req.reply
+          const host = getStructuredAgentSessionHost()
+          requireThat(
+            host &&
+              bot &&
+              source &&
+              at >= source.selectedAt &&
+              privateAudience(runtime, bot, session),
+            'stale'
+          )
+          const reads = await host.journalReads(session)
+          const [row] = await reads.historyItems([message])
+          const item = row?.item
+          requireThat(
+            item &&
+              !row.removed &&
+              item.observedAt === at &&
+              item.body.kind === 'message' &&
+              item.body.role === 'assistant' &&
+              item.body.blocks.some((block) => block.type === 'text' && block.text.includes(url)),
+            'stale'
+          )
+          if (isBotGroupMemberSession(session)) {
+            const groups = runtimeBotGroups(runtime)
+            requireThat(
+              operation &&
+                item.turnScope?.kind === 'turn' &&
+                (await turnGroupOperation(groups, session, reads, item.turnScope.turnItemId)) ===
+                  operation,
+              'stale'
+            )
+            const found = groupOperationTurn(groups, session, operation)
+            requireThat(
+              found &&
+                found.turn.botId === bot.id &&
+                found.message.createdAt >= source.selectedAt &&
+                folderWorkspaceKey(groups.store.get(found.message.groupId).folderWorkspaceId) ===
+                  room &&
+                !isGroupTurnStopped(groups, found.message, found.turn),
+              'stale'
+            )
+          } else {
+            requireThat(!operation && !room, 'stale')
+          }
+          requireThat(privateAudience(runtime, bot, session), 'stale')
+        }
         return {
           bots: [],
           rules: [],
@@ -180,7 +234,6 @@ export function registerBotRules(
               match.rule.digest === digest && bots().some((b) => b.id === match.botId),
               'unavailable'
             )
-            requireThat(!match.rule.single || !match.automation.requestReceipts?.length, 'stale')
           }
           await runtime.updateAutomation(
             req.id,
@@ -189,14 +242,28 @@ export function registerBotRules(
           )
         }
       }
-      requireThat(a.current(), 'denied')
+      const choices = await Promise.all(
+        bots().map(async (bot) => {
+          const source =
+            privateInvestmentBot(bot) && bot.investmentSource
+              ? await savedSourceBinding(runtime, bot).catch(() => undefined)
+              : undefined
+          return {
+            id: bot.id,
+            name: bot.name,
+            signalOnly:
+              !source?.current() ||
+              !matchesSignalOrigin(
+                { investmentSource: bot.investmentSource, projectId: source.owner.id },
+                origin
+              )
+          }
+        })
+      )
+      requireThat(a.current() && trusted(sender) && current(), 'denied')
       return {
         createdId,
-        bots: bots().map((bot) => ({
-          id: bot.id,
-          name: bot.name,
-          signalOnly: !privateInvestmentBot(bot) || !matchesSignalOrigin(bot, origin)
-        })),
+        bots: choices,
         rules: rules().map(({ automation, rule, botId }) => ({
           id: automation.id,
           name: automation.name,
@@ -206,7 +273,7 @@ export function registerBotRules(
           enabled: automation.enabled,
           once: !!rule.single,
           workspaceOnly: rule.binding === legacy,
-          consumed: !!(rule.single && automation.requestReceipts?.length),
+          consumed: !!(rule.single && signalClaimed(automation)),
           reconnect: source.kind === 'program' && rule.digest !== digest,
           lastRunAt: automation.lastRunAt,
           topic: rule.topic

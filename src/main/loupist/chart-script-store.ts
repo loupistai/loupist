@@ -121,14 +121,20 @@ export function readScripts(db: Database, scope: string) {
       requireThat(item, 'Unknown script')
       return item
     },
-    write(slug: string, expectedHash: string | undefined, actor: Actor, script?: ScriptRecord) {
+    write(
+      slug: string,
+      expectedHash: string | undefined,
+      actor: Actor,
+      script?: ScriptRecord,
+      revision = false
+    ) {
       const prior = find(slug)
       requireThat(prior?.versionHash === expectedHash, 'Script changed')
       if (prior && prior.versionHash === script?.versionHash) {
         return prior
       }
       requireThat(
-        !prior || actor === 'user' || prior.author === 'agent',
+        !prior || actor === 'user' || prior.author === 'agent' || (revision && !!script),
         'User script is protected'
       )
       const next = items.filter((s) => s.slug !== slug)

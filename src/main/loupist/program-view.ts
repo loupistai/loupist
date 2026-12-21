@@ -1,4 +1,6 @@
-import type { Program, ProgramRun } from '../../shared/rpc-contract/program-params'
+import { redactSecretLike } from '../../shared/crash-reporting/crash-report-redaction'
+import { clampUtf8TextPrefix } from '../../shared/text/utf8-byte-limits'
+import type { ProgramRequest, Program, ProgramRun } from '../../shared/rpc-contract/program-params'
 import { mayBeRunning } from './program-recovery'
 import { requireThat } from './contract'
 
@@ -46,4 +48,44 @@ export function programView(
             : p.status,
     last: last && !log ? { ...last, log: '' } : last
   }
+}
+
+export function agentProgramView(program: Program, logs: boolean) {
+  const { id, name, status, revision, kind, mode, autoStart, paused, next, recovery, last } =
+    program
+  const clean = (value: string) =>
+    redactSecretLike(value).replace(
+      /\b(?:authorization|app[_-]?key|app[_-]?secret|approval[_-]?key|password|token|secret|api[_-]?key)["']?\s*(?:[:=]|\s)\s*[^\r\n]*/giu,
+      '[redacted]'
+    )
+  return {
+    id,
+    name: clean(name),
+    status,
+    revision,
+    kind,
+    mode,
+    autoStart,
+    paused,
+    next,
+    connectionState: program.connectionState,
+    recovery,
+    ...(last && {
+      last: {
+        started: last.started,
+        ended: last.ended,
+        exitCode: last.exitCode,
+        signal: last.signal,
+        log: logs ? clampUtf8TextPrefix(clean(last.log), 16384) : ''
+      }
+    })
+  }
+}
+
+export function linkedProgramAllowed(req: ProgramRequest, direct = false) {
+  return req.program === 'list' || req.program === 'show' || (direct && req.program !== 'remove')
+}
+
+export function programResults(programs: Program[], req: ProgramRequest) {
+  return programs.map((p) => agentProgramView(p, req.program === 'logs'))
 }

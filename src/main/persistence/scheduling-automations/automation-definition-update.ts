@@ -136,12 +136,14 @@ export function mergeAutomationUpdate(
   ) {
     throw new Error('To change the bot or source, replace this Loupist signal.')
   }
+  const rearm = updates.enabled && !current.enabled && current.on?.find(isSignalTrigger)?.single
   if (
-    updates.enabled &&
-    current.on?.find(isSignalTrigger)?.single &&
-    current.requestReceipts?.length
+    rearm &&
+    operations.state.automationRuns?.some(
+      (run) => run.automationId === current.id && (run.status === 'pending' || run.unconfirmed)
+    )
   ) {
-    throw new Error('This one-time Loupist signal has already fired.')
+    throw new Error('Wait for the current signal dispatch to finish before enabling it again.')
   }
   const retainContexts = retainAutomationReselectionContexts(
     operations.state,
@@ -174,6 +176,9 @@ export function mergeAutomationUpdate(
   const merged: Automation = {
     ...current,
     ...definedUpdates,
+    ...(rearm && {
+      requestReceipts: current.requestReceipts?.map((r) => ({ ...r, dedupOnly: true as const }))
+    }),
     name: updates.name !== undefined ? updates.name.trim() || 'Untitled automation' : current.name,
     precheck: Object.hasOwn(definedUpdates, 'precheck')
       ? normalizeAutomationPrecheck(definedUpdates.precheck)

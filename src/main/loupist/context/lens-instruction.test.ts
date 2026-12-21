@@ -48,7 +48,7 @@ it('binds one rule write to the desktop user’s exact instruction, session and 
     rememberLensInstruction('a', { ...message, ...source })
     expect(await permitted('a', request)).toBe(false)
   }
-  rememberLensInstruction('a', typed('내 규칙 켜기'))
+  rememberLensInstruction('a', typed('내 규칙 켜줘'))
   expect(
     await permitted('a', {
       action: 'rules.toggle',

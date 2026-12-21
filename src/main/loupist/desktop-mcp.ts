@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { BoundedMap } from '../../shared/collections/bounded-map'
 import { dialog } from 'electron'
 import { translateMain } from '../i18n/main-i18n'
 import {
@@ -15,6 +17,17 @@ import { requireThat } from './contract'
 import { admitWork, onRestartCheck } from './updates/drain'
 import type { Access } from './workspace-access'
 
+type ReviewAccess = Pick<Access, 'workspace' | 'cwd' | 'current'>
+const reviews = new BoundedMap<
+  string,
+  {
+    request: McpServerAddRequest
+    access: ReviewAccess
+    lifetime: AbortSignal
+    folder: string
+    expires: number
+  }
+>({ maxEntries: 32 })
 let pending = false
 onRestartCheck(() => pending)
 
@@ -24,9 +37,11 @@ export function addWorkspaceMcpServer(...args: Parameters<typeof reviewAndAdd>) 
 
 async function reviewAndAdd(
   request: McpServerAddRequest,
-  access: Pick<Access, 'workspace' | 'cwd' | 'current'>,
+  access: ReviewAccess,
   lifetime: AbortSignal,
-  folder = mcpHostListFolder()
+  folder = mcpHostListFolder(),
+  deferredLifetime = lifetime,
+  resume = false
 ) {
   const { workspaceId } = request
   const server =
@@ -55,15 +70,25 @@ async function reviewAndAdd(
   }
   check()
   const window = mainWindow()
-  requireThat(
-    window &&
-      !window.isDestroyed() &&
-      window.isVisible() &&
-      !window.isMinimized() &&
-      window.isFocused(),
-    'Focus the Loupist desktop window and retry to review the MCP server.'
-  )
-  requireThat(!pending, 'Another MCP server is awaiting desktop approval.')
+  if (
+    !window ||
+    window.isDestroyed() ||
+    !window.isVisible() ||
+    window.isMinimized() ||
+    !window.isFocused() ||
+    pending
+  ) {
+    requireThat(!resume, 'Review this server in the active Loupist window.')
+    const id = randomUUID()
+    reviews.set(id, {
+      request: structuredClone(request),
+      access,
+      folder,
+      lifetime: deferredLifetime,
+      expires: Date.now() + 10 * 60_000
+    })
+    return { status: 'approval_required' as const, workspaceId, link: `loupist:mcp-review/${id}` }
+  }
   const scope = key.startsWith('folder:')
     ? translateMain('settings.mcpServers.review.folder', 'This folder workspace')
     : translateMain('settings.mcpServers.review.repo', 'All worktrees of this repository')
@@ -113,4 +138,28 @@ async function reviewAndAdd(
   } finally {
     pending = false
   }
+}
+
+export async function resumeWorkspaceMcpReview(
+  id: string,
+  workspace: string,
+  trusted: () => boolean
+) {
+  const review = reviews.peek(id)
+  requireThat(
+    review && review.request.workspaceId === workspace && trusted() && Date.now() < review.expires,
+    'denied'
+  )
+  const { request, access, lifetime, folder } = review
+  reviews.delete(id)
+  return admitWork(() =>
+    reviewAndAdd(
+      request,
+      { ...access, current: () => trusted() && access.current() },
+      lifetime,
+      folder,
+      lifetime,
+      true
+    )
+  )
 }

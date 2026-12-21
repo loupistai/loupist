@@ -97,7 +97,8 @@ export function createWorkspaceRoom(
     lifetime: AbortSignal,
     desktop: boolean,
     session: string | undefined,
-    cross: boolean
+    cross: boolean,
+    direct: boolean
   ) {
     const guarded = desktopReader({ ...access, current: live }, lifetime)
     const chat = !!session
@@ -108,7 +109,7 @@ export function createWorkspaceRoom(
         chat,
         (structured) => guarded('world', (context) => importWorld(context, structured)),
         live,
-        !cross
+        !cross || direct
       )
     }
     const result = await builtin(storage, scope, live, lifetime, publish, session).run(
@@ -191,7 +192,8 @@ export function createWorkspaceRoom(
             live,
             !ctx,
             ctx && a.scope === scope && a.sessionAuthenticated() ? a.session : undefined,
-            cross
+            cross,
+            a.direct === true
           )
         : await portfolio(
             storage,
@@ -203,7 +205,11 @@ export function createWorkspaceRoom(
               signal: live
             },
             (receipt, at) =>
-              bookChange(receipt, req, !caller && !a.session && valid() ? at : undefined)
+              bookChange(
+                receipt,
+                req,
+                (a.direct || (!caller && !a.session)) && valid() ? at : undefined
+              )
           )
     requireThat(valid(), 'denied')
     return result

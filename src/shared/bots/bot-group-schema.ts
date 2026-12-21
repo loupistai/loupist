@@ -123,6 +123,7 @@ export const BotGroupMessageSchema = lazyZodSchema(() =>
     /** The thread it was posted in; absent in the original room. */
     threadId: z.string().min(1).optional(),
     sequence: z.number().int().nonnegative(),
+    localOwnerRevision: z.number().int().positive().optional(),
     author: z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('owner') }),
       z.object({ kind: z.literal('bot'), id: z.string(), name: z.string() })

@@ -87,7 +87,7 @@ export function BotRuleRow({
                 {t('investment.botRules.home', 'View bot chat')}
               </Button>
             )}
-            {!used && (
+            {(!used || rule.once) && (
               <Button
                 type="button"
                 size="xs"

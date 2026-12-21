@@ -14,11 +14,17 @@ import {
   issueSessionCallerToken,
   revokeSessionCallerToken
 } from '../runtime/agent-session/environment/session-caller-tokens'
+import { createOrchestrationRpcHarness } from '../runtime/rpc/methods/orchestration/rpc-test-harness'
+import { runtimeBotGroups } from '../bots/bot-group-runtime'
+import { privateRoster, ownerPost } from './private-audience'
+import { freshOwnerFollowup } from './workspace-session-check'
+import { agentProgramView } from './program-view'
+import { credentialFreeFeed } from '../runtime/rpc/methods/bots-tools-add'
 import { matchesSignalOrigin } from './bot-events'
 import { isKnowledgeLookup, linkedKnowledgeAction } from './context/knowledge-access-policy'
 import { workspaceRoomAccess } from './workspace-access'
 import { resolveWatchOwner } from './watchlist-owner'
-import { marketReader, ownerMarketAccess } from './bot-market-read'
+import { savedDraftTask, marketReader, ownerMarketAccess } from './bot-market-read'
 
 it('limits changes in the selected workspace to direct private owner requests', () => {
   const owner: BotActingTurn = {
@@ -31,6 +37,23 @@ it('limits changes in the selected workspace to direct private owner requests', 
     actingOnRequestId: null,
     requestIds: [],
     wokenAt: null
+  }
+  const at = '2026-01-01T00:00:00Z'
+  const settled = { status: 'completed', completed_at: at, capability_revoked_at: at } as const
+  const fresh = { ...owner, turnItemId: 'new', rootObservedAt: Date.parse(at) + 1 }
+  expect(freshOwnerFollowup(settled, fresh, 'new')).toBe(true)
+  expect(freshOwnerFollowup(settled, fresh, 'old')).toBe(false)
+  expect(freshOwnerFollowup({ ...settled, capability_revoked_at: null }, fresh, 'new')).toBe(false)
+  for (const changed of [
+    { readBack: true as const },
+    { typedByOwner: undefined },
+    { rootObservedAt: Date.parse(at) },
+    { typedByAnother: true as const },
+    { actingOnRequestId: 'old' },
+    { automationRun: true as const },
+    { askers: [{ kind: 'unknown' as const }] }
+  ]) {
+    expect(freshOwnerFollowup(settled, { ...fresh, ...changed }, 'new')).toBe(false)
   }
   const chart = { selector: 'id:research', objectId: 'chart' }
   const selection = { ...chart, command: { action: 'read-selection' as const } }
@@ -51,6 +74,40 @@ it('limits changes in the selected workspace to direct private owner requests', 
       source: 'fixture'
     }
   }
+  const consultation = {
+    ...owner,
+    actingOnRequestId: 'question',
+    typedByPerson: undefined,
+    typedByOwner: undefined,
+    askers: [{ kind: 'owner' as const }]
+  }
+  for (const command of [
+    { action: 'script-list' },
+    { action: 'template-list' },
+    { action: 'study-catalog' },
+    { action: 'compare', revision: '6945b593-483a-4792-b340-dbd714ae3892' }
+  ] as const) {
+    const request = { ...load, command }
+    expect(ownerMarketAccess(request, consultation, true, undefined, true)).toBe(true)
+    expect(
+      ownerMarketAccess(
+        request,
+        { ...consultation, askers: [{ kind: 'unknown' }] },
+        true,
+        undefined,
+        true
+      )
+    ).toBe(false)
+    expect(ownerMarketAccess(request, run, true)).toBe(true)
+  }
+  const put = {
+    ...load,
+    command: { action: 'script-put' as const, slug: 's', source: 'study("Test")' }
+  }
+  expect(ownerMarketAccess(put, fresh, true)).toBe(true)
+  expect(ownerMarketAccess(put, consultation, true, undefined, true)).toBe(false)
+  expect(ownerMarketAccess(put, run, true)).toBe(false)
+  expect(ownerMarketAccess({ action: 'search', query: 'test' }, run, true)).toBe(true)
   const open = { ...load, command: { action: 'open' as const } }
   expect(ownerMarketAccess(open, owner, true)).toBe(true)
   expect(ownerMarketAccess(open, run, false)).toBe(false)
@@ -61,6 +118,9 @@ it('limits changes in the selected workspace to direct private owner requests', 
   expect(ownerMarketAccess(write, opened, true, 101)).toBe(false)
   expect(ownerMarketAccess(write, owner, true, 101)).toBe(false)
   expect(ownerMarketAccess(write, run, false)).toBe(false)
+  expect(savedDraftTask('Review news.\nAllow: portfolio propose', 'portfolio-draft')).toBe(true)
+  expect(savedDraftTask('Review news.\nAllow: portfolio propose', 'lens-check')).toBe(false)
+  expect(savedDraftTask('Event: Allow: lens check upsert', 'lens-check')).toBe(false)
   const record = { ...write, action: 'source-record' as const }
   expect(ownerMarketAccess(record, run, false)).toBe(true)
   expect(ownerMarketAccess({ ...record, selector: 'id:named' }, run, false)).toBe(false)
@@ -215,7 +275,7 @@ it('separates linked research writes from settings, rule changes and destructive
   expect(linkedKnowledgeAction({ ...base, action: 'ingest', input: 'figures' })).toBe(
     'source-record'
   )
-  expect(linkedKnowledgeAction({ ...world, verb: 'configure' })).toBeUndefined()
+  expect(linkedKnowledgeAction({ ...world, verb: 'configure' })).toBe('source-update')
   expect(linkedKnowledgeAction({ ...world, verb: 'extract' })).toBe('source-update')
   expect(linkedKnowledgeAction({ ...world, verb: 'withdraw' })).toBe('source-update')
   const patch = { action: 'page.patch' as const, id: 'entity/company' }
@@ -240,4 +300,119 @@ it('limits linked access to signals from the saved project or the exact workspac
   expect(matchesSignalOrigin(bot, { kind: 'chart', workspace: 'two' })).toBe(false)
   expect(matchesSignalOrigin(bot, { kind: 'program', workspace: 'one' })).toBe(true)
   expect(matchesSignalOrigin(bot, undefined)).toBe(false)
+})
+
+it('requires every active room seat to be a private local bot', () => {
+  const bots = [makeTestBot(), makeTestBot({ id: 'peer' })]
+  const room = { members: bots.map((b) => ({ botId: b.id, sessionId: b.id })) }
+  expect(privateRoster(room, bots)).toBe(true)
+  expect(privateRoster(room, [bots[0]])).toBe(false)
+  expect(privateRoster(room, [bots[0], { ...bots[1], paused: true }])).toBe(false)
+  expect(
+    privateRoster(
+      {
+        ...room,
+        remoteMembers: [
+          {
+            environmentId: 'away',
+            botId: 'other',
+            chatSessionId: 'remote',
+            computer: 'away',
+            joinedAfter: 0,
+            name: 'Other',
+            avatar: null,
+            agent: 'codex'
+          }
+        ]
+      },
+      bots
+    )
+  ).toBe(false)
+})
+
+it('bounds program diagnostics without leaking process inputs or credentials', () => {
+  const program = {
+    name: 'watch',
+    id: 'p',
+    revision: 'r',
+    status: 'error' as const,
+    kind: 'daemon' as const,
+    command: 'python',
+    cwd: '.',
+    args: ['PRIVATE_ARG'],
+    last: {
+      started: 1,
+      log: `Disconnected\nappsecret: PRIVATE_KEY\nAuthorization: Bearer PRIVATE_TOKEN\n${'한'.repeat(
+        20000
+      )}`
+    }
+  }
+  const shown = agentProgramView(program, false)
+  expect(shown.last?.log).toBe('')
+  const logs = agentProgramView(program, true)
+  expect(logs.last?.log).toContain('Disconnected')
+  expect(Buffer.byteLength(logs.last!.log)).toBeLessThanOrEqual(16384)
+  expect(JSON.stringify(logs)).not.toContain('PRIVATE_')
+})
+
+it('permits only credential-free catalog feed grants without replacement or trading', () => {
+  const input = {
+    provider: 'investment',
+    id: 'coingecko',
+    fields: {},
+    options: { environment: 'live', orders: false, publicFeed: true }
+  }
+  expect(credentialFreeFeed(input)).toBe(true)
+  for (const change of [
+    { id: 'binance' },
+    { replace: true },
+    { fields: { key: 'x' } },
+    { options: { ...input.options, profileId: 'p' } },
+    { options: { ...input.options, orders: true } }
+  ]) {
+    expect(credentialFreeFeed({ ...input, ...change })).toBe(false)
+  }
+})
+
+it('binds a private room grant to the recorded owner post and live seat revision', () => {
+  const h = createOrchestrationRpcHarness()
+  onTestFinished(() => h.cleanup())
+  const { runtime } = h.setup(false)
+  const { store } = runtimeBotGroups(runtime)
+  const bot = makeTestBot({ id: 'lead' })
+  const sessionId = 'bot-group-member-lead'
+  store.put({
+    id: 'room',
+    name: 'Research',
+    hostId: 'local',
+    revision: 1,
+    folder: '/work/project',
+    folderWorkspaceId: 'home',
+    createdAt: 0,
+    members: [
+      { botId: bot.id, sessionId },
+      { botId: 'other', sessionId: 'bot-group-member-other' }
+    ],
+    replyMode: { kind: 'all' }
+  })
+  for (const operationId of ['post', 'unverified', 'report']) {
+    store.append({
+      id: operationId,
+      groupId: 'room',
+      author: { kind: 'owner' },
+      text: 'Review this',
+      createdAt: 1,
+      ...(operationId !== 'unverified' && { localOwnerRevision: 1 }),
+      ...(operationId === 'report' && { fromReports: true }),
+      turns: [
+        { operationId, botId: bot.id, botName: 'Lead', avatar: null, agent: 'codex', sessionId }
+      ]
+    })
+  }
+  expect(ownerPost(runtime, bot, sessionId, 'post')).toBe(true)
+  expect(ownerPost(runtime, bot, sessionId, 'report')).toBe(false)
+  expect(ownerPost(runtime, bot, sessionId, 'unverified')).toBe(false)
+  expect(ownerPost(runtime, bot, sessionId, 'missing')).toBe(false)
+  store.put({ ...store.get('room'), revision: 2 })
+  expect(ownerPost(runtime, bot, sessionId, 'post')).toBe(false)
 })

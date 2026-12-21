@@ -107,6 +107,7 @@ export async function sendBotGroupMessage(
         groupId: group.id,
         ...(input.threadId ? { threadId: input.threadId } : {}),
         author: { kind: 'owner' },
+        ...(options.local && { localOwnerRevision: group.revision }),
         text: input.text,
         ...(input.followUps ? { followUps: input.followUps } : {}),
         ...(images.length > 0 ? { images } : {}),

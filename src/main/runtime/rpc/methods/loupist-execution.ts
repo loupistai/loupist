@@ -35,7 +35,8 @@ export const LOUPIST_EXECUTION_METHODS = [
       ) {
         return updateBotSource(request, ctx, reader && 'bot' in reader ? reader : undefined)
       }
-      const ownerAdd = request.action === 'add' && !ctx.orchestrationCaller
+      const ownerAdd =
+        request.action === 'add' && (!ctx.orchestrationCaller || reader?.direct === true)
       return runInvestmentRequest(request, reader, ownerAdd)
     }
   }),

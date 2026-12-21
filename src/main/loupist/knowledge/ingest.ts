@@ -125,7 +125,7 @@ export function importQueue(
             source: `Import ${digest}`
           }
         })
-        const { state } = await storage.chart(chartScope, payload, 'user', current)
+        const { state } = await storage.chart(chartScope, payload, chat ? 'agent' : 'user', current)
         check()
         requireThat(state, 'unavailable')
         chartChanged?.(state)

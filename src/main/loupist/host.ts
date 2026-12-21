@@ -131,22 +131,41 @@ function bind(
       caller.kind !== 'peer' &&
       botOfHomeWorkspace(ctx.runtime.requireStore().getBots?.() ?? [], caller.workspaceId)
     if ('server' in req) {
+      requireThat(!home && !ctx.signal?.aborted, 'denied')
       const active = lifetime
       const access = await workspaceAccess(
         state,
         `id:${req.workspaceId}`,
         () => active === lifetime && current(),
-        ctx
+        { ...ctx, signal: undefined },
+        true
       )
       const { addWorkspaceMcpServer } = await import('./desktop-mcp')
       return addWorkspaceMcpServer(
         req,
         access,
-        AbortSignal.any([active.signal, ...(ctx.signal ? [ctx.signal] : [])])
+        AbortSignal.any([active.signal, ...(ctx.signal ? [ctx.signal] : [])]),
+        undefined,
+        active.signal
       )
     }
     if ('program' in req) {
-      requireThat(!home, 'Use a project worker for My code.')
+      if (home) {
+        requireThat(
+          req.selector === 'id:@source' && req.program !== 'remove',
+          'Use the linked project for My code.'
+        )
+        const active = lifetime
+        const status = req.program === 'list' || req.program === 'show'
+        const a = await workspaceRoomAccess(
+          state,
+          req.selector,
+          () => active === lifetime && current(),
+          ctx,
+          status ? 'source-lookup' : 'source-update'
+        )
+        return programs.linked(a, req)
+      }
       return programs.request(req, ctx)
     }
     if ('lens' in req || 'verb' in req || 'input' in req) {
@@ -172,7 +191,7 @@ function bind(
       req.selector,
       undefined,
       ctx,
-      read ? 'source-lookup' : 'source-update'
+      read ? 'source-lookup' : req.action === 'propose' ? 'portfolio-draft' : 'source-update'
     )
     return target.dispatch(req, a, ctx)
   })
@@ -221,6 +240,15 @@ function bind(
     })
   })
 
+  ipcMain.handle('loupist:reviewMcp', async (event, id: unknown, workspace: unknown) => {
+    const active = lifetime
+    const valid = () => active === lifetime && current() && trusted(event)
+    requireThat(valid() && typeof id === 'string' && typeof workspace === 'string', 'denied')
+    const { resumeWorkspaceMcpReview } = await import('./desktop-mcp')
+    await resumeWorkspaceMcpReview(id, workspace, valid)
+    state.core.runtime?.notifyMcpServersChanged()
+    return true
+  })
   ipcMain.handle('loupist:lens', async (event, input) => {
     const req = LensParams.parse(input)
     const { a, target } = await resolve(req.selector, event)
@@ -265,7 +293,7 @@ function bind(
     signOut()
     reset()
     remove()
-    ;['control', 'portfolio', 'knowledge', 'lens', 'worldQueue'].forEach((k) =>
+    ;['reviewMcp', 'control', 'portfolio', 'knowledge', 'lens', 'worldQueue'].forEach((k) =>
       ipcMain.removeHandler(`loupist:${k}`)
     )
     try {

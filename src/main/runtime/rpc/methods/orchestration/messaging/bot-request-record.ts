@@ -1,4 +1,5 @@
 // The record this host wrote beside a bot request when it admitted it.
+import type { linkedQuestion } from '../../../../../loupist/private-audience'
 import type { OrchestrationDb } from '../../../../orchestration/db/orchestration-db'
 import type { BotRequestRecord } from '../../../../../bots/bot-request-view'
 import type { Bot } from '../../../../../../shared/bot-types'
@@ -8,7 +9,10 @@ import { runtimeChatHost } from '../../../../../external-conversations/external-
 import type { ActingMail, ActingSender } from './bot-recipient'
 
 /** The record this host wrote for a request; null for mail that isn't one. */
-export function botRequestRecord(db: OrchestrationDb, messageId: string): BotRequestRecord | null {
+export function botRequestRecord(
+  db: OrchestrationDb,
+  messageId: string
+): (BotRequestRecord & { linkedRead?: ReturnType<typeof linkedQuestion> }) | null {
   const request = db.getBotRequest(messageId)
   if (!request) {
     return null
@@ -93,4 +97,14 @@ export function botRequestSender(
     fromBotId: bot?.id ?? null,
     fromBotName: bot?.name ?? null
   }
+}
+
+export function linksOwnQuestion(db: OrchestrationDb, record: BotRequestRecord) {
+  return (
+    record.fromBotId !== null &&
+    record.fromBotId === record.toBotId &&
+    record.purpose === 'handoff' &&
+    record.answersRequest !== undefined &&
+    db.getBotRequest(record.answersRequest)?.purpose === 'question'
+  )
 }

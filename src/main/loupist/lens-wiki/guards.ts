@@ -129,8 +129,10 @@ export function guardEvidence(
           previous.origin === 'external_source' &&
           !!previous.url &&
           canonicalSourceUrl(previous.url) === incomingUrl &&
-          previous.sourceType === item.sourceType &&
-          previous.publisher === item.publisher &&
+          previous.sourceType !== 'wiki' &&
+          previous.sourceType !== 'method' &&
+          (previous.quote === item.quote ||
+            (previous.sourceType === item.sourceType && previous.publisher === item.publisher)) &&
           previous.quote.includes(item.quote) &&
           library.pages.some(
             (page) =>

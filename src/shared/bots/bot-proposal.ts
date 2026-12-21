@@ -194,7 +194,7 @@ export function proposalIdentity({
 }
 
 const INVESTMENT_START =
-  '- Place orders, execute trades, change external accounts or publish outside Loupist. When my owner asks, I can save local research in World and Lens and update Watchlist and Chart within the linked project.'
+  '- Place orders, execute trades, change external accounts or publish outside Loupist. When my owner asks, I can save local research in World and Lens and update Watchlist, Portfolio and Chart within the linked project.'
 
 const READ_ONLY_START =
   '- Change anything (comments, labels, pull requests, posts anywhere but here) until my owner says I can. I start by reading and reporting only.'

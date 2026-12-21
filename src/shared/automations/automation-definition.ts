@@ -99,7 +99,7 @@ export type Automation = {
   overlap?: 'latest'
   runInBackground?: boolean
   retryUnavailable?: boolean
-  requestReceipts?: readonly { key: string; runId: string }[]
+  requestReceipts?: readonly { key: string; runId: string; dedupOnly?: true }[]
   lastRunAt?: number
   missedRunPolicy: AutomationMissedRunPolicy
   missedRunGraceMinutes: number

@@ -7,7 +7,7 @@ import { readHostEntries } from '../mcp-servers/mcp-host-list'
 import { setMainHttpClient } from '../network/http-client'
 import { InvalidArgumentError, type RpcContext } from '../runtime/rpc/core'
 import { MCP_SERVER_METHODS } from '../runtime/rpc/methods/mcp-servers'
-import { addWorkspaceMcpServer } from './desktop-mcp'
+import { addWorkspaceMcpServer, resumeWorkspaceMcpReview } from './desktop-mcp'
 import { runWorkspaceRequest } from './rpc'
 import { drainForRestart, restartBlocked } from './updates/drain'
 
@@ -84,8 +84,15 @@ test('only live desktop consent persists the reviewed argv, limited to this repo
   const add = () =>
     addWorkspaceMcpServer(McpServerRequestAdd.parse(request), access, controller.signal, folder)
   desktop.focused = false
-  await expect(add()).rejects.toThrow()
+  const deferred = await add()
+  if (!('link' in deferred) || !deferred.link) {
+    throw new Error('missing link')
+  }
+  const id = deferred.link.split('/')[1]
+  expect((await readHostEntries(folder)).entries).toEqual([])
   desktop.focused = true
+  await expect(resumeWorkspaceMcpReview(id, 'folder:elsewhere', () => true)).rejects.toThrow()
+  await expect(resumeWorkspaceMcpReview(id, workspaceId, () => false)).rejects.toThrow()
   desktop.answer = async () => ({ response: 0 })
   await expect(add()).rejects.toThrow()
   desktop.answer = async () => {
@@ -95,12 +102,21 @@ test('only live desktop consent persists the reviewed argv, limited to this repo
   await expect(add()).rejects.toThrow()
   expect((await readHostEntries(folder)).entries).toEqual([])
   desktop.answer = async () => ({ response: 1 })
-  const result = await addWorkspaceMcpServer(
+  await expect(resumeWorkspaceMcpReview(id, workspaceId, () => true)).rejects.toThrow()
+  desktop.focused = false
+  const review = await addWorkspaceMcpServer(
     McpServerRequestAdd.parse(request),
     access,
     new AbortController().signal,
     folder
   )
+  if (!('link' in review) || !review.link) {
+    throw new Error('missing link')
+  }
+  desktop.focused = true
+  const validId = review.link.split('/')[1]
+  const result = await resumeWorkspaceMcpReview(validId, workspaceId, () => true)
+  await expect(resumeWorkspaceMcpReview(validId, workspaceId, () => true)).rejects.toThrow()
   expect(result).toEqual({
     id: expect.any(String),
     name: 'research',

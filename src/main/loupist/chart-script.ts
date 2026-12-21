@@ -4,31 +4,16 @@ import { createStudy, patchStudy, type StudyInstance } from '../../shared/chart-
 import { compileScript, createScriptKernel, scriptDiagnostic } from '../../shared/chart-script'
 import type { ScriptRecord, ScriptResult } from '../../shared/chart-script/contracts'
 import { ScriptOriginSchema } from '../../shared/chart-script/schema'
-import type { ChartCommand } from '../../shared/rpc-contract/chart-params'
+import type { ScriptCommand } from './chart-actions'
 import type Database from '../sqlite/sync-database'
 import { view } from './chart-commands'
-import { editable, remapLayout, type Actor } from './chart-layout'
+import { remapLayout, type Actor } from './chart-layout'
 import { previewKey, runTrial } from './chart-script-run'
 import { readScripts, scriptHash, scriptRecord } from './chart-script-store'
 import { requireThat } from './contract'
 
-export type ScriptCommand = Extract<ChartCommand, { action: `script-${string}` }>
 type Edit = Extract<ScriptCommand, { action: 'script-attach' | 'script-revise' }>
 type Result = { script: ScriptResult; state?: ChartState }
-
-export function isScriptCommand(command: ChartCommand): command is ScriptCommand {
-  return command.action.startsWith('script-')
-}
-
-export function isScriptWrite({ action }: ScriptCommand) {
-  return [
-    'script-attach',
-    'script-revise',
-    'script-put',
-    'script-delete',
-    'script-restore'
-  ].includes(action)
-}
 
 function definition(source: string, slug: string, author: Actor): ScriptRecord {
   const { manifest } = compileScript(source)
@@ -48,7 +33,7 @@ function definition(source: string, slug: string, author: Actor): ScriptRecord {
 function revised(study: StudyInstance, prior: StudyInstance, actor: Actor) {
   let next: StudyInstance = {
     ...study,
-    adoptedByUser: actor === 'user',
+    adoptedByUser: actor === 'user' || prior.adoptedByUser,
     author: prior.author,
     visible: prior.visible,
     label: prior.label,
@@ -83,7 +68,10 @@ function editScript(db: Database, scope: string, state: ChartState, c: Edit, act
   const copyId = c.action === 'script-attach' ? c.copyId : undefined
   const prior = c.action === 'script-revise' ? state.studies.find((s) => s.id === c.id) : undefined
   if (c.action === 'script-revise') {
-    editable(prior, actor)
+    requireThat(
+      prior && (actor === 'user' || !state.signalLinks?.some((link) => link.studyId === prior.id)),
+      'Disconnect the chart signal before revising this script.'
+    )
     requireThat(
       prior.origin.kind === 'script' &&
         prior.origin.slug === slug &&
@@ -144,7 +132,7 @@ function editScript(db: Database, scope: string, state: ChartState, c: Edit, act
     record =
       saved?.versionHash === versionHash
         ? saved
-        : (library.write(slug, expectedHash, actor, record) ?? record)
+        : (library.write(slug, expectedHash, actor, record, true) ?? record)
   }
   return {
     state: { ...state, studies, layout: state.layout && remapLayout(state.layout, studies) },
@@ -210,7 +198,7 @@ export function scriptCommand(
       } catch (error) {
         return { script: { ok: false, diagnostic: scriptDiagnostic(error) } }
       }
-      const script = library.write(c.slug, c.expectedHash, actor, draft)
+      const script = library.write(c.slug, c.expectedHash, actor, draft, c.action === 'script-put')
       return { script: { ok: true, script, versionHash: draft.versionHash } }
     }
     case 'script-delete':

@@ -1,3 +1,4 @@
+import { signalClaimed } from '../../shared/automation-signals'
 import type { AutomationSignalTrigger } from '../../shared/automation-signals'
 import type { Bot } from '../../shared/bot-types'
 import type { BotSource } from '../../shared/loupist/bot-rules'
@@ -106,7 +107,7 @@ export function canReceive(
   const rule = boundRule(automation, binding, legacy)
   return rule &&
     automation.enabled &&
-    (!rule.single || !automation.requestReceipts?.length) &&
+    (!rule.single || !signalClaimed(automation)) &&
     (!event.automationId || automation.id === event.automationId) &&
     event.at >= automation.createdAt &&
     rule.topic === event.topic &&
@@ -114,4 +115,20 @@ export function canReceive(
     (event.kind !== 'program' || (rule.topic && rule.digest))
     ? rule
     : undefined
+}
+
+// Only the saved task can opt a brief into drafts. Event text never participates.
+export function savedDraftTask(
+  prompt: string | undefined,
+  action: 'portfolio-draft' | 'lens-check'
+) {
+  return (
+    prompt
+      ?.split(/\r?\n/)
+      .some(
+        (line) =>
+          line.trim() ===
+          (action === 'portfolio-draft' ? 'Allow: portfolio propose' : 'Allow: lens check upsert')
+      ) === true
+  )
 }

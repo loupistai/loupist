@@ -28,7 +28,20 @@ export const botRuleRequest = lazyZodSchema(() => {
       action: z.literal('source-set'),
       choice: z.string().regex(/^[a-f0-9]{16}$/)
     }),
-    z.strictObject({ action: z.literal('reference'), botId: token }),
+    z.strictObject({
+      action: z.literal('reference'),
+      botId: token,
+      reply: z
+        .strictObject({
+          session: token,
+          message: z.string().min(1).max(2048),
+          at: z.int().positive(),
+          url: z.string().min(1).max(2048),
+          operation: token.optional(),
+          room: token.optional()
+        })
+        .optional()
+    }),
     z.strictObject({ ...base, action: z.literal('list') }),
     z.strictObject({
       ...base,

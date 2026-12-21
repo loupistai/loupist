@@ -44,6 +44,10 @@ export function hasSignalTrigger(automation: { on?: readonly { source: string }[
   return automation.on?.some((trigger) => isHostLocalEventSource(trigger.source)) === true
 }
 
+export function signalClaimed(automation: Pick<Automation, 'requestReceipts'>) {
+  return automation.requestReceipts?.some((receipt) => !receipt.dedupOnly) === true
+}
+
 export function validSignalAutomation(
   automation: Automation,
   rule: AutomationSignalTrigger

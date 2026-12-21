@@ -15,7 +15,8 @@ import {
   writeTemplates,
   type Actor
 } from './chart-layout'
-import { isScriptCommand, isScriptWrite, scriptCommand } from './chart-script'
+import { isScriptCommand, isScriptWrite } from './chart-actions'
+import { scriptCommand } from './chart-script'
 import { retainScriptVersions, scriptHash, scriptVersion } from './chart-script-store'
 import { chartStream } from './chart-receipt'
 import { chartTail } from './chart-feed'

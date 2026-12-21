@@ -75,3 +75,24 @@ describe('World extraction envelope', () => {
     ])
   })
 })
+
+it('keeps distinct overlapping names in an asserted clause without borrowing uncertain claims', () => {
+  const article = prepareArticle({
+    action: 'world',
+    verb: 'extract',
+    selector: 'id:fixture',
+    requestId: 'a',
+    input:
+      'Aster supplies Aster Labs, but Cedar may acquire Delta. Aster Labs supplies Aster. Aster Labs supplies Cedar.'
+  })
+  const result = [
+    { sentence: 1, from: 'Aster', to: 'Aster Labs', relation: 'supplies' },
+    { sentence: 1, from: 'Cedar', to: 'Delta', relation: 'acquire' },
+    { sentence: 2, from: 'Aster Labs', to: 'Aster', relation: 'supplies' },
+    { sentence: 3, from: 'Aster Labs', to: 'Aster', relation: 'supplies' }
+  ]
+  expect(articleFacts(JSON.stringify({ result }), article)).toMatchObject([
+    { from: 'Aster', to: 'Aster Labs' },
+    { from: 'Aster Labs', to: 'Aster' }
+  ])
+})
