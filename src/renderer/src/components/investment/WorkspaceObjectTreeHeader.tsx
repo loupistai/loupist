@@ -171,16 +171,6 @@ export function WorkspaceObjectTreeHeader({
               <p className="text-2xs font-medium text-muted-foreground">
                 {t('investment.tree.visibleSections', 'Sidebar sections')}
               </p>
-              {!onOpenWorkspace && (
-                <label className="flex cursor-pointer items-center gap-2">
-                  <Checkbox
-                    size="sm"
-                    checked={!treePrefs.hideSessions}
-                    onCheckedChange={(checked) => setTreePrefs({ hideSessions: checked !== true })}
-                  />
-                  <span>{t('investment.tree.sessions', 'Sessions')}</span>
-                </label>
-              )}
               <label className="flex cursor-pointer items-center gap-2">
                 <Checkbox
                   size="sm"

@@ -4,7 +4,7 @@ import { createNonSecureContextUuid } from '../../../../shared/identifiers/non-s
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
 import { Button } from '../ui/button'
-import { useInvestment, type Context } from './investment-context'
+import { useWorkspaceObjects, type Context } from './investment-context'
 import { useProjectWorkspaceCount } from './investment-bot-project'
 import { viewLabels } from './investment-labels'
 import { useSidebarTreePrefs } from './investment-view-prefs'
@@ -33,8 +33,7 @@ export function WorkspaceObjectTree({
 }): React.JSX.Element {
   const t = useTranslate()
   const locale = useIntlLocale()
-  const model = useInvestment(scope)
-  const { active, sessions, assets } = model
+  const { active, assets, openObject } = useWorkspaceObjects(scope)
   const labels = viewLabels(t)
   const workspaceCount = useProjectWorkspaceCount(
     scope.host === 'local' && !linked?.projectOnly && scope.title !== scope.workspaceName
@@ -47,7 +46,6 @@ export function WorkspaceObjectTree({
   const [treeOpen, setTreeOpen] = useState(true)
   const [treePrefs, setTreePrefs] = useSidebarTreePrefs()
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
-    sessions: true,
     charts: true,
     knowledge: true
   })
@@ -66,7 +64,7 @@ export function WorkspaceObjectTree({
   }
 
   const openRef = (ref: WorkspaceObjectRef, beside = false): void => {
-    onOpen(() => model.openObject(ref, beside ? 'open-beside' : 'focus', { kind: 'user' }))
+    onOpen(() => openObject(ref, beside ? 'open-beside' : 'focus', { kind: 'user' }))
   }
 
   const [lensState, setLensState] = useState<{ workspace: string; count: number }>()
@@ -164,7 +162,6 @@ export function WorkspaceObjectTree({
         ? lensState.count
         : undefined,
     active: linked || automationsActive ? null : active,
-    sessions,
     chartItems,
     assetCount: watch && typeof watch === 'object' ? watch.entries.length : assets.length,
     worldProcessing: worldQueueSize(queue) > 0,
@@ -174,11 +171,10 @@ export function WorkspaceObjectTree({
         : undefined,
     automationsCount: count,
     automationsActive: !linked && automationsActive,
-    hiddenSections: linked ? { ...treePrefs, hideSessions: true } : treePrefs,
+    hiddenSections: treePrefs,
     expandedSections,
     toggleSection,
     openRef,
-    openSession: (sessionId) => onOpen(() => model.returnTo(sessionId)),
     openAutomations: () => onOpen(() => openWorkspaceAutomations())
   })
 

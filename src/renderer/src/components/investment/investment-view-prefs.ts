@@ -32,7 +32,6 @@ export function normalizeWorkspaceTreeHeight(value: unknown): number | null {
 }
 
 export type SidebarTreePrefs = {
-  hideSessions: boolean
   hideCharts: boolean
   hideAutomations: boolean
   treeHeight: number | null
@@ -66,7 +65,6 @@ export const DEFAULT_KNOWLEDGE_PREFS: KnowledgeViewPrefs = {
 }
 
 export const DEFAULT_SIDEBAR_TREE_PREFS: SidebarTreePrefs = {
-  hideSessions: true,
   hideCharts: false,
   hideAutomations: false,
   treeHeight: null

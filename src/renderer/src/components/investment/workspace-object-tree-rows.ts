@@ -3,7 +3,6 @@ import {
   CalendarClock,
   LineChart,
   ListChecks,
-  MessagesSquare,
   Network,
   Telescope,
   Wallet
@@ -11,7 +10,6 @@ import {
 import type { Translate } from '@/i18n/use-translate'
 import { viewLabels } from './investment-labels'
 import type { SidebarTreePrefs } from './investment-view-prefs'
-import type { Session } from './investment-state'
 import {
   defaultChartRef,
   isPortfolioTab,
@@ -58,7 +56,6 @@ export function buildWorkspaceTreeRows(params: {
   scope: Context
   lensCount?: number
   active: { contentType: string; entityId: string } | null | undefined
-  sessions: readonly Session[]
   chartItems: readonly WorkspaceTreeChartItem[]
   assetCount: number
   worldProcessing?: boolean
@@ -69,7 +66,6 @@ export function buildWorkspaceTreeRows(params: {
   expandedSections: Record<string, boolean>
   toggleSection: (key: string) => void
   openRef: (ref: WorkspaceObjectRef, beside?: boolean) => void
-  openSession: (sessionId: string) => void
   openAutomations: () => void
 }): WorkspaceTreeItemRow[] {
   const {
@@ -77,7 +73,6 @@ export function buildWorkspaceTreeRows(params: {
     scope,
     lensCount,
     active,
-    sessions,
     chartItems,
     assetCount,
     knowledgeEntityCount,
@@ -86,7 +81,6 @@ export function buildWorkspaceTreeRows(params: {
     expandedSections,
     toggleSection,
     openRef,
-    openSession,
     openAutomations
   } = params
   const labels = viewLabels(t)
@@ -99,38 +93,6 @@ export function buildWorkspaceTreeRows(params: {
   ]
 
   const rows: WorkspaceTreeItemRow[] = []
-
-  if (!hiddenSections?.hideSessions) {
-    rows.push({
-      id: 'sessions',
-      label: t('investment.tree.sessions', 'Sessions'),
-      icon: MessagesSquare,
-      meta: String(sessions.length),
-      selected: false,
-      expandable: {
-        expanded: expandedSections.sessions,
-        onToggle: () => toggleSection('sessions')
-      },
-      onOpen: () => {
-        if (sessions[0]) {
-          openSession(sessions[0].id)
-        } else {
-          toggleSection('sessions')
-        }
-      }
-    })
-    if (expandedSections.sessions) {
-      for (const session of sessions) {
-        rows.push({
-          id: `session:${session.id}`,
-          label: session.label,
-          icon: MessagesSquare,
-          selected: active?.contentType === 'agent-session' && active.entityId === session.id,
-          onOpen: () => openSession(session.id)
-        })
-      }
-    }
-  }
 
   if (!hiddenSections?.hideCharts) {
     const primaryChartRef = defaultChartRef(t)

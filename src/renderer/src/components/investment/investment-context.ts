@@ -235,12 +235,24 @@ function matches(state: AppState, scope: Context) {
   return !!live && workspaceKey(live) === workspaceKey(scope)
 }
 
-export function useInvestment(scope: Context, tabId?: string) {
+export function useWorkspaceObjects(scope: Context) {
   const book = bookFor(scope)
-  const key = workspaceKey(scope)
-  const workspace = useStore(book, (s) => s.workspaces.get(key) ?? emptyWorkspace)
   const assets = useStore(book, (s) => s.assets)
   const active = useFrontTab()
+  function openObject(
+    ref: WorkspaceObjectRef,
+    intent: WorkspaceObjectIntent = 'focus',
+    origin: WorkspaceObjectOrigin = { kind: 'user' }
+  ): OpenWorkspaceObjectResult {
+    return openWorkspaceObject(scope, ref, intent, origin, (latest) => matches(latest, scope))
+  }
+  return { book, active, assets, openObject }
+}
+
+export function useInvestment(scope: Context, tabId?: string) {
+  const { book, active, assets, openObject } = useWorkspaceObjects(scope)
+  const key = workspaceKey(scope)
+  const workspace = useStore(book, (s) => s.workspaces.get(key) ?? emptyWorkspace)
   const tabs = useAppStoreFields(
     [...workspaceOwnerKeys, 'unifiedTabsByWorktree'],
     useShallow((state) => investmentSessionTabs(state, scope))
@@ -252,13 +264,6 @@ export function useInvestment(scope: Context, tabId?: string) {
       .join(' · ')
   }))
   const actions = workspaceActions(book, scope, tabId)
-  function openObject(
-    ref: WorkspaceObjectRef,
-    intent: WorkspaceObjectIntent = 'focus',
-    origin: WorkspaceObjectOrigin = { kind: 'user' }
-  ): OpenWorkspaceObjectResult {
-    return openWorkspaceObject(scope, ref, intent, origin, (latest) => matches(latest, scope))
-  }
   function open(view: InvestmentView, label: string, beside = false) {
     openObject(
       { kind: view === 'watch' ? 'watchlist' : view, objectId: view, label },
