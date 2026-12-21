@@ -128,7 +128,9 @@ export function studyPlots(chart: Chart, node: HTMLElement) {
         paneId === pricePane && !yAxisId
           ? (chart.getSymbol()?.pricePrecision ?? 2)
           : (precision ?? (volume ? 0 : 2)),
-      shouldFormatBigNumber: volume
+      shouldFormatBigNumber:
+        volume ||
+        ['ADL', 'CHAIKIN_OSC', 'FORCE_INDEX', 'PVT', 'KLINGER'].includes(study.origin.type)
     }
     if (existing) {
       chart.overrideIndicator(options)

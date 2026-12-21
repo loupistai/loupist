@@ -126,7 +126,10 @@ export const ChartParams = lazyZodSchema(() => {
       }),
       z.strictObject({
         action: z.literal('study-update'),
-        averageType: z.enum(averageTypes).optional(),
+        averageType: z
+          .enum([...averageTypes, 'RMA', 'LINREG'])
+          .transform((type) => (type === 'RMA' ? 'SMMA' : type === 'LINREG' ? 'LSMA' : type))
+          .optional(),
         id: label,
         patch,
         layoutRevision,

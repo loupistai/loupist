@@ -114,7 +114,7 @@ export function StudyInputs({
       change={(next) =>
         change(
           { ...draft, params: { ...draft.params, [def.key]: next } },
-          def.type === 'int' || def.type === 'float' || !def.options
+          def.type === 'int' || def.type === 'float' || (def.type === 'string' && !def.options)
         )
       }
     />

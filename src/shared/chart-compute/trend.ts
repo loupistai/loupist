@@ -12,19 +12,25 @@ export function bands(instance: StudyInstance): Calculate {
   } = instance
   const n = Number(p.length)
   const factor = Number(p.multiplier)
-  if (type === 'ENVELOPES' || type === 'LINREG_CHANNEL') {
-    const avg = type === 'ENVELOPES' ? movingAverage(n, p.method) : regression(n)
+  if (type === 'ENVELOPES') {
+    const avg = movingAverage(n, p.method)
+    const pct = Number(p.percent) / 100
+    return ({ source }, commit) => {
+      const basis = avg(source, commit)
+      const width = Math.abs(basis) * pct
+      return { basis, upper: basis + width, lower: basis - width }
+    }
+  }
+  if (type === 'LINREG_CHANNEL') {
+    const avg = regression(n)
     const mean = rolling(n, 'SMA')
     const varianceOf = rolling(n, 'variance')
     return ({ source }, commit) => {
       const basis = avg(source, commit)
-      let width = (Math.abs(basis) * Number(p.percent)) / 100
-      if (type === 'LINREG_CHANNEL') {
-        const variance = varianceOf(source, commit)
-        const explained =
-          n === 1 ? 0 : ((basis - mean(source, commit)) ** 2 * (n + 1)) / (3 * (n - 1))
-        width = factor * Math.sqrt(Math.max(0, variance - explained))
-      }
+      const variance = varianceOf(source, commit)
+      const explained =
+        n === 1 ? 0 : ((basis - mean(source, commit)) ** 2 * (n + 1)) / (3 * (n - 1))
+      const width = factor * Math.sqrt(Math.max(0, variance - explained))
       return { basis, upper: basis + width, lower: basis - width }
     }
   }
