@@ -19,6 +19,7 @@ export function ReadGrants({
   const t = useTranslate()
   const [preview, setPreview] = useState<ReadGrantPreview>()
   const [selection, setSelection] = useState<GrantSelection>()
+  const [retries, retry] = useState(0)
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const request = window.api?.loupist?.investmentGrants
@@ -30,6 +31,7 @@ export function ReadGrants({
         (value) => {
           if (active) {
             setPreview(value)
+            setFailed(false)
           }
         },
         () => {
@@ -42,7 +44,7 @@ export function ReadGrants({
     return () => {
       active = false
     }
-  }, [profileId, request])
+  }, [profileId, request, retries])
   if (!request) {
     return null
   }
@@ -58,9 +60,8 @@ export function ReadGrants({
       setFailed(false)
     } catch {
       setFailed(true)
-    } finally {
-      setBusy(false)
     }
+    setBusy(false)
   }
   const toggle = (id: string, field: 'bots' | 'workspaces') => {
     if (!preview) {
@@ -96,12 +97,18 @@ export function ReadGrants({
               })}
       </p>
       {failed ? (
-        <p role="alert" className="text-destructive">
-          {t(
-            'investment.apps.accessError',
-            'Access denied. Check API permissions and allowed IP addresses.'
-          )}
-        </p>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setSelection(undefined)
+            onReview?.(undefined)
+            retry((n) => n + 1)
+          }}
+        >
+          {t('settings.mcpServers.retry', 'Retry')}
+        </Button>
       ) : null}
       {rows.map((b) => (
         <div key={b.id} className="space-y-1">

@@ -39,7 +39,10 @@ import { SessionMcpTools } from '../../mcp-servers/session-mcp-tools'
 import { setMainHttpClient } from '../../network/http-client'
 import { initOrcaProfilePaths } from '../../orca-profiles/profile-storage-paths'
 import { bindInvestmentAudience } from './index'
-import { addInvestmentApp, registerProfile } from './setup'
+import { asRuntime, asStub } from '../../bots/bot-finished-chat-close.test-fixture'
+import { investmentGrants } from './grants'
+import { privateRecipient, privateAutomation } from './audience'
+import { addInvestmentApp, parseSetup, matchingReadAccount, registerProfile } from './setup'
 
 let root: string
 const home = (botId: string) => ({
@@ -52,14 +55,14 @@ const home = (botId: string) => ({
 const key = 'K'.repeat(40)
 const options = { environment: 'live', orders: false }
 const dart = { provider: 'investment', id: 'dart', fields: { DART_API_KEY: key }, options }
-const post = (url: string, headers?: Record<string, string>) =>
+const post = (url: string, headers?: Record<string, string>, method = 'tools/call') =>
   call(url, {
     headers: { ...headers, 'content-type': 'application/json' },
     body: JSON.stringify({
       jsonrpc: '2.0',
       id: 1,
-      method: 'tools/call',
-      params: { name: 'disclosures', arguments: {} }
+      method,
+      ...(method === 'tools/call' ? { params: { name: 'disclosures', arguments: {} } } : {})
     })
   })
 function http(server: BotToolServer) {
@@ -93,7 +96,7 @@ beforeEach(() => {
   useBotToolCredentialsRoot(join(root, 'creds'))
   installFakeSealingStore()
   bindInvestmentAudience(async (bot, session) =>
-    session === `private-${bot}` ? session : undefined
+    !session ? bot : session === `private-${bot}` ? session : undefined
   )
   setMainHttpClient({
     proxySession: () => null,
@@ -139,6 +142,12 @@ it('reuses one sealed secret with independent project and bot revocation across 
   expect((await post(server.url.split('?')[0]!, server.headers)).status).toBe(403)
   const botTools = await SessionMcpTools.for(botToolRelay, { bot, agent: 'codex' }, { host })
   expect(botTools.servers).toEqual([])
+  const check = await SessionMcpTools.for(botToolRelay, { bot, agent: 'codex' }, { own: [own] })
+  const probe = http(check.servers[0]!)
+  expect((await post(probe.url, probe.headers, 'initialize')).status).toBe(200)
+  expect((await post(probe.url, probe.headers, 'tools/list')).status).toBe(200)
+  expect((await post(probe.url, probe.headers)).status).toBe(403)
+  expect((await post(probe.url.split('?')[0]!, probe.headers, 'tools/list')).status).toBe(403)
   const first = await launch('first')
   expect((await post(server.url, first.headers)).status).not.toBe(200)
   await setMcpServerWorkspaces(profile.id, { later: false, on: [], off: [] })
@@ -257,7 +266,7 @@ it('bot registration defaults to no workspace access and refuses unsealable valu
   await expect(registerProfile(dart)).rejects.toMatchObject({ message: 'INVESTMENT_KEYRING' })
   installFakeSealingStore()
   bindInvestmentAudience(async (bot, session) =>
-    session === `private-${bot}` ? session : undefined
+    !session ? bot : session === `private-${bot}` ? session : undefined
   )
   await addInvestmentApp(home('first'), dart, true)
   const { listMcpServers } = await import('../../mcp-servers/mcp-host-list')
@@ -424,15 +433,13 @@ it('reports remote MCP setup failures without exposing the API key or saving the
 })
 
 it('limits a reviewed rotation to the selected local private reads and rejects stale reviews', async () => {
-  const { investmentGrants, privateRecipient } = await import('./grants')
-  const { parseSetup, matchingReadAccount } = await import('./setup')
   const { makeTestBot } = await import('../../../shared/bots/bot.test-fixture')
   const { botHomeFolder } = await import('../../bots/bot-home')
   const bots = ['first', 'second'].map((id) =>
     makeTestBot({ id, folder: id, agent: 'pi', chatSessionId: `private-${id}` })
   )
   expect(privateRecipient(bots[0], 'private-first')).toBe(true)
-  expect(privateRecipient({ ...bots[0], hostId: 'runtime:other' as never }, 'private-first')).toBe(
+  expect(privateRecipient(asStub({ ...bots[0], hostId: 'runtime:other' }), 'private-first')).toBe(
     false
   )
   expect(privateRecipient({ ...bots[0], telegramMirror: true }, 'private-first')).toBe(false)
@@ -479,12 +486,12 @@ it('limits a reviewed rotation to the selected local private reads and rejects s
     projectGroupId: 'markets'
   }
   const workspace = 'folder:pricing'
-  const store = {
+  const store = asStub<Parameters<typeof investmentGrants>[1]>({
     getBots: () => bots,
     getFolderWorkspace: () => folder,
     getProjectGroups: () => [{ id: 'markets', parentPath: root }]
-  }
-  const runtime = {
+  })
+  const runtime = asRuntime({
     bots: { list: () => bots },
     notifyMcpServersChanged: () => {},
     resolveTerminalWorkspaceLaunchScope: async () => ({
@@ -492,22 +499,12 @@ it('limits a reviewed rotation to the selected local private reads and rejects s
       path: folder.folderPath,
       folderWorkspace: folder
     })
-  }
+  })
   const { resolveWatchOwner } = await import('../watchlist-owner')
-  const { fingerprint } = await resolveWatchOwner(
-    runtime as never,
-    store as never,
-    'id:folder:pricing'
-  )
+  const { fingerprint } = await resolveWatchOwner(runtime, store, 'id:folder:pricing')
   bots[0].investmentSource = { workspace, fingerprint, selectedAt: 1 }
   const run = (apply?: unknown) =>
-    investmentGrants(
-      runtime as never,
-      store as never,
-      { profileId, apply },
-      () => true,
-      new AbortController().signal
-    )
+    investmentGrants(runtime, store, { profileId, apply }, () => true, new AbortController().signal)
   const initial = await run()
   expect(botHomeFolder(bots[0]).startsWith(root)).toBe(true)
   const next = await run({
@@ -532,4 +529,33 @@ it('limits a reviewed rotation to the selected local private reads and rejects s
   )
   expect(links).toEqual([undefined, true])
   expect(JSON.stringify(renewed)).not.toContain('A'.repeat(40))
+})
+
+it('requires a matching nonexternal run and a still-private automation target', async () => {
+  const { makeTestBot } = await import('../../../shared/bots/bot.test-fixture')
+  const bot = makeTestBot()
+  const run = {
+    id: 'r',
+    trigger: 'scheduled',
+    automationId: 'a',
+    chatSessionId: 's',
+    status: 'dispatched'
+  }
+  const allowed = (extra = {}, resultsTo = 'chat') =>
+    privateAutomation(
+      asRuntime({
+        listAutomationRuns: () => [{ ...run, ...extra }],
+        requireStore: () => ({
+          listAutomations: () => [{ id: 'a', bot: { botId: bot.id, resultsTo } }]
+        })
+      }),
+      bot,
+      's',
+      'r'
+    )
+  expect(allowed()).toBe(true)
+  expect(allowed({ status: 'completed' })).toBe(false)
+  expect(allowed({ id: 'new' })).toBe(false)
+  expect(allowed({ trigger: 'event', event: { source: 'webhook' } })).toBe(false)
+  expect(allowed({}, 'channel')).toBe(false)
 })

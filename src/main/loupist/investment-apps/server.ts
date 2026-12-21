@@ -65,7 +65,10 @@ export async function verify(c: Connection, fields: Record<string, string>, sign
   const { protect } = protection(fields)
   if (c.app.kind !== 'builtin') {
     const { external } = await import('./external')
-    await external(c, fields, undefined, signal, protect)
+    const listing = await external(c, fields, undefined, signal, protect)
+    if (!isResponseObject(listing) || !Array.isArray(listing.tools) || !listing.tools.length) {
+      throw new Error('No available read tools')
+    }
     return
   }
   const ctx = context(c, fields, protect, signal)

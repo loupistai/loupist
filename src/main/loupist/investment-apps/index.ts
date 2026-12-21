@@ -43,15 +43,16 @@ for (const app of INVESTMENT_APPS) {
 }
 
 // The normal relay token is shared across a bot's chats. Only this launch can identify its turn.
-const launches = new BoundedMap<string, { botId: string; sessionId: string; credentialId: string }>(
-  { maxEntries: 4096 }
-)
+const launches = new BoundedMap<
+  string,
+  { botId: string; sessionId: string | undefined; credentialId: string; probeUntil?: number }
+>({ maxEntries: 4096 })
 const projects = new BoundedMap<
   string,
   { credentialId: string; agent: string; workspaceKey: string | null | undefined }
 >({ maxEntries: 4096 })
 let privateAudience:
-  | ((botId: string, session: string, calling: boolean) => Promise<string | undefined>)
+  | ((botId: string, session: string | undefined, calling: boolean) => Promise<string | undefined>)
   | undefined
 export function bindInvestmentAudience(check?: typeof privateAudience) {
   privateAudience = check
@@ -116,7 +117,12 @@ export const investmentTools: BotManagedToolProvider = {
       return url
     }
     const key = randomBytes(32).toString('base64url')
-    launches.set(key, { botId, sessionId, credentialId })
+    launches.set(key, {
+      botId,
+      sessionId,
+      credentialId,
+      probeUntil: sessionId ? undefined : Date.now() + 120_000
+    })
     const target = new URL(url)
     target.searchParams.set('launch', key)
     return target.href
@@ -161,31 +167,38 @@ export const investmentTools: BotManagedToolProvider = {
     }
     const key = params.get('launch')
     const entry = key ? launches.get(key) : undefined
-    const session =
-      entry?.botId === call.owner && entry.credentialId === call.credentialId
-        ? entry.sessionId
-        : undefined
     const { serveInvestment } = await import('./server')
     if (call.host) {
       return serveInvestment(call, c)
     }
     const check = privateAudience
-    if (!session || !check) {
+    if (
+      !key ||
+      !entry ||
+      entry.botId !== call.owner ||
+      entry.credentialId !== call.credentialId ||
+      !check
+    ) {
       return new Response(null, { status: 403 })
     }
+    const session = entry.sessionId
     let calling: boolean
     try {
       calling = JSON.parse(call.body?.toString() ?? '{}').method === 'tools/call'
     } catch {
       return new Response(null, { status: 400 })
     }
-    const allowed = () => check(call.owner, session, calling).catch(() => undefined)
+    const active = () =>
+      check === privateAudience &&
+      launches.get(key) === entry &&
+      (session || (!calling && entry.probeUntil && Date.now() < entry.probeUntil))
+    const allowed = () =>
+      active() ? check(call.owner, session, calling).catch(() => undefined) : undefined
     const turn = await allowed()
-    const active = () => check === privateAudience && launches.get(key!) === entry
     if (!turn || !active()) {
       return new Response(null, { status: 403 })
     }
-    const result = await serveInvestment(call, c, session)
+    const result = await serveInvestment(call, c, session, !session)
     return (await allowed()) === turn && active() ? result : new Response(null, { status: 403 })
   }
 }

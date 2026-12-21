@@ -1,12 +1,6 @@
-import { botOfSession } from '../../bots/bot-session-tabs'
-import { readBotTurn } from '../../runtime/rpc/methods/orchestration/messaging/bot-turn-read'
-import { turnActsForOwner } from '../../bots/bot-request-asker'
-import { chatPaneKey } from '../../../shared/agent-session/view/structured-agent-session-projection'
 import { z } from 'zod'
 import type { mainProcessState } from '../../startup/main-process-state'
-import type { Bot } from '../../../shared/bot-types'
-import { isBotGroupMemberSession } from '../../../shared/bots/bot-group'
-import { privateBot } from '../../../shared/loupist/private-bot'
+import { privateRecipient } from './audience'
 import { ManagedApp } from '../../../shared/rpc-contract/bots-tools-params'
 import type { ReadGrantPreview } from '../../../shared/loupist/bridge'
 import {
@@ -15,7 +9,7 @@ import {
   McpServerWorkspacesSchema
 } from '../../../shared/mcp-servers/mcp-servers'
 import { botHomeFolder } from '../../bots/bot-home'
-import { readBotToolServers } from '../../bots/bot-tools-file'
+import { readBotToolsFile, hasInlineHeaders } from '../../bots/bot-tools-snapshot'
 import { newBotToolCredentialId } from '../../bots/bot-tool-credentials'
 import { readBotToolCredentialsReader } from '../../bots/bot-tool-credentials-async'
 import { entryById, storedView, changeHostEntries } from '../../mcp-servers/mcp-host-list'
@@ -25,16 +19,6 @@ import { key, requireThat } from '../contract'
 import { resolveWatchOwner } from '../watchlist-owner'
 import { connections } from './index'
 import { addInvestmentApp, matchingReadAccount, parseSetup, registerProfile } from './setup'
-
-export function privateRecipient(bot: Bot, session?: string) {
-  return (
-    bot.hostId === 'local' &&
-    privateBot(bot) &&
-    !bot.sharedFrom &&
-    !bot.slackMirror &&
-    (!session || !isBotGroupMemberSession(session))
-  )
-}
 
 export async function investmentGrants(
   runtime: OrcaRuntimeService,
@@ -82,8 +66,11 @@ export async function investmentGrants(
                 b.investmentSource?.fingerprint === bot.investmentSource?.fingerprint
             )
         const home = botHomeFolder(bot)
-        const existing = (await readBotToolServers(home)).find((s) => s.name === server.name)
-        const link = existing && 'url' in existing ? existing.credential : undefined
+        const existing = (await readBotToolsFile(home)).servers.find((s) => s.name === server.name)
+        const link =
+          existing && 'url' in existing && !hasInlineHeaders(existing)
+            ? existing.credential
+            : undefined
         const grant =
           link && link.startsWith('investment_link_')
             ? (await readBotToolCredentialsReader(home)).credential(link)
@@ -215,38 +202,4 @@ export async function investmentGrants(
     runtime.notifyMcpServersChanged()
   }
   return investmentGrants(runtime, store, { profileId }, current, signal)
-}
-
-export function investmentAudience(state: typeof mainProcessState, current: () => boolean) {
-  return async (id: string, session: string, calling: boolean) => {
-    const runtime = state.core.runtime
-    const bot = runtime && botOfSession(runtime.bots, session)
-    if (
-      !runtime ||
-      !runtime.bots.enabled() ||
-      !current() ||
-      !bot ||
-      bot.id !== id ||
-      !privateRecipient(bot, session) ||
-      runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(session)) ||
-      runtime.teammateChatTabSessionIds().has(session)
-    ) {
-      return
-    }
-    if (!calling) {
-      return session
-    }
-    const { turn, conversation } = await readBotTurn(runtime, runtime.getOrchestrationDb(), session)
-    if (
-      !conversation &&
-      turnActsForOwner(turn) &&
-      !turn.wokenAt &&
-      !turn.actingOnRequestId &&
-      (turn.automationRun ? turn.privateRunId : turn.typedByPerson) &&
-      current()
-    ) {
-      return turn.turnItemId
-    }
-    return undefined
-  }
 }

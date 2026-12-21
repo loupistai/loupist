@@ -3,6 +3,7 @@ import type { CatalogAsset } from '../../../shared/asset-catalog'
 import type { AssetLookup, NormalizedQuery } from './index'
 import issuers from '../../../../crates/loupist-knowledge/data/global_issuers.v1.json'
 import venues from '../../../../crates/loupist-knowledge/data/venues.json'
+import { parseRetryAfterHeaderMs } from '../../../shared/network/retry-after-header'
 import { readFetchResponseTextWithinLimit } from '../../../shared/network/fetch-response-body'
 import { validIsin } from '../../../shared/loupist/security-identifiers'
 import { marketMic } from './entity-ref'
@@ -68,6 +69,8 @@ export const openFigiPost: OpenFigiTransport = async ({ url, body }, signal) => 
   })
   return {
     status: response.status,
+    retryAfterMs:
+      parseRetryAfterHeaderMs(response.headers.get('retry-after'), 86_400_000) ?? undefined,
     body: await readFetchResponseTextWithinLimit(response, 2_000_000)
   }
 }

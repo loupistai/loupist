@@ -99,10 +99,11 @@ export async function programTarget(workspace: string, p: Definition, approve: b
     ? resolve(cwd, p.command)
     : await hashPath(hash, p, environment().PATH)
   let eligible = !!selected
-  if (selected && !commandPath) {
-    files.add(selected)
-    const head = await readFileHead(selected, 128)
-    eligible = hasNativeExecutableMagic(head)
+  const eligibleRunner = async (path: string) => {
+    const head = await readFileHead(path, 128)
+    if (hasNativeExecutableMagic(head)) {
+      return true
+    }
     if (
       /^tsx$/i.test(basename(p.command)) &&
       /^#!\/usr\/bin\/env node\r?\n/.test(head.toString())
@@ -110,9 +111,14 @@ export async function programTarget(workspace: string, p: Definition, approve: b
       const node = await hashPath(hash, { ...p, command: 'node' }, environment().PATH)
       if (node) {
         files.add(node)
-        eligible = hasNativeExecutableMagic(await readFileHead(node, NATIVE_EXECUTABLE_HEAD_BYTES))
+        return hasNativeExecutableMagic(await readFileHead(node, NATIVE_EXECUTABLE_HEAD_BYTES))
       }
     }
+    return false
+  }
+  if (selected && !commandPath) {
+    files.add(selected)
+    eligible = await eligibleRunner(selected)
   }
   const data = new Set(p.readOnlyData)
   if (data.size) {
@@ -151,7 +157,12 @@ export async function programTarget(workspace: string, p: Definition, approve: b
       requireThat(!target.startsWith('\\\\'), 'invalid_script')
     }
     const info = target && (await stat(target, { bigint: true }))
-    if (data.has(raw)) {
+    if (
+      data.has(raw) ||
+      (data.has(arg) &&
+        raw.startsWith('--allow-read=') &&
+        /^deno(?:\.exe)?$/i.test(basename(p.command)))
+    ) {
       requireThat(
         !command &&
           target === path &&
@@ -191,7 +202,7 @@ export async function programTarget(workspace: string, p: Definition, approve: b
       continue
     }
     if (command) {
-      eligible = hasNativeExecutableMagic(await readFileHead(target, NATIVE_EXECUTABLE_HEAD_BYTES))
+      eligible = await eligibleRunner(target)
     }
     localExecutable ||= command
     files.add(path)
@@ -225,7 +236,9 @@ export async function programTarget(workspace: string, p: Definition, approve: b
           eligible = false
         }
         if (
-          basename(p.command).replace(/\.exe$/i, '') === 'bun' &&
+          basename(p.command)
+            .replace(/\.exe$/i, '')
+            .toLowerCase() === 'bun' &&
           basename(raw) === 'package.json' &&
           invocation?.script
         ) {

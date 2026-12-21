@@ -72,6 +72,13 @@ export function discloseWorldPage(page: WorldPage, desktop: boolean, projectAsOf
       generation: page.generation,
       cursor: page.cursor,
       truncated: page.truncated,
+      nodes: page.nodes,
+      edges: page.edges,
+      canvas: page.canvas,
+      collapsed: page.collapsed,
+      sharedNeighbors: page.sharedNeighbors,
+      sharedRelations: page.sharedRelations,
+      alignedMetrics: page.alignedMetrics,
       hits: page.hits.map(
         ({
           revisionId,
