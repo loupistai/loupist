@@ -244,7 +244,8 @@ export default function ChartStudyPicker({
         </div>
         <CommandList
           key={tab}
-          className="min-w-0 flex-1 max-h-full p-2 scrollbar-sleek-persistent"
+          variant="palette"
+          className="min-w-0 flex-1 max-h-full"
           label={title}
         >
           <CommandEmpty>

@@ -143,8 +143,8 @@ export const ChartStudyLegends = memo(function ChartStudyLegends({
         ) : (
           <Button
             variant="ghost-inset"
-            size="inlineInherit"
-            className="min-w-0 shrink px-1 font-medium"
+            size="xs-tight"
+            className="min-w-0 shrink"
             disabled={busy}
             onClick={() => edit(study)}
           >

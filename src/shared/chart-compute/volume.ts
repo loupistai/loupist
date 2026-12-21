@@ -1,6 +1,6 @@
 import { rolling } from './window'
 import { bucket } from '../chart'
-import type { PlotRow, StudyInstance } from './model'
+import type { PlotRow, StudyInstance, VolumeStudyType } from './model'
 import { average, type Calculate } from './rolling'
 
 type Inputs = StudyInstance['params']
@@ -132,7 +132,7 @@ function volumeIndex(type: 'NVI' | 'PVI' | 'PVT'): Calculate {
   }
 }
 
-export function volumeStudy({ origin: { type }, params: p }: StudyInstance): Calculate {
+export function volumeStudy(type: VolumeStudyType, p: StudyInstance['params']): Calculate {
   const n = Number(p.length)
   switch (type) {
     case 'ADL':
@@ -198,7 +198,5 @@ export function volumeStudy({ origin: { type }, params: p }: StudyInstance): Cal
         return { osc: type === 'VOL_OSC' ? (100 * osc) / base : osc }
       }
     }
-    default:
-      throw new Error('Unknown volume indicator')
   }
 }

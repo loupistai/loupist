@@ -1,5 +1,5 @@
 import { regression } from './averages'
-import type { PlotRow, StudyInstance } from './model'
+import type { PlotRow, StudyInstance, VolatilityType } from './model'
 import { rateOfChange } from './oscillators'
 import { atr, average, trueRange, type Calculate } from './rolling'
 import { lagged, rolling } from './window'
@@ -21,7 +21,7 @@ function squeeze(n: number, bb: number, kc: number): Calculate {
   }
 }
 
-export function volatility({ origin: { type }, params: p }: StudyInstance): Calculate {
+export function volatility(type: VolatilityType, p: StudyInstance['params']): Calculate {
   const n = Number(p.length)
   switch (type) {
     case 'HV': {
@@ -76,7 +76,5 @@ export function volatility({ origin: { type }, params: p }: StudyInstance): Calc
     }
     case 'SQUEEZE':
       return squeeze(n, Number(p.multiplier), Number(p.kc))
-    default:
-      throw new Error('Unknown volatility indicator')
   }
 }

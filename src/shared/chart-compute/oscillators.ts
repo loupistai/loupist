@@ -1,4 +1,4 @@
-import type { PlotRow, StudyInstance } from './model'
+import type { PlotRow, StudyInstance, OscillatorType } from './model'
 import { average, trueRange, type Calculate, type Sample } from './rolling'
 import { lagged, rolling, rollingAggregate, type Series } from './window'
 
@@ -134,7 +134,7 @@ function knowSureThing(p: StudyInstance['params']): Calculate {
   }
 }
 
-export function oscillator({ origin: { type }, params: p }: StudyInstance): Calculate {
+export function oscillator(type: OscillatorType, p: StudyInstance['params']): Calculate {
   const n = Number(p.length)
   const fast = Number(p.fast),
     slow = Number(p.slow)
@@ -219,7 +219,5 @@ export function oscillator({ origin: { type }, params: p }: StudyInstance): Calc
     }
     case 'RVI':
       return vigor(n)
-    default:
-      throw new Error('Unknown oscillator')
   }
 }

@@ -2,7 +2,6 @@ import { useId } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 import {
   averageType,
-  averageTypes,
   changeAverage,
   instanceSpec,
   plotStyle,
@@ -10,6 +9,7 @@ import {
   type InputDef,
   type StudyValue
 } from '../../../../shared/chart-compute'
+import { averageMethod } from '../../../../shared/chart-compute/spec'
 import { Input } from '../ui/input'
 import { Label } from '../ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
@@ -78,7 +78,7 @@ function StudyInput({
         <Input
           id={id}
           variant="code"
-          className={compact ? 'h-8 w-full tabular-nums' : 'h-8 w-40 tabular-nums'}
+          className={compact ? 'h-8 w-full' : 'h-8 w-40'}
           type="number"
           onFocus={(e) => e.currentTarget.select()}
           value={typeof value === 'number' && Number.isFinite(value) ? value : ''}
@@ -169,13 +169,7 @@ export function StudyInputs({
             !draft.params.length2 &&
             !draft.params.length3 && (
               <StudyInput
-                def={{
-                  key: 'method',
-                  type: 'string',
-                  label: 'Method',
-                  default: spec.type,
-                  options: averageTypes
-                }}
+                def={averageMethod}
                 value={spec.type}
                 script={false}
                 change={(value) => {

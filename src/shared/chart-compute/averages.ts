@@ -57,6 +57,9 @@ function kaufman(n: number, p: Inputs): Series {
 }
 
 export function movingAverage(n: number, method: StudyValue, p: Inputs = {}): Series {
+  if (typeof method !== 'string') {
+    throw new Error('Invalid moving average method')
+  }
   switch (method) {
     case 'ALMA':
       return alma(n, p)

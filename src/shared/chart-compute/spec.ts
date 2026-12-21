@@ -1,4 +1,10 @@
-import type { IndicatorSpec, InputDef, PlotDef, StudyPlotStyle } from './model'
+import {
+  averageTypes,
+  type IndicatorSpec,
+  type InputDef,
+  type PlotDef,
+  type StudyPlotStyle
+} from './model'
 
 export const blue = 'chart-2'
 export const amber = 'status-warning'
@@ -42,6 +48,7 @@ export const offset: InputDef = {
 }
 export const seed = choice('seed', 'EMA seed', ['First value', 'SMA'])
 export const smooth = length(0, 'smoothing', 'Smoothing length (0 off)', 0)
+export const averageMethod = choice('method', 'Method', [...averageTypes])
 export const method = choice('method', 'Smoothing', averages)
 const mult = factor(2, 'multiplier', 'Standard deviations')
 export const bands = [length(20), mult, source(), choice('basis', 'Basis', ['SMA', 'EMA'])]

@@ -90,7 +90,7 @@ export function compileStudy(study: StudyInstance): Calculate {
     case 'KST':
     case 'ELDER_RAY':
     case 'RVI':
-      return oscillator(study)
+      return oscillator(study.origin.type, p)
     case 'ADL':
     case 'CHAIKIN_OSC':
     case 'FORCE_INDEX':
@@ -101,7 +101,7 @@ export function compileStudy(study: StudyInstance): Calculate {
     case 'KLINGER':
     case 'VOL_OSC':
     case 'RVOL':
-      return volumeStudy(study)
+      return volumeStudy(study.origin.type, p)
     case 'HV':
     case 'CHOP':
     case 'NATR':
@@ -110,7 +110,7 @@ export function compileStudy(study: StudyInstance): Calculate {
     case 'ULCER':
     case 'CHAIKIN_VOL':
     case 'SQUEEZE':
-      return volatility(study)
+      return volatility(study.origin.type, p)
     case 'ADX':
       return directional(p)
   }
