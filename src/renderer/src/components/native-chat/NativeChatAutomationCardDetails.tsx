@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { cn } from '@/lib/class-names'
 import { useNativeChatViewGuard } from './pane/ownership/native-chat-view-memory'
 import { Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -9,6 +10,10 @@ import { useTranslate } from '@/i18n/use-translate'
 import { formatUiRelativeTime } from '@/i18n/relative-time-format'
 import { openBotAutomation } from '@/components/bots/bot-automation-open'
 import { botErrorMessage } from '@/components/bots/bot-presentation'
+import { openChatObjectDrawer } from '@/components/investment/programs/chat-object-drawer-store'
+import { getAutomationRunStatusLabel } from '@/components/automations/automation-page-parts'
+import { automationRunErrorText } from '@/components/automations/runs/automation-run-error-copy'
+import { AutomationRunStatusDot } from '@/components/automations/runs/AutomationRunStatusDot'
 import { botResultsPlace } from '../../../../shared/automation-bot-target'
 import {
   automationAgentLabel,
@@ -102,10 +107,23 @@ function RecentRuns({
         <li key={run.id}>
           <button
             type="button"
-            className="flex w-full min-w-0 items-baseline justify-between gap-3 rounded-md px-1 py-1 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-1 py-1 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => openBotAutomation(hostId, automationId, run.id)}
           >
-            <span className="min-w-0 truncate text-sm text-foreground">{run.title}</span>
+            <AutomationRunStatusDot status={run.status} />
+            <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+              {run.title}
+              {run.status !== 'completed' ? (
+                <span
+                  className={cn(
+                    'ml-1.5 text-xs',
+                    run.status === 'dispatch_failed' ? 'text-destructive' : 'text-muted-foreground'
+                  )}
+                >
+                  {getAutomationRunStatusLabel(run.status, t)}
+                </span>
+              ) : null}
+            </span>
             <span className="shrink-0 text-xs text-muted-foreground">
               {formatUiRelativeTime(run.createdAt - now)}
             </span>
@@ -158,8 +176,18 @@ function ReadyDetails({
       .catch((error: unknown) => toast.error(botErrorMessage(error)))
       .finally(() => setRunning(false))
   }
+  const latestRun = runs[0]
+  const latestRunError =
+    latestRun?.status === 'dispatch_failed'
+      ? automationRunErrorText(latestRun, automationAgentLabel(automation))
+      : null
   return (
     <>
+      {latestRunError ? (
+        <p role="alert" className="mb-2 text-xs text-destructive [overflow-wrap:anywhere]">
+          {latestRunError}
+        </p>
+      ) : null}
       {/* Runs sit beside the facts, and drop below them once the card is too narrow for two columns. */}
       <div className="grid gap-3 @md:grid-cols-2">
         <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1">
@@ -193,8 +221,11 @@ function ReadyDetails({
           {automation.prompt}
         </p>
       ) : null}
-      <div className="mt-3 flex items-center gap-1.5">
+      <div className="mt-3 flex flex-wrap items-center gap-1.5">
         <Button type="button" variant="outline" size="xs" disabled={running} onClick={runNow}>
+          {running ? (
+            <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden />
+          ) : null}
           {t('components.native-chat.automationSaved.runNow', 'Run now')}
         </Button>
         {onEditInChat ? (
@@ -202,21 +233,43 @@ function ReadyDetails({
             {t('automations.botEvents.editInChat', 'Edit in chat')}
           </Button>
         ) : null}
-        <Switch
-          className="ml-auto"
-          checked={automation.enabled}
-          disabled={saving}
-          onCheckedChange={setEnabled}
-          aria-label={
-            automation.enabled
-              ? t('bots.automations.pause', 'Pause {{name}}', {
-                  name: automation.name
-                })
-              : t('bots.automations.resume', 'Resume {{name}}', {
-                  name: automation.name
-                })
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          onClick={() =>
+            openChatObjectDrawer({
+              kind: 'automation',
+              automationId: automation.id,
+              hostId: getRuntimeTargetHostId(target)
+            })
           }
-        />
+        >
+          {t('components.native-chat.automationSaved.openPanel', 'Details')}
+        </Button>
+        <label className="ml-auto inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span>
+            {automation.enabled
+              ? t('auto.components.automations.AutomationDetail.active', 'Active')
+              : t('auto.components.automations.enablement.paused', 'Paused')}
+          </span>
+          <Switch
+            size="compact"
+            checked={automation.enabled}
+            disabled={saving}
+            pending={saving ? 'saving' : undefined}
+            onCheckedChange={setEnabled}
+            aria-label={
+              automation.enabled
+                ? t('bots.automations.pause', 'Pause {{name}}', {
+                    name: automation.name
+                  })
+                : t('bots.automations.resume', 'Resume {{name}}', {
+                    name: automation.name
+                  })
+            }
+          />
+        </label>
       </div>
     </>
   )
@@ -262,17 +315,6 @@ export function NativeChatAutomationCardDetails({
           onSaved={replace}
           onRan={reload}
         />
-      )}
-      {details.status === 'deleted' ? null : (
-        <Button
-          type="button"
-          variant="link"
-          size="inlineText"
-          className="mt-3"
-          onClick={() => openBotAutomation(getRuntimeTargetHostId(target), automationId, null)}
-        >
-          {t('components.native-chat.automationSaved.openFullPage', 'Open page')}
-        </Button>
       )}
     </div>
   )

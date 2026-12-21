@@ -24833,8 +24833,8 @@
         "loading": "Wird geladen",
         "deleted": "Diese Automatisierung wurde gelöscht",
         "loadFailed": "Diese Automatisierung konnte nicht geladen werden",
-        "openFullPage": "Seite öffnen",
-        "onAgent": "mit {{name}}"
+        "onAgent": "mit {{name}}",
+        "openPanel": "Details"
       },
       "botContext": {
         "soul": "Aktualisierte Seele angewendet",
@@ -36179,7 +36179,18 @@
       "confirmStopped": "Ich habe geprüft, dass der letzte lokale Lauf beendet ist",
       "mutable": "Das Programm oder seine Abhängigkeiten können sich ändern. Prüfe jede Ausführung vor dem Start.",
       "pinned": "Änderungen an dieser Datei erfordern deine Zustimmung. Importierte Dateien können sich weiterhin ändern.",
-      "serverRisk": "Über diese Verbindung kannst du das Programm auf dem Server starten, prüfen und stoppen. Beim Schließen von Loupist wird die Verbindung getrennt, sofern der Hintergrundbetrieb deaktiviert ist. Der Server kann weiterlaufen."
+      "serverRisk": "Über diese Verbindung kannst du das Programm auf dem Server starten, prüfen und stoppen. Beim Schließen von Loupist wird die Verbindung getrennt, sofern der Hintergrundbetrieb deaktiviert ist. Der Server kann weiterlaufen.",
+      "details": "Details",
+      "refreshLogs": "Aktualisieren",
+      "loadingLogs": "Protokolle werden geladen…",
+      "logsFailed": "Protokolle konnten nicht geladen werden.",
+      "closeDrawer": "Schließen",
+      "openInAutomations": "In Automatisierungen öffnen",
+      "drawerDescription": "Steuerung, Ziele und Protokolle dieses Programms ansehen, ohne den Chat zu verlassen.",
+      "approveRestart": "Genehmigen und neu starten",
+      "linkedTargets": "Verknüpfte Ziele",
+      "commandDetails": "Befehl",
+      "confirmModified": "Geänderten Code genehmigen und dieses Programm ausführen?"
     },
     "automations": {
       "scopeLabel": "Automatisierungsbereich",
@@ -36220,7 +36231,9 @@
         }
       },
       "folderRuns": "Mehrere Läufe können dieselben Dateien in diesem Ordner ändern.",
-      "folder": "Ordner"
+      "folder": "Ordner",
+      "label": "Automatisierung",
+      "drawerDescription": "Zeitplan, Ausführungen und Steuerung dieser Automatisierung ansehen, ohne den Chat zu verlassen."
     },
     "lens": {
       "forecasts": {

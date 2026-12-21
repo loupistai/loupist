@@ -2,8 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { toast } from 'sonner'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
-import { installWindowVisibilityInterval } from '@/lib/window-activity/window-visibility-interval'
-import { useAppStore } from '@/store'
 import { createNonSecureContextUuid } from '../../../../../shared/identifiers/non-secure-context-uuid'
 import type { Program } from '../../../../../shared/rpc-contract/program-params'
 import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
@@ -14,18 +12,12 @@ import {
   ProgramStatus,
   ProgramCommand,
   useProgramActions,
-  revealProgramWorkspace,
-  programIsRunning
+  revealProgramWorkspace
 } from './ProgramControls'
-import {
-  ProgramTargetChips,
-  ProgramTargetSummary,
-  ProgramTargets,
-  type ProgramTarget
-} from './ProgramTargets'
+import { ProgramLogsPanel } from './ProgramLogsPanel'
+import { openProgramTarget } from './open-program-target'
+import { ProgramTargetChips, ProgramTargetSummary, ProgramTargets } from './ProgramTargets'
 import { BotRuleButton } from '../BotRuleButton'
-import { resolveInvestmentContextSnapshot } from '../investment-context'
-import { openWorkspaceObject } from '../workspace-object-opener'
 import { labels } from './ProgramForm'
 
 const loadChat = () =>
@@ -48,9 +40,8 @@ export function LocalProgramRow({
   const [expanded, expand] = useState(false)
   const [removing, remove] = useState(false)
   const actions = useProgramActions({ p, workspace })
-  const { busy, control, perform } = actions
+  const { busy, perform } = actions
   const [details, showDetails] = useState(!!selected)
-  const [tail, setTail] = useState('')
   const article = useRef<HTMLElement>(null)
   useEffect(() => {
     if (selected && details) {
@@ -59,74 +50,8 @@ export function LocalProgramRow({
   }, [selected, details])
   const selector = `id:${workspace}`
   const { id, revision, status } = p
-  const running = programIsRunning(p)
   const logs = async () =>
     (await window.api.loupist!.programs({ program: 'logs', selector, id }))[0]?.last?.log ?? ''
-  useEffect(() => {
-    if (!expanded) {
-      return
-    }
-    const request = { cancelled: false, pending: false }
-    const read = async () => {
-      if (request.pending) {
-        return
-      }
-      request.pending = true
-      try {
-        const [current] = await window.api.loupist!.programs({ program: 'logs', selector, id })
-        if (!request.cancelled) {
-          setTail(current.last?.log ?? '')
-        }
-      } catch {
-        if (!request.cancelled) {
-          setTail(words.failed)
-        }
-      }
-      request.pending = false
-    }
-    void read()
-    const stop = running
-      ? installWindowVisibilityInterval({
-          run: () => void read(),
-          intervalMs: 1000,
-          slowWhileUnfocused: true
-        })
-      : undefined
-    return () => {
-      request.cancelled = true
-      stop?.()
-    }
-  }, [expanded, running, selector, id, words.failed, p.last?.started])
-  const openTarget = async ({ kind, id }: ProgramTarget, label: string) => {
-    if (kind === 'chart') {
-      const charts = await window.api.assets!.chart({
-        selector,
-        objectId: 'list',
-        command: { action: 'list' }
-      })
-      const chart = charts.summaries?.find((item) => item.id === id)
-      if (!chart) {
-        toast.error(
-          t('investment.programs.missingChart', 'This chart is no longer saved in the workspace.')
-        )
-        return
-      }
-    }
-    revealProgramWorkspace(workspace)
-    const scope = resolveInvestmentContextSnapshot(useAppStore.getState())
-    if (!scope || scope.workspace !== workspace || scope.host !== 'local') {
-      throw new Error('unavailable')
-    }
-    const result = openWorkspaceObject(
-      scope,
-      { kind, objectId: id, label, viewId: kind === 'portfolio' ? 'selection' : undefined },
-      'focus',
-      { kind: 'user' }
-    )
-    if (result.status === 'rejected') {
-      throw new Error('unavailable')
-    }
-  }
   const ask = async () => {
     const tail = (await logs()).slice(-2000)
     const { beginStructuredAgentLaunchSettlement } = await loadChat()
@@ -222,7 +147,9 @@ export function LocalProgramRow({
               <ProgramTargetChips
                 targets={p.targets}
                 disabled={busy}
-                open={(target, label) => void perform(() => openTarget(target, label))}
+                open={(target, label) =>
+                  void perform(() => openProgramTarget(workspace, target, label, t))
+                }
               />
               {!p.remoteSession && (
                 <BotRuleButton
@@ -250,21 +177,6 @@ export function LocalProgramRow({
               />
             </div>
             <ProgramActionBar p={p} actions={actions}>
-              {running && p.kind === 'daemon' && !p.remoteSession && (
-                <Button size="xs" variant="outline" disabled={busy} onClick={control('restart')}>
-                  {t('investment.programs.restart', 'Restart')}
-                </Button>
-              )}
-              {p.kind === 'scheduled' && (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={busy || running}
-                  onClick={control('run')}
-                >
-                  {t('investment.programs.run', 'Run now')}
-                </Button>
-              )}
               <Button size="xs" variant="ghost" disabled={busy} onClick={() => void perform(ask)}>
                 {t('investment.programs.ask', 'Ask agent')}
               </Button>
@@ -305,11 +217,7 @@ export function LocalProgramRow({
                 </Button>
               )}
             </ProgramActionBar>
-            {expanded && (
-              <pre className="scrollbar-sleek max-h-56 overflow-auto whitespace-pre-wrap rounded-md border border-border/60 bg-muted/50 p-2.5 font-mono text-xs [overflow-wrap:anywhere]">
-                {tail || t('investment.programs.emptyLog', 'No output yet')}
-              </pre>
-            )}
+            {expanded && <ProgramLogsPanel selector={selector} program={p} enabled={expanded} />}
           </div>
         </CollapsibleContent>
       </Collapsible>

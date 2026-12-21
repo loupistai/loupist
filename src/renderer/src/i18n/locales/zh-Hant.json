@@ -24833,8 +24833,8 @@
         "loading": "載入中",
         "deleted": "此自動化已刪除",
         "loadFailed": "無法讀取此自動化",
-        "openFullPage": "開啟頁面",
-        "onAgent": "由 {{name}} 執行"
+        "onAgent": "由 {{name}} 執行",
+        "openPanel": "詳細資訊"
       },
       "botContext": {
         "soul": "已套用更新後的靈魂",
@@ -36179,7 +36179,18 @@
       "confirmStopped": "我已確認上一次本地執行已停止",
       "mutable": "程式或其依賴項可能會變更。每次執行前請先檢查。",
       "pinned": "此檔案變更後需重新批准。匯入的檔案仍可能發生變化。",
-      "serverRisk": "此連線可啟動、檢查和停止伺服器上的程式。關閉 Loupist 時會斷開連線，除非已啟用後臺執行。伺服器可能會繼續執行。"
+      "serverRisk": "此連線可啟動、檢查和停止伺服器上的程式。關閉 Loupist 時會斷開連線，除非已啟用後臺執行。伺服器可能會繼續執行。",
+      "details": "詳細資訊",
+      "refreshLogs": "重新整理",
+      "loadingLogs": "正在載入日誌…",
+      "logsFailed": "無法載入日誌。",
+      "closeDrawer": "關閉",
+      "openInAutomations": "在自動化中開啟",
+      "drawerDescription": "無須離開對話即可檢視此程式的控制項、關聯目標與日誌。",
+      "approveRestart": "核准並重新啟動",
+      "linkedTargets": "關聯目標",
+      "commandDetails": "指令",
+      "confirmModified": "是否核准變更後的程式碼並執行此程式？"
     },
     "automations": {
       "scopeLabel": "自動化範圍",
@@ -36220,7 +36231,9 @@
         }
       },
       "folderRuns": "不同的執行可能會更改此資料夾中的同一檔案。",
-      "folder": "資料夾"
+      "folder": "資料夾",
+      "label": "自動化",
+      "drawerDescription": "無須離開對話即可檢視此自動化的排程、執行紀錄與控制項。"
     },
     "lens": {
       "forecasts": {

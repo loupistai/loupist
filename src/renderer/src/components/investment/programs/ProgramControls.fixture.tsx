@@ -38,6 +38,10 @@ export const draft = defineFixture({
   width: 342,
   render: () => card({ ...example, status: 'stopped' })
 })
+export const modified = defineFixture({
+  width: 640,
+  render: () => card({ ...example, status: 'modified' })
+})
 export const server = defineFixture({
   width: 390,
   render: () =>

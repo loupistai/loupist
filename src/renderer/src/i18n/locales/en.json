@@ -203,7 +203,18 @@
       "writerBusy": "A connected program is already updating this chart or account. Stop it before switching.",
       "outputRisk": "These limits apply to data received through this connection. The program still has your operating system permissions.",
       "confirmStopped": "I verified the previous local run stopped",
-      "serverRisk": "This connection can start, check and stop the program on the server. Closing Loupist disconnects it unless background operation is enabled. The server may keep running."
+      "serverRisk": "This connection can start, check and stop the program on the server. Closing Loupist disconnects it unless background operation is enabled. The server may keep running.",
+      "details": "Details",
+      "refreshLogs": "Refresh",
+      "loadingLogs": "Loading logs…",
+      "logsFailed": "Could not load logs.",
+      "closeDrawer": "Close",
+      "openInAutomations": "Open in Automations",
+      "drawerDescription": "Inspect controls, targets and logs for this program without leaving chat.",
+      "approveRestart": "Approve & restart",
+      "linkedTargets": "Linked targets",
+      "commandDetails": "Command",
+      "confirmModified": "Approve the changed code and run this program?"
     },
     "version": "v{{number}}",
     "watch": "Watchlist",
@@ -910,7 +921,9 @@
         }
       },
       "folderRuns": "Separate runs can change the same files in this folder.",
-      "folder": "Folder"
+      "folder": "Folder",
+      "label": "Automation",
+      "drawerDescription": "Inspect schedule, runs and controls for this automation without leaving chat."
     },
     "watchMissing": "This item is no longer on the watchlist.",
     "watchInvalidQuery": "Enter up to 256 characters without control or invisible formatting characters.",
@@ -25640,8 +25653,8 @@
         "loading": "Loading",
         "deleted": "This automation was deleted",
         "loadFailed": "Couldn’t read this automation",
-        "openFullPage": "Open page",
-        "onAgent": "on {{name}}"
+        "onAgent": "on {{name}}",
+        "openPanel": "Details"
       },
       "botContext": {
         "soul": "Updated soul applied",

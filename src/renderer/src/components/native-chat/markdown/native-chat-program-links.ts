@@ -6,7 +6,7 @@ import { commentMarkdownParsePlugins } from '../../../../../shared/comment-markd
 
 const parser = unified().use(remarkParse).use(commentMarkdownParsePlugins)
 
-export function linkedProgramIds(markdown: string): string[] {
+function linkedObjectIds(markdown: string, kind: 'programs' | 'automations'): string[] {
   const definitions = new Map<string, string>()
   const links: (Link | LinkReference)[] = []
   function visit(node: Root | RootContent, excluded = false) {
@@ -32,9 +32,17 @@ export function linkedProgramIds(markdown: string): string[] {
   for (const node of links) {
     const url = node.type === 'link' ? node.url : definitions.get(node.identifier.toUpperCase())
     const link = url ? parseLoupistObjectLink(url) : null
-    if (link?.kind === 'programs' && link.id) {
+    if (link?.kind === kind && link.id) {
       ids.add(link.id)
     }
   }
   return [...ids]
+}
+
+export function linkedProgramIds(markdown: string): string[] {
+  return linkedObjectIds(markdown, 'programs')
+}
+
+export function linkedAutomationIds(markdown: string): string[] {
+  return linkedObjectIds(markdown, 'automations')
 }

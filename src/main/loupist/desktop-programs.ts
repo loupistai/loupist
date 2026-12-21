@@ -71,10 +71,15 @@ export function desktopPrograms(
                   'investment.programs.confirmAutoStart',
                   'Allow this code to start whenever Loupist launches?'
                 )
-              : translateMain(
-                  'investment.programs.confirmCommand',
-                  'Allow this program to run even if its dependencies change?'
-                ),
+              : p.status === 'modified'
+                ? translateMain(
+                    'investment.programs.confirmModified',
+                    'Approve the changed code and run this program?'
+                  )
+                : translateMain(
+                    'investment.programs.confirmCommand',
+                    'Allow this program to run even if its dependencies change?'
+                  ),
           buttons: [
             translateMain('investment.programs.cancelRun', 'Cancel'),
             translateMain('investment.programs.allowRun', 'Approve')

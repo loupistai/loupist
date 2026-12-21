@@ -26,6 +26,7 @@ import { WslMoveDialogHost } from '../components/wsl-move/WslMoveDialog'
 import { AgentCliUpdateFailedDialogHost } from '../components/agent-cli-update/AgentCliUpdateFailedDialogHost'
 import { OrcaYamlTrustDialogHost } from '../components/sidebar/workspace-creation/hook-trust/OrcaYamlTrustDialogHost'
 import { MacosUpdateRequirementHost } from '../components/macos-update-requirement/MacosUpdateRequirementHost'
+import { ChatObjectDrawerHost } from '../components/investment/programs/ChatObjectDrawerHost'
 import { shouldRenderPetOverlay } from '../components/pet/pet-overlay-visibility'
 import {
   isSecondaryAppWindow,
@@ -380,6 +381,9 @@ export const AppRootSurfaces = memo(function AppRootSurfaces({
       {/* Its live terminal requires the link-routing preference context. */}
       <OverlayBoundary boundaryId="overlay.skill-freshness-update-dialog">
         <SkillFreshnessUpdateDialogHost />
+      </OverlayBoundary>
+      <OverlayBoundary boundaryId="overlay.chat-object-drawer" resetKey={activeView}>
+        <ChatObjectDrawerHost />
       </OverlayBoundary>
       {remoteServerUpdateDialogOpen && (
         <Suspense fallback={null}>

@@ -24860,8 +24860,8 @@
         "loading": "Yükleniyor",
         "deleted": "Bu otomasyon silindi",
         "loadFailed": "Bu otomasyon okunamadı",
-        "openFullPage": "Sayfayı aç",
-        "onAgent": "{{name}} üzerinde"
+        "onAgent": "{{name}} üzerinde",
+        "openPanel": "Ayrıntılar"
       },
       "usageLimitActions": {
         "handOff": "Ajana devret",
@@ -36179,7 +36179,18 @@
       "confirmStopped": "Önceki yerel çalıştırmanın durduğunu doğruladım",
       "mutable": "Program veya bağımlılıkları değişebilir. Her çalıştırmadan önce gözden geçirin.",
       "pinned": "Bu dosyadaki değişiklikler için onayınız gerekir. İçe aktarılan dosyalar yine de değişebilir.",
-      "serverRisk": "Bu bağlantıyla sunucudaki programı başlatabilir, denetleyebilir ve durdurabilirsiniz. Arka planda çalışma etkin değilse Loupist kapatıldığında bağlantı kesilir. Sunucu çalışmaya devam edebilir."
+      "serverRisk": "Bu bağlantıyla sunucudaki programı başlatabilir, denetleyebilir ve durdurabilirsiniz. Arka planda çalışma etkin değilse Loupist kapatıldığında bağlantı kesilir. Sunucu çalışmaya devam edebilir.",
+      "details": "Ayrıntılar",
+      "refreshLogs": "Yenile",
+      "loadingLogs": "Günlükler yükleniyor…",
+      "logsFailed": "Günlükler yüklenemedi.",
+      "closeDrawer": "Kapat",
+      "openInAutomations": "Otomasyonlarda aç",
+      "drawerDescription": "Sohbetten ayrılmadan bu programın denetimlerini, hedeflerini ve günlüklerini inceleyin.",
+      "approveRestart": "Onayla ve yeniden başlat",
+      "linkedTargets": "Bağlı hedefler",
+      "commandDetails": "Komut",
+      "confirmModified": "Değiştirilen kodu onaylayıp bu programı çalıştırmak istiyor musunuz?"
     },
     "automations": {
       "scopeLabel": "Otomasyon kapsamı",
@@ -36220,7 +36231,9 @@
         }
       },
       "folderRuns": "Ayrı çalıştırmalar bu klasördeki aynı dosyaları değiştirebilir.",
-      "folder": "Klasör"
+      "folder": "Klasör",
+      "label": "Otomasyon",
+      "drawerDescription": "Sohbetten ayrılmadan bu otomasyonun zamanlamasını, çalıştırmalarını ve denetimlerini inceleyin."
     },
     "lens": {
       "forecasts": {

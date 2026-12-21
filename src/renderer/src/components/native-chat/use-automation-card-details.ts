@@ -21,17 +21,22 @@ export type AutomationCardDetails =
 export function useAutomationCardDetails(
   /** The chat's host; null for this computer. */
   environmentId: string | null,
-  automationId: string
+  automationId: string,
+  limit = AUTOMATION_CARD_RECENT_RUNS
 ): {
   details: AutomationCardDetails
-  reload: () => void
+  reload: () => Promise<void>
   replace: (next: Automation) => void
 } {
   const [details, setDetails] = useState<AutomationCardDetails>({
     status: 'loading'
   })
   const reads = useRef(0)
+  const active = useRef(true)
   const load = useCallback(async (): Promise<void> => {
+    if (!active.current) {
+      return
+    }
     // Only the latest read lands, so a slow earlier one cannot overwrite it.
     const read = ++reads.current
     const target: AutomationHostTarget =
@@ -39,35 +44,47 @@ export function useAutomationCardDetails(
     try {
       const [automation, runs] = await Promise.all([
         showAutomationForTarget(target, automationId),
-        listRecentAutomationRunsForTarget(target, automationId, AUTOMATION_CARD_RECENT_RUNS)
+        listRecentAutomationRunsForTarget(target, automationId, limit)
       ])
-      if (read === reads.current) {
+      if (active.current && read === reads.current) {
         setDetails({ status: 'ready', automation, runs })
       }
     } catch (error) {
-      if (read === reads.current) {
+      if (active.current && read === reads.current) {
         setDetails({
           status: isAutomationNotFoundError(error) ? 'deleted' : 'error'
         })
       }
     }
-  }, [automationId, environmentId])
+  }, [automationId, environmentId, limit])
 
   useEffect(() => {
+    active.current = true
     void load()
     const reload = (): void => void load()
     window.addEventListener(AUTOMATIONS_CHANGED_EVENT, reload)
     return () => {
+      active.current = false
       window.removeEventListener(AUTOMATIONS_CHANGED_EVENT, reload)
       // Nothing lands after the card closes.
       reads.current += 1
     }
   }, [load])
 
-  const replace = useCallback((next: Automation) => {
-    setDetails((current) =>
-      current.status === 'ready' ? { ...current, automation: next } : current
-    )
-  }, [])
-  return { details, reload: () => void load(), replace }
+  const replace = useCallback(
+    (next: Automation) => {
+      if (!active.current || next.id !== automationId) {
+        return
+      }
+      setDetails((current) =>
+        current.status === 'ready' &&
+        current.automation.id === next.id &&
+        next.updatedAt >= current.automation.updatedAt
+          ? { ...current, automation: next }
+          : current
+      )
+    },
+    [automationId]
+  )
+  return { details, reload: load, replace }
 }

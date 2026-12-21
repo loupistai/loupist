@@ -22,6 +22,7 @@ import { investmentSessionTabs, matchesWorkspaceHost } from './investment-sessio
 import { openWorkspaceObject } from './workspace-object-opener'
 import { defaultChartRef, type WorkspaceObjectRef } from './workspace-object-ref'
 import { openWorkspaceAutomations } from '../automations/open-workspace-automations'
+import { openInlineObjectLinkDrawer } from './programs/chat-object-drawer-store'
 
 type Source = {
   worktreeId: string
@@ -238,6 +239,9 @@ function routeObject(
   runtimeEnvironmentId: string | null,
   sourceGroupId?: string
 ) {
+  if (openInlineObjectLinkDrawer(link, scope)) {
+    return true
+  }
   let ref: WorkspaceObjectRef
   switch (link.kind) {
     case 'mcp-review':

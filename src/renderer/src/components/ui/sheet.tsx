@@ -29,20 +29,33 @@ function SheetPortal({ container, ...props }: React.ComponentProps<typeof SheetP
   return <SheetPrimitive.Portal data-slot="sheet-portal" container={portalContainer} {...props} />
 }
 
+const sheetOverlayVariants = cva(
+  'fixed inset-0 z-50 motion-safe:data-[state=closed]:animate-out data-[state=closed]:fade-out-0 motion-safe:data-[state=open]:animate-in data-[state=open]:fade-in-0',
+  {
+    variants: {
+      tone: {
+        default: 'bg-black/55',
+        subtle: 'bg-foreground/15'
+      }
+    },
+    defaultVariants: {
+      tone: 'default'
+    }
+  }
+)
+
 function SheetOverlay({
   className,
   style,
+  tone,
   ...props
-}: React.ComponentProps<typeof SheetPrimitive.Overlay>) {
+}: React.ComponentProps<typeof SheetPrimitive.Overlay> &
+  VariantProps<typeof sheetOverlayVariants>) {
   const insidePopover = useInsidePopover()
   return (
     <SheetPrimitive.Overlay
       data-slot="sheet-overlay"
-      className={cn(
-        'fixed inset-0 z-50 bg-black/55 motion-safe:data-[state=closed]:animate-out data-[state=closed]:fade-out-0 motion-safe:data-[state=open]:animate-in data-[state=open]:fade-in-0',
-        insidePopover && 'z-[65]',
-        className
-      )}
+      className={cn(sheetOverlayVariants({ tone }), insidePopover && 'z-[65]', className)}
       // Disable native dragging: the titlebar hit-test ignores z-index and would drag the window instead of activating sheet controls.
       style={{ ...style, WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       {...props}
@@ -77,6 +90,7 @@ function SheetContent({
   showCloseButton = true,
   overlayClassName,
   overlayStyle,
+  overlayTone = 'default',
   style,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> &
@@ -84,6 +98,7 @@ function SheetContent({
     showCloseButton?: boolean
     overlayClassName?: string
     overlayStyle?: React.CSSProperties
+    overlayTone?: VariantProps<typeof sheetOverlayVariants>['tone']
   }) {
   const t = useTranslate()
   const insidePopover = useInsidePopover()
@@ -95,7 +110,7 @@ function SheetContent({
   const contentRef = useComposedRefs(focusScopeRef, initialFocusRingRef)
   return (
     <SheetPortal>
-      <SheetOverlay className={overlayClassName} style={overlayStyle} />
+      <SheetOverlay tone={overlayTone} className={overlayClassName} style={overlayStyle} />
       <OverlayFocusScope value={scope}>
         <SheetPrimitive.Content
           data-slot="sheet-content"
