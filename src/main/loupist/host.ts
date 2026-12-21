@@ -21,7 +21,7 @@ import { bindChatKnowledge } from './desktop-chat-knowledge'
 import { clearLensInstruction } from './context/lens-instruction'
 import { control, focused, notify, worldQueueControl } from './desktop-controls'
 import { worldProcessor } from './knowledge/desktop-processor'
-import { onKnowledgeCommit } from './world/publisher'
+import { watchRoomCommits } from './desktop-knowledge-events'
 import { bindDesktopCharts } from './desktop-charts'
 import { desktopPrograms } from './desktop-programs'
 import { registerBotRules } from './desktop-bot-rules'
@@ -209,31 +209,7 @@ function bind(
     return target.dispatch(req, a, ctx)
   })
 
-  const uncommit = onKnowledgeCommit((scope, cause) => {
-    if (scope.kind !== 'project') {
-      return
-    }
-    let refresh: Promise<boolean> | undefined
-    if (cause) {
-      const source = Array.from(rooms.values()).find(
-        (r) => r.current() && r.worldOwner === scope.owner && r.workspace === scope.workspace
-      )
-      refresh = source?.refreshChecks(cause).catch(() => false)
-    }
-    for (const target of rooms.values()) {
-      if (target.current() && target.worldOwner === scope.owner) {
-        const { workspace } = target
-        notify({ workspace, domain: 'knowledge' })
-        refresh ??= target.refreshChecks().catch(() => false)
-        void refresh.then((alert) => {
-          if (alert && target.current()) {
-            notify({ workspace, domain: 'knowledge', lensAlert: true })
-          }
-        })
-      }
-    }
-  })
-
+  const uncommit = watchRoomCommits(rooms)
   const unsubscribeQueue = worldProcessor.onQueueChanged((owner) => {
     for (const target of rooms.values()) {
       if (target.worldOwner === owner && target.current()) {

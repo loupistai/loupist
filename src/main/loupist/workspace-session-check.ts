@@ -84,11 +84,14 @@ export async function workspaceSessionCheck(
   const coordinator = run && currentRunCoordinatorOrcaSessionId(run)
   const principal = coordinator && botOfSession(runtime.bots, coordinator)
   const source = principal && principal.investmentSource
+  const started = initial?.dispatched_at?.startsWith(`${initial.created_at}.`)
+    ? initial.dispatched_at
+    : initial?.created_at
   const binding =
     source &&
     initial &&
     source.workspace === workspace &&
-    (dispatchCompletionEpoch(initial.created_at) ?? -1) >= source.selectedAt
+    (dispatchCompletionEpoch(started) ?? -1) >= source.selectedAt
       ? await savedSourceBinding(runtime, principal).catch(() => undefined)
       : undefined
   const liveAtStart = liveOwner()

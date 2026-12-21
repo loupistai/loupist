@@ -6,8 +6,7 @@ import type {
 } from '../../shared/rpc-contract/loupist-params'
 import { requireThat } from './contract'
 import { enqueueArticle } from './knowledge/chat-extraction'
-import { workspaceKnowledgeClient } from './desktop-knowledge-graph'
-import { authorized, onKnowledgeCommit } from './world/publisher'
+import { watchWorldContent } from './desktop-knowledge-events'
 import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import type { RpcContext } from '../runtime/rpc/core'
 import type { mainProcessState } from '../startup/main-process-state'
@@ -57,43 +56,11 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
       return host ? host.deps.store.getConversation(sessionId) !== undefined : true
     }
   })
-  const worldContentCache = new Map<string, { owner: string; scope: string; value?: boolean }>()
+  const content = watchWorldContent()
   const active = new Map<AbortController, () => boolean>()
-
-  const invalidateContent = (workspace?: string) => {
-    if (workspace) {
-      worldContentCache.delete(workspace)
-    } else {
-      worldContentCache.clear()
-    }
-  }
 
   const checkAccess = (event?: IpcMainInvokeEvent) =>
     !signal().aborted && current() && (!event || trusted(event))
-
-  async function hasWorldContent(a: Access, liveSignal: AbortSignal): Promise<boolean> {
-    const cached = worldContentCache.get(a.workspace)
-    if (cached?.scope === a.scope && cached.value !== undefined) {
-      return cached.value
-    }
-    if (!workspaceKnowledgeClient()) {
-      return false
-    }
-    const entry = { owner: JSON.stringify(['project', a.projectId]), scope: a.scope }
-    worldContentCache.set(a.workspace, entry)
-    const has = await desktopReader(a, liveSignal)('world', async (context) => {
-      const { revisions } = await authorized(
-        context,
-        { scope: context.scope, purpose: 'editor', passive: true },
-        context.signal
-      )
-      return revisions.some((row) => row.available && row.current)
-    })
-    if (worldContentCache.get(a.workspace) === entry) {
-      worldContentCache.set(a.workspace, { ...entry, value: has })
-    }
-    return has
-  }
 
   const unregisterPort = registerChatKnowledgeSettingsPort({
     isEnabled: (workspaceId, sessionId) =>
@@ -111,17 +78,9 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
         } catch {
           // An unreadable wiki must not hide available World records.
         }
-        return await hasWorldContent(a, liveSignal)
+        return await content.hasWorldContent(a, liveSignal)
       } catch {
         return false
-      }
-    }
-  })
-
-  const uncommit = onKnowledgeCommit(({ owner }) => {
-    for (const [workspace, cached] of worldContentCache) {
-      if (cached.owner === owner) {
-        invalidateContent(workspace)
       }
     }
   })
@@ -307,16 +266,15 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
       }
       return enabled
     },
-    invalidateContent,
+    invalidateContent: content.invalidateContent,
     dispose: () => {
       clearLensInstruction()
-      uncommit()
+      content.dispose()
       unregisterPort()
       for (const stop of active.keys()) {
         stop.abort()
       }
       active.clear()
-      worldContentCache.clear()
       store.invalidate()
       ipcMain.removeHandler('loupist:chatKnowledge')
     }
