@@ -650,6 +650,7 @@
 6 src/main/kimi/hook-service.ts
 8 src/main/kiro/hook-service.ts
 5 src/main/kiro/standalone-hooks.ts
+1 src/main/loupist/updates/restart.ts # one-shot armUpdateInstallExitWatchdog after committed macOS update quit, synchronous end record only on forced exit
 6 src/main/macos-permissions/macos-tcc-prompt-notice.ts
 7 src/main/managed-data-accounts/credential-capture.ts
 1 src/main/managed-data-accounts/profile-removal.ts

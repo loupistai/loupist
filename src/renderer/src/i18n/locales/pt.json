@@ -36345,7 +36345,7 @@
       "openServers": "Abrir configurações do servidor"
     },
     "updates": {
-      "deferred": "A reinicialização foi pausada. Conclua as tarefas em andamento e salve seu trabalho antes de tentar novamente.",
+      "deferred": "Reinicialização pausada. Salve seu trabalho, conclua as tarefas em andamento e feche as outras janelas do Loupist antes de tentar de novo.",
       "uncertain": "O Loupist não conseguiu confirmar a atualização. Ela pode ser instalada quando você sair. Salve seu trabalho primeiro.",
       "show": "Mostrar atualização",
       "unsigned": "O instalador do Windows não tem assinatura. Antes de executá-lo, compare a soma de verificação SHA-256 com SHA256SUMS no GitHub. A correspondência verifica o arquivo, mas não confirma quem o publicou.",
@@ -36368,7 +36368,7 @@
       "saveFailed": "Não foi possível salvar sua preferência de atualização. Tente de novo.",
       "frequency": "Verifica o GitHub ao iniciar e a cada 4 horas. Os downloads são sempre manuais.",
       "snoozed": "Esta versão ficará oculta por 24 horas. Versões mais recentes ainda poderão aparecer.",
-      "waitingDetail": "Salve seu trabalho. Escolha Mais tarde para cancelar o reinício e guardar a atualização para outra hora.",
+      "waitingDetail": "Verifique as automações em execução e as solicitações pendentes. Escolha Mais tarde para cancelar. Após cinco minutos, será preciso confirmar a reinicialização novamente.",
       "waiting": "O Loupist será reiniciado quando o trabalho em andamento terminar.",
       "pausedVersion": "A atualização {{version}} foi pausada para manter seu trabalho em execução."
     },

@@ -7,6 +7,7 @@ import { launch, programTarget } from './program-process'
 import type { LoadPrograms } from './program-approval'
 import { managedServer, type ProgramSession } from './program-connection'
 import { programEvents } from './program-events'
+import { draining } from './updates/drain'
 
 export type Active = {
   owner: Owner
@@ -68,6 +69,7 @@ export async function launchVerified(
     item.id,
     entry.digest,
     () =>
+      !draining() &&
       current() &&
       !entry.stopping &&
       entry.item.status !== 'modified' &&
@@ -77,9 +79,13 @@ export async function launchVerified(
   let pending: unknown[] | undefined = []
   const spawn = async () => {
     const final = await programTarget(owner.cwd, item, true)
-    requireThat(current() && final.cwd === cwd && entry.digest === final.digest, 'stale')
+    requireThat(
+      !draining() && current() && final.cwd === cwd && entry.digest === final.digest,
+      'stale'
+    )
     if (session && item.connection?.writes && item.recovery !== 'unconfirmed') {
       requireThat(owner.writes, 'denied')
+      // admitWork fences new packets. The drain must not revoke a write already admitted.
       session.data = owner.writes(
         item.connection.writes,
         () => current() && !entry.stopping && entry.item.status !== 'modified' && !!entry.child
@@ -112,7 +118,7 @@ export async function launchVerified(
     void child.done.catch(() => {})
     requireThat(child.pid, 'launch_failed')
     await markLaunch(load, owner, item, child.pid, runOnceDigest)
-    requireThat(current(), 'denied')
+    requireThat(!draining() && current(), 'denied')
     for (const packet of pending) {
       events(packet)
     }

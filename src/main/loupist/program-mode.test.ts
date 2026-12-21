@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { createProgramMode } from './program-mode'
-import { admitWork, drainForRestart } from './updates/drain'
+import { admitWork, drainForRestart, restartBlocked } from './updates/drain'
 
 it('serializes desktop reattachment and discards queued transitions for a retired owner', async () => {
   const mode = createProgramMode()
@@ -25,9 +25,11 @@ it('serializes desktop reattachment and discards queued transitions for a retire
   })
   try {
     await Promise.all([mode.start(), mode.start()])
-    await expect(drainForRestart()).rejects.toThrow('work is running')
+    expect(restartBlocked()).toBe(true)
+    expect(restartBlocked('update')).toBe(false)
     const open = mode.setBackground(false)
     await entered.promise
+    await expect(drainForRestart()).rejects.toThrow('work is running')
     const close = mode.setBackground(true)
     unregister()
     gate.resolve()
@@ -45,7 +47,10 @@ it('serializes desktop reattachment and discards queued transitions for a retire
 it('retires a detached profile only after startup, scheduled work and in-flight writes settle', async () => {
   const mode = createProgramMode()
   let scheduled = true
-  const unregister = mode.registerAutomations(() => scheduled)
+  const unregister = mode.registerAutomations(
+    () => scheduled,
+    () => false
+  )
   try {
     await mode.setBackground(true)
     expect(mode.canRetire()).toBe(false)
@@ -53,6 +58,8 @@ it('retires a detached profile only after startup, scheduled work and in-flight 
     expect(mode.canRetire()).toBe(false)
     await start
     expect(mode.canRetire()).toBe(false)
+    expect(restartBlocked()).toBe(true)
+    expect(restartBlocked('update')).toBe(false)
     const pending = Promise.withResolvers<void>()
     const saving = admitWork(() => pending.promise)
     scheduled = false

@@ -2,6 +2,7 @@ import { admitWork, onRestartCheck, workInFlight } from './updates/drain'
 
 type Owner = {
   hasBackground(): boolean
+  prepareUpdate?(): { stop(): Promise<void>; resume(): Promise<void> }
   start?(): Promise<void>
   enterForeground(): Promise<void>
   enterBackground(): Promise<void>
@@ -19,10 +20,11 @@ export function createProgramMode() {
   function enqueue(work: (current: Owner) => Promise<void> | undefined) {
     const current = owner
     const previous = transitions
+    const release = onRestartCheck(() => true)
     const next = admitWork(async () => {
       await previous
       return current && current === owner ? work(current) : undefined
-    })
+    }).finally(release)
     transitions = next.catch(() => {
       console.warn('[Loupist] Could not change My code execution mode.')
     })
@@ -47,12 +49,16 @@ export function createProgramMode() {
 
   return {
     start,
-    registerAutomations(hasActive: () => boolean) {
+    prepareUpdate: () => owner?.prepareUpdate?.(),
+    registerAutomations(scheduled: () => boolean, running: (backgroundOnly: boolean) => boolean) {
       if (automations) {
         throw new Error('Loupist already manages automations for this profile.')
       }
+      const hasActive = () => scheduled() || running(true)
       automations = hasActive
-      const release = onRestartCheck(hasActive)
+      const release = onRestartCheck((intent) =>
+        intent === 'update' ? running(false) : hasActive()
+      )
       return () => {
         if (automations === hasActive) {
           release()
@@ -65,7 +71,7 @@ export function createProgramMode() {
         throw new Error('Loupist already manages programs for this profile.')
       }
       owner = next
-      const release = onRestartCheck(() => next.hasBackground())
+      const release = onRestartCheck((intent) => intent === 'automatic' && next.hasBackground())
       if (started) {
         void enqueue((current) => current.start?.())
       }

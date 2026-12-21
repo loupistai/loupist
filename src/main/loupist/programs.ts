@@ -174,7 +174,28 @@ export function localPrograms(
   }
 
   return {
-    busy: () => queues.size > 0 || runtime.busy(),
+    busy: (intent: 'automatic' | 'update') => queues.size > 0 || runtime.busy(intent),
+    prepareUpdate() {
+      const daemons = runtime.daemons()
+      return {
+        stop: () => runtime.stopAll(daemons),
+        async resume() {
+          // Restore only previously running daemons, with normal approval and file checks.
+          await Promise.all(
+            daemons.map(({ owner, item }) =>
+              enqueue(owner.scope, async () => {
+                if (!closed && owner.current()) {
+                  await runtime.restore(owner, {
+                    onlyId: item.id,
+                    backgroundOnly: policy?.backgroundOnly()
+                  })
+                }
+              })
+            )
+          )
+        }
+      }
+    },
     hasBackground: runtime.hasBackground,
     async enterBackground() {
       await Promise.allSettled(queues.values())
@@ -182,7 +203,9 @@ export function localPrograms(
     },
     restore: (owner: Owner, foregroundOnly = false) =>
       admitWork(() =>
-        enqueue(owner.scope, () => runtime.restore(owner, policy?.backgroundOnly(), foregroundOnly))
+        enqueue(owner.scope, () =>
+          runtime.restore(owner, { backgroundOnly: policy?.backgroundOnly(), foregroundOnly })
+        )
       ),
     request: (owner: Owner, req: ProgramRequest) =>
       admitWork(() => enqueue(owner.scope, () => dispatch(owner, req))),

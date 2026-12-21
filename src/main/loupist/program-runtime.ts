@@ -89,7 +89,7 @@ export function programRuntime(
       startServer,
       processRecords,
       changed,
-      () => !closed && !draining() && owner.current(),
+      () => !closed && owner.current(),
       runOnce ? entry.digest : undefined
     )
     const finish = (failed: boolean) =>
@@ -244,14 +244,12 @@ export function programRuntime(
       ticking = false
     }
   }
-  async function stopAll(foregroundOnly: boolean) {
+  async function stopAll(entries: Active[], foregroundOnly = false) {
     const stopped = await Promise.allSettled(
-      [...active.values()].map((entry) =>
+      entries.map((entry) =>
         enqueue(entry.owner.scope, async () => {
-          if (
-            get(entry.owner, entry.item.id) !== entry ||
-            (foregroundOnly && entry.item.background)
-          ) {
+          const { owner, item } = entry
+          if (get(owner, item.id) !== entry || (foregroundOnly && item.background)) {
             return
           }
           await haltAndRecord(entry)
@@ -264,12 +262,17 @@ export function programRuntime(
     }
   }
   return {
-    busy: () =>
+    busy: (intent: 'automatic' | 'update') =>
       ticking ||
-      Array.from(active.values()).some((entry) => !!entry.child || !!entry.item.background),
+      Array.from(active.values()).some(({ item, child }) =>
+        intent === 'update' ? item.kind === 'scheduled' && !!child : !!child || !!item.background
+      ),
+    daemons: () =>
+      [...active.values()].filter(({ item, child }) => item.kind === 'daemon' && child),
+    stopAll,
     hasBackground: () =>
       Array.from(active.values()).some((entry) => entry.item.background && entry.owner.current()),
-    enterBackground: () => stopAll(true),
+    enterBackground: () => stopAll([...active.values()], true),
     get,
     watch: watchers.watch,
     unwatch: watchers.unwatch,
@@ -287,7 +290,7 @@ export function programRuntime(
       }
       try {
         await Promise.allSettled(queues.values())
-        await stopAll(false)
+        await stopAll([...active.values()])
       } finally {
         // A child can finish and enqueue its exit while the initial queues are draining.
         await Promise.allSettled(queues.values())

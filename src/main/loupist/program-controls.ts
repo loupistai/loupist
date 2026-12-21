@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { onRestartCheck } from './updates/drain'
 import type { Program, ProgramControl } from '../../shared/rpc-contract/program-params'
 import { requireThat } from './contract'
 import { managedServer } from './program-connection'
@@ -163,6 +164,7 @@ export function programControls(
     const grant = program === 'enable-auto-start' || program === 'start-and-enable' || background
     requireThat(!reviewing.has(key), 'running')
     reviewing.add(key)
+    const release = onRestartCheck(() => true)
     try {
       const review = await enqueue(owner.scope, async () => {
         const { p, entry } = await lookup()
@@ -284,6 +286,7 @@ export function programControls(
         return view(p)
       })
     } finally {
+      release()
       reviewing.delete(key)
     }
   }

@@ -35704,7 +35704,7 @@
       "openServers": "Servereinstellungen öffnen"
     },
     "updates": {
-      "deferred": "Der Neustart wurde angehalten. Schließe laufende Aufgaben ab und speichere deine Arbeit, bevor du es erneut versuchst.",
+      "deferred": "Neustart pausiert. Speichere deine Arbeit, beende laufende Aufgaben und schließe andere Loupist-Fenster, bevor du es erneut versuchst.",
       "uncertain": "Loupist konnte das Update nicht bestätigen. Es wird möglicherweise beim Beenden installiert. Speichere vorher deine Arbeit.",
       "show": "Update anzeigen",
       "unsigned": "Das Windows-Installationsprogramm ist nicht signiert. Vergleiche vor dem Ausführen seine SHA-256-Prüfsumme mit dem Eintrag in SHA256SUMS auf GitHub. Eine Übereinstimmung bestätigt die Dateiintegrität, aber nicht die Identität des Herausgebers.",
@@ -35727,7 +35727,7 @@
       "saveFailed": "Update-Einstellung konnte nicht gespeichert werden. Versuche es erneut.",
       "frequency": "Beim Start und alle 4 Stunden auf GitHub nachsehen. Downloads startest du immer manuell.",
       "snoozed": "Diese Version ist für 24 Stunden ausgeblendet. Neuere Versionen können weiterhin angezeigt werden.",
-      "waitingDetail": "Speichere deine Arbeit. Wähle „Später“, um diesen Neustart abzubrechen und das Update für später zu behalten.",
+      "waitingDetail": "Prüfe laufende Automatisierungen und offene Rückfragen. Mit „Später“ brichst du den Neustart ab. Nach fünf Minuten musst du ihn erneut bestätigen.",
       "waiting": "Loupist startet neu, sobald alle laufenden Arbeiten abgeschlossen sind.",
       "pausedVersion": "Update {{version}} wurde pausiert, damit deine Arbeit weiterlaufen kann."
     },

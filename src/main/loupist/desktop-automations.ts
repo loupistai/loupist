@@ -33,13 +33,15 @@ export function registerBackgroundAutomations(
           a.schedulerOwner === 'local_host_service'
       ) === true
   const release = registerAutomationLifetime(
-    () =>
-      active() ||
-      (current() &&
-        state.store
-          ?.listAutomationRuns()
-          .some((run) => run.backgroundApproved && !isFinalAutomationRunStatus(run.status)) ===
-          true)
+    active,
+    (backgroundOnly) =>
+      current() &&
+      state.store
+        ?.listAutomationRuns()
+        .some(
+          (run) =>
+            (!backgroundOnly || run.backgroundApproved) && !isFinalAutomationRunStatus(run.status)
+        ) === true
   )
   let writing = false
   const sync = async () => {

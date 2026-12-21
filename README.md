@@ -8,18 +8,18 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/loupistai/loupist/releases/tag/v0.3.6"><img src="https://img.shields.io/badge/release-v0.3.6-2563eb" alt="Release v0.3.6" /></a>
+  <a href="https://github.com/loupistai/loupist/releases/tag/v0.3.7"><img src="https://img.shields.io/badge/release-v0.3.7-2563eb" alt="Release v0.3.7" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb" alt="MIT License" /></a>
-  <a href="https://github.com/loupistai/loupist/releases/download/v0.3.6/Loupist-macOS-arm64.dmg"><img src="https://img.shields.io/badge/macOS_13.4%2B-Apple_Silicon-24292f" alt="macOS 13.4+ Apple Silicon" /></a>
+  <a href="https://github.com/loupistai/loupist/releases/download/v0.3.7/Loupist-macOS-arm64.dmg"><img src="https://img.shields.io/badge/macOS_13.4%2B-Apple_Silicon-24292f" alt="macOS 13.4+ Apple Silicon" /></a>
   <a href="https://apps.microsoft.com/detail/9PNDL3CWJSB4"><img src="https://img.shields.io/badge/Windows_x64-Microsoft_Store-0078d4" alt="Windows x64 Microsoft Store" /></a>
   <a href="https://loupist.com/docs/privacy-security"><img src="https://img.shields.io/badge/local--first-zero_telemetry-16a34a" alt="Local-first, zero telemetry" /></a>
 </p>
 
 <p align="center">
   <strong>
-    <a href="https://github.com/loupistai/loupist/releases/download/v0.3.6/Loupist-macOS-arm64.dmg">Download&nbsp;macOS&nbsp;(Apple&nbsp;Silicon)</a> ·
+    <a href="https://github.com/loupistai/loupist/releases/download/v0.3.7/Loupist-macOS-arm64.dmg">Download&nbsp;macOS&nbsp;(Apple&nbsp;Silicon)</a> ·
     <a href="https://apps.microsoft.com/detail/9PNDL3CWJSB4">Microsoft&nbsp;Store</a> ·
-    <a href="https://github.com/loupistai/loupist/releases/download/v0.3.6/Loupist-Windows-x64-setup.exe">Windows&nbsp;x64&nbsp;(EXE)</a>
+    <a href="https://github.com/loupistai/loupist/releases/download/v0.3.7/Loupist-Windows-x64-setup.exe">Windows&nbsp;x64&nbsp;(EXE)</a>
   </strong> ·
   <a href="https://loupist.com">loupist.com</a> ·
   <a href="https://loupist.com/docs">Docs</a>
@@ -29,11 +29,9 @@
   <img src="docs/assets/loupist-workspace-v030.webp" alt="Loupist workspace showing AI chat comparing positions alongside dual live candlestick charts, global Watchlist, and Portfolio on sample data" />
 </p>
 
-## What’s new in v0.3.6
+## What’s new in v0.3.7
 
-- **Work together in a private room.** Link a starter desk to a local project. Ask a bot to add a stock to your watchlist, consult a teammate or hand off a task to a project worker.
-- **Follow your own rules.** Ask bots to use My Rules in Lens and record sourced figures in World. Watchlist entries keep company names and leading zeros in tickers.
-- **Manage work from chat.** Check logs and restart a program in My code, or pause an automation and see its recent runs. Open a link to inspect details beside the conversation. Changed code needs your approval before it runs again.
+On macOS, **Restart and install** now stops running My code daemons before updating. Programs with auto-start enabled resume after Loupist checks their files. Idle automation schedules no longer delay the restart.
 
 Use your existing AI provider, including OpenAI Codex, Claude, Gemini, Grok or OpenCode. Loupist requires no separate account.
 
@@ -148,28 +146,28 @@ Create a weekday 8:00 AM automation that scans overnight moves across my Watchli
 
 ---
 
-## Download v0.3.6
+## Download v0.3.7
 
 | Platform                        | Channel                                                                                                                      | Notes                                                          |
 | :------------------------------ | :--------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------- |
-| **macOS 13.4+ (Apple Silicon)** | [Loupist-macOS-arm64.dmg](https://github.com/loupistai/loupist/releases/download/v0.3.6/Loupist-macOS-arm64.dmg)             | Signed & notarized by Apple · Apple Silicon only               |
+| **macOS 13.4+ (Apple Silicon)** | [Loupist-macOS-arm64.dmg](https://github.com/loupistai/loupist/releases/download/v0.3.7/Loupist-macOS-arm64.dmg)             | Signed & notarized by Apple · Apple Silicon only               |
 | **Windows x64**                 | [Microsoft Store (`9PNDL3CWJSB4`)](https://apps.microsoft.com/detail/9PNDL3CWJSB4)                                           | Recommended on Windows · Managed Store updates                 |
-| **Windows x64 (Standalone)**    | [Loupist-Windows-x64-setup.exe](https://github.com/loupistai/loupist/releases/download/v0.3.6/Loupist-Windows-x64-setup.exe) | Per-user NSIS installer · **Unsigned** — verify checksum first |
+| **Windows x64 (Standalone)**    | [Loupist-Windows-x64-setup.exe](https://github.com/loupistai/loupist/releases/download/v0.3.7/Loupist-Windows-x64-setup.exe) | Per-user NSIS installer · **Unsigned** — verify checksum first |
 
-- **Verify standalone downloads**: Compare your file's SHA-256 hash against [SHA256SUMS](https://github.com/loupistai/loupist/releases/download/v0.3.6/SHA256SUMS) on the [v0.3.6 Release page](https://github.com/loupistai/loupist/releases/tag/v0.3.6) (see the [install & verification guide](https://loupist.com/docs/install)).
+- **Verify standalone downloads**: Compare your file's SHA-256 hash against [SHA256SUMS](https://github.com/loupistai/loupist/releases/download/v0.3.7/SHA256SUMS) on the [v0.3.7 Release page](https://github.com/loupistai/loupist/releases/tag/v0.3.7) (see the [install & verification guide](https://loupist.com/docs/install)).
 - **Check for updates** in Help or Settings → General. Starting with v0.3.2, direct installs on Mac and Windows check GitHub at launch and every 4 hours. Choose **Later** to snooze that release for 24 hours. Turn off periodic checks in General at any time. Choose **View release** to download an update yourself. Loupist never runs the unsigned Windows installer. Microsoft Store manages updates for its own installs.
 
 ### Updating from an earlier v0.3.x release
 
-On macOS with v0.3.5 or later, choose **Help → Check for updates** and follow the prompts. For a manual update to v0.3.6, use the download links above.
+On macOS with v0.3.5 or later, choose **Help → Check for updates** and follow the prompts. If an earlier version stays on “waiting” while a program or schedule is enabled, save your work and use the macOS download above to update to v0.3.7.
 
 Save your work, stop running scripts, and quit Loupist. On macOS, drag the new app into Applications and choose **Replace**. On Windows, run the standalone installer under the same user account or, if you installed from Microsoft Store, update there when available. Keep your existing profile in place.
 
-Loupist saves a recovery copy before upgrading your profile offline, then restarts. **Use v0.3.6 or later to open the upgraded profile.**
+Loupist saves a recovery copy before upgrading your profile offline, then restarts. **Use v0.3.7 or later to open the upgraded profile.**
 
 ### Coming from v0.2.x
 
-If you are upgrading directly from v0.2.x, Loupist starts with a fresh `loupist-desktop` profile. Your legacy databases, settings, and credentials in `~/.loupist` stay untouched — there is no automatic import. To browse existing Markdown research inside v0.3.6, open your notes folder as a local workspace via **Add project → Browse folder…**.
+If you are upgrading directly from v0.2.x, Loupist starts with a fresh `loupist-desktop` profile. Your legacy databases, settings, and credentials in `~/.loupist` stay untouched — there is no automatic import. To browse existing Markdown research inside v0.3.7, open your notes folder as a local workspace via **Add project → Browse folder…**.
 
 ## Privacy
 

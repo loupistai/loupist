@@ -326,7 +326,10 @@ it('keeps a verified offer offline and lets a manual refresh supersede it while 
 
 it('defers before staging and never carries restart consent across a process restart', async () => {
   const mode = createProgramMode()
-  const unregister = mode.registerAutomations(() => true)
+  const unregister = mode.registerAutomations(
+    () => true,
+    () => true
+  )
   let installed = 0
   const installation = {
     download: async () => ({
@@ -361,3 +364,46 @@ it('defers before staging and never carries restart consent across a process res
     unregister()
   }
 })
+
+it.each(['finish', 'dismiss', 'expired', 'write failure'])(
+  'only a still-approved restart resumes when a run finishes on an enabled schedule (%s)',
+  async (outcome) => {
+    vi.useFakeTimers()
+    let running = true
+    const mode = createProgramMode()
+    const release = mode.registerAutomations(
+      () => true,
+      () => running
+    )
+    try {
+      const updates = await create('mac', {
+        captureApproval: () => () => true,
+        download: async () => ({ stage: async () => {}, quitAndInstall() {} }),
+        restart: async () => {}
+      })
+      await updates.command('check')
+      await updates.command('download', '0.3.3')
+      await updates.command('restart', '0.3.3')
+      expect(updates.snapshot().restartDeferred).toBe('waiting')
+      if (outcome === 'dismiss') {
+        await updates.command('dismiss', '0.3.3')
+        expect((await updatePreferences(home)).deferred).toBeUndefined()
+      } else if (outcome === 'write failure') {
+        await rm(home, { recursive: true })
+        await expect(updates.command('dismiss', '0.3.3')).rejects.toThrow()
+      } else if (outcome === 'expired') {
+        await vi.advanceTimersByTimeAsync(6 * 60_000)
+      }
+      running = false
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(mode.hasBackground()).toBe(true)
+      expect(updates.snapshot()).toMatchObject({
+        status: outcome === 'finish' ? 'restarting' : 'ready',
+        restartDeferred: outcome === 'expired' ? 'review' : undefined,
+        dismissed: outcome === 'dismiss'
+      })
+    } finally {
+      release()
+    }
+  }
+)

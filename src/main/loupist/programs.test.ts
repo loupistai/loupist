@@ -4,6 +4,8 @@ import { Worker } from 'node:worker_threads'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { localPrograms } from './programs'
+import { mayBeRunning } from './program-recovery'
+import { admitWork, drainForRestart, restartBlocked } from './updates/drain'
 import type { Approve } from './program-controls'
 import { programWriters } from './program-data'
 import { portfolio } from './portfolio/books'
@@ -80,6 +82,39 @@ async function setup(approve: Approve = async () => true, login = async () => {}
   }
 }
 
+it('retires a live daemon without revoking approval and restores it after abort or relaunch', async () => {
+  const s = await setup()
+  const read = async () => {
+    const row = await s.storage().read({ family: 'programs', scope: s.owner.scope }, current)
+    return JSON.parse(row.body!.toString()).items[0]
+  }
+  try {
+    await s.jobs.control(s.owner, { ...s.control, program: 'enable-background' }, current)
+    await vi.waitFor(async () => expect(await s.count()).toBe('x'))
+    for (const abort of [true, false]) {
+      const { processId, approvedDigest } = await read()
+      expect(mayBeRunning(processId)).toBe(true)
+      expect(s.jobs.busy('automatic')).toBe(true)
+      expect(s.jobs.busy('update')).toBe(false)
+      const programs = s.jobs.prepareUpdate()
+      const resume = await drainForRestart(programs.stop)
+      try {
+        expect(mayBeRunning(processId)).toBe(false)
+        await expect(admitWork(read)).rejects.toThrow('restart')
+      } finally {
+        resume()
+      }
+      expect(await read()).toMatchObject({ status: 'stopped', background: true, approvedDigest })
+      expect((await read()).processId).toBeUndefined()
+      await (abort ? programs.resume() : s.restart())
+      await vi.waitFor(async () => expect(await s.count()).toBe(abort ? 'xx' : 'xxx'))
+      expect(await s.read()).toMatchObject({ status: 'running', autoStart: true, paused: false })
+    }
+  } finally {
+    await s.close()
+  }
+})
+
 it('preserves a running approval on a label and link edit and keeps an explicit pause across two restores', async () => {
   const s = await setup()
   try {
@@ -133,9 +168,11 @@ it('does not let a late approval override a stop saved without a child', async (
   try {
     const pending = s.jobs.control(s.owner, { ...s.control, program: 'start-and-enable' }, current)
     await entered.promise
+    expect(restartBlocked('update')).toBe(true)
     await s.jobs.control(s.owner, { ...s.control, program: 'stop' }, current)
     reply.resolve(true)
     await expect(pending).rejects.toThrow('stale')
+    expect(restartBlocked('update')).toBe(false)
     await s.restart()
     expect(await s.read()).toMatchObject({ autoStart: false, status: 'stopped' })
     expect((await s.read()).last).toBeUndefined()
@@ -258,22 +295,26 @@ it('keeps an unresolved launch marker across edits, removal and relaunch', async
   }
 })
 
-it('binds adapter writes to an approved account even if a different book is linked', async () => {
+it('drains admitted adapter writes only to the approved account even if another book is linked', async () => {
   let approvals = 0
+  const admitted = Promise.withResolvers<void>()
+  const commit = Promise.withResolvers<void>()
   const s = await setup(async () => {
     approvals++
     return true
   })
   try {
-    const stream = programWriters((_scope, req, valid) =>
-      portfolio(
+    const stream = programWriters(async (_scope, req, valid) => {
+      admitted.resolve()
+      await commit.promise
+      return portfolio(
         s.storage(),
         'project',
         req,
         { current: valid, signal: new AbortController().signal },
         () => {}
       )
-    )
+    })
     const owner = {
       ...s.owner,
       writes: stream({ ...s.owner, project: 'project', instance: undefined })
@@ -307,6 +348,11 @@ it('binds adapter writes to an approved account even if a different book is link
       { ...s.control, revision: draft.revision, program: 'start' },
       current
     )
+    await admitted.promise
+    const draining = drainForRestart()
+    commit.resolve()
+    const resume = await draining
+    resume()
     await vi.waitFor(async () => expect(await s.count()).toBe('rejected unconfirmed committed '), {
       timeout: 5000
     })
@@ -327,6 +373,7 @@ it('binds adapter writes to an approved account even if a different book is link
     )
     await owner.writes(writes, current).close()
   } finally {
+    commit.resolve()
     await s.close()
   }
 })

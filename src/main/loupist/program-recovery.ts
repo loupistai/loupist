@@ -63,10 +63,22 @@ export function programRestore(
     ) => Promise<void>
   }
 ) {
-  return async (owner: Owner, backgroundOnly = false, foregroundOnly = false) => {
+  return async (
+    owner: Owner,
+    {
+      backgroundOnly,
+      foregroundOnly,
+      onlyId
+    }: {
+      backgroundOnly?: boolean
+      foregroundOnly?: boolean
+      onlyId?: string
+    }
+  ) => {
     const { items } = await load(owner)
     for (const p of items) {
       if (
+        (onlyId !== undefined && p.id !== onlyId) ||
         !p.approvedDigest ||
         p.pausedDigest ||
         p.recovery === 'unconfirmed' ||

@@ -37107,9 +37107,9 @@
       "saveFailed": "Couldn’t save your update preference. Try again.",
       "frequency": "Check GitHub at launch and every 4 hours. Downloads are always manual.",
       "snoozed": "This version is hidden for 24 hours. Newer releases can still appear.",
-      "deferred": "Restart was paused. Finish active tasks and save your work before trying again.",
+      "deferred": "Restart paused. Save your work, finish active tasks and close other Loupist windows before trying again.",
       "uncertain": "Loupist could not confirm the update. It may install when you quit. Save your work first.",
-      "waitingDetail": "Save your work. Choose Later to cancel this restart and keep the update for another time.",
+      "waitingDetail": "Check running automations and open prompts. Choose Later to cancel. After five minutes, you’ll need to confirm the restart again.",
       "waiting": "Loupist will restart after active work finishes.",
       "pausedVersion": "Update {{version}} was paused to keep your work running."
     },

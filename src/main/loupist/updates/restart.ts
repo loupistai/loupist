@@ -1,13 +1,16 @@
 import { app } from 'electron'
+import { withTimeoutResult } from '../../../shared/concurrency/promise-timeout-fallback'
 import { isInstalledBundleReplaced } from '../../startup/quit/installed-bundle-replacement'
 import { isQuittingOrUpdating } from '../../startup/quit/installed-bundle-restart'
 import { hasAutomaticInstallBlockingWork } from '../../updater/lifecycle/automatic-install-blocking-work'
 import { getMacUpdateRunningInstances } from '../../updater/mac-install/macos-update-running-instances'
+import { armUpdateInstallExitWatchdog } from '../../updater/update-install-exit-watchdog'
 import { fullAppWindows, mainWindow } from '../../window/app-window-registry'
 import {
   getWindowCloseInFlight,
   prepareRendererForUpdate
 } from '../../window/renderer-relays/native-unload-coordinator'
+import { programMode } from '../program-mode'
 import { drainForRestart, restartBlocked } from './drain'
 import { updateHandoff } from './handoff'
 import { quitForMacInstall } from './mac-quit'
@@ -29,7 +32,7 @@ export async function restartForMacUpdate(
       (await isInstalledBundleReplaced()) ||
       isQuittingOrUpdating() ||
       hooks.hasWorkingAgents() ||
-      restartBlocked() ||
+      restartBlocked('update') ||
       hasAutomaticInstallBlockingWork() ||
       fullAppWindows().length !== 1 ||
       mainWindow()?.webContents !== contents ||
@@ -42,16 +45,22 @@ export async function restartForMacUpdate(
     }
   }
   await confirmReady()
+  const handoff = updateHandoff(update.version)
   const cancel = await prepareRendererForUpdate(contents)
   if (!cancel) {
     throw new Error('Could not save the Loupist session')
   }
   let resume: (() => void) | undefined
   let submitted = false
-  const handoff = updateHandoff(update.version)
+  let programs: ReturnType<typeof programMode.prepareUpdate>
   try {
-    resume = await drainForRestart()
-    await hooks.preserveState()
+    resume = await drainForRestart(async () => {
+      programs = programMode.prepareUpdate()
+      await programs?.stop()
+    })
+    if (!(await withTimeoutResult(hooks.preserveState(), 30_000)).ok) {
+      throw new Error('Could not save the Loupist session')
+    }
     await confirmReady()
     // Squirrel can install on any later quit once staging submits the ShipIt job.
     await update.stage(
@@ -66,10 +75,18 @@ export async function restartForMacUpdate(
     )
     await handoff('ready')
     await confirmReady()
-    await quitForMacInstall(() => update.quitAndInstall())
+    await quitForMacInstall(() => {
+      if (restartBlocked('update')) {
+        throw new Error('Loupist still has unfinished work.')
+      }
+      update.quitAndInstall()
+    })
   } catch (error) {
     resume?.()
     cancel()
+    void programs
+      ?.resume()
+      .catch(() => console.warn('[Loupist] Could not resume My code after update.'))
     if (submitted) {
       try {
         await handoff('uncertain')
@@ -80,4 +97,6 @@ export async function restartForMacUpdate(
     }
     throw error
   }
+  // Only committed teardown may force exit. A veto must leave the desktop usable.
+  armUpdateInstallExitWatchdog()
 }

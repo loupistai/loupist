@@ -35704,7 +35704,7 @@
       "openServers": "Sunucu ayarlarını aç"
     },
     "updates": {
-      "deferred": "Yeniden başlatma duraklatıldı. Yeniden denemeden önce devam eden görevleri tamamla ve çalışmalarını kaydet.",
+      "deferred": "Yeniden başlatma duraklatıldı. Tekrar denemeden önce çalışmanı kaydet, etkin görevleri bitir ve diğer Loupist pencerelerini kapat.",
       "uncertain": "Loupist güncellemeyi doğrulayamadı. Çıkış yaptığında güncelleme yüklenebilir. Önce çalışmalarını kaydet.",
       "show": "Güncellemeyi göster",
       "unsigned": "Windows yükleyicisi imzasız. Çalıştırmadan önce SHA-256 sağlama toplamını GitHub’daki SHA256SUMS ile karşılaştırın. Eşleşme dosyayı doğrular ancak kimin yayımladığını doğrulamaz.",
@@ -35727,7 +35727,7 @@
       "saveFailed": "Güncelleme tercihiniz kaydedilemedi. Tekrar deneyin.",
       "frequency": "Açılışta ve her 4 saatte bir GitHub’ı kontrol et. İndirmeler her zaman elle başlatılır.",
       "snoozed": "Bu sürüm 24 saat gizlendi. Daha yeni sürümler yine de görünebilir.",
-      "waitingDetail": "Çalışmalarınızı kaydedin. Bu yeniden başlatmayı iptal edip güncellemeyi başka bir zamana bırakmak için Daha sonra’yı seçin.",
+      "waitingDetail": "Çalışan otomasyonları ve yanıt bekleyen istekleri kontrol et. İptal etmek için Daha sonra’yı seç. Beş dakika sonra yeniden başlatmayı tekrar onaylaman gerekir.",
       "waiting": "Etkin işler tamamlandıktan sonra Loupist yeniden başlayacak.",
       "pausedVersion": "Çalışmalarınızın sürmesi için {{version}} güncellemesi duraklatıldı."
     },

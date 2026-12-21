@@ -117,7 +117,7 @@ export async function runLoupistUpdate(
     toast.info(
       translate(
         'loupist.updates.deferred',
-        'Restart was paused. Finish active tasks and save your work before trying again.'
+        'Restart paused. Save your work, finish active tasks and close other Loupist windows before trying again.'
       )
     )
   } else if (!result || result.status === 'error') {

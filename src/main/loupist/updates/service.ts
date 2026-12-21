@@ -259,6 +259,9 @@ export class LoupistUpdates {
     if (action === 'dismiss') {
       this.clearDeferral()
       const snooze = { version, until: Date.now() + 24 * hour }
+      if (this.state.restartDeferred) {
+        this.set(status)
+      }
       await this.options.preferences?.save({ snooze })
       if (this.pending?.version !== version || this.state.status !== status) {
         return this.state
@@ -283,7 +286,7 @@ export class LoupistUpdates {
           return this.set('ready')
         }
         if (action === 'restart' && status === 'ready' && this.downloaded) {
-          if (restartBlocked()) {
+          if (restartBlocked('update')) {
             return await this.deferRestart(version)
           }
           this.clearDeferral()
@@ -293,14 +296,14 @@ export class LoupistUpdates {
       }
     } catch (error) {
       if (action === 'restart') {
-        if (error instanceof Error && error.message === 'stage_uncertain') {
+        if (
+          error instanceof Error &&
+          ['stage_uncertain', 'stage_invalid'].includes(error.message)
+        ) {
           this.downloaded = null
-          return this.set('uncertain')
+          return this.set(error.message === 'stage_uncertain' ? 'uncertain' : 'available')
         }
-        if (error instanceof Error && error.message === 'stage_invalid') {
-          this.downloaded = null
-          return this.set('available')
-        }
+        this.deferredVersion = version
         return this.set('ready')
       }
       this.pending = null

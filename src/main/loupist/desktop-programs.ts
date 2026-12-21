@@ -67,7 +67,7 @@ export function desktopPrograms(
     )
   let programs = createPrograms()
   const retiring = new Set<Promise<void>>()
-  const releaseCheck = onRestartCheck(() => programs.busy() || retiring.size > 0)
+  const releaseCheck = onRestartCheck((intent) => programs.busy(intent) || retiring.size > 0)
   async function programOwner(selector: string, event?: IpcMainInvokeEvent, ctx?: RpcContext) {
     const active = programs
     await Promise.allSettled(retiring)
@@ -125,6 +125,7 @@ export function desktopPrograms(
   }
   const unregister = registerProgramLifetime({
     hasBackground: () => pending.size > 0 || programs.hasBackground(),
+    prepareUpdate: () => programs.prepareUpdate(),
     start: () => restore(),
     enterBackground: () => programs.enterBackground(),
     enterForeground: () => restore(true)

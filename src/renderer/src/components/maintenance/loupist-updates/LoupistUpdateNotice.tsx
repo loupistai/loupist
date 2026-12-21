@@ -19,6 +19,13 @@ export function LoupistUpdateNotice(): React.JSX.Element | null {
     return null
   }
   const install = channel === 'mac' && canInstall === true
+  if (status === 'uncertain') {
+    return (
+      <Card size="notice" role="alert">
+        <p className="break-keep p-4 text-sm">{getLoupistUpdateLabel(state, t)}</p>
+      </Card>
+    )
+  }
   if (status === 'checking' || (install && (status === 'downloading' || status === 'restarting'))) {
     return (
       <Card size="notice" role="status">
@@ -37,24 +44,29 @@ export function LoupistUpdateNotice(): React.JSX.Element | null {
     state.restartDeferred === 'waiting'
       ? t(
           'loupist.updates.waitingDetail',
-          'Save your work. Choose Later to cancel this restart and keep the update for another time.'
+          'Check running automations and open prompts. Choose Later to cancel. After five minutes, you’ll need to confirm the restart again.'
         )
-      : channel === 'nsis'
+      : state.restartDeferred === 'review' && ready
         ? t(
-            'loupist.updates.unsigned',
-            'The Windows installer is unsigned. Before running it, compare its SHA-256 checksum with SHA256SUMS on GitHub. A match checks the file, but can’t confirm who published it.'
+            'loupist.updates.deferred',
+            'Restart paused. Save your work, finish active tasks and close other Loupist windows before trying again.'
           )
-        : ready
+        : channel === 'nsis'
           ? t(
-              'loupist.updates.save',
-              'Save your work before restarting. Loupist will close all windows to install the update.'
+              'loupist.updates.unsigned',
+              'The Windows installer is unsigned. Before running it, compare its SHA-256 checksum with SHA256SUMS on GitHub. A match checks the file, but can’t confirm who published it.'
             )
-          : install
-            ? t('loupist.updates.consent', 'Download now and choose when to restart and install.')
-            : t(
-                'loupist.updates.manual',
-                'Download the disk image from GitHub to update Loupist manually.'
+          : ready
+            ? t(
+                'loupist.updates.save',
+                'Save your work before restarting. Loupist will close all windows to install the update.'
               )
+            : install
+              ? t('loupist.updates.consent', 'Download now and choose when to restart and install.')
+              : t(
+                  'loupist.updates.manual',
+                  'Download the disk image from GitHub to update Loupist manually.'
+                )
   return (
     <SecuritySurface>
       <Card size="notice">
