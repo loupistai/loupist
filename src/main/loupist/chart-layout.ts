@@ -8,6 +8,8 @@ import {
   type ChartView
 } from '../../shared/chart'
 import {
+  averageType,
+  studyColors,
   hasVisiblePlots,
   supportsStudy,
   studyVisible,
@@ -141,20 +143,14 @@ export function editStudies(
     case 'study-add': {
       const added = createStudy(c.type, randomUUID(), author, c.patch)
       const { type } = added.origin
-      if (['EMA', 'SMA', 'WMA', 'HMA'].includes(type)) {
+      if (averageType(type)) {
         const key = type.toLowerCase()
         const used = new Set(
           studies
-            .filter((s) => s.origin.type === type)
-            .map((s) => s.styles[key]?.color ?? 'chart-2')
+            .filter((s) => averageType(s.origin.type))
+            .map((s) => s.styles[s.origin.type.toLowerCase()]?.color ?? 'chart-2')
         )
-        const color = [
-          'chart-2',
-          'status-warning',
-          'status-success',
-          'destructive',
-          'foreground'
-        ].find((candidate) => !used.has(candidate))
+        const color = studyColors.find((candidate) => !used.has(candidate))
         if (color && color !== 'chart-2' && !added.styles[key]?.color) {
           added.styles[key] = { ...added.styles[key], color }
         }
@@ -171,7 +167,8 @@ export function editStudies(
       if (c.action === 'study-remove') {
         studies.splice(i, 1)
       } else {
-        const edited = c.action === 'study-update' ? patchStudy(current, c.patch) : { ...current }
+        const edited =
+          c.action === 'study-update' ? patchStudy(current, c.patch, c.averageType) : { ...current }
         if (
           edited.origin.kind === 'script' &&
           Object.keys(edited.params).some((key) => edited.params[key] !== current.params[key])

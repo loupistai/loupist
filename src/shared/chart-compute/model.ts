@@ -1,6 +1,50 @@
 import type { ScriptOrigin } from '../chart-script/contracts'
 import type { Timeframe } from '../rpc-contract/chart-params'
 
+const oscillatorTypes = [
+  'AROON',
+  'AROON_OSC',
+  'TRIX',
+  'AO',
+  'UO',
+  'MOM',
+  'CMO',
+  'DPO',
+  'TSI',
+  'FISHER',
+  'COPPOCK',
+  'BOP',
+  'VORTEX',
+  'KST',
+  'ELDER_RAY',
+  'RVI'
+] as const
+export type OscillatorType = (typeof oscillatorTypes)[number]
+const volumeStudyTypes = [
+  'ADL',
+  'CHAIKIN_OSC',
+  'FORCE_INDEX',
+  'EOM',
+  'PVT',
+  'NVI',
+  'PVI',
+  'KLINGER',
+  'VOL_OSC',
+  'RVOL'
+] as const
+export type VolumeStudyType = (typeof volumeStudyTypes)[number]
+const volatilityTypes = [
+  'HV',
+  'CHOP',
+  'NATR',
+  'STDDEV',
+  'MASS_INDEX',
+  'ULCER',
+  'CHAIKIN_VOL',
+  'SQUEEZE'
+] as const
+export type VolatilityType = (typeof volatilityTypes)[number]
+
 export const builtinStudies = [
   'SMA',
   'EMA',
@@ -28,9 +72,44 @@ export const builtinStudies = [
   'WILLR',
   'ATR',
   'ADX',
-  'BBW'
+  'BBW',
+  'DEMA',
+  'TEMA',
+  'SMMA',
+  'VWMA',
+  'ALMA',
+  'KAMA',
+  'LSMA',
+  'MCGINLEY',
+  'ENVELOPES',
+  'LINREG_CHANNEL',
+  'PIVOT_POINTS',
+  'ALLIGATOR',
+  'ZIGZAG',
+  'PRICE_CHANNEL',
+  ...oscillatorTypes,
+  ...volumeStudyTypes,
+  ...volatilityTypes
 ] as const
 export type BuiltinStudyType = (typeof builtinStudies)[number]
+export const averageTypes = [
+  'SMA',
+  'EMA',
+  'WMA',
+  'HMA',
+  'DEMA',
+  'TEMA',
+  'SMMA',
+  'VWMA',
+  'LSMA',
+  'ALMA',
+  'KAMA',
+  'MCGINLEY'
+] as const satisfies readonly BuiltinStudyType[]
+export type AverageType = (typeof averageTypes)[number]
+export function averageType(type: string) {
+  return averageTypes.find((value) => value === type)
+}
 export type StudyOrigin = ScriptOrigin | { kind: 'builtin'; type: BuiltinStudyType; version: 1 }
 export type StudyValue = string | number | boolean
 

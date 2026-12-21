@@ -70,6 +70,9 @@ export function fieldLabel(t: Translate, label: string) {
 }
 
 export function studySummary(study: StudyInstance) {
+  return studyDisplayName(study)
+}
+export function studyDisplayName(study: StudyInstance, t?: Translate) {
   const { params, origin, label } = study
   const values = instanceSpec(study)
     .inputs.filter((def) =>
@@ -77,7 +80,9 @@ export function studySummary(study: StudyInstance) {
         ? params[def.key] !== 0
         : def.type === 'source' && params[def.key] !== 'close'
     )
-    .map(({ key }) => params[key])
+    .map(({ key, type }) =>
+      type === 'source' && t ? fieldLabel(t, String(params[key])) : params[key]
+    )
   if (origin.kind === 'script') {
     return [label || origin.manifest.shortTitle || origin.manifest.name, values.join(' · ')]
       .filter(Boolean)
@@ -120,7 +125,12 @@ export function invalidSettings(t: Translate, study: StudyInstance) {
         )
       : t('investment.study.range', '{{label}} must be between {{min}} and {{max}}.', options)
   }
-  if (origin.type === 'MACD' && params.fast >= params.slow) {
+  if (
+    origin.kind === 'builtin' &&
+    'fast' in params &&
+    'slow' in params &&
+    params.fast >= params.slow
+  ) {
     return t('investment.study.fastSlow', 'Fast length must be less than slow length.')
   }
   if (origin.type === 'PSAR' && params.start > params.maximum) {

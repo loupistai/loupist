@@ -9,7 +9,7 @@ import {
 } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 import type { ChartCoverage, ChartView } from '../../../../shared/chart'
-import { supportsStudy } from '../../../../shared/chart-compute'
+import { supportsStudy, type StudyInstance } from '../../../../shared/chart-compute'
 import type { ChartBar, ChartLayout, Drawing } from '../../../../shared/rpc-contract/chart-params'
 import { ChartDrawingToolbar, AgentDetails } from './ChartDrawingToolbar'
 import { ChartSeriesClient } from './chart-series-client'
@@ -42,6 +42,8 @@ export default function ChartCanvas({
   hover,
   pinned,
   onPanes,
+  panes,
+  edit,
   onValues,
   coverage,
   children
@@ -58,6 +60,8 @@ export default function ChartCanvas({
   range?: [number, number]
   hover: (i: number) => void
   pinned: boolean
+  panes: Record<string, PaneBounds>
+  edit: (study: StudyInstance) => void
   onPanes: (panes: Record<string, PaneBounds>) => void
   onValues: (values: StudyValues, errors: StudyErrors) => void
   coverage: ChartCoverage
@@ -201,6 +205,27 @@ export default function ChartCanvas({
         <div
           className="absolute inset-0"
           data-chart-canvas=""
+          onDoubleClick={(event) => {
+            if (!pinned && tool === 'pan' && !drawing && !hovered) {
+              const box = event.currentTarget.getBoundingClientRect()
+              const x = event.clientX - box.left
+              const y = event.clientY - box.top
+              const found = visible.find(({ paneId }) => {
+                const bounds = panes[paneId]
+                return (
+                  paneId !== 'candle_pane' &&
+                  bounds &&
+                  x >= bounds.left &&
+                  x < bounds.left + bounds.width &&
+                  y >= bounds.top &&
+                  y < bounds.top + bounds.height
+                )
+              })
+              if (found) {
+                edit(found)
+              }
+            }
+          }}
           data-chart-style={layout.series}
           data-chart-scale={layout.scale}
           ref={root}

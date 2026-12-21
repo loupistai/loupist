@@ -96,7 +96,12 @@ export const studyCommands = [
     ['type', 'expected-layout'],
     patchFlags
   ],
-  ['study update', 'Edit one indicator by ID.', ['id', 'expected-layout'], patchFlags],
+  [
+    'study update',
+    'Edit one indicator by ID. Use --type to change a single moving average.',
+    ['id', 'expected-layout'],
+    [...patchFlags, 'type']
+  ],
   ['study remove', 'Remove one indicator by ID.', ['id', 'expected-layout'], []],
   [
     'study values',

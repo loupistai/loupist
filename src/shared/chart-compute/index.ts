@@ -6,6 +6,7 @@ export {
   hasVisiblePlots,
   studyVisible,
   createStudy,
+  changeAverage,
   instanceSpec,
   normalizeStudies,
   savedStudies,

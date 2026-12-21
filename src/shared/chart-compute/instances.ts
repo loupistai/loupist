@@ -6,6 +6,8 @@ import { StudyPatchSchema, studies, type Timeframe } from '../rpc-contract/chart
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 import { studySpec, plotStyle } from './catalog'
 import {
+  averageType,
+  type AverageType,
   builtinStudies,
   type InputDef,
   type PlotDef,
@@ -58,7 +60,7 @@ function applyPatch(
     checkInput(def, params[def.key])
   }
   requireStudy(Object.keys(params).length === spec.inputs.length, 'unknown input')
-  if (spec.type === 'MACD') {
+  if ('fast' in params && 'slow' in params && instance.origin.kind === 'builtin') {
     requireStudy(params.fast < params.slow, 'fast must be less than slow')
   }
   if (spec.type === 'PSAR') {
@@ -94,10 +96,33 @@ export function instanceSpec({ origin }: Pick<StudyInstance, 'origin'>) {
     : studySpec(origin.type)
 }
 
-export function patchStudy(instance: StudyInstance, patch: StudyPatch): StudyInstance {
+export function changeAverage(instance: StudyInstance, type: AverageType): StudyInstance {
+  const prior = averageType(instance.origin.type)
+  requireStudy(prior && averageType(type), 'expected a moving average')
+  if (prior === type) {
+    return instance
+  }
+  requireStudy(!instance.params.length2 && !instance.params.length3, 'disable extra lines first')
+  const next = createStudy(type, instance.id, instance.author)
+  const { length, source, offset } = instance.params
+  const style = instance.styles[prior.toLowerCase()]
+  return {
+    ...instance,
+    origin: next.origin,
+    params: { ...next.params, length, source, offset },
+    styles: style ? { [type.toLowerCase()]: style } : {}
+  }
+}
+
+export function patchStudy(
+  instance: StudyInstance,
+  patch: StudyPatch,
+  method?: AverageType
+): StudyInstance {
   const parsed = StudyPatchSchema.safeParse(patch)
   requireStudy(parsed.success, 'check the label, input, style and timeframe settings')
-  return applyPatch(instance, instanceSpec(instance), parsed.data)
+  const target = method ? changeAverage(instance, method) : instance
+  return applyPatch(target, instanceSpec(target), parsed.data)
 }
 
 export function createStudy(
@@ -227,6 +252,9 @@ export function activePlots(instance: StudyInstance): PlotDef[] {
     }
     if ((type === 'OBV' || type === 'RSI') && key === 'signal') {
       return p.smoothing !== 0
+    }
+    if (type === 'PIVOT_POINTS' && key !== 'pivot') {
+      return Number(key.at(-1)) <= (p.method === 'Fibonacci' ? 3 : p.method === 'Woodie' ? 4 : 5)
     }
     if (type === 'VWAP' && key !== 'vwap') {
       return Number(key.at(-1)) <= Number(p.bands)

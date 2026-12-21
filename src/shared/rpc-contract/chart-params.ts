@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { builtinStudies } from '../chart-compute/model'
+import { averageTypes, builtinStudies } from '../chart-compute/model'
 import { chartField, chartStyle, scriptCommands } from '../chart-script/schema'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 import { ChartLayoutSchema, drawingFields, shapes, validDrawingSteps } from './chart-view-params'
@@ -109,12 +109,27 @@ export const ChartParams = lazyZodSchema(() => {
       z.strictObject({ action: z.literal('study-list'), revision: z.uuid().optional() }),
       z.strictObject({
         action: z.literal('study-add'),
-        type: z.enum([...builtinStudies, 'MA', 'BOLL', 'SAR', 'DMI', 'STOCHRSI', 'WR']),
+        type: z.enum([
+          ...builtinStudies,
+          'MA',
+          'BOLL',
+          'SAR',
+          'DMI',
+          'STOCHRSI',
+          'WR',
+          'RMA',
+          'DONCHIAN',
+          'LINREG'
+        ]),
         patch: patch.optional(),
         layoutRevision
       }),
       z.strictObject({
         action: z.literal('study-update'),
+        averageType: z
+          .enum([...averageTypes, 'RMA', 'LINREG'])
+          .transform((type) => (type === 'RMA' ? 'SMMA' : type === 'LINREG' ? 'LSMA' : type))
+          .optional(),
         id: label,
         patch,
         layoutRevision,

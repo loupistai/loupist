@@ -95,6 +95,7 @@ export function compareObservations(
     const current = latest.studies.find((s) => s.id === study.id)
     if (
       !current ||
+      current.origin.type !== study.origin.type ||
       JSON.stringify(current.params) !== JSON.stringify(study.params) ||
       (study.origin.kind === 'script' &&
         (current.origin.kind !== 'script' ||

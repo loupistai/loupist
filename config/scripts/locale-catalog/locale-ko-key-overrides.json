@@ -7792,5 +7792,221 @@
   },
   "investment.processor.chatHint": {
     "ko": "대화 에이전트가 별도 안내 없이 사실을 직접 저장합니다."
+  },
+  "investment.study.names.DEMA": {
+    "ko": "이중 지수이동평균선"
+  },
+  "investment.study.names.TEMA": {
+    "ko": "삼중 지수이동평균선"
+  },
+  "investment.study.names.SMMA": {
+    "ko": "평활 이동평균선"
+  },
+  "investment.study.names.VWMA": {
+    "ko": "거래량 가중 이동평균선"
+  },
+  "investment.study.names.ALMA": {
+    "ko": "아르노 르구 이동평균선"
+  },
+  "investment.study.names.KAMA": {
+    "ko": "카우프만 적응 이동평균선"
+  },
+  "investment.study.names.LSMA": {
+    "ko": "최소제곱 이동평균선"
+  },
+  "investment.study.names.MCGINLEY": {
+    "ko": "맥긴리 다이내믹"
+  },
+  "investment.study.names.ENVELOPES": {
+    "ko": "이동평균 엔벨로프"
+  },
+  "investment.study.names.LINREG_CHANNEL": {
+    "ko": "선형 회귀 채널"
+  },
+  "investment.study.names.PIVOT_POINTS": {
+    "ko": "피벗 포인트"
+  },
+  "investment.study.names.ALLIGATOR": {
+    "ko": "윌리엄스 앨리게이터"
+  },
+  "investment.study.names.ZIGZAG": {
+    "ko": "지그재그"
+  },
+  "investment.study.names.PRICE_CHANNEL": {
+    "ko": "가격 채널"
+  },
+  "investment.study.names.AROON": {
+    "ko": "아룬"
+  },
+  "investment.study.names.AROON_OSC": {
+    "ko": "아룬 오실레이터"
+  },
+  "investment.study.names.TRIX": {
+    "ko": "삼중 지수 오실레이터"
+  },
+  "investment.study.names.AO": {
+    "ko": "어썸 오실레이터"
+  },
+  "investment.study.names.UO": {
+    "ko": "얼티밋 오실레이터"
+  },
+  "investment.study.names.MOM": {
+    "ko": "모멘텀"
+  },
+  "investment.study.names.CMO": {
+    "ko": "찬데 모멘텀 오실레이터"
+  },
+  "investment.study.names.DPO": {
+    "ko": "추세 제거 가격 오실레이터"
+  },
+  "investment.study.names.TSI": {
+    "ko": "참강도지수"
+  },
+  "investment.study.names.FISHER": {
+    "ko": "피셔 변환"
+  },
+  "investment.study.names.COPPOCK": {
+    "ko": "코폭 곡선"
+  },
+  "investment.study.names.BOP": {
+    "ko": "매수·매도 세력 균형"
+  },
+  "investment.study.names.VORTEX": {
+    "ko": "보텍스 지표"
+  },
+  "investment.study.names.KST": {
+    "ko": "노 슈어 싱"
+  },
+  "investment.study.names.ELDER_RAY": {
+    "ko": "엘더 레이 지수"
+  },
+  "investment.study.names.RVI": {
+    "ko": "상대 활력 지수"
+  },
+  "investment.study.names.ADL": {
+    "ko": "매집·분산선"
+  },
+  "investment.study.names.CHAIKIN_OSC": {
+    "ko": "차이킨 오실레이터"
+  },
+  "investment.study.names.FORCE_INDEX": {
+    "ko": "엘더 강도 지수"
+  },
+  "investment.study.names.EOM": {
+    "ko": "가격 이동 용이성"
+  },
+  "investment.study.names.PVT": {
+    "ko": "가격·거래량 추세"
+  },
+  "investment.study.names.NVI": {
+    "ko": "음의 거래량 지수"
+  },
+  "investment.study.names.PVI": {
+    "ko": "양의 거래량 지수"
+  },
+  "investment.study.names.KLINGER": {
+    "ko": "클링거 오실레이터"
+  },
+  "investment.study.names.VOL_OSC": {
+    "ko": "거래량 오실레이터"
+  },
+  "investment.study.names.RVOL": {
+    "ko": "상대 거래량"
+  },
+  "investment.study.names.HV": {
+    "ko": "역사적 변동성"
+  },
+  "investment.study.names.CHOP": {
+    "ko": "추세 혼잡도 지수"
+  },
+  "investment.study.names.NATR": {
+    "ko": "정규화 평균 실제 범위"
+  },
+  "investment.study.names.STDDEV": {
+    "ko": "표준편차"
+  },
+  "investment.study.names.MASS_INDEX": {
+    "ko": "매스 지수"
+  },
+  "investment.study.names.ULCER": {
+    "ko": "궤양 지수"
+  },
+  "investment.study.names.CHAIKIN_VOL": {
+    "ko": "차이킨 변동성"
+  },
+  "investment.study.names.SQUEEZE": {
+    "ko": "스퀴즈 모멘텀"
+  },
+  "investment.study.fields.Weightcenter": {
+    "ko": "가중치 중심"
+  },
+  "investment.study.fields.Sigma": {
+    "ko": "시그마"
+  },
+  "investment.study.fields.Percent": {
+    "ko": "비율 (%)"
+  },
+  "investment.study.fields.Method": {
+    "ko": "계산 방식"
+  },
+  "investment.study.fields.Standard": {
+    "ko": "표준"
+  },
+  "investment.study.fields.Fibonacci": {
+    "ko": "피보나치"
+  },
+  "investment.study.fields.Camarilla": {
+    "ko": "카마릴라"
+  },
+  "investment.study.fields.Woodie": {
+    "ko": "우디"
+  },
+  "investment.study.fields.Jaw": {
+    "ko": "턱"
+  },
+  "investment.study.fields.Teeth": {
+    "ko": "이빨"
+  },
+  "investment.study.fields.Lips": {
+    "ko": "입술"
+  },
+  "investment.study.fields.AroonUp": {
+    "ko": "아룬 상승"
+  },
+  "investment.study.fields.AroonDown": {
+    "ko": "아룬 하락"
+  },
+  "investment.study.fields.Fisher": {
+    "ko": "피셔"
+  },
+  "investment.study.fields.Coppock": {
+    "ko": "코폭"
+  },
+  "investment.study.fields.BullPower": {
+    "ko": "매수 강도"
+  },
+  "investment.study.fields.BearPower": {
+    "ko": "매도 강도"
+  },
+  "investment.study.fields.Periodsperyear": {
+    "ko": "연간 봉 수"
+  },
+  "investment.study.fields.EMAlength": {
+    "ko": "EMA 기간"
+  },
+  "investment.study.fields.KCmultiplier": {
+    "ko": "켈트너 채널 배수"
+  },
+  "investment.study.fields.Offset1": {
+    "ko": "이동 칸 수 1"
+  },
+  "investment.study.fields.Offset2": {
+    "ko": "이동 칸 수 2"
+  },
+  "investment.study.fields.Offset3": {
+    "ko": "이동 칸 수 3"
+  },
+  "investment.study.fields.ZigZag": {
+    "ko": "지그재그"
   }
 }

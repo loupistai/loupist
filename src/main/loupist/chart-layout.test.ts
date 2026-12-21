@@ -247,3 +247,43 @@ it('merges a capped aggregate delta including both changed edge buckets and reje
     store.close()
   }
 })
+
+it('reports a method-only edit without recalculating frozen evidence with the new average', () => {
+  const store = new ChartStore(':memory:')
+  const run = (command: ChartCommand) => store.run('a', { ...target, command }, 'user')
+  try {
+    run({
+      action: 'load',
+      tf: '1m',
+      source: 'test',
+      bars: [
+        { timestamp: 0, close: 1 },
+        { timestamp: 60000, close: 4 }
+      ]
+    })
+    const id = run({
+      action: 'study-add',
+      type: 'SMA',
+      patch: { params: { length: 2 } },
+      layoutRevision: 1
+    }).state!.studies[1].id
+    const revision = run({
+      action: 'select',
+      revision: 1,
+      layoutRevision: 2,
+      tf: '1m',
+      from: 60000,
+      to: 60000
+    }).state!.selection!.id
+    run({ action: 'study-update', id, layoutRevision: 2, averageType: 'WMA', patch: {} })
+    expect(run({ action: 'compare', revision }).comparison).toMatchObject({
+      edits: [id],
+      plots: []
+    })
+    expect(run({ action: 'study-values', id, revision }).page?.values[0].plots).toEqual({
+      sma: 2.5
+    })
+  } finally {
+    store.close()
+  }
+})

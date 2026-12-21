@@ -117,7 +117,9 @@ function handler(action: string): CommandHandler {
         case 'study add':
         case 'study update': {
           const target =
-            action === 'study add' ? { type: flag('type')?.toUpperCase() } : { id: flag('id') }
+            action === 'study add'
+              ? { type: flag('type')?.toUpperCase() }
+              : { id: flag('id'), averageType: flag('type')?.toUpperCase() }
           const patch = {
             params: field('params'),
             styles: field('styles'),
@@ -127,6 +129,7 @@ function handler(action: string): CommandHandler {
           }
           if (
             action === 'study update' &&
+            !flag('type') &&
             Object.values(patch).every((value) => value === undefined)
           ) {
             invalid('Specify a setting to update.')
