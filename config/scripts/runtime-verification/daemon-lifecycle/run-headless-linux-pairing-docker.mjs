@@ -208,7 +208,7 @@ async function waitForReady(name, startupTimeoutMs) {
 
 function hasCompleteReadyContract(stdout) {
   if (
-    stdout.includes('Orca server ready\n') &&
+    /(?:Loupist|Orca) server ready\n/.test(stdout) &&
     (stdout.includes('\nPairing URL: ') || stdout.includes('\nPairing guidance: '))
   ) {
     return true

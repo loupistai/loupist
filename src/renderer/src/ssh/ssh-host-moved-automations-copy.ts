@@ -15,7 +15,7 @@ export function automationsLeftDisabledLine(
       {
         count,
         defaultValue_one:
-          'This host’s Orca server took over {{count}} automation but couldn’t turn it back on. Turn it on in Automations.'
+          'This host’s Loupist server took over {{count}} automation but couldn’t turn it back on. Turn it on in Automations.'
       }
     )
   }

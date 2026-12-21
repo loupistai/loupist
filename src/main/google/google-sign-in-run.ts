@@ -47,7 +47,7 @@ import { getRuntimeDesktopSurface } from '../runtime/construction/runtime-deskto
 export const GOOGLE_SIGN_IN_TTL_MS = 5 * 60_000
 
 export const NO_GOOGLE_CLIENT =
-  'Add your team’s Google client first, in Orca, from its Desktop app client file.'
+  'Add your team’s Google client first, in Loupist, from its Desktop app client file.'
 
 export type GoogleSignInDeps = {
   http: GoogleHttp

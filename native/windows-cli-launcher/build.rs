@@ -26,7 +26,20 @@ fn main() {
     let mut resource = winresource::WindowsResource::new();
     // Direct Cargo checks supply the version only. Packaged targets set their own filename.
     let filename = env::var("ORCA_LAUNCHER_FILENAME").unwrap_or_else(|_| "orca.exe".into());
-    if filename == "loupist.exe" {
+    if filename == "orca-administrator-restart.exe" {
+        resource.set("ProductName", "Loupist");
+        resource.set("FileDescription", "Loupist Administrator Restart");
+        resource.set("CompanyName", "Loupist");
+        resource.set(
+            "LegalCopyright",
+            "Copyright (C) Stably AI. All rights reserved.",
+        );
+        resource.set_manifest(
+            &include_str!("app.manifest")
+                .replace("StablyAI.Orca.CliLauncher", "ai.loupist.desktop.AdministratorRestart")
+                .replace("Orca CLI Launcher", "Loupist Administrator Restart"),
+        );
+    } else if filename == "loupist.exe" {
         resource.set("ProductName", "Loupist");
         resource.set("FileDescription", "Loupist CLI Launcher");
         resource.set("CompanyName", "Loupist");

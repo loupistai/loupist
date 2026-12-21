@@ -142,7 +142,11 @@ export function parseAgentSessionResumeMarker(value: unknown): AgentSessionResum
 
 /** Builds that predate `exitUnproven` drop it, then continue a quit offer on their own unless it is
  *  blocked on a person. The stored copy carries one such prompt, so a rollback keeps it manual. */
-const MANUAL_ONLY_GUARD_LABEL = 'Orca could not confirm this chat stopped. Continue it yourself.'
+const MANUAL_ONLY_GUARD_LABEL = 'Loupist could not confirm this chat stopped. Continue it yourself.'
+const MANUAL_ONLY_GUARD_LABELS = new Set([
+  MANUAL_ONLY_GUARD_LABEL,
+  MANUAL_ONLY_GUARD_LABEL.replace('Loupist', 'Orca')
+])
 
 function withManualOnlyGuard(
   activity: AgentSessionRestartActivity | undefined
@@ -162,10 +166,10 @@ function withoutManualOnlyGuard(
   activity: AgentSessionRestartActivity | undefined,
   unguardedState: AgentSessionRestartActivity['state'] | null | undefined
 ): AgentSessionRestartActivity | undefined {
-  if (!activity?.prompts.some((prompt) => prompt.label === MANUAL_ONLY_GUARD_LABEL)) {
+  if (!activity?.prompts.some((prompt) => MANUAL_ONLY_GUARD_LABELS.has(prompt.label))) {
     return activity
   }
-  const prompts = activity.prompts.filter((prompt) => prompt.label !== MANUAL_ONLY_GUARD_LABEL)
+  const prompts = activity.prompts.filter((prompt) => !MANUAL_ONLY_GUARD_LABELS.has(prompt.label))
   if (prompts.length === 0 && activity.tasks.length === 0 && unguardedState === null) {
     return undefined
   }

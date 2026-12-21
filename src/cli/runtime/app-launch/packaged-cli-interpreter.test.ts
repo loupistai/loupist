@@ -20,14 +20,14 @@ it.runIf(process.platform === 'darwin')(
     try {
       const contents = join(root, 'With spaces', 'Loupist.app', 'Contents')
       const launcher = join(contents, 'Resources/bin/loupist')
-      const helper = join(contents, 'Helpers/Orca Agents.app/Contents')
+      const helper = join(contents, 'Helpers/Loupist Agents.app/Contents')
       const cli = join(contents, 'Resources/app.asar.unpacked/out/cli/index.js')
       const desktop = join(contents, 'MacOS/Loupist')
       for (const directory of [dirname(launcher), dirname(desktop), join(helper, 'MacOS')]) {
         mkdirSync(directory, { recursive: true })
       }
       cpSync('resources/darwin/bin/orca', launcher)
-      symlinkSync(process.execPath, join(helper, 'MacOS/Orca Agents'))
+      symlinkSync(process.execPath, join(helper, 'MacOS/Loupist Agents'))
       writeFileSync(
         join(helper, 'Info.plist'),
         '<key>LSMinimumSystemVersion</key><string>10.0</string>\n'

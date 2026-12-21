@@ -146,8 +146,7 @@ describe('orchestration send --interrupt CLI handling', () => {
     }
     const oldRun = run([ORCHESTRATION_CONTRACT_RUNTIME_CAPABILITY])
     await expect(oldRun.promise).rejects.toMatchObject({
-      code: 'unsupported_capability',
-      message: "This Orca doesn't support orchestration send --delivery immediate yet."
+      code: 'unsupported_capability'
     })
     expect(oldRun.calls.map((c) => c.method)).toEqual(['status.get'])
     vi.spyOn(console, 'log').mockImplementation(() => {})

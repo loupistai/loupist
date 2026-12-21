@@ -15,6 +15,7 @@ import { createRequire } from 'node:module'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import runtime from '../../../packaged-runtime-node-modules.cjs'
 import plugins from '../runtime-verification/verify-packaged-plugin-resources.cjs'
+import { buildDevMenuBarApp } from '../../native-build/macos/build-menu-bar-macos.mjs'
 import { bundleId } from './mac-local-archive.mjs'
 
 const target = `darwin-${process.arch}`
@@ -178,6 +179,29 @@ export function copyLocalResources(root, resources) {
 export function buildLocalHelpers(root, contents) {
   const mac = join(contents, 'MacOS')
   const resources = join(contents, 'Resources')
+  execFileSync(
+    process.execPath,
+    [join(root, 'config/scripts/native-build/macos/build-computer-macos.mjs'), '--local'],
+    {
+      env: {
+        ...process.env,
+        ORCA_COMPUTER_MACOS_BUNDLE_ID: `${bundleId}.computer-use`,
+        ORCA_COMPUTER_MACOS_SIGN_IDENTITY: '-'
+      },
+      stdio: 'inherit'
+    }
+  )
+  const helperName = 'Loupist Computer Use.app'
+  copyResource(
+    join(root, '.cache/mac-local/computer-use/release', helperName),
+    join(resources, helperName)
+  )
+  buildDevMenuBarApp(dirname(contents), bundleId)
+  for (const name of [helperName, 'Loupist Menu Bar.app']) {
+    const app = join(resources, name)
+    execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', app])
+    execFileSync('/usr/bin/codesign', ['--verify', '--strict', '--deep', app])
+  }
   for (const name of swiftHelpers) {
     execFileSync(
       process.execPath,

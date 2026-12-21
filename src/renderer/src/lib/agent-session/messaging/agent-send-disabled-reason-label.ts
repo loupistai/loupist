@@ -12,6 +12,7 @@ export function agentSendDisabledReasonLabel(reason: string, t: Translate = tran
         'Agent may be waiting for approval'
       )
     case 'Update Orca on this host to send to this agent':
+    case 'Update Loupist on this host to send to this agent':
       return t(
         'agentSendTargets.disabledReason.hostUpdateRequired',
         'Update Orca on this host to send to this agent'

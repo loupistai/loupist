@@ -44,7 +44,7 @@ export type BackendCoreIpcForwarder = {
   listRepos(event: IpcMainInvokeEvent): Promise<unknown>
 }
 
-const PORT_DISCONNECTED_MESSAGE = 'Orca disconnected. Try again after it reconnects.'
+const PORT_DISCONNECTED_MESSAGE = 'Loupist disconnected. Try again after it reconnects.'
 
 function maybeBroadcastWslRetry(result: unknown, arg: unknown, key: string): void {
   if (
@@ -191,7 +191,8 @@ export function createBackendCoreIpcForwarder(
     disconnected,
     startFailed,
     unavailableTimeout,
-    PORT_DISCONNECTED_MESSAGE
+    PORT_DISCONNECTED_MESSAGE,
+    'Orca disconnected. Try again after it reconnects.'
   ])
   const activeControllers = new Set<AbortController>()
 

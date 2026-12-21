@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Capture one-shot macOS launch diagnostics for a published Orca release.
+# Capture one-shot macOS launch diagnostics for a published Loupist release.
 #
 # Usage:
-#   ORCA_DIAGNOSTIC_TAG=v1.4.42-rc.1 bash config/scripts/diagnostics/macos-launch/macos-launch-diagnostics.sh
-#   bash config/scripts/diagnostics/macos-launch/macos-launch-diagnostics.sh --tag v1.4.42-rc.1
+#   ORCA_DIAGNOSTIC_TAG=v0.3.7 bash config/scripts/diagnostics/macos-launch/macos-launch-diagnostics.sh
+#   bash config/scripts/diagnostics/macos-launch/macos-launch-diagnostics.sh --tag v0.3.7
 set -euo pipefail
 
-REPO="${ORCA_DIAGNOSTIC_REPO:-stablyai/orca}"
+REPO="${ORCA_DIAGNOSTIC_REPO:-loupistai/loupist}"
 TAG="${ORCA_DIAGNOSTIC_TAG:-}"
 KEEP=0
 
@@ -26,11 +26,11 @@ while [[ $# -gt 0 ]]; do
       ;;
     -h|--help)
       cat <<'EOF'
-Capture one-shot macOS launch diagnostics for a published Orca release.
+Capture one-shot macOS launch diagnostics for a published Loupist release.
 
 Usage:
-  ORCA_DIAGNOSTIC_TAG=v1.4.42-rc.1 bash config/scripts/diagnostics/macos-launch/macos-launch-diagnostics.sh
-  bash config/scripts/diagnostics/macos-launch/macos-launch-diagnostics.sh --tag v1.4.42-rc.1
+  ORCA_DIAGNOSTIC_TAG=v0.3.7 bash config/scripts/diagnostics/macos-launch/macos-launch-diagnostics.sh
+  bash config/scripts/diagnostics/macos-launch/macos-launch-diagnostics.sh --tag v0.3.7
 EOF
       exit 0
       ;;
@@ -54,8 +54,8 @@ fi
 
 ARCH="$(uname -m)"
 case "$ARCH" in
-  arm64) ASSET="orca-macos-arm64.dmg" ;;
-  x86_64) ASSET="orca-macos-x64.dmg" ;;
+  arm64) ASSET="Loupist-macOS-arm64.dmg" ;;
+  x86_64) ASSET="Loupist-macOS-x64.dmg" ;;
   *)
     echo "Unsupported macOS architecture: $ARCH" >&2
     exit 2
@@ -63,21 +63,21 @@ case "$ARCH" in
 esac
 
 TIMESTAMP="$(date -u '+%Y%m%dT%H%M%SZ')"
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/orca-launch-diagnostics.XXXXXXXX")"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/loupist-launch-diagnostics.XXXXXXXX")"
 OUT_DIR="$WORK_DIR/output"
 MOUNT_DIR="$WORK_DIR/mount"
-APP_DIR="$WORK_DIR/Orca.app"
+APP_DIR="$WORK_DIR/Loupist.app"
 DMG_PATH="$WORK_DIR/$ASSET"
 mkdir -p "$OUT_DIR" "$MOUNT_DIR"
 
 if [[ -d "$HOME/Desktop" ]]; then
-  ZIP_PATH="$HOME/Desktop/orca-launch-diagnostics-${TAG}-${TIMESTAMP}.zip"
+  ZIP_PATH="$HOME/Desktop/loupist-launch-diagnostics-${TAG}-${TIMESTAMP}.zip"
 else
-  ZIP_PATH="$PWD/orca-launch-diagnostics-${TAG}-${TIMESTAMP}.zip"
+  ZIP_PATH="$PWD/loupist-launch-diagnostics-${TAG}-${TIMESTAMP}.zip"
 fi
 
 diag_log() {
-  printf '[orca-diagnostics] %s\n' "$*"
+  printf '[loupist-diagnostics] %s\n' "$*"
 }
 
 run_capture() {
@@ -121,23 +121,23 @@ write_environment_report() {
     echo "## shell"
     echo "$SHELL"
     echo
-    echo "## current Orca processes before diagnostics"
-    pgrep -fl 'Orca|orca' || true
+    echo "## current Loupist processes before diagnostics"
+    pgrep -fl 'Loupist|loupist' || true
   } >"$OUT_DIR/environment.txt"
 }
 
 ensure_no_existing_orca() {
   local existing
-  existing="$(pgrep -x Orca || true)"
+  existing="$(pgrep -x Loupist || true)"
   if [[ -z "$existing" ]]; then
     return 0
   fi
 
   {
-    echo "An Orca process is already running. Close Orca and run this script again."
+    echo "A Loupist process is already running. Close Loupist and run this script again."
     echo
     ps -p "$(printf '%s' "$existing" | paste -sd, -)" -o pid=,ppid=,command= || true
-  } | tee "$OUT_DIR/existing-orca-process.txt" >&2
+  } | tee "$OUT_DIR/existing-loupist-process.txt" >&2
   exit 2
 }
 
@@ -187,7 +187,7 @@ write_app_report() {
 
 start_log_stream() {
   local file="$1"
-  local predicate='process == "Orca" OR eventMessage CONTAINS[c] "Orca" OR eventMessage CONTAINS[c] "com.stablyai.orca"'
+  local predicate='process == "Loupist" OR eventMessage CONTAINS[c] "Loupist" OR eventMessage CONTAINS[c] "ai.loupist.desktop"'
   if command -v log >/dev/null 2>&1; then
     command log stream --style compact --predicate "$predicate" >"$file" 2>&1 &
     echo "$!"
@@ -205,7 +205,7 @@ stop_log_stream() {
 }
 
 latest_orca_pid_for_app() {
-  pgrep -nf "$APP_DIR/Contents/MacOS/Orca" || true
+  pgrep -nf "$APP_DIR/Contents/MacOS/Loupist" || true
 }
 
 sample_process_once() {
@@ -325,7 +325,7 @@ run_direct_exec_probe() {
     ORCA_STARTUP_DIAGNOSTICS=trace \
     ORCA_STARTUP_DIAGNOSTICS_TRACE_LIMIT=30000 \
     ORCA_STARTUP_DIAGNOSTICS_FILE="$bootstrap_file" \
-    "$APP_DIR/Contents/MacOS/Orca" >"$stdout_file" 2>"$stderr_file" &
+    "$APP_DIR/Contents/MacOS/Loupist" >"$stdout_file" 2>"$stderr_file" &
   local runner_pid="$!"
   wait_for_probe "$runner_pid" "$label"
   echo "ended_utc=$(date -u '+%Y-%m-%dT%H:%M:%SZ')" >>"$OUT_DIR/$label.meta"
@@ -333,7 +333,7 @@ run_direct_exec_probe() {
 }
 
 write_system_log_snapshot() {
-  local predicate='process == "Orca" OR eventMessage CONTAINS[c] "Orca" OR eventMessage CONTAINS[c] "com.stablyai.orca"'
+  local predicate='process == "Loupist" OR eventMessage CONTAINS[c] "Loupist" OR eventMessage CONTAINS[c] "ai.loupist.desktop"'
   if command -v log >/dev/null 2>&1; then
     diag_log "capturing recent unified log snapshot"
     command log show --style syslog --last 10m --predicate "$predicate" >"$OUT_DIR/system-log-last-10m.log" 2>&1 || true

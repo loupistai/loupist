@@ -155,7 +155,7 @@ export function BotSlackPostAs({
         <Trans
           i18n={i18n}
           i18nKey="bots.slack.postAs.line"
-          defaults="When you reply to a Slack thread from Orca, it posts as <picker>{{name}}</picker>"
+          defaults="When you reply to a Slack thread from Loupist, it posts as <picker>{{name}}</picker>"
           values={{ name: posters[current].name }}
           shouldUnescape
           components={{ picker: <PickerName /> }}

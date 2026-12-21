@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { formatShareLink } from '../../../../shared/skills/sharing/skill-share-link'
 import { Share2, Trash2 } from 'lucide-react'
 import { readIpcErrorDetail } from '@/runtime/errors/ipc-error'
 import { useAppStoreKey } from '@/store/use-app-store-keys'
@@ -169,7 +170,7 @@ export default function SkillsPage(): React.JSX.Element {
     if (!pendingSkillShareId) {
       return
     }
-    setInstallLink(`https://app.orca.dev/skills/share/${pendingSkillShareId}`)
+    setInstallLink(formatShareLink('skills', pendingSkillShareId))
     setInstallOpen(true)
     clearPendingSkillShare()
   }, [clearPendingSkillShare, pendingSkillShareId])

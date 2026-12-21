@@ -38,7 +38,9 @@ export async function relayDesktopHttpFetch(
     }
   }
   if (!(await savedProxyApplied)) {
-    throw new Error('Orca could not apply the saved network proxy. Try again after it reconnects.')
+    throw new Error(
+      'Loupist could not apply the saved network proxy. Try again after it reconnects.'
+    )
   }
   const httpClient = getMainHttpClient()
   const proxySession = httpClient.proxySession()

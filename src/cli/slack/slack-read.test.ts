@@ -185,7 +185,7 @@ describe('Slack refs from other sources', () => {
   it.each(['STA-335', '4K-12', 'linear:org:ENG-1', 'stablyai/orca#12'])(
     'refuses %s before calling Orca Cloud',
     async (ref) => {
-      await expect(runRead({ ref }, {})).rejects.toThrow('`orca slack` works only in Slack')
+      await expect(runRead({ ref }, {})).rejects.toThrow('`loupist slack` works only in Slack')
     }
   )
 
@@ -209,7 +209,7 @@ describe('Slack read refusals', () => {
     [
       'not_in_place',
       'slack_channel_not_joined',
-      "The bot isn't in this channel. Run `orca slack check <ref> --join` to join a public channel, or ask someone to invite it."
+      "The bot isn't in this channel. Run `loupist slack check <ref> --join` to join a public channel, or ask someone to invite it."
     ],
     [
       'not_found',
@@ -236,7 +236,7 @@ describe('Slack read refusals', () => {
       message: "That message is gone, or the bot can't see it."
     })
     expect(error.message).toMatch(
-      /^That message is gone, or the bot can't see it\. .*`orca slack read <channel>`/
+      /^That message is gone, or the bot can't see it\. .*`loupist slack read <channel>`/
     )
   })
 

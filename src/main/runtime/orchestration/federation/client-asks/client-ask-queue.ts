@@ -128,7 +128,7 @@ function settleRemovedClientDevice(
       ? null
       : {
           serverName: device.name,
-          reason: `${device.name} was removed from this Orca's paired computers.`
+          reason: `${device.name} was removed from this Loupist's paired computers.`
         }
   )
 }

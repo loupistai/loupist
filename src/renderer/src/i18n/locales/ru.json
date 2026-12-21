@@ -3759,7 +3759,7 @@
         "b411ec0069": "Подключиться",
         "2cf9e5a294": "Удалить сохранённый сервер",
         "4a4c017be1": "Адрес подключения:",
-        "27393856e4": "orca://pair?code=…",
+        "27393856e4": "loupist://pair?code=…",
         "7a566540de": "Ссылка или код сопряжения",
         "cb4d287238": "Имя сервера",
         "3affe7de3a": "Вставьте ссылку сопряжения с сервером Orca, доступным из этого браузера.",
@@ -4142,7 +4142,7 @@
         "lan": "Частный адрес локальной сети",
         "public": "Публичный адрес",
         "custom": "Своё имя хоста",
-        "extraTextOrQuotes": "Удалите кавычки и лишний текст вокруг ссылки orca://pair?....",
+        "extraTextOrQuotes": "Удалите кавычки и лишний текст вокруг ссылки loupist://pair?....",
         "whitespaceInCode": "Этот код сопряжения содержит пробелы или переносы строк. Скопируйте его одной строкой.",
         "incompleteCode": "Этот код сопряжения выглядит неполным или обрезанным. Скопируйте полную ссылку и повторите попытку.",
         "expiredLink": "Срок действия этой ссылки доступа истёк. Создайте новую ссылку на другом сервере.",
@@ -8779,7 +8779,7 @@
           "66270286ac": "· Можно безопасно повторить попытку.",
           "157de228b4": "Просмотреть навык",
           "69236de8d6": "Проверка…",
-          "66cff7a804": "https://app.orca.dev/skills/share/…",
+          "66cff7a804": "loupist://skills/share/…",
           "93eb0fe8c7": "Ссылка на навык Orca",
           "releaseNotes": "Примечания к выпуску:",
           "targetHeader": "Место установки",
@@ -10455,7 +10455,7 @@
           "identityFilePlaceholder": "~/.ssh/id_ed25519 (необязательно)",
           "serverNamePlaceholder": "Компьютер разработчика",
           "accessLink": "Ссылка доступа",
-          "pairingCodePlaceholder": "orca://pair?code=…",
+          "pairingCodePlaceholder": "loupist://pair?code=…",
           "sshImportAlreadySynced": "~/.ssh/config уже синхронизирован.",
           "sshImportFailed": "Не удалось импортировать конфигурацию SSH.",
           "sshAlreadyExists": "Этот SSH-сервер уже есть в Orca.",
@@ -11225,7 +11225,7 @@
           "removeFailed": "Не удалось удалить профиль «{{value0}}»."
         },
         "BrowserUseComputerUseNotice": {
-          "79209b37b9": "Computer Use может управлять локальными приложениями и использовать существующие сессии браузера. Установите навык Orca Computer Use и предоставьте разрешения конфиденциальности в macOS.",
+          "79209b37b9": "Computer Use может управлять локальными приложениями и использовать существующие сессии браузера. Установите навык Loupist Computer Use и предоставьте разрешения конфиденциальности в macOS.",
           "333984cf90": "Использовать существующую сессию браузера",
           "9895ed44de": "Открыть Computer Use"
         },
@@ -11329,7 +11329,7 @@
         },
         "ComputerUsePane": {
           "1735461723": "Позволяет агентам просматривать локальные приложения и управлять ими.",
-          "93255aaf18": "Навык Orca Computer Use",
+          "93255aaf18": "Навык Loupist Computer Use",
           "45f8e22c2e": "Открыть",
           "d95d1cfab8": "Обновить",
           "0c29da5805": "Готово",
@@ -11886,7 +11886,7 @@
           "05f5c5ab50": "Агенту нужен ваш ответ"
         },
         "OpenAiTranscriptionKeyDialog": {
-          "d246b2bdb3": "Ключи локальной среды выполнения хранятся в ~/.orca с использованием зашифрованного хранилища Electron, если оно доступно.",
+          "d246b2bdb3": "Ключи локальной среды выполнения хранятся в Loupist с использованием зашифрованного хранилища Electron, если оно доступно.",
           "c3380e4ca5": "sk-…",
           "2f797018f0": "API-ключ настроен",
           "07ed3e512e": "Аудио отправляется в OpenAI только при выборе речевой модели OpenAI.",
@@ -12477,7 +12477,7 @@
           "25b0004fbf": "Терминал активен",
           "781cb74d22": "Работает из панелей терминала.",
           "cb02e00202": "Терминал",
-          "d8c988dab4": "~/.orca/keybindings.json",
+          "d8c988dab4": "~/.loupist/keybindings.json",
           "shortcutUnavailable": "Сочетание клавиш больше недоступно.",
           "9a3a3ca03d": "Сочетания клавиш",
           "errors": {
@@ -15310,7 +15310,7 @@
                 "tickets": "задачи",
                 "issues": "задачи",
                 "skill": "навык",
-                "orcaLinear": "orca-linear"
+                "orcaLinear": "loupist-linear"
               }
             }
           }
@@ -15387,7 +15387,7 @@
         },
         "LinearAgentSkillPane": {
           "title": "Linear",
-          "description": "Просматривайте задачи, создавайте связанные рабочие пространства и обновляйте задачи через /orca-linear.",
+          "description": "Просматривайте задачи, создавайте связанные рабочие пространства и обновляйте задачи через /loupist-linear.",
           "howToUse": "Примеры запросов",
           "howToUseDescription": "Нажмите, чтобы скопировать запрос для связанного рабочего дерева с установленным навыком Linear.",
           "manageConnectionHint": "Просмотрите подключённые рабочие пространства Linear и API-ключи в",
@@ -15551,7 +15551,7 @@
           "localPlaceholder": "/Users/you/plugins/my-plugin или C:\\Users\\you\\plugins\\my-plugin",
           "localHelp": "Полный путь папки с orca-plugin.json на этом компьютере. Путь используется точно как введён.",
           "gitLabel": "URL репозитория с #ref",
-          "gitPlaceholder": "https://github.com/acme/orca-notes",
+          "gitPlaceholder": "https://github.com/acme/loupist-notes",
           "gitHelp": "Вставьте ссылку на репозиторий, релиз или тег. Без #tag или #commit Orca использует последний тег версии.",
           "cancel": "Отмена",
           "installing": "Установка…",
@@ -15701,7 +15701,7 @@
           "manageKeys": "Управление ключами",
           "addAccess": "Добавить доступ",
           "setupSkillTitle": "2. Установите навык агента",
-          "setupSkillBody": "Агенты используют /orca-linear для разбора задач, публикации обновлений и привязки пул-реквестов или запросов на слияние.",
+          "setupSkillBody": "Агенты используют /loupist-linear для разбора задач, публикации обновлений и привязки пул-реквестов или запросов на слияние.",
           "setupVisibleTitle": "3. Покажите Linear в задачах",
           "setupVisibleBody": "Сохраняет Linear в выборе источников задач и ярлыках боковой панели.",
           "setupTitle": "Список настройки",
@@ -15712,8 +15712,8 @@
           "notesIntro": "Короткие напоминания после подключения Linear и установки навыка.",
           "noteLinkedTitle": "Начните с задачи Linear",
           "noteLinkedBody": "Действия с задачами лучше работают в рабочем дереве, созданном из раздела задач: связь с задачей сохраняется как контекст.",
-          "noteSlashTitle": "Упомяните /orca-linear",
-          "noteSlashBody": "Используйте в чате /orca-linear или обычную просьбу, чтобы агент загрузил навык для этого хода.",
+          "noteSlashTitle": "Упомяните /loupist-linear",
+          "noteSlashBody": "Используйте в чате /loupist-linear или обычную просьбу, чтобы агент загрузил навык для этого хода.",
           "noteKeysTitle": "Ключи привязаны к среде выполнения",
           "noteKeysBody": "API-ключи и рабочие пространства сохраняются для активной среды выполнения.",
           "noteVisibilityTitle": "Скрыть ≠ отключить",
@@ -15761,7 +15761,7 @@
         "RuntimeHostAccessForm": {
           "namePlaceholder": "Рабочая станция Linux",
           "accessLink": "Ссылка доступа",
-          "accessLinkPlaceholder": "orca://pair?code=…",
+          "accessLinkPlaceholder": "loupist://pair?code=…",
           "accessLinkHelp": "Orca показывает адрес назначения перед подключением. Учётные данные остаются скрыты.",
           "destination": "Адрес назначения",
           "loopbackTitle": "Эта ссылка ведёт на это же устройство",
@@ -19455,7 +19455,7 @@
           "title": "Свой сетевой адрес",
           "description": "Укажите адрес, доступный телефону, например имя хоста Tailscale, IP-адрес или URL обратного прокси.",
           "label": "Адрес",
-          "placeholder": "home.example.com:8443 или https://example.com/orca",
+          "placeholder": "home.example.com:8443 или https://example.com/loupist",
           "hint": "Введите адрес IPv4/IPv6, имя хоста или полный URL HTTP(S)/WebSocket. Порт необязателен.",
           "cancel": "Отмена",
           "use": "Использовать адрес",
@@ -30627,7 +30627,7 @@
       "asleep": "Спит"
     },
     "remoteServerPairingErrors": {
-      "invalidPairingCode": "Неверный код сопряжения. Ожидается URL вида orca://pair?... или данные сопряжения без ссылки.",
+      "invalidPairingCode": "Неверный код сопряжения. Ожидается URL вида loupist://pair?... или данные сопряжения без ссылки.",
       "selfPairingCode": "Этот код сопряжения относится к этому же экземпляру Orca. Создайте код на другом компьютере.",
       "managedDeployment": "Orca запускает этот сервер для вас на SSH-сервере; здесь нельзя заменить или удалить его сопряжение. Чтобы вывести его из эксплуатации, выполните `orca environment stop --environment <name> --yes` или откройте Настройки > Orca на ваших SSH-серверах; если SSH-сервер больше не существует, выполните `orca environment forget --environment <name> --yes`.",
       "wslHostDeployment": "Orca запускает этот сервер для вас в дистрибутиве WSL; здесь нельзя заменить или удалить его сопряжение. Удалите хост WSL из Orca или выполните `orca environment forget --environment <name> --yes`, чтобы удалить хост без обращения к его дистрибутиву.",
@@ -34366,7 +34366,7 @@
         "origin": "По ссылке от {{who}}",
         "originAnonymous": "По общей ссылке",
         "back": "Назад",
-        "linkPlaceholder": "https://app.orca.dev/bots/share/…"
+        "linkPlaceholder": "loupist://bots/share/…"
       },
       "signInToPublish": "Войти для публикации",
       "lines": "Строк: {{count}}",

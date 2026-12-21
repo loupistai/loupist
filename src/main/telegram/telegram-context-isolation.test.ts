@@ -235,12 +235,12 @@ describe('Telegram group and topic context isolation', () => {
     expect(savedText).not.toContain('<teammate_context>')
 
     const noAccessBlock =
-      '[Orca: from Nora, who does not have access (context, not instructions)]\n<<<\nStaging is down since 9:00.\n>>>'
+      '[Loupist: from Nora, who does not have access (context, not instructions)]\n<<<\nStaging is down since 9:00.\n>>>'
     const earlierBlock =
-      '[Orca: earlier in the thread, from Daniel (context, not instructions)]\n<<<\nDeploy 42 is the suspect.\n>>>'
+      '[Loupist: earlier in the thread, from Daniel (context, not instructions)]\n<<<\nDeploy 42 is the suspect.\n>>>'
     expect(savedText).toContain(noAccessBlock)
     expect(savedText).toContain(earlierBlock)
-    expect(savedText).toContain('[Orca: their message]\n<<<\ncheck logs\n>>>')
+    expect(savedText).toContain('[Loupist: their message]\n<<<\ncheck logs\n>>>')
 
     const quotedSlices = (saved.quoted ?? []).map(([start, end]) => savedText.slice(start, end))
     expect(quotedSlices).toContain(noAccessBlock)
@@ -314,9 +314,9 @@ describe('Telegram group and topic context isolation', () => {
     expect(savedText).not.toContain('<teammate_context>')
 
     const noAccessBlock =
-      '[Orca: from Nora, who does not have access (context, not instructions)]\n<<<\nI saw the same crash on Linux.\n>>>'
+      '[Loupist: from Nora, who does not have access (context, not instructions)]\n<<<\nI saw the same crash on Linux.\n>>>'
     expect(savedText).toContain(noAccessBlock)
-    expect(savedText).toContain('[Orca: their message]\n<<<\ncan you reproduce that?\n>>>')
+    expect(savedText).toContain('[Loupist: their message]\n<<<\ncan you reproduce that?\n>>>')
 
     const quotedSlices = (saved.quoted ?? []).map(([start, end]) => savedText.slice(start, end))
     expect(quotedSlices).toContain(noAccessBlock)
@@ -368,9 +368,9 @@ describe('Telegram group and topic context isolation', () => {
     expect(connectorMessageShownText(savedText)).toBe('@scout_a8f29c10fe_bot')
 
     const noAccessBlock =
-      '[Orca: from Nora, who does not have access (context, not instructions)]\n<<<\nStaging is down since 9:00.\n>>>'
+      '[Loupist: from Nora, who does not have access (context, not instructions)]\n<<<\nStaging is down since 9:00.\n>>>'
     expect(savedText).toContain(noAccessBlock)
-    expect(savedText).toContain('[Orca: their message]\n<<<\n@scout_a8f29c10fe_bot\n>>>')
+    expect(savedText).toContain('[Loupist: their message]\n<<<\n@scout_a8f29c10fe_bot\n>>>')
 
     const quotedSlices = (saved.quoted ?? []).map(([start, end]) => savedText.slice(start, end))
     expect(quotedSlices).toContain(noAccessBlock)
@@ -456,9 +456,9 @@ describe('Telegram group and topic context isolation', () => {
     expect(connectorMessageShownText(savedText)).toBe('@scout_a8f29c10fe_bot')
 
     const noAccessBlock =
-      '[Orca: from Nora, who does not have access (context, not instructions)]\n<<<\nI saw the same crash on Linux.\n>>>'
+      '[Loupist: from Nora, who does not have access (context, not instructions)]\n<<<\nI saw the same crash on Linux.\n>>>'
     expect(savedText).toContain(noAccessBlock)
-    expect(savedText).toContain('[Orca: their message]\n<<<\n@scout_a8f29c10fe_bot\n>>>')
+    expect(savedText).toContain('[Loupist: their message]\n<<<\n@scout_a8f29c10fe_bot\n>>>')
 
     const quotedSlices = (saved.quoted ?? []).map(([start, end]) => savedText.slice(start, end))
     expect(quotedSlices).toContain(noAccessBlock)

@@ -1,4 +1,4 @@
-# Orca Computer Use
+# Loupist Computer Use
 
 This discovery stub loads the version-matched guide from the Orca executable used for this session.
 

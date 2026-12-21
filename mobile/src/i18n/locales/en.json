@@ -9891,7 +9891,7 @@
           "antigravityRateLimited": "Antigravity usage is not available right now. The Antigravity API is rate-limiting this account.",
           "antigravityNotEntitled": "Antigravity usage is not available. This account is signed in but not entitled to Antigravity quota.",
           "antigravityServerError": "Antigravity usage is not available right now. The Antigravity API returned a server error.",
-          "antigravityUsageCommandUnsupported": "Antigravity usage is not available. This version of the Antigravity CLI answers `/usage` as a prompt instead of a command, so Orca stopped asking rather than spend quota on it. Update `agy` and restart Orca.",
+          "antigravityUsageCommandUnsupported": "Antigravity usage is not available. This version of the Antigravity CLI answers `/usage` as a prompt instead of a command, so Loupist stopped asking rather than spend quota on it. Update `agy` and restart Loupist.",
           "antigravityCliStartFailed": "Antigravity usage is not available. The Antigravity CLI could not be started: {{error}}.",
           "antigravityUnsupportedSystemProxy": "Antigravity usage is not available. The OS system proxy uses a protocol (SOCKS4/QUIC) that `agy` does not support. Configure an HTTP, HTTPS, or SOCKS5 proxy under Settings → Advanced → Network.",
           "antigravityConflictingSystemProxy": "Antigravity usage is not available. The OS PAC proxy routes Antigravity’s quota and OAuth endpoints through different proxies, which `agy` cannot represent at once. Configure a single proxy under Settings → Advanced → Network.",

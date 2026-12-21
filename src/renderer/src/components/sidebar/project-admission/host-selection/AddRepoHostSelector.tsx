@@ -135,7 +135,7 @@ export function AddRepoHostSelector({
                   <Popover open={addHostOpen} onOpenChange={setAddHostOpen}>
                     <PopoverTrigger asChild>
                       <CommandItem
-                        value="Add remote host SSH host Orca server"
+                        value="Add remote host SSH host Loupist server"
                         density="flush"
                         onSelect={() => setAddHostOpen(true)}
                       >

@@ -8,7 +8,7 @@ import { registerPluginWorkerSourceHooks } from './child-runtime/plugin-worker-s
 import { pluginWorkerFatal } from '../../../shared/plugins/workers/plugin-host-protocol'
 import { pluginError, type PluginEnvelope } from '../../../shared/plugins/frames/plugin-protocol'
 
-const PARENT_GONE_ERROR = pluginError('unavailable', 'Orca is no longer running')
+const PARENT_GONE_ERROR = pluginError('unavailable', 'Loupist is no longer running')
 
 function sendToParent(message: PluginEnvelope): void {
   // Why a callback: without one, a send to a dead parent (a closed channel, or EPIPE before IPC

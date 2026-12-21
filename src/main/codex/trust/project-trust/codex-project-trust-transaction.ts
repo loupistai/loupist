@@ -75,7 +75,7 @@ function publishEdit(
     }
     current = replan()
   }
-  throw new Error(`${configPath} kept changing while Orca updated its project trust`)
+  throw new Error(`${configPath} kept changing while Loupist updated its project trust`)
 }
 
 /** The records the ledger added, or null when it could not be published. */
@@ -207,5 +207,5 @@ export function removeOrcaCreatedProjectTrust(
       return
     }
   }
-  throw new Error(`${configPath} kept changing while Orca removed its project trust`)
+  throw new Error(`${configPath} kept changing while Loupist removed its project trust`)
 }

@@ -40,7 +40,7 @@ describe('withPlaceRefs: project=', () => {
 
     // No older cloud matches a project, so offline lookup refuses instead of saving a raw name.
     await expect(withPlaceRefs(null, 'agent-1', { on: [rule] })).rejects.toThrow(
-      'project= needs this computer\'s Orca Cloud to look up "Web App"'
+      'project= needs this computer\'s Loupist Cloud to look up "Web App"'
     )
   })
 

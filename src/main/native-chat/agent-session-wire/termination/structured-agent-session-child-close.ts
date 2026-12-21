@@ -60,7 +60,7 @@ async function endClosedStructuredAgentSessionChild(
     expected: true,
     ...(closed === 'kill-delivered' ? { deathEvidenceKind: closed } : {}),
     ...(outcomeLost ? { outcomeLost: true as const } : {}),
-    reason: 'closed by Orca',
+    reason: 'closed by Loupist',
     ...(unanswered ? { startupUnanswered: true } : {})
   })
   context.restartWitness?.stopped(sessionId)
@@ -113,7 +113,7 @@ export async function joinClosingStructuredAgentSessionChild(
     return { ok: true }
   }
   // This refusal is the only visible trace outside Stop’s own failure path.
-  context.deps.logger.warn("the agent's process did not exit after Orca stopped and killed it", {
+  context.deps.logger.warn("the agent's process did not exit after Loupist stopped and killed it", {
     scope: 'provider-close-unproven',
     sessionId
   })

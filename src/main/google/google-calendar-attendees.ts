@@ -9,7 +9,7 @@ export function attendeeEmails(entries: string[]): string[] {
     const email = (/<([^<>]+)>/.exec(entry)?.[1] ?? entry).trim().toLowerCase()
     if (!EMAIL.test(email)) {
       throw new GoogleToolError(
-        `"${sliceAtCodeUnitLimit(entry, 80)}" isn't an email address. \`orca contacts find <name>\` looks one up.`
+        `"${sliceAtCodeUnitLimit(entry, 80)}" isn't an email address. \`loupist contacts find <name>\` looks one up.`
       )
     }
     return email

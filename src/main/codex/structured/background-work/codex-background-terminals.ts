@@ -87,7 +87,7 @@ async function readBackgroundTerminals(
       return terminals
     }
   }
-  throw new Error('codex app-server listed more background terminals than Orca reads')
+  throw new Error('codex app-server listed more background terminals than Loupist reads')
 }
 
 async function stillRunning(

@@ -11,7 +11,7 @@ import type { StartedMacOSProviderSocket } from './macos-native-provider-transpo
 const startSocket = vi.hoisted(() => vi.fn<() => Promise<StartedMacOSProviderSocket>>())
 
 vi.mock('./macos-native-provider-paths', () => ({
-  resolveMacOSComputerUseExecutablePath: () => '/fake/orca-computer-use-macos'
+  resolveMacOSComputerUseExecutablePath: () => '/fake/loupist-computer-use-macos'
 }))
 
 vi.mock('./macos-native-provider-transport', async (importActual) => ({
@@ -33,7 +33,7 @@ type ConnectedHelperServer = {
 }
 
 async function connectToHelperServer(providerVersion: string): Promise<ConnectedHelperServer> {
-  const socketDirectory = mkdtempSync(join(tmpdir(), 'orca-computer-use-test-'))
+  const socketDirectory = mkdtempSync(join(tmpdir(), 'loupist-computer-use-test-'))
   const socketPath = join(socketDirectory, 'provider.sock')
   const methods: string[] = []
   let peerSocket: net.Socket | null = null
@@ -80,7 +80,7 @@ async function connectToHelperServer(providerVersion: string): Promise<Connected
 
 // A connected client socket whose peer has already closed, so the next write fails with EPIPE.
 async function connectToClosedPeer(): Promise<StartedMacOSProviderSocket> {
-  const socketDirectory = mkdtempSync(join(tmpdir(), 'orca-computer-use-test-'))
+  const socketDirectory = mkdtempSync(join(tmpdir(), 'loupist-computer-use-test-'))
   const socketPath = join(socketDirectory, 'provider.sock')
   const peerClosed = new Promise<void>((resolve) => {
     const server = net.createServer((peer) => {

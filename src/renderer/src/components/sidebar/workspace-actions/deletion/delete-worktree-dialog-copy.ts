@@ -47,7 +47,7 @@ function getBatchDeleteDescription(
       {
         count,
         defaultValue_one:
-          'Remove <target>{{count}} workspace</target> from Orca. Project folders on disk will not be deleted.'
+          'Remove <target>{{count}} workspace</target> from Loupist. Project folders on disk will not be deleted.'
       }
     )
   }
@@ -58,7 +58,7 @@ function getBatchDeleteDescription(
       {
         count,
         defaultValue_one:
-          'Remove <target>{{count}} workspace</target> from Orca. Git worktrees will also be removed from git and disk; folder workspaces will only remove the Orca workspace entry.'
+          'Remove <target>{{count}} workspace</target> from Loupist. Git worktrees will also be removed from git and disk; folder workspaces will only remove the Loupist workspace entry.'
       }
     )
   }
@@ -152,7 +152,7 @@ export function getDeleteWorktreeLineageDialogDescription(
       {
         count,
         defaultValue_one:
-          'Removes this workspace and {{count}} child from Orca. Folders on disk are kept.'
+          'Removes this workspace and {{count}} child from Loupist. Folders on disk are kept.'
       }
     )
   }
@@ -163,7 +163,7 @@ export function getDeleteWorktreeLineageDialogDescription(
       {
         count,
         defaultValue_one:
-          'Removes this workspace and {{count}} child from Orca. Git worktrees and merged branches are deleted from disk; folder workspaces stay on disk.'
+          'Removes this workspace and {{count}} child from Loupist. Git worktrees and merged branches are deleted from disk; folder workspaces stay on disk.'
       }
     )
   }

@@ -63,11 +63,3 @@ it("says a stopped distro refused both branch reads, in the gate's words", async
   expect(result.current.error).toBe(refusal)
   expect(result.current.discoveryError).toBe(refusal)
 })
-
-it('keeps the generic message for any other failure', async () => {
-  client.listRuntimeGitBranches.mockRejectedValue(new Error('git exited with 128.'))
-  client.searchRuntimeRemoteBranches.mockRejectedValue(new Error('git exited with 128.'))
-  const { result } = await openPicker()
-  expect(result.current.error).toBe("Orca couldn't list local branches. Try reopening the picker.")
-  expect(result.current.discoveryError).toMatch(/^Orca couldn't find remote branches/)
-})

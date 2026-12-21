@@ -18,7 +18,7 @@ import {
 } from './RuntimeHostAccessFailureAlert'
 
 // Why untranslated: a literal shell command.
-const HEADLESS_SERVE_COMMAND = 'orca serve --pairing-address <address>'
+const HEADLESS_SERVE_COMMAND = 'loupist serve --pairing-address <address>'
 
 const NO_TAKEN_NAMES: readonly { name: string }[] = []
 
@@ -90,7 +90,7 @@ export function RuntimeHostAccessForm({
           }}
           placeholder={t(
             'auto.components.settings.RuntimeHostAccessForm.accessLinkPlaceholder',
-            'orca://pair?code=...'
+            'loupist://pair?code=...'
           )}
           className="min-w-0 font-mono"
           autoFocus

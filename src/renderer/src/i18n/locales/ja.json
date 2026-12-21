@@ -2517,7 +2517,7 @@
         "b411ec0069": "接続",
         "2cf9e5a294": "保存済みサーバーをクリア",
         "4a4c017be1": "エンドポイント：",
-        "27393856e4": "orca://pair?code=...",
+        "27393856e4": "loupist://pair?code=...",
         "7a566540de": "ペアリング URL またはコード",
         "cb4d287238": "サーバー名",
         "3affe7de3a": "このブラウザが到達できる Orca サーバーからペアリング URL を貼り付けます。",
@@ -2894,7 +2894,7 @@
         "lan": "プライベート LAN アドレス",
         "public": "パブリックアドレス",
         "custom": "カスタムホスト名",
-        "extraTextOrQuotes": "orca://pair?... リンクの前後の引用符や余分なテキストを取り除いてください。",
+        "extraTextOrQuotes": "loupist://pair?... リンクの前後の引用符や余分なテキストを取り除いてください。",
         "whitespaceInCode": "このペアリングコードにはスペースまたは改行が含まれています。改行のない 1 行としてコピーしてください。",
         "incompleteCode": "このペアリングコードは不完全か途中で切れています。リンク全体をコピーして、もう一度お試しください。",
         "expiredLink": "このアクセスリンクの有効期限が切れています。別のホストで新しいリンクを生成してください。",
@@ -7447,7 +7447,7 @@
           "66270286ac": "・安全にリトライできる。",
           "157de228b4": "スキルを検査する",
           "69236de8d6": "確認中…",
-          "66cff7a804": "https://app.orca.dev/skills/share/…",
+          "66cff7a804": "loupist://skills/share/…",
           "93eb0fe8c7": "Orca のスキルリンク",
           "releaseNotes": "リリースノート:",
           "targetHeader": "インストール対象",
@@ -8960,7 +8960,7 @@
           "nameInOrca": "Orca での名前",
           "serverNamePlaceholder": "開発環境",
           "accessLink": "アクセスリンク",
-          "pairingCodePlaceholder": "orca://pair?code=...",
+          "pairingCodePlaceholder": "loupist://pair?code=...",
           "sshImportAlreadySynced": "~/.ssh/config はすでに同期されています。",
           "sshImportFailed": "SSH 構成のインポートに失敗しました。",
           "advanced": "詳細設定",
@@ -9667,7 +9667,7 @@
           "removeFailed": "プロファイル「{{value0}}」を削除できませんでした。"
         },
         "BrowserUseComputerUseNotice": {
-          "79209b37b9": "コンピュータ操作はローカルアプリを操作し、既存のブラウザセッションを使えます。Orca Computer Use スキルをインストールし、macOS ではプライバシー権限を許可してください。",
+          "79209b37b9": "コンピュータ操作はローカルアプリを操作し、既存のブラウザセッションを使えます。Loupist Computer Use スキルをインストールし、macOS ではプライバシー権限を許可してください。",
           "333984cf90": "既存のブラウザセッションを使用する",
           "9895ed44de": "コンピュータ操作を開く"
         },
@@ -9771,7 +9771,7 @@
         },
         "ComputerUsePane": {
           "1735461723": "Agent がローカルデスクトップアプリを検査および操作できるようにします。",
-          "93255aaf18": "Orca Computer Use スキル",
+          "93255aaf18": "Loupist Computer Use スキル",
           "45f8e22c2e": "オープン",
           "d95d1cfab8": "更新",
           "0c29da5805": "準備完了",
@@ -10318,7 +10318,7 @@
           "05f5c5ab50": "Agent が入力を求めている"
         },
         "OpenAiTranscriptionKeyDialog": {
-          "d246b2bdb3": "ローカルランタイムキーは、利用可能な場合は Electron 暗号化ストレージを使用して ~/.orca に保存されます。",
+          "d246b2bdb3": "ローカルランタイムキーは、利用可能な場合は Electron 暗号化ストレージを使用して Loupist に保存されます。",
           "c3380e4ca5": "sk-...",
           "2f797018f0": "APIキーが設定されました",
           "07ed3e512e": "音声は、OpenAI 音声モデルが選択されている場合にのみ OpenAI に送信されます。",
@@ -10901,7 +10901,7 @@
           "25b0004fbf": "ターミナルがアクティブです",
           "781cb74d22": "ターミナルペインから実行します。",
           "cb02e00202": "ターミナル",
-          "d8c988dab4": "~/.orca/keybindings.json",
+          "d8c988dab4": "~/.loupist/keybindings.json",
           "shortcutUnavailable": "ショートカットは利用できなくなりました。",
           "9a3a3ca03d": "キーボードショートカット",
           "errors": {
@@ -13770,7 +13770,7 @@
                 "tickets": "チケット",
                 "issues": "Issue",
                 "skill": "スキル",
-                "orcaLinear": "orca-linear"
+                "orcaLinear": "loupist-linear"
               }
             }
           }
@@ -13847,7 +13847,7 @@
         },
         "LinearAgentSkillPane": {
           "title": "Linear",
-          "description": "Issue を参照し、リンクしたワークスペースを開始して、/orca-linear で Issue を更新します。",
+          "description": "Issue を参照し、リンクしたワークスペースを開始して、/loupist-linear で Issue を更新します。",
           "howToUse": "プロンプト例",
           "howToUseDescription": "クリックすると、Linear スキルをインストール済みの連携ワークツリー向けのプロンプトをコピーします。",
           "manageConnectionHint": "接続済みの Linear ワークスペースと API キーは次の場所で確認できます：",
@@ -13998,7 +13998,7 @@
           "localPlaceholder": "プラグインフォルダーのパス",
           "localHelp": "orca-plugin.json があるフォルダー",
           "gitLabel": "リポジトリ URL",
-          "gitPlaceholder": "https://github.com/acme/orca-notes",
+          "gitPlaceholder": "https://github.com/acme/loupist-notes",
           "gitHelp": "リポジトリ、リリース、またはタグのリンクを貼り付けてください。#tag や #commit がない場合は最新のバージョンタグを使用します。",
           "cancel": "キャンセル",
           "installing": "インストール中…",
@@ -14207,7 +14207,7 @@
           "manageKeys": "キーを管理",
           "addAccess": "アクセスを追加",
           "setupSkillTitle": "2. Agent スキルをインストール",
-          "setupSkillBody": "Agent は /orca-linear を使って課題のトリアージ、更新の投稿、プルリクエストやマージリクエストのリンクを行います。",
+          "setupSkillBody": "Agent は /loupist-linear を使って課題のトリアージ、更新の投稿、プルリクエストやマージリクエストのリンクを行います。",
           "setupVisibleTitle": "3. タスクに Linear を表示",
           "setupVisibleBody": "Linear をタスクのソース選択とサイドバーのショートカットに表示します。",
           "setupTitle": "セットアップチェックリスト",
@@ -14218,8 +14218,8 @@
           "notesIntro": "Linear の接続とスキルのインストール後に役立つポイントです。",
           "noteLinkedTitle": "Linear の Issue から開始",
           "noteLinkedBody": "チケット操作は、タスクから作成したワークツリーで最も効果的です。Issue がコンテキストとしてリンクされたままになります。",
-          "noteSlashTitle": "/orca-linear を指定",
-          "noteSlashBody": "チャットで /orca-linear を使うか自然言語で依頼すると、そのターンで Agent がスキルを読み込みます。",
+          "noteSlashTitle": "/loupist-linear を指定",
+          "noteSlashBody": "チャットで /loupist-linear を使うか自然言語で依頼すると、そのターンで Agent がスキルを読み込みます。",
           "noteKeysTitle": "キーは実行環境ごとに保存",
           "noteKeysBody": "API キーとワークスペースはアクティブな実行環境に保存されます。",
           "noteVisibilityTitle": "非表示にしても接続は維持",
@@ -14267,7 +14267,7 @@
         "RuntimeHostAccessForm": {
           "namePlaceholder": "Linux ワークステーション",
           "accessLink": "アクセスリンク",
-          "accessLinkPlaceholder": "orca://pair?code=...",
+          "accessLinkPlaceholder": "loupist://pair?code=...",
           "accessLinkHelp": "Orca は接続前に接続先を表示します。認証情報は非表示のままです。",
           "destination": "リンク先",
           "loopbackTitle": "このリンクはこのデバイス自身を指しています",
@@ -17770,7 +17770,7 @@
           "title": "カスタムネットワークアドレス",
           "description": "スマートフォンから到達できるアドレスを指定します。たとえば、Tailscale ホスト名、IP アドレス、リバースプロキシ URL です。",
           "label": "アドレス",
-          "placeholder": "home.example.com:8443 または https://example.com/orca",
+          "placeholder": "home.example.com:8443 または https://example.com/loupist",
           "hint": "IPv4/IPv6 アドレス、ホスト名、または完全な HTTP(S)/WebSocket URL を入力してください。ポートは省略できます。",
           "cancel": "キャンセル",
           "use": "アドレスを使用",
@@ -29499,7 +29499,7 @@
       "serverTooOld": "選択した Orca サーバーは古すぎるため、このクライアントと互換性がありません。サーバーの Orca を更新してください。サーバーのプロトコルは {{serverProtocol}}、クライアントが要求するサーバーのプロトコルは {{requiredProtocol}} です。"
     },
     "remoteServerPairingErrors": {
-      "invalidPairingCode": "ペアリングコードが無効です。orca://pair?... 形式の URL または生のペアリングデータが必要です。",
+      "invalidPairingCode": "ペアリングコードが無効です。loupist://pair?... 形式の URL または生のペアリングデータが必要です。",
       "selfPairingCode": "このペアリングコードは、この Orca 自身のものです。もう一方のコンピューターでコードを生成してください。",
       "managedDeployment": "Orca が SSH ホスト上でこのサーバーを実行しているため、ここではペアリングを置き換えたり解除したりできません。廃止するには `orca environment stop --environment <name> --yes` を実行するか、設定 > SSH ホスト上の Orca を使用してください。ホストが存在しない場合は `orca environment forget --environment <name> --yes` を実行してください。",
       "wslHostDeployment": "Orca が WSL ディストリビューション内でこのサーバーを実行しているため、ここではペアリングを置き換えたり解除したりできません。Orca で WSL ホストを削除するか、ディストリビューションに接続せずに削除するには `orca environment forget --environment <name> --yes` を実行してください。",
@@ -33804,7 +33804,7 @@
         "origin": "{{who}} のリンクから",
         "originAnonymous": "共有リンクから",
         "back": "戻る",
-        "linkPlaceholder": "https://app.orca.dev/bots/share/…"
+        "linkPlaceholder": "loupist://bots/share/…"
       },
       "review": {
         "reviewAgain": "再確認",

@@ -57,12 +57,12 @@ export function isNewestGoogleSetupCard(
 }
 
 const FALLBACK: Record<GoogleSetupCardKind, string> = {
-  path: 'Google setup: choose how to set it up in Orca on your computer.',
-  account: 'Google setup: choose the Google account in Orca on your computer.',
-  services: 'Google setup: choose the Google services in Orca on your computer.',
-  progress: 'Google setup is in progress. Follow it in Orca on your computer.',
-  step: 'Google setup needs you. Continue in Orca on your computer.',
-  connect: 'Google setup: sign in to connect in Orca on your computer.',
+  path: 'Google setup: choose how to set it up in Loupist on your computer.',
+  account: 'Google setup: choose the Google account in Loupist on your computer.',
+  services: 'Google setup: choose the Google services in Loupist on your computer.',
+  progress: 'Google setup is in progress. Follow it in Loupist on your computer.',
+  step: 'Google setup needs you. Continue in Loupist on your computer.',
+  connect: 'Google setup: sign in to connect in Loupist on your computer.',
   connected: 'Google is connected.'
 }
 

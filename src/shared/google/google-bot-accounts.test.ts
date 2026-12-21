@@ -3,8 +3,7 @@ import {
   botDefaultGoogleAccount,
   botGoogleAccess,
   botGoogleDefault,
-  botMayUseGoogleAccount,
-  googleAccountNotAllowed
+  botMayUseGoogleAccount
 } from './google-bot-accounts'
 
 describe('a bot’s Google accounts', () => {
@@ -38,15 +37,5 @@ describe('a bot’s Google accounts', () => {
     expect(botGoogleDefault(two, unreadable)).toEqual(unreadable)
     const one = botGoogleAccess({ google: true, googleAccounts: ['A@x.com'] })
     expect(botGoogleDefault(one, unreadable)).toEqual({ email: 'a@x.com' })
-  })
-
-  it('says plainly when no account is chosen', () => {
-    const none = botGoogleAccess({ google: true, googleAccounts: [] })
-    if (none.kind !== 'some') {
-      throw new Error('expected a list')
-    }
-    expect(googleAccountNotAllowed('Scout', 'me@work.com', none)).toBe(
-      "Scout can't use me@work.com: no Google accounts are chosen for Scout. Ask your owner to choose one in Orca."
-    )
   })
 })

@@ -104,8 +104,8 @@ async function stopServerForRestart(
   // Another Orca still uses it: this desktop only let go, and the same server would come back.
   if (stop.keptForOtherDesktops?.length) {
     throw new Error(
-      `Another Orca uses this server (${stop.keptForOtherDesktops.join(', ')}), so it kept ` +
-        'running. Close Orca there, then restart it as a WSL host again.'
+      `Another Loupist uses this server (${stop.keptForOtherDesktops.join(', ')}), so it kept ` +
+        'running. Close Loupist there, then restart it as a WSL host again.'
     )
   }
 }

@@ -38,7 +38,7 @@ async function seedPreUpgradeTruncatedImportedTurns(
   longReply: string
 ) {
   const truncatedReply = boundInlineText(longReply, LEGACY_IMPORT_BLOCK_LIMITS).text
-  expect(truncatedReply).toContain('[Orca: output truncated —')
+  expect(truncatedReply).toContain('[Loupist: output truncated —')
 
   const live = await harness.openForWrite()
   await live.write({
@@ -159,7 +159,7 @@ describe('Antigravity at-rest reconciliation against pre-upgrade truncated assis
     expect(messages[0]).toBe('user:First prompt')
     expect(messages[1]).toBe('assistant:First reply')
     expect(messages[2]).toBe('user:Second prompt')
-    expect(messages[3]).toContain('[Orca: output truncated —')
+    expect(messages[3]).toContain('[Loupist: output truncated —')
     expect(messages[4]).toBe('user:Third external prompt')
     expect(messages[5]).toBe('assistant:Third external reply')
   })

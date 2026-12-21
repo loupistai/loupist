@@ -244,7 +244,7 @@ export class OrchestrationMutationExecutor {
             ? {
                 requestId,
                 dispatchId: recovery.dispatchId,
-                recoveryCommand: `orca orchestration worker-show --dispatch ${recovery.dispatchId} --json`
+                recoveryCommand: `loupist orchestration worker-show --dispatch ${recovery.dispatchId} --json`
               }
             : { requestId }
         )

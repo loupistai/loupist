@@ -22,7 +22,7 @@ export function initializeNewOrcaProfileState(
   creator?: Pick<GlobalSettings, 'workspaceBoardAvailable'>
 ): void {
   if (!isSqliteAvailable()) {
-    throw new Error('Creating profile state requires the bundled Orca runtime.')
+    throw new Error('Creating profile state requires the bundled Loupist runtime.')
   }
   const admission = acquireProfileStateRuntimeAdmission(userDataPath)
   try {

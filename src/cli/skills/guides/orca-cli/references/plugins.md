@@ -188,7 +188,7 @@ There is no publish command. Use Git and `gh` with the user's own credentials:
 2. Set `version` in `orca-plugin.json`, commit, then tag that commit `v<version>` and push the
    tag: `git tag -a v1.2.0 -m v1.2.0 && git push origin v1.2.0`.
 3. Add the `orca-plugin` topic to the repository: `gh repo edit <owner>/<repo> --add-topic orca-plugin`.
-4. Check the listing status at `https://www.onorca.dev/plugins/<owner>/<repo>`.
+4. Verify the tagged release and its installation instructions in the repository.
 
 For a catalog (`orca-catalog.json`), commit the plugin and run `plugin release-entry <dir>`: it
 prints the `releases` entry for `HEAD` (and the `source.path` for a plugin in a subdirectory) to

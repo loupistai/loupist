@@ -52,7 +52,7 @@ export function formatAccountsBlock(label: string, block: AccountsBlock): string
     return `  ${account.id}  ${getManagedAccountInlineLabel(account)}${
       organization ? `  ${organization}` : ''
     }${activeAccountIds.has(account.id) ? ' (active)' : ''}${
-      account.needsSignIn ? ' (sign in again in Orca Settings > AI Provider Accounts)' : ''
+      account.needsSignIn ? ' (sign in again in Loupist Settings > AI Provider Accounts)' : ''
     }`
   })
   return `Managed ${label} accounts (${block.accounts.length}):\n${system}\n${lines.join('\n')}`

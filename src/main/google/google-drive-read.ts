@@ -99,7 +99,7 @@ async function fileText(
     const { data } = await bytes(mediaUrl(file.id))
     const pdf = await pdfTextViaWorker(new Uint8Array(data)).catch(() => {
       throw new GoogleToolError(
-        "Orca couldn't read text from this PDF. Save it with --download instead."
+        "Loupist couldn't read text from this PDF. Save it with --download instead."
       )
     })
     return { text: pdf.text, source: `PDF text, ${pdf.pages} page${pdf.pages === 1 ? '' : 's'}` }
@@ -110,8 +110,8 @@ async function fileText(
   }
   throw new GoogleToolError(
     file.mimeType === FOLDER_TYPE
-      ? 'That is a folder. `orca drive list <folder>` shows what is in it.'
-      : `Orca can't show a ${file.mimeType} file as text. Save it with \`orca drive read ${link ? `"${link}"` : file.id} --download\`.`
+      ? 'That is a folder. `loupist drive list <folder>` shows what is in it.'
+      : `Loupist can't show a ${file.mimeType} file as text. Save it with \`loupist drive read ${link ? `"${link}"` : file.id} --download\`.`
   )
 }
 

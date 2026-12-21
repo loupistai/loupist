@@ -49,7 +49,7 @@ export async function requestWorktreeRemoval(
           if (!parsed.success) {
             throw new RuntimeClientError(
               'invalid_runtime_response',
-              'The Orca host returned an invalid status response.'
+              'The Loupist host returned an invalid status response.'
             )
           }
           const capabilities = parsed.data.capabilities ?? []
@@ -65,7 +65,7 @@ export async function requestWorktreeRemoval(
             return deleteBranch === undefined ? params : { ...params, deleteBranch }
           }
           console.error(
-            'warning: This Orca host is older and uses its existing branch policy. Keep-by-default and --delete-branch do not apply.'
+            'warning: This Loupist host is older and uses its existing branch policy. Keep-by-default and --delete-branch do not apply.'
           )
           return params
         },

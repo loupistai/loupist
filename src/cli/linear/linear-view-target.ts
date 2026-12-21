@@ -33,7 +33,7 @@ export async function requireConnectedLinearStatus(
   if (!status.connected) {
     throw new RuntimeClientError(
       'linear_not_connected',
-      'Linear is not connected on this Orca host. Connect it in Settings > Integrations > Linear, then retry.'
+      'Linear is not connected on this Loupist host. Connect it in Settings > Integrations > Linear, then retry.'
     )
   }
   return status
@@ -48,7 +48,7 @@ function requireKnownWorkspace(status: LinearConnectionStatus, workspaceId: stri
   if (!exists) {
     throw new RuntimeClientError(
       'linear_invalid_workspace',
-      `Unknown Linear workspace "${workspaceId}". Run \`orca linear team list --workspace all --json\` to see connected workspace IDs.`
+      `Unknown Linear workspace "${workspaceId}". Run \`loupist linear team list --workspace all --json\` to see connected workspace IDs.`
     )
   }
   return workspaceId
@@ -245,7 +245,7 @@ export function wrongViewModelError(
   const other = expected === 'issue' ? 'project' : 'issue'
   return new RuntimeClientError(
     'invalid_argument',
-    `Linear custom view ${target.rawInput} is not ${expected === 'issue' ? 'an issue' : 'a project'} view. Use \`orca linear view ${other}s\` instead.`,
+    `Linear custom view ${target.rawInput} is not ${expected === 'issue' ? 'an issue' : 'a project'} view. Use \`loupist linear view ${other}s\` instead.`,
     { viewId: target.viewRef, workspaceId: target.workspaceId }
   )
 }

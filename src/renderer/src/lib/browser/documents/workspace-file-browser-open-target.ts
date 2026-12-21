@@ -7,7 +7,7 @@ import { useAppStore } from '@/store/index'
 import { translate } from '@/i18n/i18n'
 
 export const TWIN_FILE_BROWSER_UNSUPPORTED_MESSAGE =
-  'This project is on more than one host, so Orca cannot tell which copy to open.'
+  'This project is on more than one host, so Loupist cannot tell which copy to open.'
 
 /** Localized lazily: a module constant would freeze the language at import time. */
 export function remoteFileBrowserUnsupportedMessage(): string {

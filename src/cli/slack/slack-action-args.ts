@@ -150,7 +150,7 @@ export async function actionArgs(
       if (cancel !== undefined && !cancel.trim()) {
         throw new RuntimeClientError(
           'invalid_argument',
-          '--cancel takes the id `orca slack scheduled <place>` lists.'
+          '--cancel takes the id `loupist slack scheduled <place>` lists.'
         )
       }
       return cancel ? { cancel: cancel.trim() } : {}

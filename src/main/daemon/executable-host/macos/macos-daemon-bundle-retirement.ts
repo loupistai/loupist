@@ -31,7 +31,7 @@ export async function retireUnusedMacDaemonCopy(directory: string): Promise<void
     const parent = join(directory, 'app.noindex')
     const bundles = await readdir(parent).catch(() => [])
     for (const bundle of bundles) {
-      if (bundle !== MAC_TERMINAL_HOST_BUNDLE) {
+      if (bundle !== MAC_TERMINAL_HOST_BUNDLE && bundle !== 'Orca Agents.app') {
         continue
       }
       await runProcess({

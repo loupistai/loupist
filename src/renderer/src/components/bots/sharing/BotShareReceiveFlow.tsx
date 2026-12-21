@@ -61,10 +61,7 @@ function PasteLink({ onLink }: { onLink: (shareId: string) => void }): React.JSX
             autoComplete="off"
             spellCheck={false}
             value={value}
-            placeholder={t(
-              'bots.share.receive.linkPlaceholder',
-              'https://app.orca.dev/bots/share/…'
-            )}
+            placeholder={t('bots.share.receive.linkPlaceholder', 'loupist://bots/share/…')}
             aria-label={t('bots.share.receive.link', 'Link')}
             onChange={(event) => setValue(event.target.value)}
           />

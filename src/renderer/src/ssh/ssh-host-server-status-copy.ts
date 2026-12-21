@@ -253,7 +253,7 @@ function linkedProjectsLine(
               paths,
               count,
               defaultValue_one:
-                'This host’s Orca server already had {{paths}}, so this desktop now uses the server’s copy. This desktop’s tabs and {{count}} automation there were not moved, and worktrees it created there show as external worktrees.'
+                'This host’s Loupist server already had {{paths}}, so this desktop now uses the server’s copy. This desktop’s tabs and {{count}} automation there were not moved, and worktrees it created there show as external worktrees.'
             }
           )
         : t(
@@ -281,7 +281,7 @@ function unservedLine(
               {
                 count: status.terminals,
                 defaultValue_one:
-                  '{{count}} terminal started by an older version of Orca is still running on this host, and it doesn’t stop on its own. Close it in that version of Orca or end it on the host, then reconnect.'
+                  '{{count}} terminal started by an older version of Loupist is still running on this host, and it doesn’t stop on its own. Close it in that version of Loupist or end it on the host, then reconnect.'
               }
             )
           : t(

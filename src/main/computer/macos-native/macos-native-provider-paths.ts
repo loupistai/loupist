@@ -12,11 +12,13 @@ export function resolveMacOSComputerUseAppPath(): string | null {
   }
 
   const layout = currentWorkerEntryLayout(__dirname)
-  const packaged = layout.resourcesPath ? [join(layout.resourcesPath, 'Orca Computer Use.app')] : []
+  const packaged = layout.resourcesPath
+    ? [join(layout.resourcesPath, 'Loupist Computer Use.app')]
+    : []
   // Resolve dev builds from the bundle dir (never process.cwd()), and omit them in packaged builds.
   const checkoutRoot = resolveDevCheckoutRoot(layout)
   const dev = checkoutRoot
-    ? [join(checkoutRoot, 'native/computer-use-macos/.build/release/Orca Computer Use.app')]
+    ? [join(checkoutRoot, 'native/computer-use-macos/.build/release/Loupist Computer Use.app')]
     : []
   const candidates = [...packaged, ...dev]
 
@@ -28,6 +30,6 @@ export function resolveMacOSComputerUseExecutablePath(): string | null {
   if (!appPath) {
     return null
   }
-  const executablePath = join(appPath, 'Contents', 'MacOS', 'orca-computer-use-macos')
+  const executablePath = join(appPath, 'Contents', 'MacOS', 'loupist-computer-use-macos')
   return existsSync(executablePath) ? executablePath : null
 }

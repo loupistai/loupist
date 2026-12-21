@@ -87,7 +87,7 @@ export function linearActsAs(hostName: string | null): string {
 
 /** What to type on a Linear issue to ask the bot. */
 export function linearMention(bot: Pick<Bot, 'folder'>): string {
-  return `@Orca ${bot.folder}`
+  return `@Loupist ${bot.folder}`
 }
 
 /** The label that asks the bot when added to a Linear issue. */

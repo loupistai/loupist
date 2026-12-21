@@ -3567,7 +3567,7 @@
         "b411ec0069": "Bağlan",
         "2cf9e5a294": "Kayıtlı sunucuyu temizle",
         "4a4c017be1": "Uç nokta:",
-        "27393856e4": "orca://pair?code=...",
+        "27393856e4": "loupist://pair?code=...",
         "7a566540de": "Eşleştirme URL'si veya kodu",
         "cb4d287238": "Sunucu adı",
         "3affe7de3a": "Bu tarayıcının ulaşabildiği bir Orca sunucusundan eşleştirme URL'si yapıştırın.",
@@ -3944,7 +3944,7 @@
         "lan": "Özel LAN adresi",
         "public": "Genel adres",
         "custom": "Özel ana bilgisayar adı",
-        "extraTextOrQuotes": "orca://pair?... bağlantısının etrafındaki tırnak işaretlerini veya fazla metni kaldırın.",
+        "extraTextOrQuotes": "loupist://pair?... bağlantısının etrafındaki tırnak işaretlerini veya fazla metni kaldırın.",
         "whitespaceInCode": "Bu eşleştirme kodu boşluklar veya satır sonları içeriyor. Tek bir kesintisiz satır olarak kopyalayın.",
         "incompleteCode": "Bu eşleştirme kodu eksik veya kesilmiş görünüyor. Tam bağlantıyı kopyalayıp yeniden deneyin.",
         "expiredLink": "Bu erişim bağlantısının süresi doldu. Diğer ana makinede yeni bir bağlantı oluşturun.",
@@ -8429,7 +8429,7 @@
           "66270286ac": "· Güvenle yeniden deneyebilirsiniz.",
           "157de228b4": "Beceriyi incele",
           "69236de8d6": "Kontrol ediliyor…",
-          "66cff7a804": "https://app.orca.dev/skills/share/…",
+          "66cff7a804": "loupist://skills/share/…",
           "93eb0fe8c7": "Orca beceri bağlantısı",
           "releaseNotes": "Sürüm notları:",
           "targetHeader": "Yükleme Hedefi",
@@ -9997,7 +9997,7 @@
           "nameInOrca": "Orca'daki adı",
           "serverNamePlaceholder": "Geliştirme sunucusu",
           "accessLink": "Erişim bağlantısı",
-          "pairingCodePlaceholder": "orca://pair?code=...",
+          "pairingCodePlaceholder": "loupist://pair?code=...",
           "sshImportAlreadySynced": "~/.ssh/config zaten senkronize.",
           "sshImportFailed": "SSH yapılandırması içe aktarılamadı.",
           "sshAlreadyExists": "Bu SSH sunucusu zaten Orca'da.",
@@ -10750,7 +10750,7 @@
           "removeFailed": "\"{{value0}}\" profili kaldırılamadı."
         },
         "BrowserUseComputerUseNotice": {
-          "79209b37b9": "Bilgisayar Kontrolü yerel uygulamaları kontrol edebilir ve mevcut tarayıcı oturumlarını kullanabilir. Orca Computer Use becerisini yükleyin ve macOS'ta gizlilik izinlerini verin.",
+          "79209b37b9": "Bilgisayar Kontrolü yerel uygulamaları kontrol edebilir ve mevcut tarayıcı oturumlarını kullanabilir. Loupist Computer Use becerisini yükleyin ve macOS'ta gizlilik izinlerini verin.",
           "333984cf90": "Mevcut bir tarayıcı oturumunu kullan",
           "9895ed44de": "Computer Use'u Aç"
         },
@@ -10854,7 +10854,7 @@
         },
         "ComputerUsePane": {
           "1735461723": "Ajanların yerel masaüstü uygulamalarını incelemesini ve çalıştırmasını sağlar.",
-          "93255aaf18": "Orca Computer Use becerisi",
+          "93255aaf18": "Loupist Computer Use becerisi",
           "45f8e22c2e": "Aç",
           "d95d1cfab8": "Yenile",
           "0c29da5805": "Hazır",
@@ -11401,7 +11401,7 @@
           "05f5c5ab50": "Ajan yanıt bekliyor"
         },
         "OpenAiTranscriptionKeyDialog": {
-          "d246b2bdb3": "Yerel çalışma zamanı anahtarları, mevcut olduğunda Electron şifreli depolama kullanılarak ~/.orca içinde saklanır.",
+          "d246b2bdb3": "Yerel çalışma zamanı anahtarları, mevcut olduğunda Electron şifreli depolama kullanılarak Loupist içinde saklanır.",
           "c3380e4ca5": "sk-...",
           "2f797018f0": "API anahtarı yapılandırıldı",
           "07ed3e512e": "Ses, yalnızca bir OpenAI konuşma modeli seçildiğinde OpenAI'ye gönderilir.",
@@ -11990,7 +11990,7 @@
           "25b0004fbf": "Terminal etkin",
           "781cb74d22": "Terminal bölmelerinden çalışır.",
           "cb02e00202": "Terminal",
-          "d8c988dab4": "~/.orca/keybindings.json",
+          "d8c988dab4": "~/.loupist/keybindings.json",
           "shortcutUnavailable": "Kısayol artık kullanılamıyor.",
           "9a3a3ca03d": "Klavye Kısayolları",
           "errors": {
@@ -14821,7 +14821,7 @@
                 "tickets": "biletler",
                 "issues": "issue'lar",
                 "skill": "beceri",
-                "orcaLinear": "orca-linear"
+                "orcaLinear": "loupist-linear"
               }
             }
           }
@@ -14898,7 +14898,7 @@
         },
         "LinearAgentSkillPane": {
           "title": "Linear",
-          "description": "Sorunlara göz atın, bağlantılı çalışma alanları başlatın ve /orca-linear ile biletleri güncelleyin.",
+          "description": "Sorunlara göz atın, bağlantılı çalışma alanları başlatın ve /loupist-linear ile biletleri güncelleyin.",
           "howToUse": "Örnek istemler",
           "howToUseDescription": "Linear becerisi yüklü, bağlantılı bir worktree için istem kopyalamak üzere tıklayın.",
           "manageConnectionHint": "Bağlı Linear çalışma alanlarını ve API anahtarlarını şurada gözden geçirin:",
@@ -15062,7 +15062,7 @@
           "localPlaceholder": "/Users/you/plugins/my-plugin veya C:\\Users\\you\\plugins\\my-plugin",
           "localHelp": "Bu bilgisayarda orca-plugin.json içeren bir klasörün tam yolu. Yol girildiği gibi kullanılır.",
           "gitLabel": "#ref içeren repository URL'si",
-          "gitPlaceholder": "https://github.com/acme/orca-notes",
+          "gitPlaceholder": "https://github.com/acme/loupist-notes",
           "gitHelp": "Bir depo, sürüm veya etiket bağlantısı yapıştırın. #tag veya #commit olmadan Orca en son sürüm etiketini kullanır.",
           "cancel": "İptal",
           "installing": "Yükleniyor…",
@@ -15212,7 +15212,7 @@
           "manageKeys": "Anahtarları yönet",
           "addAccess": "Erişim ekle",
           "setupSkillTitle": "2. Ajan becerisini yükleyin",
-          "setupSkillBody": "Ajanlar sorunları önceliklendirmek, güncelleme paylaşmak ve pull veya merge request bağlamak için /orca-linear kullanır.",
+          "setupSkillBody": "Ajanlar sorunları önceliklendirmek, güncelleme paylaşmak ve pull veya merge request bağlamak için /loupist-linear kullanır.",
           "setupVisibleTitle": "3. Linear'ı Görevler'de gösterin",
           "setupVisibleBody": "Linear'ı Görevler kaynak seçicisinde ve kenar çubuğu kısayollarında tutar.",
           "setupTitle": "Kurulum kontrol listesi",
@@ -15223,8 +15223,8 @@
           "notesIntro": "Linear bağlandıktan ve beceri yüklendikten sonra hızlı hatırlatmalar.",
           "noteLinkedTitle": "Bir Linear sorunundan başlayın",
           "noteLinkedBody": "Bilet işlemleri, sorunun bağlam olarak kalması için Görevler'den oluşturulan bir worktree'de en iyi şekilde çalışır.",
-          "noteSlashTitle": "/orca-linear'ı belirtin",
-          "noteSlashBody": "Sohbette /orca-linear kullanın (veya sade bir dille isteyin); böylece ajan o tur için beceriyi yükler.",
+          "noteSlashTitle": "/loupist-linear'ı belirtin",
+          "noteSlashBody": "Sohbette /loupist-linear kullanın (veya sade bir dille isteyin); böylece ajan o tur için beceriyi yükler.",
           "noteKeysTitle": "Anahtarlar çalışma zamanını izler",
           "noteKeysBody": "API anahtarları ve çalışma alanları etkin çalışma zamanı için saklanır.",
           "noteVisibilityTitle": "Gizlemek bağlantıyı kesmek değildir",
@@ -15272,7 +15272,7 @@
         "RuntimeHostAccessForm": {
           "namePlaceholder": "Linux iş istasyonu",
           "accessLink": "Erişim bağlantısı",
-          "accessLinkPlaceholder": "orca://pair?code=...",
+          "accessLinkPlaceholder": "loupist://pair?code=...",
           "accessLinkHelp": "Orca, bağlanmadan önce hedefi gösterir. Kimlik bilgileri gizli kalır.",
           "destination": "Bağlantı hedefi",
           "loopbackTitle": "Bu bağlantı bu cihaza geri işaret ediyor",
@@ -18835,7 +18835,7 @@
           "title": "Özel ağ adresi",
           "description": "Telefonunuzun ulaşabileceği bir adres duyurun, örneğin bir Tailscale ana bilgisayar adı, IP adresi veya ters proxy URL'si.",
           "label": "Adres",
-          "placeholder": "home.example.com:8443 or https://example.com/orca",
+          "placeholder": "home.example.com:8443 or https://example.com/loupist",
           "hint": "Bir IPv4/IPv6 adresi, ana bilgisayar adı veya tam HTTP(S)/WebSocket URL'si girin. Bağlantı noktaları isteğe bağlıdır.",
           "cancel": "İptal",
           "use": "Adresi kullan",
@@ -29454,7 +29454,7 @@
       "asleep": "Uykuda"
     },
     "remoteServerPairingErrors": {
-      "invalidPairingCode": "Geçersiz eşleştirme kodu. orca://pair?... biçiminde bir URL veya salt eşleştirme verisi bekleniyor.",
+      "invalidPairingCode": "Geçersiz eşleştirme kodu. loupist://pair?... biçiminde bir URL veya salt eşleştirme verisi bekleniyor.",
       "selfPairingCode": "Bu eşleştirme kodu bu Orca örneğinin kendisi içindir. Kodu diğer bilgisayarda oluşturun.",
       "managedDeployment": "Orca bu sunucuyu sizin için bir SSH sunucusunda çalıştırır; eşleştirmesi burada değiştirilemez veya kaldırılamaz. Hizmetten çıkarmak için `orca environment stop --environment <name> --yes` komutunu çalıştırın ya da Ayarlar > SSH sunucularınızda Orca bölümünü kullanın; SSH sunucusu artık yoksa `orca environment forget --environment <name> --yes` komutunu çalıştırın.",
       "wslHostDeployment": "Orca bu sunucuyu sizin için bir WSL dağıtımında çalıştırır; eşleştirmesi burada değiştirilemez veya kaldırılamaz. WSL ana makinesini Orca'da kaldırın ya da dağıtımıyla iletişim kurmadan kaldırmak için `orca environment forget --environment <name> --yes` komutunu çalıştırın.",
@@ -32530,7 +32530,7 @@
         "origin": "{{who}} tarafından paylaşılan bağlantıdan",
         "originAnonymous": "Paylaşılan bağlantıdan",
         "back": "Geri",
-        "linkPlaceholder": "https://app.orca.dev/bots/share/…"
+        "linkPlaceholder": "loupist://bots/share/…"
       },
       "signInToPublish": "Yayımlamak için oturum aç",
       "stopSharing": "Paylaşımı durdur",

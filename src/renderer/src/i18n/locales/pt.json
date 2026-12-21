@@ -4529,7 +4529,7 @@
         "b411ec0069": "Conectar",
         "2cf9e5a294": "Limpar servidor salvo",
         "4a4c017be1": "Endpoint:",
-        "27393856e4": "orca://pair?code=...",
+        "27393856e4": "loupist://pair?code=...",
         "7a566540de": "URL ou código de pareamento",
         "cb4d287238": "Nome do servidor",
         "3affe7de3a": "Cole uma URL de pareamento de um servidor Orca que este navegador possa acessar.",
@@ -5233,7 +5233,7 @@
         "lan": "Endereço de LAN privada",
         "public": "Endereço público",
         "custom": "Hostname personalizado",
-        "extraTextOrQuotes": "Remova aspas ou texto extra ao redor do link orca://pair?....",
+        "extraTextOrQuotes": "Remova aspas ou texto extra ao redor do link loupist://pair?....",
         "whitespaceInCode": "Este código de pareamento contém espaços ou quebras de linha. Copie-o como uma única linha contínua.",
         "incompleteCode": "Este código de pareamento parece incompleto ou cortado. Copie o link completo e tente novamente.",
         "expiredLink": "Este link de acesso expirou. Gere um novo link no outro host.",
@@ -9408,7 +9408,7 @@
         "RuntimeHostAccessForm": {
           "namePlaceholder": "Estação de trabalho Linux",
           "accessLink": "Link de acesso",
-          "accessLinkPlaceholder": "orca://pair?code=...",
+          "accessLinkPlaceholder": "loupist://pair?code=...",
           "accessLinkHelp": "O Orca mostra o destino antes de conectar. As credenciais permanecem ocultas.",
           "destination": "Destino do link",
           "loopbackTitle": "Este link aponta de volta para este dispositivo",
@@ -9968,7 +9968,7 @@
           "manageKeys": "Gerenciar chaves",
           "addAccess": "Adicionar acesso",
           "setupSkillTitle": "2. Instalar a skill de agente",
-          "setupSkillBody": "Os agentes usam /orca-linear para fazer triagem de issues, publicar atualizações e vincular pull ou merge requests.",
+          "setupSkillBody": "Os agentes usam /loupist-linear para fazer triagem de issues, publicar atualizações e vincular pull ou merge requests.",
           "setupVisibleTitle": "3. Mostrar o Linear em Tarefas",
           "setupVisibleBody": "Mantém o Linear no seletor de origens de Tarefas e nos atalhos da barra lateral.",
           "setupTitle": "Checklist de configuração",
@@ -9979,8 +9979,8 @@
           "notesIntro": "Lembretes rápidos depois que o Linear estiver conectado e a skill instalada.",
           "noteLinkedTitle": "Comece a partir de uma issue do Linear",
           "noteLinkedBody": "As ações de ticket funcionam melhor em uma worktree criada a partir de Tarefas, para que a issue permaneça vinculada como contexto.",
-          "noteSlashTitle": "Mencione /orca-linear",
-          "noteSlashBody": "No chat, use /orca-linear (ou peça em linguagem natural) para que o agente carregue a skill naquele turno.",
+          "noteSlashTitle": "Mencione /loupist-linear",
+          "noteSlashBody": "No chat, use /loupist-linear (ou peça em linguagem natural) para que o agente carregue a skill naquele turno.",
           "noteKeysTitle": "As chaves seguem o runtime",
           "noteKeysBody": "As chaves de API e os espaços de trabalho são armazenados para o runtime ativo.",
           "noteVisibilityTitle": "Ocultar ≠ desconectar",
@@ -10095,7 +10095,7 @@
         },
         "ComputerUsePane": {
           "1735461723": "Permite que agentes inspecionem e operem apps de desktop locais.",
-          "93255aaf18": "Skill Orca Computer Use",
+          "93255aaf18": "Skill Loupist Computer Use",
           "45f8e22c2e": "Abrir",
           "d95d1cfab8": "Atualizar",
           "0c29da5805": "Pronto",
@@ -10465,7 +10465,7 @@
           "localPlaceholder": "Caminho para uma pasta de plugin",
           "localHelp": "A pasta com orca-plugin.json",
           "gitLabel": "URL do repositório",
-          "gitPlaceholder": "https://github.com/acme/orca-notes",
+          "gitPlaceholder": "https://github.com/acme/loupist-notes",
           "gitHelp": "Cole um link de repositório, release ou tag. Sem #tag ou #commit, o Orca usa a tag de versão mais recente.",
           "cancel": "Cancelar",
           "installing": "Instalando…",
@@ -10735,7 +10735,7 @@
                 "tickets": "tickets",
                 "issues": "issues",
                 "skill": "skill",
-                "orcaLinear": "orca-linear"
+                "orcaLinear": "loupist-linear"
               }
             }
           }
@@ -11000,7 +11000,7 @@
           "25b0004fbf": "Terminal ativo",
           "781cb74d22": "Executado a partir de painéis de terminal.",
           "cb02e00202": "Terminal",
-          "d8c988dab4": "~/.orca/keybindings.json",
+          "d8c988dab4": "~/.loupist/keybindings.json",
           "shortcutUnavailable": "O atalho não está mais disponível.",
           "9a3a3ca03d": "Atalhos de Teclado",
           "errors": {
@@ -11408,7 +11408,7 @@
         },
         "LinearAgentSkillPane": {
           "title": "Linear",
-          "description": "Navegue por issues, inicie espaços de trabalho vinculados e atualize tickets com /orca-linear.",
+          "description": "Navegue por issues, inicie espaços de trabalho vinculados e atualize tickets com /loupist-linear.",
           "howToUse": "Exemplos de prompts",
           "howToUseDescription": "Clique para copiar um prompt para uma worktree vinculada com a skill do Linear instalada.",
           "manageConnectionHint": "Revise os espaços de trabalho do Linear conectados e as chaves de API em",
@@ -11466,7 +11466,7 @@
           "2b077b5544": "Prompt copiado."
         },
         "OpenAiTranscriptionKeyDialog": {
-          "d246b2bdb3": "As chaves do runtime local são armazenadas em ~/.orca usando armazenamento criptografado do Electron quando disponível.",
+          "d246b2bdb3": "As chaves do runtime local são armazenadas em Loupist usando armazenamento criptografado do Electron quando disponível.",
           "c3380e4ca5": "sk-...",
           "2f797018f0": "Chave de API configurada",
           "07ed3e512e": "O áudio é enviado à OpenAI somente quando um modelo de voz da OpenAI é selecionado.",
@@ -11774,7 +11774,7 @@
           "f3d989184e": "Zoom Padrão"
         },
         "BrowserUseComputerUseNotice": {
-          "79209b37b9": "O Uso do Computador pode controlar apps locais e usar sessões existentes do navegador. Instale a skill Orca Computer Use e conceda permissões de privacidade no macOS.",
+          "79209b37b9": "O Uso do Computador pode controlar apps locais e usar sessões existentes do navegador. Instale a skill Loupist Computer Use e conceda permissões de privacidade no macOS.",
           "333984cf90": "Usar uma sessão de navegador existente",
           "9895ed44de": "Abrir Uso do Computador"
         },
@@ -14899,7 +14899,7 @@
           "nameInOrca": "Nome no Orca",
           "serverNamePlaceholder": "Máquina de dev",
           "accessLink": "Link de acesso",
-          "pairingCodePlaceholder": "orca://pair?code=...",
+          "pairingCodePlaceholder": "loupist://pair?code=...",
           "sshImportAlreadySynced": "~/.ssh/config já está sincronizado.",
           "sshImportFailed": "Falha ao importar a configuração SSH.",
           "sshAlreadyExists": "Esse host SSH já está no Orca.",
@@ -17611,7 +17611,7 @@
           "66270286ac": "· Você pode tentar novamente com segurança.",
           "157de228b4": "Inspecionar skill",
           "69236de8d6": "Verificando…",
-          "66cff7a804": "https://app.orca.dev/skills/share/…",
+          "66cff7a804": "loupist://skills/share/…",
           "93eb0fe8c7": "Link de skill do Orca",
           "releaseNotes": "Notas da versão:",
           "targetHeader": "Destino da Instalação",
@@ -20698,7 +20698,7 @@
           "title": "Endereço de rede personalizado",
           "description": "Anuncie um endereço que seu celular possa alcançar — por exemplo, um nome de host do Tailscale, endereço IP, ou URL de proxy reverso.",
           "label": "Endereço",
-          "placeholder": "home.example.com:8443 ou https://example.com/orca",
+          "placeholder": "home.example.com:8443 ou https://example.com/loupist",
           "hint": "Digite um endereço IPv4/IPv6, nome de host, ou URL completa HTTP(S)/WebSocket. As portas são opcionais.",
           "cancel": "Cancelar",
           "use": "Usar endereço",
@@ -29972,7 +29972,7 @@
       "serverTooOld": "O servidor Orca selecionado é antigo demais para este cliente. Atualize o Orca no servidor. Protocolo do servidor: {{serverProtocol}}; o cliente exige o protocolo de servidor {{requiredProtocol}}."
     },
     "remoteServerPairingErrors": {
-      "invalidPairingCode": "Código de pareamento inválido. Era esperada uma URL orca://pair?... ou dados de pareamento sem URL.",
+      "invalidPairingCode": "Código de pareamento inválido. Era esperada uma URL loupist://pair?... ou dados de pareamento sem URL.",
       "selfPairingCode": "Este código de pareamento é desta própria instância do Orca. Gere o código no outro computador.",
       "managedDeployment": "O Orca executa este servidor para você em um host SSH; o pareamento não pode ser substituído nem removido aqui. Para desativá-lo, execute `orca environment stop --environment <name> --yes` ou use Configurações > Orca nos seus hosts SSH; se o host não existir mais, execute `orca environment forget --environment <name> --yes`.",
       "wslHostDeployment": "O Orca executa este servidor para você em uma distribuição WSL; o pareamento não pode ser substituído nem removido aqui. Remova o host WSL no Orca ou execute `orca environment forget --environment <name> --yes` para removê-lo sem entrar em contato com a distribuição.",
@@ -33755,7 +33755,7 @@
         "origin": "Do link de {{who}}",
         "originAnonymous": "De um link compartilhado",
         "back": "Voltar",
-        "linkPlaceholder": "https://app.orca.dev/bots/share/…"
+        "linkPlaceholder": "loupist://bots/share/…"
       },
       "signInToPublish": "Entrar para publicar",
       "stopSharing": "Parar de compartilhar",

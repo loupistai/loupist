@@ -18,8 +18,6 @@ import type {
   ComputerUsePermissionStatusResult
 } from '../../../shared/computer/computer-use-permissions-types'
 
-const DEFAULT_COMPUTER_USE_BUNDLE_ID = 'com.stablyai.orca.computer-use'
-
 // One setup-helper spawn per 5s across every permission, on the monotonic clock; claimed synchronously.
 const SETUP_HELPER_LAUNCH_WINDOW_MS = 5_000
 // Requests are numbered on arrival; a queued request loses to any later one (latest wins).
@@ -135,7 +133,7 @@ async function launchSetupHelper(
   }
   assertTeamAllowsComputerUse()
   // Kill and relaunch so a repeated click always brings the helper back to the front.
-  await closeExistingPermissionHelpers()
+  await closeExistingPermissionHelpers(request.helperAppPath)
   if (generation !== setupGeneration || isHostShuttingDown()) {
     return 'cancelled'
   }
@@ -180,7 +178,7 @@ async function openComputerUsePermissionsAsync(
 
   const helperAppPath = resolveMacOSComputerUseAppPath()
   if (!helperAppPath) {
-    throw new RuntimeClientError('accessibility_error', 'Orca Computer Use.app was not found')
+    throw new RuntimeClientError('accessibility_error', 'Loupist Computer Use.app was not found')
   }
   // Wait out a reset before reading status, so this Open never sees pre-reset grants.
   while (resetInProgress) {
@@ -201,7 +199,7 @@ async function openComputerUsePermissionsAsync(
     // An error rather than launchedHelper: false, which clients render as "setup complete".
     throw new RuntimeClientError(
       'accessibility_error',
-      'Computer Use setup was cancelled because permissions were reset or Orca is quitting'
+      'Computer Use setup was cancelled because permissions were reset or Loupist is quitting'
     )
   }
 
@@ -231,7 +229,7 @@ async function openComputerUsePermissionsAsync(
   if (launch === 'cancelled') {
     throw new RuntimeClientError(
       'accessibility_error',
-      'Computer Use setup was cancelled because permissions were reset or Orca is quitting'
+      'Computer Use setup was cancelled because permissions were reset or Loupist is quitting'
     )
   }
 
@@ -279,7 +277,7 @@ async function resetComputerUsePermissionsAsync(): Promise<ComputerUsePermission
 
   const helperAppPath = resolveMacOSComputerUseAppPath()
   if (!helperAppPath) {
-    throw new RuntimeClientError('accessibility_error', 'Orca Computer Use.app was not found')
+    throw new RuntimeClientError('accessibility_error', 'Loupist Computer Use.app was not found')
   }
 
   const unavailableReason = resolveComputerUseHelperUnavailableReason()
@@ -287,9 +285,15 @@ async function resetComputerUsePermissionsAsync(): Promise<ComputerUsePermission
     throw new RuntimeClientError('accessibility_error', unavailableReason)
   }
 
-  const bundleId = (await readMacosBundleId(helperAppPath)) ?? DEFAULT_COMPUTER_USE_BUNDLE_ID
+  const bundleId = await readMacosBundleId(helperAppPath)
+  if (!bundleId || !/^ai\.loupist\.(?:desktop\.local\.)?computer-use$/.test(bundleId)) {
+    throw new RuntimeClientError(
+      'accessibility_error',
+      'Could not verify the Loupist Computer Use app identity. Permissions were left unchanged.'
+    )
+  }
   await setupLaunchInFlight?.done.catch(() => {})
-  await closeExistingPermissionHelpers()
+  await closeExistingPermissionHelpers(helperAppPath)
   try {
     await resetTccPermission('Accessibility', bundleId)
     await resetTccPermission('ScreenCapture', bundleId)
@@ -304,21 +308,17 @@ async function resetComputerUsePermissionsAsync(): Promise<ComputerUsePermission
   }
 }
 
-async function closeExistingPermissionHelpers(): Promise<void> {
+async function closeExistingPermissionHelpers(helperAppPath: string): Promise<void> {
   // Preserve concurrent status probes when replacing permission-setup helpers.
-  const setupHelperPatterns = [
-    'orca-computer-use-macos[[:space:]]+--permission([[:space:]]|$)',
-    'orca-computer-use-macos[[:space:]]+--permissions([[:space:]]|$)'
-  ]
-  for (const pattern of setupHelperPatterns) {
-    // Only actual completion permits a later launch; a timeout can settle before child exit.
-    await runProcess({
-      program: '/usr/bin/pkill',
-      args: ['-f', pattern],
-      timeoutMs: null,
-      stdio: 'ignore'
-    }).catch(() => undefined)
-  }
+  const executable = helperAppPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const pattern = `^${executable}/Contents/MacOS/loupist-computer-use-macos[[:space:]]+--permissions?([[:space:]]|$)`
+  // Only actual completion permits a later launch; a timeout can settle before child exit.
+  await runProcess({
+    program: '/usr/bin/pkill',
+    args: ['-f', pattern],
+    timeoutMs: null,
+    stdio: 'ignore'
+  }).catch(() => undefined)
 }
 
 async function resetTccPermission(service: string, bundleId: string): Promise<void> {
@@ -339,5 +339,5 @@ function nextPermissionStep(
   if (!missing) {
     return null
   }
-  return `Grant ${missing.id === 'accessibility' ? 'Accessibility' : 'Screen Recording'} to Orca Computer Use, then retry get-app-state.`
+  return `Grant ${missing.id === 'accessibility' ? 'Accessibility' : 'Screen Recording'} to Loupist Computer Use, then retry get-app-state.`
 }

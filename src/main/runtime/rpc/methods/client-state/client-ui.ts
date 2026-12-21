@@ -131,7 +131,7 @@ export const CLIENT_UI_METHODS = [
           isPersonCaller(context)
         )
       ) {
-        throw new InvalidArgumentError('Change this setting from the Orca desktop app.')
+        throw new InvalidArgumentError('Change this setting from the Loupist desktop app.')
       }
       if (
         (params.automaticAccountSwitching !== undefined ||
@@ -139,11 +139,11 @@ export const CLIENT_UI_METHODS = [
           params.pausedAccounts !== undefined) &&
         (clientKind === 'mobile' || plugin || isAgentRpcCaller(caller))
       ) {
-        throw new Error('Change automatic account switching from Orca Settings on desktop.')
+        throw new Error('Change automatic account switching from Loupist Settings on desktop.')
       }
       // The URL names the server that receives ORCA_GITEA_TOKEN, so only a person may repoint it.
       if (params.giteaApiBaseUrl !== undefined && (plugin || isAgentRpcCaller(caller))) {
-        throw new InvalidArgumentError('Change the Gitea server URL from Orca Settings.')
+        throw new InvalidArgumentError('Change the Gitea server URL from Loupist Settings.')
       }
       // Redirecting the workspace root changes where host worktrees live, so only a person may change it.
       if (params.workspaceDir !== undefined && (plugin || isAgentRpcCaller(caller))) {

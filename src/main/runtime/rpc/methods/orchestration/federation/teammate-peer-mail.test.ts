@@ -594,7 +594,7 @@ describe("a teammate's bots and the agent shared with them", () => {
 
     await expect(docsAsksRanger()).rejects.toMatchObject({
       code: 'server_mail_unsupported',
-      message: expect.stringContaining('older Orca')
+      message: expect.stringContaining('older Loupist')
     })
     expect(owner.db.getUnreadMessages(DANA_HOME_OF_RANGER)).toEqual([])
     expect(withChat).not.toHaveBeenCalled()

@@ -111,13 +111,28 @@ function verifyMacOSHelperApp() {
     'computer-use-macos',
     '.build',
     'release',
-    'Orca Computer Use.app'
+    'Loupist Computer Use.app'
   )
   if (!existsSync(appPath)) {
     console.error(
       `[computer-native] missing helper app at ${appPath}; run pnpm build:computer-macos`
     )
     return false
+  }
+  const plist = join(appPath, 'Contents', 'Info.plist')
+  for (const [key, expected] of Object.entries({
+    CFBundleName: 'Loupist Computer Use',
+    CFBundleDisplayName: 'Loupist Computer Use',
+    CFBundleExecutable: 'loupist-computer-use-macos',
+    CFBundleIdentifier: process.env.ORCA_COMPUTER_MACOS_BUNDLE_ID ?? 'ai.loupist.computer-use'
+  })) {
+    const value = spawnSync('/usr/bin/plutil', ['-extract', key, 'raw', plist], {
+      encoding: 'utf8'
+    })
+    if (value.status !== 0 || value.stdout.trim() !== expected) {
+      console.error(`[computer-native] expected ${key} = ${expected} in ${plist}`)
+      return false
+    }
   }
   return run('codesign', ['--verify', '--deep', '--strict', appPath])
 }

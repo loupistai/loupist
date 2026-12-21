@@ -201,7 +201,7 @@ ipcRenderer.on(BACKEND_CONNECTION_CHANGED, (_event, state: BackendConnectionStat
 
 export function invokeDirect(method: string, params?: unknown): Promise<unknown> {
   if (!ORCA_DESKTOP_CORE_OWNER_IS_BACKEND || !isDirectMethod(method)) {
-    return Promise.reject(new Error('This operation is not available to Orca windows.'))
+    return Promise.reject(new Error('This operation is not available to Loupist windows.'))
   }
   // A watchdog tick may be the only demand after port loss. Reconnect without carrying old totals.
   if (!connection && method === 'pty:reportRendererDeliveryState') {

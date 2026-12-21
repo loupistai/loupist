@@ -125,7 +125,7 @@ async function assertNotManagedServerHost(targetId: string): Promise<void> {
 
 function managedServerHostRemovalError(): Error {
   return new Error(
-    'Orca runs on this host. Use Stop… under Settings › Orca on your SSH hosts to stop it and remove it from the host first, or Forget… there if the host is gone.'
+    'Loupist runs on this host. Use Stop… under Settings › Loupist on your SSH hosts to stop it and remove it from the host first, or Forget… there if the host is gone.'
   )
 }
 

@@ -8,7 +8,7 @@ const TAILSCALE_DOWNLOAD_URL = 'https://tailscale.com/download'
 
 // Only unreachable-runtime errors have a Tailscale remedy; preserve auth/protocol errors.
 export const REMOTE_RUNTIME_UNREACHABLE_RE =
-  /could not connect to the remote orca runtime|remote orca runtime closed the connection|timed out (?:waiting for|while connecting to) the remote orca runtime/i
+  /could not connect to the remote (?:loupist|orca) runtime|remote (?:loupist|orca) runtime closed the connection|timed out (?:waiting for|while connecting to) the remote (?:loupist|orca) runtime/i
 
 /** Tailnet endpoints need reachability guidance; saved tokens survive restarts, so re-pair only for new devices. */
 const TAILNET_ENDPOINT_HINT =
@@ -56,7 +56,9 @@ export function withRemoteRuntimeConnectionHint(
   if (!origin) {
     return `${message} ${OTHER_NETWORK_HINT}`
   }
-  const named = message.startsWith(`${REMOTE_RUNTIME_CONNECT_FAILURE_PHRASE} at ${origin}:`)
+  const named = message
+    .replace('remote Orca runtime', 'remote Loupist runtime')
+    .startsWith(`${REMOTE_RUNTIME_CONNECT_FAILURE_PHRASE} at ${origin}:`)
     ? message
     : `${message} Loupist tried ${origin}.`
   return `${named} ${LOCAL_NETWORK_HINT}`

@@ -184,7 +184,7 @@ describe('a structured worker start behind wait-for-setup', () => {
     const worker = structuredStart()
     worker.loseSetup(new Error('terminal_handle_stale'))
     await expect(worker.start).rejects.toThrow(
-      'Orca lost sight of Setup (terminal_handle_stale), so it never sent the brief; Setup may still be running.'
+      'Loupist lost sight of Setup (terminal_handle_stale), so it never sent the brief; Setup may still be running.'
     )
     expect(worker.handOver).not.toHaveBeenCalled()
   })
@@ -199,7 +199,7 @@ describe('a structured worker start behind wait-for-setup', () => {
     await vi.waitFor(() =>
       expect(worker.onHandedOver).toHaveBeenCalledWith({
         failed:
-          'Orca lost sight of Setup (terminal_handle_stale), so it never sent the brief; Setup may still be running.'
+          'Loupist lost sight of Setup (terminal_handle_stale), so it never sent the brief; Setup may still be running.'
       })
     )
     expect(worker.handOver).not.toHaveBeenCalled()

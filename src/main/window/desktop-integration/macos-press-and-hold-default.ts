@@ -1,3 +1,4 @@
+import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { runProcessSync } from '@orca/process-host'
@@ -17,8 +18,6 @@ const DEFAULTS_BINARY = '/usr/bin/defaults'
 const DEFAULTS_TIMEOUT_MS = 5_000
 // defaults uses exit 1 for an absent key; other failures leave its presence unknown.
 const DEFAULTS_MISSING_STATUS = 1
-
-const ORCA_BUNDLE_ID = 'com.stablyai.orca'
 
 export type PressAndHoldDecision =
   | 'not-macos'
@@ -51,7 +50,7 @@ export type PressAndHoldHost = {
 
 // Unpackaged Electron apps share com.github.Electron; do not change that domain.
 export function isOrcaPreferencesDomain(domain: string): boolean {
-  return domain === ORCA_BUNDLE_ID || domain.startsWith(`${ORCA_BUNDLE_ID}.`)
+  return domain === product.id || domain.startsWith(`${product.id}.`)
 }
 
 export function readBundleIdentifierFromExecutablePath(execPath: string): string | null {

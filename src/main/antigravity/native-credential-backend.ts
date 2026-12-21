@@ -229,7 +229,7 @@ export function createAntigravityHostCredentialBackend(home: string): Antigravit
       // agy returns to the keyring once the marker expires, so a switch saved now may not hold.
       if (await markerPresent(marker)) {
         throw new Error(
-          'Antigravity has a keyring fallback marker; Orca cannot verify which credential store agy will use.'
+          'Antigravity has a keyring fallback marker; Loupist cannot verify which credential store agy will use.'
         )
       }
       let sourceFingerprint: string | null | undefined

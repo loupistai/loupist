@@ -119,7 +119,7 @@ function refusalText(result: Exclude<OrcadManagedRestartResult, { outcome: 'rest
     {
       count: result.liveSessions,
       defaultValue_one:
-        '{{count}} terminal is still running on this host. Close it, then restart Orca’s server.'
+        '{{count}} terminal is still running on this host. Close it, then restart Loupist’s server.'
     }
   )
 }

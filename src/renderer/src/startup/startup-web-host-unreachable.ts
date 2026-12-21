@@ -11,7 +11,9 @@ import { relaunchFromStartupNotice } from './startup-relaunch'
 // Web transport messages the shared classifier doesn't list: the connection waiter's deadline and
 // a socket that dropped mid-request.
 const WEB_CONNECTION_FAILURE_FRAGMENTS = [
+  'timed out while connecting to the remote loupist runtime',
   'timed out while connecting to the remote orca runtime',
+  'remote loupist runtime connection interrupted',
   'remote orca runtime connection interrupted'
 ]
 

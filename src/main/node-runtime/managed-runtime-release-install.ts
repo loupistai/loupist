@@ -218,7 +218,7 @@ function assertFreeSpace(
   }
   if (available === null) {
     throw new Error(
-      `Orca couldn't read this host's free disk space, so it didn't update ${label} by itself. Update installs it.`
+      `Loupist couldn't read this host's free disk space, so it didn't update ${label} by itself. Update installs it.`
     )
   }
   const automatic = needed + automaticMargin

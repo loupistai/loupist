@@ -129,7 +129,7 @@ function staleTerminalsRestartLine(count: number, restartable: number, busy: num
       {
         count: busy,
         defaultValue_one:
-          '{{count}} running session is still working. Restart it when idle to reconnect Orca’s MCP servers.'
+          '{{count}} running session is still working. Restart it when idle to reconnect Loupist’s MCP servers.'
       }
     )
   }
@@ -162,14 +162,14 @@ function staleTerminalsRestartLine(count: number, restartable: number, busy: num
     return translate(
       'settings.mcpServers.toast.staleTerminalsRestart',
       'Restart them to reconnect Orca’s MCP servers.',
-      { count, defaultValue_one: 'Restart it to reconnect Orca’s MCP servers.' }
+      { count, defaultValue_one: 'Restart it to reconnect Loupist’s MCP servers.' }
     )
   }
   if (restartable === 0) {
     return translate(
       'settings.mcpServers.toast.staleTerminalsRestartManual',
       'Restart them yourself to reconnect Orca’s MCP servers.',
-      { count, defaultValue_one: 'Restart it yourself to reconnect Orca’s MCP servers.' }
+      { count, defaultValue_one: 'Restart it yourself to reconnect Loupist’s MCP servers.' }
     )
   }
   return translate(

@@ -131,7 +131,7 @@ export async function prepareTeammateViewBrowserPlacement(
   if (!status.ok) {
     throw new Error(status.error.message)
   }
-  const environment = linkTeammateView(args.selector, status.result.machineName ?? 'Orca')
+  const environment = linkTeammateView(args.selector, status.result.machineName ?? 'Loupist')
   return prepareBrowserClientHostPlacement({
     selector: environment.id,
     expectedPairingRevision: args.expectedPairingRevision,

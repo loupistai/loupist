@@ -29,5 +29,5 @@ export async function readWorkerStartWakeNote(client: RuntimeClient): Promise<st
 }
 
 export function formatWorkerStartWakeNote(place: string, cli = orchestrationCliName()): string {
-  return `[Orca: this start came from ${place}. If this command finishes after this turn, Orca starts a later turn for it. That turn stays in Orca; ${cli} bot reply --text '...' posts to ${place}.]`
+  return `[Loupist: this start came from ${place}. If this command finishes after this turn, Loupist starts a later turn for it. That turn stays in Loupist; ${cli} bot reply --text '...' posts to ${place}.]`
 }

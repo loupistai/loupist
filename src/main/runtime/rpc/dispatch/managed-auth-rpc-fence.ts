@@ -17,16 +17,16 @@ export function isRpcMethodAllowedUnderManagedGate(methodName: string): boolean 
 export function managedAuthGateErrorMessage(gate: OrcaManagedAuthGateState): string {
   switch (gate.reason) {
     case 'policy-invalid':
-      return `Orca is locked because the device's organization policy is invalid (${gate.error ?? 'unknown error'}). Contact your IT administrator.`
+      return `Loupist is locked because the device's organization policy is invalid (${gate.error ?? 'unknown error'}). Contact your IT administrator.`
     case 'org-switch-required':
-      return 'Switch to an organization approved for this device before using Orca (`orca auth login`).'
+      return 'Switch to an organization approved for this device before using Loupist (`loupist auth login`).'
     case 'org-mismatch':
-      return 'Orca is managed by your organization. Sign in with an account belonging to an approved organization (`orca auth login`).'
+      return 'Loupist is managed by your organization. Sign in with an account belonging to an approved organization (`loupist auth login`).'
     case 'offline-grace-expired':
-      return 'Your organization session needs to be refreshed online. Reconnect to the internet and sign in again (`orca auth login`).'
+      return 'Your organization session needs to be refreshed online. Reconnect to the internet and sign in again (`loupist auth login`).'
     case 'sign-in-required':
     case undefined:
-      return 'Sign in is required by your organization before using Orca (`orca auth login`).'
+      return 'Sign in is required by your organization before using Loupist (`loupist auth login`).'
   }
 }
 

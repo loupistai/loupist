@@ -4,7 +4,7 @@ import { ORCA_CLI_SKILL_NAME } from '@/lib/skills/installation/agent-feature-ski
 import type { SkillUsageExample } from '../../../lib/skills/examples/skill-usage-example'
 
 const HANDOFF_COMMAND = `/${ORCA_CLI_SKILL_NAME}`
-const HANDOFF_GUIDE = `Use ${HANDOFF_COMMAND}. If the skill is missing, run "orca skills get ${ORCA_CLI_SKILL_NAME}".`
+const HANDOFF_GUIDE = `Use ${HANDOFF_COMMAND}. If the skill is missing, run "loupist skills get ${ORCA_CLI_SKILL_NAME}".`
 
 export const getOrchestrationUsageExamples = createLocalizedCatalog((): SkillUsageExample[] => [
   {

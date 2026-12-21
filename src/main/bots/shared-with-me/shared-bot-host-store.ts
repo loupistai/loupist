@@ -361,7 +361,7 @@ export class SharedBotHostStore {
   private write(entries: SharedBotHostEntry[]): void {
     // Memory follows only what the file keeps: an unsaved entry would pair with keys nothing keeps.
     if (this.unreadable) {
-      console.warn('[shared-agents] not saving shared agents over a file this Orca cannot read')
+      console.warn('[shared-agents] not saving shared agents over a file this Loupist cannot read')
       return
     }
     this.entries = entries
