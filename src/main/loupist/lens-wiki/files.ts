@@ -39,12 +39,9 @@ export function lensRoot(path: string, create = true) {
 
 export const pageKinds = ['entity', 'theme', 'thesis', 'method', 'comparison', 'note']
 
-export function prepareLensDirectories(root: string) {
+export function prepareLensIndex(root: string) {
   lensRoot(root)
-  const directories = ['.local', 'pages', 'meta', 'meta/revisions', 'meta/suggestions']
-  for (const path of [...directories, ...pageKinds.map((kind) => `pages/${kind}`)]) {
-    directory(join(root, path))
-  }
+  directory(join(root, '.local'))
   const path = join(root, '.local', 'index.sqlite')
   checkDatabasePath(path)
   return path
@@ -140,6 +137,12 @@ export function commit(root: string, original?: FileTree, changed?: FileTree): s
       throw new Error('invalid_lens_journal')
     }
     return []
+  }
+  // A rejected first edit must not leave what looks like an unversioned library.
+  lensRoot(root)
+  const directories = ['pages', 'meta', 'meta/revisions', 'meta/suggestions']
+  for (const path of [...directories, ...pageKinds.map((kind) => `pages/${kind}`)]) {
+    directory(join(root, path))
   }
   // A recorder survives process death. Never roll it over a subsequent external edit.
   const pending = writes.filter(({ path, before, after }) => {

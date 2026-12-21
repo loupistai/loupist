@@ -13,6 +13,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { forecastPreview } from '../../../shared/loupist/forecast-history'
 import { testDecimal } from '../../../shared/loupist/decimal-check'
 import { lensCheck, type PortableDimension } from '../../../shared/loupist/lens-wiki'
+import { requireCurrentRoot } from '../../../shared/loupist/upgrade/inventory'
 import { WorldBindingAdapter } from '../knowledge/world-binding-adapter'
 import { decodeWorldBundle, encodeWorldBundle } from '../knowledge/world-exchange'
 import { runLens, type LensWork } from './worker'
@@ -298,6 +299,34 @@ it('denies an indirect first edit without leaving a partial Lens library for upg
   } as const
   expect(() => run(request, undefined, 'agent')).toThrow('denied')
   expect(existsSync(join(dir, 'loupist', 'lens'))).toBe(false)
+})
+
+it('keeps a fresh profile usable after the first Lens edit fails its revision check', () => {
+  const { dir } = fixture()
+  const profile = { id: 'local-default', createdAt: 1 }
+  const directory = join(dir, 'profiles', profile.id)
+  mkdirSync(directory, { recursive: true })
+  writeFileSync(
+    join(dir, 'orca-profile-index.json'),
+    JSON.stringify({
+      schemaVersion: 2,
+      generation: 1,
+      activeProfileId: profile.id,
+      profiles: [profile]
+    })
+  )
+  const scopeKey = 'a'.repeat(64)
+  const root = join(directory, 'loupist', 'lens', scopeKey)
+  const work: LensWork = {
+    scopeKey,
+    actor: 'agent',
+    direct: true,
+    request: { action: 'rules.set', input: { expectedRevision: 1, markdown: 'Use dates' } }
+  }
+  expect(() => runLens(directory, work, () => {})).toThrow('lens_revision_conflict')
+  expect(existsSync(join(root, 'meta'))).toBe(false)
+  expect(existsSync(join(root, 'pages'))).toBe(false)
+  expect(() => requireCurrentRoot(dir)).not.toThrow()
 })
 
 it('reads passive Lens snapshots without initializing or repairing the target library', () => {

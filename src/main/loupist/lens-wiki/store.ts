@@ -26,7 +26,7 @@ import {
   directory,
   lensRoot,
   readFile,
-  prepareLensDirectories,
+  prepareLensIndex,
   pageKinds,
   type FileTree
 } from './files'
@@ -95,9 +95,9 @@ export function lensExists(root: string, action: 'hasContent' | 'hasEnabledCheck
   )
 }
 
-export function readTree(root: string, passive = false) {
+export function readTree(root: string) {
   const tree: FileTree = new Map()
-  const available = (path: string) => !passive || directory(join(root, path), false)
+  const available = (path: string) => directory(join(root, path), false)
   const files = (path: string) => (available(path) ? readdirSync(join(root, path)).sort() : [])
   function load(path: string) {
     const text = readFile(join(root, path))
@@ -273,7 +273,7 @@ export function readLensSnapshot(root: string) {
   if (readFile(join(root, '.transaction.json')) !== undefined) {
     throw new Error('lens_file_changed')
   }
-  return decode(readTree(root, true))
+  return decode(readTree(root))
 }
 
 export function withLens<T>(
@@ -283,7 +283,7 @@ export function withLens<T>(
 ): T {
   lensRoot(root)
   readManifest(readFile(join(root, manifestFile)))
-  const path = prepareLensDirectories(root)
+  const path = prepareLensIndex(root)
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
   const db = new DatabaseSync(path)
   try {

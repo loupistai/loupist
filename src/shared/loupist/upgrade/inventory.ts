@@ -217,7 +217,6 @@ function inspect(root: string): Inventory {
     if (
       versions.investment === undefined &&
       (versions.knowledge !== undefined ||
-        list(source('loupist/lens')).some((name) => scopeKey.test(name)) ||
         entry(join(dir, 'charts-v1.sqlite')) ||
         list(source('loupist-watchlists')).some((name) => /^[a-f0-9]{64}\.json$/.test(name)) ||
         list(source('loupist')).some((name) => /^world-[a-f0-9]{64}$/.test(name)))
@@ -232,13 +231,19 @@ function inspect(root: string): Inventory {
       const library = join(libraries, scope)
       entry(library, true)
       const manifest = metadata(join(library, 'manifest.json'))
+      if (
+        !manifest &&
+        !entry(join(library, '.transaction.json')) &&
+        !populated(join(library, 'pages')) &&
+        !populated(join(library, 'meta'))
+      ) {
+        continue
+      }
+      if (versions.investment === undefined) {
+        plan.stores.investment = 0
+      }
       if (!manifest) {
-        if (
-          entry(join(library, '.transaction.json')) ||
-          list(library).some((name) => name === 'pages' || name === 'meta')
-        ) {
-          plan.lens.push(scope)
-        }
+        plan.lens.push(scope)
         continue
       }
       const match = /^loupist\.lens\.v(\d+)$/.exec(String(manifest.format))

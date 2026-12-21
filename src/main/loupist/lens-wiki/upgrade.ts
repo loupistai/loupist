@@ -8,7 +8,7 @@ import { readProfileStateDomains } from '../../persistence/profile-state/documen
 import { key } from '../contract'
 import { watchlistScope } from '../investment-storage'
 import { withLensKnowledge, type LensAccess } from './access'
-import { commit, lensRoot, readFile, prepareLensDirectories, type FileTree } from './files'
+import { commit, lensRoot, readFile, prepareLensIndex, type FileTree } from './files'
 import { ensureIndex } from './index'
 import { omitUserSections } from './markdown'
 import { projectLensHistory } from './migration'
@@ -231,7 +231,7 @@ export function upgradeLens(
   staging?: { scope: string; deleted: Set<string> }
 ) {
   if (lensRoot(root, false) && readFile(join(root, '.transaction.json')) !== undefined) {
-    prepareLensDirectories(root)
+    prepareLensIndex(root)
     const deleted = commit(root)
     if (staging) {
       staging.deleted.add('.transaction.json')
@@ -243,7 +243,7 @@ export function upgradeLens(
   if (probeLens(root) === 2) {
     return { rebuilt: false }
   }
-  const path = prepareLensDirectories(root)
+  const path = prepareLensIndex(root)
   const original = readTree(root)
   verify(!original.size || original.has(manifestFile))
   const { next, library } = upgradeTree(
