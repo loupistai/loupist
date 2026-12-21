@@ -242,7 +242,9 @@ function runRequest(
   }
 }
 
-export function runLens(directory: string, work: LensWork, live: () => void) {
+type LensResult = ReturnType<typeof runRequest> | string | undefined
+
+export function runLens(directory: string, work: LensWork, live: () => void): LensResult {
   live()
   requireThat(/^[a-f0-9]{64}$/.test(work.scopeKey), 'denied')
   const root = join(directory, 'loupist', 'lens', work.scopeKey)
