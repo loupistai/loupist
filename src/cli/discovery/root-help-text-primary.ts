@@ -5,7 +5,7 @@ export const ROOT_HELP_TEXT_PRIMARY = [
   '',
   'Local workspace:',
   '  chart                     Load, open, annotate or stream prices and replay selections',
-  '  asset search <query>      Search the offline asset cache',
+  '  asset search <query>      Search local records or opt in to OpenFIGI',
   '  watchlist list|add|remove Manage listings and get exact chart IDs for live quotes',
   '  portfolio                 Manage live and paper books and stream account positions',
   '  world                     Search entities, graph connections and their sources',

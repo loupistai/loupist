@@ -62,7 +62,16 @@ it('rechecks paged broker catalogs before calls and excludes writes even if adve
       }
       if (method === 'tools/list') {
         if (params?.cursor === 'page-2') {
-          return reply({ tools: [{ name: 'get_positions', inputSchema: schema }] })
+          return reply({
+            tools: [
+              { name: 'get_positions', inputSchema: schema },
+              { name: 'get_historical_bars', inputSchema: schema },
+              {
+                name: 'get_order_history',
+                inputSchema: { ...schema, properties: { orderType: { type: 'string' } } }
+              }
+            ]
+          })
         }
         return reply({
           tools: [
@@ -92,12 +101,23 @@ it('rechecks paged broker catalogs before calls and excludes writes even if adve
       name ? { name, arguments: args } : undefined
     )
   expect(await call()).toMatchObject({
-    tools: [{ name: 'get_positions', annotations: { readOnlyHint: true, destructiveHint: false } }]
+    tools: [
+      { name: 'get_positions', annotations: { readOnlyHint: true, destructiveHint: false } },
+      { name: 'get_historical_bars' },
+      { name: 'get_order_history' }
+    ],
+    _meta: {
+      'loupist.com/omitted': expect.arrayContaining([
+        expect.objectContaining({ name: 'submit_order' })
+      ])
+    }
   })
   await expect(call('submit_order')).rejects.toThrow()
   await expect(call('get_positions', { method: 'create_order' })).rejects.toThrow()
   expect(await call('get_positions')).toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
-  expect(executed).toEqual(['get_positions'])
+  await call('get_order_history', { orderType: 'limit' })
+  await expect(call('get_order_history', { filter: { endpoint: 'trade' } })).rejects.toThrow()
+  expect(executed).toEqual(['get_positions', 'get_order_history'])
   expect(sessions.size).toBe(0)
 })
 

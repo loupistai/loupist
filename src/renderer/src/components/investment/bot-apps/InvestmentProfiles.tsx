@@ -19,6 +19,7 @@ import { runtimeTargetEnvironmentId } from '@/runtime/rpc/targets/runtime-client
 import type { McpServer } from '../../../../../shared/mcp-servers/mcp-servers'
 import { AppMark, appLine, describeOwnTool, investmentAppOf } from './investment-app-presentation'
 import { useInvestmentGrid } from './InvestmentGrid'
+import { ReadGrants } from './ReadGrants'
 import { InvestmentSetup } from './InvestmentStep'
 
 export function InvestmentProfiles(props: CatalogProfilesProps): React.JSX.Element | null {
@@ -135,6 +136,9 @@ function ProfileDialog({
                 title={app.name}
                 line={describeOwnTool(previous, t)?.badge ?? appLine(app, t)}
               />
+              {!runtimeTargetEnvironmentId(target) && app.kind !== 'local' ? (
+                <ReadGrants profile={previous} />
+              ) : null}
               {previous.keyMissing ? (
                 <p role="alert" className="mb-3 text-sm text-destructive">
                   {t('bots.toolApp.keyMissing', 'Saved key is missing')}

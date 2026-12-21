@@ -61,7 +61,7 @@
       "connections": "투자 서비스 연결",
       "reuse": "설정에 저장된 연결을 사용합니다. 이 봇의 접근 권한을 해제해도 연결은 유지됩니다.",
       "saveBot": "다른 봇에서도 쓰도록 연결을 저장합니다. 프로젝트에서는 설정에서 허용한 뒤에만 사용할 수 있습니다.",
-      "replace": "연결을 변경하면 기존 봇 연결이 끊어집니다. 각 봇에서 다시 연결하세요.",
+      "replace": "같은 계좌와 환경에서 읽기 권한을 갱신할 봇을 선택하세요. 다른 봇은 연결이 끊깁니다. 주문 권한은 따로 승인하세요.",
       "projectOrders": "주문은 봇마다 따로 허용하세요.",
       "projects": "모든 프로젝트 작업공간에서 조회할 수 있습니다. 설정에서 접근 범위를 변경할 수 있습니다.",
       "use": "저장된 연결 사용",
@@ -74,7 +74,10 @@
         "buy": "매수",
         "sell": "매도",
         "details": "{{broker}} · {{account}}\n{{side}} {{quantity}} × {{symbol}}\n지정가 {{price}}\n예상 주문 금액 {{notional}}"
-      }
+      },
+      "readAccess": "읽기 권한",
+      "allExcept": "{{names}} 제외 모든 워크스페이스",
+      "selectedOnly": "선택한 워크스페이스 · {{names}}"
     },
     "extraction": {
       "project": "프로젝트",
@@ -94,7 +97,7 @@
       "links": "차트 및 포트폴리오 연결",
       "confirmAutoStart": "Loupist를 열 때마다 이 코드를 실행하도록 허용할까요?",
       "autoStartRisk": "시작할 때 승인한 파일을 확인합니다. 외부 의존성은 바뀔 수 있습니다. 중지하면 직접 재개할 때까지 자동으로 시작하지 않습니다. 승인을 취소하려면 자동 시작을 끄세요.",
-      "fileRequired": "워크스페이스의 실행 파일이나 Node 또는 Python으로 직접 실행하는 스크립트만 자동으로 시작할 수 있습니다.",
+      "fileRequired": "수동으로 시작하거나, 자동 시작을 위해 워크스페이스 실행 파일 또는 지원되는 옵션으로 직접 실행할 수 있는 스크립트를 사용하세요.",
       "missingChart": "이 워크스페이스에 저장된 차트가 아닙니다.",
       "noTargets": "차트를 저장하거나 포트폴리오를 만들면 여기에 연결할 수 있습니다.",
       "linkError": "차트와 포트폴리오를 불러오지 못했습니다.",
@@ -514,8 +517,8 @@
       "sortSymbol": "티커순",
       "ticker": "티커"
     },
-    "watchSearchPlaceholder": "이름 직접 추가 또는 정확한 FIGI로 기기 내 조회…",
-    "watchLocalLookup": "이 기기에 저장된 자산은 정확한 FIGI를 입력해야 조회할 수 있습니다.",
+    "watchSearchPlaceholder": "저장된 종목을 티커나 FIGI로 찾거나 이름 추가…",
+    "watchLocalLookup": "티커나 FIGI로 이 기기에 저장된 종목을 검색합니다.",
     "watchManualPlaceholder": "티커나 이름 직접 추가…",
     "ledger": {
       "apply": "적용",

@@ -59,16 +59,16 @@ export function watchEntityRef({ asset, status, refreshDue }: WatchEntry) {
     status === 'current' &&
     asset.candidate &&
     !refreshDue &&
-    !asset.market.trim() &&
-    !asset.currency.trim()
+    (asset.ticker || (!asset.market.trim() && !asset.currency.trim()))
   ) {
     return candidateRef(asset.candidate)
   }
   const name = asset.name.trim()
-  if (status !== 'manual' || !/^[A-Za-z0-9][A-Za-z0-9.:/_-]*$/.test(name)) {
+  const symbol = asset.ticker ?? name
+  if (status !== 'manual' || !/^[A-Za-z0-9][A-Za-z0-9.:/_-]*$/.test(symbol)) {
     return
   }
-  const listing = listingIdentity({ ticker: name, exchange: asset.market.trim() })
+  const listing = listingIdentity({ ticker: symbol, exchange: asset.market.trim() })
   if (!listing || !marketMic(listing.market)) {
     return
   }

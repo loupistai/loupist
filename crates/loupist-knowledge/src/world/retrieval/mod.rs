@@ -374,6 +374,9 @@ impl Cut {
                     "row":record["row"],"pointer":record["pointer"],"label":record["label"],
                     "shareClass":class
                 });
+                if let Some(label) = record["rawUnit"].as_str() {
+                    source_cell["rawUnit"] = json!(label);
+                }
                 if subject["name"] != edit["from"] {
                     source_cell["subjectName"] = subject["name"].clone();
                 }

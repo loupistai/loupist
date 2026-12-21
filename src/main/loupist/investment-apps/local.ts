@@ -19,7 +19,15 @@ const ccxtReads = new Set([
   'get_ohlcv',
   'get_trades',
   'search_events',
-  'fetch_route'
+  'fetch_ohlcv',
+  'fetch_ticker',
+  'fetch_tickers',
+  'get_historical_bars',
+  'get_option_chain',
+  'fetch_option_chain',
+  'get_order_history',
+  'fetch_order_book',
+  'fetch_trades'
 ])
 
 const alpacaReads = new Set([
@@ -31,6 +39,14 @@ const alpacaReads = new Set([
   'get_all_assets',
   'get_asset',
   'get_option_contracts',
+  'get_option_chain',
+  'get_option_bars',
+  'get_option_quotes',
+  'get_option_trades',
+  'get_option_snapshot',
+  'get_historical_bars',
+  'get_order_history',
+  'get_orders',
   'get_option_contract',
   'get_calendar',
   'get_clock',
@@ -99,7 +115,7 @@ export function presetEnvironment(
       throw new Error('Missing paper credentials')
     }
     env.ALPACA_PAPER_TRADE = 'true'
-    env.ALPACA_TOOLSETS = 'assets,stock-data,crypto-data,news,account'
+    env.ALPACA_TOOLSETS = 'assets,stock-data,crypto-data,option-data,news,account'
   }
   return env
 }

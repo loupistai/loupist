@@ -146,7 +146,7 @@ export function useProgramActions({ p, workspace }: ProgramProps) {
         toast.error(
           t(
             'investment.programs.fileRequired',
-            'Auto-start requires a workspace executable or a direct Node or Python script.'
+            'Start manually, or use a workspace executable or a direct script with supported options for auto-start.'
           )
         )
       } else if (message.endsWith('background_unavailable') || message.includes('at login')) {
@@ -357,7 +357,7 @@ export function ProgramActionBar({
         <p className="text-xs text-muted-foreground">
           {t(
             'investment.programs.fileRequired',
-            'Auto-start requires a workspace executable or a direct Node or Python script.'
+            'Start manually, or use a workspace executable or a direct script with supported options for auto-start.'
           )}
         </p>
       )}

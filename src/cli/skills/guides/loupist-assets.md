@@ -9,7 +9,9 @@ Use the local owner’s project or folder workspace. Run `loupist watchlist list
 
 ## Separate listings with the same symbol
 
-If you know the FIGI, run `loupist asset search "$figi" --json` to check the private cache. The bundled catalog is empty and a ticker alone does not search the private cache. Add the exact FIGI alone for a cached match. For manual entries, include the venue and currency from the feed. Explicit qualifiers create a separate manual listing even if its name looks like a FIGI.
+Keep the display name separate from the string ticker, including leading zeros. Use `loupist watchlist add 삼성전자 --ticker 005930 --market KRX --currency KRW --expected-revision "$revision" --json`. To label a saved bare ticker in place, include `--update-id "$id"` with the same ticker, venue and currency. Keep the returned chart link.
+
+Lookup is local by default. Only with permission, use `loupist asset search 005930 --workspace "$workspace" --lookup ticker --market KRX --currency KRW --json` or add `--lookup ticker` to a watchlist addition. Search also accepts `--lookup figi`, `--lookup isin` and `--lookup english-name` for known public issuers. Never pass notes, holdings, credentials or private labels. Check lookup status and class before using a result. Ambiguous, stale or offline results leave the addition manual.
 
 ```sh
 loupist watchlist list --json
@@ -18,7 +20,7 @@ loupist watchlist add XYZ --market GLOBAL --currency USD --expected-revision "$n
 loupist watchlist list --json
 ```
 
-Match `asset.name`, `asset.market` and `asset.currency`, then keep that row’s `id` and `chartId`. If two rows still match, resolve the ambiguity with the user. Use `chartId` exactly as returned, including any `watch:` prefix. When several rows share a symbol, a stream to the bare ticker can update the chart but leaves an unqualified watch without a quote. Use separate qualified rows for both listings before connecting.
+Match `asset.ticker`, `asset.name`, `asset.market` and `asset.currency`, then keep that row’s `id` and `chartId`. If two rows still match, resolve the ambiguity with the user. Use `chartId` exactly as returned, including any `watch:` prefix. When several rows share a symbol, a stream to the bare ticker can update the chart but leaves an unqualified watch without a quote. Use separate qualified rows for both listings before connecting.
 
 When Knowledge is enabled, an asset search match or Watchlist entry may include an `entityRef`. Reuse it in Lens only if the source and all listing qualifiers agree. Keep row IDs and chart IDs out of issuer and security fields.
 

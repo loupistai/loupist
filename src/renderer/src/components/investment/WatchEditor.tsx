@@ -93,7 +93,6 @@ export function WatchEditor({
       if (!choice.token) {
         return
       }
-      // Backend verifies `chosen.query === entry.name.trim()`, so keep the matched query text here; display resolves human names from candidate.
       void runSessionUpdate(
         session.save({ name: queryText, market: '', currency: '' }, choice.token)
       )
@@ -116,7 +115,12 @@ export function WatchEditor({
     setQuery('')
   }
 
-  function handleAddCustom(fields: { name: string; market: string; currency: string }): void {
+  function handleAddCustom(fields: {
+    name: string
+    ticker?: string
+    market: string
+    currency: string
+  }): void {
     if (full || needsRead || busy || !fields.name.trim()) {
       return
     }
@@ -207,13 +211,7 @@ export function WatchEditor({
         <p className="rounded-lg border border-border bg-card p-5 text-center text-xs text-muted-foreground">
           {t('investment.emptyWatch', 'Add a ticker or company name as a manual label.')}
           {session && (
-            <>
-              {' '}
-              {t(
-                'investment.watchLocalLookup',
-                'Only an exact FIGI can match an asset saved on this device.'
-              )}
-            </>
+            <> {t('investment.watchLocalLookup', 'Ticker and FIGI searches use local records.')}</>
           )}
         </p>
       ) : (
@@ -230,6 +228,23 @@ export function WatchEditor({
                 prefs={prefs}
                 busy={busy}
                 disabled={needsRead}
+                onRename={
+                  session
+                    ? (name, ticker) =>
+                        void runSessionUpdate(
+                          session.save(
+                            {
+                              name,
+                              ticker,
+                              market: entry.asset.market,
+                              currency: entry.asset.currency
+                            },
+                            undefined,
+                            entry.id
+                          )
+                        )
+                    : undefined
+                }
                 onRemove={handleRemove}
               />
             ))}

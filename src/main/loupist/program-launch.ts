@@ -85,18 +85,25 @@ export async function launchVerified(
         () => current() && !entry.stopping && entry.item.status !== 'modified' && !!entry.child
       )
     }
-    return launch(item, cwd, owner.workspace, session, (packet) => {
-      if (item.remoteSession) {
-        return
-      }
-      if (pending) {
-        if (packet && pending.length < 32) {
-          pending.push(packet)
+    return launch(
+      { ...item, command: final.selected ?? item.command },
+      cwd,
+      owner.workspace,
+      session,
+      (packet) => {
+        if (item.remoteSession) {
+          return
         }
-      } else {
-        events(packet)
-      }
-    })
+        if (pending) {
+          if (packet && pending.length < 32) {
+            pending.push(packet)
+          }
+        } else {
+          events(packet)
+        }
+      },
+      final.sensitive
+    )
   }
   let child: ReturnType<typeof launch> | undefined
   try {

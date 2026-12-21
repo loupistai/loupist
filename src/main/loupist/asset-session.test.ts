@@ -292,3 +292,128 @@ it('admits only one concurrent writer per revision and persists the winning rece
     await reopened.close()
   }
 })
+
+it('keeps aliases and watch links across enrichment, public lookup and offline restart', async () => {
+  const directory = await mkdtemp(join(root, 'listings-'))
+  directories.add(directory)
+  profileStorage(
+    directory,
+    () => new Worker(join(root, 'storage.cjs'), { workerData: { directory } })
+  )
+  const sent: string[] = []
+  const profile = createAssetProfile(
+    directory,
+    () => new Worker(join(root, 'worker.cjs'), { workerData: { directory } }),
+    undefined,
+    async ({ body }) => {
+      sent.push(body)
+      if (sent.length > 1) {
+        throw new Error('offline')
+      }
+      return {
+        status: 200,
+        body: JSON.stringify([
+          {
+            data: [
+              {
+                figi,
+                name: 'Samsung Electronics',
+                ticker: '005930',
+                exchCode: 'KS',
+                securityType: 'Common Stock',
+                marketSector: 'Equity',
+                compositeFIGI: null,
+                shareClassFIGI: null
+              }
+            ]
+          }
+        ])
+      }
+    }
+  )
+  const session = profile.connect({
+    scope,
+    current: () => true,
+    signal: new AbortController().signal,
+    close: () => {}
+  })!
+  const { runWatchCommand } = await import('./watchlist-control')
+  const add = async (name: string, ticker?: string, market = 'KRX', updateId?: string) => {
+    const result = await runWatchCommand(
+      session,
+      {
+        action: 'add',
+        requestId: crypto.randomUUID(),
+        selector: 'local',
+        market,
+        currency: 'KRW',
+        name,
+        ticker,
+        updateId,
+        expectedRevision: updateId ? 1 : undefined,
+        lookup: ticker ? 'ticker' : undefined
+      },
+      async () => new Map(),
+      true
+    )
+    if (!result.entries) {
+      throw new Error('no entries')
+    }
+    return result.entries
+  }
+  try {
+    const [first] = await add('005930')
+    const [saved] = await add('삼성전자', '005930', 'KRX', first.id)
+    expect(saved).toMatchObject({
+      chartId: first.chartId,
+      status: 'current',
+      asset: { ticker: '005930', name: '삼성전자', candidate: { figi } }
+    })
+    expect(JSON.parse(sent[0])).toEqual([
+      {
+        idType: 'TICKER',
+        idValue: '005930',
+        currency: 'KRW',
+        micCode: 'XKRX',
+        marketSecDes: 'Equity',
+        includeUnlistedEquities: false
+      }
+    ])
+    for (const [name, ticker] of [
+      ['SK하이닉스', '000660'],
+      ['네이버', '035420'],
+      ['카카오', '035720']
+    ]) {
+      expect((await add(name, ticker)).at(-1)).toMatchObject({
+        status: 'manual',
+        asset: { ticker, name }
+      })
+    }
+    expect((await add('삼성전자', '005930', 'XNAS')).at(-1)?.chartId).not.toBe(first.chartId)
+    const count = sent.length
+    await session.request({
+      action: 'search',
+      grantId: session.grantId,
+      kind: 'english-name',
+      query: 'My private holdings',
+      online: true
+    })
+    expect(sent).toHaveLength(count)
+  } finally {
+    await profile.close()
+  }
+  const reopened = open(directory)
+  try {
+    expect(await reopened.request({ action: 'read' })).toMatchObject({
+      entries: [
+        { status: 'current', asset: { ticker: '005930', name: '삼성전자' } },
+        { asset: { ticker: '000660' } },
+        { asset: { ticker: '035420' } },
+        { asset: { ticker: '035720', name: '카카오' } },
+        { asset: { ticker: '005930', market: 'XNAS' } }
+      ]
+    })
+  } finally {
+    await reopened.close()
+  }
+})

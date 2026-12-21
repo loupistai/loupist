@@ -56,7 +56,7 @@
       "connections": "Investment connections",
       "reuse": "Use the connection saved in Settings. Removing this bot’s access keeps the connection.",
       "saveBot": "Save this connection for reuse. Projects have no access until you enable it in Settings.",
-      "replace": "Replacing this connection disconnects linked bots. Reconnect each bot to restore access.",
+      "replace": "Select bots to renew read access for the same account and environment. Other bots disconnect. Approve orders separately.",
       "projectOrders": "Enable orders separately for each bot.",
       "projects": "All project workspaces get read-only access. You can change this in Settings.",
       "use": "Use saved connection",
@@ -74,7 +74,10 @@
       "accessError": "Access denied. Check API permissions and allowed IP addresses.",
       "networkError": "Couldn’t reach the provider securely. Check your network and proxy settings.",
       "serviceError": "The provider couldn’t complete verification. Try again later.",
-      "keyringError": "Couldn’t save credentials securely. Unlock the system keyring and try again."
+      "keyringError": "Couldn’t save credentials securely. Unlock the system keyring and try again.",
+      "readAccess": "Read access",
+      "allExcept": "All workspaces except {{names}}",
+      "selectedOnly": "Selected workspaces · {{names}}"
     },
     "extraction": {
       "project": "Project",
@@ -94,7 +97,7 @@
       "links": "Link charts and portfolios",
       "confirmAutoStart": "Allow this code to start whenever Loupist launches?",
       "autoStartRisk": "Loupist checks approved files before starting. Imported dependencies can change. Stop pauses future launches until you resume. Turn off auto-start to revoke approval.",
-      "fileRequired": "Auto-start requires a workspace executable or a direct Node or Python script.",
+      "fileRequired": "Start manually, or use a workspace executable or a direct script with supported options for auto-start.",
       "missingChart": "This chart is no longer saved in the workspace.",
       "noTargets": "Save a chart or create a portfolio to link it here.",
       "linkError": "Could not load charts and portfolios.",
@@ -555,7 +558,7 @@
       "sortSymbol": "Ticker",
       "ticker": "Ticker"
     },
-    "watchSearchPlaceholder": "Add a label or look up an exact FIGI locally…",
+    "watchSearchPlaceholder": "Search saved listings by ticker or FIGI, or add a label…",
     "portfolioView": {
       "connectGuide": "Import holdings via chat, CSV, or a read-only MCP connection.",
       "kpi": {
@@ -866,7 +869,7 @@
       "observationHistory": "History ({{count}})",
       "chatAuthored": "Saved in chat"
     },
-    "watchLocalLookup": "Only an exact FIGI can match an asset saved on this device.",
+    "watchLocalLookup": "Ticker and FIGI searches use local records.",
     "watchManualPlaceholder": "Add a ticker or name as a label…",
     "automations": {
       "scopeLabel": "Automation scope",

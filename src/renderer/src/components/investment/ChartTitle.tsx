@@ -63,7 +63,13 @@ function ChartTitle({ model, data }: { model: InvestmentModel; data: ChartView }
     }
   }, [workspace, entityId, savedName])
   const listing = [
-    watched?.ticker ?? (ticker !== name ? data.symbol : undefined),
+    watched
+      ? watched.ticker !== name
+        ? watched.ticker
+        : undefined
+      : ticker !== name
+        ? data.symbol
+        : undefined,
     watched ? watched.exchange : catalog?.exchange,
     watched?.currency
   ]

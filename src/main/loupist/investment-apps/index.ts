@@ -50,6 +50,14 @@ const projects = new BoundedMap<
   string,
   { credentialId: string; agent: string; workspaceKey: string | null | undefined }
 >({ maxEntries: 4096 })
+let privateAudience:
+  | ((botId: string, session: string, calling: boolean) => Promise<string | undefined>)
+  | undefined
+export function bindInvestmentAudience(check?: typeof privateAudience) {
+  privateAudience = check
+  launches.clear()
+  projects.clear()
+}
 let secret: Buffer | undefined
 export const investmentTools: BotManagedToolProvider = {
   provider: 'investment',
@@ -104,7 +112,7 @@ export const investmentTools: BotManagedToolProvider = {
   },
   launchUrl(url, serverUrl, botId, sessionId, credentialId) {
     const c = connections.get(serverUrl)
-    if (!c?.orders || c.environment !== 'live') {
+    if (!c) {
       return url
     }
     const key = randomBytes(32).toString('base64url')
@@ -157,6 +165,27 @@ export const investmentTools: BotManagedToolProvider = {
       entry?.botId === call.owner && entry.credentialId === call.credentialId
         ? entry.sessionId
         : undefined
-    return (await import('./server')).serveInvestment(call, c, session)
+    const { serveInvestment } = await import('./server')
+    if (call.host) {
+      return serveInvestment(call, c)
+    }
+    const check = privateAudience
+    if (!session || !check) {
+      return new Response(null, { status: 403 })
+    }
+    let calling: boolean
+    try {
+      calling = JSON.parse(call.body?.toString() ?? '{}').method === 'tools/call'
+    } catch {
+      return new Response(null, { status: 400 })
+    }
+    const allowed = () => check(call.owner, session, calling).catch(() => undefined)
+    const turn = await allowed()
+    const active = () => check === privateAudience && launches.get(key!) === entry
+    if (!turn || !active()) {
+      return new Response(null, { status: 403 })
+    }
+    const result = await serveInvestment(call, c, session)
+    return (await allowed()) === turn && active() ? result : new Response(null, { status: 403 })
   }
 }

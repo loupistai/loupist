@@ -1,4 +1,5 @@
-import { isValidWatchField } from '../../shared/watch-listing'
+import { querySchema } from './asset-cache/openfigi'
+import { isValidWatchField, isWatchTicker } from '../../shared/watch-listing'
 import { ProjectQueue } from './project-queue'
 import { profileStorage } from './storage/client'
 import { isAbsolute } from 'node:path'
@@ -10,6 +11,7 @@ export const assetText = lazyZodSchema(() => z.string().refine(isValidWatchField
 export const assetFields = lazyZodSchema(() =>
   z.strictObject({
     name: assetText.refine((value) => !!value.trim()),
+    ticker: assetText.refine(isWatchTicker).optional(),
     market: assetText,
     currency: assetText
   })
@@ -20,7 +22,13 @@ export const watchlist = lazyZodSchema(() => {
   const row = z.strictObject({
     id: z.uuid(),
     entry: assetFields,
-    reference: z.strictObject({ figi: z.string().regex(/^[A-Z0-9]{12}$/), digest }).optional()
+    reference: z
+      .strictObject({
+        figi: z.string().regex(/^[A-Z0-9]{12}$/),
+        query: querySchema.optional(),
+        digest
+      })
+      .optional()
   })
   return z.strictObject({
     formatVersion: z.literal(1),

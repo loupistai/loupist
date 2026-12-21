@@ -87,7 +87,7 @@ export function bindWorkspaceAssets(
   const stopControl = registerInvestmentControl(async (command, reader, ownerAdd) => {
     const controller = new AbortController()
     const session = await workspaceSession(
-      command.action === 'search' ? undefined : command.selector,
+      command.selector,
       profileCurrent,
       controller,
       () => controller.abort(),

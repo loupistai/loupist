@@ -1,3 +1,5 @@
+import type { McpServerWorkspaces } from '../mcp-servers/mcp-servers'
+import type { ManagedBotToolInput } from '../rpc-contract/bots-tools-params'
 import type { WatchEntry } from '../desktop-assets'
 import type { BotRuleRequest, BotRuleView } from './bot-rules'
 import type { WorldPage, WorldQuery } from './world-query'
@@ -61,6 +63,19 @@ export type ResearchDraft = {
 export type Access = {
   pending: ResearchDraft[]
 }
+export type ReadGrantPreview = {
+  workspaces: McpServerWorkspaces
+  review: string
+  bots: {
+    id: string
+    name: string
+    linked: boolean
+    orders: boolean
+    eligible: boolean
+    workspace?: string
+    enabled?: boolean
+  }[]
+}
 export type WorkspaceApi = {
   botRules?(request: BotRuleRequest): Promise<BotRuleView>
   lens?(request: LensWorkspaceRequest): Promise<unknown>
@@ -95,6 +110,15 @@ export type WorkspaceApi = {
   ): Promise<WorldProcessingState>
   knowledge(request: KnowledgeRequest): Promise<unknown>
   control(request: Control): Promise<Access>
+  investmentGrants?(request: {
+    profileId: string
+    apply?: {
+      review: string
+      bots: string[]
+      workspaces: string[]
+      rotate?: ManagedBotToolInput
+    }
+  }): Promise<ReadGrantPreview>
   chatKnowledge?(request: ChatKnowledgeRequest): Promise<ChatKnowledgeState>
   subscribe(listener: (notice: Notice) => void): () => void
 }

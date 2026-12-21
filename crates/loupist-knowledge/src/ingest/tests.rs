@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn locale_scope_and_unit_aliases_keep_the_source() {
+    let result=batch(&format!("{HEADER}005930,2024,매출액,KRW,KRW,reported,US/Canada,ko-KR,억,12\r\nGOOG,2024,Revenue,USD,USD,reported,group,en-US,million,12"));
+    assert_eq!(result.figures[0].amount, "1200000000 KRW");
+    assert_eq!(
+        result.figures[0].observation.measurement.measurement_scope,
+        "US/Canada"
+    );
+    assert_eq!(result.figures[1].amount, "12000000 USD");
+    assert_eq!(metrics::scale("zh-TW", "億"), Some(8));
+    assert_eq!(metrics::scale("zh-CN", "亿"), Some(8));
+    let raw = "symbol,period,metric,unit,basis,scope,value\nGOOG,2024,roe,pct,reported,group,12";
+    let f = batch(raw).figures.remove(0);
+    assert_eq!(f.observation.measurement.unit, "percent");
+    assert_eq!(f.raw_unit, "pct");
+    assert!(batch(&raw.replace("group", "US//Canada"))
+        .figures
+        .is_empty());
+}
+
+#[test]
 fn fab_codes_are_not_multiples() {
     assert!(!metrics::quantity_label("m15x"));
     assert!(metrics::quantity_label("15x"));

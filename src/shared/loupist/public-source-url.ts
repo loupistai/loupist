@@ -6,6 +6,15 @@ const privateHost =
 const credential =
   /(?:token|password|passwd|secret|signature|credential|authorization|session|cookie|apikey|accesskey|privatekey|authkey|keypairid|bearer|hmac|^xamz|^xgoog|^(?:auth|sig|sign|signed|key|jwt|policy|oauth|sas|expires)$)/
 
+function explorerPermalink(value: string) {
+  return (
+    /^https:\/\/(?:etherscan\.io|basescan\.org|arbiscan\.io|polygonscan\.com|bscscan\.com)\/(?:tx|block)\/0x[\da-fA-F]{64}$/.test(
+      value
+    ) ||
+    /^https:\/\/(?:mempool\.space|blockstream\.info)\/(?:tx|block)\/[\da-fA-F]{64}$/.test(value)
+  )
+}
+
 // Check the literal destination without a network lookup. URL canonicalizes unusual IP spellings.
 function allowedSource(value: string, world: boolean): boolean {
   if (
@@ -32,7 +41,7 @@ function allowedSource(value: string, world: boolean): boolean {
     }
     const decoded = decodeURIComponent(value).normalize('NFKC')
     if (
-      (world && /[a-f0-9]{64}/i.test(decoded)) ||
+      (world && /[a-f0-9]{64}/i.test(decoded) && !explorerPermalink(value)) ||
       /[\\\p{Cc}\p{Cf}]|%[\da-f]{2}|(?:file|loupist):|(?:[/?#=&])(?:[a-z]:\/|~\/)|[?#=&]\s*\/(?:Users|home|private|tmp|var|etc|Volumes)\/|\/(?:token|auth|sig|signature|api[_-]?key)\//iu.test(
         decoded
       )

@@ -96,6 +96,33 @@ fn metric_key(label: &str) -> String {
     key(label).replace('’', "'")
 }
 
+fn language(tag: &str) -> &str {
+    let lower = tag.trim().to_ascii_lowercase();
+    let (base, region) = lower.split_once('-').unwrap_or((&lower, ""));
+    if base == "zh" {
+        return match region.split_once('-') {
+            Some(("hans", r)) if r.len() == 2 && r.bytes().all(|c| c.is_ascii_alphabetic()) => {
+                "zh-Hans"
+            }
+            Some(("hant", r)) if r.len() == 2 && r.bytes().all(|c| c.is_ascii_alphabetic()) => {
+                "zh-Hant"
+            }
+            None if matches!(region, "cn" | "sg" | "hans") => "zh-Hans",
+            None if matches!(region, "tw" | "hk" | "mo" | "hant") => "zh-Hant",
+            _ => tag,
+        };
+    }
+    if !lower.contains('-')
+        || (region.len() == 2 && region.bytes().all(|c| c.is_ascii_alphabetic()))
+        || (region.len() == 3 && region.bytes().all(|c| c.is_ascii_digit()))
+    {
+        if let Some(found) = DICT.languages.iter().find(|v| v.as_str() == base) {
+            return found;
+        }
+    }
+    tag
+}
+
 pub fn metric(lang: &str, label: &str) -> Option<String> {
     let normalized = metric_key(label);
     let (prefix, base) = [
@@ -118,7 +145,7 @@ pub fn metric(lang: &str, label: &str) -> Option<String> {
         "earnings per share" => "eps",
         v => v,
     };
-    let name = INDEX.get(&(lang.into(), base.into()))?;
+    let name = INDEX.get(&(language(lang).into(), base.into()))?;
     Some(if prefix.is_empty() {
         name.clone()
     } else {
@@ -138,7 +165,7 @@ pub fn scale(lang: &str, token: &str) -> Option<u8> {
     if token == "1" {
         return Some(0);
     }
-    DICT.scales.get(lang)?.get(&token).copied()
+    DICT.scales.get(language(lang))?.get(&token).copied()
 }
 fn unit(label: &str, code: Option<&str>, custom: bool) -> Option<(String, Denomination)> {
     let token = key(label);
@@ -270,11 +297,14 @@ pub(super) fn measurement(
     }
     let basis = row.get("basis")?;
     let scope = row.get("scope")?;
-    for s in [basis, scope] {
+    if key(scope) == "n/a" {
+        return None;
+    }
+    for s in std::iter::once(basis).chain(scope.split('/').map(str::trim)) {
         text(s).ok()?;
         if matches!(
             key(s).as_str(),
-            "unknown" | "null" | "n/a" | "?" | "mixed" | "true" | "false"
+            "" | "." | ".." | "unknown" | "null" | "n/a" | "?" | "mixed" | "true" | "false"
         ) || s.contains(['|', '/', ';', ','])
         {
             return None;

@@ -35806,7 +35806,7 @@
       "connections": "投資サービスの接続",
       "reuse": "設定に保存した接続を使用します。このボットのアクセス権を削除しても接続は残ります。",
       "saveBot": "接続を保存して再利用できます。設定で許可するまでプロジェクトからはアクセスできません。",
-      "replace": "接続を置き換えると連携中のボットが切断されます。各ボットを再接続してください。",
+      "replace": "同じ口座と環境で読み取り権限を更新するボットを選択してください。それ以外は接続が解除されます。注文は別途承認してください。",
       "projectOrders": "注文はボットごとに許可してください。",
       "projects": "すべてのプロジェクトのワークスペースが読み取り専用でアクセスできます。設定で変更できます。",
       "use": "保存した接続を使用",
@@ -35819,7 +35819,10 @@
         "buy": "買い",
         "sell": "売り",
         "details": "{{broker}} · {{account}}\n{{side}} {{quantity}} × {{symbol}}\n指値 {{price}}\n概算金額 {{notional}}"
-      }
+      },
+      "readAccess": "読み取り権限",
+      "allExcept": "{{names}} を除くすべてのワークスペース",
+      "selectedOnly": "選択したワークスペース · {{names}}"
     },
     "chart": {
       "syntheticData": "合成データ",
@@ -36073,7 +36076,7 @@
       "less": "表示を減らす",
       "confirmAutoStart": "Loupist の起動時に毎回このコードを実行してもよろしいですか？",
       "autoStartRisk": "Loupist は実行前に承認済みのファイルを確認します。読み込む依存ファイルは変更されることがあります。停止すると、再開するまで自動起動しません。承認を取り消すには自動起動をオフにしてください。",
-      "fileRequired": "自動起動には、ワークスペース内の実行ファイルか、Node または Python で直接実行するスクリプトが必要です。",
+      "fileRequired": "手動で開始するか、自動開始にはワークスペースの実行ファイルか、対応するオプションで直接実行できるスクリプトを使ってください。",
       "missingChart": "このチャートはワークスペースから削除されました。",
       "noTargets": "ここにリンクするには、チャートを保存するかポートフォリオを作成してください。",
       "linkError": "チャートとポートフォリオを読み込めませんでした。",
@@ -36576,7 +36579,7 @@
       "sortSymbol": "ティッカー",
       "ticker": "ティッカー"
     },
-    "watchSearchPlaceholder": "ラベルを追加するか、ローカルで FIGI の完全一致を検索…",
+    "watchSearchPlaceholder": "ティッカーやFIGIで保存済みの銘柄を検索、またはラベルを追加…",
     "portfolioView": {
       "connectGuide": "チャット、CSV、または読み取り専用の MCP 接続を使って保有銘柄を取り込みます。",
       "kpi": {
@@ -36651,7 +36654,7 @@
     "portfolioHeading": "ポートフォリオ",
     "watchCustomCurrencyPlaceholder": "例 · KRW",
     "watchCustomExchangePlaceholder": "市場コード",
-    "watchLocalLookup": "このデバイスに保存した資産は、FIGI が完全に一致した場合だけ見つかります。",
+    "watchLocalLookup": "ティッカーやFIGIで端末内のデータを検索します。",
     "watchManualPlaceholder": "ティッカーまたは名前をラベルとして追加…",
     "watchMissing": "この項目はウォッチリストから削除されました。",
     "watchInvalidQuery": "制御文字や目に見えない書式設定文字を除く 256 文字以内で入力してください。",

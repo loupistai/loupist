@@ -35806,7 +35806,7 @@
       "connections": "投资服务连接",
       "reuse": "使用设置中保存的连接。移除此机器人的访问权限后，连接将保留。",
       "saveBot": "保存连接以供重复使用。项目访问权限需在设置中手动开启。",
-      "replace": "替换连接后，关联的机器人将失去访问权限。请逐个重新连接。",
+      "replace": "选择要为同一账户和环境续授读取权限的机器人。其他机器人将断开连接。下单权限需单独批准。",
       "projectOrders": "请单独为每个机器人启用下单权限。",
       "projects": "所有项目工作区都将获得只读访问权限，可在设置中更改。",
       "use": "使用已保存的连接",
@@ -35819,7 +35819,10 @@
         "buy": "买入",
         "sell": "卖出",
         "details": "{{broker}} · {{account}}\n{{side}} {{quantity}} × {{symbol}}\n限价 {{price}}\n预计总额 {{notional}}"
-      }
+      },
+      "readAccess": "读取权限",
+      "allExcept": "除 {{names}} 外的所有工作区",
+      "selectedOnly": "所选工作区 · {{names}}"
     },
     "chart": {
       "syntheticData": "合成数据",
@@ -36073,7 +36076,7 @@
       "less": "收起",
       "confirmAutoStart": "每次启动 Loupist 时都允许这段代码运行吗？",
       "autoStartRisk": "Loupist 会在启动前检查已批准的文件。导入的依赖项可能会变化。停止后，在你恢复之前，程序不会再自动启动。关闭自动启动即可撤销授权。",
-      "fileRequired": "自动启动需要工作区内的可执行文件，或由 Node 或 Python 直接运行的脚本。",
+      "fileRequired": "请手动启动。若要自动启动，请使用工作区中的可执行文件，或使用支持的选项直接运行脚本。",
       "missingChart": "此图表已不在工作区的已保存图表中。",
       "noTargets": "先保存图表或创建投资组合，再在此关联。",
       "linkError": "无法加载图表和投资组合。",
@@ -36576,7 +36579,7 @@
       "sortSymbol": "证券代码",
       "ticker": "证券代码"
     },
-    "watchSearchPlaceholder": "添加标签或在本地精确查找 FIGI…",
+    "watchSearchPlaceholder": "按代码或 FIGI 搜索已保存的证券，或添加标签…",
     "portfolioView": {
       "connectGuide": "通过聊天、CSV 或只读 MCP 连接导入持仓。",
       "kpi": {
@@ -36651,7 +36654,7 @@
     "portfolioHeading": "投资组合",
     "watchCustomCurrencyPlaceholder": "例如 KRW",
     "watchCustomExchangePlaceholder": "市场代码",
-    "watchLocalLookup": "只有 FIGI 完全一致才能匹配此设备上保存的资产。",
+    "watchLocalLookup": "按代码或 FIGI 搜索本地记录。",
     "watchManualPlaceholder": "添加证券代码或名称作为标签…",
     "watchMissing": "此项已不在自选列表中。",
     "watchInvalidQuery": "最多输入 256 个字符，不得包含控制字符或不可见的格式字符。",

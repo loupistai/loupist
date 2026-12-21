@@ -1,7 +1,7 @@
-import { validFigi } from './asset-cache/openfigi'
-import { createHash, randomUUID } from 'node:crypto'
+import type { NormalizedQuery, OpenFigiTransport } from './asset-cache/openfigi'
+import { listingEvidence, listingQuery, openFigiPost } from './asset-cache/public-lookup'
+import { randomUUID } from 'node:crypto'
 import type * as z from 'zod'
-import { searchAssetCatalog, type CatalogAsset } from '../../shared/asset-catalog'
 import type {
   AssetMatch,
   AssetReply,
@@ -11,7 +11,7 @@ import type {
 } from '../../shared/desktop-assets'
 import { assetCommand } from './asset-command'
 import type { WorkerThreadFactory } from '../worker-threads/worker-thread-transport'
-import { choiceForReuse, presentWatchEntry, type Choice } from './asset-selection'
+import { choiceMatches, choiceForReuse, presentWatchEntry, type Choice } from './asset-selection'
 import { AssetCache, type AssetGrant } from './asset-cache'
 import { accessWatchlist, StaleRevision, type SavedAsset } from './asset-watchlist'
 
@@ -24,18 +24,13 @@ export type AssetRoute = {
   close(): void
 }
 
-function fingerprint(candidate: CatalogAsset, source: string, revision: number | null) {
-  return createHash('sha256')
-    .update(JSON.stringify([source, revision, candidate]))
-    .digest('hex')
-}
-
 class WithdrawnReference extends Error {}
 
 export function createAssetProfile(
   directory: string,
   worker: WorkerThreadFactory,
-  publish?: (change: WatchChange) => void
+  publish?: (change: WatchChange) => void,
+  transport: OpenFigiTransport = openFigiPost
 ) {
   const grants = new Map<AssetGrant, { current(): boolean; close(): void }>()
   let cache: AssetCache | undefined
@@ -78,53 +73,28 @@ export function createAssetProfile(
     grants.set(grant, { current, close })
     route.signal.addEventListener('abort', close, { once: true })
 
-    async function evidence(figi: string) {
+    async function lookup(query: NormalizedQuery, online = false) {
       if (!current()) {
         throw new Error('Denied')
       }
       cache ??= new AssetCache({
         worker,
-        authorize: (request, query, action) =>
-          action === 'local' && query.kind === 'figi' && grants.get(request)?.current() === true
+        transport,
+        authorize: (request, _query, action) =>
+          (action === 'local' || action === 'public') && grants.get(request)?.current() === true
       })
-      const result = await cache.lookup(grant, { kind: 'figi', value: figi }, 'local')
+      const result = await cache.lookup(grant, query, online ? 'public' : 'local')
       if (!current()) {
         throw new Error('Denied')
       }
-      if (result.status !== 'candidates') {
-        return
-      }
-      const { candidates, stale, asOf, source, revision, refreshDue } = result.evidence
-      const listings = candidates.filter((item) => item.figi === figi)
-      if (listings.length !== 1) {
-        return
-      }
-      const {
-        name,
-        ticker,
-        exchCode,
-        marketSector,
-        securityType,
-        compositeFIGI,
-        shareClassFIGI,
-        retrievedAt
-      } = listings[0]
-      if (!name || !ticker || !securityType) {
-        return
-      }
-      const candidate: CatalogAsset = {
-        figi,
-        name,
-        ticker,
-        exchCode,
-        marketSector,
-        securityType,
-        compositeFIGI,
-        shareClassFIGI,
-        retrievedAt: retrievedAt ?? new Date(asOf).toISOString()
-      }
-      const digest = fingerprint(candidate, source, revision)
-      return { candidate, stale, refreshDue, reference: { figi, digest } }
+      return listingEvidence(result, query)
+    }
+    async function evidence(figi: string, query?: NormalizedQuery) {
+      const { listings } = await lookup(
+        query ?? { kind: 'figi', value: figi, includeUnlistedEquities: false }
+      )
+      const found = listings.filter((row) => row.candidate.figi === figi)
+      return found.length === 1 ? found[0] : undefined
     }
 
     let watched: WatchEntry[] = []
@@ -139,21 +109,17 @@ export function createAssetProfile(
       }
       if (request.action === 'search') {
         const matches: AssetMatch[] = []
-        const query = request.query.trim().toUpperCase()
-        const ids = new Set(searchAssetCatalog(query, request.limit).map((row) => row.figi))
-        if (validFigi(query) && (request.limit ?? 1) >= 1) {
-          ids.add(query)
+        const query = listingQuery(request)
+        if (!query || (request.limit ?? 1) < 1) {
+          return { action: 'matches', grantId, matches, lookup: 'invalid' }
         }
-        for (const figi of ids) {
-          const found = await evidence(figi)
-          if (!found) {
-            continue
-          }
+        const { listings, status } = await lookup(query, request.online === true && !!request.kind)
+        for (const found of listings.slice(0, Math.min(request.limit ?? 50, 50))) {
           const { candidate, reference, stale } = found
           const token = remember({ query: request.query.trim(), reference, stale })
           matches.push({ candidate, token, stale: stale || !!found.refreshDue })
         }
-        return { action: 'matches', grantId, matches }
+        return { action: 'matches', grantId, matches, lookup: status }
       }
 
       let change: ((rows: SavedAsset[]) => void) | undefined
@@ -164,20 +130,19 @@ export function createAssetProfile(
         const chosen = token && choices.get(token)
         if (token) {
           choices.delete(token)
-          if (!chosen || chosen.query !== entry.name.trim()) {
+          if (!chosen || !choiceMatches(chosen, entry)) {
             return { action: 'changed', grantId }
           }
-          const latest = await evidence(chosen.reference.figi)
+          const latest = await evidence(chosen.reference.figi, chosen.reference.query)
           if (
             !latest ||
             latest.reference.digest !== chosen.reference.digest ||
-            latest.stale !== chosen.stale
+            latest.stale ||
+            latest.refreshDue
           ) {
             return { action: 'changed', grantId }
           }
-          if (!latest.stale && !latest.refreshDue) {
-            ticker = latest.candidate.ticker
-          }
+          ticker = latest.candidate.ticker
         }
         change = (rows) => {
           if (
@@ -192,6 +157,25 @@ export function createAssetProfile(
           ) {
             throw new WithdrawnReference()
           }
+          if (request.updateId) {
+            const row = rows.find((r) => r.id === request.updateId)
+            if (
+              !row ||
+              row.reference ||
+              request.expectedRevision === undefined ||
+              !entry.ticker ||
+              (row.entry.ticker ?? row.entry.name).trim() !== entry.ticker ||
+              row.entry.market !== entry.market ||
+              row.entry.currency !== entry.currency ||
+              (!entry.market && !entry.currency && chosen)
+            ) {
+              throw new WithdrawnReference()
+            }
+            row.entry = entry
+            row.reference = chosen ? chosen.reference : undefined
+            return
+          }
+          ticker ??= entry.ticker
           addedId = randomUUID()
           rows.push({ id: addedId, entry, reference: chosen ? chosen.reference : undefined })
         }
@@ -256,7 +240,13 @@ export function createAssetProfile(
             quoteVersion,
             grantId,
             entries,
-            reused: { id: request.id, token: remember(choice) }
+            reused: {
+              id: request.id,
+              token: remember({
+                ...choice,
+                reference: book.rows.find((r) => r.id === request.id)!.reference!
+              })
+            }
           }
         }
       }

@@ -8,6 +8,7 @@ import {
 } from '../../shared/rpc-contract/loupist-params'
 import type { McpServerAddRequest } from '../../shared/rpc-contract/mcp-servers-params'
 import { ProgramParams, type ProgramRequest } from '../../shared/rpc-contract/program-params'
+import { getActiveRpcAgentSessionId } from '../runtime/rpc/callers/active-call'
 import { defineMethod, type RpcContext } from '../runtime/rpc/core'
 
 type Service = (
@@ -40,6 +41,20 @@ export const runWorkspaceRequest: Service = async (request, ctx) => {
     ctx.orchestrationCaller?.kind === 'peer'
   ) {
     throw new Error('denied')
+  }
+  if (
+    'audience' in request &&
+    request.audience &&
+    (ctx.orchestrationCaller ||
+      ctx.structuredAgentCliSourceEvidence ||
+      ctx.orchestrationCompatibilityEvidence?.structuredSession ||
+      ctx.orchestrationCompatibilityEvidence?.sessionCallerToken ||
+      getActiveRpcAgentSessionId() ||
+      request.selector === 'id:@source' ||
+      !request.asOf ||
+      !['search', 'graph', 'compare', 'paths'].includes(request.verb))
+  ) {
+    throw new Error('Project backtests require a local owner script and an explicit --as-of time.')
   }
   if (!service) {
     throw new Error('unsupported_host')

@@ -117,7 +117,13 @@ function resolveUserNote(typedName: string, primaryName: string, candidate: Cata
 
 /** Resolves a watchlist asset into clean display fields without leaking raw FIGIs or empty-field placeholders. */
 export function resolveWatchDisplay(
-  asset: { name: string; market: string; currency: string; candidate?: CatalogAsset },
+  asset: {
+    name: string
+    ticker?: string
+    market: string
+    currency: string
+    candidate?: CatalogAsset
+  },
   _locale: string,
   entryId?: string
 ): WatchDisplay {
@@ -126,16 +132,19 @@ export function resolveWatchDisplay(
     const cleanName = asset.name.trim()
     return {
       primaryName: cleanName,
-      ticker: '',
+      ticker: asset.ticker ?? '',
       exchange: asset.market.trim(),
       currency: asset.currency.trim(),
       figi: '',
       note: '',
-      chartSymbol: entryId ? watchChartId({ id: entryId, asset }) : cleanName.toUpperCase()
+      chartSymbol: entryId
+        ? watchChartId({ id: entryId, asset })
+        : (asset.ticker ?? cleanName).toUpperCase()
     }
   }
   const formattedName = formatCatalogCompanyName(candidate.name)
-  const primaryName = formattedName || candidate.ticker
+  const primaryName =
+    asset.ticker && asset.name !== asset.ticker ? asset.name : formattedName || candidate.ticker
   const ticker = candidate.ticker.trim()
   return {
     primaryName,

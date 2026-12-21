@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { canonicalSourceUrl } from './public-source-url'
+import { canonicalSourceUrl, worldSourceUrl } from './public-source-url'
 
 it('matches Rust canonicalSourceUrl decoded query parity', () => {
   expect(canonicalSourceUrl('https://example.org/doc?q=a+b')).toBe('https://example.org/doc?q=a+b')
@@ -23,4 +23,21 @@ it('matches Rust canonicalSourceUrl decoded query parity', () => {
   expect(canonicalSourceUrl('https://example.org/doc?%F0%9F%94%A5=1&%EF%BC%A1=2')).toBe(
     'https://example.org/doc?%F0%9F%94%A5=1&%EF%BC%A1=2'
   )
+})
+
+it('only exempts canonical explorer paths from the World identifier guard', () => {
+  const hash = '0123456789abcdef'.repeat(4)
+  const url = `https://etherscan.io/tx/0x${hash}`
+  for (const value of [url, `https://mempool.space/block/${hash}`]) {
+    expect(worldSourceUrl.safeParse(value).success).toBe(true)
+  }
+  for (const value of [
+    `${url}?token=foo`,
+    `${url}#sig=123`,
+    url.replace('.io', '.io.evil.org'),
+    url.replace('tx', 'private'),
+    url.replace('tx', 'secret/../tx')
+  ]) {
+    expect(worldSourceUrl.safeParse(value).success).toBe(false)
+  }
 })

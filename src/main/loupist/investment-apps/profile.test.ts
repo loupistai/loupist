@@ -38,6 +38,7 @@ import { mcpHostListFolder } from '../../mcp-servers/mcp-host-list-folder'
 import { SessionMcpTools } from '../../mcp-servers/session-mcp-tools'
 import { setMainHttpClient } from '../../network/http-client'
 import { initOrcaProfilePaths } from '../../orca-profiles/profile-storage-paths'
+import { bindInvestmentAudience } from './index'
 import { addInvestmentApp, registerProfile } from './setup'
 
 let root: string
@@ -71,7 +72,7 @@ const launch = async (id: string) => {
   const bot = home(id)
   const tools = await SessionMcpTools.for(
     botToolRelay,
-    { bot, agent: 'codex' },
+    { bot: { ...bot, sessionId: `private-${id}` }, agent: 'codex' },
     { own: await readBotToolServers(bot.folder) }
   )
   return http(tools.servers[0]!)
@@ -91,6 +92,9 @@ beforeEach(() => {
   initOrcaProfilePaths()
   useBotToolCredentialsRoot(join(root, 'creds'))
   installFakeSealingStore()
+  bindInvestmentAudience(async (bot, session) =>
+    session === `private-${bot}` ? session : undefined
+  )
   setMainHttpClient({
     proxySession: () => null,
     fetch: async (url) =>
@@ -98,6 +102,7 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
+  bindInvestmentAudience()
   botToolRelay.close()
   setMainHttpClient(null)
   useBotToolCredentialsRoot(null)
@@ -139,6 +144,7 @@ it('reuses one sealed secret with independent project and bot revocation across 
   await setMcpServerWorkspaces(profile.id, { later: false, on: [], off: [] })
   expect((await post(server.url, server.headers)).status).toBe(403)
   expect((await post(first.url, first.headers)).body).toContain('filing')
+  expect((await post(first.url.split('?')[0]!, first.headers)).status).toBe(403)
   await writeBotToolServers(bot.folder, [])
   expect((await post(first.url, first.headers)).body).not.toContain('filing')
   const second = await launch('second')
@@ -250,6 +256,9 @@ it('bot registration defaults to no workspace access and refuses unsealable valu
   _resetSecretStoreForTests()
   await expect(registerProfile(dart)).rejects.toMatchObject({ message: 'INVESTMENT_KEYRING' })
   installFakeSealingStore()
+  bindInvestmentAudience(async (bot, session) =>
+    session === `private-${bot}` ? session : undefined
+  )
   await addInvestmentApp(home('first'), dart, true)
   const { listMcpServers } = await import('../../mcp-servers/mcp-host-list')
   expect(await listMcpServers()).toMatchObject([
@@ -412,4 +421,115 @@ it('reports remote MCP setup failures without exposing the API key or saving the
     await expect(registerProfile(input)).rejects.toMatchObject({ message })
   }
   expect(await readBotToolServers(mcpHostListFolder())).toEqual([])
+})
+
+it('limits a reviewed rotation to the selected local private reads and rejects stale reviews', async () => {
+  const { investmentGrants, privateRecipient } = await import('./grants')
+  const { parseSetup, matchingReadAccount } = await import('./setup')
+  const { makeTestBot } = await import('../../../shared/bots/bot.test-fixture')
+  const { botHomeFolder } = await import('../../bots/bot-home')
+  const bots = ['first', 'second'].map((id) =>
+    makeTestBot({ id, folder: id, agent: 'pi', chatSessionId: `private-${id}` })
+  )
+  expect(privateRecipient(bots[0], 'private-first')).toBe(true)
+  expect(privateRecipient({ ...bots[0], hostId: 'runtime:other' as never }, 'private-first')).toBe(
+    false
+  )
+  expect(privateRecipient({ ...bots[0], telegramMirror: true }, 'private-first')).toBe(false)
+  expect(privateRecipient(bots[0], 'bot-group-member-first')).toBe(false)
+  const kis = {
+    ...dart,
+    id: 'kis',
+    fields: { KIS_ACCOUNT: '1234567801', KIS_APP_SECRET: 'secret', KIS_APP_KEY: 'key' }
+  }
+  const { c } = parseSetup(kis)
+  expect(
+    matchingReadAccount(
+      c,
+      kis.fields,
+      parseSetup({ ...kis, fields: { ...kis.fields, KIS_APP_KEY: 'new' } })
+    )
+  ).toBe(true)
+  expect(
+    matchingReadAccount(
+      c,
+      kis.fields,
+      parseSetup({ ...kis, fields: { ...kis.fields, KIS_ACCOUNT: '9876543201' } })
+    )
+  ).toBe(false)
+  expect(
+    matchingReadAccount(
+      c,
+      kis.fields,
+      parseSetup({ ...kis, options: { ...options, environment: 'paper' } })
+    )
+  ).toBe(false)
+  expect(
+    matchingReadAccount(
+      c,
+      kis.fields,
+      parseSetup({ ...kis, options: { ...options, orders: true } })
+    )
+  ).toBe(false)
+  const { id: profileId } = await registerProfile(dart, { later: false, on: [], off: [] })
+  const folder = {
+    id: 'pricing',
+    folderPath: join(root, 'prices'),
+    createdAt: 2,
+    projectGroupId: 'markets'
+  }
+  const workspace = 'folder:pricing'
+  const store = {
+    getBots: () => bots,
+    getFolderWorkspace: () => folder,
+    getProjectGroups: () => [{ id: 'markets', parentPath: root }]
+  }
+  const runtime = {
+    bots: { list: () => bots },
+    notifyMcpServersChanged: () => {},
+    resolveTerminalWorkspaceLaunchScope: async () => ({
+      id: workspace,
+      path: folder.folderPath,
+      folderWorkspace: folder
+    })
+  }
+  const { resolveWatchOwner } = await import('../watchlist-owner')
+  const { fingerprint } = await resolveWatchOwner(
+    runtime as never,
+    store as never,
+    'id:folder:pricing'
+  )
+  bots[0].investmentSource = { workspace, fingerprint, selectedAt: 1 }
+  const run = (apply?: unknown) =>
+    investmentGrants(
+      runtime as never,
+      store as never,
+      { profileId, apply },
+      () => true,
+      new AbortController().signal
+    )
+  const initial = await run()
+  expect(botHomeFolder(bots[0]).startsWith(root)).toBe(true)
+  const next = await run({
+    review: initial.review,
+    bots: ['first', 'second'],
+    workspaces: ['first']
+  })
+  expect(next.workspaces).toEqual({ later: false, on: ['folder:pricing'], off: [] })
+  expect(next.bots[0].enabled).toBe(true)
+  expect(next.bots.map((b) => b.linked)).toEqual([true, true])
+  const rotate = { ...dart, replace: true, fields: { DART_API_KEY: 'A'.repeat(40) } }
+  await expect(
+    run({ review: initial.review, bots: ['first'], workspaces: [], rotate })
+  ).rejects.toThrow('stale')
+  const renewed = await run({ review: next.review, bots: ['first'], workspaces: [], rotate })
+  expect(renewed.bots.map((b) => b.id)).toEqual(['first'])
+  const links = await Promise.all(
+    bots.map(async (bot) => {
+      const folder = botHomeFolder(bot)
+      return (await listedBotOwnTools(await readBotToolServers(folder), folder))[0]?.keyMissing
+    })
+  )
+  expect(links).toEqual([undefined, true])
+  expect(JSON.stringify(renewed)).not.toContain('A'.repeat(40))
 })

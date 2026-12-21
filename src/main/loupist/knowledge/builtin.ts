@@ -74,10 +74,16 @@ export function builtin(
         ...pageOptions
       } as const
       return reader('world', async (context) => {
-        const page = await readWorldPage(context, { desktop, request: options, chat }, passive)
+        const project = request.audience === 'project'
+        requireThat(!project || (!desktop && !chat && !session && !passive && asOf), 'denied')
+        const page = await readWorldPage(
+          context,
+          { desktop, request: options, chat: chat || project },
+          passive
+        )
         context.check()
         requireThat(page, 'unavailable')
-        return discloseWorldPage(page, desktop)
+        return discloseWorldPage(page, desktop, project ? asOf : undefined)
       })
     }
     if (operation === 'history' || operation === 'list' || operation === 'show') {

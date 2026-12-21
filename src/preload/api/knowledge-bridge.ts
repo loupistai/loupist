@@ -22,6 +22,7 @@ export const workspaceApi: WorkspaceApi = {
     return () => ipcRenderer.off('loupist:worldQueueChanged', notify)
   },
   control: (input) => ipcRenderer.invoke('loupist:control', input),
+  investmentGrants: (input) => ipcRenderer.invoke('loupist:investmentGrants', input),
   chatKnowledge: (input) => ipcRenderer.invoke('loupist:chatKnowledge', input),
   subscribe(listener) {
     const notify = (_event: Electron.IpcRendererEvent, notice: Notice) => listener(notice)

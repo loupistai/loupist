@@ -26,66 +26,20 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { botTarget, callBotRpc } from '@/lib/bot-hosts'
-import { useTranslate, type Translate } from '@/i18n/use-translate'
+import { useTranslate } from '@/i18n/use-translate'
 import type { BotOwnTool } from '../../../../../shared/bot-tools'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../../shared/execution-host/execution-host'
 import { investmentProfile } from '../../../../../shared/loupist/investment-profiles'
 import { INVESTMENT_APPS } from '../../../../../shared/loupist/investment-apps'
-import { AppMark, accessBadge, appLine, hasTradingEnvironment } from './investment-app-presentation'
+import {
+  setupError,
+  AppMark,
+  accessBadge,
+  appLine,
+  hasTradingEnvironment
+} from './investment-app-presentation'
+import { ReadGrants, type GrantSelection } from './ReadGrants'
 import { InvestmentFields, fieldsValid, type FieldValues } from './InvestmentFields'
-
-function setupError(error: unknown, t: Translate): string {
-  const message = error instanceof Error ? error.message : ''
-  if (message.includes('EGW00133')) {
-    return t(
-      'investment.apps.cooldown',
-      'KIS issues one token per minute. Wait a minute and try again.'
-    )
-  }
-  if (message.includes('INVESTMENT_QUOTA')) {
-    return t(
-      'investment.apps.quota',
-      'The provider’s request limit blocked verification. Check your quota and reset time before trying again.'
-    )
-  }
-  if (message.includes('INVESTMENT_AUTH')) {
-    return t(
-      'investment.apps.authError',
-      'The provider rejected the credentials. Check the key and its activation status.'
-    )
-  }
-  if (message.includes('INVESTMENT_ACCESS')) {
-    return t(
-      'investment.apps.accessError',
-      'Access denied. Check API permissions and allowed IP addresses.'
-    )
-  }
-  if (message.includes('INVESTMENT_NETWORK')) {
-    return t(
-      'investment.apps.networkError',
-      'Couldn’t reach the provider securely. Check your network and proxy settings.'
-    )
-  }
-  if (message.includes('INVESTMENT_SERVICE')) {
-    return t(
-      'investment.apps.serviceError',
-      'The provider couldn’t complete verification. Try again later.'
-    )
-  }
-  if (message.includes('INVESTMENT_KEYRING')) {
-    return t(
-      'investment.apps.keyringError',
-      'Couldn’t save credentials securely. Unlock the system keyring and try again.'
-    )
-  }
-  if (message.includes('INVESTMENT_VERIFY')) {
-    return t(
-      'investment.apps.verifyError',
-      'Verification failed. Check your details and try again.'
-    )
-  }
-  return t('investment.apps.connectError', 'Couldn’t connect. Check the setup guide and try again.')
-}
 
 type BotSetup = CatalogStepProps & { previous?: BotOwnTool }
 type Profile = McpServer & Pick<BotOwnTool, 'managed'>
@@ -137,6 +91,7 @@ export function InvestmentSetup(
   const [environment, setEnvironment] = useState<'paper' | 'live'>(
     app?.id === 'alpaca' || (app?.paper && priorEnvironment !== 'live') ? 'paper' : 'live'
   )
+  const [grants, setGrants] = useState<GrantSelection>()
   const [orders, setOrders] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -188,7 +143,17 @@ export function InvestmentSetup(
         options: { environment, orders, ...(profile ? { profileId: profile.id } : {}) },
         replace: Boolean(previous)
       }
-      if (!bot) {
+      if (!bot && previous && grants && window.api?.loupist?.investmentGrants) {
+        await window.api.loupist.investmentGrants({
+          profileId: previous.id,
+          apply: { ...grants, rotate: managedApp }
+        })
+        emitMcpServersChangedWindowEvent(getRuntimeTargetHostId(target))
+        changed()
+        if (mounted.current) {
+          onClose()
+        }
+      } else if (!bot) {
         const { server } = await callRuntimeRpc<{ server: McpServer }>(
           target,
           'mcpServers.add',
@@ -259,13 +224,28 @@ export function InvestmentSetup(
               : previous
                 ? t(
                     'investment.apps.replace',
-                    'Replacing this connection disconnects linked bots. Reconnect each bot to restore access.'
+                    'Select bots to renew read access for the same account and environment. Other bots disconnect. Approve orders separately.'
                   )
                 : t(
                     'investment.apps.projects',
                     'All project workspaces get read-only access. You can change this in Settings.'
                   )}
           </p>
+          {!bot &&
+          previous &&
+          app.kind !== 'local' &&
+          getRuntimeTargetHostId(target) === LOCAL_EXECUTION_HOST_ID ? (
+            <ReadGrants
+              key={environment}
+              profile={previous}
+              onReview={setGrants}
+              canRotate={
+                priorEnvironment === environment &&
+                previous.managed?.meta?.auth !== 'oauth' &&
+                (!app.orders || app.fields.some((f) => f.key.endsWith('_ACCOUNT')))
+              }
+            />
+          ) : null}
           {app.orders && !bot ? (
             <p className="text-xs text-muted-foreground">
               {t('investment.apps.projectOrders', 'Enable orders separately for each bot.')}
@@ -310,6 +290,7 @@ export function InvestmentSetup(
                 disabled={busy}
                 onValueChange={(next) => {
                   if (next === 'live' || next === 'paper') {
+                    setGrants(undefined)
                     setEnvironment(next)
                     setOrders(false)
                     setError(null)

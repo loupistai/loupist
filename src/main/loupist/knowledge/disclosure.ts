@@ -63,7 +63,49 @@ export function disclose(
 }
 
 // The native cut admits evidence before indexing, grouping or comparing it.
-export function discloseWorldPage(page: WorldPage, desktop: boolean) {
+export function discloseWorldPage(page: WorldPage, desktop: boolean, projectAsOf?: string) {
+  if (projectAsOf) {
+    return {
+      audience: 'project',
+      asOf: projectAsOf,
+      timeBasis: page.timeBasis,
+      generation: page.generation,
+      cursor: page.cursor,
+      truncated: page.truncated,
+      hits: page.hits.map(
+        ({
+          revisionId,
+          recordedAt,
+          citation,
+          originTaintJson,
+          authorityRank,
+          observation,
+          from,
+          relation,
+          to,
+          title,
+          url,
+          excerpt,
+          historical,
+          contested
+        }) => ({
+          revisionId,
+          recordedAt,
+          observation,
+          from,
+          relation,
+          to,
+          title,
+          url,
+          excerpt,
+          historical,
+          contested,
+          provenance: { citation, originTaintJson, authorityRank }
+        })
+      )
+    }
+  }
+
   if (desktop) {
     return page
   }

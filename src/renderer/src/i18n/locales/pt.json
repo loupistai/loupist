@@ -36447,7 +36447,7 @@
       "connections": "Conexões de investimento",
       "reuse": "Use a conexão salva nas configurações. Ela será mantida se você remover o acesso deste bot.",
       "saveBot": "Salve a conexão para reutilizá-la. Os projetos só terão acesso após a ativação nas configurações.",
-      "replace": "Ao substituir a conexão, os bots vinculados perdem o acesso. Reconecte cada bot.",
+      "replace": "Selecione os bots para renovar o acesso de leitura na mesma conta e ambiente. Os demais serão desconectados. Autorize as ordens separadamente.",
       "projectOrders": "Autorize ordens para cada bot separadamente.",
       "projects": "Todos os espaços de projeto terão acesso somente leitura. Altere isso nas configurações.",
       "use": "Usar conexão salva",
@@ -36460,7 +36460,10 @@
         "buy": "Comprar",
         "sell": "Vender",
         "details": "{{broker}} · {{account}}\n{{side}} {{quantity}} × {{symbol}}\nPreço limite {{price}}\nTotal estimado {{notional}}"
-      }
+      },
+      "readAccess": "Acesso de leitura",
+      "allExcept": "Todos os espaços de trabalho exceto {{names}}",
+      "selectedOnly": "Espaços selecionados · {{names}}"
     },
     "chart": {
       "syntheticData": "Dados sintéticos",
@@ -36714,7 +36717,7 @@
       "less": "Mostrar menos",
       "confirmAutoStart": "Permitir que este código seja executado sempre que o Loupist iniciar?",
       "autoStartRisk": "O Loupist verifica os arquivos aprovados antes de iniciar. As dependências importadas podem mudar. Ao parar o programa, as próximas inicializações ficam suspensas até você retomá-lo. Desative o início automático para revogar a autorização.",
-      "fileRequired": "O início automático exige um executável do espaço de trabalho ou um script executado diretamente pelo Node ou Python.",
+      "fileRequired": "Inicie manualmente. Para iniciar automaticamente, use um executável do espaço de trabalho ou execute um script diretamente com opções compatíveis.",
       "missingChart": "Este gráfico não está mais salvo no espaço de trabalho.",
       "noTargets": "Salve um gráfico ou crie uma carteira para vinculá-los aqui.",
       "linkError": "Não foi possível carregar os gráficos e as carteiras.",
@@ -37217,7 +37220,7 @@
       "sortSymbol": "Código de negociação",
       "ticker": "Código de negociação"
     },
-    "watchSearchPlaceholder": "Adicione um rótulo ou pesquise um FIGI exato neste dispositivo…",
+    "watchSearchPlaceholder": "Buscar ativos salvos por código ou FIGI ou adicionar um rótulo…",
     "portfolioView": {
       "connectGuide": "Importe posições pelo chat, por CSV ou por uma conexão MCP somente para leitura.",
       "kpi": {
@@ -37292,7 +37295,7 @@
     "portfolioHeading": "Carteira",
     "watchCustomCurrencyPlaceholder": "Por exemplo, KRW",
     "watchCustomExchangePlaceholder": "Código de mercado",
-    "watchLocalLookup": "Somente um FIGI exato permite identificar um ativo salvo neste dispositivo.",
+    "watchLocalLookup": "A busca por código ou FIGI usa registros locais.",
     "watchManualPlaceholder": "Adicione um código de negociação ou um nome como rótulo…",
     "watchMissing": "Este item não está mais na lista de acompanhamento.",
     "watchInvalidQuery": "Digite até 256 caracteres sem caracteres de controle ou de formatação invisíveis.",

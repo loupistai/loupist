@@ -4,8 +4,15 @@ import { limits, RateLimit } from './limits'
 import type { Connection } from './index'
 import { VerificationError, type Context } from './types'
 
+function validDate(raw: string) {
+  const iso = `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6)}`
+  const date = new Date(iso)
+  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(iso)
+}
+
 export function protection(values: Record<string, string>, token?: string) {
   const secrets = new Set<string>()
+  const prefixes = new Set<string>()
   const protect = (value: string) => {
     if (!value) {
       return
@@ -19,7 +26,7 @@ export function protection(values: Record<string, string>, token?: string) {
       protect(value)
     }
     if (key === 'KIS_ACCOUNT' || key === 'KIWOOM_ACCOUNT') {
-      protect(value.slice(0, 8))
+      prefixes.add(value.slice(0, 8))
       protect(`${value.slice(0, 8)}-${value.slice(8)}`)
     }
   }
@@ -29,10 +36,24 @@ export function protection(values: Record<string, string>, token?: string) {
   return {
     protect,
     scrub: (raw: unknown) => {
-      const needles = [...secrets].sort((a, b) => b.length - a.length)
+      const needles = [...secrets, ...prefixes].sort((a, b) => b.length - a.length)
       const redact = (s: string) =>
         needles.reduce((text, secret) => text.replaceAll(secret, '[redacted]'), s)
-      const scrub = (v: unknown): unknown => {
+      const scrub = (v: unknown, key = ''): unknown => {
+        if (typeof v === 'number' || typeof v === 'string') {
+          const raw = String(v)
+          const date =
+            /^(?:date|tradeDate|businessDate|stck_bsop_date|bsop_date|ord_dt|dt)$/i.test(key) &&
+            /^\d{8}$/.test(raw) &&
+            validDate(raw)
+          const amount =
+            /^(?:price|amount|balance|quantity|marketValue|totalAmount|stck_clpr|evlu_amt|dnca_tot_amt)$/i.test(
+              key
+            ) && /^-?\d+(?:\.\d+)?$/.test(raw)
+          if ((date || amount) && ![...secrets].some((secret) => raw.includes(secret))) {
+            return v
+          }
+        }
         if (typeof v === 'string') {
           return redact(v)
         }
@@ -40,16 +61,32 @@ export function protection(values: Record<string, string>, token?: string) {
           return '[redacted]'
         }
         if (Array.isArray(v)) {
-          return v.map(scrub)
+          return v.map((x) => scrub(x))
         }
         if (v && typeof v === 'object') {
           return Object.fromEntries(
             Object.entries(v).map(([k, x]) => [
               redact(k),
               values.TOSS_ACCOUNT &&
-              /^(?:x-tossinvest-account|(?:account|acct)(?:[_-]?(?:seq|number|no|id))?)$/i.test(k)
-                ? '[redacted]'
-                : scrub(x)
+              /^account$/i.test(k) &&
+              x &&
+              typeof x === 'object' &&
+              !Array.isArray(x)
+                ? scrub(
+                    Object.fromEntries(
+                      Object.entries(x).filter(([field]) =>
+                        /^(?:currency|cash|balance|holdings|positions|marketValue|totalAmount|availableAmount|buyingPower|totalAssetAmount|profitLoss|quantity)$/i.test(
+                          field
+                        )
+                      )
+                    )
+                  )
+                : values.TOSS_ACCOUNT &&
+                    /^(?:x-tossinvest-account|(?:account|acct)(?:[_-]?(?:seq|number|no|id))?)$/i.test(
+                      k
+                    )
+                  ? '[redacted]'
+                  : scrub(x, k)
             ])
           )
         }

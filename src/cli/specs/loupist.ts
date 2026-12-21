@@ -149,6 +149,11 @@ function command(
           'See loupist skills get loupist-portfolio for the frame format and a local sync example.'
         ]
       : [
+          ...(values.includes('audience')
+            ? [
+                'Local owner scripts can use --audience project with --as-of <ISO time> for project backtests. Results include verified citations and origin labels.'
+              ]
+            : []),
           ...(path === 'knowledge ingest' ? ingestNotes : []),
           ...(verb === 'extract'
             ? [
@@ -179,7 +184,7 @@ function command(
     ].includes(verb)
   }
 }
-const worldPageFlags = ['cursor', 'limit', 'generation', 'as-of', 'valid-at']
+const worldPageFlags = ['audience', 'cursor', 'limit', 'generation', 'as-of', 'valid-at']
 const worldGraphFlags = ['from', 'to', 'hops', 'community', ...worldPageFlags]
 
 function worldCommands(verbs: string[]) {
@@ -214,6 +219,7 @@ function programCommands(group: string) {
     'name',
     'command',
     'args',
+    'read-only-data',
     'kind',
     'mode',
     'cwd',
@@ -242,10 +248,11 @@ function programCommands(group: string) {
             : spec.summary,
       notes: write
         ? [
+            'Use --read-only-data as a JSON array of mutable CSV files passed after the script. Their paths stay bound to approval.',
             'Use --name and --command with --args as a JSON array. --kind daemon (default) or scheduled with --schedule "*/5 * * * *" or 5m. --cwd defaults to the workspace. --mode paper, live, data or research is a label only.',
             'Link objects with --targets \'[{"kind":"chart","id":"daily"},{"kind":"portfolio","id":"paper"}]\'. On edit, [] clears shortcuts. Links alone do not write data.',
             'Optional --connection \'{"location":"server","management":"independent","name":"Feed"}\' describes a local adapter for an existing program. Read loupist-automation for the adapter contract.',
-            'Only the user may enable automatic or background starts for a workspace executable or a direct Node or Python script. Changed files require approval again. Store checkpoints outside approved files.',
+            'Only the user may enable automatic or background starts for a workspace executable or a direct Node, Python, Bun, Deno, tsx or uv script. Changed code and environment files require approval again. Store checkpoints outside approved files.',
             'Read LOUPIST_CLI_COMMAND and LOUPIST_WORKSPACE_ID. Only selected system variables and absolute PATH entries pass through. Shell secrets from .zshrc are unavailable.',
             'Implement exponential backoff with jitter and gap backfill. Resume the same stream at feed.seq + 1 after reading the chart. Loupist may retry an approved background daemon up to five times after failure. Flush logs, handle SIGTERM and save checkpoints regularly.',
             'See loupist skills get loupist-automation for authoring details.'

@@ -1,3 +1,4 @@
+import { units } from '../../../crates/loupist-knowledge/data/number_scales_units.v1.json'
 // Keep in sync with crates/loupist-knowledge/data/number_scales_units.v1.json.
 export type UnitKind = 'money' | 'percent' | 'shares' | 'per_share' | 'custom'
 export type TokenUnit = 'percent' | 'bps' | 'shares' | 'per_share' | 'multiple'
@@ -54,39 +55,22 @@ export const SCALE_ABBR_SPACED: Record<string, number> = {
   tn: 12
 }
 
-export const UNIT_ALIASES: Record<Exclude<UnitKind, 'custom'>, Set<string>> = {
-  money: new Set([
-    'currency',
-    'money',
-    '통화',
-    '通貨',
-    '货币',
-    '貨幣',
-    'moneda',
-    'währung',
-    'devise'
-  ]),
-  percent: new Set([
-    '%',
-    'percent',
-    '백분율',
-    'パーセント',
-    '百分比',
-    'porcentaje',
-    'prozent',
-    'pourcentage'
-  ]),
-  shares: new Set(['shares', '주', '株', '股', 'acciones', 'aktien', 'actions']),
-  per_share: new Set([
-    'per share',
-    'per_share',
-    '주당',
-    '一株当たり',
-    '每股',
-    'por acción',
-    'je aktie',
-    'par action'
-  ])
+export const UNIT_ALIASES = {
+  money: new Set(units.money),
+  percent: new Set(units.percent),
+  shares: new Set(units.shares),
+  per_share: new Set(['per_share', ...units.per_share])
+}
+
+export function figureLanguage(tag: string) {
+  const lower = tag.trim().toLowerCase()
+  if (/^zh-(?:hans(?:-[a-z]{2})?|cn|sg)$/.test(lower)) {
+    return 'zh-Hans'
+  }
+  if (/^zh-(?:hant(?:-[a-z]{2})?|tw|hk|mo)$/.test(lower)) {
+    return 'zh-Hant'
+  }
+  return /^(en|ko|ja|es|de|fr)(?:-[a-z]{2}|-[0-9]{3})?$/.exec(lower)?.[1] ?? tag
 }
 
 export const COMMA_DECIMAL_LANGS = new Set(['de', 'fr', 'es'])
@@ -271,7 +255,7 @@ export function resolveScalePower(lang: string, token: string | undefined): numb
   if (!norm || norm === '1') {
     return 0
   }
-  const dict = SCALES_BY_LANG[lang]
+  const dict = SCALES_BY_LANG[figureLanguage(lang)]
   return dict && Object.hasOwn(dict, norm) ? dict[norm] : undefined
 }
 

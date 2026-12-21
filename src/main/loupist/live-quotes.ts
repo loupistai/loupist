@@ -19,7 +19,7 @@ function listing(entry: WatchEntry) {
   return {
     entry,
     chartId: watchChartId(entry),
-    ticker: symbol(asset.candidate?.ticker || asset.name),
+    ticker: symbol(asset.candidate?.ticker || asset.ticker || asset.name),
     market,
     currency,
     specificity: Number(!!market) + Number(!!currency)

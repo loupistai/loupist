@@ -18,7 +18,6 @@ export async function kis(ctx: Context, operation: Operation): Promise<unknown> 
     body: JSON.stringify({ grant_type: 'client_credentials', appkey, appsecret })
   })
   const accountParams = { CANO: account.slice(0, 8), ACNT_PRDT_CD: account.slice(8) }
-  ctx.protect(accountParams.CANO)
   const send = async (
     path: string,
     trId: string,
