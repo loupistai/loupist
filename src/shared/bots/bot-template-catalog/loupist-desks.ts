@@ -2,7 +2,7 @@ import { BotFailureError } from '../bot-failure-copy'
 import type { Bot } from '../../bot-types'
 import type { BotGroup } from '../bot-group'
 import { botTemplate, type BotTemplate } from '../bot-templates'
-import { privateInvestmentBot } from '../../loupist/private-bot'
+import { privateBot } from '../../loupist/private-bot'
 
 export const LOUPIST_STARTER_DESKS = [
   {
@@ -48,14 +48,10 @@ export async function ensureStarterDesk(
   const taken = [...bots, ...groups].map((b) => b.name)
   for (const id of desk.templateIds) {
     const saved = bots.find(
-      (b) => b.projectId === projectId && b.templateId === id && privateInvestmentBot(b)
+      (b) => b.projectId === projectId && b.templateId === id && privateBot(b)
     )
     const member = saved ?? (await host.create(botTemplate(id)!, taken))
-    if (
-      member.projectId !== projectId ||
-      member.templateId !== id ||
-      !privateInvestmentBot(member)
-    ) {
+    if (member.projectId !== projectId || member.templateId !== id || !privateBot(member)) {
       throw new BotFailureError('groupBotUnavailable')
     }
     ids.push(member.id)

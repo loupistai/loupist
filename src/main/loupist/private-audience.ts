@@ -3,7 +3,7 @@ import type { Bot } from '../../shared/bot-types'
 import { parseOrcaSessionAddress } from '../../shared/agent-session/identity/orca-session-address'
 import { isBotGroupMemberSession, type BotGroup } from '../../shared/bots/bot-group'
 import { isBotGroupPersonPost } from '../../shared/bots/bot-group-turn-takeovers'
-import { privateBot, privateInvestmentBot } from '../../shared/loupist/private-bot'
+import { privateBot } from '../../shared/loupist/private-bot'
 import { chatPaneKey } from '../../shared/agent-session/view/structured-agent-session-projection'
 import { LOCAL_EXECUTION_HOST_ID } from '../../shared/execution-host/execution-host'
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
@@ -23,7 +23,7 @@ export function privateRoster(
     group.members.length > 0 &&
     group.members.every((member) => {
       const bot = bots.find((b) => b.id === member.botId)
-      return bot && bot.hostId === 'local' && !bot.sharedFrom && privateBot(bot)
+      return bot && privateBot(bot)
     })
   )
 }
@@ -38,8 +38,7 @@ export function privateAudience(runtime: OrcaRuntimeService, bot: Bot, session: 
   if (
     !runtime.bots.enabled() ||
     !live ||
-    live.hostId !== 'local' ||
-    !privateInvestmentBot(live) ||
+    !privateBot(live) ||
     live.createdAt !== bot.createdAt ||
     live.projectId !== bot.projectId ||
     live.folderWorkspaceId !== bot.folderWorkspaceId ||
@@ -142,8 +141,8 @@ export function linkedQuestion(
   if (
     !source ||
     !other ||
-    !privateInvestmentBot(bot) ||
-    !privateInvestmentBot(target) ||
+    !privateBot(bot) ||
+    !privateBot(target) ||
     source.fingerprint !== other.fingerprint ||
     (!isBotGroupMemberSession(session) && !turn.typedByOwner) ||
     !turn.singleMessage ||

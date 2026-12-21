@@ -18,7 +18,6 @@ import { registerDesktopAssets } from './desktop-assets'
 import type { RpcContext } from '../runtime/rpc/core'
 import type { mainProcessState } from '../startup/main-process-state'
 import { bindChatKnowledge } from './desktop-chat-knowledge'
-import { clearLensInstruction } from './context/lens-instruction'
 import { control, focused, notify, worldQueueControl } from './desktop-controls'
 import { worldProcessor } from './knowledge/desktop-processor'
 import { watchRoomCommits } from './desktop-knowledge-events'
@@ -261,7 +260,6 @@ function bind(
   }
 
   function reset() {
-    clearLensInstruction()
     lifetime.abort()
     worldProcessor.clearHistory()
     quotes.clear()

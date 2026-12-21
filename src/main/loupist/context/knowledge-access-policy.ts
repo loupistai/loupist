@@ -43,6 +43,25 @@ export function isKnowledgeLookup(req: KnowledgeRequest | LensWorkspaceRequest):
   )
 }
 
+export function lensWriteAction({ action, input, id }: LensWorkspaceRequest['lens']) {
+  if (action === 'page.create' || action === 'page.patch') {
+    return input?.userInstructed === true || input?.kind === 'method' || id?.startsWith('method/')
+      ? 'source-update'
+      : 'source-record'
+  }
+  return [
+    'page.archive',
+    'rules.set',
+    'rules.toggle',
+    'suggestion.resolve',
+    'check.upsert',
+    'check.remove',
+    'evolution.add'
+  ].includes(action)
+    ? 'source-update'
+    : undefined
+}
+
 export function linkedKnowledgeAction(
   req: KnowledgeRequest | LensWorkspaceRequest
 ): RoomAction | undefined {
@@ -50,23 +69,7 @@ export function linkedKnowledgeAction(
     return 'source-lookup'
   }
   if ('lens' in req) {
-    const { action, input, id } = req.lens
-    if (['rules.toggle', 'rules.set'].includes(action) && input?.userInstructed === true) {
-      return 'source-update'
-    }
-    if (input?.userInstructed || input?.kind === 'method' || id?.startsWith('method/')) {
-      return
-    }
-    if (['page.create', 'page.patch', 'evolution.add'].includes(action)) {
-      return 'source-record'
-    }
-    if (action === 'check.upsert') {
-      return 'lens-check'
-    }
-    if (['page.archive', 'check.remove', 'suggestion.resolve'].includes(action)) {
-      return 'source-update'
-    }
-    return
+    return lensWriteAction(req.lens)
   }
   if (req.action === 'ingest' || req.verb === 'propose') {
     return 'source-record'

@@ -37104,7 +37104,7 @@
       "workspaceOnly": "Yalnızca bu çalışma alanı",
       "received": "Olay alındı",
       "signalOnly": "{{name}} · Yalnızca olaylar",
-      "signalOnlyHelp": "Bu bot olay alabilir. Çalışma alanını veri kaynağı olarak kaydetmek için bir yatırım botu seçin.",
+      "signalOnlyHelp": "Bu bot olay alabilir. Bu çalışma alanına erişim vermek için alanı botun kenar çubuğundan bağlayın.",
       "portfolio": "İlk canlı eşitlemeden sonra projede bu portföye yeni bir varlık eklendiğinde bota bildir. Bildirim miktar ve değer içermez.",
       "world": "Projenin herhangi bir yerinde herkese açık bir kanıtı World’e kaydettiğinizde bota bildir. Bildirim kaynak metnini içermez.",
       "lens": "Projede World’deki herkese açık verilerin güncellenmesi veya elle denetim bu uyarıyı tetiklediğinde bota bildir. Bildirim sayfa içeriğini kapsamaz."

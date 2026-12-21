@@ -3,7 +3,7 @@ import { BookOpen } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 import type { Bot } from '../../../../shared/bot-types'
-import { privateInvestmentBot } from '../../../../shared/loupist/private-bot'
+import { privateBot } from '../../../../shared/loupist/private-bot'
 import type { NativeChatKnowledgeToggleControl } from '../native-chat/composer/controls/use-native-chat-knowledge-toggle'
 import { Button } from '../ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
@@ -21,7 +21,7 @@ type Props = { bot: Bot; control: NativeChatKnowledgeToggleControl }
 export default function BotChatKnowledge({ bot, control }: Props) {
   const source = bot.investmentSource
   const scope = useReferencedProject(source?.workspace ?? '')
-  if (!source || !scope || !privateInvestmentBot(bot)) {
+  if (!source || !scope || !privateBot(bot)) {
     return null
   }
   const key = JSON.stringify([

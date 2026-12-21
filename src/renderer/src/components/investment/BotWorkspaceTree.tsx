@@ -5,7 +5,7 @@ import { useTranslate } from '@/i18n/use-translate'
 import { activateAndRevealWorkspaceWithOutcome } from '@/lib/workspace/activation/worktree-activation'
 import { useAppStore } from '@/store'
 import type { Bot } from '../../../../shared/bot-types'
-import { privateInvestmentBot } from '../../../../shared/loupist/private-bot'
+import { privateBot } from '../../../../shared/loupist/private-bot'
 import { useProjectWorkspaceCount } from './investment-bot-project'
 import { BotWorkspacePicker } from './BotWorkspacePicker'
 import { Button } from '../ui/button'
@@ -16,7 +16,7 @@ import { WorkspaceObjectTree } from './WorkspaceObjectTree'
 type Props = { bot: Bot; onOpen: () => void }
 
 export function BotWorkspaceTree({ bot, onOpen }: Props) {
-  if (!privateInvestmentBot(bot) || !window.api?.loupist?.botRules) {
+  if (!privateBot(bot) || !window.api?.loupist?.botRules) {
     return null
   }
   return bot.investmentSource ? (

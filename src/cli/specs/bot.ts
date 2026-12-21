@@ -228,7 +228,7 @@ export const BOT_COMMAND_SPECS: CommandSpec[] = [
     allowedFlags: [...GLOBAL_FLAGS, 'source', 'name', 'bot'],
     positionalArgs: ['source'],
     notes: [
-      'In a private investment bot chat, use loupist bot tools add feed:coingecko, feed:defillama-public or feed:binance-public for public data without credentials.',
+      'In a private local bot chat, use loupist bot tools add feed:coingecko, feed:defillama-public or feed:binance-public for public data without credentials.',
       'Quote a command: orca bot tools add "npx -y @notionhq/notion-mcp-server". Only this bot gets it; it keeps every tool from your own setup too.',
       'A server that signs in in a browser needs `orca bot tools connect <name>` once.'
     ]

@@ -37104,7 +37104,7 @@
       "workspaceOnly": "Nur dieser Arbeitsbereich",
       "received": "Ereignis empfangen",
       "signalOnly": "{{name}} · Nur Ereignisse",
-      "signalOnlyHelp": "Dieser Bot kann Ereignisse empfangen. Wähle einen Investment-Bot, um einen Arbeitsbereich als Datenquelle zu speichern.",
+      "signalOnlyHelp": "Dieser Bot kann Ereignisse empfangen. Verknüpfe diesen Arbeitsbereich in der Seitenleiste des Bots, um ihm Zugriff darauf zu geben.",
       "portfolio": "Benachrichtige den Bot, wenn nach dem ersten Live-Abgleich im Projekt eine neue Position in diesem Portfolio erscheint. Mengen und Werte werden nicht übermittelt.",
       "world": "Benachrichtige den Bot, wenn du in diesem Projekt öffentliche Belege in World speicherst. Der Quelltext wird nicht übermittelt.",
       "lens": "Benachrichtige den Bot, wenn neue öffentliche Daten in World oder eine manuelle Prüfung diesen Hinweis im Projekt auslösen. Seiteninhalte werden nicht übermittelt."

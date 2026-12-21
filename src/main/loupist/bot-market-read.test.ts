@@ -22,6 +22,8 @@ import { agentProgramView } from './program-view'
 import { credentialFreeFeed } from '../runtime/rpc/methods/bots-tools-add'
 import { matchesSignalOrigin, savedDraftTask } from './bot-events'
 import { isKnowledgeLookup, linkedKnowledgeAction } from './context/knowledge-access-policy'
+import { initialBotSource } from './bot-initial-source'
+import { registerBotSources, savedSourceBinding, sourceHint } from './bot-source'
 import { workspaceRoomAccess } from './workspace-access'
 import { resolveWatchOwner } from './watchlist-owner'
 import { marketReader, ownerMarketAccess } from './bot-market-read'
@@ -225,13 +227,44 @@ function localCaller(bot = false) {
   return { ctx, teammates, store, workspaceId }
 }
 
+it('pins a private blank or custom bot to its local project and revokes the saved source on unlink', async () => {
+  const {
+    ctx: { runtime },
+    store,
+    workspaceId
+  } = localCaller()
+  const project = store.createProject({ id: 'research', displayName: 'Research' })
+  const [folder] = store.getFolderWorkspaces()
+  folder.projectId = project.id
+  const ctx: RpcContext = { runtime, caller: { kind: 'desktop' } }
+  onTestFinished(registerBotSources(runtime, store, () => true))
+  for (const templateId of [undefined, 'custom']) {
+    const bot = makeTestBot({ id: templateId ?? 'threads', templateId, projectId: project.id })
+    store.saveBot(bot)
+    const linked = await initialBotSource(bot, ctx)
+    expect(linked.investmentSource?.workspace).toBe(workspaceId)
+    expect(await sourceHint(linked)).toBe('Research')
+    const pinned = await savedSourceBinding(runtime, linked)
+    const access = await resolveWatchOwner(runtime, store, 'id:@source', {
+      projectId: project.id,
+      source: linked.investmentSource,
+      current: () => !!pinned?.current()
+    })
+    expect(access.directory).toBe(testState.dir)
+    expect(access.current()).toBe(true)
+    const unlinked = await runtime.bots.update(bot.id, { projectId: null })
+    expect(unlinked.investmentSource).toBeUndefined()
+    expect(access.current()).toBe(false)
+  }
+})
+
 it('checks a paused bot before opening an explicitly named Knowledge room', async () => {
   const { ctx } = localCaller(true)
   issueSessionCallerToken(sessionId, spawnToken)
   try {
     await expect(
       workspaceRoomAccess(mainProcessState, 'id:elsewhere', () => true, ctx)
-    ).rejects.toThrow('private investment bot')
+    ).rejects.toThrow('private local bot')
   } finally {
     revokeSessionCallerToken(sessionId, spawnToken)
   }
@@ -280,14 +313,14 @@ it('separates linked research writes from settings, rule changes and destructive
   expect(linkedKnowledgeAction({ ...world, verb: 'withdraw' })).toBe('source-update')
   const patch = { action: 'page.patch' as const, id: 'entity/company' }
   expect(linkedKnowledgeAction({ ...base, lens: patch })).toBe('source-record')
-  expect(
-    linkedKnowledgeAction({ ...base, lens: { ...patch, id: 'method/research' } })
-  ).toBeUndefined()
+  expect(linkedKnowledgeAction({ ...base, lens: { ...patch, id: 'method/research' } })).toBe(
+    'source-update'
+  )
   const rules = { ...base, lens: { action: 'rules.get' as const } }
   expect(linkedKnowledgeAction(rules)).toBe('source-lookup')
   expect(isKnowledgeLookup({ ...rules, selector: 'id:other' })).toBe(false)
-  expect(linkedKnowledgeAction({ ...base, lens: { action: 'rules.set' } })).toBeUndefined()
-  expect(linkedKnowledgeAction({ ...base, lens: { action: 'rules.toggle' } })).toBeUndefined()
+  expect(linkedKnowledgeAction({ ...base, lens: { action: 'rules.set' } })).toBe('source-update')
+  expect(linkedKnowledgeAction({ ...base, lens: { action: 'rules.toggle' } })).toBe('source-update')
 })
 
 it('limits linked access to signals from the saved project or the exact workspace', () => {
@@ -307,6 +340,8 @@ it('requires every active room seat to be a private local bot', () => {
   const room = { members: bots.map((b) => ({ botId: b.id, sessionId: b.id })) }
   expect(privateRoster(room, bots)).toBe(true)
   expect(privateRoster(room, [bots[0]])).toBe(false)
+  expect(privateRoster(room, [bots[0], { ...bots[1], slackMirror: true }])).toBe(false)
+  expect(privateRoster(room, [bots[0], { ...bots[1], telegramMirror: true }])).toBe(false)
   expect(privateRoster(room, [bots[0], { ...bots[1], paused: true }])).toBe(false)
   expect(
     privateRoster(

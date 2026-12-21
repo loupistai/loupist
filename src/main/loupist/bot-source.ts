@@ -1,4 +1,5 @@
 import { normalizeBotProjectUpdate } from '../../shared/bots/bot-project-context'
+import { privateBot } from '../../shared/loupist/private-bot'
 import type { Bot } from '../../shared/bot-types'
 import type { InvestmentSourceRequest } from '../../shared/rpc-contract/investment-params'
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
@@ -40,6 +41,7 @@ export function registerBotSources(
         active() &&
         (!ctx || (ctx.runtime === runtime && !ctx.signal?.aborted)) &&
         live?.createdAt === bot.createdAt &&
+        privateBot(live) &&
         live.projectId === bot.projectId &&
         live.investmentSource?.selectedAt === bot.investmentSource?.selectedAt
       )

@@ -25,7 +25,7 @@ import type { desktopPrograms } from './desktop-programs'
 import type { bindChatKnowledge } from './desktop-chat-knowledge'
 
 import { savedSourceBinding, sourceHint, updateBotSource } from './bot-source'
-import { privateBot, privateInvestmentBot } from './investment-bot'
+import { privateBot } from './investment-bot'
 
 export function registerBotRules(
   state: typeof mainProcessState,
@@ -67,14 +67,13 @@ export function registerBotRules(
       const bots = () =>
         areHostBotsEnabled(store.getSettings()) ? store.getBots().filter(privateBot) : []
       if (!('selector' in req)) {
-        const bot = bots().find((entry) => entry.id === req.botId && privateInvestmentBot(entry))
+        const bot = bots().find((entry) => entry.id === req.botId)
         const source = bot?.investmentSource
         const stop = signal()
         const valid = () => {
           const live = bots().find((entry) => entry.id === req.botId)
           return !!(
             live &&
-            privateInvestmentBot(live) &&
             live.createdAt === bot?.createdAt &&
             live.projectId === bot.projectId &&
             live.investmentSource?.fingerprint === source?.fingerprint &&
@@ -244,10 +243,9 @@ export function registerBotRules(
       }
       const choices = await Promise.all(
         bots().map(async (bot) => {
-          const source =
-            privateInvestmentBot(bot) && bot.investmentSource
-              ? await savedSourceBinding(runtime, bot).catch(() => undefined)
-              : undefined
+          const source = bot.investmentSource
+            ? await savedSourceBinding(runtime, bot).catch(() => undefined)
+            : undefined
           return {
             id: bot.id,
             name: bot.name,

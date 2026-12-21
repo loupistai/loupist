@@ -1362,7 +1362,7 @@
       "workspaceOnly": "This workspace only",
       "received": "Event received",
       "signalOnly": "{{name}} · Events only",
-      "signalOnlyHelp": "This bot can receive events. Choose an investment bot to save a workspace as its data source."
+      "signalOnlyHelp": "This bot can receive events. To give it access to this workspace, link the workspace in the bot sidebar."
     },
     "watchTemporary": "This watchlist is temporary. Closing or reloading this window clears it.",
     "botKnowledge": {

@@ -81,10 +81,10 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
   })
   if (projectChanged) {
     await revokeBotProjectAccess(context.runtime, bot)
-    if (bot.projectId && bot.templateId) {
-      const { initialBotSource } = await import('../../../loupist/bot-initial-source')
-      bot = await initialBotSource(bot, context)
-    }
+  }
+  if (u.projectId && bot.projectId === u.projectId && !bot.investmentSource) {
+    const { initialBotSource } = await import('../../../loupist/bot-initial-source')
+    bot = await initialBotSource(bot, context)
   }
   const launchChanged =
     params.updates.launch !== undefined &&

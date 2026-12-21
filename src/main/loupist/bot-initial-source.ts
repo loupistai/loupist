@@ -1,13 +1,13 @@
 import type { Bot } from '../../shared/bot-types'
 import type { RpcContext } from '../runtime/rpc/core'
 import { initialSourceBinding } from './bot-source'
-import { privateInvestmentBot } from '../../shared/loupist/private-bot'
+import { privateBot } from '../../shared/loupist/private-bot'
 
 export async function initialBotSource(bot: Bot, ctx: RpcContext) {
   if (
     !bot.projectId ||
     bot.investmentSource ||
-    !privateInvestmentBot(bot) ||
+    !privateBot(bot) ||
     ctx.caller?.kind !== 'desktop' ||
     ctx.plugin ||
     ctx.pairedDeviceId ||
@@ -24,7 +24,7 @@ export async function initialBotSource(bot: Bot, ctx: RpcContext) {
     return await ctx.runtime.bots.update(bot.id, (live) => {
       if (
         !ctx.runtime.bots.enabled() ||
-        !privateInvestmentBot(live) ||
+        !privateBot(live) ||
         live.investmentSource ||
         live.createdAt !== bot.createdAt ||
         live.projectId !== bot.projectId ||

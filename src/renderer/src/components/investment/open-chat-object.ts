@@ -3,7 +3,7 @@ import { readBots, readBotsEnabled } from '@/lib/bot-catalog'
 import { selectActiveTabBucket } from '@/store/slices/tabs/active-tab-selection'
 import { useAppStore } from '@/store'
 import { activateAndRevealWorkspaceWithOutcome } from '@/lib/workspace/activation/worktree-activation'
-import { isLoupistInvestmentTemplateId } from '../../../../shared/bots/bot-templates'
+import { privateBot } from '../../../../shared/loupist/private-bot'
 import {
   parseLoupistObjectLink,
   type LoupistObjectLink
@@ -68,7 +68,6 @@ export async function openChatObject(url: string, source: Source, reply?: Reply)
   const bot = sender()
   if (
     !bot ||
-    !isLoupistInvestmentTemplateId(bot.templateId) ||
     (!room && !['chart', 'programs', 'watchlist', 'portfolio', 'world', 'lens'].includes(link.kind))
   ) {
     return (
@@ -80,11 +79,11 @@ export async function openChatObject(url: string, source: Source, reply?: Reply)
   const session = room ? reply?.session : origin?.tab.entityId
   const saved = bot.investmentSource
   if (
-    !reply ||
+    !privateBot(bot) ||
+    !reply?.message ||
     !session ||
     !saved ||
     (!room && origin?.scope.host !== 'local') ||
-    !reply.message ||
     !(reply.at >= saved.selectedAt)
   ) {
     return false
@@ -106,6 +105,7 @@ export async function openChatObject(url: string, source: Source, reply?: Reply)
         live.tab.id !== origin.tab.id ||
         live.tab.entityId !== session)) ||
     current?.id !== bot.id ||
+    !privateBot(current) ||
     current.createdAt !== bot.createdAt ||
     current.investmentSource?.workspace !== saved.workspace ||
     current.investmentSource.fingerprint !== saved.fingerprint ||

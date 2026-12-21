@@ -37745,7 +37745,7 @@
       "workspaceOnly": "Apenas este espaço de trabalho",
       "received": "Evento recebido",
       "signalOnly": "{{name}} · Apenas eventos",
-      "signalOnlyHelp": "Este bot pode receber eventos. Escolha um bot de investimento para salvar um espaço de trabalho como fonte de dados.",
+      "signalOnlyHelp": "Este bot pode receber eventos. Para dar a ele acesso a este espaço de trabalho, vincule o espaço na barra lateral do bot.",
       "portfolio": "Após a primeira sincronização em tempo real, avise o bot quando surgir uma nova posição nesta carteira em qualquer parte do projeto. O aviso omite quantidades e valores.",
       "world": "Avise o bot quando você salvar evidências públicas no World em qualquer parte do projeto. O aviso omite o texto original.",
       "lens": "Avise o bot quando uma atualização pública no World ou uma verificação manual disparar este alerta em qualquer parte do projeto. O aviso omite o conteúdo da página."

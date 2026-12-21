@@ -1,5 +1,3 @@
-import { lensReviewDetail } from './lens-wiki/review-detail'
-import type { LensRequest } from '../../shared/loupist/lens-request'
 import { translateMain } from '../i18n/main-i18n'
 import type { HistorySummary } from './world/publisher'
 import { isOrcaSessionId } from '../../shared/agent-session/identity/orca-session-address'
@@ -124,28 +122,4 @@ export async function confirmTransition(project: string, detail: HistorySummary[
     ].join('\n')
   })
   return result.response === 1
-}
-
-export async function confirmLensEdit(
-  project: string,
-  request: LensRequest,
-  current: unknown,
-  signal: AbortSignal
-) {
-  const window = focused()
-  const detail = lensReviewDetail(project, request, current)
-  const { response } = await dialog.showMessageBox(window, {
-    type: 'question',
-    message: translateMain('investment.wiki.review', 'Review changes'),
-    detail,
-    buttons: [
-      translateMain('common.cancel', 'Cancel'),
-      translateMain('investment.wiki.accept', 'Accept edit')
-    ],
-    cancelId: 0,
-    defaultId: 0,
-    noLink: true,
-    signal
-  })
-  return response === 1 && !window.isDestroyed() && mainWindow() === window && !signal.aborted
 }

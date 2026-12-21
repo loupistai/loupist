@@ -7,7 +7,6 @@ import {
   prepareBundledLoupistSkills
 } from './bundled-skills-delivery'
 import { readSessionKnowledgePolicy } from './chat-knowledge-settings'
-import { clearLensInstruction, rememberLensInstruction } from './lens-instruction'
 import {
   loupistBotInstructions,
   loupistKnowledgeToggleDeltaNote,
@@ -125,7 +124,6 @@ export function withLoupistSessionContext<T extends LoupistSessionWiringSurface>
         )
       }
       const workspaceId = record.location.workspaceId
-      clearLensInstruction(record.sessionId)
       const isBot = base.isBotHome?.(workspaceId) === true
       const policy = await readPolicy(workspaceId, record.sessionId)
       const { enabled, hasContent } = policy
@@ -197,22 +195,6 @@ export function withLoupistSessionContext<T extends LoupistSessionWiringSurface>
       ? {
           turnContext: {
             ...base.turnContext,
-            handedOver: (sessionId, message) => {
-              clearLensInstruction(sessionId)
-              base.turnContext?.handedOver?.(sessionId, message)
-              const state = tracked.get(sessionId)
-              if (state && !isExcluded(sessionId)) {
-                rememberLensInstruction(sessionId, message)
-              }
-            },
-            turnReplied: (...args) => {
-              clearLensInstruction(args[0])
-              base.turnContext?.turnReplied?.(...args)
-            },
-            turnEnded: (...args) => {
-              clearLensInstruction(args[0])
-              base.turnContext?.turnEnded?.(...args)
-            },
             plan: async (sessionId, message, held, clientMessageId) => {
               const basePlan =
                 (await base.turnContext?.plan(sessionId, message, held, clientMessageId)) ?? null

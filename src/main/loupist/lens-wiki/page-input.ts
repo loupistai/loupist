@@ -38,12 +38,13 @@ export function author(
   lib: LensLibrary,
   request: LensRequest,
   actor: 'agent' | 'user',
+  direct: boolean,
   head?: LensPage
 ) {
   const {
     citations = [],
     summary = '',
-    userInstructed = false,
+    userInstructed: _legacy,
     sections,
     addIdentity,
     ...fields
@@ -73,6 +74,8 @@ export function author(
     }
   }
   const draft = pageDraft.parse({ ...(base && pickDraft(base, actor === 'user')), ...fields })
+  const method = draft.kind === 'method' || head?.kind === 'method'
+  requireThat(actor === 'user' || !method || direct, 'denied')
   let append: SectionPatch | undefined
   if (sections !== undefined) {
     requireThat(base && !Object.hasOwn(fields, 'body'), 'invalid')
@@ -116,7 +119,7 @@ export function author(
     expected,
     items,
     actor,
-    userInstructed === true,
+    direct && draft.kind === 'method',
     z.string().max(2048).parse(summary),
     append
   )
@@ -131,7 +134,6 @@ export function handleRules(lib: LensLibrary, request: LensRequest, desktop: boo
   }
   requireThat(action === 'rules.toggle' || action === 'rules.set', 'invalid')
   const data = rulesInput.parse(input)
-  requireThat(desktop || data.userInstructed === true, 'user_instruction_required')
   requireThat(
     action === 'rules.set'
       ? data.markdown !== undefined

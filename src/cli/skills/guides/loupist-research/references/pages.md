@@ -97,7 +97,7 @@ For a multi-source `theme/` page, connect the participating `[[entity/slug|Displ
 }
 ```
 
-Use `loupist lens evolution add <id> --stdin --json` with `{"summary":"…","citationIds":["aster-call-2"]}` for a separate timeline entry. Leave staged suggestions for the user. Never overwrite a conflict, recreate a deleted section or count a suggestion as a save.
+Use `loupist lens evolution add <id> --stdin --json` with `{"summary":"…","citationIds":["aster-call-2"]}` for a separate timeline entry. In direct local owner chat, resolve a staged suggestion only when the owner asks. Check the current revision and send `{"accept":true}` to `loupist lens suggestion resolve <id> --expected-revision <revision> --stdin --json` to accept, or use `false` to dismiss. Never overwrite a conflict, recreate a deleted section or count a suggestion as a save.
 
 Keep a single case on its own page. Automatically creating or updating a general `method` requires at least two distinct entities and two independent primary sources. Aliases, republications and duplicate excerpts do not count.
 

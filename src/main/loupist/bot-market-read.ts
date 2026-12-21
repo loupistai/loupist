@@ -40,12 +40,7 @@ export type MarketReader = {
   afterSelection?: (saved: Bot) => boolean
 }
 
-export type RoomAction =
-  | 'source-lookup'
-  | 'source-record'
-  | 'source-update'
-  | 'portfolio-draft'
-  | 'lens-check'
+export type RoomAction = 'source-lookup' | 'source-record' | 'source-update' | 'portfolio-draft'
 
 type Request =
   | ChartRequest
@@ -85,11 +80,7 @@ export function ownerMarketAccess(
     ) {
       return direct
     }
-    if (
-      request.action === 'source-record' ||
-      request.action === 'portfolio-draft' ||
-      request.action === 'lens-check'
-    ) {
+    if (request.action === 'source-record' || request.action === 'portfolio-draft') {
       return (direct || !!turn.automationRun) && request.selector === 'id:@source'
     }
     if (
@@ -157,10 +148,7 @@ export function privateSourceCurrent(
     return false
   }
   const projectId = bot.projectId ?? binding?.owner.id
-  if (
-    (action === 'portfolio-draft' || action === 'lens-check') &&
-    !admittedDraftTask(automation, run, action)
-  ) {
+  if (action === 'portfolio-draft' && !admittedDraftTask(automation, run, action)) {
     return false
   }
   if (
@@ -217,7 +205,7 @@ export async function marketReader(
     requireThat(current(), 'Local owner access required')
     return { workspaceId, current, direct: authorized.direct }
   }
-  const denied = 'This action needs a private investment bot and access to its linked project.'
+  const denied = 'This action needs a private local bot and access to its linked project.'
   const saved = 'selector' in request && request.selector === 'id:@source'
   const source = bot.investmentSource
   if (saved) {

@@ -199,7 +199,7 @@ export async function workspaceSessionCheck(
     }
     return (
       !runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(recipient)) &&
-      (!bot || (!bot.sharedFrom && privateBot(bot)))
+      (!bot || privateBot(bot))
     )
   }
   return Object.assign(current, {

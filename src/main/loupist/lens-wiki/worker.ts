@@ -10,7 +10,7 @@ import {
   type WorldBindingPort
 } from '../../../shared/loupist/lens-wiki'
 import { compareDecimals } from '../../../shared/loupist/decimal-check'
-import { isLensLookup } from '../context/knowledge-access-policy'
+import { isLensLookup, lensWriteAction } from '../context/knowledge-access-policy'
 import { requireThat } from '../contract'
 import { WorldBindingAdapter } from '../knowledge/world-binding-adapter'
 import { archivePage, resolveSuggestion } from './authoring'
@@ -19,7 +19,7 @@ import { evaluateCheck, evaluateChecks } from './checks'
 import { exportLens, importLens } from './exchange'
 import { addEvolution, readForecasts, visibleEvolution } from './forecasts'
 import { citationForPage, citationRefs } from './guards'
-import { reviewLensChange, pageHistory, suggestionPreviews } from './agent-review'
+import { pageHistory, suggestionPreviews } from './agent-review'
 import { lensRoot } from './files'
 import { listPages, rebuildIndex } from './index'
 import { authorizedPages } from './access'
@@ -38,8 +38,7 @@ export type LensWork = {
     | { action: 'hasContent' }
     | { action: 'hasEnabledChecks' }
     | { action: 'activeRules' }
-  review?: 'preview' | { approved: string }
-  instructed?: boolean
+  direct?: boolean
   source?: LensSource
   world?: ReturnType<WorldBindingAdapter['toSnapshot']>
 }
@@ -95,13 +94,8 @@ function runRequest(
     throw new Error('invalid')
   }
   const { action, input, id: requested, expectedRevision } = request
-  requireThat(
-    desktop ||
-      input?.userInstructed !== true ||
-      work.instructed ||
-      (work.review && (action === 'rules.toggle' || action === 'rules.set')),
-    'user_instruction_required'
-  )
+  const direct = work.direct === true && !work.passive
+  requireThat(desktop || direct || lensWriteAction(request) !== 'source-update', 'denied')
   const id = requested && (redirects.get(requested) ?? requested)
   const head = pages.find((p) => p.id === id)
   const active = pages.filter((p) => !p.archived)
@@ -109,11 +103,6 @@ function runRequest(
   const selectedChecks = id
     ? checks.filter((c) => c.pageId === id)
     : checks.filter((c) => activeIds.has(c.pageId))
-  const approval = reviewLensChange(lib, work, request, pages)
-  if (approval && approval !== 'approved') {
-    return approval
-  }
-  const approved = approval === 'approved'
   switch (action) {
     case 'status':
       return {
@@ -152,29 +141,32 @@ function runRequest(
       }
     }
     case 'page.create':
-      return author(lib, request, actor)
+      return author(lib, request, actor, direct)
     case 'page.patch':
       requireThat(head && !readOnly.has(head.id), 'page_not_found')
-      return author(lib, request, actor, head)
+      return author(lib, request, actor, direct, head)
     case 'page.archive':
       requireThat(
         head && !readOnly.has(head.id) && expectedRevision !== undefined,
         'page_not_found'
       )
-      return archivePage(lib, head.id, expectedRevision, actor, approved)
+      return archivePage(lib, head.id, expectedRevision, actor, direct)
     case 'forecast.history':
       requireThat(head, 'page_not_found')
       return readForecasts(lib, head, desktop, request)
     case 'evolution.add': {
       requireThat(head && !head.archived && !readOnly.has(head.id), 'page_not_found')
-      return addEvolution(lib, head, actor, input, approved)
+      return addEvolution(lib, head, actor, input, direct)
     }
     case 'suggestion.list': {
       return suggestionPreviews(lib, request, pages, desktop, id)
     }
-    case 'suggestion.resolve':
+    case 'suggestion.resolve': {
       requireThat(id && expectedRevision !== undefined, 'denied')
+      const item = lib.suggestions.find((s) => s.id === id)
+      requireThat(desktop || (item && activeIds.has(item.pageId)), 'denied')
       return resolveSuggestion(lib, id, z.boolean().parse(input?.accept), expectedRevision)
+    }
     case 'rules.get':
     case 'rules.toggle':
     case 'rules.set':

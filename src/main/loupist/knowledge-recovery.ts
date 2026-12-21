@@ -14,9 +14,5 @@ export const knowledgeRecovery = new Map([
   [
     'forecast_not_found',
     'No accessible forecast matches. Check the thesis ID and forecast history.'
-  ],
-  [
-    'user_instruction_required',
-    'Type the instruction as a new plain message in a local Loupist desktop chat, or edit My Rules there. CLI and agent messages cannot approve a change.'
   ]
 ])

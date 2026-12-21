@@ -31,7 +31,7 @@ const definitions: Record<string, WikiCommand> = {
     values: ['page', 'offset', 'limit']
   },
   'lens suggestion resolve': {
-    summary: 'Request owner review of a pending edit.',
+    summary: 'Accept or dismiss a pending edit at the current revision in direct owner chat.',
     positional: 'id',
     stdin: true,
     revision: true,

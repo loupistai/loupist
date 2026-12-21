@@ -40,13 +40,14 @@ afterEach(async () => {
   rmSync(directory, { recursive: true, force: true })
 })
 
-function chat(project = first, passive?: true) {
+function chat(project = first, passive?: true, direct = true) {
   const session = createOrcaSessionId(randomUUID)
   const current = () => getActiveRpcAgentSessionId() === session
   const access: LensHost['access'] = {
     directory,
     current,
     session,
+    direct,
     sessionAuthenticated: current,
     project,
     projectName: project,
@@ -78,6 +79,69 @@ function chat(project = first, passive?: true) {
       session
     )
 }
+
+it('uses only a live direct owner turn for Lens edits and keeps notes private through resolution and archive', async () => {
+  const owner = chat()
+  const indirect = chat(first, undefined, false)
+  const passive = chat(first, true)
+  const notes = '## My Notes\nPRIVATE TEXT  \n\n'
+  await owner(create)
+  withLens(root(), (lib) => {
+    savePage(lib, { ...lib.pages[0], body: `Owner edit\n${notes}` }, 1, [], 'user')
+  })
+  await expect(
+    owner({ action: 'page.patch', id, expectedRevision: 1, input: { body: 'Conflict' } })
+  ).resolves.toMatchObject({ status: 'staged_conflict' })
+  const [suggestion] = readLensSnapshot(root()).suggestions
+  const resolve: LensRequest = {
+    action: 'suggestion.resolve',
+    id: suggestion.id,
+    expectedRevision: 2,
+    input: { accept: true }
+  }
+  const archive: LensRequest = { action: 'page.archive', id, expectedRevision: 3 }
+  const rules: LensRequest = {
+    action: 'rules.set',
+    input: { markdown: 'Use dates', expectedRevision: 0 }
+  }
+  const toggle: LensRequest = {
+    action: 'rules.toggle',
+    input: { enabled: true, expectedRevision: 1 }
+  }
+  const method: LensRequest = {
+    action: 'page.create',
+    input: { id: 'method/research', kind: 'method', title: 'Research', body: 'Check dates' }
+  }
+  for (const request of [
+    rules,
+    toggle,
+    method,
+    resolve,
+    archive,
+    { action: 'evolution.add', id, input: { summary: 'Edit' } },
+    { action: 'check.remove', id: 'volume' }
+  ] as const) {
+    await expect(indirect(request)).rejects.toThrow('denied')
+    await expect(passive(request)).rejects.toThrow('denied')
+  }
+  await expect(
+    indirect({ ...rules, input: { ...rules.input, userInstructed: true } })
+  ).rejects.toThrow('denied')
+  await expect(owner(rules)).resolves.toMatchObject({ revision: 1 })
+  await expect(owner(rules)).rejects.toThrow('lens_revision_conflict')
+  await expect(owner(toggle)).resolves.toMatchObject({ enabled: true })
+  await expect(owner(method)).resolves.toMatchObject({ status: 'saved' })
+  await expect(owner({ ...resolve, expectedRevision: 1 })).rejects.toThrow('lens_revision_conflict')
+  await expect(owner(resolve)).resolves.toMatchObject({ status: 'saved' })
+  const shown = await owner({ action: 'page.show', id, includeHistory: true })
+  expect(JSON.stringify(shown)).not.toContain('PRIVATE')
+  await expect(owner({ ...archive, expectedRevision: 2 })).rejects.toThrow('lens_revision_conflict')
+  await expect(owner(archive)).resolves.toMatchObject({ revision: 4 })
+  expect(readLensSnapshot(root()).pages.find((p) => p.id === id)).toMatchObject({
+    archived: true,
+    body: `Conflict\n${notes}`
+  })
+})
 
 it('lets another project commit while one Lens index is locked and preserves same-root write order', async () => {
   const a = chat()

@@ -88,7 +88,7 @@ export function CreateBotRule({
           <p className="text-xs text-muted-foreground">
             {t(
               'investment.botRules.signalOnlyHelp',
-              'This bot can receive events. Choose an investment bot to save a workspace as its data source.'
+              'This bot can receive events. To give it access to this workspace, link the workspace in the bot sidebar.'
             )}
           </p>
         )}

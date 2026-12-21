@@ -17,13 +17,7 @@ import { matchesSignalOrigin } from '../bot-events'
 import { isSignalTrigger } from '../../../shared/automation-signals'
 
 export function privateRecipient(bot: Bot, session?: string) {
-  return (
-    bot.hostId === 'local' &&
-    privateBot(bot) &&
-    !bot.sharedFrom &&
-    !bot.slackMirror &&
-    (!session || !isBotGroupMemberSession(session))
-  )
+  return privateBot(bot) && (!session || !isBotGroupMemberSession(session))
 }
 
 export function privateAutomation(

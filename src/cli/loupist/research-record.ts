@@ -43,8 +43,7 @@ const writeRefusals = new Set([
   'frame_too_large',
   'invalid_lens_request',
   'invalid_proposal',
-  'invalid_request',
-  'user_instruction_required'
+  'invalid_request'
 ])
 
 // A generic RPC failure can also arrive after the storage worker committed.
