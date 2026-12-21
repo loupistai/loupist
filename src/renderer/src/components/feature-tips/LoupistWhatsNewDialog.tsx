@@ -56,8 +56,8 @@ function WorkspaceUpdates() {
   ] as const
   return (
     <div lang={locale} className="flex h-full items-center justify-center px-8">
-      <Card size="list" className="scrollbar-sleek max-h-full w-full max-w-sm overflow-y-auto">
-        <ul className="divide-y divide-border px-5">
+      <Card size="list" className="max-h-full w-full max-w-sm">
+        <ul className="scrollbar-sleek divide-y divide-border overflow-y-auto px-5">
           {updates.map(([Icon, text]) => (
             <li key={text} className="flex items-center gap-3 py-3 text-sm [&:lang(ko)]:break-keep">
               <Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden />
