@@ -68,6 +68,11 @@ const routes = {
 } as const satisfies Partial<Record<TuiAgent, string>>
 
 type Route = (typeof routes)[keyof typeof routes]
+
+function hasRoute(agent: TuiAgent): agent is keyof typeof routes {
+  return Object.hasOwn(routes, agent)
+}
+
 type Launch = {
   agent: TuiAgent
   command: string
@@ -189,7 +194,9 @@ async function prepare(
         }
       }
     }
-    default: {
+    case 'KILO_CONFIG_CONTENT':
+    case 'MIMOCODE_CONFIG_CONTENT':
+    case 'OPENCODE_CONFIG_CONTENT': {
       let config = env[route]
       if (
         route === 'OPENCODE_CONFIG_CONTENT' &&
@@ -228,7 +235,7 @@ export async function withTerminalContext(
 ): Promise<{ command: string; env: Record<string, string> } | null> {
   const { workspaceId, agent, shell, env, recorded } = launch
   if (
-    !Object.hasOwn(routes, agent) ||
+    !hasRoute(agent) ||
     !workspaceId ||
     workspaceId === FLOATING_TERMINAL_WORKTREE_ID ||
     isPersonWorkspaceKey(workspaceId) ||
@@ -256,7 +263,7 @@ export async function withTerminalContext(
   let keep = false
   try {
     const result = await prepare(
-      routes[agent as keyof typeof routes],
+      routes[agent],
       { ...launch, command },
       invocation,
       policy,
