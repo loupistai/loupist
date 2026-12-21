@@ -1,4 +1,6 @@
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
+import { botOfHomeWorkspace } from '../../shared/bots/bot-homes'
+import { privateBot } from '../../shared/loupist/private-bot'
 import { savedSourceBinding } from './bot-source'
 import { privateSourceCurrent } from './bot-market-read'
 import { workspaceSessionCheck } from './workspace-session-check'
@@ -17,8 +19,38 @@ export function sessionRules(
   store: ReturnType<typeof createChatKnowledgeStore>,
   signal: () => AbortSignal,
   checkAccess: () => boolean
-): Pick<ChatKnowledgeSettingsPort, 'readRules' | 'linkedRules'> {
+): Pick<ChatKnowledgeSettingsPort, 'readRules' | 'linkedRules' | 'terminalWorkspace'> {
   return {
+    terminalWorkspace: async (workspaceId) => {
+      const runtime = state.core.runtime
+      const liveSignal = signal()
+      if (!runtime || !checkAccess()) {
+        return null
+      }
+      const live = () => state.core.runtime === runtime && !liveSignal.aborted && checkAccess()
+      const home = () => botOfHomeWorkspace(runtime.requireStore().getBots?.() ?? [], workspaceId)
+      const bot = home()
+      if (bot) {
+        return {
+          bot: true,
+          current: () => {
+            const now = live() && home()
+            return !!now && now.id === bot.id && !now.sharedFrom && privateBot(now)
+          }
+        }
+      }
+      const a = await workspaceRoomAccess(state, `id:${workspaceId}`, live)
+      const current = () => a.workspace === workspaceId && a.current() && !home()
+      return {
+        bot: false,
+        current,
+        readRules: async () => {
+          const allowed = () => current() && store.isEnabledCached(workspaceId) === true
+          const { readLensRules } = await import('./lens-wiki/service')
+          return allowed() ? readLensRules(lensHost(a, liveSignal, 'agent', allowed)) : undefined
+        }
+      }
+    },
     linkedRules: async (bot, session, runId) => {
       const runtime = state.core.runtime
       const liveSignal = signal()

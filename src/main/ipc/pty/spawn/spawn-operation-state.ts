@@ -30,6 +30,8 @@ export type PtySpawnOperationState = Pick<
   | 'effectiveSessionAppId'
   | 'isDaemonHostSpawn'
   | 'expectedWslDistro'
+  | 'codexSelectionTarget'
+  | 'gitBashAvailable'
   | 'isClaudeLaunch'
   | 'provisionalPtySize'
   | 'ownsNewIncarnation'
@@ -39,6 +41,7 @@ export type PtySpawnOperationState = Pick<
     PtyRuntimeControllerDeps,
     | 'runtime'
     | 'store'
+    | 'getSettings'
     | 'adoptStablePane'
     | 'trustedTerminalHandleEnv'
     | 'getLocalPtyStartupPromise'

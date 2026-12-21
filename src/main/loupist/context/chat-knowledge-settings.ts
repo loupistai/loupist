@@ -1,3 +1,4 @@
+import type { TerminalWorkspaceReader } from './terminal-context'
 import type { Bot } from '../../../shared/bot-types'
 import { z } from 'zod'
 import { isOrcaSessionId } from '../../../shared/agent-session/identity/orca-session-address'
@@ -29,6 +30,7 @@ export const ChatKnowledgeWorkspaceRecordSchema = lazyZodSchema(() =>
 type ChatKnowledgeWorkspaceRecord = z.infer<typeof ChatKnowledgeWorkspaceRecordSchema>
 
 export type ChatKnowledgeSettingsPort = {
+  terminalWorkspace?: TerminalWorkspaceReader
   isEnabled: (workspaceId: string, sessionId?: string) => Promise<boolean>
   hasKnowledgeContent: (workspaceId: string) => Promise<boolean>
   linkedRules?: (
@@ -59,7 +61,8 @@ export async function linkedKnowledge(bot: Bot, session: string, runId?: string)
 export async function readSessionKnowledgePolicy(
   workspaceId: string,
   sessionId?: string,
-  includeContent = true
+  includeContent = true,
+  terminalRules?: () => Promise<string | undefined>
 ): Promise<{ enabled: boolean; hasContent: boolean; rules?: string }> {
   const port = activePort
   if (!port) {
@@ -75,12 +78,14 @@ export async function readSessionKnowledgePolicy(
   const hasContent = await port.hasKnowledgeContent(workspaceId).catch(() => false)
   const rules = sessionId
     ? await port.readRules?.(workspaceId, sessionId).catch(() => undefined)
-    : undefined
+    : await terminalRules?.().catch(() => undefined)
   if (port !== activePort || !(await port.isEnabled(workspaceId, sessionId).catch(() => false))) {
     return { enabled: false, hasContent: false }
   }
   return { enabled, hasContent, ...(rules ? { rules } : {}) }
 }
+
+export const terminalWorkspaceReader = () => activePort?.terminalWorkspace
 
 function defaultRecord(): ChatKnowledgeWorkspaceRecord {
   return { defaultEnabled: true, sessions: {} }
