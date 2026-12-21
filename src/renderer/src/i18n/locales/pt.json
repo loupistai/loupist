@@ -36380,10 +36380,15 @@
     },
     "whatsNew": {
       "label": "Novidades do Loupist",
-      "title": "Pesquise em uma sala privada",
-      "team": "Escolha uma equipe inicial e vincule os bots a um projeto local.",
-      "watchlist": "Na sala privada, peça a um bot que adicione uma ação à sua lista de acompanhamento e a analise com outro bot.",
-      "automation": "Quando um bot compartilhar uma automação, veja os detalhes ou pause a automação no chat."
+      "title": "75 indicadores integrados",
+      "indicators": "Abra Indicadores para pesquisar por nome ou explorar por categoria. Adicione vários e clique em uma legenda para visualizar as mudanças de parâmetros e estilo.",
+      "terminal": "Os 17 agentes compatíveis recebem automaticamente o contexto do espaço de trabalho ao iniciar no terminal local do Loupist.",
+      "recovery": "Após remover um projeto, reabra a mesma pasta local para recuperar World, Lens, Minhas regras, Lista de acompanhamento, Gráficos e Meu código.",
+      "world": "O World associa nomes em vários idiomas aos códigos de negociação e identifica melhor as fontes e os dados econômicos.",
+      "lens": "Edite páginas locais do Lens sem pedidos de confirmação do sistema.",
+      "schedules": "Em Automações, o escopo fica ao lado das abas e os horários aparecem no seu idioma.",
+      "bots": "Vincule um bot privado a um projeto mesmo com um modelo em branco. Use “Mover para o projeto” para desfazer uma transferência.",
+      "desktop": "Cada conversa aparece uma vez na barra lateral. No macOS, os utilitários do Loupist têm permissões próprias."
     }
   },
   "investment": {

@@ -1,9 +1,10 @@
 import { useRef } from 'react'
-import { BOT_TEMPLATE_GALLERY } from '../../../../shared/bots/bot-templates'
-import { botTemplateWord } from '../../../../shared/bots/bot-template-text'
+import { Bot, CalendarClock, Globe, NotebookPen, PanelsTopLeft } from 'lucide-react'
+import { useInvestmentContext } from '../investment/investment-context'
+import { openWorkspaceObject } from '../investment/workspace-object-opener'
+import { defaultChartRef } from '../investment/workspace-object-ref'
 import type { FeatureTip } from '../../../../shared/feature-education/feature-tips'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
-import { BotTemplateMascot } from '@/components/bots/templates/BotTemplateMascot'
 import { LoupistMark } from '@/components/icons/LoupistLogo'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -16,22 +17,51 @@ import {
 } from '@/components/ui/dialog'
 import { FeatureTipDialogFrame } from './FeatureTipDialogFrame'
 
-function TeamPreview() {
+function WorkspaceUpdates() {
   const t = useTranslate()
   const locale = useIntlLocale()
+  const updates = [
+    [
+      Globe,
+      t(
+        'loupist.whatsNew.world',
+        'World links multilingual names and tickers, with clearer labels for sources and economic data.'
+      )
+    ],
+    [
+      NotebookPen,
+      t('loupist.whatsNew.lens', 'Edit local Lens pages without a system confirmation prompt.')
+    ],
+    [
+      CalendarClock,
+      t(
+        'loupist.whatsNew.schedules',
+        'Automations shows schedules in your language and puts scope beside the tabs.'
+      )
+    ],
+    [
+      Bot,
+      t(
+        'loupist.whatsNew.bots',
+        'Link a private bot to a project, even from a blank template. Use Move to Project to undo a handoff.'
+      )
+    ],
+    [
+      PanelsTopLeft,
+      t(
+        'loupist.whatsNew.desktop',
+        'Chat sessions appear once in the sidebar. On macOS, Loupist helpers have separate permissions.'
+      )
+    ]
+  ] as const
   return (
     <div lang={locale} className="flex h-full items-center justify-center px-8">
-      <Card size="list" className="w-full max-w-sm">
+      <Card size="list" className="scrollbar-sleek max-h-full w-full max-w-sm overflow-y-auto">
         <ul className="divide-y divide-border px-5">
-          {BOT_TEMPLATE_GALLERY.slice(0, 3).map((template) => (
-            <li key={template.id} className="flex items-center gap-4 py-4">
-              <BotTemplateMascot template={template} className="size-12 shrink-0 rounded-lg" />
-              <div className="min-w-0 wrap-anywhere">
-                <p className="text-sm font-medium">{botTemplateWord(template, 'name', t)}</p>
-                <p className="mt-1 text-xs leading-relaxed [&:lang(ko)]:break-keep text-muted-foreground">
-                  {botTemplateWord(template, 'line', t)}
-                </p>
-              </div>
+          {updates.map(([Icon, text]) => (
+            <li key={text} className="flex items-center gap-3 py-3 text-sm [&:lang(ko)]:break-keep">
+              <Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+              {text}
             </li>
           ))}
         </ul>
@@ -42,15 +72,14 @@ function TeamPreview() {
 
 export function LoupistWhatsNewDialog({
   tip,
-  onOpenChange,
-  onBrowse
+  onOpenChange
 }: {
   tip: FeatureTip
   onOpenChange: (open: boolean) => void
-  onBrowse?: () => void
 }) {
   const t = useTranslate()
   const locale = useIntlLocale()
+  const scope = useInvestmentContext()
   const primary = useRef<HTMLButtonElement>(null)
   return (
     <FeatureTipDialogFrame
@@ -60,7 +89,8 @@ export function LoupistWhatsNewDialog({
         event.preventDefault()
         primary.current?.focus({ preventScroll: true })
       }}
-      visual={<TeamPreview />}
+      wide
+      visual={<WorkspaceUpdates />}
       visualClassName="max-md:hidden"
     >
       <DialogHeader lang={locale} className="text-left">
@@ -75,26 +105,35 @@ export function LoupistWhatsNewDialog({
           <span className="block">{tip.description}</span>
           <span className="mt-3 block">
             {t(
-              'loupist.whatsNew.watchlist',
-              'In the private room, ask a bot to add a stock to your watchlist and check it with a teammate.'
+              'loupist.whatsNew.terminal',
+              'Loupist automatically shares workspace context with 17 supported agents you launch from the local terminal.'
             )}
           </span>
           <span className="mt-3 block">
             {t(
-              'loupist.whatsNew.automation',
-              'When a bot shares an automation, open its details or pause it right in chat.'
+              'loupist.whatsNew.recovery',
+              'Reopen the same local folder after removing a project to recover World, Lens, My Rules, Watchlist, Charts and My code.'
             )}
           </span>
         </DialogDescription>
       </DialogHeader>
+      <div className="mt-3 md:hidden">
+        <WorkspaceUpdates />
+      </div>
       <DialogFooter className="mt-6 flex-wrap">
         <DialogClose asChild>
-          <Button variant="ghost" ref={onBrowse ? undefined : primary}>
+          <Button variant="ghost" ref={scope ? undefined : primary}>
             {t('auto.components.ui.dialog.f26c4baeda', 'Close')}
           </Button>
         </DialogClose>
-        {onBrowse && (
-          <Button ref={primary} onClick={onBrowse}>
+        {scope && (
+          <Button
+            ref={primary}
+            onClick={() => {
+              onOpenChange(false)
+              openWorkspaceObject(scope, defaultChartRef(t), 'focus', { kind: 'user' })
+            }}
+          >
             {tip.ctaLabel}
           </Button>
         )}

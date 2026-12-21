@@ -44,7 +44,7 @@ export function isSessionSearchFeatureTipCompleted(
   return webClient || resolveAiVaultSearchSettings(settings).enabled
 }
 
-export function canBrowseBotTemplates(
+function canBrowseBotTemplates(
   settings: FeatureTipSettings | null | undefined,
   webClient: boolean,
   botsEnabled?: boolean
@@ -85,7 +85,7 @@ export function getPendingFeatureTips(args: {
       !botsTipAudience(args.settings, args.webClient, args.botsEnabled) || args.hasBot !== false,
     featureInteractions: args.featureInteractions
   })
-  if (!canBrowseBotTemplates(args.settings, args.webClient, args.botsEnabled)) {
+  if (args.webClient) {
     completedTipIds.add(LOUPIST_WHATS_NEW_ID)
   }
   return getOrderedUnseenFeatureTips({

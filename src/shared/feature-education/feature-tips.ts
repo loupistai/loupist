@@ -6,7 +6,7 @@ import type { FeatureInteractionId } from './interactions/feature-interaction-ca
 import type { TelemetrySettings } from '../telemetry/telemetry-settings-types'
 
 // Change this id with the guide, so maintenance releases keep the same seen mark.
-export const LOUPIST_WHATS_NEW_ID = 'loupist-private-room'
+export const LOUPIST_WHATS_NEW_ID = 'loupist-chart-indicators'
 
 export type FeatureTipId =
   | typeof LOUPIST_WHATS_NEW_ID
@@ -68,7 +68,7 @@ export function getFeatureTipSeenId(
 export type FeatureTipPriority = 'new' | 'unseen'
 
 export type FeatureTipAction =
-  | 'browse-bot-templates'
+  | 'open-chart'
   | 'use-chat-ui'
   | 'create-bot'
   | 'enable-voice'
@@ -102,10 +102,11 @@ export const FEATURE_TIPS = [
   {
     id: LOUPIST_WHATS_NEW_ID,
     priority: 'new',
-    title: 'Research in a private room',
-    description: 'Choose a starter desk and link its bots to a local project.',
-    action: 'browse-bot-templates',
-    ctaLabel: 'Browse bot templates',
+    title: '75 built-in chart indicators',
+    description:
+      'Open Indicators to search or browse by category. Add several, then click a legend to preview changes to inputs and styles.',
+    action: 'open-chart',
+    ctaLabel: 'Open Chart',
     completedByFeatureInteractions: []
   },
   {

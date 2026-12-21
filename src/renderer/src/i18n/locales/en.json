@@ -37194,10 +37194,15 @@
     },
     "whatsNew": {
       "label": "What’s new in Loupist",
-      "title": "Research in a private room",
-      "team": "Choose a starter desk and link its bots to a local project.",
-      "watchlist": "In the private room, ask a bot to add a stock to your watchlist and check it with a teammate.",
-      "automation": "When a bot shares an automation, open its details or pause it right in chat."
+      "title": "75 built-in chart indicators",
+      "indicators": "Open Indicators to search or browse by category. Add several, then click a legend to preview changes to inputs and styles.",
+      "terminal": "Loupist automatically shares workspace context with 17 supported agents you launch from the local terminal.",
+      "recovery": "Reopen the same local folder after removing a project to recover World, Lens, My Rules, Watchlist, Charts and My code.",
+      "world": "World links multilingual names and tickers, with clearer labels for sources and economic data.",
+      "lens": "Edit local Lens pages without a system confirmation prompt.",
+      "schedules": "Automations shows schedules in your language and puts scope beside the tabs.",
+      "bots": "Link a private bot to a project, even from a blank template. Use Move to Project to undo a handoff.",
+      "desktop": "Chat sessions appear once in the sidebar. On macOS, Loupist helpers have separate permissions."
     }
   },
   "rightSidebar": {

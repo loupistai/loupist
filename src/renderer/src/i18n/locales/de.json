@@ -35739,10 +35739,15 @@
     },
     "whatsNew": {
       "label": "Neues in Loupist",
-      "title": "Gemeinsam im privaten Raum recherchieren",
-      "team": "Wähle ein Starter-Team und verknüpfe seine Bots mit einem lokalen Projekt.",
-      "watchlist": "Bitte einen Bot im privaten Raum, eine Aktie auf die Watchlist zu setzen und mit einem anderen Bot zu prüfen.",
-      "automation": "Teilt ein Bot eine Automatisierung, kannst du im Chat die Details ansehen oder sie pausieren."
+      "title": "75 integrierte Chartindikatoren",
+      "indicators": "Öffne „Indikatoren“ und suche nach Namen oder stöbere nach Kategorie. Füge mehrere hinzu und klicke auf eine Legende, um Änderungen an Parametern und Stil direkt zu sehen.",
+      "terminal": "Beim Start im lokalen Terminal von Loupist erhalten 17 unterstützte Agenten automatisch den Kontext des Arbeitsbereichs.",
+      "recovery": "Öffne nach dem Entfernen eines Projekts denselben lokalen Ordner erneut, um World, Lens, Meine Regeln, Watchlist, Charts und Mein Code wiederherzustellen.",
+      "world": "World verknüpft mehrsprachige Namen mit Börsenkürzeln und kennzeichnet Quellen und Wirtschaftsdaten klarer.",
+      "lens": "Bearbeite lokale Lens-Seiten ohne Rückfrage des Betriebssystems.",
+      "schedules": "Unter „Automatisierungen“ steht der Bereich neben den Tabs. Zeitpläne erscheinen in deiner Sprache.",
+      "bots": "Auch private Bots aus einer leeren Vorlage lassen sich mit Projekten verknüpfen. „Ins Projekt verschieben“ macht eine Übergabe rückgängig.",
+      "desktop": "Die Seitenleiste zeigt Chats nur einmal. Unter macOS haben die Hilfsprogramme von Loupist eigene Berechtigungen."
     }
   },
   "investment": {

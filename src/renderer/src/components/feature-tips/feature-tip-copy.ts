@@ -14,13 +14,13 @@ const FEATURE_TIP_COPY: Record<
   }
 > = {
   [LOUPIST_WHATS_NEW_ID]: {
-    title: () => translate('loupist.whatsNew.title', 'Research in a private room'),
+    title: () => translate('loupist.whatsNew.title', '75 built-in chart indicators'),
     description: () =>
       translate(
-        'loupist.whatsNew.team',
-        'Choose a starter desk and link its bots to a local project.'
+        'loupist.whatsNew.indicators',
+        'Open Indicators to search or browse by category. Add several, then click a legend to preview changes to inputs and styles.'
       ),
-    ctaLabel: () => translate('investment.botRules.templates', 'Browse bot templates')
+    ctaLabel: () => translate('investment.tree.openChart', 'Open Chart')
   },
   'chat-ui-here': {
     title: () => translate('featureTips.chatUiHere.title', 'Chat UI is here'),
